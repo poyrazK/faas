@@ -184,8 +184,14 @@ func appOrg(ctx context.Context, store Store, app state.App) (state.Org, error) 
 }
 
 // Problem maps a refused move to its answer. plan is the target's; a cron
-// or alert rule refusal names the plan of the subject it counts toward.
+// or alert rule refusal names the plan of the subject it counts toward. It
+// offers no plan upgrade: a client would apply one to the caller's own account
+// or to the organization the move starts from, and the hint says what to do.
 func Problem(err error, kind, name string, target state.Org, plan api.Plan) *api.Problem {
+	return refusal(err, kind, name, target, plan).WithoutPlanUpgrade()
+}
+
+func refusal(err error, kind, name string, target state.Org, plan api.Plan) *api.Problem {
 	var subjectPlan *state.OrgResourceMovePlanError
 	if errors.As(err, &subjectPlan) && subjectPlan.Plan != "" {
 		plan = subjectPlan.Plan

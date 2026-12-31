@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey; amendment 14 (2026-12-27): small Runs start on a full CPU, off by default
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path; amendment 10 (2026-12-22): beta on Hobby, Pro and Scale, on nested-KVM evidence plus the production journey; amendment 14 (2026-12-27): small Runs start on a full CPU, off by default; amendment 15 (2026-12-29): a Run gets the disk it asked for
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -522,3 +522,85 @@ the host and shows a Run going back to its quarter while its code still runs,
 restored and cold; the leak check was clean. The merged code with the final
 one-second boost passed the same test and leak check on 2026-12-28, and the
 production switch followed.
+
+## Amendment 15 (2026-12-29): a Run gets the disk it asked for
+
+The first production test of stored files found that every Run had about 10 MB
+of writable disk, whatever `ephemeral_disk_mb` said. drive1 is a copy of the
+runtime's marker layer, which imaged builds just large enough for the marker,
+and nothing made it larger. A 15 MB input failed as
+`execution_transport_failed` and a 20 MB output as `guest_error`. The VM tests
+missed it because their own marker layer was 64 MB.
+
+**Decision.**
+
+1. schedd sends the admitted size (`ephemeral_disk_mb` on `RestoreExecution`)
+   and vmmd extends the Run's copy of drive1 to it, sparsely, before the VM
+   starts, as for sandboxes and agent runs. `ExecutionDiskOverheadMB` (24) comes
+   on top, because ext4 keeps up to 16 MB of a 2 GB drive for itself.
+2. guest-init grows the filesystem at boot. A template is captured at its
+   shape's size and holds the grown filesystem, so a restored Run does nothing
+   extra.
+3. A template captured with a smaller drive is refused and the Run cold boots:
+   its guest would not see the added space. A new guest-init changes the
+   template's identity, so new templates follow the base; until a node has them
+   its Runs start cold.
+4. Extending a drive keeps the node's free-disk floor
+   (`sandbox_node_min_free_disk_gb`), and vmmd adds the full disk of every live
+   Run to that floor, because a sparse drive does not show what its Run may
+   still write. The sum also applies to sandboxes and agent runs starting on the
+   node. A Run refused by the floor waits for room until its deadline, as it does
+   for node memory.
+5. A Run that fills its disk fails with `disk_full` and is told to ask for a
+   larger `ephemeral_disk_mb`: when its files do not fit, or when the program
+   fails with under 64 KB left. A missing or invalid output file stays
+   `artifact_invalid`. The guest still reads every input frame, because the host
+   reads the result only after it has sent them all.
+6. A template is not published when its guest could not grow the disk; the next
+   template tick captures again.
+
+The marker layer stays as it is: a published layer is never replaced, and
+extending the copy costs only the blocks a Run writes. The number of files does
+not grow in step with the size: ext4 adds about 2,500 inodes per 128 MB.
+
+**Release skew.** A vmmd without the field, or a guest-init from before this
+amendment, leaves the 10 MB as before. A host from before `disk_full` reports
+`guest_error`. A schedd from before it refuses the larger template drive, so
+schedd is released first, as always. Between the vmmd and the base release, Runs
+start cold. A dependency environment carries the guest-init it was built with, so
+one built before this amendment keeps the 10 MB until it is created again;
+production had none on 2026-12-30.
+
+## Amendment 16 (2026-12-29): a planned vmmd restart lets runs finish
+
+A stopping vmmd gave open calls two seconds and hands only app VMs to its
+successor, so a planned restart cut every longer Run. On 2026-12-29 one on
+production lost its name lookup that way: the node's DNS server asks vmmd who
+owns a query, vmmd had closed its listener, and the Run was reported as
+`guest_error`, a failure of the customer's code.
+
+**Decision.**
+
+1. After it sets the planned-restart notice, a stopping vmmd serves until its
+   Runs have ended, for at most the longest standard Run plus 5 s
+   (`ExecutionDrainWait`, 35 s). A restored VM counts before its code arrives.
+   Meanwhile it takes only a Run whose deadline falls within that wait, and none
+   afterwards: it answers `Unavailable` before it starts a VM.
+2. Sandbox sessions are served through that wait. One a successor can adopt is
+   handed off only after it, as a handed-off session serves nobody until the
+   successor does. One that cannot be adopted is asked to leave at the start, so
+   its capture runs beside the wait. Together they stay within the 75 s the
+   evacuation had, inside systemd's 90 s, and the notice is renewed until the end.
+3. schedd claims no Run for a node while its notice is active and another active
+   node has none; that node takes the queued Runs. A lone node keeps claiming,
+   because a Run's deadline also passes in the queue.
+4. A restore refused because vmmd is stopping or down is repeated while the
+   notice is active. No customer code has reached the VM by then. A Run whose
+   code started is still never replayed.
+
+A crash sets no notice and still ends its Runs. A Run of the extended class
+(five minutes, off) can outlast the wait. On a lone node a Run submitted during
+the restart can still run out of time. During a rollout from an older release
+either half may be missing: an old vmmd stops after two seconds as before, and
+an old schedd does not repeat a refused restore, so that Run fails with
+`restore_failed`, where it was cut before.

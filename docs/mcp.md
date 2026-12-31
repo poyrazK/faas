@@ -2087,7 +2087,9 @@ zero traffic, checks the protocol and reviewed fixture suite, and atomically
 promotes only against the reviewed serving release. Changed app identities,
 missing catalog pins or failed verification prevent promotion. Runtime tools
 must exactly match the reviewed tool_scopes before fixtures or promotion;
-management supplies `--require-reviewed-tools` to enforce this gate.
+management supplies `--require-reviewed-tools` to enforce this gate. The account
+tools the gateway adds (`account_usage`, `account_plans`) are Gregale's and are
+left out while they are turned on for the app; don't list them in tool_scopes.
 
 Receipts report `planned`, `running`, `completed`, `failed` or
 `outcome_unknown`, and retain the source digest and verified deployment metadata.
@@ -4913,7 +4915,8 @@ app-wide series, or supply an exact pair from an unchanged
 
 Add `status` (`404`, `5xx`) to count only matching requests, for example to see
 when server errors started. Add `country` (`US`) or `consumer_id` (an API
-consumer's UUID) to follow one country or one consumer; neither combines with
+consumer's UUID) to follow one country or one consumer; `__unknown__` and
+`__anonymous__` select requests without one. Neither filter combines with
 the other, with a route or with `status`. `unlisted_requests` then says how many
 requests of the window had no country or consumer listed, because a minute keeps
 its 50 busiest values: the filtered counts can be short by up to that many.

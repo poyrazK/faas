@@ -304,7 +304,9 @@ func runPage(r *http.Request) (int, *api.Problem) {
 func (s *Service) GetSelfRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if c, ok := s.customer(w, r, acct); ok {
 		if run, ok := c.run(r.Context()); ok {
-			c.write(http.StatusOK, customerRunJSON(run))
+			out := customerRunJSON(run)
+			c.addRating(r.Context(), &out)
+			c.write(http.StatusOK, out)
 		}
 	}
 }
@@ -429,8 +431,8 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 		item := api.CustomerAgentRunEvent{Seq: e.Seq, Type: e.Type, At: e.At}
 		switch e.Type {
 		case api.AgentRunEventState:
-			// running follows starting, which already reads as running.
-			if data.State == agentstore.StateRunning || data.State == agentstore.StateDelivering {
+			// These follow starting, which already reads as running.
+			if data.State == agentstore.StateRunning || data.State == agentstore.StateVerifying || data.State == agentstore.StateDelivering {
 				continue
 			}
 			item.State = agentstore.CustomerRunState(data.State, data.OutcomeCode)

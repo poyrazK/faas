@@ -13404,6 +13404,9 @@ type RequestAnalyticsPreviousPeriod struct {
 	P50MS         int     `json:"p50_ms"`
 	P95MS         int     `json:"p95_ms"`
 	P99MS         int     `json:"p99_ms"`
+	// UnlistedRequests is this window's own count, as in
+	// RequestAnalyticsResponse.
+	UnlistedRequests int64 `json:"unlisted_requests,omitempty"`
 }
 
 // RequestAnalyticsResponse is the bounded historical request analytics

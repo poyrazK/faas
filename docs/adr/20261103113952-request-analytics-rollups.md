@@ -491,6 +491,8 @@ rollup data:
 2. **The folded rest is reported.** A minute keeps its 50 busiest values and
    folds the others (`__other__`), so a filtered count can be short.
    `unlisted_requests` is the window's folded count for that dimension: the
-   answer is short by at most that many.
+   answer is short by at most that many. `compare=previous` reports the
+   previous window's own count beside its totals (`previous`), because either
+   side of the change can be short.
 3. **Rollups only**, as for the status filter: a window they do not cover is
    refused, because raw rows are capped per plan.

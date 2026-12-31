@@ -117,7 +117,8 @@ An app's `after_restore` hook (ADR-348) can reject every restore. On
 2026-12-29 one production app, whose database had been deleted, answered 503
 to each hook call. Every visit cost three VM starts: the rejected restore, the
 cold boot that served the request, and a clean recapture whose snapshot the
-next restore was rejected with. It ran for weeks, about 190 instances a day.
+next restore was rejected with. At one visit every
+15 minutes that was 96 rejected restores and 96 useless snapshots a day.
 
 - schedd counts, per deployment, the restores in a row that ended in
   `after_restore_failed` (ADR-349). Restores that overlap count once, so a

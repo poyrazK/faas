@@ -169,19 +169,27 @@ func renderAnalyticsTelemetry(w io.Writer, complete *bool, gaps []string) {
 // renderAnalyticsValueFilter names the country or consumer a filtered answer
 // covers, and how many requests the platform kept without theirs.
 func renderAnalyticsValueFilter(w io.Writer, country, consumerID string, unlisted int64) {
-	what := "country"
 	switch {
 	case country != "":
 		_, _ = fmt.Fprintf(w, "Country:    %s only\n", country)
 	case consumerID != "":
-		what = "consumer"
 		_, _ = fmt.Fprintf(w, "Consumer:   %s only\n", consumerID)
 	default:
 		return
 	}
-	if unlisted > 0 {
-		_, _ = fmt.Fprintf(w, "  - %d requests in this window have no %s listed, so these totals may be up to that many short\n", unlisted, what)
+	renderAnalyticsUnlisted(w, "this window", consumerID, unlisted)
+}
+
+// renderAnalyticsUnlisted says by how much a filtered window can be short.
+func renderAnalyticsUnlisted(w io.Writer, window, consumerID string, unlisted int64) {
+	if unlisted == 0 {
+		return
 	}
+	what := "country"
+	if consumerID != "" {
+		what = "consumer"
+	}
+	_, _ = fmt.Fprintf(w, "  - %d requests in %s have no %s listed, so its totals may be up to that many short\n", unlisted, window, what)
 }
 
 func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) {
@@ -212,6 +220,7 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 		_, _ = fmt.Fprintf(w, "Previous:   %d requests (%s), errors %.2f%%, p95=%dms (%s to %s)\n",
 			p.Requests, analyticsChange(response.Requests, p.Requests), p.ErrorRatePct, p.P95MS,
 			analyticsWindowTime(p.From), analyticsWindowTime(p.Until))
+		renderAnalyticsUnlisted(w, "the previous window", response.ConsumerID, p.UnlistedRequests)
 	}
 	if len(response.Groups) == 0 {
 		_, _ = fmt.Fprintln(w, "Groups:     (none)")

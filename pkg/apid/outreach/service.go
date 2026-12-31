@@ -19,6 +19,12 @@ import (
 // Host is what outreach needs from apid.
 type Host interface {
 	Store() state.Store
+	// TenantsAllowed reports whether the account may use platform tenants,
+	// TenantByPath resolves the {id} tenant and LoadApp an app; on false
+	// they have written the problem.
+	TenantsAllowed(w http.ResponseWriter, acct state.Account) bool
+	TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool)
+	LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool)
 	// HealthEnabled and UpgradeSignalsEnabled report whether the account
 	// has the capability a trigger reads (§1).
 	HealthEnabled(acct state.Account) bool

@@ -153,17 +153,29 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 	}
 	defer func() { _ = os.RemoveAll(inputDir) }()
 	if err := stageStoredInputs(requestCtx, req, inputDir); err != nil {
+		if diskFull(err) {
+			return failedResult(started, e.now(), executionproto.FailureDiskFull), nil
+		}
 		return executionproto.Result{}, errors.New("execution file input staging failed")
 	}
 	if len(req.Files) != 0 {
 		if err := stageBundle(workdir, req.Entrypoint, req.Files); err != nil {
+			if diskFull(err) {
+				return failedResult(started, e.now(), executionproto.FailureDiskFull), nil
+			}
 			return executionproto.Result{}, errors.New("execution bundle staging failed")
 		}
 		sourcePath = filepath.Join(workdir, filepath.FromSlash(req.Entrypoint))
 	} else if err := writeGuestFile(sourcePath, []byte(req.Source)); err != nil {
+		if diskFull(err) {
+			return failedResult(started, e.now(), executionproto.FailureDiskFull), nil
+		}
 		return executionproto.Result{}, errors.New("execution source staging failed")
 	}
 	if err := writeGuestFile(inputPath, req.Input); err != nil {
+		if diskFull(err) {
+			return failedResult(started, e.now(), executionproto.FailureDiskFull), nil
+		}
 		return executionproto.Result{}, errors.New("execution input staging failed")
 	}
 	if err := writeGuestFile(resultPath, nil); err != nil {
@@ -298,12 +310,12 @@ func (e *Executor) handle(ctx context.Context, req executionproto.Request, stdou
 		}
 		// Interpreter syntax/runtime failures are caller-visible only as the
 		// fixed guest_error code. Their diagnostic text remains on stderr.
-		return failedResultWithUsage(started, e.now(), "guest_error", false, budget.Used()), nil
+		return failedResultWithUsage(started, e.now(), scratchFailure(workdir, "guest_error"), false, budget.Used()), nil
 	}
 
 	result, err := readResult(resultPath)
 	if err != nil {
-		return failedResultWithUsage(started, e.now(), "guest_error", false, budget.Used()), nil
+		return failedResultWithUsage(started, e.now(), scratchFailure(workdir, "guest_error"), false, budget.Used()), nil
 	}
 	if len(result)+budget.Used() > req.MaxOutput {
 		return failedResultWithUsage(started, e.now(), "output_limit", true, budget.Used()), nil

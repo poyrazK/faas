@@ -67,6 +67,8 @@ var cliTreeVerbs = []string{
 	"deny",
 	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
 	"rewind",
+	// choose: make another candidate of a fan-out its winner (ADR-20261224162000).
+	"choose",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
@@ -89,8 +91,8 @@ var cliTreeReadNouns = []string{
 	// `agent trace settings` shows where agents send their traces and what is
 	// left of the month (ADR-20261228150000).
 	"settings",
-	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
-	"calls", "listings", "earnings", "publisher",
+	// `market calls`, `listings`, `earnings`, `profit` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "profit", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",

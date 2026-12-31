@@ -15,9 +15,6 @@ import (
 // ErrStatusFilterUncovered gives.
 var ErrValueFilterUncovered = errors.New("analytics rollups do not cover the window of a country or consumer filter")
 
-// unknownCountry is the stored country of a request without one.
-const unknownCountry = "__unknown__"
-
 // ValueFilter keeps the requests of one country or one API consumer. The
 // zero value keeps every request. Each rollup row describes one dimension,
 // so the filter reads the rows of its own kind and cannot be crossed with a
@@ -53,12 +50,12 @@ func ParseValueFilter(country, consumerID string) (ValueFilter, error) {
 	case country != "" && consumerID != "":
 		return ValueFilter{}, fmt.Errorf("country and consumer_id cannot be combined")
 	case country != "":
-		if country == unknownCountry {
+		if country == requestanalytics.UnknownCountry {
 			return ValueFilter{Kind: requestanalytics.KindCountry, Value: country}, nil
 		}
 		code := strings.ToUpper(country)
 		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
-			return ValueFilter{}, fmt.Errorf("country must be a two-letter country code (US, DE) or %s", unknownCountry)
+			return ValueFilter{}, fmt.Errorf("country must be a two-letter country code (US, DE) or %s", requestanalytics.UnknownCountry)
 		}
 		return ValueFilter{Kind: requestanalytics.KindCountry, Value: code}, nil
 	case consumerID != "":

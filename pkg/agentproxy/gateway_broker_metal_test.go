@@ -38,6 +38,11 @@ const (
 	brokerHost       = "api.broker.test"
 	rulesOpenHost    = "rules.broker.test"
 	rulesShutHost    = "shut.broker.test"
+	npmHost          = "npm.broker.test"
+	modelHost        = "model.broker.test"
+	forwardedHost    = "orders.broker.test"
+	edgeAppHost      = "app.edge.test"
+	forwardHost      = "hook.example.com" // a forward takes public names only; the test resolves it
 	brokerValue      = "ghp_metalRealSecret42"
 	brokerPH         = "gregale_ph_metalbrokerabcdefghijklmnopqrstu"
 )
@@ -130,7 +135,7 @@ func brokerUpstreamCert(t *testing.T, dir string) (caFile, leafFile, keyFile str
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost, rulesOpenHost, rulesShutHost},
+	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost, rulesOpenHost, rulesShutHost, npmHost, modelHost, forwardedHost, forwardHost, edgeAppHost},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, &leafKey.PublicKey, caKey)
@@ -151,17 +156,19 @@ func brokerUpstreamCert(t *testing.T, dir string) (caFile, leafFile, keyFile str
 	return caFile, leafFile, keyFile
 }
 
-func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
-	gwRequire(t)
-	certDir := t.TempDir()
-	upstreamCA, leaf, key := brokerUpstreamCert(t, certDir)
-	// agentproxyd verifies brokered upstreams against the system roots,
-	// which Go reads from SSL_CERT_FILE; the child inherits it.
-	t.Setenv("SSL_CERT_FILE", upstreamCA)
-	g := newGatewayTopo(t)
-
+// startBrokerUpstream serves script on brokerUpstreamIP until the test ends.
+func (g *gwTopo) startBrokerUpstream(script, leaf, key string) {
+	t := g.t
+	t.Helper()
 	gwRun(t, "ip", "-n", g.inet, "addr", "add", brokerUpstreamIP+"/24", "dev", "eth0")
-	up := exec.Command("ip", "netns", "exec", g.inet, "python3", g.script("upstream.py", brokerUpstream), brokerUpstreamIP, leaf, key)
+	g.serveTLS(g.inet, brokerUpstreamIP, script, leaf, key)
+}
+
+// serveTLS runs script in ns on addr until the test ends.
+func (g *gwTopo) serveTLS(ns, addr, script, leaf, key string) {
+	t := g.t
+	t.Helper()
+	up := exec.Command("ip", "netns", "exec", ns, "python3", g.script("upstream.py", script), addr, leaf, key)
 	upOut, err := up.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +181,18 @@ func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
 	if line, _ := bufio.NewReader(upOut).ReadString('\n'); strings.TrimSpace(line) != "ready" {
 		t.Fatalf("upstream did not start: %q", line)
 	}
+}
+
+func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
+	gwRequire(t)
+	certDir := t.TempDir()
+	upstreamCA, leaf, key := brokerUpstreamCert(t, certDir)
+	// agentproxyd verifies brokered upstreams against the system roots,
+	// which Go reads from SSL_CERT_FILE; the child inherits it.
+	t.Setenv("SSL_CERT_FILE", upstreamCA)
+	g := newGatewayTopo(t)
+
+	g.startBrokerUpstream(brokerUpstream, leaf, key)
 
 	caPEM, caKeyPEM, err := agentproxy.NewSessionCA(gwSandbox, []string{brokerHost, rulesOpenHost, rulesShutHost}, time.Now(), time.Hour)
 	if err != nil {

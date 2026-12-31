@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"strings"
@@ -129,6 +130,9 @@ type SandboxAdmission struct {
 	// WebDomainLog asks vmmd for the session's domain log
 	// (ADR-20261117091026 §4), relayed to the WebDomains hook.
 	WebDomainLog bool
+	// TrafficLog asks vmmd for the session's traffic (ADR-20261228185458
+	// §4), relayed to the Traffic hook.
+	TrafficLog bool
 	// Browser boots a preset session with the sandbox browser running
 	// (ADR-20261116182615 §1).
 	Browser bool
@@ -535,6 +539,7 @@ type SandboxSpec struct {
 	EgressAllow  []string
 	EgressDeny   []string
 	WebDomainLog bool
+	TrafficLog   bool
 	// Snapshot restores the session from a warm snapshot of the same drives,
 	// machine and network mode (ADR-20261027090013 §12).
 	Snapshot *AgentRunSnapshot
@@ -746,6 +751,8 @@ type SandboxHooks struct {
 	ActionDone func(ctx context.Context, d SandboxActionDone) error
 	// WebDomains relays vmmd's domain log (ADR-20261117091026 §4).
 	WebDomains func(ctx context.Context, d []SandboxWebDomain) error
+	// Traffic relays the session's traffic as vmmd sent it.
+	Traffic func(ctx context.Context, t *vmmdpb.RunSandboxTraffic) error
 	// Paused and PauseRefused relay vmmd's answers to a pause
 	// (ADR-20261122132055 §2); the stream ends cleanly after Paused.
 	Paused       func(ctx context.Context, p SandboxPaused) error
@@ -881,6 +888,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 			}
 		}
 	}
+	r.placeWarmSnapshot(a, baseKey, &req)
 	r.placeVolume(ctx, &a, &req)
 	dedicated, err := r.placeStaticEgress(ctx, &a, &req)
 	if err != nil {
@@ -917,7 +925,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, TrafficLog: a.TrafficLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
 		CaptureBodies: a.CaptureBodies, PaymentFrames: a.PaymentFrames, SignedRequests: a.SignedRequests, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, PrivateDomains: a.PrivateDomains, Persistent: r.detachable(a),
@@ -938,15 +946,24 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	// snapshot would read that cold boot as a failed restore and drop a
 	// good snapshot for every other session.
 	held := shape
-	if !a.PinnedTemplateBuild && a.Volume.GB == 0 && len(a.NamedVolumes) == 0 {
+	if a.takesWarmSnapshot() {
 		spec.Snapshot, held = r.sessionSandboxSnapshot(ctx, shape, spec)
 	}
 	var method string
+	captured := false
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
 		method = b.Method
 		if booted != nil {
-			return booted(ctx, b)
+			if err := booted(ctx, b); err != nil {
+				return err
+			}
+		}
+		// The boot proves the shape boots. A session that takes no warm
+		// snapshot, or was offered one that did not restore, leaves the
+		// capture to its end.
+		if a.takesWarmSnapshot() && spec.Snapshot == nil && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() {
+			captured = r.captureBootedSandbox(ctx, placement.NodeID, shape, spec)
 		}
 		return nil
 	}
@@ -959,9 +976,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases. So
-	// does a Docker session that restored the snapshot without Docker.
+	// does a Docker session that restored the snapshot without Docker. One
+	// session captures once: not again if its boot already did.
 	proven := method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() || method != "" && held != shape
-	if !a.PinnedTemplateBuild && proven {
+	if !a.PinnedTemplateBuild && proven && !captured {
 		if target, claimed := r.claimSessionCapture(ctx, shape, spec); claimed {
 			capturing = true
 			go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, target, release)
@@ -1105,7 +1123,10 @@ var ErrNoVolumeWriteNode = errors.New("sched: no agent-pool node takes volume wr
 type SandboxVolumeWrite struct {
 	// PreferredNodeID held the volume last.
 	PreferredNodeID string
-	Request         *vmmdpb.WriteSandboxVolumeFilesRequest
+	// NodeIDs, when set, are the only nodes asked, in this order
+	// (PlaceSandboxVolumeWrite).
+	NodeIDs []string
+	Request *vmmdpb.WriteSandboxVolumeFilesRequest
 }
 
 type sandboxVolumeWriteRouter interface {
@@ -1119,6 +1140,56 @@ type sandboxVolumeWriteClient interface {
 // ErrVolumeWriteBusy: the node writes another volume's files now.
 var ErrVolumeWriteBusy = errors.New("sched: the node is writing another volume's files")
 
+// volumeWriteNodesMax is how many nodes a placed volume write may ask: each
+// may reach the account's volumes meanwhile.
+const volumeWriteNodesMax = 3
+
+// PlaceSandboxVolumeWrite is the nodes a volume write is to ask: the preferred
+// one while it takes work, then others of the pool, picked anew each time so
+// that a write tried again reaches nodes the last try did not.
+func (r *AgentRunner) PlaceSandboxVolumeWrite(ctx context.Context, preferred string) ([]string, error) {
+	nodes := r.volumeWriteNodes(ctx, preferred)
+	if len(nodes) == 0 {
+		return nil, ErrNoVolumeWriteNode
+	}
+	others := nodes
+	if nodes[0].ID == preferred {
+		others = nodes[1:]
+	}
+	rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
+	var ids []string
+	for _, n := range nodes[:min(len(nodes), volumeWriteNodesMax)] {
+		ids = append(ids, n.ID)
+	}
+	return ids, nil
+}
+
+// volumeWriteNodes is the agent pool, the preferred node first.
+func (r *AgentRunner) volumeWriteNodes(ctx context.Context, preferred string) []state.ComputeNode {
+	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
+	slices.SortStableFunc(nodes, func(a, b state.ComputeNode) int {
+		switch preferred {
+		case a.ID:
+			return -1
+		case b.ID:
+			return 1
+		}
+		return 0
+	})
+	return nodes
+}
+
+// placedVolumeNodes is those of the pool a write was placed on.
+func placedVolumeNodes(pool []state.ComputeNode, ids []string) []state.ComputeNode {
+	var out []state.ComputeNode
+	for _, id := range ids {
+		if i := slices.IndexFunc(pool, func(n state.ComputeNode) bool { return n.ID == id }); i >= 0 {
+			out = append(out, pool[i])
+		}
+	}
+	return out
+}
+
 // WriteSandboxVolumeFiles has the preferred node store the version, or the
 // first of the pool's that can. A busy one is passed over, and one that does
 // not answer has at most half the time left while others are untried. When
@@ -1128,16 +1199,10 @@ func (r *AgentRunner) WriteSandboxVolumeFiles(ctx context.Context, w SandboxVolu
 	if !ok {
 		return "", nil, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "the vmmd router does not support sandbox volumes")
 	}
-	nodes := agentPoolNodes(r.engine.activeNodesForCPU(ctx), r.pool)
-	slices.SortStableFunc(nodes, func(a, b state.ComputeNode) int {
-		switch w.PreferredNodeID {
-		case a.ID:
-			return -1
-		case b.ID:
-			return 1
-		}
-		return 0
-	})
+	nodes := r.volumeWriteNodes(ctx, w.PreferredNodeID)
+	if len(w.NodeIDs) > 0 {
+		nodes = placedVolumeNodes(nodes, w.NodeIDs)
+	}
 	err := ErrNoVolumeWriteNode
 	for {
 		var busy []state.ComputeNode
@@ -1252,7 +1317,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Docker:                spec.Docker,
 		PrivateDomains:        spec.PrivateDomains,
 		Task:                  sandboxTaskToProto(spec.Task),
-		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		EgressAllow:           spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog, TrafficLog: spec.TrafficLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom, DiskOnly: spec.DiskOnly,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -1388,6 +1453,10 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 		case event.GetWebDomains() != nil:
 			if hooks.WebDomains != nil {
 				err = hooks.WebDomains(ctx, sandboxWebDomainsFromProto(event.GetWebDomains()))
+			}
+		case event.GetTraffic() != nil:
+			if hooks.Traffic != nil {
+				err = hooks.Traffic(ctx, event.GetTraffic())
 			}
 		case event.GetPaused() != nil:
 			if hooks.Paused != nil {

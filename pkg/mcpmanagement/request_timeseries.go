@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/requestanalytics"
 )
 
 type requestTimeseriesArgs struct {
@@ -15,8 +16,8 @@ type requestTimeseriesArgs struct {
 	Route      string `json:"route,omitempty" jsonschema:"Exact unchanged native route label, at most 256 bytes, without query, fragment, controls or credentials. Native method prefixes are preserved. Supply together with method; omit both for app-wide series."`
 	Method     string `json:"method,omitempty" jsonschema:"GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS; normalized to uppercase. Required with route."`
 	Status     string `json:"status,omitempty" jsonschema:"Count only requests answered with this HTTP status code (404) or class (4xx, 5xx); combines with route and method."`
-	Country    string `json:"country,omitempty" jsonschema:"Count only requests from this two-letter country code (US). Cannot be combined with consumer_id, route, method or status."`
-	ConsumerID string `json:"consumer_id,omitempty" jsonschema:"Count only requests of this API consumer UUID. Cannot be combined with country, route, method or status."`
+	Country    string `json:"country,omitempty" jsonschema:"Count only requests from this two-letter country code (US), or __unknown__ for requests without one. Cannot be combined with consumer_id, route, method or status."`
+	ConsumerID string `json:"consumer_id,omitempty" jsonschema:"Count only requests of this API consumer UUID, or __anonymous__ for requests without one. Cannot be combined with country, route, method or status."`
 	Limit      int    `json:"limit,omitempty" jsonschema:"Maximum oldest-first hourly point prefix from 1 to 168; default 48. Output bound only; no native pagination, window change or query limit."`
 }
 
@@ -45,16 +46,20 @@ func analyticsValueFilter(args requestTimeseriesArgs) (country, consumerID strin
 	if args.Country != "" && args.ConsumerID != "" || args.Route != "" || args.Method != "" || args.Status != "" {
 		return "", "", invalid("invalid_argument", "supply only one of country and consumer_id, without route, method or status")
 	}
+	// The values analytics lists for requests without a consumer or country.
+	if args.ConsumerID == requestanalytics.AnonymousConsumer || args.Country == requestanalytics.UnknownCountry {
+		return args.Country, args.ConsumerID, nil
+	}
 	if args.ConsumerID != "" {
 		id, err := uuid.Parse(args.ConsumerID)
 		if err != nil {
-			return "", "", invalid("invalid_argument", "consumer_id must be an API consumer's UUID")
+			return "", "", invalid("invalid_argument", "consumer_id must be an API consumer's UUID or __anonymous__")
 		}
 		return "", id.String(), nil
 	}
 	country = strings.ToUpper(args.Country)
 	if len(country) != 2 || country[0] < 'A' || country[0] > 'Z' || country[1] < 'A' || country[1] > 'Z' {
-		return "", "", invalid("invalid_argument", "country must be a two-letter country code")
+		return "", "", invalid("invalid_argument", "country must be a two-letter country code or __unknown__")
 	}
 	return country, "", nil
 }

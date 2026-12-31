@@ -120,17 +120,17 @@ func TestRegistry(t *testing.T) {
 func TestLimiterCaps(t *testing.T) {
 	l := newLimiter(Caps{PerVM: 2, PerAccountDomain: 2, PerDomainFleet: 3})
 	a, b := netip.MustParseAddr("10.78.8.2"), netip.MustParseAddr("10.78.8.3")
-	r1, _ := l.acquire(a, "acct", "example.com")
-	r2, _ := l.acquire(a, "acct", "example.org")
-	if _, why := l.acquire(a, "acct", "example.net"); why != OutcomeCapVM {
+	r1, _ := l.acquire(a, "acct", "example.com", false)
+	r2, _ := l.acquire(a, "acct", "example.org", false)
+	if _, why := l.acquire(a, "acct", "example.net", false); why != OutcomeCapVM {
 		t.Fatalf("third from one VM = %q", why)
 	}
-	r3, _ := l.acquire(b, "acct", "example.com")
-	if _, why := l.acquire(b, "acct", "example.com"); why != OutcomeCapAccountDomain {
+	r3, _ := l.acquire(b, "acct", "example.com", false)
+	if _, why := l.acquire(b, "acct", "example.com", false); why != OutcomeCapAccountDomain {
 		t.Fatalf("third for one account and domain = %q", why)
 	}
-	r4, _ := l.acquire(b, "other", "example.com")
-	if _, why := l.acquire(netip.MustParseAddr("10.78.8.4"), "third", "example.com"); why != OutcomeCapDomainFleet {
+	r4, _ := l.acquire(b, "other", "example.com", false)
+	if _, why := l.acquire(netip.MustParseAddr("10.78.8.4"), "third", "example.com", false); why != OutcomeCapDomainFleet {
 		t.Fatalf("fourth for one domain = %q", why)
 	}
 	for _, r := range []func(){r1, r2, r3, r4, r4} {
@@ -167,6 +167,12 @@ func proxyHarness(t *testing.T, dst netip.AddrPort, caps Caps, block string) (di
 // proxyHarnessLog is proxyHarness with the connection log's lines.
 func proxyHarnessLog(t *testing.T, dst netip.AddrPort, caps Caps, block string) (dial func() net.Conn, registry *Registry, lines func() []map[string]any) {
 	t.Helper()
+	return proxyHarnessTraffic(t, dst, caps, block, nil)
+}
+
+// proxyHarnessTraffic is proxyHarnessLog counting into traffic.
+func proxyHarnessTraffic(t *testing.T, dst netip.AddrPort, caps Caps, block string, traffic *Traffic) (dial func() net.Conn, registry *Registry, lines func() []map[string]any) {
+	t.Helper()
 	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +204,7 @@ func proxyHarnessLog(t *testing.T, dst netip.AddrPort, caps Caps, block string) 
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upstream.Addr().String())
 		},
-		PeekTimeout: 2 * time.Second, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
+		PeekTimeout: 2 * time.Second, Traffic: traffic, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
 	p.Configure(caps)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -342,7 +348,7 @@ func TestProxyRefusesPastACapAndNonPublicDestinations(t *testing.T) {
 func TestRegistrationAPI(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	reg := testRegistry(&now)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	call := func(method, peer, addr, body string) int {
 		r := httptest.NewRequest(method, "/v1/registrations/"+addr, strings.NewReader(body))
 		r.RemoteAddr = peer + ":40000"
@@ -392,7 +398,7 @@ func TestAddressForMatchesTheGatewayNATMap(t *testing.T) {
 // the registration API, and surfaces a refusal.
 func TestClientRegistersThroughTheAPI(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "10.78.8.1:40000" // node fsn-2's tunnel address
 		h.ServeHTTP(w, r)

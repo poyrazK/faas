@@ -345,6 +345,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261223163000 web agents' live settings; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/webagents/queries.sql"
+    schema: "pkg/state/webagents/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/webagents/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261019102108 Data API usage; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/dataapiusage/queries.sql"
@@ -503,6 +515,7 @@ sql:
       - "pkg/state/agent_activity_queries.sql"
       - "pkg/state/agent_guardrail_queries.sql"
       - "pkg/state/agent_budget_queries.sql"
+      - "pkg/state/agent_plan_mandate_queries.sql"
       - "pkg/state/agent_undo_queries.sql"
       - "pkg/state/key_project_limit_queries.sql"
       - "pkg/state/keyed_replay_queries.sql"

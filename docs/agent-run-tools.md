@@ -576,6 +576,7 @@ that one's result is delivered.
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --pick escalate   # one at a time
 gregale agent run get RUN_ID   # the candidates, their cost and the winner
+gregale agent run compare RUN_ID   # what each try returned and changed
 ```
 
 The same in the API, as `fanout` on a run or on an agent version:
@@ -620,8 +621,9 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - A run of an agent you sell to your customers, charged to one of them, always
   runs once.
 - Continuing the run continues the winner. For `test`, Gregale keeps every try's
-  files until the fan-out ends, also when the agent keeps none. Then it keeps
-  only the winner's, which count toward your kept workspaces.
+  files until the fan-out ends, also when the agent keeps none. The winner's then
+  count toward your kept workspaces. The others' are deleted after 24 hours and
+  do not count.
 - If your account reaches its spend cap, no test, no judge and no further try
   start: a try without its test does not pass, and the cheapest try that passed
   wins. `escalate` also stops when the shared budget leaves too little for
@@ -630,6 +632,57 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
+
+### Choose another winner
+
+If you like another try better once the run has ended, make it the winner:
+
+```sh
+gregale agent run compare RUN_ID
+gregale agent run choose RUN_ID 2            # result, output files and follow-ups
+gregale agent run choose RUN_ID 2 --deliver  # and send its result
+```
+
+In the API, send `{"run_id": "TRY_RUN_ID", "deliver": true}` to
+`POST /v1/agent-runs/{id}/winner`. The run then shows `picked_by: person`, and the
+replaced winner as `automatic_winner_run_id`.
+
+- You can choose any try that ran to its end, also one that failed your `checks`
+  or `test`, and in a run where none passed. With `--deliver` its result is sent
+  without passing them, nor the agent's outcome checks.
+- Without `--deliver` nothing is sent again. With it, a pull request comment or
+  check is updated in place. An email, review or pull request is a new one, and
+  files in a bucket are written again; what the first winner sent stays. The
+  deliveries are listed on the try's own run.
+- The run's `state` does not change, and neither its webhook nor a workflow step
+  that waited for it hears of the new winner. A run where no try passed stays
+  `failed`, with the chosen try's result.
+- A follow-up can continue from a try that did not win for 24 hours after the run
+  ended. Choosing it in that time keeps its files as long as a winner's.
+- Statistics keep counting the winner that the fan-out picked itself.
+- Choosing the first winner again takes your choice back.
+
+To see which preset is worth its cost, compare them over the agent's runs:
+
+```sh
+gregale agent stats fixer --days 30
+```
+
+```
+Presets in runs with several tries
+PRESET       TRIES  PASSED  WON            SPEND PER PASS  MEDIAN
+codex        40     78%     21 of 40 runs  USD 0.12        1m4s
+claude-code  40     91%     16 of 40 runs  USD 0.31        1m22s
+```
+
+- `PASSED` leaves out tries that were stopped, cancelled or ended by Gregale.
+  `SPEND PER PASS` includes what the failed tries spent, and not what a test or
+  the judge took.
+- With `cheapest`, the preset that costs less wins more often. Compare `PASSED`
+  to see which one solves more tasks.
+- With `escalate`, a later preset only gets the tasks that the ones before it
+  failed, so its share looks worse than it is. To compare presets fairly, run
+  them side by side.
 
 ## Go back to a step
 
@@ -803,6 +856,9 @@ change can fix the failure. Nothing applies that prompt by itself. The run reads
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+An explanation that fails with `model_unavailable` got only errors from the model
+provider: check your integration's key and its credit.
 
 ### Test the suggested prompt
 

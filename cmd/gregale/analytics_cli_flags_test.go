@@ -197,6 +197,7 @@ func TestAnalyticsCountryAndConsumerFilters(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
 			Slug: "shop", GroupBy: "country", Country: q.Get("country"), ConsumerID: q.Get("consumer_id"), Requests: 9, UnlistedRequests: 4, Omitted: []string{"sampled_measures"},
+			Previous: &api.RequestAnalyticsPreviousPeriod{Requests: 9, UnlistedRequests: 7},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -216,6 +217,9 @@ func TestAnalyticsCountryAndConsumerFilters(t *testing.T) {
 		restore()
 		if code != 0 || path != tc.path || query != tc.query {
 			t.Fatalf("%v: exit %d, request %s?%s, want %s?%s", tc.args, code, path, query, tc.path, tc.query)
+		}
+		if !strings.HasSuffix(path, "/timeseries") && !strings.Contains(out.String(), "7 requests in the previous window have no ") {
+			t.Fatalf("%v: output lacks the previous window's unlisted requests:\n%s", tc.args, out.String())
 		}
 		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "Unavailable:") {
 			t.Fatalf("%v: output lacks %q:\n%s", tc.args, tc.want, out.String())

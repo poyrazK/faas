@@ -148,6 +148,9 @@ type CustomerAgentRun struct {
 	StartedAt         *time.Time              `json:"started_at,omitempty"`
 	FinishedAt        *time.Time              `json:"finished_at,omitempty"`
 	Charge            *CustomerAgentRunCharge `json:"charge,omitempty"`
+	// CanRate and Rating are set only when one finished run is read.
+	CanRate bool                 `json:"can_rate,omitempty"`
+	Rating  *CustomerAgentRating `json:"rating,omitempty"`
 }
 
 // CustomerAgentRunCharge is what a finished run cost; a run is charged
