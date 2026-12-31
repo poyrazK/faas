@@ -220,16 +220,23 @@ func resolveAgents(rest string) Subject {
 	case len(parts) < 3 || !canonicalUUID(parts[1]) || (parts[0] != "workspaces" && !canonicalUUID(parts[2])):
 		return unknown
 	}
+	last := parts[len(parts)-1]
+	if parts[0] != "workspaces" {
+		// Profile saves and recording segments are sealed (pkg/crashcrypt).
+		last = strings.TrimSuffix(last, sealedSuffix)
+	}
 	switch parts[0] {
 	case "workspaces":
-		// <account>/<snapshot>
-		if len(parts) == 3 && canonicalUUID(parts[2]) {
+		// <account>/<snapshot>/<reservation>.tar.gz, or <account>/<snapshot>.tar.gz
+		// for a direct upload (agents.ValidSandboxSnapshotKey).
+		id, ok := strings.CutSuffix(last, ".tar.gz")
+		if ok && canonicalUUID(id) && (len(parts) == 3 || len(parts) == 4 && canonicalUUID(parts[2])) {
 			return Subject{Class: ClassSandboxArchive, ID: parts[1]}
 		}
 	case "browser-profiles":
 		// <account>/<profile>/<save>.tar.gz
 		if len(parts) == 4 {
-			if save, ok := strings.CutSuffix(parts[3], ".tar.gz"); ok && canonicalUUID(save) {
+			if save, ok := strings.CutSuffix(last, ".tar.gz"); ok && canonicalUUID(save) {
 				return Subject{Class: ClassBrowserProfile, ID: parts[1], Object: parts[2]}
 			}
 		}
@@ -237,7 +244,7 @@ func resolveAgents(rest string) Subject {
 		// <account>/<session>/<segment>.seg. A segment's retry reuses its
 		// key, so these may be replaced.
 		if len(parts) == 4 {
-			if n, ok := strings.CutSuffix(parts[3], ".seg"); ok && len(n) == 6 && strings.Trim(n, "0123456789") == "" {
+			if n, ok := strings.CutSuffix(last, ".seg"); ok && len(n) == 6 && strings.Trim(n, "0123456789") == "" {
 				return Subject{Class: ClassSandboxAccount, ID: parts[1]}
 			}
 		}

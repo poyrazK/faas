@@ -257,6 +257,12 @@ of hosted agent runs, and the images built from an agent's folder.
 - **agentd sweeps context images.** The object GC deletes only classes it knows,
   so a deferred image delete would have dropped the row and left the object.
   builderd skips its sweep on nodes that defer deletes.
+- **agentd deletes a failed archive.** A node reports a workspace, profile save
+  or segment it gave up on after writing it, and its own delete is deferred and
+  then refused by the object GC. agentd deletes the object before it drops the
+  reservation, and keeps the reservation for the sweep if it cannot.
+- Profile saves and encrypted segments are stored under the key plus `.age`
+  (`pkg/crashcrypt`), which resolves like the key.
 - Other `agents/` keys (checkpoints, outputs, conversation files, checkout
   references) are written and read on the control plane, and stay refused.
 - Grants are audited as `sandbox_account`, under the owning account, and count

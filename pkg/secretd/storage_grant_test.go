@@ -14,7 +14,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretd"
+	"github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/volbackup"
@@ -425,10 +427,10 @@ func TestGrantStorageObjects_SandboxVolumes(t *testing.T) {
 func TestGrantStorageObjects_AgentFiles(t *testing.T) {
 	const profile, id = depA, depB
 	sum := strings.Repeat("ab", 32)
-	workspace := "agents/workspaces/" + acctS + "/" + id
+	workspace := agents.SandboxSnapshotReservationKey(acctS, profile, id)
 	artifact := "agent-artifacts/" + acctS + "/" + id
-	segment := "agents/browser-recordings/" + acctS + "/" + id + "/000001.seg"
-	save := "agents/browser-profiles/" + acctS + "/" + profile + "/" + id + ".tar.gz"
+	segment := agents.BrowserRecordingSegmentKey(acctS, id, 1) + crashcrypt.Suffix
+	save := agents.BrowserProfileSaveKey(acctS, profile, id) + crashcrypt.Suffix
 	input := "agents/inputs/images/" + acctS + "/" + sum + ".img"
 	image := "agent-contexts/" + acctS + "/images/src/" + sum + ".ext4"
 	archive := "agent-contexts/" + acctS + "/archives/" + sum + ".tar.gz"
