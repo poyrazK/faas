@@ -6,6 +6,9 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
 func TestAgentEgressConfigFromEnv(t *testing.T) {
@@ -100,5 +103,34 @@ func TestAgentEgressIPv6FromEnv(t *testing.T) {
 		AgentGatewayUplinkCIDR6: "fd64:fa02::a4f:ff05/126"}, netip.MustParsePrefix("10.100.0.0/16"), false)
 	if u := policy.AgentGatewayUplink; u == nil || u.Prefix6.String() != "fd64:fa02::a4f:ff04/126" {
 		t.Fatalf("AgentGatewayUplink = %+v", u)
+	}
+}
+
+// adr: 20261230090000 — only a node with its own gateway, proxy and entry
+// address gives each sandbox an edge address.
+func TestWithAgentEdge(t *testing.T) {
+	edges := []netip.Addr{netip.MustParseAddr("51.1.1.1")}
+	for name, tc := range map[string]struct {
+		proxy     bool
+		dedicated *fcvm.AgentDedicatedEgress
+		edges     []netip.Addr
+		want      bool
+	}{
+		"node gateway":       {true, &fcvm.AgentDedicatedEgress{}, edges, true},
+		"no proxy":           {false, &fcvm.AgentDedicatedEgress{}, edges, false},
+		"gateway elsewhere":  {true, nil, edges, false},
+		"private entry":      {true, &fcvm.AgentDedicatedEgress{}, []netip.Addr{netip.MustParseAddr("172.31.5.10")}, false},
+		"no entry addresses": {true, &fcvm.AgentDedicatedEgress{}, nil, false},
+	} {
+		cfg := fcvm.AgentEgressConfig{Dedicated: tc.dedicated}
+		client := &agentproxy.Client{}
+		if tc.proxy {
+			cfg.Proxy = client
+		}
+		withAgentEdge(&cfg, tc.edges)
+		routed := cfg.Dedicated != nil && cfg.Dedicated.EdgeSources.IsValid()
+		if routed != tc.want || (len(client.EdgeAddrs) > 0) != tc.want {
+			t.Errorf("%s: routed %t, announced %v", name, routed, client.EdgeAddrs)
+		}
 	}
 }

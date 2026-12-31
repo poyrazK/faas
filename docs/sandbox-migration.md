@@ -159,7 +159,7 @@ A task needs a prebuilt image or a `Dockerfile`. For a `Dockerfile`, add `--ek b
 
 ## Batch create
 
-`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 2, Pro 5, Scale 20, the plan's running sessions, since the clients wait for every session of a batch to run).
+`POST /v1/sandboxes:batch_create` with a create's body plus `count` starts `count` sessions alike in one call, for eval harnesses. It answers `{ "sandboxes": [...] }`, each with its token. The batch is admitted whole or not at all: if the queued or persistent cap would be reached partway, no session starts and the answer is the same `agent_limit` problem as one create's. `count` is at most `SandboxBatchCreateMax` (Hobby 5, Pro 20, Scale 50, the plan's running sessions, since the clients wait for every session of a batch to run).
 
 In the clients: `Sandbox.createMany(5, 'base', opts)` (TypeScript) and `Sandbox.create_many(5, "base", **opts)` (Python) take create's options and return the sessions once they all run; `client.createMany(5, { manifest })` in `@gregale/agents-sandbox`; `gregale sandbox session create --count 5` in the CLI. If one session of the batch fails to start, the clients close the whole batch and throw.
 
@@ -326,7 +326,7 @@ A persistent session keeps its memory and its `/workspace` volume when it pauses
 
 ```json
 POST /v1/sandboxes
-{ "preset": "codex", "kind": "persistent", "volume_gb": 20, "vcpu": 2, "ram_mb": 4096 }
+{ "preset": "codex", "kind": "persistent", "volume_gb": 5, "vcpu": 2, "ram_mb": 4096 }
 ```
 
 | Call | What it does |
@@ -335,7 +335,7 @@ POST /v1/sandboxes
 | `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
 | `POST /v1/sandboxes/{id}/checkpoints` `{ "name": "warm-env" }` | Saves a running session as a reusable checkpoint: its memory, root filesystem and `/workspace` volume are captured without stopping it. `POST /v1/sandboxes` `{ "checkpoint": "warm-env" }` starts one session from it, and `POST /v1/sandbox-checkpoints/warm-env/start` `{ "count": 10 }` starts many, with installed packages and running processes in place, for as long as the checkpoint exists. The session must have no session environment variables set (`session_env_set` otherwise). The checkpoint is `saving` until its capture is in object storage, then `ready`; its `stored_bytes` bill as sandbox storage until `DELETE /v1/sandbox-checkpoints/warm-env`. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md) |
-| `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
+| `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 10 }` | Grows the volume |
 | `PATCH /v1/sandboxes/{id}` `{ "paused_retention_s": 15552000 }` | Keeps the session 180 days while paused; see below |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
@@ -344,7 +344,7 @@ POST /v1/sandboxes
   - A session paused for a long time may resume without its memory (`resumed_cold`): a memory capture restores only on the platform version that made it. The files in `/workspace` are kept.
   - In the clients: `lifecycle: { pausedRetentionMs }` and `setPausedRetention(ms)` in `@gregale/sandbox-e2b`, `lifecycle={"paused_retention": seconds}` and `set_paused_retention(seconds)` in Python; `null` / `None` keeps the session until you kill it, as in E2B. **Unlike E2B, a session that sets nothing is deleted after the plan's days.** `pausedRetentionS` and `session.setPausedRetention(seconds)` in `@gregale/agents-sandbox`; `gregale sandbox session create --kind persistent --paused-retention 180d` and `gregale sandbox session update <id> --paused-retention 180d`.
 - **Filesystem pause** (off until it is switched on; `sandbox_unsupported` until then). A pause with `mode: "filesystem"` keeps the root filesystem and `/workspace` without the memory, so it takes about the same time whatever the session's memory. The resume is a fresh boot (`resumed_cold`): installed packages and files are there; processes and session environment variables are not, nor is `/tmp` unless the session started from an image or a template, and a template's start commands run again. Finish writing files before you pause. If the session cannot flush its files, its memory is kept too, and `pause_mode` in the view says `full`. Pauses on idle always keep the memory.
-- Plan limits: `SandboxPersistentMax` persistent sessions per account, `SandboxVolumeMaxGB` per volume (10 GB by default), `SandboxPersistentRAMMBMax` and `SandboxPersistentVCPUMax` per session, `SandboxForkMax` forks per request. Free has none.
+- Plan limits: `SandboxPersistentMax` persistent sessions per account, `SandboxVolumeMaxGB` per volume (Hobby 5, Pro 10, Scale 20 GB; 5 GB by default), `SandboxPersistentRAMMBMax` and `SandboxPersistentVCPUMax` per session, `SandboxForkMax` forks per request. Free has none.
 - Sessions above 4 GB or 2 vCPUs run on large nodes only.
 - The volume is backed up every 10 minutes while the session runs and at each pause. If the node is lost while the session runs, the session loses its memory since its last pause and up to the last 10 minutes of `/workspace` writes; it resumes from its last pause in object storage, or boots fresh on its newest volume backup (`resumed_cold`).
 - Forks share what was in memory at the capture: files in `/tmp`, caches, and random state a process seeded itself. A process that keeps its own random generator must reseed it in each fork.

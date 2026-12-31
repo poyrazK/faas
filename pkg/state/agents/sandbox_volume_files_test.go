@@ -335,11 +335,12 @@ func TestSandboxVolumeUploadLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Files over one version's bytes wait for the next one.
-	for range 5 {
-		receiveUpload(t, s, "data", "/big", int64(api.SandboxVolumeUploadMaxBytes))
+	const want = 4
+	for range want + 1 {
+		receiveUpload(t, s, "data", "/big", int64(api.SandboxVolumeUploadBatchBytes/want))
 	}
 	job, ok, err := s.ClaimSandboxVolumeUploads(ctx)
-	if want := api.SandboxVolumeUploadBatchBytes / api.SandboxVolumeUploadMaxBytes; err != nil || !ok || len(job.Uploads) != want {
+	if err != nil || !ok || len(job.Uploads) != want {
 		t.Fatalf("claimed %d uploads, want %d (%v)", len(job.Uploads), want, err)
 	}
 	// Every upload failed: there is no version.
@@ -374,6 +375,9 @@ func TestSandboxVolumeUploadLimits(t *testing.T) {
 	var limit *agents.LimitError
 	if _, err := s.BeginSandboxVolumeUpload(ctx, account, "data", "/a", 0o644); !errors.As(err, &limit) || limit.Limit != "SandboxVolumeUploadsPendingMax" {
 		t.Fatalf("over the cap: %v", err)
+	}
+	if _, err := s.EditSandboxVolumeFiles(ctx, account, "data", agents.SandboxVolumeEdit{Operation: "delete", Path: "/a"}); !errors.As(err, &limit) {
+		t.Fatalf("a delete over the cap: %v", err)
 	}
 }
 
@@ -657,5 +661,79 @@ func TestSandboxVolumeUploadReceivedWhileLocked(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, agents.ErrNamedVolumeUploading) {
 		t.Fatalf("a rollback past an upload: %v", err)
+	}
+}
+
+// adr: 20261228053000 amendment 1 — a delete, a move and a new directory are
+// claimed with the uploads in the order they came, and hold a writer up as
+// uploads do; the claim records the nodes that may write it.
+func TestSandboxVolumeEdits(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	vol, _ := storedVolume(t, pool, s, "data", 1)
+	first := receiveUpload(t, s, "data", "/a", 10)
+	want := []string{first.ID}
+	for _, e := range []agents.SandboxVolumeEdit{
+		{Operation: "move", Path: "/a", ToPath: "/b/c"},
+		{Operation: "delete", Path: "/old", Recursive: true},
+		{Operation: "mkdir", Path: "/new", Mode: 0o755},
+	} {
+		u, err := s.EditSandboxVolumeFiles(ctx, account, "data", e)
+		if err != nil || u.State != "pending" || u.VolumeID != vol.ID || u.Operation != e.Operation || u.Path != e.Path || u.ToPath != e.ToPath ||
+			u.Recursive != e.Recursive || u.SizeBytes != 0 {
+			t.Fatalf("%s = %+v, %v", e.Operation, u, err)
+		}
+		want = append(want, u.ID)
+	}
+	if _, err := s.EditSandboxVolumeFiles(ctx, uuid.NewString(), "data", agents.SandboxVolumeEdit{Operation: "delete", Path: "/a"}); !errors.Is(err, agents.ErrNamedVolumeNotFound) {
+		t.Fatalf("another account's volume: %v", err)
+	}
+	if v, _ := s.SandboxNamedVolume(ctx, account, "data"); v.PendingUploads != 4 {
+		t.Fatalf("pending = %d", v.PendingUploads)
+	}
+	attach := func() (agents.Sandbox, error) {
+		return s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Volumes: []agents.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agents.SandboxVolumeRW}}}))
+	}
+	if _, err := attach(); !errors.Is(err, agents.ErrNamedVolumeUploading) {
+		t.Fatalf("writer meanwhile: %v", err)
+	}
+	job, ok, err := s.ClaimSandboxVolumeUploads(ctx)
+	if err != nil || !ok || !slices.Equal(job.IDs(), want) || job.Uploads[1].ToPath != "/b/c" || !job.Uploads[2].Recursive || job.Uploads[3].Operation != "mkdir" {
+		t.Fatalf("claim = %+v, %v, %v", job, ok, err)
+	}
+	writers := func() (out []string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT writer_node_ids FROM sandbox_volume_uploads WHERE id=$1`, first.ID).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if err := s.PlaceSandboxVolumeUploads(ctx, job, []string{"n1", "n2"}); err != nil || !slices.Equal(writers(), []string{"n1", "n2"}) {
+		t.Fatalf("placed = %v, %v", writers(), err)
+	}
+	// Claimed again after the claim ran out: the nodes of the first may no
+	// longer be placed, nor count.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_volume_uploads SET claimed_until=now()-interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PlaceSandboxVolumeUploads(ctx, job, []string{"n1"}); err == nil {
+		t.Fatal("placed past the claim")
+	}
+	again, ok, err := s.ClaimSandboxVolumeUploads(ctx)
+	if err != nil || !ok || len(writers()) != 0 {
+		t.Fatalf("second claim = %v, %v, writers %v", ok, err, writers())
+	}
+	if err := s.PlaceSandboxVolumeUploads(ctx, job, []string{"n1"}); err == nil {
+		t.Fatal("the first claim placed the second")
+	}
+	if done, err := s.FinishSandboxVolumeUploads(ctx, again, agents.SandboxVolumeUploadResult{VersionID: uuid.NewString(), NodeID: "n1", SizeBytes: 1, DataChunks: 1}); err != nil || !done {
+		t.Fatalf("finish = %v, %v", done, err)
+	}
+	if _, err := attach(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EditSandboxVolumeFiles(ctx, account, "data", agents.SandboxVolumeEdit{Operation: "delete", Path: "/a"}); !errors.Is(err, agents.ErrNamedVolumeInUse) {
+		t.Fatalf("under a writer: %v", err)
 	}
 }

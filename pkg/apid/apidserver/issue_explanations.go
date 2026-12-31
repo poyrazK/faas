@@ -120,7 +120,7 @@ func (s *server) issueExplanationInput(ctx context.Context, acct state.Account, 
 	if err != nil {
 		return agents.IssueToExplain{}, err
 	}
-	out := agents.IssueToExplain{AppID: app.ID, Input: issues.ExplanationInput{Evidence: issues.BuildEvidence(detail, first, issues.ExplanationEvidenceLimits)}}
+	out := agents.IssueToExplain{AppID: app.ID, Input: issues.ExplanationInput{Evidence: issues.BuildEvidence(detail, first, issues.ExplanationEvidenceLimits), BrowserReported: issueHasBrowserEvidence(detail)}}
 	if first != nil {
 		out.Input.PreviousRelease = s.issueReleaseBefore(ctx, app.ID, first.DeploymentID)
 	}

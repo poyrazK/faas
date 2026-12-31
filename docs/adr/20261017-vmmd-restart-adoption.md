@@ -1406,3 +1406,23 @@ receiver after adoption and reads its answer through the guest's socket.
 An adopted sandbox session's lease also gets its guest CLI identity back, which
 its CLI port needs.
 Guests adopted by an older vmmd get their channels back at the next restart.
+
+### Guest lookups failed during a planned restart (2026-12-29)
+
+The node's DNS server (gatewayd-internal) asks vmmd who owns each query and then
+to open the answer's addresses. Neither call waited for the successor. For the
+one to two seconds of a planned restart a web-mode guest's lookup was refused,
+and any other guest got an answer whose addresses stayed closed to it. It was
+found on production through a code run that named a host.
+
+Both calls are now held like the forwards (`restartHoldClient`): retried while
+the node's notice is active, with one retry after it. Asking for the owner has
+3 s of its own, apart from the upstream's 2 s, so the hold leaves the lookup its
+full time. A lookup that uses up both takes 5 s, when a guest's resolver asks
+again. A crash sets no notice and fails after one retry.
+
+The successor gives every adopted guest a new network generation
+(ADR-20261104160000), so it refuses the answer of a lookup that began before the
+restart. gatewayd-internal then asks for the owner once more and grants to the
+new generation if the same instance and app still hold the address. Any other
+owner stays refused, and vmmd checks its egress policy again on that grant.
