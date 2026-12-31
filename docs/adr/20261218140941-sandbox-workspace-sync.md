@@ -755,6 +755,20 @@ repository reads the same files as before.
   break or is not UTF-8 were already left out; they are named now too. A watch
   syncs an unreadable file or directory once it can be read.
 
+### Line endings (amendment 26, 2026-12-31)
+
+Files sync as they are on disk. With `core.autocrlf=true` (usual on Windows)
+text files hold CRLF here, and Git in the sandbox, without that setting, showed
+every one as changed; an agent's `git commit -a` rewrote them all. The sandbox's
+repository now gets the local values of `core.autocrlf` and `core.eol` (`crlf`
+for an unset `core.eol` on Windows) before its first checkout, which then
+writes the same bytes as here, and with each later sync that follows the local
+HEAD, so a repository synced before is repaired by the next one. For that the
+script also writes the index entries of files Git calls modified again, with the
+same content: Git takes a file for changed when its size is not the one in the
+index, without reading it. What is staged there stays staged. A setting that
+is not set here is left alone there. No file is converted by the sync itself.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
