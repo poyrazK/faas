@@ -31,6 +31,9 @@ func (r *Runner) WithCacheRetention(reader state.NodeCacheRetentionReader) *Runn
 	if owned, ok := reader.(state.NodeOwnedSnapshotStore); ok {
 		r.owned = owned
 	}
+	if retired, ok := reader.(state.RetiredLayerReader); ok {
+		r.retired = retired
+	}
 	return r
 }
 
@@ -157,13 +160,14 @@ func (r *Runner) sweepCache(ctx context.Context, now time.Time) {
 			r.log.Warn("snapshothipd: node cache list failed", "node_id", r.nodeID, "err", err)
 			continue
 		}
-		var captures, releases int
+		retired := r.readRetiredLayers(ctx, cache, entries, ret.LiveLayers, now)
+		var captures, releases, layers int
 		var bytes int64
 		for _, e := range entries {
 			if ctx.Err() != nil {
 				return
 			}
-			if !d.removable(e) {
+			if !retired[e.Key] && !d.removable(e) {
 				continue
 			}
 			if err := cache.EvictLocal(e.Key); err != nil {
@@ -171,15 +175,18 @@ func (r *Runner) sweepCache(ctx context.Context, now time.Time) {
 				continue
 			}
 			bytes += e.AllocatedBytes
-			if strings.HasPrefix(e.Key, "snap/") {
+			switch {
+			case retired[e.Key]:
+				layers++
+			case strings.HasPrefix(e.Key, "snap/"):
 				captures++
-			} else {
+			default:
 				releases++
 			}
 		}
-		if captures+releases > 0 {
+		if captures+releases+layers > 0 {
 			r.log.Info("snapshothipd: node cache swept", "node_id", r.nodeID,
-				"snapshot_objects", captures, "runtime_release_bases", releases, "bytes", bytes)
+				"snapshot_objects", captures, "runtime_release_bases", releases, "retired_layers", layers, "bytes", bytes)
 		}
 		// The other daemons sharing this cache leave live captures and layers
 		// to the eviction owner, so the owner holds the budget and the
@@ -188,6 +195,36 @@ func (r *Runner) sweepCache(ctx context.Context, now time.Time) {
 			r.log.Warn("snapshothipd: node cache budget enforcement failed", "node_id", r.nodeID, "err", err)
 		}
 	}
+}
+
+// readRetiredLayers returns the cached app layers that were deleted from
+// shared storage more than api.RetiredLayerCacheGrace ago. Their keys can
+// never be used again, so the copy is only dead weight. A layer of a live
+// snapshot or one the parent has not been given yet is never returned, and a
+// failed read returns none.
+func (r *Runner) readRetiredLayers(ctx context.Context, cache *storage.LocalCacheBackend, entries []storage.CachedEntry, live map[string]bool, now time.Time) map[string]bool {
+	if r.retired == nil {
+		return nil
+	}
+	var keys []string
+	for _, e := range entries {
+		if (strings.HasPrefix(e.Key, "apps/") || strings.HasPrefix(e.Key, "layers/")) && !live[e.Key] && !cache.LocalOnly(e.Key) {
+			keys = append(keys, e.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	found, err := r.retired.RetiredLayerArtifactKeys(ctx, keys, now.Add(-api.RetiredLayerCacheGrace))
+	if err != nil {
+		r.log.Warn("snapshothipd: retired layer read failed; no layer removed", "node_id", r.nodeID, "err", err)
+		return nil
+	}
+	out := make(map[string]bool, len(found))
+	for _, key := range found {
+		out[key] = true
+	}
+	return out
 }
 
 // readOwned reads the live snapshots of the apps this node owns. A failed

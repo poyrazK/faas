@@ -5343,8 +5343,14 @@ const (
 	// to a deployment that is not failed or cancelled, or that a runtime
 	// upgrade targets.
 	RuntimeReleaseCacheGrace = 24 * time.Hour
+	// RetiredLayerCacheGrace is how long after an app layer was deleted from
+	// shared storage a node keeps its cached copy (ADR-20261114182830
+	// amendment 2026-12-31). A deleted layer's key can never be used again;
+	// the grace only leaves a day to notice a wrong deletion.
+	RetiredLayerCacheGrace = 24 * time.Hour
 	// NodeCacheSweepInterval is how often a compute node removes cached
-	// snapshot captures and runtime release bases nothing needs any more.
+	// snapshot captures, runtime release bases and deleted app layers nothing
+	// needs any more.
 	NodeCacheSweepInterval = 10 * time.Minute
 	// OwnedSnapshotRefetchAfter is how long a node waits before it fetches
 	// again a live snapshot of an app it owns that its cache evicted
