@@ -1,4 +1,4 @@
--- filename: 20261230105946300_job_volumes.sql
+-- filename: 20261231083204300_job_volumes.sql
 -- migration-compat: expand
 
 -- +goose Up
