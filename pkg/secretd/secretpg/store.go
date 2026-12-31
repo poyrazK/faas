@@ -544,6 +544,60 @@ func (s *Store) NodeWritesSandboxVolumeOf(ctx context.Context, accountID, nodeID
 	return ok, nil
 }
 
+// NodeHoldsBrowserProfile implements secretd.StorageGrantStore.
+func (s *Store) NodeHoldsBrowserProfile(ctx context.Context, accountID, profileID, nodeID string, write bool) (bool, error) {
+	account, aerr := pgUUID(accountID)
+	profile, perr := pgUUID(profileID)
+	if aerr != nil || perr != nil || nodeID == "" {
+		return false, nil //nolint:nilerr // a malformed id holds nothing
+	}
+	ok, err := s.q.NodeHoldsBrowserProfile(ctx, s.db, sqlc.NodeHoldsBrowserProfileParams{ProfileID: profile, AccountID: account,
+		NodeID: nodeID, Write: write})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node holds browser profile: %w", err)
+	}
+	return ok, nil
+}
+
+// NodeRunsAgentRunOf implements secretd.StorageGrantStore.
+func (s *Store) NodeRunsAgentRunOf(ctx context.Context, accountID, nodeID string) (bool, error) {
+	account, err := pgUUID(accountID)
+	if err != nil || nodeID == "" {
+		return false, nil //nolint:nilerr // a malformed id runs nothing
+	}
+	ok, err := s.q.NodeRunsAgentRunOf(ctx, s.db, sqlc.NodeRunsAgentRunOfParams{AccountID: account, NodeID: nodeID})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node runs agent run: %w", err)
+	}
+	return ok, nil
+}
+
+// NodeRunsAgentImageOf implements secretd.StorageGrantStore.
+func (s *Store) NodeRunsAgentImageOf(ctx context.Context, appID, nodeID string) (bool, error) {
+	app, err := pgUUID(appID)
+	if err != nil || nodeID == "" {
+		return false, nil //nolint:nilerr // a malformed id runs nothing
+	}
+	ok, err := s.q.NodeRunsAgentImageOf(ctx, s.db, sqlc.NodeRunsAgentImageOfParams{AppID: app, NodeID: nodeID})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node runs agent image: %w", err)
+	}
+	return ok, nil
+}
+
+// NodeBuildsAgentContextOf implements secretd.StorageGrantStore.
+func (s *Store) NodeBuildsAgentContextOf(ctx context.Context, accountID, nodeName string) (bool, error) {
+	account, err := pgUUID(accountID)
+	if err != nil || nodeName == "" {
+		return false, nil //nolint:nilerr // a malformed id builds nothing
+	}
+	ok, err := s.q.NodeBuildsAgentContextOf(ctx, s.db, sqlc.NodeBuildsAgentContextOfParams{AccountID: account, NodeName: nodeName})
+	if err != nil {
+		return false, fmt.Errorf("secretpg: node builds agent context: %w", err)
+	}
+	return ok, nil
+}
+
 // RecordStorageGrant implements secretd.StorageGrantStore.
 func (s *Store) RecordStorageGrant(ctx context.Context, r secretd.StorageGrantRecord) error {
 	node, err := pgUUID(r.NodeID)

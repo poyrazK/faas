@@ -32,6 +32,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/qualificationwire"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -669,6 +670,9 @@ type AppSpec struct {
 	// Additive per ADR-016.
 	StaticEgressIP       string
 	StaticEgressExcluded bool
+	// Volumes are the named volume versions the deployment reads, in drive
+	// order (ADR-20261228093500).
+	Volumes []agentstore.DeploymentVolume
 }
 
 // SnapshotRef points at the snapshot to restore from and the Firecracker
@@ -852,6 +856,9 @@ func (c *VMMClient) CreateColdBoot(ctx context.Context, instance string, app App
 	if err := c.requireSecretAliasSupport(ctx, app); err != nil {
 		return nil, err
 	}
+	if err := c.requireAppVolumeSupport(ctx, app); err != nil {
+		return nil, err
+	}
 	// issue #517: lift correlation fields (wake_id, app_id, etc.)
 	// from the engine's bootCtx onto both the gRPC outbound
 	// metadata (for vmmd's slog correlation) and the proto
@@ -939,6 +946,7 @@ func (c *VMMClient) JobColdBoot(ctx context.Context, spec JobVmmSpec) (JobVmmRes
 		LeaseToken:             spec.LeaseToken,
 		QualificationExecution: execution,
 		SealedEnv:              sealedSecretsToProto(spec.SealedEnvEntries),
+		Volumes:                jobVolumesToProto(spec.Volumes),
 		SecretsAppId:           spec.SecretsAppID,
 	}
 	request.ImageProcess, request.ProcessUser, request.ProcessWorkdir = spec.ImageProcess, spec.ProcessUser, spec.ProcessWorkdir
@@ -1268,6 +1276,9 @@ func (c *VMMClient) createFromSnapshot(ctx context.Context, instance string, app
 		return nil, err
 	}
 	if err := c.requireSecretAliasSupport(ctx, app); err != nil {
+		return nil, err
+	}
+	if err := c.requireAppVolumeSupport(ctx, app); err != nil {
 		return nil, err
 	}
 	// issue #517: see CreateColdBoot above for the rationale.
@@ -2209,6 +2220,7 @@ func (a AppSpec) toProto() *vmmdpb.AppSpec {
 		PrivateNetworkId:           a.PrivateNetworkID,
 		PrivateNetworkAddress:      a.PrivateNetworkAddress,
 		PrivateNetworkAllowedCidrs: a.PrivateNetworkAllowedCIDRs,
+		Volumes:                    appVolumesToProto(a.Volumes),
 	}
 	for _, rule := range a.PrivateNetworkFirewallRules {
 		out.PrivateNetworkFirewallRules = append(out.PrivateNetworkFirewallRules, &vmmdpb.PrivateNetworkFirewallRule{

@@ -29,7 +29,7 @@ import (
 const fanoutHarness = `#!/usr/bin/env node
 const fs=require("fs"),me=require("path").basename(process.argv[1]),args=process.argv.slice(2),text=args.join("\n");
 const read=f=>fs.readFileSync(f,"utf8").trim();
-const dir=require("os").homedir()+"/.claude/projects/work",session=dir+"/session.jsonl";
+const dir=require("os").homedir()+(me==="opencode"?"/.local/share/opencode":"/.claude/projects/work"),session=dir+"/session.jsonl";
 const done=r=>{fs.mkdirSync("/work/output",{recursive:true});fs.writeFileSync("/work/output/result.json",JSON.stringify(r))};
 (async()=>{const status=(await fetch(process.env.ANTHROPIC_BASE_URL+"/v1/messages",{method:"POST",headers:{"content-type":"application/json",
 "anthropic-version":"2023-06-01","x-api-key":"relay"},body:JSON.stringify({model:"claude-haiku-4-5",max_tokens:8,messages:[{role:"user",content:"ping"}]})})).status;
@@ -77,7 +77,7 @@ func (f fanoutTest) run(prompt string, fanout api.AgentFanout) (api.AgentRun, ma
 }
 
 // requireWinner checks that the run ended with the winner's outputs, and that
-// only the winner's files are still kept.
+// the winner's files are kept for longer than the day the others' are.
 func (f fanoutTest) requireWinner(run api.AgentRun, candidates map[string]api.AgentRunFanoutCandidate, preset, pickedBy string) {
 	f.t.Helper()
 	outputs := f.client.outputs(run.ID)
@@ -95,13 +95,57 @@ func (f fanoutTest) requireWinner(run api.AgentRun, candidates map[string]api.Ag
 	}
 	for id := range candidates {
 		member := f.client.awaitRun(api.AgentRun{ID: id})
-		kept := member.Workspace != nil && member.Workspace.Status == api.AgentRunWorkspaceKept
-		if kept != (id == run.Fanout.WinnerRunID) {
-			f.t.Errorf("candidate %s has workspace %+v; the winner is %s", id, member.Workspace, run.Fanout.WinnerRunID)
-		}
+		f.requireKept(member, id == run.Fanout.WinnerRunID)
 		if member.FanoutMember == nil || member.FanoutMember.RunID != run.ID || member.FanoutMember.Role != api.AgentFanoutCandidate {
 			f.t.Errorf("candidate %s is a member of %+v", id, member.FanoutMember)
 		}
+	}
+}
+
+// requireKept checks how long the files of a candidate that ended last: a
+// week for the winner's, a day for the others', which can still be chosen.
+func (f fanoutTest) requireKept(member api.AgentRun, winner bool) {
+	f.t.Helper()
+	kept := member.Workspace != nil && member.Workspace.Status == api.AgentRunWorkspaceKept
+	if kept != (member.State == "succeeded") {
+		f.t.Errorf("candidate %s is %s and has workspace %+v", member.ID, member.State, member.Workspace)
+		return
+	}
+	if !kept {
+		return
+	}
+	if left := time.Until(*member.Workspace.ExpiresAt); (left > time.Duration(api.AgentFanoutLoserWorkspaceHours)*time.Hour) != winner {
+		f.t.Errorf("the files of candidate %s last %v; winner: %v", member.ID, left, winner)
+	}
+}
+
+// chooseTheOther makes a candidate that lost the winner: the run gets its
+// outputs, and a follow-up goes on from its files with its harness.
+func (f fanoutTest) chooseTheOther(run api.AgentRun, candidates map[string]api.AgentRunFanoutCandidate, preset string) {
+	f.t.Helper()
+	var other string
+	for id, c := range candidates {
+		if c.Preset == preset {
+			other = id
+		}
+	}
+	var chosen api.AgentRun
+	f.client.do(http.MethodPost, "/v1/agent-runs/"+run.ID+"/winner", api.ChooseAgentRunWinnerRequest{RunID: other}, &chosen)
+	if chosen.State != run.State || chosen.Fanout == nil || chosen.Fanout.WinnerRunID != other || chosen.Fanout.PickedBy != api.AgentFanoutPickedPerson ||
+		chosen.Fanout.AutomaticWinnerRunID != run.Fanout.WinnerRunID {
+		f.t.Fatalf("after choosing %s the run is %s %+v", other, chosen.State, chosen.Fanout)
+	}
+	var result struct{ By, Found string }
+	if out := f.client.outputs(run.ID); json.Unmarshal(out.Result, &result) != nil || result.By != preset {
+		f.t.Fatalf("the run has result %s, want %s's", out.Result, preset)
+	}
+	for id := range candidates {
+		f.requireKept(f.client.awaitRun(api.AgentRun{ID: id}), id == other)
+	}
+	next := f.client.runAgent("coder", "go on", run.ID)
+	outputs := f.client.outputs(next.ID)
+	if want := preset + " session of " + preset; next.State != "succeeded" || json.Unmarshal(outputs.Result, &result) != nil || result.By != preset || result.Found != want {
+		f.t.Fatalf("the follow-up is %s %+v and left %s, want %s to find %q\n%s", next.State, next.Outcome, outputs.Result, preset, want, outputs.LogTail)
 	}
 }
 
@@ -160,6 +204,8 @@ func TestMetalAgentRunFanout(t *testing.T) {
 		if next.State != "succeeded" || json.Unmarshal(outputs.Result, &result) != nil || result.By != "claude" || result.Found != "claude session of claude" {
 			f.t.Fatalf("the follow-up is %s %+v and left %s, want it to find the winner's answer\n%s", next.State, next.Outcome, outputs.Result, outputs.LogTail)
 		}
+		// OpenCode's failed the test, and a person may choose it all the same.
+		f.chooseTheOther(run, candidates, "opencode")
 	})
 
 	sub("the first to pass stops the others", func(f fanoutTest) {

@@ -141,7 +141,7 @@ func TestCreateNeedsTheAccountsCheckpointAndVolumeFlags(t *testing.T) {
 	f, cs := checkpointFixture(t, readyCheckpoint())
 	f.h.NamedVolumes = true
 	on := map[string]bool{}
-	f.h.CapabilityOn = func(_ state.Account, capability string) bool { return on[capability] }
+	f.h.CapabilityOn = func(_ *http.Request, _ state.Account, capability string) bool { return on[capability] }
 	for _, body := range []string{
 		`{"checkpoint":"warm"}`,
 		`{"preset":"codex","volumes":[{"volume":"data","mount_path":"/data"}]}`,

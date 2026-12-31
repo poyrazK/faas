@@ -220,6 +220,7 @@ func checkBundle(m Manifest, files []File) (Bundle, error) {
 			b.Warnings = append(b.Warnings, fmt.Sprintf("%s may hold a secret (%s); it was kept", where, finding.Provider))
 		}
 	}
+	b.Warnings = append(b.Warnings, ruleWarnings(m, files)...)
 	b.Digest = digest(m, files)
 	return b, nil
 }

@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -95,6 +96,9 @@ func prepareSandboxChunkedPush(ctx context.Context, client *Client, session api.
 		op.Chunks = nil
 		if op.Kind != wsync.OpPut || op.Entry.Type != wsync.TypeFile || op.Entry.Size < wsync.ChunkThreshold {
 			continue
+		}
+		if path.IsAbs(rel) && op.Entry.Size > sandboxVolumeSyncBatchBytes {
+			continue // sent whole: its chunks may not fit the sandbox's own disk
 		}
 		refs, err := idx.AddFile(root, op.Path)
 		if err != nil {

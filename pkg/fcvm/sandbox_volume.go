@@ -329,6 +329,10 @@ func (v *SandboxVolumes) ReplayJournal(ctx context.Context, accountID, sandboxID
 		// be downloaded first. The journal alone makes it consistent.
 		args = []string{"-p", "-E", "journal_only", path}
 	}
+	return v.replayJournal(ctx, args...)
+}
+
+func (v *SandboxVolumes) replayJournal(ctx context.Context, args ...string) error {
 	if out, err := v.run(ctx, "e2fsck", args...); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {

@@ -2879,14 +2879,14 @@ func RequestAnalyticsResponseForTest(ctx context.Context, store state.Store, app
 }
 
 // RequestAnalyticsPreviousForTest reads the previous period of a window that
-// keeps one country.
-func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string) (*api.RequestAnalyticsPreviousPeriod, error) {
+// keeps one country and sets the groups' Previous.
+func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string, groups []api.RequestAnalyticsGroup) (*api.RequestAnalyticsPreviousPeriod, error) {
 	filter, err := analyticsrollup.ParseValueFilter(country, "")
 	if err != nil {
 		return nil, err
 	}
 	window := requestAnalyticsWindow{From: from, Until: until, AsOf: until, Value: filter}
-	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, nil)
+	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, groups)
 }
 
 var KeyApprovalCategories = keyApprovalCategories
@@ -3230,6 +3230,15 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools boo
 	return recorder
 }
 
+// CapabilitiesWithCodeInterpreterImage answers GET /v1/capabilities for a
+// Pro account with apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as given.
+func CapabilitiesWithCodeInterpreterImage(image string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{CodeInterpreterImage: image}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
 // account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
 func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
@@ -3309,6 +3318,11 @@ func (s *server) TenantConnectionRoutesForTest() (use, end http.HandlerFunc) {
 func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.Store, on bool) {
 	s.tenantConnections = &tenantconnections.Handler{Store: store, Origin: "https://api.gregale.dev", Log: s.log}
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
+}
+
+// ConfigureAgentStoreForTest serves the hosted agent routes from store.
+func (s *server) ConfigureAgentStoreForTest(store agents.Store) {
+	s.agentAPI = &agents.Handler{Store: store, Audit: func(context.Context, string, string, map[string]any) {}}
 }
 
 // RestartSecretSyncTargetForTest restarts what reads a shared sync target.

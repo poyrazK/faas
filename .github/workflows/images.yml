@@ -664,7 +664,10 @@ jobs:
       - name: Check curated wheel installer
         run: python3 images/install_execution_profile_test.py
 
+      # The same files in every image's job, and the browser tests take about
+      # 100 s, so one job checks them.
       - name: Check agent-base install script
+        if: matrix.image == 'agent-base'
         run: python3 images/agent_base_install_test.py
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

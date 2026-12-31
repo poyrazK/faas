@@ -497,7 +497,7 @@ turn. `--tools` lists only the selected toolsets, comma-separated
 | `build-tools` | Local authoring, opt-in hosted Node/Go/Python publication and original-key read-only Task recovery inspection |
 | `registry` | Search durable published versions and describe exact tools; personal hosted connections require exact owner-created tool grants |
 | `invoke` | Invoke exact registered versions, read durable status/results and request cancellation; hosted calls require separate invocation consent and exact owner grants |
-| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen; drive a browser session with Playwright MCP's tools (see [Sandbox sessions](#sandbox-sessions)) |
+| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen; drive a browser session with Playwright MCP's tools (see [Sandbox sessions](#sandbox-sessions)); start hosted agent runs, read them, and [compare their tries](agent-run-tools.md#from-another-agent) |
 | `all` | Every tool allowed by the server operator (explicit opt-in) |
 
 For example, `gregale mcp serve --transport stdio --tools core,diagnose`.

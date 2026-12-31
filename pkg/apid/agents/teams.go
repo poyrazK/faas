@@ -4,6 +4,7 @@ package agents
 // these routes on the agent_teams flag and the mission flags before calling
 // them.
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,7 @@ import (
 )
 
 type teamStore interface {
-	ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]json.RawMessage, shared map[string][]string, now time.Time) (map[string]int, error)
+	ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]api.AgentTeamDefinition, shared map[string][]string, now time.Time) (map[string]int, error)
 	ReleasedTeams(ctx context.Context, appID string) ([]api.AgentTeam, error)
 	StartTeam(ctx context.Context, in agentstore.TeamStart, now time.Time) (agentstore.MissionView, *api.AgentMissionTeam, bool, error)
 	MissionTeam(ctx context.Context, id string) (*api.AgentMissionTeam, error)
@@ -74,6 +75,8 @@ func (h *Handler) teamProblem(acct state.Account, operation string, err error) *
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTeamNotReleased, "Team cannot start", member.Error())
 	case errors.Is(err, agentstore.ErrTeamKeyReused):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Idempotency key reused", err.Error())
+	case errors.As(err, new(*agentstore.ReferenceError)), errors.As(err, new(*agentstore.EndpointBoundError)):
+		return deployProblem(err)
 	case errors.Is(err, agentstore.ErrNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Team not found", "the app's live release has no team of this name")
 	}
@@ -177,6 +180,22 @@ func (h *Handler) queueTeamNotices(ctx context.Context) error {
 type taskPromptTeam struct {
 	Name   string          `json:"name"`
 	Inputs json.RawMessage `json:"inputs,omitempty"`
+	// InputsFile is where the run finds them when they are too large for
+	// the prompt.
+	InputsFile string `json:"inputs_file,omitempty"`
+}
+
+// teamInputsFile is the content of the file that holds the team's inputs; nil
+// when they fit in the prompt.
+func teamInputsFile(t *api.AgentMissionTeam) []byte {
+	if t == nil || len(t.Inputs) <= api.AgentTeamInputsMaxBytes {
+		return nil
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, t.Inputs) != nil || compact.Len() <= api.AgentTeamInputsMaxBytes {
+		return nil
+	}
+	return compact.Bytes()
 }
 
 type taskPromptPlan struct {
@@ -187,6 +206,10 @@ type taskPromptPlan struct {
 
 const (
 	teamInputsInstructions = `team.inputs is what the person or program that started this mission asked for.`
+
+	teamInputsFileInstructions = `team.inputs_file is a JSON file with what started this mission. It is too large to show here: read what you need of it.`
+
+	teamCheckoutInstructions = `The mission is about pull request #%d of %s. /input/repo holds the repository at its commit %s. Changes you make there stay in this run: to hand them over, write a patch to /work/output.`
 
 	teamPlanInstructions = `This task plans the work for others. In result.json, write {"tasks": [{"key": "short-name", "title": "one line", "brief": "what to do, in Markdown", "agent": "who does it", "needs": ["key of another task in this list"]}]}, with at most plan.max_tasks tasks. agent must be one of plan.agents, which says what each one does. key is 1-64 lowercase letters, digits, dots, underscores or hyphens. needs is optional and lists tasks that must be done first. Each agent sees only its own task, the results of the tasks it needs, and the files on them, so a brief must say all it has to know.`
 
@@ -199,9 +222,15 @@ func (p *taskPrompt) addTeam(t agentstore.MissionTaskRun) string {
 	var parts []string
 	if t.Team != nil {
 		p.Team = &taskPromptTeam{Name: t.Team.Name, Inputs: t.Team.Inputs}
-		if len(t.Team.Inputs) > 0 {
+		if teamInputsFile(t.Team) != nil {
+			p.Team.Inputs, p.Team.InputsFile = nil, runInputPath(teamInputsPath, t.Checkout != nil)
+			parts = append(parts, teamInputsFileInstructions)
+		} else if len(t.Team.Inputs) > 0 {
 			parts = append(parts, teamInputsInstructions)
 		}
+	}
+	if t.Checkout != nil && t.GitHub != nil {
+		parts = append(parts, fmt.Sprintf(teamCheckoutInstructions, t.GitHub.Number, t.GitHub.Repository, t.Checkout.Commit))
 	}
 	if plan := t.Task.Plan; plan != nil {
 		p.Plan = &taskPromptPlan{MaxTasks: plan.MaxTasks, Agents: t.Members}

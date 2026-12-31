@@ -229,6 +229,235 @@ func (f *fakePinner) Pinned(_ context.Context, _, name string, version int) (api
 	return api.AgentContextResolution{ID: "res-1", Root: api.AgentContextPackageRef{Name: name, Version: version}}, f.files, nil
 }
 
+// rulePinner is a package with rules and, when near is set, search by meaning.
+type rulePinner struct {
+	fakePinner
+	rules    []agentcontext.PinnedFile
+	near     []string
+	err      error
+	searches []string
+}
+
+func (f *rulePinner) RuleFiles(context.Context, string, api.AgentContextResolution) ([]agentcontext.Rule, int, error) {
+	return agentcontext.ParseRules(f.rules), 0, nil
+}
+
+func (f *rulePinner) NearestChunks(_ context.Context, _ string, _ api.AgentContextResolution, query string) (agentcontextstore.Semantic, error) {
+	f.searches = append(f.searches, query)
+	if f.err != nil {
+		return agentcontextstore.Semantic{}, f.err
+	}
+	if f.near == nil {
+		return agentcontextstore.Semantic{}, agentcontextstore.ErrNotFound
+	}
+	out := agentcontextstore.Semantic{Ran: true}
+	for _, p := range f.near {
+		out.Hits = append(out.Hits, agentcontext.SemanticHit{Path: p})
+	}
+	return out, nil
+}
+
+// adr: 20261218233807 amendment 16 — a call lists every rule for some tasks
+// and gets the text of those that match, after the block that never changes.
+func TestAIGatewayAddsMatchingRules(t *testing.T) {
+	rule := func(path, header, text string) agentcontext.PinnedFile {
+		return agentcontext.PinnedFile{Package: "frontend", Version: 3, Path: path, Text: []byte("---\n" + header + "\n---\n" + text + "\n")}
+	}
+	pinner := &rulePinner{
+		fakePinner: fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "instructions/ui.md", Text: []byte("Use Dialog.\n")}}},
+		rules: []agentcontext.PinnedFile{
+			rule("rules/sql.md", "paths: ['*.sql']", "UPPER CASE"), rule("rules/tone.md", "description: Writing to customers", "BE KIND"),
+			rule("rules/far.md", "description: Releases", "TAG IT"), rule("rules/plain.md", "title: x", "NEVER"),
+		},
+		near: []string{"rules/tone.md", "rules/sql.md", "knowledge/a.md", "rules/far.md"},
+	}
+	recorder := &fakeContextRecorder{}
+	g := newContextGateway(t, nil)
+	g.handler.AgentContextPins, g.handler.AgentContextTurns = pinner, recorder
+	headers := map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: "task-1"}
+	send := func(messages string) []string {
+		t.Helper()
+		if got := g.call("/v1/chat/completions", `{"model":"gpt-4o","max_tokens":5,"messages":[`+messages+`]}`, headers); got.Code != http.StatusOK {
+			t.Fatalf("call = %d %s", got.Code, got.Body.String())
+		}
+		var sent struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte((*g.bodies)[len(*g.bodies)-1]), &sent); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range sent.Messages {
+			out = append(out, m.Content)
+		}
+		return out
+	}
+	task := `{"role":"user","content":"Answer the customer"}`
+	first := send(task)
+	if len(first) != 3 || !strings.Contains(first[0], "rules/sql.md: files *.sql") || strings.Contains(first[0], "plain.md") ||
+		!strings.Contains(first[1], "BE KIND") || strings.Contains(first[1], "UPPER CASE") || strings.Contains(first[1], "TAG IT") {
+		t.Fatalf("first call = %q", first)
+	}
+	second := send(task + `,{"role":"assistant","content":"","tool_calls":[{"function":{"arguments":"{\"path\":\"db/a.sql\"}"}}]}`)
+	if second[0] != first[0] || !strings.Contains(second[1], "UPPER CASE") || !strings.Contains(second[1], "BE KIND") {
+		t.Fatalf("second call = %q", second)
+	}
+	if len(pinner.searches) != 1 || pinner.searches[0] != "Answer the customer" {
+		t.Fatalf("searches = %q; a run's turns ask once", pinner.searches)
+	}
+	last := recorder.events[len(recorder.events)-1]
+	if len(last.Rules) != 2 || last.Rules[0].Path != "rules/tone.md" {
+		t.Fatalf("recorded rules = %+v", last.Rules)
+	}
+	turn := recorder.turns[len(recorder.turns)-1]
+	if turn.Segments[0].Kind != api.AgentContextSegmentInjected || turn.Segments[1].Kind != api.AgentContextSegmentInjected {
+		t.Fatalf("segments = %+v", turn.Segments)
+	}
+
+	// A refresh that fails keeps the rule, and is not made again at once.
+	expire := func() {
+		for _, e := range g.handler.nearestRules.entries {
+			e.value.expires = time.Time{}
+		}
+	}
+	expire()
+	pinner.err = context.DeadlineExceeded
+	for range 2 {
+		if got := send(task); len(got) != 3 || !strings.Contains(got[1], "BE KIND") {
+			t.Fatalf("after a failed lookup = %q", got)
+		}
+	}
+	if len(pinner.searches) != 2 {
+		t.Fatalf("searches = %q", pinner.searches)
+	}
+	pinner.err = nil
+	send(`{"role":"user","content":"Mail ann@example.com about it"}`)
+	if got := pinner.searches[2]; strings.Contains(got, "ann@example.com") || !strings.Contains(got, "about it") {
+		t.Fatalf("the lookup got %q", got)
+	}
+
+	// A rule that only a later lookup finds comes after those already sent.
+	pinner.err = context.DeadlineExceeded
+	late := `{"role":"user","content":"Late, see b.sql"}`
+	if got := send(late); len(got) != 3 || strings.Contains(got[1], "BE KIND") {
+		t.Fatalf("without an answer = %q", got)
+	}
+	expire()
+	pinner.err = nil
+	late += `,{"role":"assistant","content":"ok"},{"role":"user","content":"go on"}`
+	if got := send(late); strings.Index(got[1], "BE KIND") < strings.Index(got[1], "UPPER CASE") {
+		t.Fatalf("a late rule = %q", got[1])
+	}
+
+	// Each run keeps its own places: this one finds the rule late, another with
+	// the same task finds it first.
+	pinner.err = context.DeadlineExceeded
+	send(`{"role":"user","content":"Plan it"}`)
+	expire()
+	pinner.err = nil
+	plan := `{"role":"user","content":"Plan it"},{"role":"assistant","content":"ok"},{"role":"user","content":"see b.sql"}`
+	for run, toneFirst := range map[string]bool{"task-1": false, "task-2": true} {
+		headers[api.AgentContextRunHeader] = run
+		if got := send(plan); strings.Index(got[1], "BE KIND") < strings.Index(got[1], "UPPER CASE") != toneFirst {
+			t.Fatalf("%s: the rule by meaning first = %v, want %v: %q", run, !toneFirst, toneFirst, got[1])
+		}
+	}
+
+	pinner.near = nil // Search by meaning is off.
+	if got := send(`{"role":"user","content":"Something else"}`); len(got) != 2 || !strings.Contains(got[0], "rules/tone.md") {
+		t.Fatalf("a call no rule matches = %q", got)
+	}
+}
+
+// adr: 20261218233807 amendment 16 — a call that continues a stored response
+// does not hold the conversation, so it gets the rules its run got before.
+func TestAIGatewayKeepsRulesOfStoredResponses(t *testing.T) {
+	rule := func(path, header, text string) agentcontext.PinnedFile {
+		return agentcontext.PinnedFile{Package: "frontend", Version: 3, Path: path, Text: []byte("---\n" + header + "\n---\n" + text + "\n")}
+	}
+	pinner := &rulePinner{near: []string{"rules/tone.md"}, rules: []agentcontext.PinnedFile{
+		rule("rules/go.md", "paths: ['*.go']", "GOFMT"), rule("rules/sql.md", "paths: ['*.sql']", "UPPER CASE"), rule("rules/tone.md", "description: Tone", "BE KIND"),
+	}}
+	g := newContextGateway(t, nil)
+	g.handler.AgentContextPins, g.handler.AgentContextTurns = pinner, &fakeContextRecorder{}
+	send := func(run, rest string) string {
+		t.Helper()
+		headers := map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: run}
+		if got := g.call("/v1/responses", `{"model":"gpt-4o","max_output_tokens":5,`+rest+`}`, headers); got.Code != http.StatusOK {
+			t.Fatalf("call = %d %s", got.Code, got.Body.String())
+		}
+		return (*g.bodies)[len(*g.bodies)-1]
+	}
+	inOrder := func(body string, texts ...string) bool {
+		at := 0
+		for _, s := range texts {
+			i := strings.Index(body[at:], s)
+			if i < 0 {
+				return false
+			}
+			at += i
+		}
+		return true
+	}
+	if got := send("r1", `"input":"fix db/a.sql"`); !inOrder(got, "BE KIND", "UPPER CASE") && !inOrder(got, "UPPER CASE", "BE KIND") {
+		t.Fatalf("first call = %s", got)
+	}
+	got := send("r1", `"previous_response_id":"resp_1","input":[{"type":"function_call_output","call_id":"c","output":"x"}]`)
+	if !inOrder(got, "UPPER CASE", "BE KIND") || strings.Contains(got, "GOFMT") {
+		t.Fatalf("second call = %s", got)
+	}
+	got = send("r1", `"previous_response_id":"resp_2","input":"now main.go"`)
+	if !inOrder(got, "UPPER CASE", "BE KIND", "GOFMT") {
+		t.Fatalf("a rule that joins later = %s", got)
+	}
+	if len(pinner.searches) != 1 {
+		t.Fatalf("searches = %q; a later message is not the task", pinner.searches)
+	}
+	if got := send("r2", `"previous_response_id":"resp_2","input":"go on"`); strings.Contains(got, "UPPER CASE") {
+		t.Fatalf("another run = %s", got)
+	}
+}
+
+func TestContextRendersAreBoundedInBytes(t *testing.T) {
+	var c contextRenders
+	big := renderedContext{text: agentcontext.Rendered{Stable: strings.Repeat("x", api.AgentContextInjectMaxBytes)}, expires: time.Now().Add(time.Hour)}
+	for i := range api.AgentContextInjectCacheEntries {
+		c.put(fmt.Sprint(i), big)
+		sum := 0
+		for _, e := range c.entries {
+			sum += e.size()
+		}
+		if sum != c.bytes || sum > api.AgentContextInjectCacheBytes {
+			t.Fatalf("after %d: %d bytes held, %d counted", i, sum, c.bytes)
+		}
+	}
+	if _, ok := c.get(fmt.Sprint(api.AgentContextInjectCacheEntries-1), time.Now()); !ok {
+		t.Fatal("the last render is not cached")
+	}
+	c.put("same", big)
+	before := c.bytes
+	if c.put("same", big); c.bytes != before {
+		t.Fatalf("a replaced render counts twice: %d, %d", before, c.bytes)
+	}
+}
+
+func TestRunMemoryDropsTheLongestUnused(t *testing.T) {
+	var m runMemory[int]
+	for i := range api.AgentContextRuleRunsMax {
+		m.update(fmt.Sprint(i), func(int) int { return i })
+	}
+	for _, e := range m.entries {
+		e.used = e.used.Add(-time.Hour)
+	}
+	m.entries["7"].used = time.Time{}
+	m.update("new", func(int) int { return 1 })
+	if _, ok := m.get("7"); ok || len(m.entries) != api.AgentContextRuleRunsMax {
+		t.Fatalf("%d entries, 7 kept: %v", len(m.entries), ok)
+	}
+}
+
 type fakeContextRecorder struct {
 	fakeTurnRecorder
 	events []agentcontextstore.ReadEvent
