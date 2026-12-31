@@ -54,14 +54,14 @@ A copy is removed only if all of this holds:
 - No session has claimed it and no process has it open.
 - Its last uploaded backup holds everything it has to keep. Either a session
   closed it at that backup, or the node has the clone that backup was read from
-  and the volume shares every block with it: anything written or grown since
-  keeps the copy.
+  and a new clone of the volume shares every block with it: anything written or
+  grown since keeps the copy. Without reflinks no copy can be proven this way.
 - No backup of it is waiting to upload, and none was given up.
 - It is not loading on demand.
 - The store still has that backup.
 
 A close stores the final version while the VM still runs, so the guest's
-filesystem may write a few blocks after it, and the two rarely match. The final
+filesystem may write a few blocks while it uploads, and the two may not match. The final
 version is the session's result on every other node, so vmmd marks the copy
 closed at it once the VM is gone. The mark is not made for a VM that was lost
 or kept for a reattach, and the volume's next session removes it before it

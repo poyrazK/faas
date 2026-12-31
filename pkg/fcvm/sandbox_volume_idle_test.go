@@ -27,6 +27,10 @@ func idleFixture(ctx context.Context, t *testing.T, ids ...string) (*SandboxVolu
 	v := NewSandboxVolumes(t.TempDir())
 	v.run = (&volumeRuns{fs: 1 << 30}).run
 	// Test filesystems share no blocks between clones: compare the bytes.
+	v.clone = func(dst, src string) (bool, error) {
+		_, err := storage.CloneFile(dst, src)
+		return true, err
+	}
 	v.changedRanges = func(prev, cur string) ([]storage.Range, error) {
 		a, errA := os.ReadFile(prev)
 		b, errB := os.ReadFile(cur)
@@ -234,6 +238,28 @@ func TestIdleVolumeClosedAtItsBackupGoes(t *testing.T) {
 				t.Fatalf("reclaim = %+v, %v; want gone %v", got, err, tc.gone)
 			}
 		})
+	}
+}
+
+// Without reflinks nothing is proven, and the volume is copied to find that
+// out only once.
+func TestIdleVolumesStayWithoutReflinks(t *testing.T) {
+	ctx := context.Background()
+	v, store, pathOf := idleFixture(ctx, t, idleA)
+	defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
+	copied := 0
+	v.clone = func(dst, src string) (bool, error) {
+		copied++
+		_, err := storage.CloneFile(dst, src)
+		return false, err
+	}
+	for range 2 {
+		if got, err := v.ReclaimIdle(ctx, store); err != nil || got.Evicted != 0 || got.Kept != 1 {
+			t.Fatalf("reclaim = %+v, %v", got, err)
+		}
+	}
+	if copied != 1 || !fileThere(pathOf(idleA)) || fileThere(pathOf(idleA)+volumeCheckSuffix) {
+		t.Fatalf("copied %d times, or a file is missing or left over", copied)
 	}
 }
 

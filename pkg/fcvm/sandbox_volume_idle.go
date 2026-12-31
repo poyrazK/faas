@@ -233,14 +233,40 @@ func (v *SandboxVolumes) backedUpWhole(path string) (volbackup.Manifest, bool) {
 	if closed, err := os.ReadFile(path + volumeClosedSuffix); err == nil && string(closed) == m.ID { //nolint:forbidigo // as above.
 		return m, true
 	}
+	return m, v.sharesBackup(path, m)
+}
+
+// volumeCheckSuffix names the clone sharesBackup compares.
+const volumeCheckSuffix = ".backup-check"
+
+// sharesBackup reports whether the volume at path shares every block with the
+// clone backup m was read from. It compares a clone of the volume: XFS leaves
+// blocks that are allocated but unwritten out of a clone, so the volume itself
+// differs from any clone of it.
+func (v *SandboxVolumes) sharesBackup(path string, m volbackup.Manifest) bool {
+	if v.copies.Load() {
+		return false
+	}
 	base := path + volumeBackupBaseInfix + m.ID
 	a, errA := os.Stat(base)
 	b, errB := os.Stat(path)
 	if errA != nil || errB != nil || a.Size() != b.Size() || b.Size() != m.SizeBytes {
-		return m, false
+		return false
 	}
-	changed, err := v.changedRanges(base, path)
-	return m, err == nil && len(changed) == 0
+	check := path + volumeCheckSuffix
+	_ = os.Remove(check)
+	defer func() { _ = os.Remove(check) }()
+	cloned, err := v.clone(check, path)
+	if err != nil {
+		return false
+	}
+	if !cloned {
+		// Copied: this filesystem shares no blocks, so do not copy again.
+		v.copies.Store(true)
+		return false
+	}
+	changed, err := v.changedRanges(base, check)
+	return err == nil && len(changed) == 0
 }
 
 // Evicted is the backup this node's last copy of the volume was, when it was

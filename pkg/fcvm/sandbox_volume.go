@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/onebox-faas/faas/pkg/guestdisk"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -62,8 +63,11 @@ type SandboxVolumes struct {
 
 	// budget is the disk promised to live sessions' volumes (Claim).
 	budget volumeBudget
-	// changedRanges is storage.ChangedRanges; tests replace it.
+	// changedRanges is storage.ChangedRanges and clone storage.CloneFile, for
+	// sharesBackup; tests replace them. copies: a clone was a copy.
 	changedRanges func(prev, cur string) ([]storage.Range, error)
+	clone         func(dst, src string) (cloned bool, err error)
+	copies        atomic.Bool
 
 	// editor opens volumes to write files into (EnableFileWrites).
 	editor func() (*guestdisk.Editor, error)
@@ -71,7 +75,7 @@ type SandboxVolumes struct {
 
 // NewSandboxVolumes keeps volumes under root.
 func NewSandboxVolumes(root string) *SandboxVolumes {
-	return &SandboxVolumes{Root: root, changedRanges: storage.ChangedRanges, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return &SandboxVolumes{Root: root, changedRanges: storage.ChangedRanges, clone: storage.CloneFile, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}}
 }
