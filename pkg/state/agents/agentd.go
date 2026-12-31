@@ -578,6 +578,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
 		return fmt.Errorf("queue the run's memory: %w", err)
 	}
+	if err := s.q.InsertAgentRunGrading(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's grading: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
 		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,

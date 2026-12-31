@@ -2145,6 +2145,10 @@ type AgentRollout struct {
 	FinishedAt       pgtype.Timestamptz
 	NoticeAt         pgtype.Timestamptz
 	NoticeAttempts   int32
+	// ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version's; null compares no scores.
+	MaxScoreDrop pgtype.Int4
+	// ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.
+	SettlingSince pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -2476,6 +2480,22 @@ type AgentRunFanoutMember struct {
 	Reason      pgtype.Text
 }
 
+// ADR-20261222121500 amendment 8: runs a model grades. The grades are agent_run_scores rows with source auto.
+type AgentRunGrading struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	RubricVersion int32
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2722,6 +2742,15 @@ type AgentScheduleHealth struct {
 	NoticeBody      string
 }
 
+// ADR-20261222121500 amendment 8: runs graded and model spend of an agent's automatic scoring, per UTC day.
+type AgentScoringDay struct {
+	AgentID         pgtype.UUID
+	Day             pgtype.Date
+	AccountID       pgtype.UUID
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentSellerPage struct {
 	AccountID   pgtype.UUID
 	SellerName  string
@@ -2914,7 +2943,9 @@ type AgentVersion struct {
 	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
 	LoopLimit     pgtype.Int4
 	OutcomeChecks []byte
-	Egress        []byte
+	// ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version's runs; null grades none.
+	Scoring []byte
+	Egress  []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -3299,6 +3330,8 @@ type AlertRule struct {
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
 	AgentName                       pgtype.Text
+	// ADR-20261222121500 amendment 8: the score an agent_run_score_avg rule averages; null averages every score.
+	AgentScoreName pgtype.Text
 }
 
 type AlertRuleChannel struct {

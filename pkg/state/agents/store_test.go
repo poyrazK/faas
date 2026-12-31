@@ -279,7 +279,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
 		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
 		// ADR-20261226200000 §3: agents written in code.
-		"20261231164555100_agent_code_versions.sql", "20261231164555200_agent_version_egress.sql",
+		"20261231205000100_agent_code_versions.sql", "20261231205000200_agent_version_egress.sql",
 		// ADR-20261223130000: private app calls and session groups.
 		"20261224200711100_sandbox_private_access.sql",
 		// ADR-20261226073706: connectors to a customer's network.
@@ -333,6 +333,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261231090227100_agent_conversation_webhooks.sql", "20261231090227200_agent_conversation_webhooks_validate.sql",
 		// ADR-20261230092924: failed checks and charge disputes.
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
+		// ADR-20261222121500 amendment 8: automatic scores and score rules.
+		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

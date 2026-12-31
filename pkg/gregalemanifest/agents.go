@@ -65,6 +65,9 @@ type AgentConfig struct {
 	ToolLimits []AgentToolLimitConfig `yaml:"tool_limits,omitempty"`
 	// Memory has runs remember facts for later runs (ADR-20261224201500).
 	Memory *AgentMemoryConfig `yaml:"memory,omitempty"`
+	// Scoring has a model grade a sample of the succeeded runs
+	// (ADR-20261222121500 amendment 8).
+	Scoring *AgentScoringConfig `yaml:"scoring,omitempty"`
 	// RecordContent keeps what runs read and wrote, redacted.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
@@ -243,6 +246,9 @@ func (a *AgentConfig) validateSettings(plan api.Plan) error {
 		return err
 	}
 	if err := a.validateAccess(); err != nil {
+		return err
+	}
+	if _, err := a.AgentScoring(); err != nil {
 		return err
 	}
 	if _, err := a.RolloutSettings(); err != nil {

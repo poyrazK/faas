@@ -1,4 +1,4 @@
--- filename: 20261231164555100_agent_code_versions.sql
+-- filename: 20261231205000100_agent_code_versions.sql
 -- migration-compat: expand
 
 -- +goose Up

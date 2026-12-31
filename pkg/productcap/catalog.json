@@ -319,6 +319,7 @@
         "agents replay",
         "agents capture",
         "agents export",
+        "agents scoring get",
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",

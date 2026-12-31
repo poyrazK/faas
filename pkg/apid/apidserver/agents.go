@@ -288,6 +288,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 		})
 	}
+	h.ScoringEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentAutoScoring, acct) && s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
