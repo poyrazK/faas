@@ -268,6 +268,10 @@ have:
   `testFrom: 'payments/STRIPE_KEY_TEST'`. The key's name differs because two
   groups that are linked to one app cannot both have a key of the same name. Without it, such a run has no value
   for that secret, and its host answers as it does to a wrong key.
+- **Operators must bind secrets to accounts first.** secretd gives a proxy only
+  values that apid bound to their account (`FAAS_RUNTIME_SECRET_BINDING=account`,
+  ADR-20261023173624). A value that was stored before that is refused, and the
+  run fails with `secrets_unavailable`, until it is saved again or migrated.
 - **Cost:** a VM with a network device cannot be paused while it waits for the
   model, as pausing is built for runs without one, and it always cold boots.
   Such a run is billed for those seconds. The guide states the cost.
