@@ -637,6 +637,7 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/agents/{agent}/memories":                              true,
 	"PATCH /v1/agents/{agent}/memories/{memory}":                      true,
 	"DELETE /v1/agents/{agent}/memories/{memory}":                     true,
+	"GET /v1/agents/{agent}/scoring":                                  true,
 	"GET /v1/agents/{agent}/rollout":                                  true,
 	"POST /v1/agents/{agent}/rollout":                                 true,
 	"GET /v1/agent-tests/{deployment}":                                true,

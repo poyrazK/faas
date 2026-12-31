@@ -13692,11 +13692,13 @@ var (
 	AgentRolloutSpendIncreaseMax = 1000
 	// AgentRolloutBaselineRuns is how many of the old version's latest runs
 	// the new one is compared with, AgentRolloutFailuresMin the failed runs
-	// before it can go back, and AgentRolloutSpendRunsMin the finished runs of
-	// each version before their spend is compared.
+	// before it can go back, AgentRolloutSpendRunsMin the finished runs of
+	// each version before their spend is compared, and AgentRolloutScoreRunsMin
+	// the graded ones before their scores are.
 	AgentRolloutBaselineRuns = 50
 	AgentRolloutFailuresMin  = 2
 	AgentRolloutSpendRunsMin = 5
+	AgentRolloutScoreRunsMin = 5
 	// AgentRolloutBatch bounds the rollouts one worker pass judges, and
 	// AgentRolloutNoticeAttempts how often its email is tried.
 	AgentRolloutBatch          = 50
@@ -14816,6 +14818,9 @@ var (
 	// account; past it nothing new is kept.
 	AgentMemoryFactsMax        = [4]int{0, 100, 500, 1_000}
 	AgentMemoryAccountFactsMax = [4]int{0, 1_000, 25_000, 250_000}
+	// AgentScoringRunsPerDay is how many of an account's runs a model may
+	// grade in a UTC day (ADR-20261222121500 amendment 8).
+	AgentScoringRunsPerDay = [4]int{0, 50, 500, 5_000}
 	// AgentConversationsPerAccount is how many conversations with hosted
 	// agents an account may have open (ADR-20261224213000), and
 	// AgentConversationWorkspacesKept how many of them keep their files: past
@@ -15179,6 +15184,44 @@ const (
 	AgentRunLoopLimitMax    = 100
 	AgentRunLoopCallsMax    = 4
 	AgentRunLoopToolNameMax = 128
+	// Automatic scoring (ADR-20261222121500 amendment 8). A version has up to
+	// AgentScoringCriteriaMax criteria, each explained in
+	// AgentScoringRubricMaxBytes. The model reads up to
+	// AgentScoringPartMaxBytes each of the agent's instructions, the run's
+	// input and its result, and AgentScoringStepsMaxBytes of recorded steps,
+	// the newest. Its reason for a grade is cut at
+	// AgentScoringReasonMaxBytes.
+	AgentScoringCriteriaMax    = 5
+	AgentScoringSampleDefault  = 10
+	AgentScoringRubricMaxBytes = 2_000
+	AgentScoringModelMaxBytes  = 128
+	AgentScoringPartMaxBytes   = 16 << 10
+	AgentScoringStepsMaxBytes  = 32 << 10
+	AgentScoringReasonMaxBytes = 1_000
+	// A claimed run is graded within AgentScoringLeaseSec or claimed again,
+	// AgentScoringAttemptsMax times in all; the call may take
+	// AgentScoringCallTimeoutSec. A reasoning model's thinking counts as
+	// output.
+	AgentScoringLeaseSec    = 180
+	AgentScoringAttemptsMax = 3
+	// A failed call is tried again after AgentScoringRetrySec. An outboundd
+	// grades AgentScoringWorkers runs at once, each of another account, and
+	// reads up to AgentScoringAnswerMaxBytes of the model's answer.
+	AgentScoringRetrySec           = 180
+	AgentScoringWorkers            = 4
+	AgentScoringAnswerMaxBytes     = 64 << 10
+	AgentScoringCallTimeoutSec     = 90
+	AgentScoringOutputMaxTokens    = 1_500
+	AgentScoringReasoningMaxTokens = 8_000
+	// A run that waited AgentScoringPendingMaxSec is not graded any more. A
+	// rollout waits for its runs' grades for AgentScoringSettleSec.
+	AgentScoringPendingMaxSec = 24 * 3600
+	AgentScoringSettleSec     = 3600
+	// AgentScoringStatusDays is how far back the status counts runs.
+	AgentScoringStatusDays = 7
+	// AgentRunScoreAlertRunsMin is how many scored runs a window needs before
+	// an agent_run_score_avg rule can fire.
+	AgentRunScoreAlertRunsMin = 5
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10

@@ -380,6 +380,12 @@ func redactedOutputText(body []byte, contentType string) string {
 // Bedrock Converse or transcription format. Tool calls appear as
 // "[tool name(arguments)]" and embeddings or images as a count.
 func extractOutputText(body []byte, contentType string) string {
+	return outputTextUpTo(body, contentType, api.OutboundAIReplayOutputTextMaxBytes)
+}
+
+// outputTextUpTo is extractOutputText for an answer that may be longer than
+// what a replay shows.
+func outputTextUpTo(body []byte, contentType string, limit int) string {
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return ""
@@ -396,7 +402,7 @@ func extractOutputText(body []byte, contentType string) string {
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		appendOutputText(&text, body)
 	}
-	return truncateUTF8(text.String(), api.OutboundAIReplayOutputTextMaxBytes)
+	return truncateUTF8(text.String(), limit)
 }
 
 type outputToolCall struct {

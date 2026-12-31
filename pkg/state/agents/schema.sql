@@ -175,6 +175,7 @@ CREATE TABLE agent_versions (
  memory jsonb,
  checkpoints boolean NOT NULL DEFAULT false,
  loop_limit integer,
+ scoring jsonb,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
  tests jsonb NOT NULL DEFAULT '[]',
@@ -2987,6 +2988,28 @@ CREATE TABLE agent_run_loops (
  stopped_at timestamptz,
  PRIMARY KEY (run_id, tool)
 );
+CREATE TABLE agent_run_gradings (
+ run_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ agent_id uuid NOT NULL,
+ rubric_version integer NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ reason text,
+ attempts integer NOT NULL DEFAULT 0,
+ claimed_until timestamptz,
+ claimed_at timestamptz,
+ next_attempt_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
+CREATE TABLE agent_scoring_days (
+ agent_id uuid NOT NULL,
+ day date NOT NULL,
+ account_id uuid NOT NULL,
+ graded integer NOT NULL DEFAULT 0,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ PRIMARY KEY (agent_id, day)
+);
 CREATE TABLE agent_run_scores (
  run_id uuid NOT NULL,
  name text NOT NULL,
@@ -3272,6 +3295,8 @@ CREATE TABLE agent_rollouts (
  share_percent integer,
  runs_wanted integer,
  max_spend_increase integer,
+ max_score_drop integer,
+ settling_since timestamptz,
  runs_admitted bigint NOT NULL DEFAULT 0,
  runs_new bigint NOT NULL DEFAULT 0,
  evidence jsonb,
