@@ -158,7 +158,7 @@ func TestConversationTurns(t *testing.T) {
 
 	// The harness's session holds the first turn, so only the message goes in.
 	second := c.claim()
-	if second.AgentVersion != 1 || *second.Prompt != "two" || second.Continue == nil || second.Continue.FromRunID != first.RunID || !second.Continue.Session {
+	if second.AgentVersion != 1 || *second.Prompt != "two" || second.Continue == nil || second.Continue.FromRunID != first.RunID || !second.Continue.Session || second.Continue.FromUnsuccessful {
 		t.Fatalf("second turn %+v continue %+v", second, second.Continue)
 	}
 	c.end(second, agents.StateFailed, "", false) // its VM was lost

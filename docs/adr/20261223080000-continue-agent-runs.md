@@ -79,6 +79,22 @@ an older guest refuses the request, which is why agentd has its own switch.
 - Runs with an agent context keep no workspace: their working directory is an
   overlay over the context's drives.
 
+## Amendment 1 (2026-12-31): files of a run that did not succeed
+
+A continued run returns only the files in `output/` that it writes or changes
+(ADR-20261224213000 amendment 3). After a run that failed or timed out this lost
+files: a finished report was not delivered with the failed run, and the next run,
+which rightly left it alone, did not return it either.
+
+- When the earlier run did not succeed, the new one also returns the files it leaves
+  as they were. They come after its own and only as far as the limits allow, so they
+  never fail it. The same holds for a rewind of such a run.
+- A file that an even earlier run had delivered can be delivered again.
+- Not for a conversation's turn: its workspace holds the files of every turn.
+- agentd tells the guest in the environment (`GREGALE_RETURN_KEPT_OUTPUTS=1`), because
+  an older guest refuses a request field it does not know. It ignores this, and returns
+  what it did before.
+
 ## Rejected
 
 - **Keeping the VM paused for a while.** It holds RAM or a snapshot per run for
