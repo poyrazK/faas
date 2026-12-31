@@ -116,7 +116,8 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `customer_disputes_a_charge`
 (ADR-20261230092924: the seller rejects it with a reply), `waived_run_leaves_the_bill`,
-`margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
+`margin_counts_memory`, `page_opens_once`, `widget_opens_on_its_site`
+(ADR-20261231165000: a customer the seller vouches for, on a listed site only), `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
@@ -128,7 +129,8 @@ that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the p
 what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a
 waiver after a finalized statement, a suspended customer, a customer's account
-at a provider, run emails, the page's logo and own domain.
+at a provider, run emails, the page's logo and own domain, the widget in a
+browser, its email link and visitors who have not signed in.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),

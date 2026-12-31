@@ -111,8 +111,10 @@ func TestWidgetFrameIsForTheSellersSites(t *testing.T) {
 		t.Fatalf("the full page can be framed: %v", rec.Header())
 	}
 	for name, get := range map[string]func() *httptest.ResponseRecorder{
-		"no key":  func() *httptest.ResponseRecorder { return stranger(s.Widget, http.MethodGet, widgetURL, "") },
-		"bad key": func() *httptest.ResponseRecorder { return stranger(s.Widget, http.MethodGet, widgetURL+"?key=wgt_x", "") },
+		"no key": func() *httptest.ResponseRecorder { return stranger(s.Widget, http.MethodGet, widgetURL, "") },
+		"bad key": func() *httptest.ResponseRecorder {
+			return stranger(s.Widget, http.MethodGet, widgetURL+"?key=wgt_x", "")
+		},
 		"off": func() *httptest.ResponseRecorder {
 			f.off = true
 			defer func() { f.off = false }()
