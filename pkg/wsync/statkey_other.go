@@ -9,3 +9,5 @@ import "io/fs"
 func statKey(name string, info fs.FileInfo) StatKey {
 	return StatKey{Path: name, Size: info.Size(), MtimeNs: info.ModTime().UnixNano()}
 }
+
+func dirID(fs.FileInfo) (id string, sure bool) { return "", false }
