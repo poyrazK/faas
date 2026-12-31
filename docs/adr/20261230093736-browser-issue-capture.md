@@ -1,0 +1,74 @@
+# ADR-20261230093736 · Browser errors in Gregale Issues
+
+- **Status:** proposed (owner decisions 2026-12-30); off behind the capability `issue-browser-errors`
+- **Date:** 2026-12-30
+- **Builds on:** ADR-380 (Issues), ADR-1113 (deployment source maps), ADR-20261205221000 (browser ingest keys), ADR-20261207194149 (Issues beta), ADR-20261223211542 (automatic capture).
+- **Decision:** a small browser package, or one script tag, reports a page's unhandled errors to Issues with a public key that belongs to one app and works only from the site addresses the customer lists.
+- **Owner decisions (2026-12-30):**
+  1. The customer adds a package or a script tag. Gregale does not insert a script into pages.
+  2. Hobby, Pro and Scale. Browser errors count toward the existing Issues limits and can use at most half of each.
+  3. An event holds the error type, message, stack trace, page path without its query string, browser name and version, and the page changes and failed requests (method, path and status) just before the error. No IP address, cookies, clicks or form fields. The app may add its own tags and an opaque user ID.
+  4. Source maps for browser bundles are built before the beta opens.
+
+## Why the public key shapes the design
+
+Anyone who opens the page can read the key and send any event with it from a script, because an `Origin` header is only trustworthy in a browser. So a browser event is treated as an unverified claim:
+
+- It never joins a server-side issue. It has its own source kind (`browser`) and grouping version, so a forged event cannot regress, reopen or pad an issue the server reported.
+- It never names a customer. The user ID is shown on the occurrence and is not used for customer impact, which stays based on verified requests.
+- It cannot set its own fingerprint, request ID, trace ID or environment.
+- The response counts accepted and dropped events. It holds no issue ID, limit or usage number.
+- Draft fixes are refused for browser issues, because the evidence an agent would act on, with the source at hand, can be written by anyone. That includes a fix from an earlier explanation that read a browser error, even if the browser issue has since been split out. Explanations stay available: they open no pull request and already treat evidence as data.
+
+## Keys
+
+- `issue_browser_keys`: app, environment, name, the key, 1 to 10 allowed origins, last use, revocation. At most 10 active keys per app.
+- A key is `gib_` and 32 random bytes. It is public by design, so it is stored as it is and can be read again later.
+- The key does not expire: it is built into pages that may stay open for a long time. Revoking it stops it at once.
+- Cloning an environment leaves the keys with production.
+- `GET`, `POST` and `DELETE /v1/apps/{slug}/issue-browser-keys`; `gregale debug issue browser-key list|create|revoke`.
+
+## Ingest
+
+`POST /v1/issue-events/browser` with `Authorization: Bearer gib_…` and 1 to 10 events in at most 64 KiB. The preflight allows any origin, and the `POST` checks the key's origins, as `/v1/events` does.
+
+- An event may name the deployment that built the page. It must belong to the key's app. Without one, the event is filed under the environment's live deployment (in production, the one that has traffic), so a page left open across a release can be filed under the newer one.
+- An app without a live deployment gets `409`.
+- The server removes the query string and fragment from the page path, request paths and script addresses, whatever the package sent. It reads the browser's name and major version from `User-Agent` and stores only those.
+- An event ID is recorded once per app, so a retry after a new release went live does not count twice.
+- One bad event is dropped and counted, and the rest of the batch is kept.
+- A key sends at most 5 batches a second (burst 20) to each apid. An address that sent many wrong keys can still use a valid one.
+
+## Limits
+
+Browser events use at most half of the plan's issues, retained events and events per minute.
+
+- At half of the retained events, the oldest **browser** event makes room. Server events are not removed to stay within the browser share.
+- At half of the issues, a new browser issue is dropped and counted; events for known issues are still recorded.
+- `issue_events.browser` marks the rows, and the triggers that count an app's retained events count these too.
+
+## Grouping
+
+`browser-v1` (version 6) groups by error type and failure site:
+
+- With source maps, the first application frame's original file and function.
+- Without them, minified names say nothing and change on every build. The group is then the message with its numbers and IDs removed, and the script's path without its content hash.
+
+Browser extension frames are not application frames, and an error made only of them is dropped. So is "Script error.", which is all a browser shows of an error in a script from another site.
+
+## Source maps (slice 3)
+
+Browser maps attach to a deployment like server maps, with an address prefix in place of a directory. Frames match on path, so the host or CDN does not matter. A page that is still open after a release runs older bundles: if the deployment has no map for a path, a map from another of the app's deployments is used only when every deployment that has that path has the same bundle digest. Size limits are set in that slice, after measuring real bundles.
+
+## Slices
+
+1. Keys, ingest, limits, grouping, API and CLI, dark.
+2. `@gregale/issues-browser` and the script tag.
+3. Browser source maps.
+4. Dashboard and customer page, journey, capability to beta, flag on.
+
+## Rejected
+
+- **Inserting the script in the gateway:** it rewrites customer pages, breaks content security policies and caching, and adds work to every page.
+- **Reusing the analytics browser key:** those keys belong to a project environment, not an app, and are already in pages whose owners never agreed to collect errors.
+- **A separate allowance:** it needs new numbers per plan and more storage, for a source anyone can write to.
