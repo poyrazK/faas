@@ -55,6 +55,41 @@ reserved: Gregale answers `404` to any request there it did not deliver
 itself, and drops `X-Gregale-Batch-Size` from every other request, so a
 public client cannot post records that look like a broker batch.
 
+## What your app receives
+
+The request body is the record's bytes as your broker holds them, whether they
+are JSON, text, Avro or Protobuf. An empty record, such as a Kafka tombstone,
+arrives with an empty body. Check the body before you parse it. With batch
+delivery, a payload that is not JSON arrives as `data_base64`.
+
+A record's headers become request headers. For Redis, the `payload` field is the
+body and the other fields are headers; an entry without a `payload` field
+arrives whole, as a JSON object. A header whose name or value HTTP cannot carry
+is left out.
+
+A Kafka record's key arrives in `X-Gregale-Record-Key`, or in
+`X-Gregale-Record-Key-Base64` when it is not printable ASCII. With batch delivery
+it is `key` or `key_base64` in the record's metadata.
+
+`gregale trigger records` and the API show a payload that is not JSON as base64,
+with `payload_encoding: base64` in the record's metadata.
+
+## What a Kafka trigger reads
+
+A trigger reads committed records only: those of an aborted transaction are not
+delivered. A partition you add, or a topic you create after its trigger, is read
+within about 30 seconds. Until the topic exists, the trigger's health is
+`degraded` with the broker's error.
+
+## Trimmed entries and deleted Redis streams
+
+When your stream trims an entry whose record waits for a retry, Gregale retries
+it from its own copy. An entry trimmed before Gregale could store it is
+dead-lettered as `poison_record`, with `payload_missing` in its metadata.
+
+If the stream or the consumer group is deleted, the trigger creates it again and
+goes on after the last entry it had read.
+
 ## Filters
 
 `filter_criteria` picks the records your app receives. Set it when you create
@@ -85,8 +120,8 @@ filter_criteria:
 
 A record that does not match is acknowledged at the broker and not kept. A
 record the filter cannot decide, such as one whose payload is not JSON when
-the filter reads the payload, is dead-lettered as `poison_record`. The entry
-keeps the payload, except one that is not JSON: then only its size is kept.
+the filter reads the payload, is dead-lettered as `poison_record` with
+its payload.
 
 A filter applies to records polled after you save it. Patch it to `{}` to
 remove it.
@@ -94,8 +129,10 @@ remove it.
 ## Retries and dead letters
 
 A failed record is retried until it has had `max_attempts` deliveries (up
-to 10 on Pro, 25 on Scale), 2 seconds apart unless the trigger or the app
-sets a retry policy. Then it moves to the trigger's dead-letter store
+to 10 on Pro, 25 on Scale). Unless the trigger or the app sets a retry policy,
+the first retry comes after about 1 second and each wait is twice the last, up
+to 5 minutes, give or take 20%. When your app cannot be reached at all, the next
+try comes after 2 seconds. Then it moves to the trigger's dead-letter store
 with the reason, and is acknowledged at the broker as above. A record your
 app cannot be given at all (larger than the trigger's `payload_max_bytes`,
 without a stable identity under a work policy, or undecided by the trigger's
@@ -132,7 +169,9 @@ the order the poll returned them: per partition for Kafka, per stream for
 NATS and Redis. A retried record is redelivered in a later batch, after
 records that followed it, so do not rely on order across a failure. Kafka
 commits stay in order: nothing after a retried record is committed until it
-settles.
+settles. While a whole batch of Kafka records waits for retries, the trigger
+reads no new ones, so choose a `batch_size_max` above the number of records you
+expect to fail at once. NATS and Redis triggers go on with newer records.
 
 ## Throughput, fairness and limits
 
@@ -180,13 +219,15 @@ trigger's records by state and the scheduler's last view of its consumer:
 
 - `consumer.liveness`: `healthy`; `degraded` when the last poll failed, with
   the broker's error in `last_error` (unreachable broker, rejected
-  credentials, a consumer group that cannot join); `stale` when no
+  credentials, a topic that does not exist, a consumer group that cannot join); `stale` when no
   scheduler has polled it for 30 seconds.
 - `consumer.lag_messages`: the backlog on the broker. For Kafka it is the
   topic's high watermark less the group's committed offset, summed over
   partitions, so a partition whose commit is held by a retried record shows
   its full backlog. For NATS it is the consumer's pending messages, for
-  Redis the group's lag.
+  Redis the group's lag. Redis before version 7 does not report it, and later
+  versions do not after an unread entry was deleted: Gregale then counts the
+  unread entries, up to 1,000.
 
 The same lag drives `queue_lag` autoscaling for worker pools
 ([scaling policy](scaling-policy.md)). Each count in the metrics stops at

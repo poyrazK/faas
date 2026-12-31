@@ -6922,6 +6922,49 @@ func (q *Queries) AuthorizeSandboxConnectorDial(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const beginJobVolumePublish = `-- name: BeginJobVolumePublish :one
+WITH task AS (
+  UPDATE job_tasks SET lease_expires_at=greatest(lease_expires_at, now() + make_interval(secs => $3::double precision))
+   WHERE run_id=$4::text::uuid AND instance_id=$1::text::uuid
+     AND lease_token=$5::text AND status='claimed'
+  RETURNING run_id
+)
+UPDATE job_run_volume_attachments a SET publishing_instance_id=$1::text::uuid,
+  output_manifest=coalesce($2::jsonb, a.output_manifest)
+ FROM task WHERE a.run_id=task.run_id AND a.mode='rw'
+RETURNING a.volume_id::text AS volume_id, a.account_id::text AS account_id, a.output_manifest
+`
+
+type BeginJobVolumePublishParams struct {
+	InstanceID     string
+	OutputManifest []byte
+	LeaseSeconds   float64
+	RunID          string
+	LeaseToken     string
+}
+
+type BeginJobVolumePublishRow struct {
+	VolumeID       string
+	AccountID      string
+	OutputManifest []byte
+}
+
+// The attempt succeeded and its output is being stored: a scheduler that
+// restarts goes on from here, and the task's lease lasts as long as the
+// upload may. No row: another attempt has the task.
+func (q *Queries) BeginJobVolumePublish(ctx context.Context, db DBTX, arg BeginJobVolumePublishParams) (BeginJobVolumePublishRow, error) {
+	row := db.QueryRow(ctx, beginJobVolumePublish,
+		arg.InstanceID,
+		arg.OutputManifest,
+		arg.LeaseSeconds,
+		arg.RunID,
+		arg.LeaseToken,
+	)
+	var i BeginJobVolumePublishRow
+	err := row.Scan(&i.VolumeID, &i.AccountID, &i.OutputManifest)
+	return i, err
+}
+
 const beginSandboxSessionPause = `-- name: BeginSandboxSessionPause :execrows
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text
@@ -10240,7 +10283,7 @@ const claimSandboxVolumeForUploads = `-- name: ClaimSandboxVolumeForUploads :one
 SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id
  FROM sandbox_named_volumes v
- WHERE v.deleted_at IS NULL AND v.writer_session_id IS NULL AND v.copy_from_version_id IS NULL
+ WHERE v.deleted_at IS NULL AND v.writer_session_id IS NULL AND v.writer_job_run_id IS NULL AND v.copy_from_version_id IS NULL
    AND EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')
    AND NOT EXISTS (SELECT 1 FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending'
      AND (u.claimed_until > now() OR u.retry_at > now()))
@@ -11650,6 +11693,37 @@ func (q *Queries) CountAgentWebhookReceipts(ctx context.Context, db DBTX, arg Co
 	return column_1, err
 }
 
+const countAppsOfSandboxNamedVolume = `-- name: CountAppsOfSandboxNamedVolume :one
+SELECT count(*)::bigint FROM (
+ SELECT a.app_id FROM app_volume_attachments a JOIN apps p ON p.id=a.app_id
+  WHERE a.volume_id=$1::text::uuid AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
+ UNION
+ SELECT d.app_id FROM deployment_volume_attachments da
+   JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
+  WHERE da.volume_id=$1::text::uuid AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
+    AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
+      OR d.status='superseded' AND (SELECT count(*) FROM deployments n
+           WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL
+             AND (coalesce(n.serving_ended_at, n.created_at), n.id) > (coalesce(d.serving_ended_at, d.created_at), d.id))
+         < $2::integer)
+) x
+`
+
+type CountAppsOfSandboxNamedVolumeParams struct {
+	VolumeID            string
+	RollbackDeployments int32
+}
+
+// Apps that attach the volume, or have a deployment that may still boot and
+// reads a version of it (ADR-20261228093500 §2). A deleted app counts while it
+// can be restored.
+func (q *Queries) CountAppsOfSandboxNamedVolume(ctx context.Context, db DBTX, arg CountAppsOfSandboxNamedVolumeParams) (int64, error) {
+	row := db.QueryRow(ctx, countAppsOfSandboxNamedVolume, arg.VolumeID, arg.RollbackDeployments)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countBrowserRunSchedules = `-- name: CountBrowserRunSchedules :one
 SELECT count(*)::integer FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid
 `
@@ -11750,6 +11824,24 @@ type CountIssueRunsTodayParams struct {
 func (q *Queries) CountIssueRunsToday(ctx context.Context, db DBTX, arg CountIssueRunsTodayParams) (int32, error) {
 	row := db.QueryRow(ctx, countIssueRunsToday, arg.AccountID, arg.Kind)
 	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countJobsOfSandboxNamedVolume = `-- name: CountJobsOfSandboxNamedVolume :one
+SELECT count(*)::bigint FROM (
+ SELECT a.job_id FROM job_volume_attachments a JOIN jobs j ON j.id=a.job_id
+  WHERE a.volume_id=$1::text::uuid AND j.status<>'deleted'
+ UNION
+ SELECT r.job_id FROM job_run_volume_attachments a JOIN job_runs r ON r.id=a.run_id
+  WHERE a.volume_id=$1::text::uuid AND r.aggregate_status IN ('queued', 'running')
+) x
+`
+
+// Jobs that attach the volume, or have a run that does and has not ended.
+func (q *Queries) CountJobsOfSandboxNamedVolume(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countJobsOfSandboxNamedVolume, volumeID)
+	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -13413,6 +13505,15 @@ func (q *Queries) DeleteAgentTraceExports(ctx context.Context, db DBTX, arg Dele
 	return err
 }
 
+const deleteAppVolumes = `-- name: DeleteAppVolumes :exec
+DELETE FROM app_volume_attachments WHERE app_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteAppVolumes(ctx context.Context, db DBTX, appID string) error {
+	_, err := db.Exec(ctx, deleteAppVolumes, appID)
+	return err
+}
+
 const deleteBrowserRunSchedule = `-- name: DeleteBrowserRunSchedule :execrows
 DELETE FROM sandbox_browser_run_schedules WHERE account_id = $1::text::uuid AND kind = $2::text
  AND name = $3::text
@@ -13526,6 +13627,15 @@ DELETE FROM agent_page_sessions WHERE id IN (
 
 func (q *Queries) DeleteExpiredPageSessions(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, deleteExpiredPageSessions)
+	return err
+}
+
+const deleteJobVolumes = `-- name: DeleteJobVolumes :exec
+DELETE FROM job_volume_attachments WHERE job_id=$1::text::uuid
+`
+
+func (q *Queries) DeleteJobVolumes(ctx context.Context, db DBTX, jobID string) error {
+	_, err := db.Exec(ctx, deleteJobVolumes, jobID)
 	return err
 }
 
@@ -21157,7 +21267,7 @@ func (q *Queries) GrowPausedSandboxVolume(ctx context.Context, db DBTX, arg Grow
 
 const growSandboxNamedVolume = `-- name: GrowSandboxNamedVolume :execrows
 UPDATE sandbox_named_volumes SET size_gb=$1::integer, updated_at=now()
- WHERE id=$2::text::uuid AND writer_session_id IS NULL AND size_gb <= $1::integer
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL AND writer_job_run_id IS NULL AND size_gb <= $1::integer
 `
 
 type GrowSandboxNamedVolumeParams struct {
@@ -21165,7 +21275,7 @@ type GrowSandboxNamedVolumeParams struct {
 	VolumeID string
 }
 
-// A volume grows only while no session writes it, and never shrinks.
+// A volume grows only while no session or job run writes it, and never shrinks.
 func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowSandboxNamedVolumeParams) (int64, error) {
 	result, err := db.Exec(ctx, growSandboxNamedVolume, arg.SizeGb, arg.VolumeID)
 	if err != nil {
@@ -24467,6 +24577,33 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 	return err
 }
 
+const insertAppVolume = `-- name: InsertAppVolume :exec
+INSERT INTO app_volume_attachments (app_id, volume_id, account_id, version_id, mount_path, position)
+ VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  nullif($4::text, '')::uuid, $5::text, $6::smallint)
+`
+
+type InsertAppVolumeParams struct {
+	AppID     string
+	VolumeID  string
+	AccountID string
+	VersionID string
+	MountPath string
+	Position  int16
+}
+
+func (q *Queries) InsertAppVolume(ctx context.Context, db DBTX, arg InsertAppVolumeParams) error {
+	_, err := db.Exec(ctx, insertAppVolume,
+		arg.AppID,
+		arg.VolumeID,
+		arg.AccountID,
+		arg.VersionID,
+		arg.MountPath,
+		arg.Position,
+	)
+	return err
+}
+
 const insertBrowserRunBatch = `-- name: InsertBrowserRunBatch :one
 INSERT INTO sandbox_browser_run_batches (account_id, kind, request, key_account_id, key_id)
 VALUES ($1::text::uuid, $2::text, $3::jsonb, NULLIF($4::text, '')::uuid,
@@ -24622,6 +24759,35 @@ func (q *Queries) InsertFailureExplanation(ctx context.Context, db DBTX, arg Ins
 		arg.Version,
 		arg.Untrusted,
 		arg.HadContent,
+	)
+	return err
+}
+
+const insertJobVolume = `-- name: InsertJobVolume :exec
+INSERT INTO job_volume_attachments (job_id, volume_id, account_id, mode, version_id, mount_path, position)
+ VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::text,
+  nullif($5::text, '')::uuid, $6::text, $7::smallint)
+`
+
+type InsertJobVolumeParams struct {
+	JobID     string
+	VolumeID  string
+	AccountID string
+	Mode      string
+	VersionID string
+	MountPath string
+	Position  int16
+}
+
+func (q *Queries) InsertJobVolume(ctx context.Context, db DBTX, arg InsertJobVolumeParams) error {
+	_, err := db.Exec(ctx, insertJobVolume,
+		arg.JobID,
+		arg.VolumeID,
+		arg.AccountID,
+		arg.Mode,
+		arg.VersionID,
+		arg.MountPath,
+		arg.Position,
 	)
 	return err
 }
@@ -28898,6 +29064,55 @@ func (q *Queries) ListAgentTraces(ctx context.Context, db DBTX, arg ListAgentTra
 	return items, nil
 }
 
+const listAppVolumes = `-- name: ListAppVolumes :many
+SELECT a.volume_id::text AS volume_id, v.name, a.mount_path, coalesce(a.version_id::text, '')::text AS version_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce((SELECT da.version_id::text FROM deployment_volume_attachments da JOIN deployments d ON d.id=da.deployment_id
+             WHERE d.app_id=a.app_id AND da.volume_id=a.volume_id AND d.status='live' AND d.deleted_at IS NULL
+               AND d.scope IN ('default', 'production')
+             ORDER BY d.created_at DESC, d.id DESC LIMIT 1), '')::text AS deployed_version_id
+ FROM app_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.app_id=$1::text::uuid ORDER BY a.position
+`
+
+type ListAppVolumesRow struct {
+	VolumeID          string
+	Name              string
+	MountPath         string
+	VersionID         string
+	LatestVersionID   string
+	DeployedVersionID string
+}
+
+// The volumes an app attaches (ADR-20261228093500 §1), the newest version of
+// each, and the version its newest live production deployment reads.
+func (q *Queries) ListAppVolumes(ctx context.Context, db DBTX, appID string) ([]ListAppVolumesRow, error) {
+	rows, err := db.Query(ctx, listAppVolumes, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppVolumesRow{}
+	for rows.Next() {
+		var i ListAppVolumesRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.Name,
+			&i.MountPath,
+			&i.VersionID,
+			&i.LatestVersionID,
+			&i.DeployedVersionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBlockedAccountsWithRunningSandboxSessions = `-- name: ListBlockedAccountsWithRunningSandboxSessions :many
 SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
  FROM sandbox_sessions sb JOIN (
@@ -29807,6 +30022,39 @@ func (q *Queries) ListDeploymentAgentTests(ctx context.Context, db DBTX, deploym
 	return items, nil
 }
 
+const listDeploymentVolumes = `-- name: ListDeploymentVolumes :many
+SELECT volume_id::text AS volume_id, version_id::text AS version_id, mount_path
+ FROM deployment_volume_attachments WHERE deployment_id=$1::text::uuid ORDER BY position
+`
+
+type ListDeploymentVolumesRow struct {
+	VolumeID  string
+	VersionID string
+	MountPath string
+}
+
+// The volume versions a deployment's VMs attach, in their drive order
+// (ADR-20261228093500 §2).
+func (q *Queries) ListDeploymentVolumes(ctx context.Context, db DBTX, deploymentID string) ([]ListDeploymentVolumesRow, error) {
+	rows, err := db.Query(ctx, listDeploymentVolumes, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeploymentVolumesRow{}
+	for rows.Next() {
+		var i ListDeploymentVolumesRow
+		if err := rows.Scan(&i.VolumeID, &i.VersionID, &i.MountPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEndedAgentConversations = `-- name: ListEndedAgentConversations :many
 SELECT c.id::text AS id, c.account_id::text AS account_id FROM agent_conversations c
  WHERE (c.expires_at < now() OR c.deleted_at IS NOT NULL)
@@ -30275,6 +30523,99 @@ func (q *Queries) ListIssueRuns(ctx context.Context, db DBTX, arg ListIssueRunsP
 			&i.PullRequestUrl,
 			&i.SpendMillicents,
 			&i.ModelFailed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobRunVolumes = `-- name: ListJobRunVolumes :many
+SELECT a.volume_id::text AS volume_id, coalesce(v.name, '')::text AS name, a.mode, a.mount_path, coalesce(v.size_gb, 0)::integer AS size_gb,
+  coalesce(a.version_id::text, '')::text AS version_id, coalesce(a.published_version_id::text, '')::text AS published_version_id,
+  (a.version_id IS NULL OR EXISTS (SELECT 1 FROM sandbox_named_volume_versions x WHERE x.id=a.version_id AND x.state='stored'))::boolean AS stored
+ FROM job_run_volume_attachments a LEFT JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.run_id=$1::text::uuid ORDER BY a.position
+`
+
+type ListJobRunVolumesRow struct {
+	VolumeID           string
+	Name               string
+	Mode               string
+	MountPath          string
+	SizeGb             int32
+	VersionID          string
+	PublishedVersionID string
+	Stored             bool
+}
+
+// What a run attaches. stored: the version it reads is still there, which a
+// run that ended and was opened again cannot count on.
+func (q *Queries) ListJobRunVolumes(ctx context.Context, db DBTX, runID string) ([]ListJobRunVolumesRow, error) {
+	rows, err := db.Query(ctx, listJobRunVolumes, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobRunVolumesRow{}
+	for rows.Next() {
+		var i ListJobRunVolumesRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.Name,
+			&i.Mode,
+			&i.MountPath,
+			&i.SizeGb,
+			&i.VersionID,
+			&i.PublishedVersionID,
+			&i.Stored,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobVolumes = `-- name: ListJobVolumes :many
+SELECT a.job_id::text AS job_id, a.volume_id::text AS volume_id, v.name, a.mode, a.mount_path, coalesce(a.version_id::text, '')::text AS version_id
+ FROM job_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.job_id=ANY($1::text[]::uuid[]) ORDER BY a.job_id, a.position
+`
+
+type ListJobVolumesRow struct {
+	JobID     string
+	VolumeID  string
+	Name      string
+	Mode      string
+	MountPath string
+	VersionID string
+}
+
+// The volumes a job attaches (ADR-20261228093500 §4).
+func (q *Queries) ListJobVolumes(ctx context.Context, db DBTX, jobIds []string) ([]ListJobVolumesRow, error) {
+	rows, err := db.Query(ctx, listJobVolumes, jobIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobVolumesRow{}
+	for rows.Next() {
+		var i ListJobVolumesRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.VolumeID,
+			&i.Name,
+			&i.Mode,
+			&i.MountPath,
+			&i.VersionID,
 		); err != nil {
 			return nil, err
 		}
@@ -31767,7 +32108,7 @@ func (q *Queries) ListSandboxJobHistory(ctx context.Context, db DBTX, arg ListSa
 
 const listSandboxNamedVolumeVersions = `-- name: ListSandboxNamedVolumeVersions :many
 SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::text, '')::text AS session_id,
-  x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
+  coalesce(x.job_run_id::text, '')::text AS job_run_id, x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
  FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
  WHERE v.account_id=$1::text::uuid AND v.id=$2::text::uuid AND x.state <> 'deleted'
  ORDER BY x.created_at DESC, x.id DESC LIMIT $3::integer
@@ -31783,6 +32124,7 @@ type ListSandboxNamedVolumeVersionsRow struct {
 	ID         string
 	VolumeID   string
 	SessionID  string
+	JobRunID   string
 	Reason     string
 	State      string
 	SizeBytes  int64
@@ -31805,6 +32147,7 @@ func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, a
 			&i.ID,
 			&i.VolumeID,
 			&i.SessionID,
+			&i.JobRunID,
 			&i.Reason,
 			&i.State,
 			&i.SizeBytes,
@@ -31824,7 +32167,8 @@ func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, a
 
 const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
 SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
-  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, coalesce(v.writer_job_run_id::text, '')::text AS writer_job_run_id,
+  v.version_requested_at, v.labels, v.created_at, v.updated_at,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
   (SELECT count(*) FROM sandbox_volume_uploads u WHERE u.volume_id=v.id AND u.state='pending')::bigint AS pending_uploads,
   coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
@@ -31851,6 +32195,7 @@ type ListSandboxNamedVolumesRow struct {
 	SizeGb             int32
 	NodeID             string
 	WriterSessionID    string
+	WriterJobRunID     string
 	VersionRequestedAt pgtype.Timestamptz
 	Labels             []byte
 	CreatedAt          pgtype.Timestamptz
@@ -31882,6 +32227,7 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 			&i.SizeGb,
 			&i.NodeID,
 			&i.WriterSessionID,
+			&i.WriterJobRunID,
 			&i.VersionRequestedAt,
 			&i.Labels,
 			&i.CreatedAt,
@@ -34681,6 +35027,24 @@ func (q *Queries) LockAgentRunMemory(ctx context.Context, db DBTX, arg LockAgent
 	return i, err
 }
 
+const lockAppForVolumes = `-- name: LockAppForVolumes :one
+SELECT id::text AS id FROM apps WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+  AND deleted_at IS NULL FOR UPDATE
+`
+
+type LockAppForVolumesParams struct {
+	AppID     string
+	AccountID string
+}
+
+// An app whose volumes change; two changes at once run one after the other.
+func (q *Queries) LockAppForVolumes(ctx context.Context, db DBTX, arg LockAppForVolumesParams) (string, error) {
+	row := db.QueryRow(ctx, lockAppForVolumes, arg.AppID, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockCustomerRunForRating = `-- name: LockCustomerRunForRating :one
 
 SELECT (finished_at IS NOT NULL)::boolean AS finished FROM agent_runs
@@ -34760,6 +35124,41 @@ SELECT pg_advisory_xact_lock(hashtextextended('agent-human-inputs:' || $1::text,
 func (q *Queries) LockHumanInputAccount(ctx context.Context, db DBTX, accountID string) error {
 	_, err := db.Exec(ctx, lockHumanInputAccount, accountID)
 	return err
+}
+
+const lockJobForVolumes = `-- name: LockJobForVolumes :one
+SELECT id::text FROM jobs WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND status<>'deleted' FOR UPDATE
+`
+
+type LockJobForVolumesParams struct {
+	JobID     string
+	AccountID string
+}
+
+func (q *Queries) LockJobForVolumes(ctx context.Context, db DBTX, arg LockJobForVolumesParams) (string, error) {
+	row := db.QueryRow(ctx, lockJobForVolumes, arg.JobID, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockJobRunForVolumeWrite = `-- name: LockJobRunForVolumeWrite :one
+SELECT account_id::text AS account_id, tasks FROM job_runs
+ WHERE id=$1::text::uuid AND aggregate_status IN ('queued', 'running') FOR SHARE
+`
+
+type LockJobRunForVolumeWriteRow struct {
+	AccountID string
+	Tasks     int32
+}
+
+// Locked before the volume, as the run's end updates them. No row: the run
+// ended.
+func (q *Queries) LockJobRunForVolumeWrite(ctx context.Context, db DBTX, runID string) (LockJobRunForVolumeWriteRow, error) {
+	row := db.QueryRow(ctx, lockJobRunForVolumeWrite, runID)
+	var i LockJobRunForVolumeWriteRow
+	err := row.Scan(&i.AccountID, &i.Tasks)
+	return i, err
 }
 
 const lockLeasedAgentRun = `-- name: LockLeasedAgentRun :one
@@ -35124,9 +35523,10 @@ func (q *Queries) LockSandboxJobWorkflow(ctx context.Context, db DBTX, arg LockS
 
 const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
+  coalesce(v.writer_job_run_id::text, '')::text AS writer_job_run_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
   coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
-  v.unsaved_writes
+  v.unsaved_writes, (v.private_session_id IS NOT NULL)::boolean AS private
  FROM sandbox_named_volumes v
  WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
    AND (v.name=$2::text OR v.id::text=$2::text)
@@ -35142,9 +35542,11 @@ type LockSandboxNamedVolumeRow struct {
 	ID                string
 	SizeGb            int32
 	WriterSessionID   string
+	WriterJobRunID    string
 	LatestVersionID   string
 	CopyFromVersionID string
 	UnsavedWrites     bool
+	Private           bool
 }
 
 // A live named volume locked for an attach, a grow or a delete.
@@ -35155,9 +35557,11 @@ func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockS
 		&i.ID,
 		&i.SizeGb,
 		&i.WriterSessionID,
+		&i.WriterJobRunID,
 		&i.LatestVersionID,
 		&i.CopyFromVersionID,
 		&i.UnsavedWrites,
+		&i.Private,
 	)
 	return i, err
 }
@@ -35769,12 +36173,37 @@ UPDATE sandbox_named_volume_versions x SET state='deleted', deleted_at=now()
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
                     WHERE c.version_id=x.id AND k.deleted_at IS NULL)
+   -- An app asked for it by ID and may deploy with it again. A deleted app
+   -- counts here and below while it can be restored.
+   AND NOT EXISTS (SELECT 1 FROM app_volume_attachments av JOIN apps p ON p.id=av.app_id
+                    WHERE av.version_id=x.id AND (p.deleted_at IS NULL OR p.delete_grace_until > now()))
+   -- A deployment that may still boot reads it: one not yet over, or one of
+   -- its app's newest superseded ones, which a rollback serves again
+   -- (ADR-20261228093500 §2).
+   AND NOT EXISTS (SELECT 1 FROM deployment_volume_attachments da
+                     JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
+                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
+                      AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
+                        OR d.status='superseded' AND (SELECT count(*) FROM deployments n
+                             WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL
+                               AND (coalesce(n.serving_ended_at, n.created_at), n.id) > (coalesce(d.serving_ended_at, d.created_at), d.id))
+                           < $2::integer))
+   -- A job asked for it by ID, or a run that has not ended has it (§4).
+   AND NOT EXISTS (SELECT 1 FROM job_volume_attachments ja JOIN jobs j ON j.id=ja.job_id
+                    WHERE ja.version_id=x.id AND j.status<>'deleted')
+   AND NOT EXISTS (SELECT 1 FROM job_run_volume_attachments ra JOIN job_runs jr ON jr.id=ra.run_id
+                    WHERE ra.version_id=x.id AND jr.aggregate_status IN ('queued', 'running'))
 `
+
+type MarkSandboxNamedVolumeVersionDeletedParams struct {
+	VersionID           string
+	RollbackDeployments int32
+}
 
 // The sweep's conditions again, after the lock: a version attached, copied
 // or made newest since it was listed stays.
-func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, versionID string) (int64, error) {
-	result, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, versionID)
+func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, arg MarkSandboxNamedVolumeVersionDeletedParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, arg.VersionID, arg.RollbackDeployments)
 	if err != nil {
 		return 0, err
 	}
@@ -38050,6 +38479,49 @@ func (q *Queries) PruneSandboxTrafficRefusals(ctx context.Context, db DBTX, maxR
 	return result.RowsAffected(), nil
 }
 
+const publishingJobAttempts = `-- name: PublishingJobAttempts :many
+SELECT a.run_id::text AS run_id, a.account_id::text AS account_id, t.task_index, t.instance_id::text AS instance_id, t.lease_token::text AS lease_token
+ FROM job_run_volume_attachments a JOIN job_tasks t ON t.run_id=a.run_id AND t.instance_id=a.publishing_instance_id
+ WHERE a.publishing_instance_id IS NOT NULL AND t.status='claimed' AND t.lease_token IS NOT NULL AND t.lease_expires_at > now()
+ ORDER BY a.created_at LIMIT $1::integer
+`
+
+type PublishingJobAttemptsRow struct {
+	RunID      string
+	AccountID  string
+	TaskIndex  int32
+	InstanceID string
+	LeaseToken string
+}
+
+// Attempts whose output is being stored, which a scheduler that restarted
+// goes on with.
+func (q *Queries) PublishingJobAttempts(ctx context.Context, db DBTX, maxRows int32) ([]PublishingJobAttemptsRow, error) {
+	rows, err := db.Query(ctx, publishingJobAttempts, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublishingJobAttemptsRow{}
+	for rows.Next() {
+		var i PublishingJobAttemptsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AccountID,
+			&i.TaskIndex,
+			&i.InstanceID,
+			&i.LeaseToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeSandboxVolumeUpload = `-- name: PurgeSandboxVolumeUpload :exec
 DELETE FROM sandbox_volume_uploads WHERE id=$1::text::uuid
 `
@@ -39318,6 +39790,57 @@ func (q *Queries) RecordCustomerLimitEvent(ctx context.Context, db DBTX, arg Rec
 	return result.RowsAffected(), nil
 }
 
+const recordJobVolumeVersion = `-- name: RecordJobVolumeVersion :execrows
+WITH held AS (
+  SELECT v.id, v.account_id, a.run_id FROM job_run_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+    JOIN job_tasks t ON t.run_id=a.run_id AND t.instance_id=a.publishing_instance_id AND t.status='claimed'
+   WHERE a.run_id=$1::text::uuid AND a.mode='rw' AND a.publishing_instance_id=$2::text::uuid
+     AND t.lease_token=$3::text AND v.writer_job_run_id=a.run_id AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, job_run_id, node_id, reason, state, size_bytes,
+    data_chunks, uploaded_bytes, stored_at)
+  SELECT $4::text::uuid, h.id, h.account_id, h.run_id, $5::text, 'end', 'stored',
+    $6::bigint, $7::integer, $8::bigint, now()
+   FROM held h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING id, volume_id
+), published AS (
+  UPDATE job_run_volume_attachments a SET published_version_id=x.id FROM version x
+   WHERE a.run_id=$1::text::uuid AND a.volume_id=x.volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=x.id, unsaved_writes=false, updated_at=now() FROM version x WHERE v.id=x.volume_id
+`
+
+type RecordJobVolumeVersionParams struct {
+	RunID         string
+	InstanceID    string
+	LeaseToken    string
+	VersionID     string
+	NodeID        string
+	SizeBytes     int64
+	DataChunks    int32
+	UploadedBytes int64
+}
+
+// The attempt's output is the volume's newest version. Only the attempt that
+// holds the task records one, and only while its run has the writer lease.
+func (q *Queries) RecordJobVolumeVersion(ctx context.Context, db DBTX, arg RecordJobVolumeVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, recordJobVolumeVersion,
+		arg.RunID,
+		arg.InstanceID,
+		arg.LeaseToken,
+		arg.VersionID,
+		arg.NodeID,
+		arg.SizeBytes,
+		arg.DataChunks,
+		arg.UploadedBytes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSandboxAbuseStrike = `-- name: RecordSandboxAbuseStrike :exec
 INSERT INTO account_abuse_strikes (account_id, reason, struck_at)
 VALUES ($1::text::uuid, $2::text, now())
@@ -40334,7 +40857,7 @@ const recordSandboxVolumeUploadVersion = `-- name: RecordSandboxVolumeUploadVers
 WITH held AS (
   SELECT v.id, v.account_id FROM sandbox_named_volumes v
    WHERE v.id=$1::text::uuid AND v.deleted_at IS NULL AND v.writer_session_id IS NULL
-     AND v.copy_from_version_id IS NULL AND coalesce(v.latest_version_id::text, '')=$2::text
+     AND v.writer_job_run_id IS NULL AND v.copy_from_version_id IS NULL AND coalesce(v.latest_version_id::text, '')=$2::text
 ), version AS (
   INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks,
     uploaded_bytes, stored_at)
@@ -46806,6 +47329,23 @@ func (q *Queries) SetIssueFixPullRequest(ctx context.Context, db DBTX, arg SetIs
 	return result.RowsAffected(), nil
 }
 
+const setJobRunVolumeBase = `-- name: SetJobRunVolumeBase :exec
+UPDATE job_run_volume_attachments SET version_id=nullif($1::text, '')::uuid, publishing_instance_id=NULL, output_manifest=NULL
+ WHERE run_id=$2::text::uuid AND volume_id=$3::text::uuid AND mode='rw'
+`
+
+type SetJobRunVolumeBaseParams struct {
+	VersionID string
+	RunID     string
+	VolumeID  string
+}
+
+// The version the run's next attempt writes over.
+func (q *Queries) SetJobRunVolumeBase(ctx context.Context, db DBTX, arg SetJobRunVolumeBaseParams) error {
+	_, err := db.Exec(ctx, setJobRunVolumeBase, arg.VersionID, arg.RunID, arg.VolumeID)
+	return err
+}
+
 const setSandboxBrowserProfileGeneration = `-- name: SetSandboxBrowserProfileGeneration :execrows
 UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=$1::text,
   sealed_key=$2::bytea, bytes=$3::bigint, sha256=$4::text,
@@ -48122,12 +48662,33 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
                     WHERE c.version_id=x.id AND k.deleted_at IS NULL)
- ORDER BY x.created_at LIMIT $2::integer
+   -- An app asked for it by ID and may deploy with it again. A deleted app
+   -- counts here and below while it can be restored.
+   AND NOT EXISTS (SELECT 1 FROM app_volume_attachments av JOIN apps p ON p.id=av.app_id
+                    WHERE av.version_id=x.id AND (p.deleted_at IS NULL OR p.delete_grace_until > now()))
+   -- A deployment that may still boot reads it: one not yet over, or one of
+   -- its app's newest superseded ones, which a rollback serves again
+   -- (ADR-20261228093500 §2).
+   AND NOT EXISTS (SELECT 1 FROM deployment_volume_attachments da
+                     JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
+                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
+                      AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
+                        OR d.status='superseded' AND (SELECT count(*) FROM deployments n
+                             WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL
+                               AND (coalesce(n.serving_ended_at, n.created_at), n.id) > (coalesce(d.serving_ended_at, d.created_at), d.id))
+                           < $2::integer))
+   -- A job asked for it by ID, or a run that has not ended has it (§4).
+   AND NOT EXISTS (SELECT 1 FROM job_volume_attachments ja JOIN jobs j ON j.id=ja.job_id
+                    WHERE ja.version_id=x.id AND j.status<>'deleted')
+   AND NOT EXISTS (SELECT 1 FROM job_run_volume_attachments ra JOIN job_runs jr ON jr.id=ra.run_id
+                    WHERE ra.version_id=x.id AND jr.aggregate_status IN ('queued', 'running'))
+ ORDER BY x.created_at LIMIT $3::integer
 `
 
 type SupersededSandboxNamedVolumeVersionsParams struct {
-	KeepHours int32
-	MaxRows   int32
+	KeepHours           int32
+	RollbackDeployments int32
+	MaxRows             int32
 }
 
 type SupersededSandboxNamedVolumeVersionsRow struct {
@@ -48143,7 +48704,7 @@ type SupersededSandboxNamedVolumeVersionsRow struct {
 // volume keeps none, but a version a pending copy names stays until the
 // copy is stored.
 func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg SupersededSandboxNamedVolumeVersionsParams) ([]SupersededSandboxNamedVolumeVersionsRow, error) {
-	rows, err := db.Query(ctx, supersededSandboxNamedVolumeVersions, arg.KeepHours, arg.MaxRows)
+	rows, err := db.Query(ctx, supersededSandboxNamedVolumeVersions, arg.KeepHours, arg.RollbackDeployments, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -48378,6 +48939,26 @@ func (q *Queries) TakeAgentRolloutRun(ctx context.Context, db DBTX, agentID stri
 	return i, err
 }
 
+const takeJobRunVolumeWriter = `-- name: TakeJobRunVolumeWriter :execrows
+UPDATE sandbox_named_volumes SET writer_job_run_id=$1::text::uuid, updated_at=now()
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL
+   AND (writer_job_run_id IS NULL OR writer_job_run_id=$1::text::uuid)
+`
+
+type TakeJobRunVolumeWriterParams struct {
+	RunID    string
+	VolumeID string
+}
+
+// The writer lease, for the run: its attempts keep it until the run ends.
+func (q *Queries) TakeJobRunVolumeWriter(ctx context.Context, db DBTX, arg TakeJobRunVolumeWriterParams) (int64, error) {
+	result, err := db.Exec(ctx, takeJobRunVolumeWriter, arg.RunID, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const takeSandboxCallerAddress = `-- name: TakeSandboxCallerAddress :one
 UPDATE sandbox_private_caller_cursors c SET last_index=free.address_index
   FROM (
@@ -48420,7 +49001,7 @@ func (q *Queries) TakeSandboxCallerAddress(ctx context.Context, db DBTX, arg Tak
 
 const takeSandboxNamedVolumeWriter = `-- name: TakeSandboxNamedVolumeWriter :execrows
 UPDATE sandbox_named_volumes SET writer_session_id=$1::text::uuid, updated_at=now()
- WHERE id=$2::text::uuid AND writer_session_id IS NULL
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL AND writer_job_run_id IS NULL
 `
 
 type TakeSandboxNamedVolumeWriterParams struct {

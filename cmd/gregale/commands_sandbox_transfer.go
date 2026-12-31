@@ -67,6 +67,9 @@ func cmdSandboxSessionTransfer(args []string) int {
 		}
 		session, err := client.GetSandbox(ctx, positional[i])
 		if err == nil {
+			session, err = resumePausedSandbox(ctx, client, session, "")
+		}
+		if err == nil {
 			session, err = sandboxReadyForCommands(ctx, client, session)
 		}
 		if err != nil {

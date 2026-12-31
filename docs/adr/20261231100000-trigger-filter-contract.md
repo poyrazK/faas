@@ -37,8 +37,8 @@ capacity", which clients retry, and stored 4294967297 attempts as 1.
 5. **Undecided records are dead-lettered.** When a clause fails and the others
    do not settle the result, or the stored filter does not decode, the record is
    dead-lettered as `poison_record` with its payload. A definite mismatch is
-   still acknowledged and not kept. The record's columns hold JSON, so a payload
-   that is not JSON is left out and its size noted.
+   still acknowledged and not kept. A payload that is not JSON was left out;
+   ADR-20261231180000 keeps it.
 6. **Off-plan triggers stop.** After a downgrade, the scheduler does not poll
    Kafka, NATS and Redis triggers. Records stay at the broker, the trigger's
    health carries the reason, and enabling one is refused.
