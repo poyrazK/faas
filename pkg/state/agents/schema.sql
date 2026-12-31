@@ -2746,6 +2746,7 @@ CREATE TABLE agent_offer_revisions (
  ai_markup_basis_points integer NOT NULL DEFAULT 0,
  compute_millicents_per_gb_hour bigint NOT NULL DEFAULT 0,
  charge_failed_runs boolean NOT NULL DEFAULT false,
+ charge_failed_checks boolean,
  model_key text NOT NULL DEFAULT 'seller',
  input_schema json,
  customer_start boolean NOT NULL DEFAULT false,
@@ -2816,6 +2817,14 @@ CREATE TABLE agent_run_charges (
 );
 CREATE TABLE agent_run_charge_waivers (
  run_id uuid PRIMARY KEY
+);
+CREATE TABLE agent_run_charge_disputes (
+ run_id uuid PRIMARY KEY,
+ state text NOT NULL,
+ reason text NOT NULL,
+ reply text NOT NULL,
+ created_at timestamptz NOT NULL,
+ decided_at timestamptz
 );
 CREATE TABLE platform_tenant_plan_assignments (
  tenant_id uuid NOT NULL,

@@ -295,6 +295,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers charge-waive` | `gregale agent offer charge waive` |
 | `gregale agents offers charges` | `gregale agent offer charge list` |
 | `gregale agents offers delete` | `gregale agent offer delete` |
+| `gregale agents offers dispute-accept` | `gregale agent offer dispute accept` |
+| `gregale agents offers dispute-reject` | `gregale agent offer dispute reject` |
+| `gregale agents offers disputes` | `gregale agent offer dispute list` |
 | `gregale agents offers get` | `gregale agent offer get` |
 | `gregale agents offers key-delete` | `gregale agent offer key delete` |
 | `gregale agents offers keys` | `gregale agent offer key list` |
