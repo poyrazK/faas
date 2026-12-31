@@ -19,8 +19,9 @@ import (
 
 // Importing agent instructions a repository already has
 // (ADR-20261218233807 amendment 10). A coding agent's always-loaded files
-// become instructions/, which injection pins; files it loads for some paths
-// only become knowledge/; Agent Skills keep their layout.
+// become instructions/, which injection pins; rules it loads for some tasks
+// become rules/; files for one directory become knowledge/; Agent Skills keep
+// their layout.
 
 // ImportOptions names the package and the extra documents to take.
 type ImportOptions struct {
@@ -304,9 +305,13 @@ func (im *importer) take(src string) error {
 		return nil
 	}
 	if name := ruleName(src); name != "" {
-		// A nested rules directory applies to its part of the tree only.
+		// A nested rules directory applies to its part of the tree only, and the
+		// header does not say which part that is, so its rules join no call.
 		if strings.HasPrefix(src, ".") && ruleAlways(data) {
 			return im.add(src, "instructions/rules/"+name+".md", data, true)
+		}
+		if strings.HasPrefix(src, ".") && !ParseRuleConditions(data).empty() {
+			return im.add(src, RulesDir+name+".md", data, false)
 		}
 		return im.add(src, "knowledge/rules/"+name+".md", data, false)
 	}
@@ -421,20 +426,7 @@ func importRefs(data []byte) (refs []string, only bool) {
 // Cursor says so with alwaysApply, Copilot with applyTo "**", and Claude
 // Code by leaving out paths.
 func ruleAlways(data []byte) bool {
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	front, ok := strings.CutPrefix(text, "---\n")
-	if !ok {
-		return true
-	}
-	front, _, ok = strings.Cut(front, "\n---")
-	if !ok {
-		return true
-	}
-	var fm map[string]any
-	if yaml.Unmarshal([]byte(front), &fm) != nil {
-		// Cursor writes globs: *.ts, which is not YAML.
-		return strings.Contains(front, "alwaysApply: true")
-	}
+	fm := frontMatter(data)
 	if v, ok := fm["alwaysApply"]; ok {
 		return v == true
 	}

@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 )
 
 // ErrInjectedBlockNotFound is a body that does not hold the expected block,
@@ -37,6 +39,61 @@ func ReplaceInjected(body []byte, injected, replacement string) ([]byte, error) 
 		return bytes.Replace(body, old, repl, 1), nil
 	}
 	return nil, ErrInjectedBlockNotFound
+}
+
+// noRulesBlock takes the place of a rules block when no rule of the other
+// version applies: providers refuse an empty block.
+const noRulesBlock = InjectMarker + "no rules for this task -->\n"
+
+// ReplaceVersion gives a captured call the text it would have got from
+// another version of its package. The other version's rules are matched
+// again; one that was added by meaning stays, unless it now says that it is
+// for something else.
+func ReplaceVersion(format Format, body []byte, base, candidate Rendered) ([]byte, error) {
+	conversation := ReadConversation(format, body)
+	was, _ := base.Match(conversation)
+	chosen, _ := candidate.Match(conversation)
+	sent := Chosen{}
+	for _, r := range base.Rules {
+		// By its first line: a capture's text is redacted. The rest must be there
+		// too, or the block cannot be replaced.
+		if at := position(body, fmt.Sprintf("%s%s@%d/%s -->\n", InjectMarker, r.Package, r.Version, r.Path)); at >= 0 {
+			sent[r.Path] = at
+		}
+	}
+	for _, r := range base.Rules {
+		_, got := sent[r.Path]
+		_, matched := was[r.Path]
+		if got && !matched && slices.ContainsFunc(candidate.Rules, func(c Rule) bool { return c.Path == r.Path && c.Description == r.Description }) {
+			chosen[r.Path] = 0
+		}
+	}
+	oldRules, _ := base.RulesBlock(sent)
+	newRules, _ := candidate.RulesBlock(chosen)
+	stable := candidate.Stable
+	if oldRules == "" && newRules != "" {
+		stable += "\n" + newRules
+	}
+	body, err := ReplaceInjected(body, base.Stable, stable)
+	if err != nil || oldRules == "" {
+		return body, err
+	}
+	if newRules == "" {
+		newRules = noRulesBlock
+	}
+	return ReplaceInjected(body, oldRules, newRules)
+}
+
+// position is where a string of body holds text, or -1.
+func position(body []byte, text string) int {
+	for _, escapeHTML := range []bool{false, true} {
+		if s, err := escapedString(text, escapeHTML); err == nil {
+			if at := bytes.Index(body, s); at >= 0 {
+				return at
+			}
+		}
+	}
+	return -1
 }
 
 // escapedString is s as it appears inside a JSON string, without quotes.

@@ -46,6 +46,9 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 	for _, f := range tree.Bundle.Files {
 		head[f.Path] = f.Data
 	}
+	if tree.Kind == TreeImport {
+		base, draft = movedRules(head, base, draft)
+	}
 	changes := map[string]SourceChange{}
 	for _, p := range editedPaths(base, draft) {
 		was, had := base[p]
@@ -99,6 +102,30 @@ func SourceChanges(tree Tree, base, draft map[string][]byte) ([]SourceChange, er
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil
+}
+
+// movedRules gives rules an earlier import put in knowledge/rules/ the path
+// they have in head now (amendment 16).
+// A version that has a file at both paths holds two rules, which stay apart.
+func movedRules(head, base, draft map[string][]byte) (map[string][]byte, map[string][]byte) {
+	rename := func(files map[string][]byte) map[string][]byte {
+		out := make(map[string][]byte, len(files))
+		for p, data := range files {
+			if name, ok := strings.CutPrefix(p, "knowledge/rules/"); ok {
+				now := RulesDir + name
+				_, stays := head[p]
+				_, moved := head[now]
+				_, inBase := base[now]
+				_, inDraft := draft[now]
+				if moved && !stays && !inBase && !inDraft {
+					p = now
+				}
+			}
+			out[p] = data
+		}
+		return out
+	}
+	return rename(base), rename(draft)
 }
 
 func stale(p string) error {

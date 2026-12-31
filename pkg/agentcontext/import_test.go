@@ -55,7 +55,7 @@ func TestImportRepository(t *testing.T) {
 			".claude/rules/go.md":                     "---\npaths: [\"**/*.go\"]\n---\nC",
 			".claude/rules/all.md":                    "D",
 			".github/instructions/py.instructions.md": "---\napplyTo: \"**\"\n---\nE",
-		}, want: "instructions/rules/all.md instructions/rules/always.md instructions/rules/py.md knowledge/rules/api/errors.md knowledge/rules/go.md"},
+		}, want: "instructions/rules/all.md instructions/rules/always.md instructions/rules/py.md rules/api/errors.md rules/go.md"},
 		{name: "files that import each other end", files: map[string]string{
 			"CLAUDE.md": "R @a.md", "a.md": "A @b.md @a.md", "b.md": "B @a.md @CLAUDE.md",
 		}, want: "instructions/claude.md instructions/imported/a.md instructions/imported/b.md"},
@@ -63,8 +63,10 @@ func TestImportRepository(t *testing.T) {
 			"CLAUDE.md": "R @web/AGENTS.md", "web/AGENTS.md": "Web.",
 		}, want: "instructions/claude.md instructions/imported/web/AGENTS.md"},
 		{name: "rules below the root are never pinned", files: map[string]string{
+			"web/.cursor/rules/ui.mdc": "---\nalwaysApply: true\n---\nWeb.", "api/.claude/rules/go.md": "---\npaths: ['src/**']\n---\nApi.",
+			".claude/rules/ts.md":                     "---\npaths:\n  - **/*.ts\n---\nTS.",
 			"services/billing/.claude/rules/style.md": "Billing only.", ".claude/rules/style.md": "All.",
-		}, want: "instructions/rules/style.md knowledge/rules/services/billing/style.md"},
+		}, want: "instructions/rules/style.md knowledge/rules/api/go.md knowledge/rules/services/billing/style.md knowledge/rules/web/ui.md rules/ts.md"},
 		{name: "two skills with one name do not mix", files: map[string]string{
 			"a/.claude/skills/deploy/SKILL.md": "A", "a/.claude/skills/deploy/run.sh": "a",
 			"b/.claude/skills/deploy/SKILL.md": "B", "b/.claude/skills/deploy/only-b.sh": "b",

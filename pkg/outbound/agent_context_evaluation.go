@@ -140,11 +140,11 @@ func (w *AgentContextEvaluationWorker) evaluate(ctx context.Context, job AgentCo
 	if w.Handler.AgentContextPins == nil {
 		return nil, 0, contextEvalErrVersionGone
 	}
-	_, baseFiles, err := w.Handler.AgentContextPins.Pinned(ctx, job.AccountID, job.Package, job.BaseVersion)
+	base, err := w.Handler.renderVersion(ctx, job.AccountID, job.Package, job.BaseVersion)
 	if err != nil {
 		return nil, 0, contextEvalErrVersionGone
 	}
-	_, candFiles, err := w.Handler.AgentContextPins.Pinned(ctx, job.AccountID, job.Package, job.CandidateVersion)
+	candidate, err := w.Handler.renderVersion(ctx, job.AccountID, job.Package, job.CandidateVersion)
 	if err != nil {
 		return nil, 0, contextEvalErrVersionGone
 	}
@@ -153,7 +153,7 @@ func (w *AgentContextEvaluationWorker) evaluate(ctx context.Context, job AgentCo
 	if err != nil || !internalAllowed(judge, principal) {
 		return nil, 0, contextEvalErrJudge
 	}
-	replays, skipped := w.prepare(ctx, job, agentcontext.RenderPinned(baseFiles), agentcontext.RenderPinned(candFiles))
+	replays, skipped := w.prepare(ctx, job, base.text, candidate.text)
 	if len(replays) == 0 {
 		return nil, skipped, contextEvalErrNoTurns
 	}
@@ -191,7 +191,7 @@ func (w *AgentContextEvaluationWorker) evaluate(ctx context.Context, job AgentCo
 // SampleSize replays. A turn is skipped when its body does not hold the
 // base version's block (it was not injected with it) or its integration
 // can no longer take internal calls.
-func (w *AgentContextEvaluationWorker) prepare(ctx context.Context, job AgentContextEvaluationJob, base, candidate string) ([]contextReplay, int) {
+func (w *AgentContextEvaluationWorker) prepare(ctx context.Context, job AgentContextEvaluationJob, base, candidate agentcontext.Rendered) ([]contextReplay, int) {
 	var replays []contextReplay
 	skipped := 0
 	integrations := map[string]*Integration{}
@@ -207,7 +207,11 @@ func (w *AgentContextEvaluationWorker) prepare(ctx context.Context, job AgentCon
 			}
 			integrations[sample.IntegrationID] = integration
 		}
-		body, err := agentcontext.ReplaceInjected(sample.RequestBody, base, candidate)
+		format := agentcontext.FormatUnknown
+		if integration != nil {
+			format, _ = contextRunFormat(&aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, sample.RequestPath)})
+		}
+		body, err := agentcontext.ReplaceVersion(format, sample.RequestBody, base, candidate)
 		if integration == nil || err != nil {
 			if err != nil && !errors.Is(err, agentcontext.ErrInjectedBlockNotFound) && w.Log != nil {
 				w.Log.Warn("outboundd: agent context evaluation replace", "evaluation_id", job.ID, "err", err)
