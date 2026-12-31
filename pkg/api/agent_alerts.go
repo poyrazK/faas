@@ -3,9 +3,9 @@ package api
 import "fmt"
 
 // Hosted agent alert metrics (ADR-20261225110748, ADR-20261222121500
-// amendment 5). All are rules of an app, in production, with webhook action
-// only, gt or gte (alert_rules_agent_metrics_chk); agent_name narrows them to
-// one agent.
+// amendments 5 and 8). All are rules of an app, in production, with webhook
+// action only; agent_name narrows them to one agent. All but the average score
+// use gt or gte (alert_rules_agent_metrics_chk).
 const (
 	// AlertMetricAgentRunFailures counts the runs that failed, timed out or
 	// ran out of memory in the window, dev and test runs apart: those of the
@@ -21,12 +21,18 @@ const (
 	// AlertMetricAgentRunSpend is the model spend, in dollars, of the runs of
 	// those agents that spent in the window, dev and test runs included.
 	AlertMetricAgentRunSpend = "agent_run_spend_usd"
+	// AlertMetricAgentRunScore is the average score, from 0 to 1, of the runs
+	// of those agents that were scored in the window, dev and test runs apart
+	// (ADR-20261222121500 amendment 8). It uses lt or lte, and fires only
+	// with AgentRunScoreAlertRunsMin scored runs. agent_score_name narrows it
+	// to one score (alert_rules_agent_score_chk).
+	AlertMetricAgentRunScore = "agent_run_score_avg"
 )
 
 // IsAgentAlertMetric reports a metric about hosted agents.
 func IsAgentAlertMetric(metric string) bool {
 	switch metric {
-	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend:
+	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore:
 		return true
 	}
 	return false
@@ -36,7 +42,7 @@ func IsAgentAlertMetric(metric string) bool {
 func ValidAgentName(name string) bool { return workflowAgentName.MatchString(name) }
 
 // ValidateAgentAlert checks an agent rule as it will be stored: on an app, in
-// production, gt or gte. An agent_missed_runs threshold is also a whole number
+// production, gt or gte, or lt or lte for a score. An agent_missed_runs threshold is also a whole number
 // below CronMissedRunsMax, where the count stops.
 func ValidateAgentAlert(metric, comparison string, threshold float64, appID, environmentID string) *Problem {
 	if !IsAgentAlertMetric(metric) {
@@ -47,7 +53,11 @@ func ValidateAgentAlert(metric, comparison string, threshold float64, appID, env
 		return ErrAlertRuleInvalid(metric + " alerts require an app")
 	case environmentID != "":
 		return ErrAlertRuleInvalid(metric + " alerts watch production agents; create the rule without --environment")
-	case comparison != "gt" && comparison != "gte":
+	case metric == AlertMetricAgentRunScore && comparison != "lt" && comparison != "lte":
+		return ErrAlertRuleInvalid("agent_run_score_avg alerts use comparison lt or lte: they fire when the average is low")
+	case metric == AlertMetricAgentRunScore && (threshold < 0 || threshold > 1):
+		return ErrAlertRuleInvalid("agent_run_score_avg threshold is an average score from 0 to 1")
+	case metric != AlertMetricAgentRunScore && comparison != "gt" && comparison != "gte":
 		return ErrAlertRuleInvalid(metric + " alerts use comparison gt or gte")
 	case metric == AlertMetricAgentMissedRuns && (threshold < 0 || threshold >= CronMissedRunsMax || threshold != float64(int(threshold))):
 		return ErrAlertRuleInvalid(fmt.Sprintf("agent_missed_runs threshold is a whole number of scheduled times from 0 to %d", CronMissedRunsMax-1))
