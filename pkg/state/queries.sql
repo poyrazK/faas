@@ -31000,7 +31000,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE database_id = sqlc.arg(database_id);
 
 -- name: ListDatabaseVMsByState :many
@@ -31009,7 +31010,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE state = ANY(sqlc.arg(states)::text[]) ORDER BY database_id;
 
 -- name: InsertDatabaseVM :execrows
@@ -31085,6 +31087,15 @@ SELECT meter, started_at, ended_at, rate FROM database_usage
 WHERE database_id = sqlc.arg(database_id) AND started_at < sqlc.arg(window_to)
   AND (ended_at IS NULL OR ended_at > sqlc.arg(window_from));
 
+-- name: DatabaseComputeIntervals :many
+-- The compute intervals that touch [from, to], oldest first. An interval
+-- ending exactly at from is included: a resize closes one and opens the next
+-- at the same instant, and the pair is one run.
+SELECT started_at, ended_at, rate FROM database_usage
+WHERE database_id = sqlc.arg(database_id) AND meter = 'compute' AND started_at <= sqlc.arg(window_to)
+  AND (ended_at IS NULL OR ended_at >= sqlc.arg(window_from))
+ORDER BY started_at, ended_at NULLS LAST;
+
 -- name: DatabaseHasUsage :one
 SELECT EXISTS (SELECT 1 FROM database_usage WHERE database_id = sqlc.arg(database_id));
 
@@ -31150,6 +31161,10 @@ WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: SetDatabaseVMComputeQuota :execrows
 UPDATE database_vms SET compute_quota_unit_seconds = sqlc.narg(compute_quota_unit_seconds)
+WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
+
+-- name: SetDatabaseVMIdleTimeout :execrows
+UPDATE database_vms SET idle_timeout_seconds = sqlc.narg(idle_timeout_seconds)
 WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: TransitionDatabaseVM :execrows

@@ -117,6 +117,10 @@ test-managed-operation-native: ## Run native Firecracker managed workflow recove
 test-managed-postgres-native: ## Run strict deployed PostgreSQL SQL, rotation and snapshot acceptance
 	@GO="$(GO)" sh scripts/test-managed-postgres-native.sh
 
+.PHONY: test-database-metal
+test-database-metal: ## Native managed PostgreSQL on real database VMs, failing on any skip (ADR-1027; SUITES= picks some)
+	@GO="$(GO)" bash scripts/test-database-metal.sh $(SUITES)
+
 .PHONY: test-object-storage-native
 test-object-storage-native: ## Run strict shipped storage starter rotation, snapshot and cold-boot acceptance
 	@GO="$(GO)" sh scripts/test-object-storage-native.sh
