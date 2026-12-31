@@ -77,6 +77,9 @@ func startAgentCheckpoints(ctx context.Context, log *slog.Logger, req agentrunpr
 		c.halt(0, err)
 		return c
 	}
+	// The checkout was written just now. Files that new count as changed at
+	// the next scan too, which would store the whole tree a second time.
+	time.Sleep(agentrunproto.FreshWindow)
 	if err := c.archive(0, time.Now().Add(api.AgentRunWorkspaceSaveSec*time.Second)); err != nil {
 		c.halt(0, err)
 	}

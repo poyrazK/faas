@@ -46,10 +46,10 @@ const (
 // checkpoint before.
 const removedRecord = "GREGALE.removed"
 
-// freshWindow is how close to a scan a file may have changed and still be
+// FreshWindow is how close to a scan a file may have changed and still be
 // changed again without its times showing it: the kernel stamps files with
 // a clock of a few milliseconds.
-const freshWindow = 20 * time.Millisecond
+const FreshWindow = 20 * time.Millisecond
 
 // Checkpoints asks the guest for the run's checkpoints and bounds them.
 type Checkpoints struct {
@@ -203,7 +203,7 @@ func WriteWorkspaceChanges(w io.Writer, dirs WorkspaceDirs, k KeepWorkspace, ski
 	if since == nil {
 		since = &WorkspaceState{}
 	}
-	s := workspaceScan{limits: k, skip: skip, deadline: deadline, since: since, fresh: time.Now().Add(-freshWindow).UnixNano(),
+	s := workspaceScan{limits: k, skip: skip, deadline: deadline, since: since, fresh: time.Now().Add(-FreshWindow).UnixNano(),
 		now: &WorkspaceState{entries: make(map[string]entryState, len(since.entries))}}
 	defer s.close()
 	for _, tree := range append([][3]string{{dirs.Work, WorkspaceWork, "."}, {dirs.Repo, WorkspaceRepo, "."}}, homeTrees(dirs, k)...) {

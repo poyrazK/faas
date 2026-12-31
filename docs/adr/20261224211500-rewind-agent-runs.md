@@ -238,6 +238,19 @@ for each preset: all 21 pass (2026-12-27, the same host), with the files the sub
 had written by then. Without subagents nothing changed: 83 ms for each call on 20,000
 files, median.
 
+## Amendment 2 (2026-12-31): first runs on real repositories
+
+Measured on production (rc.425, Claude Code):
+
+- A checkpoint holds a model call for about 0.1 s in a mid-size repository (16 MB
+  compressed, 35 steps), and for 0.27 s with 102,000 files in the workspace. Later steps
+  take 50-120 KB each.
+- **The start was stored twice.** A file changed within 20 ms of a scan counts as changed
+  at the next one too, and the checkout is written right before the first scan. guest-init
+  now waits those 20 ms first.
+- A repository of 83,797 files, 125 MiB compressed, passes the cap at checkpoint 0: such a
+  run has no steps, and keeps no workspace to continue from either. Not solved here.
+
 ## Rejected
 
 - **Subagent calls as steps.** The new prompt goes to the main agent, which is then in
