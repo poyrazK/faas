@@ -16,20 +16,24 @@ import (
 )
 
 // stagedRelease seeds a release deployed with no traffic after f.release: live
-// at an explicit 0%, never served.
+// at an explicit 0%, never served. It goes live as a real one does, which also
+// completes its rollout.
 func stagedRelease(t *testing.T, f postReleaseFixture) state.Deployment {
 	t.Helper()
 	store := *f.e.Store()
 	d, err := store.CreateDeployment(context.Background(), state.Deployment{
 		AppID: f.release.AppID, ImageDigest: "sha256:" + apidserver.Repeat("f", 64), Kind: state.DeploymentKindImage,
-		Status: state.DeployLive, TrafficPercent: 0, TrafficPercentExplicit: true, CreatedAt: time.Now().UTC().Add(2 * time.Second),
+		Status: state.DeployPending, TrafficPercent: 0, TrafficPercentExplicit: true, CreatedAt: time.Now().UTC().Add(2 * time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.MarkDeploymentLive(context.Background(), d.ID); err != nil {
+		t.Fatal(err)
+	}
 	got := f.read(t, d.ID)
-	if got.Status != state.DeployLive || got.TrafficPercent != 0 || !got.TrafficPercentExplicit || got.RolloutCompletedAt != nil {
-		t.Fatalf("staged release = %s %d%% explicit=%v completed=%v, want live at an explicit 0%% that never served",
+	if got.Status != state.DeployLive || got.TrafficPercent != 0 || !got.TrafficPercentExplicit || got.RolloutCompletedAt == nil {
+		t.Fatalf("staged release = %s %d%% explicit=%v completed=%v, want live at an explicit 0%% with a completed rollout",
 			got.Status, got.TrafficPercent, got.TrafficPercentExplicit, got.RolloutCompletedAt)
 	}
 	return got
@@ -85,6 +89,57 @@ func TestPlatformReleasePauseHoldsAReleaseThatNeverServed(t *testing.T) {
 	rec = guardDo(t, f.e, http.MethodPatch, "/v1/deployments/"+staged.ID+"/traffic", map[string]int{"traffic_percent": 100}, nil)
 	if decodeProblemCode(rec.Body.Bytes()) == api.CodePlatformReleasePaused {
 		t.Fatalf("traffic after the pause was lifted = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// adr: 20261019071733 amendment 3 — a freeze holds the first traffic of a
+// release staged before it, and not of one that served and went back to 0%.
+func TestFreezeHoldsOnlyAStagedReleaseThatNeverServed(t *testing.T) {
+	ctx := context.Background()
+	f := newPostReleaseFixture(t, "freeze-staged", false, time.Hour)
+	staged := stagedRelease(t, f)
+	current := func() state.Deployment {
+		t.Helper()
+		d, err := (*f.e.Store()).DeploymentByID(ctx, staged.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	problem := func() string {
+		t.Helper()
+		app, err := (*f.e.Store()).AppByID(ctx, staged.AppID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, app, current()); p != nil {
+			return p.Code
+		}
+		return ""
+	}
+	if got := problem(); got != "" {
+		t.Fatalf("before the freeze: %q", got)
+	}
+	time.Sleep(time.Until(staged.CreatedAt) + 10*time.Millisecond) // It is created before the freeze.
+	if rec := guardDo(t, f.e, http.MethodPost, "/v1/apps/freeze-staged/freezes", api.CreateReleaseFreezeRequest{Kind: api.ReleaseFreezeKindWindow, Reason: "holidays"}, nil); rec.Code >= 300 {
+		t.Fatalf("freeze = %d %s", rec.Code, rec.Body)
+	}
+	if got := problem(); got != api.CodeReleaseFrozen {
+		t.Fatalf("staged release during a freeze: %q, want %s", got, api.CodeReleaseFrozen)
+	}
+	for _, step := range []struct {
+		id      string
+		percent int
+	}{{staged.ID, 100}, {f.release.ID, 100}} {
+		if _, err := (*f.e.Store()).UpdateDeploymentTraffic(ctx, step.id, step.percent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := current(); got.TrafficPercent != 0 {
+		t.Fatalf("staged release at %d%%, want it back at 0%%", got.TrafficPercent)
+	}
+	if got := problem(); got != "" {
+		t.Fatalf("going back to a release that served, during a freeze: %q", got)
 	}
 }
 

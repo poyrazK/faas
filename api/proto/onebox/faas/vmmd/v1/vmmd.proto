@@ -4482,13 +4482,20 @@ message WriteSandboxVolumeFilesRequest {
 }
 
 // SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
-// under its upload ID.
+// under its upload ID, or another change to the volume's files.
 message SandboxVolumeFile {
   string upload_id = 1;
   string path = 2;
   uint32 mode = 3;
   int64 size_bytes = 4;
   string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
 }
 
 message WriteSandboxVolumeFilesResponse {

@@ -128,6 +128,7 @@ func printAgentMission(m api.AgentMission) {
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "  Root: %s thread %s\n", terminalSafe(m.RootApp), terminalSafe(m.RootThread))
 	}
+	printMissionTeam(m)
 	_, _ = fmt.Fprintf(osStdout, "  Live threads %d/%d  handoffs %d/%d  jobs %d/%d  max depth %d\n",
 		m.LiveThreads, l.MaxThreads, m.Handoffs, l.MaxHandoffs, m.Jobs, l.MaxJobs, l.MaxDepth)
 	_, _ = fmt.Fprintf(osStdout, "  Budget %s  spent %s", centsUSD(m.BudgetCents), centsUSD(m.SpentMillicents/api.MillicentsPerCent))

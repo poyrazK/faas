@@ -439,12 +439,11 @@ func (f *fakeStore) CloseSandbox(_ context.Context, accountID, id string) (agent
 }
 
 type fixture struct {
-	h      *sandboxes.Handler
-	store  *fakeStore
-	signer *sandboxtoken.Verifier
-	now    time.Time
-	// auditMu guards audits: handlers run at once in some tests.
-	auditMu sync.Mutex
+	h       *sandboxes.Handler
+	store   *fakeStore
+	signer  *sandboxtoken.Verifier
+	now     time.Time
+	auditMu sync.Mutex // requests run at once
 	audits  []string
 }
 

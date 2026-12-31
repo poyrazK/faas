@@ -220,7 +220,49 @@ func (c *Client) UploadSandboxVolumeFile(ctx context.Context, ref, path string, 
 	return out, c.doReq(&httpClient, req, &out)
 }
 
-// GetSandboxVolumeUpload reads one upload to a named volume.
+// DeleteSandboxVolumeFile deletes what is at path in a named volume no
+// session writes; recursive lets it take a directory that holds something.
+// It is done once GetSandboxVolumeUpload says applied.
+func (c *Client) DeleteSandboxVolumeFile(ctx context.Context, ref, path string, recursive bool) (SandboxVolumeUpload, error) {
+	var out SandboxVolumeUpload
+	q := url.Values{"path": {path}}
+	if recursive {
+		q.Set("recursive", "true")
+	}
+	return out, c.do(ctx, "DELETE", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/files?"+q.Encode(), nil, &out)
+}
+
+// MoveSandboxVolumeFile renames a file, or a directory within its parent, in
+// a named volume no session writes.
+func (c *Client) MoveSandboxVolumeFile(ctx context.Context, ref, from, to string) (SandboxVolumeUpload, error) {
+	var out SandboxVolumeUpload
+	return out, c.do(ctx, "POST", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/files:move", MoveSandboxVolumeFileRequest{From: from, To: to}, &out)
+}
+
+// MakeSandboxVolumeDirectory makes a directory, and its parents, in a named
+// volume no session writes.
+func (c *Client) MakeSandboxVolumeDirectory(ctx context.Context, ref, path string) (SandboxVolumeUpload, error) {
+	var out SandboxVolumeUpload
+	return out, c.do(ctx, "POST", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/files:mkdir", MakeSandboxVolumeDirectoryRequest{Path: path}, &out)
+}
+
+// DiffSandboxVolume lists what changed at and beneath path from one stored
+// version to another; an empty to is the newest, and an empty path the
+// volume's root.
+func (c *Client) DiffSandboxVolume(ctx context.Context, ref, from, to, path string) (SandboxVolumeDiff, error) {
+	var out SandboxVolumeDiff
+	q := url.Values{"from": {from}}
+	if to != "" {
+		q.Set("to", to)
+	}
+	if path != "" {
+		q.Set("path", path)
+	}
+	return out, c.do(ctx, "GET", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/files:diff?"+q.Encode(), nil, &out)
+}
+
+// GetSandboxVolumeUpload reads one upload, or other change, to a named
+// volume.
 func (c *Client) GetSandboxVolumeUpload(ctx context.Context, ref, id string) (SandboxVolumeUpload, error) {
 	var out SandboxVolumeUpload
 	return out, c.do(ctx, "GET", "/v1/sandbox-volumes/"+url.PathEscape(ref)+"/uploads/"+url.PathEscape(id), nil, &out)

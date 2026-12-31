@@ -780,6 +780,13 @@ type AgentMissionTask struct {
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
 	OutputFiles   []string
+	AddedByTask   pgtype.Int4
+	NeedsPlans    []int32
+	Plan          []byte
+	Reviews       pgtype.Int4
+	Approve       []byte
+	MaxRounds     int32
+	Round         int32
 }
 
 type AgentMissionTaskClaim struct {
@@ -831,6 +838,35 @@ type AgentMissionTaskSubscription struct {
 	DueState       string
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTeam struct {
+	MissionID      pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	App            string
+	Name           string
+	Version        int32
+	ResultTask     int32
+	Inputs         []byte
+	IdempotencyKey pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTeamNotice struct {
+	MissionID          pgtype.UUID
+	Seq                int64
+	Reason             string
+	Number             int32
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	LastError          pgtype.Text
+	ReviewUrl          string
+	CreatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
 }
 
 type AgentMissionThread struct {
@@ -891,6 +927,8 @@ type AgentMissionWorker struct {
 	NextAttemptAt pgtype.Timestamptz
 	StoppedReason string
 	CreatedAt     pgtype.Timestamptz
+	AgentVersion  int32
+	AssignedOnly  bool
 }
 
 type AgentObjectImportBatch struct {
@@ -1376,6 +1414,8 @@ type AgentRunFanout struct {
 	CreatedAt          pgtype.Timestamptz
 	DecidedAt          pgtype.Timestamptz
 	WorkflowEvent      pgtype.Text
+	ChosenRunID        pgtype.UUID
+	ChosenAt           pgtype.Timestamptz
 }
 
 type AgentRunFanoutMember struct {
@@ -1616,6 +1656,15 @@ type AgentTaskCharge struct {
 	ChargedAt       pgtype.Timestamptz
 }
 
+type AgentTeamVersion struct {
+	AppID      pgtype.UUID
+	Name       string
+	Version    int32
+	Digest     string
+	Definition []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
 type AgentTrace struct {
 	AccountID    pgtype.UUID
 	TraceID      pgtype.UUID
@@ -1826,6 +1875,7 @@ type Deployment struct {
 	DeletedAt      pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	Agents         []byte
+	AgentTeams     []byte
 }
 
 type DeploymentAgentTest struct {
@@ -3330,6 +3380,10 @@ type SandboxVolumeUpload struct {
 	RetryAt         pgtype.Timestamptz
 	VersionID       pgtype.UUID
 	TriedVersionIds []pgtype.UUID
+	Operation       string
+	ToPath          string
+	Recursive       bool
+	WriterNodeIds   []string
 	Error           string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz

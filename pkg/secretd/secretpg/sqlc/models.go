@@ -224,6 +224,8 @@ type SandboxSession struct {
 	NodeID                  pgtype.Text
 	PlacedNodeID            pgtype.Text
 	State                   string
+	Kind                    string
+	PausedAt                pgtype.Timestamptz
 	TemplateID              pgtype.UUID
 	ImageJobID              pgtype.UUID
 	RequiresAppRead         bool
@@ -236,6 +238,14 @@ type SandboxSession struct {
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SandboxVolumeUpload struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	State         string
+	ClaimedUntil  pgtype.Timestamptz
+	WriterNodeIds []string
 }
 
 type SecretDeveloperOpenAudit struct {

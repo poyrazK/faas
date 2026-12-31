@@ -344,6 +344,38 @@ class AsyncVolume:
         return await _call(Volume.grow, name, size_gb, **opts)
 
     @staticmethod
+    async def rollback(name: str, version: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.rollback, name, version, **opts)
+
+    @staticmethod
+    async def diff(name: str, from_version: str, to_version: Optional[str] = None, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.diff, name, from_version, to_version, **opts)
+
+    @staticmethod
+    async def list_files(name: str, path: str = "/", **opts: Any) -> List[Dict[str, Any]]:
+        return await _call(Volume.list_files, name, path, **opts)
+
+    @staticmethod
+    async def read_file(name: str, path: str, **opts: Any) -> bytes:
+        return await _call(Volume.read_file, name, path, **opts)
+
+    @staticmethod
+    async def write_file(name: str, path: str, data: Union[str, bytes], **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.write_file, name, path, data, **opts)
+
+    @staticmethod
+    async def delete_file(name: str, path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.delete_file, name, path, **opts)
+
+    @staticmethod
+    async def move_file(name: str, from_path: str, to_path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.move_file, name, from_path, to_path, **opts)
+
+    @staticmethod
+    async def make_dir(name: str, path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.make_dir, name, path, **opts)
+
+    @staticmethod
     async def delete(name: str, **opts: Any) -> bool:
         return await _call(Volume.delete, name, **opts)
 

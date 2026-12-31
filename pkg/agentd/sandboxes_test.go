@@ -63,6 +63,8 @@ type fakeSandboxSchedd struct {
 	// volumeAnswer; without one no node takes them.
 	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
 	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
+	// volumePlaceless is a schedd without PlaceSandboxVolumeWrite.
+	volumePlaceless bool
 	// captureCopies are the captures agentd asked to copy to other nodes.
 	captureCopies []*scheddpb.CopySandboxCaptureRequest
 }

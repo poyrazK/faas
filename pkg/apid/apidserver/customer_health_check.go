@@ -125,6 +125,18 @@ var _ outreach.Host = outreachHost{}
 
 func (h outreachHost) Store() state.Store { return h.s.store }
 
+func (h outreachHost) TenantsAllowed(w http.ResponseWriter, acct state.Account) bool {
+	return customersHost(h).TenantsAllowed(w, acct)
+}
+
+func (h outreachHost) TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool) {
+	return customersHost(h).TenantByPath(w, r, acct)
+}
+
+func (h outreachHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool) {
+	return h.s.loadApp(w, r, acct, slug)
+}
+
 func (h outreachHost) HealthEnabled(acct state.Account) bool {
 	return h.s.customerCapabilityOn(customerHealthCapability, acct)
 }

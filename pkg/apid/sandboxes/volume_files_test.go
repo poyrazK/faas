@@ -43,9 +43,8 @@ const (
 // volumeFileStore serves one volume.
 type volumeFileStore struct {
 	*fakeStore
-	vol agentstore.SandboxNamedVolume
-	// mu guards uploads: handlers run at once in some tests.
-	mu      sync.Mutex
+	vol     agentstore.SandboxNamedVolume
+	mu      sync.Mutex // guards uploads: requests run at once
 	uploads map[string]agentstore.SandboxVolumeUpload
 	// begin and receive fail their call.
 	begin, receive error
@@ -98,22 +97,22 @@ func (s *volumeFileStore) StoredSandboxNamedVolumeVersion(_ context.Context, vol
 }
 
 func (s *volumeFileStore) BeginSandboxVolumeUpload(_ context.Context, _, _, path string, mode uint32) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.begin != nil {
 		return agentstore.SandboxVolumeUpload{}, s.begin
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u := agentstore.SandboxVolumeUpload{ID: filesUpload, VolumeID: filesVolume, Path: path, Mode: mode, State: "receiving"}
+	u := agentstore.SandboxVolumeUpload{ID: filesUpload, VolumeID: filesVolume, Operation: "upload", Path: path, Mode: mode, State: "receiving"}
 	s.uploads[u.ID] = u
 	return u, nil
 }
 
 func (s *volumeFileStore) ReceiveSandboxVolumeUpload(_ context.Context, _, _, id string, size int64, sum string) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.receive != nil && !s.late {
 		return agentstore.SandboxVolumeUpload{}, s.receive
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	u := s.uploads[id]
 	u.State, u.SizeBytes, u.SHA256 = "pending", size, sum
 	s.uploads[id] = u
@@ -140,6 +139,18 @@ func (s *volumeFileStore) SandboxVolumeUpload(_ context.Context, _, _, id string
 	if !ok {
 		return u, agentstore.ErrVolumeUploadNotFound
 	}
+	return u, nil
+}
+
+func (s *volumeFileStore) EditSandboxVolumeFiles(_ context.Context, _, _ string, e agentstore.SandboxVolumeEdit) (agentstore.SandboxVolumeUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.begin != nil {
+		return agentstore.SandboxVolumeUpload{}, s.begin
+	}
+	u := agentstore.SandboxVolumeUpload{ID: filesUpload, VolumeID: filesVolume, Operation: e.Operation, Path: e.Path, ToPath: e.ToPath,
+		Recursive: e.Recursive, Mode: e.Mode, State: "pending", SHA256: "of no bytes"}
+	s.uploads[u.ID] = u
 	return u, nil
 }
 
@@ -218,8 +229,9 @@ func TestVolumeFilesFollowTheSwitch(t *testing.T) {
 	f, _ := volumeFilesFixture(t)
 	f.h.VolumeFiles = false
 	for name, h := range map[string]func(http.ResponseWriter, *http.Request, state.Account){"rollback": f.h.RollbackVolume, "list": f.h.ListVolumeFiles,
-		"download": f.h.DownloadVolumeFile, "upload": f.h.UploadVolumeFile, "upload status": f.h.GetVolumeUpload} {
-		if w := do(h, http.MethodGet, "/x?path=/a", strings.NewReader(`{"version":"v"}`), nil); problemCode(w) != api.CodeSandboxUnsupported {
+		"download": f.h.DownloadVolumeFile, "upload": f.h.UploadVolumeFile, "upload status": f.h.GetVolumeUpload,
+		"delete": f.h.DeleteVolumeFile, "move": f.h.MoveVolumeFile, "mkdir": f.h.MakeVolumeDirectory, "diff": f.h.DiffVolume} {
+		if w := do(h, http.MethodGet, "/x?path=/a&from=v", strings.NewReader("{}"), nil); problemCode(w) != api.CodeSandboxUnsupported {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}

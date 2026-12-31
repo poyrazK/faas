@@ -272,12 +272,14 @@ func (s super) descriptor(group uint64) uint64 {
 }
 
 type inode struct {
-	mode     uint16
-	uid, gid uint32
-	size     int64
-	flags    uint32
-	mtime    time.Time
-	block    [60]byte
+	ino          uint32
+	mode         uint16
+	uid, gid     uint32
+	size         int64
+	flags        uint32
+	generation   uint32
+	mtime, ctime time.Time
+	block        [60]byte
 }
 
 const (
@@ -314,22 +316,30 @@ func (f *FS) inode(ctx context.Context, ino uint32) (*inode, error) {
 	if err := f.readBytes(ctx, raw, int64(table)*f.sb.blockSize+int64(index)*f.sb.inodeSize); err != nil { //nolint:gosec // G115: table is below sb.blocks.
 		return nil, err
 	}
-	n := &inode{mode: le.Uint16(raw), uid: uint32(le.Uint16(raw[2:])) | uint32(le.Uint16(raw[0x78:]))<<16,
+	n := &inode{ino: ino, generation: le.Uint32(raw[0x64:]), mode: le.Uint16(raw), uid: uint32(le.Uint16(raw[2:])) | uint32(le.Uint16(raw[0x78:]))<<16,
 		gid: uint32(le.Uint16(raw[0x18:])) | uint32(le.Uint16(raw[0x7A:]))<<16, flags: le.Uint32(raw[0x20:])}
 	size := uint64(le.Uint32(raw[4:])) | uint64(le.Uint32(raw[0x6C:]))<<32
 	if size > maxFileBytes {
 		return nil, corrupt("a file of %d bytes", size)
 	}
-	n.size = int64(size)                                       //nolint:gosec // G115: checked above.
-	sec, nsec := int64(int32(le.Uint32(raw[0x10:]))), int64(0) //nolint:gosec // G115: ext4 seconds are signed.
-	if f.sb.inodeSize >= 0x8C && le.Uint16(raw[0x80:]) >= 0x8C-0x80 {
-		extra := le.Uint32(raw[0x88:])
-		sec += int64(extra&3) << 32
-		nsec = min(int64(extra>>2), 999_999_999)
-	}
-	n.mtime = time.Unix(sec, nsec).UTC()
+	n.size = int64(size) //nolint:gosec // G115: checked above.
+	n.ctime = f.inodeTime(raw, 0x0C, 0x84)
+	n.mtime = f.inodeTime(raw, 0x10, 0x88)
 	copy(n.block[:], raw[0x28:])
 	return n, nil
+}
+
+// inodeTime reads a time whose seconds are at at, and whose nanoseconds and
+// further seconds are at extra in an inode large enough for them.
+func (f *FS) inodeTime(raw []byte, at, extra int) time.Time {
+	le := binary.LittleEndian
+	sec, nsec := int64(int32(le.Uint32(raw[at:]))), int64(0) //nolint:gosec // G115: ext4 seconds are signed.
+	if end := extra + 4; f.sb.inodeSize >= int64(end) && int(le.Uint16(raw[0x80:])) >= end-0x80 {
+		x := le.Uint32(raw[extra:])
+		sec += int64(x&3) << 32
+		nsec = min(int64(x>>2), 999_999_999)
+	}
+	return time.Unix(sec, nsec).UTC()
 }
 
 // run is a stretch of a file: blocks [start, start+count) at phys, or a
@@ -567,6 +577,10 @@ func (f *FS) Entries(ctx context.Context, p, after string, limit int) (out []Ent
 	if err != nil {
 		return nil, false, err
 	}
+	return f.entries(ctx, n, after, limit)
+}
+
+func (f *FS) entries(ctx context.Context, n *inode, after string, limit int) (out []Entry, more bool, err error) {
 	keep := max(limit, 1) + 1
 	trim := func() {
 		slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })

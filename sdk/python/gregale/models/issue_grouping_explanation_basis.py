@@ -1,11 +1,12 @@
 from typing import Literal
 
 IssueGroupingExplanationBasis = Literal[
-    "application-frames", "failure-site", "fallback", "http-status", "override", "runtime-kind"
+    "application-frames", "browser-script", "failure-site", "fallback", "http-status", "override", "runtime-kind"
 ]
 
 ISSUE_GROUPING_EXPLANATION_BASIS_VALUES: set[IssueGroupingExplanationBasis] = {
     "application-frames",
+    "browser-script",
     "failure-site",
     "fallback",
     "http-status",

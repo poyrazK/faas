@@ -704,7 +704,9 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   (v.keep_workspace OR conv.conversation_id IS NOT NULL)::boolean AS keep_workspace, coalesce(conv.conversation_id::text, '')::text AS conversation_id,
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
-  v.result_schema, v.deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  -- A team delivers its own result (ADR-20261229103500 §7).
+  v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+    WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL
@@ -921,8 +923,11 @@ SELECT w.id, NULL, w.account_id, 'agent_run.finished', sqlc.arg(payload)::jsonb,
 
 -- name: GetAgentRunDeliveryPlan :one
 -- The winner did the work of a run that fanned out, so checks look for its
--- run ID and start (ADR-20261225110748 §4).
-SELECT v.deliveries,v.outcome_checks,r.outcome_checks_skip,r.inputs,coalesce(w.started_at, r.started_at)::timestamptz AS started_at,
+-- run ID and start (ADR-20261225110748 §4). A team delivers its own result, so
+-- its members' runs deliver nothing (ADR-20261229103500 §7).
+SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims c JOIN agent_mission_teams t ON t.mission_id=c.mission_id
+    WHERE c.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END::jsonb AS deliveries,
+  v.outcome_checks,r.outcome_checks_skip,r.inputs,coalesce(w.started_at, r.started_at)::timestamptz AS started_at,
   coalesce(w.id, r.id)::text AS checked_run_id,
   coalesce((SELECT a.app_id::text FROM agents a WHERE a.id=r.agent_id), '')::text AS app_id,coalesce(r.tenant_id::text, '')::text AS tenant_id,r.agent_id::text AS agent_id,
   r.github_repository,r.github_number,r.github_installation_id,
@@ -1090,6 +1095,26 @@ SELECT count(*) FILTER (WHERE state IN ('pending','sending','reconciling'))::int
 UPDATE agent_runs SET state=sqlc.arg(state)::text, outcome_code=sqlc.narg(outcome_code)::text,
   outcome_message=sqlc.narg(outcome_message)::text, finished_at=now(), updated_at=now()
  WHERE id=sqlc.arg(run_id)::text::uuid AND state='delivering';
+
+-- name: SupersedeReplacedFanoutDeliveries :exec
+-- What still waits of the candidates that are not the winner any more.
+UPDATE agent_deliveries d SET state='superseded', outcome_code='superseded', outcome_message='another winner was chosen', finished_at=now(), updated_at=now()
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND m.run_id<>sqlc.arg(chosen_run_id)::text::uuid
+  AND d.run_id=m.run_id AND d.state IN ('pending','reconciling');
+
+-- name: ReplacedFanoutDeliverySending :one
+SELECT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_deliveries d ON d.run_id=m.run_id
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND m.run_id<>sqlc.arg(chosen_run_id)::text::uuid
+  AND d.state='sending')::boolean;
+
+-- name: ClearAgentRunCancel :exec
+-- A candidate may succeed although its fan-out asked it to stop. Deliveries
+-- never start for a run with a cancel request.
+UPDATE agent_runs SET cancel_requested_at=NULL, updated_at=now() WHERE id=sqlc.arg(run_id)::text::uuid AND state='succeeded';
+
+-- name: DeleteAgentRunDeliveries :exec
+DELETE FROM agent_deliveries WHERE run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: ListAgentRunDeliveries :many
 SELECT destination,state,attempts,external_url,outcome_code,outcome_message,body_truncated,finished_at FROM agent_deliveries
@@ -6387,6 +6412,21 @@ INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(path)::text, sqlc.arg(mode)::integer)
 RETURNING id::text AS id;
 
+-- name: InsertSandboxVolumeEdit :one
+-- A change without bytes, agentd's at once. sha256 is that of no bytes: a
+-- pending row names one.
+INSERT INTO sandbox_volume_uploads (account_id, volume_id, path, mode, operation, to_path, recursive, state, sha256)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.arg(path)::text, sqlc.arg(mode)::integer,
+  sqlc.arg(operation)::text, sqlc.arg(to_path)::text, sqlc.arg(recursive)::boolean, 'pending', encode(sha256(''::bytea), 'hex'))
+RETURNING id::text AS id;
+
+-- name: PlaceSandboxVolumeUploads :execrows
+-- The nodes that may write the claim (ADR-20261117190000 amendment 3), while
+-- it is still version_id's.
+UPDATE sandbox_volume_uploads u SET writer_node_ids=sqlc.arg(node_ids)::text[], updated_at=now()
+ WHERE u.id=ANY(sqlc.arg(ids)::text[]::uuid[]) AND u.state='pending' AND u.claimed_until > now()
+   AND u.tried_version_ids[cardinality(u.tried_version_ids)]=sqlc.arg(version_id)::text::uuid;
+
 -- name: ReceivedSandboxVolumeUpload :execrows
 -- apid stored the upload's bytes.
 UPDATE sandbox_volume_uploads SET state='pending', size_bytes=sqlc.arg(size_bytes)::bigint, sha256=sqlc.arg(sha256)::text, updated_at=now()
@@ -6407,7 +6447,7 @@ SELECT (NOT EXISTS (SELECT 1 FROM ended))::boolean AS received
 DELETE FROM sandbox_volume_uploads WHERE id=sqlc.arg(id)::text::uuid AND state <> 'pending';
 
 -- name: GetSandboxVolumeUpload :one
-SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.path, u.mode, u.size_bytes, u.sha256, u.state,
+SELECT u.id::text AS id, u.volume_id::text AS volume_id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.state,
   coalesce(u.version_id::text, '')::text AS version_id, u.error, u.created_at, u.updated_at
  FROM sandbox_volume_uploads u
  WHERE u.id=sqlc.arg(id)::text::uuid AND u.volume_id=sqlc.arg(volume_id)::text::uuid AND u.account_id=sqlc.arg(account_id)::text::uuid;
@@ -6442,9 +6482,9 @@ WITH next AS (
      FROM sandbox_volume_uploads o WHERE o.volume_id=sqlc.arg(volume_id)::text::uuid AND o.state='pending' ORDER BY o.seq LIMIT 1)
 )
 UPDATE sandbox_volume_uploads u SET claimed_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::double precision), retry_at=NULL,
-  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), updated_at=now()
+  attempts=u.attempts + 1, tried_version_ids=array_append(u.tried_version_ids, sqlc.arg(version_id)::text::uuid), writer_node_ids='{}', updated_at=now()
  FROM next WHERE u.id=next.id AND next.bytes <= sqlc.arg(max_bytes)::bigint
-RETURNING u.id::text AS id, u.path, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
+RETURNING u.id::text AS id, u.operation, u.path, u.to_path, u.recursive, u.mode, u.size_bytes, u.sha256, u.attempts, u.seq;
 
 -- name: RecordSandboxVolumeUploadVersion :execrows
 -- The version the uploads were written into, taken from base, is the
@@ -10431,7 +10471,7 @@ SELECT r.id::text AS id
  AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
  AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-   WHERE m.run_id=r.id AND f.winner_run_id IS DISTINCT FROM r.id)
+   WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
@@ -10491,20 +10531,23 @@ ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason, ch
 -- name: ExpireExtraAgentRunWorkspaces :exec
 -- Expires the account's oldest kept workspaces past what its plan holds.
 -- Of a fan-out's candidates only the winner's files count: a follow-up may
--- continue those.
+-- continue those. One a person chose is as new as the choice.
 UPDATE agent_run_workspaces w SET expires_at=now()
  WHERE w.run_id IN (
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
-   ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
+      WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
+   ORDER BY greatest(k.created_at, (SELECT f.chosen_at FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id)) DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
 
 -- name: ExpireFanoutWorkspaces :exec
--- A decided fan-out needs only the winner's files.
-UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+-- A decided fan-out needs only the winner's files, and for a while those of the
+-- candidates a person may still choose.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND r.state='succeeded' AND sqlc.arg(choosable)::boolean
+    THEN least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) ELSE now() END
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id JOIN agent_runs r ON r.id=m.run_id
  WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now();
 
 -- name: ExpireFanoutCheckpoints :exec
@@ -10512,10 +10555,21 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND c.run_id=m.run_id AND c.expires_at > now();
 
+-- name: KeepChosenFanoutWorkspace :exec
+-- Files that expired stay expired: they may be deleted already.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN w.run_id=sqlc.arg(chosen_run_id)::text::uuid
+    THEN greatest(w.expires_at, w.created_at+make_interval(days=>sqlc.arg(retention_days)::integer))
+    ELSE least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) END
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND w.run_id=m.run_id AND w.status='kept' AND w.expires_at > now();
+
 -- name: ExpireLateFanoutWorkspace :exec
--- The same for a candidate that ended after the decision.
-UPDATE agent_run_workspaces w SET expires_at=now()
+-- The same for a candidate that ends after the decision, in the transaction
+-- that ends it: its row does not say yet how.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND sqlc.arg(succeeded)::boolean AND p.state<>'cancelled'
+    THEN least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) ELSE now() END
  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
+  JOIN agent_runs p ON p.id=f.run_id
  WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND w.run_id=m.run_id AND w.expires_at > now();
 
 -- name: ListExpiredAgentRunWorkspaces :many
@@ -10563,7 +10617,8 @@ UPDATE agent_run_checkpoints SET status='kept'
 
 -- name: ExpireExtraAgentRunCheckpoints :exec
 -- Expires the checkpoints of all but the account's newest runs that have any.
--- Those of a fan-out's candidates count as their workspaces do.
+-- Of a fan-out's candidates those of the winner it picked count: the others'
+-- expired with the decision, also when a person chose one of them since.
 UPDATE agent_run_checkpoints c SET expires_at=now()
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.expires_at > now() AND c.run_id IN (
   SELECT k.run_id FROM agent_run_checkpoints k
@@ -10687,7 +10742,7 @@ SELECT fanout_run_id::text AS fanout_run_id, role, ordinal FROM agent_run_fanout
 
 -- name: GetAgentRunFanout :one
 SELECT spec, coalesce(winner_run_id::text, '')::text AS winner_run_id, coalesce(picked_by, '')::text AS picked_by,
-  coalesce(reason, '')::text AS reason
+  coalesce(reason, '')::text AS reason, coalesce(chosen_run_id::text, '')::text AS chosen_run_id
  FROM agent_run_fanouts WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListOpenAgentRunFanouts :many
@@ -10744,6 +10799,17 @@ UPDATE agent_run_fanout_members SET verdict=sqlc.arg(verdict)::text, reason=sqlc
 UPDATE agent_run_fanouts SET winner_run_id=sqlc.narg(winner_run_id)::text::uuid, picked_by=sqlc.narg(picked_by)::text,
   reason=sqlc.narg(reason)::text, decided_at=now()
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND decided_at IS NULL;
+
+-- name: ChooseAgentRunFanoutWinner :exec
+-- Choosing the winner the fan-out had takes the choice back.
+UPDATE agent_run_fanouts SET chosen_run_id=nullif(sqlc.arg(chosen_run_id)::text::uuid, winner_run_id), chosen_at=now()
+ WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: CopyAgentRunOutputs :execrows
+INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
+SELECT sqlc.arg(run_id)::text::uuid, o.account_id, o.result, o.files, o.log_tail, o.log_truncated
+ FROM agent_run_outputs o WHERE o.run_id=sqlc.arg(from_run_id)::text::uuid
+ON CONFLICT (run_id) DO UPDATE SET result=excluded.result, files=excluded.files, log_tail=excluded.log_tail, log_truncated=excluded.log_truncated;
 
 -- name: EnterAgentRunFanoutDelivering :execrows
 UPDATE agent_runs SET state='delivering', exit_code=sqlc.narg(exit_code)::integer, updated_at=now()
@@ -11052,10 +11118,11 @@ SELECT a.id, a.account_id, a.slug FROM apps a
 -- name: InsertAgentMissionTask :one
 WITH n AS (UPDATE agent_missions SET tasks = tasks + 1 WHERE id = sqlc.arg(mission_id) RETURNING tasks)
 INSERT INTO agent_mission_tasks (mission_id, number, title, brief, labels, needs, assignee_id, result_schema, output_files, state, created_by,
- created_by_name, created_at, updated_at)
+ created_by_name, created_at, updated_at, added_by_task, needs_plans, plan, reviews, approve, max_rounds)
 SELECT sqlc.arg(mission_id), n.tasks, sqlc.arg(title), sqlc.arg(brief), sqlc.arg(labels)::text[], sqlc.arg(needs)::integer[],
  sqlc.narg(assignee_id), sqlc.narg(result_schema), sqlc.arg(output_files)::text[], sqlc.arg(state), sqlc.arg(created_by), sqlc.arg(created_by_name),
- sqlc.arg(created_at), sqlc.arg(created_at) FROM n
+ sqlc.arg(created_at), sqlc.arg(created_at), sqlc.narg(added_by_task), sqlc.arg(needs_plans)::integer[], sqlc.narg(plan)::jsonb,
+ sqlc.narg(reviews), sqlc.narg(approve)::jsonb, sqlc.arg(max_rounds) FROM n
 RETURNING *;
 
 -- name: AgentMissionTask :one
@@ -11070,8 +11137,11 @@ SELECT * FROM agent_mission_tasks WHERE mission_id = sqlc.arg(mission_id) AND nu
 SELECT state, count(*)::integer AS tasks FROM agent_mission_tasks WHERE mission_id = $1 GROUP BY state;
 
 -- name: AgentMissionUnmetNeeds :one
--- How many of these tasks are not done, and how many do not exist.
-SELECT count(*) FILTER (WHERE t.number IS NOT NULL AND t.state <> 'done')::integer AS open,
+-- How many of these tasks are not done, and how many do not exist. A
+-- planner in plans counts with every task it added.
+SELECT (count(*) FILTER (WHERE t.number IS NOT NULL AND t.state <> 'done')
+  + (SELECT count(*) FROM agent_mission_tasks p WHERE p.mission_id = sqlc.arg(mission_id) AND p.state <> 'done'
+     AND (p.number = ANY(sqlc.arg(plans)::integer[]) OR p.added_by_task = ANY(sqlc.arg(plans)))))::integer AS open,
  count(*) FILTER (WHERE t.number IS NULL)::integer AS missing
  FROM unnest(sqlc.arg(needs)::integer[]) AS n(number)
  LEFT JOIN agent_mission_tasks t ON t.mission_id = sqlc.arg(mission_id) AND t.number = n.number;
@@ -11081,7 +11151,7 @@ SELECT count(*) FILTER (WHERE t.number IS NOT NULL AND t.state <> 'done')::integ
 -- one with every label. The mission row lock keeps two claimers apart.
 SELECT * FROM agent_mission_tasks t WHERE t.mission_id = sqlc.arg(mission_id) AND t.state = 'ready'
  AND (sqlc.arg(number)::integer = 0 OR t.number = sqlc.arg(number)) AND t.labels @> sqlc.arg(labels)::text[]
- AND (t.assignee_id IS NULL OR t.assignee_id = sqlc.arg(participant_id)::uuid)
+ AND (t.assignee_id IS NULL AND NOT sqlc.arg(assigned_only)::boolean OR t.assignee_id = sqlc.arg(participant_id)::uuid)
  ORDER BY (t.assignee_id IS NULL), t.number LIMIT 1;
 
 -- name: ClaimAgentMissionTask :one
@@ -11167,9 +11237,12 @@ SELECT * FROM agent_mission_tasks WHERE mission_id = sqlc.arg(mission_id) AND st
 SELECT * FROM agent_mission_tasks WHERE mission_id = $1 AND state IN ('waiting', 'ready', 'claimed', 'blocked') ORDER BY number;
 
 -- name: ReadyAgentMissionDependents :many
--- Waiting tasks that need this one and whose every need is now done.
-SELECT * FROM agent_mission_tasks t WHERE t.mission_id = sqlc.arg(mission_id) AND t.state = 'waiting' AND sqlc.arg(number)::integer = ANY(t.needs)
- AND NOT EXISTS (SELECT 1 FROM agent_mission_tasks d WHERE d.mission_id = t.mission_id AND d.number = ANY(t.needs) AND d.state <> 'done')
+-- Waiting tasks that need this one, or the plan it belongs to, and whose
+-- every need is now done.
+SELECT * FROM agent_mission_tasks t WHERE t.mission_id = sqlc.arg(mission_id) AND t.state = 'waiting'
+ AND (sqlc.arg(number)::integer = ANY(t.needs) OR sqlc.arg(number) = ANY(t.needs_plans) OR sqlc.arg(added_by_task)::integer = ANY(t.needs_plans))
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_tasks d WHERE d.mission_id = t.mission_id AND d.state <> 'done'
+  AND (d.number = ANY(t.needs) OR d.number = ANY(t.needs_plans) OR d.added_by_task = ANY(t.needs_plans)))
  ORDER BY t.number;
 
 -- name: InsertAgentMissionTaskMessage :one
@@ -11295,14 +11368,21 @@ DELETE FROM agent_mission_task_subscriptions WHERE mission_id = $1 AND endpoint_
 -- Slice 3 (ADR-20261225073835 §5): hosted agent runs as workers.
 -- name: UpsertAgentMissionWorker :exec
 -- Adding a worker again replaces its settings and starts it again.
-INSERT INTO agent_mission_workers (participant_id, mission_id, account_id, agent, labels, max_runs, next_attempt_at, created_at)
+INSERT INTO agent_mission_workers (participant_id, mission_id, account_id, agent, labels, max_runs, next_attempt_at, created_at, agent_version, assigned_only)
 VALUES (sqlc.arg(participant_id), sqlc.arg(mission_id), sqlc.arg(account_id), sqlc.arg(agent), sqlc.arg(labels)::text[],
- sqlc.arg(max_runs), sqlc.arg(at), sqlc.arg(at))
+ sqlc.arg(max_runs), sqlc.arg(at), sqlc.arg(at), sqlc.arg(agent_version), sqlc.arg(assigned_only))
 ON CONFLICT (participant_id) DO UPDATE SET agent = excluded.agent, labels = excluded.labels, max_runs = excluded.max_runs,
- next_attempt_at = excluded.next_attempt_at, stopped_reason = '';
+ next_attempt_at = excluded.next_attempt_at, stopped_reason = '',
+ -- A person who starts a team's worker again gets the agent as it is now.
+ agent_version = excluded.agent_version;
 
 -- name: AgentMissionWorkers :many
 SELECT * FROM agent_mission_workers WHERE mission_id = $1;
+
+-- name: AgentMissionTeamDeclares :one
+-- Whether the team that started a mission has this agent as a member, also
+-- one that was removed from the mission.
+SELECT EXISTS (SELECT 1 FROM agent_mission_workers WHERE mission_id = sqlc.arg(mission_id) AND agent = sqlc.arg(agent) AND assigned_only)::boolean AS declares;
 
 -- name: AgentMissionWorkerAgent :one
 -- An agent the mission's own account has and may run.
@@ -11320,7 +11400,7 @@ WITH due AS (
         AND EXISTS (SELECT 1 FROM agent_mission_task_claims c WHERE c.mission_id = t.mission_id AND c.number = t.number
          AND c.claim_number = t.claim_number AND c.run_id IS NULL))
    OR m.budget_reached_at IS NULL AND EXISTS (SELECT 1 FROM agent_mission_tasks t WHERE t.mission_id = w.mission_id AND t.state = 'ready'
-        AND t.labels @> w.labels AND (t.assignee_id IS NULL OR t.assignee_id = w.participant_id))
+        AND t.labels @> w.labels AND (t.assignee_id IS NULL AND NOT w.assigned_only OR t.assignee_id = w.participant_id))
     AND (SELECT count(*) FROM agent_mission_tasks t WHERE t.mission_id = w.mission_id AND t.state = 'claimed' AND t.claimed_by = w.participant_id) < w.max_runs)
   ORDER BY w.next_attempt_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF w SKIP LOCKED
 )
@@ -11380,11 +11460,136 @@ SELECT (EXISTS (
    AND (r.input_untrusted OR r.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)))::boolean AS tainted;
 
 -- name: AgentMissionBlockedRun :one
--- The run that asked the question a claim answers: the same worker's claim
--- just before it, if it ended blocked.
+-- The run whose work a claim goes on with: the same worker's claim just
+-- before it, if it ended blocked, or done with work a check sent back.
 SELECT c.run_id FROM agent_mission_task_claims c
  WHERE c.mission_id = sqlc.arg(mission_id) AND c.number = sqlc.arg(number) AND c.claim_number = sqlc.arg(claim_number)::integer - 1
- AND c.participant_id = sqlc.arg(participant_id) AND c.outcome = 'blocked' AND c.run_id IS NOT NULL;
+ AND c.participant_id = sqlc.arg(participant_id) AND c.run_id IS NOT NULL
+ AND (c.outcome = 'blocked' OR c.outcome = 'done' AND EXISTS (SELECT 1 FROM agent_mission_tasks k
+   WHERE k.mission_id = c.mission_id AND k.reviews = c.number));
+
+-- ADR-20261229103500: teams of an app's gregale.yaml.
+-- name: AgentTeamVersionByDigest :one
+SELECT version FROM agent_team_versions WHERE app_id = $1 AND name = $2 AND digest = $3;
+
+-- name: InsertAgentTeamVersion :one
+INSERT INTO agent_team_versions (app_id, name, version, digest, definition, created_at)
+SELECT sqlc.arg(app_id), sqlc.arg(name), coalesce(max(v.version), 0) + 1, sqlc.arg(digest), sqlc.arg(definition)::jsonb, sqlc.arg(created_at)
+ FROM agent_team_versions v WHERE v.app_id = sqlc.arg(app_id) AND v.name = sqlc.arg(name)
+RETURNING version;
+
+-- name: ReleasedAgentTeams :many
+-- The teams of the release that serves an app, with the agent versions that
+-- release pins.
+SELECT v.name, v.version, v.definition, coalesce(d.agents, '{}'::jsonb)::jsonb AS agents
+ FROM deployments d
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agent_teams, '{}'::jsonb)) pin(name, version)
+ JOIN agent_team_versions v ON v.app_id = d.app_id AND v.name = pin.name AND v.version = pin.version::integer
+ WHERE d.id = app_released_deployment(sqlc.arg(app_id)::uuid, 'default') AND (sqlc.arg(name)::text = '' OR v.name = sqlc.arg(name))
+ ORDER BY v.name;
+
+-- name: InsertAgentMissionTeam :exec
+INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at)
+VALUES (sqlc.arg(mission_id), sqlc.arg(account_id), sqlc.arg(app_id), sqlc.arg(app), sqlc.arg(name), sqlc.arg(version), sqlc.arg(result_task),
+ sqlc.narg(inputs)::jsonb, sqlc.narg(idempotency_key), sqlc.arg(created_at));
+
+-- name: AgentMissionTeam :one
+SELECT * FROM agent_mission_teams WHERE mission_id = $1;
+
+-- name: AgentMissionTeamByKey :one
+SELECT * FROM agent_mission_teams WHERE app_id = sqlc.arg(app_id) AND name = sqlc.arg(name) AND idempotency_key = sqlc.arg(idempotency_key)::text;
+
+-- name: AgentMissionTeamFinished :one
+-- Whether a team has nothing left to do: every task is done or was called
+-- off, and the one with its result is done.
+SELECT (EXISTS (SELECT 1 FROM agent_mission_teams m JOIN agent_mission_tasks r ON r.mission_id = m.mission_id AND r.number = m.result_task
+   WHERE m.mission_id = sqlc.arg(mission_id) AND r.state = 'done')
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_tasks t WHERE t.mission_id = sqlc.arg(mission_id) AND t.state NOT IN ('done', 'cancelled')))::boolean AS finished;
+
+-- name: AgentMissionRelatedTasks :many
+-- What a task's reader gets text from besides the tasks it names in needs:
+-- the planners and planned tasks it waits for, the planner that added it, and
+-- the check that may have sent it back.
+SELECT o.number, coalesce(o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans), false)::boolean AS needed
+ FROM agent_mission_tasks t JOIN agent_mission_tasks o ON o.mission_id = t.mission_id AND o.number <> t.number
+ WHERE t.mission_id = sqlc.arg(mission_id) AND t.number = sqlc.arg(number)
+ AND (o.number = ANY(t.needs_plans) OR o.added_by_task = ANY(t.needs_plans) OR o.number = t.added_by_task OR o.reviews = t.number)
+ ORDER BY o.number;
+
+-- name: AgentMissionTaskCheck :one
+SELECT * FROM agent_mission_tasks WHERE mission_id = sqlc.arg(mission_id) AND reviews = sqlc.arg(number);
+
+-- name: SetAgentMissionTaskRound :exec
+UPDATE agent_mission_tasks SET round = sqlc.arg(round) WHERE mission_id = sqlc.arg(mission_id) AND number = sqlc.arg(number);
+
+-- name: CountAgentMissionTasksAddedBy :one
+SELECT count(*)::integer FROM agent_mission_tasks WHERE mission_id = $1 AND added_by_task = $2;
+
+-- name: QueueAgentMissionTeamNotices :exec
+-- Open missions of a team that wait for a person, once per cause: a question,
+-- a ready task whose agent cannot start or was removed, or a failed or cancelled task that
+-- leaves nothing that can go on.
+INSERT INTO agent_mission_team_notices (mission_id, seq, reason, number, review_url, available_at, created_at)
+SELECT DISTINCT ON (w.mission_id, w.seq) w.mission_id, w.seq, w.reason, w.number, sqlc.arg(page_base)::text || w.mission_id::text,
+  sqlc.arg(as_of)::timestamptz, sqlc.arg(as_of)
+ FROM (
+  SELECT t.mission_id, x.seq, 'question' AS reason, t.number FROM agent_mission_tasks t
+   JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.kind = 'question') x ON x.seq IS NOT NULL
+   WHERE t.state = 'blocked'
+  UNION ALL
+  SELECT t.mission_id, x.seq, 'stopped', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_workers w ON w.participant_id = t.assignee_id AND w.stopped_reason <> ''
+   JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
+   WHERE t.state = 'ready'
+  UNION ALL
+  -- The task's agent was removed. A team's own tasks always had one.
+  SELECT t.mission_id, x.seq, 'stopped', t.number FROM agent_mission_tasks t
+   JOIN agent_mission_teams o ON o.mission_id = t.mission_id AND (t.created_at = o.created_at OR t.added_by_task IS NOT NULL)
+   JOIN LATERAL (SELECT max(q.seq) AS seq FROM agent_mission_task_messages q WHERE q.mission_id = t.mission_id AND q.number = t.number AND q.state = 'ready') x ON x.seq IS NOT NULL
+   WHERE t.state = 'ready' AND t.assignee_id IS NULL AND NOT EXISTS (SELECT 1 FROM agent_mission_workers w
+     JOIN agent_mission_participants p ON p.id = w.participant_id AND p.removed_at IS NULL
+     WHERE w.mission_id = t.mission_id AND NOT w.assigned_only AND w.stopped_reason = '' AND t.labels @> w.labels)
+  UNION ALL
+  SELECT t.mission_id, x.seq, 'stuck', t.number FROM agent_mission_tasks t
+   JOIN LATERAL (SELECT q.seq, q.number FROM agent_mission_task_messages q
+     JOIN agent_mission_tasks f ON f.mission_id = q.mission_id AND f.number = q.number AND f.state IN ('failed', 'cancelled')
+     WHERE q.mission_id = t.mission_id AND q.state IN ('failed', 'cancelled')
+     ORDER BY q.seq DESC LIMIT 1) x ON x.number = t.number
+   WHERE t.state IN ('failed', 'cancelled') AND NOT EXISTS (SELECT 1 FROM agent_mission_tasks a
+     WHERE a.mission_id = t.mission_id AND a.state IN ('ready', 'claimed', 'blocked'))
+ ) w
+ JOIN agent_mission_teams g ON g.mission_id = w.mission_id
+ JOIN agent_missions m ON m.id = w.mission_id AND m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)
+ON CONFLICT (mission_id, seq) DO NOTHING;
+
+-- name: ClaimAgentMissionTeamNotices :many
+-- Due notices, leased; each says whether its task still waits.
+WITH due AS (
+  SELECT n.mission_id, n.seq FROM agent_mission_team_notices n
+   WHERE n.state = 'pending' AND n.available_at <= sqlc.arg(as_of)::timestamptz AND (n.lease_until IS NULL OR n.lease_until < sqlc.arg(as_of))
+   ORDER BY n.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
+UPDATE agent_mission_team_notices n SET lease_until = sqlc.arg(lease_until)::timestamptz
+ FROM due, agent_missions m, agent_mission_teams g, agent_mission_tasks t
+ WHERE n.mission_id = due.mission_id AND n.seq = due.seq AND m.id = n.mission_id AND g.mission_id = n.mission_id
+ AND t.mission_id = n.mission_id AND t.number = n.number
+RETURNING n.mission_id, n.seq, n.reason, n.number, n.review_url, n.attempts, (n.channels_notified_at IS NOT NULL)::boolean AS channels_notified,
+ m.account_id, m.org_id, m.title, g.name AS team, t.title AS task_title,
+ (m.state = 'open' AND m.deadline_at > sqlc.arg(as_of) AND CASE n.reason WHEN 'question' THEN t.state = 'blocked' WHEN 'stopped' THEN t.state = 'ready'
+   ELSE t.state IN ('failed', 'cancelled') END)::boolean AS waiting;
+
+-- name: MarkAgentMissionTeamNoticeChannels :exec
+UPDATE agent_mission_team_notices SET channels_notified_at = sqlc.arg(at)::timestamptz WHERE mission_id = sqlc.arg(mission_id) AND seq = sqlc.arg(seq);
+
+-- name: FinishAgentMissionTeamNotice :exec
+UPDATE agent_mission_team_notices SET state = sqlc.arg(state), finished_at = sqlc.arg(at)::timestamptz, lease_until = NULL, last_error = sqlc.narg(last_error)
+ WHERE mission_id = sqlc.arg(mission_id) AND seq = sqlc.arg(seq) AND state = 'pending';
+
+-- name: RetryAgentMissionTeamNotice :exec
+UPDATE agent_mission_team_notices SET attempts = attempts + 1, available_at = sqlc.arg(available_at)::timestamptz, lease_until = NULL,
+ last_error = sqlc.arg(last_error),
+ state = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE state END,
+ finished_at = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN sqlc.arg(available_at) END
+ WHERE mission_id = sqlc.arg(mission_id) AND seq = sqlc.arg(seq) AND state = 'pending';
 
 -- name: AgentMissionAppState :one
 -- An app's place in a mission: its slug, and whether someone removed it.
