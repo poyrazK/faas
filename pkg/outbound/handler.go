@@ -129,6 +129,8 @@ type Handler struct {
 	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
 	AgentContextPins AgentContextPinner
 	contextRenders   contextRenders
+	nearestRules     nearestRules
+	storedRuns       runMemory[storedRun]
 	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
