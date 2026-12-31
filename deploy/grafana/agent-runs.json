@@ -436,6 +436,11 @@
           "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_run_duration_seconds_bucket[5m])))",
           "legendFormat": "p95",
           "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agent_run_workspace_store_seconds_bucket[5m])))",
+          "legendFormat": "p95 storing files",
+          "refId": "C"
         }
       ],
       "fieldConfig": {
