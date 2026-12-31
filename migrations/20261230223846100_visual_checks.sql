@@ -80,7 +80,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON release_visual_checks
+CREATE OR REPLACE TRIGGER release_visual_checks_orphaned_pictures AFTER DELETE ON release_visual_checks
     FOR EACH ROW WHEN (OLD.pictures_deleted_at IS NULL AND OLD.pages <> '[]'::jsonb)
     EXECUTE FUNCTION keep_orphaned_visual_check_pictures();
 
