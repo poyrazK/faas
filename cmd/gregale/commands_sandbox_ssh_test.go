@@ -110,7 +110,7 @@ func TestSandboxSSHProgramStopsOnTerm(t *testing.T) {
 	signal.Notify(guard, syscall.SIGTERM)
 	defer signal.Stop(guard)
 	done := make(chan int, 1)
-	go func() { done <- main.RunSandboxSSHProgram("sleep", []string{"60"}) }()
+	go func() { done <- main.RunSandboxSSHProgram(context.Background(), "sleep", []string{"60"}) }()
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		select {

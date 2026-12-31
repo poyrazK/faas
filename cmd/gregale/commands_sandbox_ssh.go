@@ -310,7 +310,7 @@ func cmdSandboxSessionSSH(args []string) int {
 	if err != nil {
 		return printErr("Could not find this program", err)
 	}
-	return runSandboxSSHProgram("ssh", sandboxSSHArgs(files.config, exe, profileOverride, o))
+	return runSandboxSSHProgram(ctx, "ssh", sandboxSSHArgs(files.config, exe, profileOverride, o))
 }
 
 // sandboxSSHArgs is ssh's command line. A login starts in the home directory,
@@ -350,16 +350,17 @@ func openSandboxEditor(ctx context.Context, client *Client, files sandboxSSHFile
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return printErr("Could not open the editor", fmt.Errorf("the %s command is not installed on this computer. Connect the editor to the SSH host %s instead", argv[0], o.id+sandboxSSHSuffix))
 	}
-	return runSandboxSSHProgram(argv[0], argv[1:])
+	return runSandboxSSHProgram(ctx, argv[0], argv[1:])
 }
 
-func runSandboxSSHProgram(name string, args []string) int {
+func runSandboxSSHProgram(ctx context.Context, name string, args []string) int {
 	// Ctrl+C belongs to the remote program; ssh passes it on. SIGTERM is for
 	// this command, and ends the connection with it.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	// ctx ends at Ctrl+C too, so its end does not count here.
+	ctx, stop := signal.NotifyContext(context.WithoutCancel(ctx), syscall.SIGTERM)
 	defer stop()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
