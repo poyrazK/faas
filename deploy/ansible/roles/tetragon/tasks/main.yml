@@ -12,13 +12,19 @@
   failed_when: false
   when: not (faas_tetragon_enabled | bool)
 
-# Its own stop removes the .prom file.
 - name: tetragon — stop and disable the event reader when turned off
   ansible.builtin.systemd_service:
     name: faas-tetragon-events
     state: stopped
     enabled: false
   failed_when: false
+  when: not (faas_tetragon_enabled | bool)
+
+# Left behind, its ageing timestamp would keep FaasTetragonBlind firing.
+- name: tetragon — remove the event reader's metrics when turned off
+  ansible.builtin.file:
+    path: "{{ tetragon_events_textfile }}"
+    state: absent
   when: not (faas_tetragon_enabled | bool)
 
 - name: tetragon — end here when turned off

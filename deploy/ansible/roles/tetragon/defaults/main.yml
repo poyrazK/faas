@@ -25,8 +25,9 @@ tetragon_export_file: /var/log/tetragon/tetragon.log
 tetragon_export_max_size_mb: 50
 tetragon_export_max_backups: 3
 # Events per minute; above it Tetragon drops and counts, so a noisy policy or
-# a flood cannot fill the disk.
-tetragon_export_rate_limit: 600
+# a flood cannot fill the disk. Drops alert as tetragon_events_dropped. A deploy
+# on production reached 744 in a minute.
+tetragon_export_rate_limit: 3000
 
 # Tetragon yields CPU to tenants and stays inside a bounded memory budget.
 tetragon_cpu_weight: 20
@@ -35,6 +36,7 @@ tetragon_memory_max: 768M
 # The local reader (amendment 2): it needs no log pipeline.
 tetragon_events_textfile: /var/lib/node_exporter/textfile_collector/faas_tetragon_events.prom
 tetragon_events_host_label: "{{ faas_node_name | default(inventory_hostname) }}"
-# Programs that open /etc/faas/secrets as part of normal operation; see
-# alloy_security_tetragon_secret_reader_exes, which must be equal.
-tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/proc/self/fd/[0-9]+|/opt/faas/.*|/usr/local/bin/gregalectl|/var/lib/faas/bootstrap/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/lsattr|/usr/bin/file|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'
+# Programs that open /etc/faas/secrets as part of normal operation. The reader
+# also accepts systemd's executor and the lsattr and file Ansible runs, judged
+# by how they were started; Alloy cannot, so its list has their bare paths.
+tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/opt/faas/.*|/usr/local/bin/gregalectl|/var/lib/faas/bootstrap/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'

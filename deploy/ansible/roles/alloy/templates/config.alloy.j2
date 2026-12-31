@@ -417,10 +417,20 @@ loki.process "security" {
     }
   }
 
-  // A jailer uid (20000-29999) is a Firecracker VM's: it never opens a node
-  // secret or asks for root.
+  // Tetragon dropped events over its export rate limit.
   stage.match {
-    selector = "{tetragon_policy=\"faas-secret-open\", tetragon_uid=~\"2[0-9]{4}\"}"
+    selector = "{source=\"tetragon\"} |~ \"^.\\\"rate_limit_info\\\"\""
+
+    stage.template {
+      source   = "event"
+      template = "tetragon_events_dropped"
+    }
+  }
+
+  // A jailed uid is a Firecracker VM's (20000-29999) or its bridge's
+  // (30000-39999): it never opens a node secret or asks for root.
+  stage.match {
+    selector = "{tetragon_policy=\"faas-secret-open\", tetragon_uid=~\"[23][0-9]{4}\"}"
 
     stage.template {
       source   = "event"
@@ -429,7 +439,7 @@ loki.process "security" {
   }
 
   stage.match {
-    selector = "{tetragon_policy=\"faas-setuid-root\", tetragon_uid=~\"2[0-9]{4}\"}"
+    selector = "{tetragon_policy=\"faas-setuid-root\", tetragon_uid=~\"[23][0-9]{4}\"}"
 
     stage.template {
       source   = "event"

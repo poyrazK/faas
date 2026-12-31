@@ -2,7 +2,7 @@
 [Unit]
 Description=Count Tetragon's guest-escape signals for the host security alerts
 After=local-fs.target
-# At boot a file left by a crash is replaced before anything scrapes it.
+# At boot the last run's file is replaced before anything scrapes it.
 Before=node_exporter.service
 StartLimitIntervalSec=0
 

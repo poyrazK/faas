@@ -99,14 +99,28 @@ so Tetragon recorded events that no alert could see.
   events was 31 seconds, because systemd drops to a service's user through
   `setresuid`. `FaasTetragonBlind` uses that as a heartbeat: 15 minutes of
   silence warns. The policies are therefore not narrowed.
-- The secret-reader list gains systemd's executor (`/proc/self/fd/<n>`, which
-  loads credentials), the `lsattr` and `file` Ansible's modules run, and the
-  bootstrap `gregalectl`. A jailer uid is judged before the list, so a guest
-  cannot use those names.
-- A jailer uid is matched on the uid at exec and on the credentials at the
-  event.
+- An event must reach a scrape. Each start of the reader is its own series
+  (label `start`), so a count that repeats an earlier one is still new; the
+  saved position waits 60 seconds behind a counted event, so one counted just
+  before a stop is counted again; rotated exports are finished after a
+  restart. An alert may repeat for one event; it may not be lost.
+- `tetragon_events_dropped` (warn) counts gaps: Tetragon's own rate-limit
+  records, a truncated export, an unreadable rotated part. That node had
+  dropped 112 events in one minute of a deploy unnoticed, so the limit is 3000
+  a minute instead of 600.
+- systemd's executor (`/proc/self/fd/<n>`, which loads credentials) and the
+  `lsattr` and `file` Ansible's modules run may open a secret, but only as
+  those run them: any memfd binary has such a path, and `file -f` prints a
+  file. Alloy sees only the path, so its list is wider; it labels lines, the
+  reader raises the alert.
+- The jailed range covers each VM's bridge too (30000-39999, one per jailer
+  uid). It is matched on the uid at exec and on the credentials at the event,
+  before any list.
+- `FaasTetragonBlind` also covers a reader that is stopped, disabled, removed
+  or never installed while Tetragon runs.
 - Tetragon's health server, which listens on every address by default, is off.
 
 Limits: the count leaves the host with Prometheus' next scrape (15 seconds),
 and the event itself stays on the host until the log pipeline is on. Root on
-the node can stop the reader; that raises `FaasTetragonBlind`, not a page.
+the node can stop the reader, which raises `FaasTetragonBlind`, not a page. It
+can also imitate an accepted program, or write the .prom file itself.

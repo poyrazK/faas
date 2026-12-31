@@ -161,8 +161,9 @@ alloy_security_tetragon_log: /var/log/tetragon/tetragon.log
 # Programs that open /etc/faas/secrets as part of normal operation: systemd
 # (LoadCredential; its executor runs from /proc/self/fd/<n>), the platform's
 # binaries, gregalectl, Ansible's python3 with the lsattr and file its modules
-# run, and the disk-encryption and backup tools. Keep it equal to the tetragon
-# role's tetragon_secret_reader_exes. Any other program raises
+# run, and the disk-encryption and backup tools. The tetragon role's reader
+# judges the executor, lsattr and file by how they were started and raises the
+# alert; this list only labels the lines. Any other program raises
 # tetragon_secret_open; a jailer uid raises tetragon_jailed_secret_open
 # whatever the program.
 alloy_security_tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/proc/self/fd/[0-9]+|/opt/faas/.*|/usr/local/bin/gregalectl|/var/lib/faas/bootstrap/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/lsattr|/usr/bin/file|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'
