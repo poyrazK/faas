@@ -1005,8 +1005,17 @@ func TestSyncLeavesOutWhatItCannotRead(t *testing.T) {
 	if got := readFile(t, f.workspace, "locked [1] ") + readFile(t, f.workspace, "shut/a") + readFile(t, f.workspace, "b"); got != "oneonetwo" {
 		t.Fatalf("the sandbox holds %q", got)
 	}
+	// What the sandbox changed meanwhile comes here afterwards.
+	writeTree(t, f.workspace, map[string]string{"locked [1] ": "theirs"})
+	if err := os.Remove(filepath.Join(f.workspace, "shut/a")); err != nil {
+		t.Fatal(err)
+	}
+	run(nil, []string{"locked [1] ", "shut"})
 	modes(0o644, 0o755)
-	run(nil, nil)
+	run([]string{"pull put locked [1] ", "pull delete shut/a", "pull mkdir shut"}, nil)
+	if got := readFile(t, local, "locked [1] "); got != "theirs" || exists(local, "shut/a") {
+		t.Fatalf("holds %q, shut/a: %v", got, exists(local, "shut/a"))
+	}
 }
 
 // TestSyncRecordsTheLocalID: the CLI finds the record of a moved directory by

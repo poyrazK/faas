@@ -302,6 +302,11 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
 	}
+	unreadable := scanned.Unreadable()
+	heldFiles := unreadable.Hold(agreed, before, remoteIdx)
+	if err := unreadable.Reviewed(only); err != nil {
+		return Result{}, err
+	}
 	if changed := only.ChangedSince(remoteIdx); len(changed) > 0 {
 		return Result{}, fmt.Errorf("the sandbox changed %s since the reviewed version; nothing was changed here", strings.Join(changed, ", "))
 	}
@@ -321,7 +326,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	base, localIdx := m.rebase(agreed, before, remoteIdx)
 	plan := wsync.PlanSync(base, localIdx, remoteIdx, direction, policy)
 	res := Result{SandboxID: sandboxID, Local: local, Remote: "/workspace/" + rel, Direction: direction, DryRun: o.DryRun,
-		InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
+		InSync: plan.InSync - leftOut.Agreed - heldFiles, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, InheritedFrom: inherited}
 	if rel == "." {
 		res.Remote = "/workspace"
 	}
@@ -349,6 +354,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		localAfter, remoteAfter := plan.After(localIdx, remoteIdx)
 		dirs = wsync.PlanDirs(kept.Dirs, base, wsync.DirSide{Dirs: scanned.Dirs, Files: localIdx, After: localAfter},
 			wsync.DirSide{Dirs: remoteDirs, Files: remoteIdx, After: remoteAfter}, direction)
+		unreadable.HoldDirs(&dirs, kept.Dirs)
 	}
 	for _, op := range dirs.PullOps() {
 		res.Planned = append(res.Planned, PlannedOp{Side: DirectionPull, Op: op.Kind, Path: op.Path})

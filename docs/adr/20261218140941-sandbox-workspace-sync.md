@@ -776,6 +776,18 @@ SDKs now leave it out on both sides and name it in `skipped` / `Skipped`, as the
 CLI does since amendment 25, and also name files left out for their name. A
 watch finds a path made readable by its next scan.
 
+For the CLI and the SDKs alike:
+
+- An ignore file below the synced directory that cannot be read stops the
+  sync, as the root's does. It may name a secret, and skipping the file, as
+  amendment 25 first did, would send it. Where the directory cannot be
+  entered either, nothing in it can be sent, and the directory is left out.
+- The sync record keeps an unreadable path as both sides last agreed on it. An
+  edit or delete made on either side meanwhile is synced once the path can be
+  read, instead of being a conflict or coming back.
+- Over 4,096 unreadable paths stop the sync with an error that names some. A
+  reviewed version of an unreadable path is refused for that reason.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

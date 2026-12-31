@@ -505,6 +505,73 @@ export const SKIPPED_UNREADABLE = 'it cannot be read';
 
 const notPermitted = (err: unknown) => ['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '');
 
+/** pkg/wsync's Unreadable: the paths a scan could not read; a directory stands for everything beneath it. */
+export class Unreadable {
+  readonly #paths: Set<string>;
+
+  constructor(skipped: Skipped[]) {
+    this.#paths = new Set(skipped.filter((s) => s.reason === SKIPPED_UNREADABLE).map((s) => s.path));
+  }
+
+  /** Whether p, or a directory it is in, could not be read. */
+  has(p: string): boolean {
+    if (this.#paths.size === 0) return false;
+    for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) if (this.#paths.has(p.slice(0, i))) return true;
+    return this.#paths.has(p);
+  }
+
+  /**
+   * Plans these paths as they were after the last sync, on both sides:
+   * nothing happens to them, and the next record still has them, so that once
+   * they can be read again a sync knows which side changed them. It answers
+   * how many files that are.
+   */
+  hold(base: Index, local: Index, remote: Index): number {
+    let n = 0;
+    for (const [p, e] of base) {
+      if (!this.has(p)) continue;
+      local.set(p, e);
+      remote.set(p, e);
+      n++;
+    }
+    return n;
+  }
+
+  /** The matcher skips these paths from now on. */
+  exclude(matcher: Matcher): void {
+    const paths = [...this.#paths].sort(compareBytes);
+    try {
+      matcher.add(paths.map((p) => `/${escapeLine(p)}`));
+    } catch (err) {
+      throw new Error(
+        `${paths.length} files or directories cannot be read, such as ${paths.slice(0, 3).join(', ')}; make them readable, or name them or their directory in .gregaleignore: ${(err as Error).message}`,
+      );
+    }
+  }
+}
+
+const CLOSED_DIR = Symbol('a directory in which nothing can be read');
+
+/**
+ * An ignore file below the root. One that is missing or a directory is
+ * skipped, as Git does. One that cannot be read is an error, as for the
+ * root's: it may name a secret, which would then be sent.
+ */
+async function readNestedIgnore(full: string, rel: string): Promise<string | undefined | typeof CLOSED_DIR> {
+  try {
+    return await fsp.readFile(full, 'utf8');
+  } catch (err) {
+    if (!notPermitted(err)) return undefined;
+    try {
+      await fsp.lstat(full);
+    } catch (statErr) {
+      return notPermitted(statErr) ? CLOSED_DIR : undefined;
+    }
+    if (await fsp.stat(full).then((st) => st.isDirectory(), () => false)) return undefined;
+    throw new Error(`${rel} cannot be read, and a file it names could be sent by mistake; make it readable`, { cause: err });
+  }
+}
+
 /** Files hashed at once. */
 const HASH_WORKERS = 8;
 
@@ -566,12 +633,15 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (isDir) {
         dirs.delete(rel);
         dirs.set(r, false);
+        let closed = false;
         for (const name of IGNORE_FILES) {
-          // Missing or unreadable: skipped, as git does.
-          const data = await fsp.readFile(path.join(full, name), 'utf8').catch(() => undefined);
-          if (data !== undefined) matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
+          const data = await readNestedIgnore(path.join(full, name), `${r}/${name}`);
+          closed = data === CLOSED_DIR;
+          if (closed) break;
+          if (typeof data === 'string') matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
         }
-        await walk(r);
+        if (closed) unreadable(r, rel);
+        else await walk(r);
         continue;
       }
       if (d.isSymbolicLink()) {
@@ -631,7 +701,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
   for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
   skipped.sort((a, b) => compareBytes(a.path, b.path));
-  matcher.add(skipped.filter((s) => s.reason === SKIPPED_UNREADABLE).map((s) => `/${escapeLine(s.path)}`));
+  new Unreadable(skipped).exclude(matcher);
   return { entries, bytes, dirs, skipped };
 }
 

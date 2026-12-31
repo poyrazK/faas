@@ -607,6 +607,66 @@ SKIPPED_NAME = "its name holds a line break or is not UTF-8"
 SKIPPED_UNREADABLE = "it cannot be read"
 
 
+class Unreadable:
+    """pkg/wsync's Unreadable: the paths a scan could not read; a directory
+    stands for everything beneath it."""
+
+    def __init__(self, skipped: Iterable[Skipped]) -> None:
+        self._paths = {s.path for s in skipped if s.reason == SKIPPED_UNREADABLE}
+
+    def has(self, p: str) -> bool:
+        """Whether p, or a directory it is in, could not be read."""
+        if not self._paths:
+            return False
+        parts = p.split("/")
+        return any("/".join(parts[:i]) in self._paths for i in range(1, len(parts) + 1))
+
+    def hold(self, base: Index, local: Index, remote: Index) -> int:
+        """Plans these paths as they were after the last sync, on both sides:
+        nothing happens to them, and the next record still has them, so that
+        once they can be read again a sync knows which side changed them. It
+        answers how many files that are."""
+        held = [p for p in base if self.has(p)]
+        for p in held:
+            local[p] = remote[p] = base[p]
+        return len(held)
+
+    def exclude(self, matcher: Matcher) -> None:
+        """The matcher skips these paths from now on."""
+        paths = sorted(self._paths)
+        try:
+            matcher.add(["/" + _escape_line(p) for p in paths])
+        except ValueError as err:
+            raise ValueError(
+                f"{len(paths)} files or directories cannot be read, such as {', '.join(paths[:3])}; "
+                f"make them readable, or name them or their directory in .gregaleignore: {err}"
+            ) from err
+
+
+class _ClosedDir(Exception):
+    """A directory in which nothing can be read."""
+
+
+def _read_nested_ignore(full: str, rel: str) -> Optional[str]:
+    """An ignore file below the root. One that is missing or a directory is
+    skipped, as Git does. One that cannot be read is an error, as for the
+    root's: it may name a secret, which would then be sent."""
+    try:
+        return _read_text(full)
+    except PermissionError as err:
+        try:
+            os.lstat(full)
+        except PermissionError:
+            raise _ClosedDir from None
+        except OSError:
+            return None
+        if os.path.isdir(full):  # what opening a directory raises on Windows
+            return None
+        raise PermissionError(err.errno, "it cannot be read, and a file it names could be sent by mistake; make it readable", rel) from err
+    except OSError:
+        return None
+
+
 def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optional[HashCache], unreadable: Callable[[str], None]) -> List[Entry]:
     """Fills each entry's hash, from the cache when its stat is unchanged; a
     file removed since the walk is dropped, as is one that cannot be read."""
@@ -695,13 +755,14 @@ def scan(
                 if dirs is not None:
                     empty.pop(rel, None)
                     empty[r] = False
-                for name in _IGNORE_FILES:
-                    try:
-                        data = _read_text(os.path.join(it.path, name))
-                    except OSError:
-                        data = None  # unreadable: skipped, as git does
-                    if data is not None:
-                        matcher.add(parse_ignore_file(r, data, fold=matcher.fold))
+                try:
+                    for name in _IGNORE_FILES:
+                        data = _read_nested_ignore(os.path.join(it.path, name), f"{r}/{name}")
+                        if data is not None:
+                            matcher.add(parse_ignore_file(r, data, fold=matcher.fold))
+                except _ClosedDir:
+                    unreadable(r)
+                    continue
                 walk(r)
                 continue
             if it.is_symlink():
@@ -732,7 +793,7 @@ def scan(
     entries += _hash_pending(pending, cache, unreadable)
     entries.sort(key=lambda e: e.path)
     left_out.sort(key=lambda s: s.path)
-    matcher.add(["/" + _escape_line(s.path) for s in left_out if s.reason == SKIPPED_UNREADABLE])
+    Unreadable(left_out).exclude(matcher)
     return entries, total
 
 

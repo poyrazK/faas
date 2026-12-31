@@ -29,6 +29,7 @@ import {
   type StreamOp,
   ABSENT,
   Matcher,
+  Unreadable,
   applyPull,
   basePath,
   compareBytes,
@@ -295,6 +296,10 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
   const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
   const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
+  const unreadable = new Unreadable(scanned.skipped);
+  const heldFiles = unreadable.hold(agreed, allLocal, allRemote);
+  const closed = (only ?? []).find((o) => o.version !== undefined && unreadable.has(o.path));
+  if (closed) throw new Error(`${closed.path} cannot be read here, so its reviewed version cannot be synced`);
   const changed = (only ?? []).filter((o) => o.version !== undefined && version(allRemote.get(o.path)) !== o.version).map((o) => o.path);
   if (changed.length > 0) throw new Error(`the sandbox changed ${changed.join(', ')} since the reviewed version; nothing was changed here`);
   const { local: before, remote: remoteIdx, leftOut } = narrow(only, agreed, allLocal, allRemote);
@@ -315,6 +320,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   if (remote.dirs && !only) {
     const after = filesAfter(plan, localIdx, remoteIdx);
     dirs = planDirs(agreedDirs, base, { dirs: scanned.dirs, files: localIdx, after: after.local }, { dirs: remote.dirs, files: remoteIdx, after: after.remote }, direction);
+    dirs.base = [...new Set([...dirs.base, ...agreedDirs.filter((d) => unreadable.has(d))])].sort(compareBytes);
   }
   const pushDirs = dirOps(dirs.pushRemove, dirs.pushMake);
   const result: SyncResult = {
@@ -326,7 +332,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     applied: false,
     pushed: emptySide(),
     pulled: emptySide(),
-    inSync: plan.inSync - leftOut.filter((p) => agreed.has(p)).length,
+    inSync: plan.inSync - leftOut.filter((p) => agreed.has(p)).length - heldFiles,
     planned: [
       ...plan.pull.map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path, version: version(remoteIdx.get(op.path)) })),
       ...plan.keepBoth.map((p) => ({ side: 'pull' as const, op: 'put' as const, path: conflictCopy(p), version: version(remoteIdx.get(p)) })),

@@ -290,6 +290,11 @@ def sync_workspace(
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
     bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
+    unreadable = wsync.Unreadable(skipped)
+    held_files = unreadable.hold(agreed, all_local, all_remote)
+    for o in picked or []:
+        if o.version is not None and unreadable.has(o.path):
+            raise SandboxException(f"{o.path} cannot be read here, so its reviewed version cannot be synced")
     changed = [o.path for o in picked or [] if o.version is not None and wsync.version(all_remote.get(o.path)) != o.version]
     if changed:
         raise SandboxException(f"the sandbox changed {', '.join(changed)} since the reviewed version; nothing was changed here")
@@ -308,13 +313,14 @@ def sync_workspace(
     if remote_dirs is not None and picked is None:
         local_after, remote_after = files_after(plan, local_idx, remote_idx)
         dirs = plan_dirs(agreed_dirs, base, DirSide(local_dirs, local_idx, local_after), DirSide(remote_dirs, remote_idx, remote_after), direction)
+        dirs.base = sorted({*dirs.base, *(d for d in agreed_dirs if unreadable.has(d))})
     result = SyncResult(
         sandbox_id=conn.sandbox_id,
         local=local,
         remote="/workspace" if rel == "." else f"/workspace/{rel}",
         direction=direction,
         dry_run=dry_run,
-        in_sync=plan.in_sync - sum(p in agreed for p in left_out),
+        in_sync=plan.in_sync - sum(p in agreed for p in left_out) - held_files,
         planned=[SyncPlannedOp("pull", op.kind, op.path, wsync.version(remote_idx.get(op.path))) for op in plan.pull]
         + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p), wsync.version(remote_idx.get(p))) for p in plan.keep_both]
         + [SyncPlannedOp("pull", "merge", p, wsync.version(remote_idx.get(p))) for p in merged]
