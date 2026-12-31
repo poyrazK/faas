@@ -214,7 +214,10 @@ func TestMCPSecretEntryRejectsBadRequestsAndStaleTickets(t *testing.T) {
 // and never becomes a secret the app can read (ADR-20261223163000 decision 17).
 func TestSecretEntryStoresAnIntegrationsKey(t *testing.T) {
 	f := newSecretEntryFixture(t)
-	store := f.server.store.(state.OutboundBindingStore)
+	previous := outboundCredentialRecipient
+	outboundCredentialRecipient = setSecretRecipient
+	t.Cleanup(func() { outboundCredentialRecipient = previous })
+	store := f.server.apid.store.(state.OutboundBindingStore)
 	offer, err := store.CreateOutboundIntegration(t.Context(), state.OutboundIntegrationOffer{AccountID: f.account.ID, Name: "agent-billing-api", Origin: "https://api.anthropic.com",
 		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1/"}, AIProvider: api.OutboundAIProviderAnthropic})
 	if err != nil {
@@ -229,7 +232,7 @@ func TestSecretEntryStoresAnIntegrationsKey(t *testing.T) {
 		return offers[0].CredentialConfigured
 	}
 	r := httptest.NewRequest("POST", "/", nil)
-	req, err := f.server.mintSecretEntry(r.Context(), f.account, f.account, nil, f.app, "", api.SecretEntryRequest{Key: api.WebAgentKeyName, Reason: "To answer visitors"}, secretEntryTarget{integrationID: offer.ID})
+	req, err := f.server.apid.mintSecretEntry(r.Context(), f.account, f.account, nil, f.app, "", api.SecretEntryRequest{Key: api.WebAgentKeyName, Reason: "To answer visitors"}, secretEntryTarget{integrationID: offer.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
