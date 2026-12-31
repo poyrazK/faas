@@ -526,11 +526,11 @@ func TestAgentEgressOpenWebFollowsTheRules(t *testing.T) {
 		}
 	}
 	check("adopted without rules", true)
-	if err := update(1, "evil.example"); err != nil {
+	if err := update(1, "evil-site.com"); err != nil {
 		t.Fatal(err)
 	}
 	check("rules added", true, false)
-	if err := update(2, "worse.example"); err != nil {
+	if err := update(2, "worse-site.com"); err != nil {
 		t.Fatal(err)
 	}
 	check("rules changed", true, false)
@@ -542,7 +542,7 @@ func TestAgentEgressOpenWebFollowsTheRules(t *testing.T) {
 	proxy.mu.Lock()
 	proxy.failRegister = true
 	proxy.mu.Unlock()
-	if err := update(4, "evil.example"); err == nil {
+	if err := update(4, "evil-site.com"); err == nil {
 		t.Fatal("rules applied while the proxy still falls back")
 	}
 	if len(inst.webDeny) != 0 || !inst.sandboxNetworkBroken {
