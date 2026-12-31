@@ -45,7 +45,9 @@ opens VS Code, Cursor or Zed, and `--setup` makes every sandbox the SSH host
 7. **Every connection runs the start script.** It is safe to repeat, and a
    session resumed from its files alone has no sshd.
 8. **Images.** `agent-base` and `sandbox-ubuntu` get `openssh-server`. Other
-   images install it on the first connection, as root through the API.
+   images install it on the first connection, as root through the API. The same
+   step remounts `/dev/pts` with the group `tty`: sshd gives terminals to that
+   group, and without root it drops the connection when it cannot.
 
 An open connection is a call in flight, so the session stays awake and is
 billed while it lasts, an idle editor window included. sshd leaves the process
