@@ -203,7 +203,11 @@ func TestWidgetLeavesOutWhatNeedsTheFullPage(t *testing.T) {
 	s := publicService(f)
 	do := func(session agentstore.PageSession, method, path string) *httptest.ResponseRecorder {
 		f.session = session
-		req := httptest.NewRequest(method, widgetURL+"/self"+path, strings.NewReader(`{"inputs":{},"message":"hi"}`))
+		body := `{"message":"hi"}`
+		if strings.HasSuffix(path, "/runs") {
+			body = `{"inputs":{}}`
+		}
+		req := httptest.NewRequest(method, widgetURL+"/self"+path, strings.NewReader(body))
 		req.Header.Set("X-Gregale-Widget", strings.Repeat("A", 43))
 		rec := httptest.NewRecorder()
 		s.WithWidgetSession(s.WidgetCall)(rec, req)

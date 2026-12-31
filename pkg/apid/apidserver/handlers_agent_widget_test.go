@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -96,6 +97,18 @@ func TestAgentWidgetOnASellersSite(t *testing.T) {
 	call(as(ada), http.MethodPost, widget+"/page-link", nil, http.StatusCreated, nil)
 	// Its secret is no session of the full page.
 	call(map[string]string{"Authorization": "", "Cookie": "__Host-gregale_agents=" + ada.Token}, http.MethodGet, agentPageURL+"/self/agent-runs", nil, http.StatusUnauthorized, nil)
+
+	// Anyone else signs in with an emailed link, here handed over by the store.
+	mailed := strings.Repeat("A", 43)
+	if _, err := agentStore.CreateSignupLink(ctx, account, agents.SignupLink{Secret: mailed, Email: "bo@example.com", Subject: "bo@example.com", Mailbox: "bo@example.com", TTL: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	var bo api.AgentPageSession
+	call(nobody, http.MethodPost, widget+"/session", api.OpenAgentWidgetRequest{Key: saved.Key, Site: site, Signup: mailed}, http.StatusCreated, &bo)
+	if bo.Token == "" || bo.CustomerName != "bo@example.com" {
+		t.Fatalf("emailed session = %+v", bo)
+	}
+	call(as(bo), http.MethodGet, widget+"/self/agents", nil, http.StatusOK, nil)
 
 	// Two visitors share a tenant, and each reaches its own conversation only.
 	visit := func(message string) (map[string]string, string) {
