@@ -219,9 +219,8 @@ func TestSecretEntryStoresAnIntegrationsKey(t *testing.T) {
 	t.Cleanup(func() { outboundCredentialRecipient = previous })
 	store := f.server.apid.store.(state.OutboundBindingStore)
 	offer, err := store.CreateOutboundIntegration(t.Context(), state.OutboundIntegrationOffer{ID: "7d1c3c0e-3f0a-4d1b-9b55-0a3f4a1b2c3d", AccountID: f.account.ID,
-		OwnerKind: "customer", Enabled: true, CredentialSource: "customer_sealed", Name: "agent-billing-api",
-		RequestPolicy: api.OutboundRequestPolicy{RatePerSecond: 1, Burst: 1, MaxInFlight: 1, RequestTimeoutMS: 1000}, Origin: "https://api.anthropic.com",
-		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1/"}, AIProvider: api.OutboundAIProviderAnthropic})
+		OwnerKind: "customer", Enabled: true, CredentialSource: "customer_sealed", Name: "agent-billing-api", Origin: "https://api.anthropic.com",
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/v1"}, AIProvider: api.OutboundAIProviderAnthropic})
 	if err != nil {
 		t.Fatal(err)
 	}
