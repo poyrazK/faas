@@ -4704,6 +4704,7 @@ const (
 
 	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
 	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventReleaseNotesReady                AppWebhookEvent = api.ReleaseNotesReadyWebhookEvent
 	AppWebhookEventRolloutOutcomeRecorded           AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
 	AppWebhookEventRolloutInvestigationReady        AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
 	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
@@ -4805,6 +4806,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventReleaseNotesReady,
 	AppWebhookEventRolloutOutcomeRecorded,
 	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,

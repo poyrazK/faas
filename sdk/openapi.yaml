@@ -92192,6 +92192,25 @@ components:
         tag: {type: string}
         pr_number: {type: integer, minimum: 0}
         commit: {type: string}
+    ReleaseNotesCommit:
+      description: "One commit of a release."
+      type: object
+      required: [sha, subject, url]
+      properties:
+        sha: {type: string}
+        subject: {type: string}
+        author: {type: string, description: "GitHub login or commit author name; never an email address."}
+        url: {type: string, format: uri}
+        pull_request: {type: integer, minimum: 1}
+    ReleaseNotesPullRequest:
+      description: "A pull request the release's commits name."
+      type: object
+      required: [number, title, url]
+      properties:
+        number: {type: integer, minimum: 1}
+        title: {type: string}
+        author: {type: string}
+        url: {type: string, format: uri}
     ReleaseDiffCode:
       description: "How the releases' source and image differ."
       type: object
@@ -97895,6 +97914,41 @@ components:
           $ref: '#/components/schemas/RolloutDecision'
           description: "The abort evidence when the circuit breaker, a person, or the worker lease expiry aborted the rollout. Aborts by route monitors, alert rollbacks and profile gates carry only reason."
       additionalProperties: true
+    ReleaseNotesReadyWebhookPayload:
+      type: object
+      description: "A release took over production; its notes. Sent only to webhooks whose events name release.notes.ready. markdown is ready for a changelog or a GitHub release."
+      required: [app_id, app, deployment_id, commits_known, total_commits, commits, pull_requests, authors, changes, markdown]
+      properties:
+        app_id: {type: string}
+        app: {type: string}
+        deployment_id: {type: string}
+        revision: {type: integer}
+        previous_deployment_id: {type: string}
+        previous_revision: {type: integer}
+        commit: {type: string}
+        commits_known: {type: boolean}
+        commits_note: {type: string, description: "Why the commits are missing."}
+        total_commits: {type: integer}
+        commits:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ReleaseNotesCommit'}
+        removed_commits:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ReleaseNotesCommit'}
+        pull_requests:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ReleaseNotesPullRequest'}
+        authors:
+          type: array
+          items: {type: string}
+        changes: {type: string}
+        compare_url: {type: string}
+        summary: {type: string, description: "Written by an AI model, when someone asked for it before the release was announced."}
+        markdown: {type: string}
+      additionalProperties: true
     RolloutInvestigationReadyWebhookPayload:
       type: object
       description: A saved-preview canary investigation finished collecting evidence.
@@ -98356,6 +98410,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -98881,6 +98936,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -98988,7 +99044,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none], default: default}
         delivery_format: {type: string, enum: [json, cloudevents], default: json}
         enabled: {type: boolean, default: true}
@@ -99039,6 +99095,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -99137,7 +99194,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none]}
         delivery_format: {type: string, enum: [json, cloudevents]}
         enabled: {type: boolean}

@@ -46975,6 +46975,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/release-notes-delivery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotesDelivery
+      summary: Show where an app's release notes are sent.
+      description: "enabled is false when they are not sent. last is the newest release announced and how its channels took it."
+      responses:
+        '200':
+          description: The app's release notes delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesDelivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [deployments]
+      operationId: setReleaseNotesDelivery
+      summary: Send an app's release notes when a release takes over.
+      description: "Turns delivery on or replaces its channels. Each production release that takes over from then on is announced once. Webhooks get the notes when their event filter names release.notes.ready; without notify_channels at least one such webhook must exist. Needs the admin scope (a signed-in session or an admin key)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetReleaseNotesDeliveryRequest' }
+            example: {"notify_channels": ["team-slack"]}
+      responses:
+        '200':
+          description: The saved delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesDelivery' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [deployments]
+      operationId: deleteReleaseNotesDelivery
+      summary: Stop sending an app's release notes.
+      description: "Succeeds when they were not sent. Needs the admin scope (a signed-in session or an admin key)."
+      responses:
+        '204':
+          description: The notes are no longer sent.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /v1/deployments/{id}/migration-check:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -167361,6 +167412,43 @@ components:
         integration_id: { type: string, format: uuid }
         model: { type: string, maxLength: 200, description: "Required with integration_id." }
         regenerate: { type: boolean }
+    ReleaseNotesDelivery:
+      description: "Where an app's release notes are sent when a release takes over production."
+      type: object
+      required: [app, enabled, notify_channels, webhooks]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+        notify_channels:
+          type: array
+          description: "Slack and email channels that still exist."
+          items: { type: string }
+        webhooks: { type: integer, minimum: 0, description: "App and account webhooks whose events name release.notes.ready." }
+        enabled_at: { type: string, format: date-time, description: "Releases that took over before this are not announced." }
+        updated_by: { type: string }
+        last: { $ref: '#/components/schemas/ReleaseNotesDeliveryLast' }
+    ReleaseNotesDeliveryLast:
+      description: "The newest release announced."
+      type: object
+      required: [deployment_id, state]
+      properties:
+        deployment_id: { type: string }
+        revision: { type: integer }
+        state: { type: string, enum: [waiting, sent, skipped] }
+        sent_at: { type: string, format: date-time }
+        channel_state: { type: string, enum: [pending, delivered, failed], description: "Absent when no channel was told." }
+        channel_error: { type: string }
+    SetReleaseNotesDeliveryRequest:
+      type: object
+      description: The channels that get an app's release notes.
+      required: [notify_channels]
+      properties:
+        notify_channels:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          description: "Names of Slack or email channels. Empty sends to webhooks only."
+          items: { type: string, minLength: 1 }
     ReleaseReport:
       description: "How often production releases go out, how many failed and how fast they were taken back."
       type: object
@@ -177534,6 +177622,42 @@ components:
           description: "The abort evidence when the circuit breaker, a person, or the worker lease expiry aborted the rollout. Aborts by route monitors, alert rollbacks and profile gates carry only reason."
       additionalProperties: true
 
+    ReleaseNotesReadyWebhookPayload:
+      type: object
+      description: "A release took over production; its notes. Sent only to webhooks whose events name release.notes.ready. markdown is ready for a changelog or a GitHub release."
+      required: [app_id, app, deployment_id, commits_known, total_commits, commits, pull_requests, authors, changes, markdown]
+      properties:
+        app_id: { type: string }
+        app: { type: string }
+        deployment_id: { type: string }
+        revision: { type: integer }
+        previous_deployment_id: { type: string }
+        previous_revision: { type: integer }
+        commit: { type: string }
+        commits_known: { type: boolean }
+        commits_note: { type: string, description: "Why the commits are missing." }
+        total_commits: { type: integer }
+        commits:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        removed_commits:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        pull_requests:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesPullRequest' }
+        authors:
+          type: array
+          items: { type: string }
+        changes: { type: string }
+        compare_url: { type: string }
+        summary: { type: string, description: "Written by an AI model, when someone asked for it before the release was announced." }
+        markdown: { type: string }
+      additionalProperties: true
+
     RolloutInvestigationReadyWebhookPayload:
       type: object
       description: A saved-preview canary investigation finished collecting evidence.
@@ -179202,6 +179326,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180324,6 +180449,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180466,7 +180592,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -180533,6 +180659,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180666,7 +180793,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }
