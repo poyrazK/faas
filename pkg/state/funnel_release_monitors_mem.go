@@ -24,7 +24,7 @@ type memFunnelReleaseMonitorCheck struct {
 	// the check did not alert.
 	changedAt time.Time
 	pending   bool
-	attempts           int
+	attempts  int
 }
 
 func (m *MemStore) GetFunnelReleaseMonitor(_ context.Context, environmentID string) (FunnelReleaseMonitor, error) {

@@ -51,8 +51,8 @@ type Runner struct {
 	// DeployComparisons reports whether the release monitor also checks
 	// ordinary deploys for the account; nil checks them for every account.
 	DeployComparisons func(ctx context.Context, si state.SavedInsight) bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	Log               *slog.Logger
+	Now               func() time.Time
 	// Outcome counts each run by outcome (ok, failed, not_released).
 	Outcome func(outcome string)
 }
