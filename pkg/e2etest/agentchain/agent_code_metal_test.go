@@ -6,7 +6,9 @@
 // through the agent egress gateway with a secret that secretd sealed and only
 // the gateway's proxy ever puts into a request. The test case's run gets the
 // test value, the released agent's run the live one. The model and the API
-// are stand-ins in the gateway's namespace.
+// are stand-ins in the gateway's namespace. FAAS_E2E_ANTHROPIC_KEY_FILE names
+// a file with an Anthropic key, and makes the model the real one: the test
+// case and the run then cost a few cents.
 //
 // It changes the host's firewall and routes, so it runs only in a network
 // namespace of its own that has internet access: FAAS_E2E_PRIVATE_NETNS=1
@@ -120,7 +122,7 @@ const lookup = defineTool({
 });
 export default defineAgent({
   model: anthropic({ model: 'claude-sonnet-5-6', maxTokens: 1024 }),
-  system: 'You answer questions about prices.', tools: [lookup],
+  system: 'Look up the price of the given id with the tool, and submit an answer that states the price as the tool wrote it.', tools: [lookup],
   output: z.object({ answer: z.string() }), budgetUsd: '0.50',
   secrets: { PRICE_KEY: { from: 'payments/PRICE_KEY', testFrom: 'payments/PRICE_KEY_TEST', hosts: ['` + codeAPIHost + `'] } },
   tests: [{ name: 'finds-a-price', inputs: { id: 'x1' }, allowTools: ['lookup_price'], expect: [{ pointer: '/answer', contains: '12 USD' }] }],
@@ -332,11 +334,19 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 	}()
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "agent-code")}
 
+	modelOrigin, modelKey := "https://"+codeModelHost, "sk-ant-e2e-placeholder"
+	realModel := os.Getenv("FAAS_E2E_ANTHROPIC_KEY_FILE") != ""
+	if realModel {
+		modelOrigin, modelKey = "https://api.anthropic.com", strings.TrimSpace(readText(os.Getenv("FAAS_E2E_ANTHROPIC_KEY_FILE")))
+		if modelKey == "" {
+			t.Fatal("FAAS_E2E_ANTHROPIC_KEY_FILE has no key")
+		}
+	}
 	var integration api.OutboundIntegrationOffer
-	client.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "anthropic", Origin: "https://" + codeModelHost,
+	client.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "anthropic", Origin: modelOrigin,
 		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}, AIProvider: "anthropic"}, &integration)
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/credential",
-		api.PutOutboundCredentialRequest{Authorization: "sk-ant-e2e-placeholder"}, nil)
+		api.PutOutboundCredentialRequest{Authorization: modelKey}, nil)
 	client.do(http.MethodPut, "/v1/outbound/integrations/"+integration.ID+"/ai-prices", api.PutOutboundAIPricesRequest{Entries: []api.OutboundAIPriceEntry{
 		{ModelPrefix: "claude-", InputMillicentsPerMTok: 300_000, OutputMillicentsPerMTok: 1_500_000}}}, nil)
 
@@ -408,12 +418,17 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 	var outputs json.RawMessage
 	client.do(http.MethodGet, "/v1/agent-runs/"+run.ID+"/outputs", nil, &outputs)
 	seen := string(outputs)
-	for _, want := range []string{"12 USD", "gregale_ph_", "closed"} {
+	wants := []string{"12 USD", "gregale_ph_", "closed"}
+	if realModel {
+		wants = wants[:1] // it answers in its own words
+		t.Logf("the real model's run: %s", seen)
+	}
+	for _, want := range wants {
 		if !strings.Contains(seen, want) {
 			t.Errorf("no %q in the run's outputs %s", want, seen)
 		}
 	}
-	for _, value := range []string{codeLiveValue, codeTestValue} {
+	for _, value := range []string{codeLiveValue, codeTestValue, modelKey} {
 		if strings.Contains(seen, value) || strings.Contains(readText(proxyLog), value) {
 			t.Errorf("a secret's value is in the run's outputs or in agentproxyd's log")
 		}
