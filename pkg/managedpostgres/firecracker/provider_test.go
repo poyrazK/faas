@@ -277,7 +277,17 @@ func (f *fakeScheduler) HoldDatabase(_ context.Context, in *scheddpb.HoldDatabas
 		return nil, status.Error(codes.NotFound, "dbsched: database not found")
 	}
 	rt.Held = in.GetHeld()
+	if rt.Held && rt.State == "running" {
+		rt.State = "parked"
+	}
 	return rt, nil
+}
+
+// held reports a hold; pgproxyd refuses such a database's connections.
+func (f *fakeScheduler) held(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.vms[id].GetHeld()
 }
 
 func (f *fakeScheduler) SetDatabaseComputeQuota(_ context.Context, in *scheddpb.SetDatabaseComputeQuotaRequest, _ ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {

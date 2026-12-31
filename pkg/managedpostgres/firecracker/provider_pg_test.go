@@ -311,11 +311,15 @@ func TestQualifyProviderPasses(t *testing.T) {
 	}
 	p.poll = 20 * time.Millisecond
 	p.WithConnector(func(ctx context.Context, m managedpostgres.CredentialMaterial) (*pgx.Conn, error) {
+		id := m.Endpoints[0].Host[:36]
+		if sched.held(id) {
+			return nil, &pgconn.PgError{Code: "08004", Message: "database is suspended"}
+		}
 		c := base.Copy()
 		c.User, c.Password, c.Database, c.TLSConfig, c.Fallbacks = m.Username, m.Password, m.Database, nil, nil
 		conn, err := pgx.ConnectConfig(ctx, c)
 		if err == nil {
-			sched.setState(m.Endpoints[0].Host[:36], "running")
+			sched.setState(id, "running")
 		}
 		return conn, err
 	})
