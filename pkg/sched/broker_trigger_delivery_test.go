@@ -331,18 +331,26 @@ func TestBrokerRecordsGoneFromTheBroker(t *testing.T) {
 	f := newDeliveryFixture(t, broker, 10, 1<<20)
 	f.seed(t, "stored", "retry", nil)
 	f.dispatch(t)
-	f.dispatch(t)
 	if got := broker.takeCalls(); !slices.Equal(got, []string{"ack here", "ack stored", "nack poison_record lost"}) {
 		t.Fatalf("broker calls = %q", got)
 	}
 	states := f.states(t, "stored", "lost", "here")
-	if states["stored"].State != "succeeded" || states["here"].State != "succeeded" ||
+	if states["stored"].State != "retry" || states["here"].State != "succeeded" ||
 		states["lost"].State != "dead_letter" || states["lost"].DeadLetterReason != sched.TriggerReasonPoisonRecord {
 		t.Fatalf("states = %+v", states)
 	}
-	for _, items := range f.dispatched() {
-		if slices.Contains(items, "lost") {
-			t.Fatal("a record without its payload reached the app")
+	if got := f.dispatched(); len(got) != 1 || !slices.Equal(got[0], []string{"here"}) {
+		t.Fatalf("dispatched = %v, want only the record the broker still has", got)
+	}
+	// The next tick of a real broker kind delivers it from storage
+	// (TestBrokerE2ERedisTrimmedRetryIsDeliveredFromStorage).
+	rows, err := f.store.ListTriggerRecordsForTrigger(context.Background(), f.trigger.ID.String(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.OperatorReplay != (row.ItemIdentifier == "stored") {
+			t.Fatalf("record %s from storage = %t", row.ItemIdentifier, row.OperatorReplay)
 		}
 	}
 }
