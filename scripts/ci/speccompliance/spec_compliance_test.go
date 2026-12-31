@@ -546,6 +546,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
 	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
 	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute": true,
+	"GET /v1/account/agent-charge-disputes":                                 true,
 	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
 	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
@@ -570,6 +572,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
 	"DELETE /v1/account/platform-tenants/{id}/agents-link":                   true,
 	"GET /v1/platform-tenant-self/agent-schedules":                           true,
@@ -3587,6 +3590,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
+		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
