@@ -2323,6 +2323,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
+		filepath.Join(root, "pkg/apid/apidserver", "migration_check.go"),         // ADR-20261227090000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -2892,6 +2893,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "edge_rule_validate_params.go"),       // kind=validate parameter schemas
 		filepath.Join(root, "pkg", "api", "edge_rule_waf.go"),                   // kind=waf action (ADR-831)
 		filepath.Join(root, "pkg", "api", "edge_waf_review.go"),                 // WAF false-positive review (ADR-831 amendment 13)
+		filepath.Join(root, "pkg", "api", "edge_waf_field_exclusion.go"),        // WAF field exclusions (ADR-831 amendment 30)
 		filepath.Join(root, "pkg", "api", "edge_waf_emergency_app.go"),          // WAF emergency rules an app sees (ADR-20261202210153)
 		filepath.Join(root, "pkg", "api", "edge_rule_recipe_suggestion_dto.go"), // suggested protections (ADR-20261020105000)
 		filepath.Join(root, "pkg", "api", "edge_rule_challenge.go"),             // kind=challenge action (ADR-831)
@@ -3129,6 +3131,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
 		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "migration_check.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
 		filepath.Join(root, "pkg", "api", "project_release_activations.go"),

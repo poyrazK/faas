@@ -39,6 +39,9 @@ type EdgeRuleWAFAction struct {
 	// ExcludeRuleIDs lists CRS rule IDs whose matches do not count
 	// toward the score, for known false positives on this route.
 	ExcludeRuleIDs []int `json:"exclude_rule_ids,omitempty"`
+	// ExcludeFields leave a CRS rule out of scoring for one request field,
+	// on one path (ADR-831 amendment 30).
+	ExcludeFields []EdgeWAFFieldExclusion `json:"exclude_fields,omitempty"`
 	// InspectBodyBytes is how much of the request body is inspected.
 	// Larger and streaming bodies are inspected up to this prefix only.
 	// Zero applies EdgeWAFDefaultInspectBodyBytes.
@@ -93,6 +96,9 @@ func (a *EdgeRuleWAFAction) Validate() *Problem {
 			MaxEdgeWAFInspectBodyBytes, a.InspectBodyBytes))
 	}
 	if p := a.validateGraphQLPaths(); p != nil {
+		return p
+	}
+	if p := a.validateFieldExclusions(); p != nil {
 		return p
 	}
 	return a.validateExclusions()

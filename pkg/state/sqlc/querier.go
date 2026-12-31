@@ -263,10 +263,12 @@ type Querier interface {
 	// (archived before grace_before), so the archiver finishes deleting them.
 	AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error)
 	// Customers with at least min_count matching events since since_at, in
-	// customer order, at most max_rows (ADR 20261119102741 §3).
+	// customer order, at most max_rows (ADR 20261119102741 §3). Browser events
+	// never feed cohorts (ADR-20261205221000 §1).
 	AnalyticsCohortDid(ctx context.Context, db DBTX, arg AnalyticsCohortDidParams) ([]pgtype.UUID, error)
 	// Customers with any event since active_since that sent no matching event
-	// since since_at, in customer order, at most max_rows.
+	// since since_at, in customer order, at most max_rows. Browser events count
+	// neither as activity nor as the event.
 	AnalyticsCohortDidNot(ctx context.Context, db DBTX, arg AnalyticsCohortDidNotParams) ([]pgtype.UUID, error)
 	AnalyticsCohortMemberIDs(ctx context.Context, db DBTX, cohortID pgtype.UUID) ([]pgtype.UUID, error)
 	// The keys of the cohorts of an app's project environment ("" or "default"
@@ -282,7 +284,8 @@ type Querier interface {
 	AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error)
 	// One event's day summaries in [from_day, until_day).
 	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
-	// Each customer's first matching event in the range.
+	// Each customer's first matching event in the range. exclude_browser is for
+	// cohorts, which browser events never feed (ADR-20261205221000 §1).
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range. With resolve, an
 	// anonymous identifier's events belong to the user it links to
@@ -325,8 +328,8 @@ type Querier interface {
 	AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error)
 	AnalyticsIngestKeyByHash(ctx context.Context, db DBTX, keyHash []byte) (AnalyticsIngestKeyByHashRow, error)
 	// Each customer's first matching event after its previous step and by its
-	// deadline. The arrays are parallel. exclude_browser is for experiments,
-	// which browser events never feed (ADR-20261205221000 §1).
+	// deadline. The arrays are parallel. exclude_browser is for experiments and
+	// cohorts, which browser events never feed (ADR-20261205221000 §1).
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
 	// With resolve, a unit's events include those of its linked anonymous
 	// identifiers (ADR-20261220100138 §2). Without it (experiments) browser
@@ -1266,6 +1269,8 @@ type Querier interface {
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
+	// A retry deploys the original's source again.
+	CopyDeploymentMigrationCheck(ctx context.Context, db DBTX, arg CopyDeploymentMigrationCheckParams) error
 	CopyDeploymentPublicBuildURLs(ctx context.Context, db DBTX, arg CopyDeploymentPublicBuildURLsParams) error
 	CopyDeploymentRuntimeUpgradeBaseline(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeBaselineParams) error
 	CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeTargetParams) error
@@ -3509,6 +3514,7 @@ type Querier interface {
 	GetDeploymentArtifactScanByID(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentArtifactScan, error)
 	GetDeploymentArtifactScanPointer(ctx context.Context, db DBTX, arg GetDeploymentArtifactScanPointerParams) (pgtype.UUID, error)
 	GetDeploymentArtifactWorkloads(ctx context.Context, db DBTX, arg GetDeploymentArtifactWorkloadsParams) (GetDeploymentArtifactWorkloadsRow, error)
+	GetDeploymentMigrationCheck(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (DeploymentMigrationCheck, error)
 	GetDeploymentPublicBuildURLs(ctx context.Context, db DBTX, id pgtype.UUID) ([]byte, error)
 	GetDeploymentRebuild(ctx context.Context, db DBTX, arg GetDeploymentRebuildParams) (GetDeploymentRebuildRow, error)
 	GetDeploymentRegistryRootfsByID(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentRegistryRootf, error)
@@ -4191,6 +4197,9 @@ type Querier interface {
 	// ADR-20261101030512: the event subscriptions a production manifest deploy
 	// declares, applied once the deployment serves all production traffic.
 	InsertDeploymentEventSubscriptionIntent(ctx context.Context, db DBTX, arg InsertDeploymentEventSubscriptionIntentParams) error
+	// A replayed deploy keeps its first check: the second would compare the
+	// release with itself.
+	InsertDeploymentMigrationCheck(ctx context.Context, db DBTX, arg InsertDeploymentMigrationCheckParams) error
 	InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg InsertDeploymentPromotionReceiptParams) error
 	InsertDeploymentRegistryRootfs(ctx context.Context, db DBTX, arg InsertDeploymentRegistryRootfsParams) (DeploymentRegistryRootf, error)
 	InsertDeploymentRegistryVerification(ctx context.Context, db DBTX, arg InsertDeploymentRegistryVerificationParams) (DeploymentRegistryVerification, error)

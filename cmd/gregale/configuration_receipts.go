@@ -132,6 +132,7 @@ var appSettingsAdditionalLabels = map[string]string{
 	"version_affinity_cookie":            "Version affinity cookie",
 	"version_affinity_managed_cookie":    "Managed version affinity cookie",
 	"revision_pin_ttl_seconds":           "Revision pin lifetime (seconds)",
+	"migration_check":                    "Migration check",
 	"old_tab_protection":                 "Old tab protection",
 	"egress_allowlist":                   "Outbound IP allowlist",
 	"egress_ports":                       "Outbound TCP ports",
