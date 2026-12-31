@@ -395,24 +395,37 @@ func (s *server) retryReleaseProblem(ctx context.Context, app state.App, dep sta
 	return nil
 }
 
-// darkReleasePauseProblem refuses the first traffic of a release deployed
-// without traffic, or parked for its schedule, while the break-glass release
-// pause is on (ADR 20261022140000 amendment 1). The pause refuses creating
-// releases, but one built before it could otherwise ship during it through
-// `traffic`, promote or a rollback to it. A release that served before is a
-// rollback target, which the pause never holds.
-func (s *server) darkReleasePauseProblem(d state.Deployment) *api.Problem {
-	if !neverServedDark(d) {
-		return nil
-	}
-	return s.platformReleasePauseProblem()
-}
-
 // neverServedDark reports whether d is live at 0% of traffic by choice and
-// has never completed a rollout: a release deployed with no traffic, or one
-// parked for its schedule.
-func neverServedDark(d state.Deployment) bool {
-	return d.Status == state.DeployLive && d.TrafficPercent == 0 && d.TrafficPercentExplicit && d.RolloutCompletedAt == nil
+// never served: a release deployed with no traffic, or one parked for its
+// schedule. Its rollout counts as complete from the moment it is live, so a
+// completed rollout alone says nothing. A release that served is a rollback
+// target, which neither the pause nor a freeze holds, also when it served only
+// as a member of a project release.
+func (s *server) neverServedDark(ctx context.Context, app state.App, d state.Deployment) (bool, error) {
+	if d.Status != state.DeployLive || d.TrafficPercent != 0 || !d.TrafficPercentExplicit {
+		return false, nil
+	}
+	if d.RolloutCompletedAt == nil {
+		return true, nil
+	}
+	if d.PromotedAt != nil || d.ServingEndedAt != nil {
+		return false, nil
+	}
+	if history, ok := s.store.(state.DeploymentServingHistoryStore); ok {
+		if served, err := history.DeploymentServedBefore(ctx, d.ID); err != nil || served {
+			return false, err
+		}
+	}
+	if graphs, ok := s.store.(state.DeploymentProjectActivationStore); ok && app.ProjectID != "" {
+		_, err := graphs.DeploymentProjectActivation(ctx, app.AccountID, app.ID, d.ID, "")
+		if err == nil {
+			return false, nil
+		}
+		if !errors.Is(err, state.ErrNotFound) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // darkReleaseFreezeProblem refuses traffic for a release deployed without
@@ -421,12 +434,8 @@ func neverServedDark(d state.Deployment) bool {
 // day before could ship during it through `traffic`, promote or a rollback to
 // it, with no override and no audit (release review 2026-10-28). A release
 // deployed during the freeze passed the freeze check, or its audited
-// override, when it was created; one that completed a rollout served before
-// and is a rollback target, which freezes never refuse.
+// override, when it was created. The caller checked neverServedDark.
 func (s *server) darkReleaseFreezeProblem(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
-	if !neverServedDark(d) {
-		return nil
-	}
 	now := time.Now().UTC()
 	active, err := freeze.ActiveFor(ctx, s.store, app, d.Scope, now)
 	if err != nil {
