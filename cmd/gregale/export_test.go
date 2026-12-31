@@ -4052,3 +4052,5 @@ func SetInsightSetupPoll(d time.Duration) func() {
 	insightSetupPoll = d
 	return func() { insightSetupPoll = old }
 }
+
+var CmdAppVolumes = cmdAppVolumes

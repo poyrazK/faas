@@ -106,27 +106,39 @@ func TestAppVolumeCommands(t *testing.T) {
 	}
 }
 
-func TestAppVolumesListJSON(t *testing.T) {
-	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, _ *http.Request) {
+func TestAppVolumeCommandsJSON(t *testing.T) {
+	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{
-			{Name: "models", MountPath: "/models"}, {Name: "words", MountPath: "/words", Version: "v7"}}})
+		if r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(api.RefreshAppVolumesResponse{UpToDate: true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{{Name: "models", MountPath: "/models"}, {Name: "words", MountPath: "/words"}}})
 	})
-	prior := *main.JsonOutput
+	saved := *main.JsonOutput
 	*main.JsonOutput = true
-	t.Cleanup(func() { *main.JsonOutput = prior })
+	t.Cleanup(func() { *main.JsonOutput = saved })
+
 	if code := main.CmdAppVolumes([]string{"list", "api"}); code != 0 {
-		t.Fatalf("exit = %d: %s", code, stdout)
+		t.Fatalf("list = %d", code)
 	}
 	var names []string
-	for dec := json.NewDecoder(stdout); dec.More(); {
+	for line := range strings.Lines(stdout.String()) {
 		var v api.AppVolume
-		if err := dec.Decode(&v); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("list line %q: %v", line, err)
 		}
 		names = append(names, v.Name)
 	}
 	if !reflect.DeepEqual(names, []string{"models", "words"}) {
-		t.Fatalf("volumes = %v", names)
+		t.Fatalf("listed %v", names)
+	}
+	stdout.Reset()
+	if code := main.CmdAppVolumes([]string{"refresh", "api"}); code != 0 {
+		t.Fatalf("refresh = %d", code)
+	}
+	var out api.RefreshAppVolumesResponse
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || !out.UpToDate {
+		t.Fatalf("refresh printed %q: %v", stdout, err)
 	}
 }

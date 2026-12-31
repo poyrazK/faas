@@ -3429,6 +3429,7 @@ export type { PostgresBackupRefreshOperationID } from './models/PostgresBackupRe
 export type { PostgresBackupSchedulePlanID } from './models/PostgresBackupSchedulePlanID.js';
 export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVerificationRunID.js';
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
+export type { PostgresChangesDeliveryIssue } from './models/PostgresChangesDeliveryIssue.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
 export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
