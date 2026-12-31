@@ -112,20 +112,26 @@ Use the Write tool, exactly one tool call per message, and wait for its result b
 	}
 }
 
+// agentRewindListFiles has the new run report the files on its own disk. Its
+// outputs do not show them: a run returns only files it wrote or changed
+// (ADR-20261224213000 amendment 3).
+const agentRewindListFiles = "Run `ls /work/output` with the Bash tool first. "
+
 // goesBack: step 2 is the call after a.txt was written. The new run has that
 // file and no later one, knows what was said before, and follows the new
 // instruction. The first run keeps what it had.
 func (j *agentRewindJourney) goesBack(t *testing.T) {
-	run := j.rewind(t, j.first, 2, `Forget the rest of the list. Write no other .txt file. Write /work/output/result.json containing
-{"codeword": "<the codeword I gave you>", "written": [<the names of the .txt files you have written so far in this conversation>]}, then stop.`)
-	j.wantFiles(t, run, "a.txt")
+	run := j.rewind(t, j.first, 2, `Forget the rest of the list. Write no other .txt file. `+agentRewindListFiles+`Then write /work/output/result.json containing
+{"codeword": "<the codeword I gave you>", "written": [<the names of the .txt files you have written so far in this conversation>], "on_disk": [<the .txt files ls printed>]}, then stop.`)
+	j.wantFiles(t, run)
 	var got struct {
 		Codeword string
 		Written  []string
+		OnDisk   []string `json:"on_disk"`
 	}
 	result := j.output(t, run).Result
-	if err := json.Unmarshal(result, &got); err != nil || got.Codeword != agentRewindCodeword || len(got.Written) != 1 || !strings.HasSuffix(got.Written[0], "a.txt") {
-		t.Errorf("result %s; want the codeword and a.txt only", tail(string(result), 600))
+	if err := json.Unmarshal(result, &got); err != nil || got.Codeword != agentRewindCodeword || len(got.Written) != 1 || !strings.HasSuffix(got.Written[0], "a.txt") || !slices.Equal(got.OnDisk, []string{"a.txt"}) {
+		t.Errorf("result %s; want the codeword, and a.txt only, written and on disk", tail(string(result), 600))
 	}
 	doc := j.run(t, run)
 	if str(doc, "continued_from") != j.first || str(doc, "continued_from_step") != "2" || str(doc, "tool_calls_after_step") != "0" {
@@ -146,10 +152,13 @@ func (j *agentRewindJourney) subagentsAreNoSteps(t *testing.T) {
 	if len(steps) < 3 || len(steps)-1 >= calls {
 		t.Fatalf("steps %v of %d model calls; want fewer steps than calls", steps, calls)
 	}
-	run := j.rewind(t, first, steps[len(steps)-1], `Change of plan: write /work/output/result.json containing {"codeword": "<the codeword I gave you>"}, then stop.`)
-	j.wantFiles(t, run, "s1.txt", "s2.txt")
-	if result := j.output(t, run).Result; !strings.Contains(string(result), agentRewindCodeword) {
-		t.Errorf("result %s; the main conversation knows the codeword", tail(string(result), 600))
+	run := j.rewind(t, first, steps[len(steps)-1], `Change of plan. `+agentRewindListFiles+`Then write /work/output/result.json containing {"codeword": "<the codeword I gave you>", "on_disk": [<the .txt files ls printed>]}, then stop.`)
+	j.wantFiles(t, run)
+	result := string(j.output(t, run).Result)
+	for _, want := range []string{agentRewindCodeword, "s1.txt", "s2.txt"} {
+		if !strings.Contains(result, want) {
+			t.Errorf("result %s has no %s; the main conversation knows the codeword, and both files are on disk", tail(result, 600), want)
+		}
 	}
 }
 
@@ -192,7 +201,7 @@ func (j *agentRewindJourney) output(t *testing.T, run string) (out agentRewindOu
 	return out
 }
 
-// wantFiles fails unless the run left exactly these .txt files.
+// wantFiles fails unless the run returned exactly these .txt files.
 func (j *agentRewindJourney) wantFiles(t *testing.T, run string, want ...string) {
 	t.Helper()
 	var got []string
@@ -203,6 +212,6 @@ func (j *agentRewindJourney) wantFiles(t *testing.T, run string, want ...string)
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
-		t.Errorf("run %s left %s, want %s", run, fmt.Sprint(got), fmt.Sprint(want))
+		t.Errorf("run %s returned %s, want %s", run, fmt.Sprint(got), fmt.Sprint(want))
 	}
 }
