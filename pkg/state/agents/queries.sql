@@ -10407,7 +10407,8 @@ SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant
 -- The newest finished run about the same GitHub target and commit that a
 -- follow-up can continue (ADR-20261225190000). Kept workspaces are few per
 -- account, so the search starts from them. Of a fan-out's runs only the
--- winner counts.
+-- winner counts. A mission task's run is no answer to a comment: it did
+-- another task, and a team's leaves no changes to deliver.
 SELECT r.id::text AS id
  FROM agent_run_workspaces w JOIN agent_runs r ON r.id=w.run_id
  WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.status='kept' AND w.expires_at > now()
@@ -10417,6 +10418,7 @@ SELECT r.id::text AS id
  AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
    WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_task_claims c WHERE c.run_id=r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
@@ -11385,8 +11387,10 @@ UPDATE agent_mission_task_claims SET run_open = false WHERE run_id = sqlc.arg(ru
 -- name: AgentMissionTaskTaint :one
 -- Whether a run that reads the task reads text Gregale can't vouch for: a
 -- brief, message, file or needed result by anyone but a person or a hosted
--- run that read nothing untrusted.
+-- run that read nothing untrusted, or inputs of a team that an event started.
 SELECT (EXISTS (
+  SELECT 1 FROM agent_mission_teams g WHERE g.mission_id = sqlc.arg(mission_id) AND g.untrusted)
+ OR EXISTS (
   SELECT 1 FROM agent_mission_tasks t JOIN agent_mission_participants p ON p.id = t.created_by
    WHERE t.mission_id = sqlc.arg(mission_id) AND (t.number = sqlc.arg(number) OR t.number = ANY(sqlc.arg(needs)::integer[]))
    AND p.kind IN ('profile', 'key', 'app'))
@@ -11434,9 +11438,28 @@ SELECT v.name, v.version, v.definition, coalesce(d.agents, '{}'::jsonb)::jsonb A
  ORDER BY v.name;
 
 -- name: InsertAgentMissionTeam :exec
-INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at)
+INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at,
+ trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit)
 VALUES (sqlc.arg(mission_id), sqlc.arg(account_id), sqlc.arg(app_id), sqlc.arg(app), sqlc.arg(name), sqlc.arg(version), sqlc.arg(result_task),
- sqlc.narg(inputs)::jsonb, sqlc.narg(idempotency_key), sqlc.arg(created_at));
+ sqlc.narg(inputs)::jsonb, sqlc.narg(idempotency_key), sqlc.arg(created_at),
+ sqlc.narg(trigger), sqlc.narg(workflow_run_id), sqlc.narg(triggered_at), sqlc.arg(untrusted), sqlc.narg(github_repository), sqlc.narg(github_number), sqlc.narg(checkout_commit));
+
+-- name: AgentMissionTeamByWorkflowRun :one
+SELECT mission_id FROM agent_mission_teams WHERE workflow_run_id = sqlc.arg(workflow_run_id)::uuid;
+
+-- name: OpenAgentMissionTeams :many
+-- The open missions of a team, newest first. One past its deadline is over,
+-- though the sweep has not closed it yet.
+SELECT g.mission_id, g.trigger, g.github_repository, g.github_number FROM agent_missions m JOIN agent_mission_teams g ON g.mission_id = m.id
+ WHERE m.account_id = sqlc.arg(account_id) AND m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)
+ AND g.app_id = sqlc.arg(app_id) AND g.name = sqlc.arg(name)
+ ORDER BY g.created_at DESC, g.mission_id;
+
+-- name: AgentMissionTeamStartedAfter :one
+-- Whether a later event of the same pull request already started the team.
+SELECT EXISTS (SELECT 1 FROM agent_mission_teams WHERE app_id = sqlc.arg(app_id) AND name = sqlc.arg(name) AND trigger IS NOT NULL
+ AND triggered_at > sqlc.arg(triggered_at)::timestamptz
+ AND github_repository = sqlc.arg(repository)::text AND github_number = sqlc.arg(number)::bigint)::boolean;
 
 -- name: AgentMissionTeam :one
 SELECT * FROM agent_mission_teams WHERE mission_id = $1;
@@ -12033,9 +12056,72 @@ SELECT f.id::text AS id, f.object_key FROM agent_conversation_files f
 UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND seq=sqlc.arg(seq)::bigint AND run_id IS NULL AND error_code IS NULL;
 
--- name: CancelWaitingAgentConversationMessages :exec
-UPDATE agent_conversation_messages SET error_code='cancelled'
- WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL;
+-- name: FailWaitingAgentConversationMessages :many
+UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
+ RETURNING seq;
+
+-- name: AgentRunConversationReply :one
+-- The saved reply of a conversation's run, unless the conversation was deleted.
+SELECT c.id::text AS conversation_id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id,
+  u.seq AS message_seq, m.seq AS reply_seq
+ FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id AND m.role='assistant'
+ JOIN agent_conversations c ON c.id=u.conversation_id JOIN agents a ON a.id=c.agent_id
+ WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user' AND c.deleted_at IS NULL;
+
+-- name: InsertAgentConversationWebhookDeliveries :exec
+-- ADR-20261224213000 amendment 7: source_event_id names the user's message, so
+-- a receiver hears of its end once, and removing the conversation finds it.
+INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+SELECT w.id, NULL, w.account_id, sqlc.arg(event)::text, sqlc.arg(payload)::jsonb,
+  md5('agent_conversation:'||sqlc.arg(conversation_id)::text||':'||sqlc.arg(message_seq)::bigint)::uuid FROM app_webhooks w
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.scope='account' AND w.enabled AND sqlc.arg(event)::text=ANY(w.event_filter)
+ON CONFLICT DO NOTHING;
+
+-- name: EraseAgentConversationRunWebhooks :exec
+-- The log of webhooks outlives the runs' own records: what was said goes from
+-- it too, and from the copy that a dead delivery leaves in the failed events.
+-- The events stay, so one that was not sent yet still is.
+WITH erased AS (
+ UPDATE app_webhook_deliveries d SET payload=(d.payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+  WHERE d.source_event_id IN (SELECT s.id FROM agent_conversation_messages m CROSS JOIN LATERAL (SELECT m.run_id AS id
+    UNION ALL SELECT p.id FROM agent_run_approvals p WHERE p.run_id=m.run_id
+    UNION ALL SELECT l.id FROM agent_run_caller_calls l WHERE l.run_id=m.run_id) s
+   WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.run_id IS NOT NULL)
+ RETURNING d.id
+)
+UPDATE dead_letter_events e SET event_payload=(e.event_payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+ FROM erased WHERE e.source='webhook_delivery' AND e.source_id=erased.id;
+
+-- name: EraseAgentConversationWebhookDeliveries :exec
+-- The conversation's own events, with their copies in the failed events.
+WITH erased AS (
+ DELETE FROM app_webhook_deliveries d USING agent_conversation_messages m
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user'
+  AND d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid
+ RETURNING d.id
+)
+DELETE FROM dead_letter_events e USING erased WHERE e.source='webhook_delivery' AND e.source_id=erased.id;
+
+-- name: EraseAgentConversationSentWebhooks :exec
+-- For a conversation that expired: events that were not sent yet still are,
+-- without what was said.
+WITH events AS (
+ SELECT d.id, d.status IN ('succeeded','dead') AS ended FROM app_webhook_deliveries d JOIN agent_conversation_messages m
+   ON d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' FOR UPDATE OF d
+), kept AS (
+ UPDATE app_webhook_deliveries d SET payload=jsonb_set(d.payload #- '{message,question}' #- '{message,files}', '{message,content}', '""')
+  FROM events WHERE d.id=events.id AND NOT events.ended
+), erased AS (
+ DELETE FROM app_webhook_deliveries d USING events WHERE d.id=events.id AND events.ended
+)
+DELETE FROM dead_letter_events e USING events WHERE e.source='webhook_delivery' AND e.source_id=events.id;
+
+-- name: GetExpiredAgentConversation :one
+SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at < now();
 
 -- name: AgentConversationWorkspaceRun :one
 -- The newest turn whose workspace is kept, for the next turn to continue. A

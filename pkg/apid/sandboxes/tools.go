@@ -67,7 +67,7 @@ func (h *Handler) tools(w http.ResponseWriter, acct state.Account) (ToolStore, b
 		return nil, false
 	}
 	store, ok := h.Store.(ToolStore)
-	if !ok || !h.toolsOn() || !h.capabilityOn(acct, toolsCapability) {
+	if !ok || !h.toolsOn() || !h.capabilityOn(nil, acct, toolsCapability) {
 		api.WriteProblem(w, api.ErrSandboxUnsupported("tool", "sandbox tools are not available on this platform yet"))
 		return nil, false
 	}

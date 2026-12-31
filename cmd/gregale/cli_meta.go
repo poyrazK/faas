@@ -3776,6 +3776,12 @@ var cliCommands = []cliCommand{
 				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
 				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
 			}},
+			{Name: "notes-delivery", Short: "Send each release's notes to Slack, email or a webhook", Notes: []string{"The notes are sent once, when a release has taken over production.", "A webhook gets them when its events name release.notes.ready."}, Examples: []string{"gregale release notes-delivery --app my-api --notify team-slack,ops-email", "gregale release notes-delivery --app my-api --webhooks", "gregale release notes-delivery --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels that get the notes"},
+				{Name: "off", Bool: true, Short: "stop sending the notes"},
+				{Name: "webhooks", Bool: true, Short: "send the notes only to webhooks that name release.notes.ready"},
+			}},
 			{Name: "migrations", Short: "Show what a release's new SQL migrations can break or lock", Notes: []string{"Source deploys with a release command are checked. Migrations are the .sql files in migrations, migration, migrate and drizzle directories."}, Examples: []string{"gregale release migrations v42 --app my-api", "gregale release migrations v42 --app my-api --check"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "check", Bool: true, Short: "exit 1 when the check found risks nobody accepted"},

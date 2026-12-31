@@ -104,7 +104,15 @@ CREATE TABLE app_webhook_deliveries (
  account_id uuid NOT NULL,
  event text NOT NULL,
  payload jsonb NOT NULL,
- source_event_id uuid
+ source_event_id uuid,
+ status text NOT NULL DEFAULT 'pending'
+);
+
+-- Dead webhook deliveries leave a copy here (faas_capture_app_webhook_dead_letter_event).
+CREATE TABLE dead_letter_events (
+    source text NOT NULL,
+    source_id uuid NOT NULL,
+    event_payload jsonb NOT NULL
 );
 CREATE TABLE github_installations (
  account_id uuid NOT NULL,
@@ -2343,7 +2351,14 @@ CREATE TABLE agent_mission_teams (
     result_task integer NOT NULL,
     inputs jsonb,
     idempotency_key text,
-    created_at timestamptz NOT NULL
+    created_at timestamptz NOT NULL,
+    trigger text,
+    workflow_run_id uuid,
+    triggered_at timestamptz,
+    untrusted boolean NOT NULL DEFAULT false,
+    github_repository text,
+    github_number bigint,
+    checkout_commit text
 );
 
 CREATE TABLE agent_mission_team_notices (

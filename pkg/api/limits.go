@@ -5343,8 +5343,14 @@ const (
 	// to a deployment that is not failed or cancelled, or that a runtime
 	// upgrade targets.
 	RuntimeReleaseCacheGrace = 24 * time.Hour
+	// RetiredLayerCacheGrace is how long after an app layer was deleted from
+	// shared storage a node keeps its cached copy (ADR-20261114182830
+	// amendment 2026-12-31). A deleted layer's key can never be used again;
+	// the grace only leaves a day to notice a wrong deletion.
+	RetiredLayerCacheGrace = 24 * time.Hour
 	// NodeCacheSweepInterval is how often a compute node removes cached
-	// snapshot captures and runtime release bases nothing needs any more.
+	// snapshot captures, runtime release bases and deleted app layers nothing
+	// needs any more.
 	NodeCacheSweepInterval = 10 * time.Minute
 	// OwnedSnapshotRefetchAfter is how long a node waits before it fetches
 	// again a live snapshot of an app it owns that its cache evicted
@@ -13622,6 +13628,11 @@ var (
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
+	// AgentTriggersPerTeam caps the triggers of one agent team, which count
+	// toward WorkflowMaxPerApp too. A trigger starts nothing while its team
+	// has AgentTeamMissionsOpenMax open missions (ADR-20261229103500).
+	AgentTriggersPerTeam     = 5
+	AgentTeamMissionsOpenMax = 20
 
 	// AgentTestsPerAgent caps the test cases one agent declares, and
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
@@ -15379,6 +15390,10 @@ const (
 	// guest before it calls it dead: one that is only overloaded misses the
 	// short readings, but answers within this.
 	SandboxGuestLastCheckSec = 20
+	// SandboxCallConnectSec is how long a customer's sandbox call keeps
+	// trying to connect to an overloaded guest before it fails. The request
+	// is sent only once connected, so no try can run it twice.
+	SandboxCallConnectSec = 8
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -15756,6 +15771,10 @@ const (
 	AgentMissionFileUploadSeconds    = 600
 	AgentMissionFileSweepBatch       = 100
 	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// With a checkout, a run gets its task's files in its start frame, within
+	// the allowance of a conversation's files (ADR-20261229103500 §4).
+	AgentMissionCheckoutFilesMax      = AgentConversationTurnFilesMax
+	AgentMissionCheckoutFilesMaxBytes = AgentConversationTurnFileBytesMax
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
@@ -15916,6 +15935,32 @@ const (
 	AgentContextInjectMaxBytes     = 128 << 10
 	AgentContextInjectCacheSeconds = 15
 	AgentContextInjectCacheEntries = 1024
+	AgentContextInjectCacheBytes   = 64 << 20
+	// Rules that apply to some tasks (ADR-20261218233807 amendment 16): the
+	// rules a resolution takes and the files under rules/ read for them, the size of each and of
+	// all, the paths and the words one names, its line in the list, the text
+	// of matching rules a call may get besides the pinned text, and the file
+	// names of a conversation they are compared with, and the work for it (about
+	// 150 ms when all is used). By
+	// meaning, a rule matches when it is among the AgentContextRuleNearestMax
+	// chunks nearest to the first AgentContextRuleTaskMaxBytes of the task;
+	// the answer is kept for AgentContextRuleNearestCacheSeconds, and for
+	// AgentContextRuleNearestRetrySeconds while vectors are missing.
+	AgentContextRulesMax                = 100
+	AgentContextRuleFilesReadMax        = 400
+	AgentContextRuleMaxBytes            = 32 << 10
+	AgentContextRulesTotalMaxBytes      = 256 << 10
+	AgentContextRuleConditionsMax       = 32
+	AgentContextRuleGlobSteps           = 256 // Copies of a glob made to expand a header's {a,b}.
+	AgentContextRuleLineMaxLen          = 300
+	AgentContextRuleRunsMax             = 8192 // Runs whose rules a gateway remembers.
+	AgentContextRulesInjectMaxBytes     = 64 << 10
+	AgentContextRulePathsMax            = 2000
+	AgentContextRuleMatchWork           = 5_000_000
+	AgentContextRuleNearestMax          = 3
+	AgentContextRuleTaskMaxBytes        = 1000
+	AgentContextRuleNearestCacheSeconds = 600
+	AgentContextRuleNearestRetrySeconds = 60
 	// Needs and proposals (ADR-20261218233807 §6, §8). A run records at most
 	// AgentContextNeedsPerRunMax needs and an account holds at most
 	// AgentContextOpenNeedsMax open ones; needs are kept
@@ -15959,6 +16004,23 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Sending the notes (ADR-20261229180000): how often apid looks for
+	// releases, how many it handles per pass, the lease on one, how far back a
+	// release may have taken over, the tries while GitHub is unavailable, and
+	// what a channel message and a webhook payload hold.
+	ReleaseNotesSendIntervalSecs  = 30
+	ReleaseNotesSendBatch         = 20
+	ReleaseNotesSendLeaseSecs     = 600
+	ReleaseNotesSendLookbackHours = 168
+	ReleaseNotesSendAttemptsMax   = 5
+	// Notes that cannot be written for another reason are tried this often,
+	// about 13 hours, and then skipped.
+	ReleaseNotesSendFailuresMax       = 18
+	ReleaseNotesNoticeItemsMax        = 12
+	ReleaseNotesNoticeItemMaxBytes    = 140
+	ReleaseNotesNoticeSummaryMaxBytes = 700
+	ReleaseNotesNoticeChangesMaxBytes = 300
+	ReleaseNotesWebhookCommitsMax     = 100
 	// Migration check (ADR-20261227090000): the SQL migrations one source may
 	// hold, the size of one new file and of all it reads, the new files and
 	// risks it keeps, and how long it may delay a deploy.
@@ -16058,8 +16120,8 @@ const (
 	// worker claims at once and for how long, how often it tries, when a
 	// failed text is asked for again, how long a search waits for its query's
 	// vector, how long an unused vector is kept, how many of the nearest
-	// chunks a search adds, how long the call for a query may take, and how
-	// many accounts' files and queries an outboundd embeds at once.
+	// chunks a search adds, how long the call for a query may take, how many
+	// packages' vectors a process compares at once, and how many accounts' files and queries an outboundd embeds at once.
 	AgentContextEmbedChunkBytes         = 1500
 	AgentContextEmbedBatchChunks        = 16
 	AgentContextEmbedResponseMaxBytes   = 4 << 20
@@ -16075,6 +16137,7 @@ const (
 	AgentContextEmbedQueryRetentionDays = 7
 	AgentContextSearchSemanticHitsMax   = 10
 	AgentContextEmbedQueryCallTimeoutS  = 5
+	AgentContextComparisonsMax          = 4
 	AgentContextEmbedFileWorkers        = 4
 	AgentContextEmbedQueryWorkers       = 16
 

@@ -622,8 +622,10 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string `json:"approval_id"`
-	RunID            string `json:"run_id"`
+	ApprovalID string `json:"approval_id"`
+	RunID      string `json:"run_id"`
+	// ConversationID is set when the run is a conversation's turn.
+	ConversationID   string `json:"conversation_id,omitempty"`
 	AgentID          string `json:"agent_id"`
 	Tenant           string `json:"tenant,omitempty"`
 	Tool             string `json:"tool"`

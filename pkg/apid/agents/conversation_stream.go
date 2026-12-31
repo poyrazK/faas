@@ -145,7 +145,7 @@ func (f *conversationFollower) send(ctx context.Context, live agentstore.LiveCon
 			if f.browser {
 				writeRunEvent(f.w, m.Seq, "message", chatMessageJSON(m, f.files))
 			} else {
-				writeRunEvent(f.w, m.Seq, "message", messageJSON(m))
+				writeRunEvent(f.w, m.Seq, "message", m.API())
 			}
 			f.after, changed = m.Seq, true
 		}

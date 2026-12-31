@@ -4239,7 +4239,10 @@ export type { ReleaseGitHubWorkflowDelivery } from './models/ReleaseGitHubWorkfl
 export type { ReleaseNextAction } from './models/ReleaseNextAction.js';
 export type { ReleaseNotes } from './models/ReleaseNotes.js';
 export type { ReleaseNotesCommit } from './models/ReleaseNotesCommit.js';
+export type { ReleaseNotesDelivery } from './models/ReleaseNotesDelivery.js';
+export type { ReleaseNotesDeliveryLast } from './models/ReleaseNotesDeliveryLast.js';
 export type { ReleaseNotesPullRequest } from './models/ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './models/ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseNotesSummary } from './models/ReleaseNotesSummary.js';
 export type { ReleaseOutcomeCheck } from './models/ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './models/ReleasePerformanceCaptureSource.js';
@@ -4812,6 +4815,7 @@ export type { SetProjectEnvironmentSharedSecretRequest } from './models/SetProje
 export type { SetQueueBindingReleasePolicyRequest } from './models/SetQueueBindingReleasePolicyRequest.js';
 export type { SetReleaseApprovalPolicyRequest } from './models/SetReleaseApprovalPolicyRequest.js';
 export type { SetReleaseAutomationRequest } from './models/SetReleaseAutomationRequest.js';
+export type { SetReleaseNotesDeliveryRequest } from './models/SetReleaseNotesDeliveryRequest.js';
 export type { SetReleaseRecoveryFixRequest } from './models/SetReleaseRecoveryFixRequest.js';
 export type { SetRouteHealthGateRequest } from './models/SetRouteHealthGateRequest.js';
 export type { SetRouteMonitorRequest } from './models/SetRouteMonitorRequest.js';

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -321,6 +322,14 @@ func (j *sandboxJourney) ssh(t *testing.T) {
 	}
 	if out, said, code := run("echo again"); out != "again\n" || code != 0 {
 		t.Fatalf("second ssh answered %q with exit %d: %s", out, code, j.tg.redact(tail(said, 500)))
+	}
+	// A shell needs a terminal, which sshd cannot always give without root.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ssh", "-F", filepath.Join(j.tg.home, ".config", "gregale", "ssh", "config"), "-tt", j.id+".gregale", "test -t 0 && echo terminal")
+	cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "terminal") {
+		t.Fatalf("ssh on a terminal: %v: %s", err, j.tg.redact(tail(string(out), 500)))
 	}
 }
 
