@@ -27,6 +27,7 @@ var (
 	ErrWorkflowAgentStepInvalid = errors.New("workflow: invalid agent step")
 	workflowAgentName           = lazyregexp.New(fmt.Sprintf(`^[a-z][a-z0-9-]{0,%d}$`, AgentNameMaxLen-1))
 	agentRepository             = lazyregexp.New(`^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$`)
+	agentCheckoutBranch         = lazyregexp.New(fmt.Sprintf(`^[A-Za-z0-9_][A-Za-z0-9._/#+-]{0,%d}$`, AgentCheckoutBranchMaxLen-1))
 	agentCommit                 = lazyregexp.New(`^[0-9a-f]{40}$`)
 )
 
@@ -119,8 +120,8 @@ func (in *WorkflowAgentRunInput) Validate() error {
 	}
 	if c := in.Checkout; c != nil {
 		c.Commit = strings.ToLower(c.Commit)
-		if !validAgentRepository(c.Repository) || !agentCommit.MatchString(c.Commit) || c.InstallationID < 0 {
-			return invalid("checkout needs a repository as owner/name and a full commit SHA")
+		if !validAgentRepository(c.Repository) || !c.validRevision() || c.InstallationID < 0 {
+			return invalid("checkout needs a repository as owner/name, and a full commit SHA or a branch")
 		}
 	}
 	if g := in.GitHub; g != nil && (!validAgentRepository(g.Repository) || g.Number <= 0 || g.InstallationID < 0) {
@@ -130,6 +131,31 @@ func (in *WorkflowAgentRunInput) Validate() error {
 		return invalid("follow_up needs github and a prompt: what the agent should do next")
 	}
 	return nil
+}
+
+// validRevision reports a checkout that names exactly one of a full commit SHA
+// and a branch.
+func (c *AgentCheckout) validRevision() bool {
+	if c.Branch != "" {
+		return c.Commit == "" && ValidAgentCheckoutBranch(c.Branch)
+	}
+	return agentCommit.MatchString(c.Commit)
+}
+
+// ValidAgentCheckoutBranch reports a branch name a checkout may ask for. It
+// allows less than git does: no spaces, quotes or template braces.
+func ValidAgentCheckoutBranch(branch string) bool {
+	return agentCheckoutBranch.MatchString(branch) && !strings.Contains(branch, "..") && !strings.Contains(branch, "//") &&
+		!strings.HasSuffix(branch, "/") && !strings.HasSuffix(branch, ".") && !strings.HasSuffix(branch, ".lock")
+}
+
+// ParseAgentCheckoutBranch reads owner/name@branch.
+func ParseAgentCheckoutBranch(s string) (AgentCheckout, error) {
+	name, branch, _ := strings.Cut(s, "@")
+	if !validAgentRepository(name) || !ValidAgentCheckoutBranch(branch) {
+		return AgentCheckout{}, fmt.Errorf("checkout %q must be owner/name@branch, such as acme/shop@main", s)
+	}
+	return AgentCheckout{Repository: name, Branch: branch}, nil
 }
 
 // ValidAgentRepository reports an owner/name GitHub repository.

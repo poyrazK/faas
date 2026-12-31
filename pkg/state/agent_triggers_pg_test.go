@@ -60,9 +60,9 @@ func (f agentTriggerFixture) pins(ctx context.Context, t *testing.T, prompt stri
 		}
 		triggers = append(triggers, trigger)
 	}
-	add(api.NewAgentScheduleTrigger("triage", 1, "* * * * *", "", "", json.RawMessage(`{"depth":2}`)))
-	add(api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, false))
-	add(api.NewAgentWebhookTrigger("triage", 1, "crm", []string{"deal.*"}))
+	add(api.NewAgentScheduleTrigger("triage", 1, "* * * * *", "", "", json.RawMessage(`{"depth":2}`), nil))
+	add(api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{}))
+	add(api.NewAgentWebhookTrigger("triage", 1, "crm", []string{"deal.*"}, nil))
 	versions, err := agentstore.New(f.owner).ResolveDeployment(ctx, agentstore.DeployTarget{AccountID: f.app.AccountID, AppID: f.app.ID, Scope: "default"},
 		[]agentstore.DeployedAgent{{Name: "triage", Spec: agentstore.VersionSpec{Harness: agentstore.Harness{Preset: "codex"},
 			PromptTemplate: prompt, TimeoutSec: 300, Triggers: triggers}}}, 10)
@@ -314,9 +314,9 @@ func (f agentTriggerFixture) teamPins(t *testing.T, budget int64) json.RawMessag
 		}
 		def.Triggers = append(def.Triggers, trigger)
 	}
-	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil))
-	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, false))
-	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}))
+	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil, nil))
+	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{}))
+	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}, nil))
 	pins, err := agentstore.New(f.owner).ResolveTeams(t.Context(), f.app.AccountID, f.app.ID, map[string]api.AgentTeamDefinition{"notes": def}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)

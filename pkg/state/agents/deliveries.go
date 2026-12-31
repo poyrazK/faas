@@ -54,10 +54,11 @@ type DeliveryClaim struct {
 	BucketAppID string
 	Prefix      string
 	Files       []OutputFile
-	// AgentName and Commit are the run's agent, and its checkout's commit
-	// when that is of Repository.
+	// AgentName, Commit and Branch are the run's agent, and its checkout's
+	// commit, and the branch it asked for, when those are of Repository.
 	AgentName  string
 	Commit     string
+	Branch     string
 	Attempt    int
 	Deadline   time.Time
 	LeaseToken string
@@ -320,7 +321,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, token string, ttl time.Dura
 			c := DeliveryClaim{ID: row.ID, AccountID: row.AccountID, RunID: row.RunID, Destination: row.Destination,
 				Key: row.IdempotencyKey, InstallationID: row.InstallationID.Int64, Repository: row.Repository.String,
 				Number: row.Number.Int64, Body: row.Body, BucketID: row.BucketID, BucketAppID: row.BucketAppID, Prefix: row.ObjectPrefix,
-				AgentName: row.AgentName, Commit: row.CommitSha,
+				AgentName: row.AgentName, Commit: row.CommitSha, Branch: row.Branch,
 				Attempt: int(row.Attempts), Deadline: row.DeadlineAt.Time, LeaseToken: token}
 			if err := json.Unmarshal(row.Files, &c.Files); err != nil {
 				return fmt.Errorf("decode output files: %w", err)

@@ -151,7 +151,7 @@ func TestGitHubPullRequestStartsAgentStep(t *testing.T) {
 // render to a run request that is marked as untrusted input.
 func TestGeneratedAgentTriggersRender(t *testing.T) {
 	head := strings.Repeat("c", 40)
-	pull, err := api.NewAgentPullRequestTrigger("triage", 1, "octo/api", []string{"opened"}, false)
+	pull, err := api.NewAgentPullRequestTrigger("triage", 1, "octo/api", []string{"opened"}, api.AgentPullRequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	comment, err := api.NewAgentCommentTrigger("triage", 1, "octo/api", false)
+	comment, err := api.NewAgentCommentTrigger("triage", 1, "octo/api", api.AgentPullRequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil)
+	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,7 +54,7 @@ func teamStepRun(t *testing.T, store state.Store) *state.WorkflowRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trigger, err := api.NewAgentPullRequestTrigger("notes", 1, "acme/app", []string{"opened"}, false)
+	trigger, err := api.NewAgentPullRequestTrigger("notes", 1, "acme/app", []string{"opened"}, api.AgentPullRequestFilter{})
 	if err == nil {
 		trigger, err = api.NewAgentTeamTrigger("notes", 1, trigger, "")
 	}

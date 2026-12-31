@@ -64,6 +64,22 @@ func validateFilterValue(value any) error {
 			switch key {
 			case "$eq":
 				// Any JSON value is a valid exact-match operand.
+			case "$or":
+				// The value matches any of the alternatives.
+				alternatives, ok := operand.([]any)
+				if !ok || len(alternatives) == 0 {
+					return fmt.Errorf("event: %s expects a list of alternatives", key)
+				}
+				for _, alternative := range alternatives {
+					if err := validateFilterValue(alternative); err != nil {
+						return err
+					}
+				}
+			case "$has":
+				// The value is a list with an element that matches.
+				if err := validateFilterValue(operand); err != nil {
+					return err
+				}
 			case "$prefix", "$suffix":
 				if _, ok := operand.(string); !ok {
 					return fmt.Errorf("event: %s expects a string", key)

@@ -68,6 +68,9 @@ func (h *Handler) CreateConversation(w http.ResponseWriter, r *http.Request, acc
 }
 
 func conversationRequest(in api.CreateAgentConversationRequest) (agentstore.NewConversation, *api.Problem) {
+	if in.Checkout != nil && in.Checkout.Branch != "" {
+		return agentstore.NewConversation{}, api.ErrValidation("a conversation's checkout takes a commit, which all its turns share, not a branch")
+	}
 	a, prob := runRequest(api.CreateAgentRunRequest{Version: in.Version, Tenant: in.Tenant, Inputs: in.Inputs, Checkout: in.Checkout,
 		DedupeKey: in.DedupeKey, InputUntrusted: in.InputUntrusted})
 	if prob != nil {

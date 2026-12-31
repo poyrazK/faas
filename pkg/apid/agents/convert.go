@@ -68,7 +68,7 @@ func runJSON(r agentstore.Run) api.AgentRun {
 		out.Outcome = &api.AgentRunOutcome{Code: r.OutcomeCode, Message: r.OutcomeMessage}
 	}
 	if c := r.Checkout; c != nil {
-		out.Checkout = &api.AgentCheckout{Repository: c.Repository, Commit: c.Commit, InstallationID: c.InstallationID}
+		out.Checkout = &api.AgentCheckout{Repository: c.Repository, Commit: c.Commit, Branch: c.Branch, InstallationID: c.InstallationID}
 	}
 	if c := r.Context; c != nil {
 		out.Context = c.Name

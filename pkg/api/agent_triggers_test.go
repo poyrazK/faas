@@ -13,15 +13,15 @@ import (
 // Every generated workflow is one the workflow engine accepts, and one a
 // customer could not have written.
 func TestAgentTriggerWorkflows(t *testing.T) {
-	schedule, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * 1", "Europe/Istanbul", "", json.RawMessage(`{"note":"{{input}}"}`))
+	schedule, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * 1", "Europe/Istanbul", "", json.RawMessage(`{"note":"{{input}}"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pull, err := api.NewAgentPullRequestTrigger("triage", 2, "acme/shop", []string{"synchronize", "opened", "opened"}, false)
+	pull, err := api.NewAgentPullRequestTrigger("triage", 2, "acme/shop", []string{"synchronize", "opened", "opened"}, api.AgentPullRequestFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil)
+	webhook, err := api.NewAgentWebhookTrigger("triage", 1, "crm", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestAgentTriggerWorkflows(t *testing.T) {
 		string(pull.Workflow.Trigger.Filter) != `{"data":{"pull_request":{"fork":false},"repository":{"full_name":"acme/shop"}}}` {
 		t.Errorf("pull request %v %s", pull.EventTypes, pull.Workflow.Trigger.Filter)
 	}
-	forks, err := api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, true)
+	forks, err := api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{Forks: true})
 	if err != nil || string(forks.Workflow.Trigger.Filter) != `{"data":{"repository":{"full_name":"acme/shop"}}}` {
 		t.Errorf("forks %v %s", err, forks.Workflow.Trigger.Filter)
 	}
@@ -55,7 +55,7 @@ func TestAgentTriggerWorkflows(t *testing.T) {
 
 // adr: 20261229103500 §4 — only Gregale writes a step that starts a team.
 func TestAgentTeamTrigger(t *testing.T) {
-	base, err := api.NewAgentWebhookTrigger("notes", 2, "crm", nil)
+	base, err := api.NewAgentWebhookTrigger("notes", 2, "crm", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

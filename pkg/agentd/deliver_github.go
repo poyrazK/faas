@@ -86,7 +86,7 @@ func (d *Deliverer) pullRequest(ctx context.Context, c agentstore.DeliveryClaim)
 	if content.Title == "" {
 		content.Title = "Changes from agent " + c.AgentName
 	}
-	pr = githubdgrpc.AgentPullRequest{Branch: agentBranch(c), Title: content.Title,
+	pr = githubdgrpc.AgentPullRequest{Branch: agentBranch(c), Base: c.Branch, Title: content.Title,
 		Body: content.Body + fmt.Sprintf("\n\n---\nOpened by the Gregale agent `%s`, run `%s`.", c.AgentName, c.RunID)}
 	for _, f := range changes.Files {
 		pr.Files = append(pr.Files, githubdgrpc.AgentFileChange{Path: f.Path, Mode: f.Mode, Content: f.Content, Deleted: f.Deleted})

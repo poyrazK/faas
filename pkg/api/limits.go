@@ -13625,6 +13625,14 @@ var (
 	// (ADR-20261229103500).
 	AgentTeamsPerManifest = [4]int{0, 3, 10, 25}
 
+	// AgentCheckoutBranchMaxLen bounds the branch a run's checkout names
+	// (ADR-20261231160000).
+	AgentCheckoutBranchMaxLen = 200
+
+	// AgentTriggerFilterValuesMax caps the branches, labels and authors one
+	// github trigger of an agent lists, each on its own (ADR-20261231160000).
+	AgentTriggerFilterValuesMax = 20
+
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
