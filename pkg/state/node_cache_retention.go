@@ -5,8 +5,11 @@ package state
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -64,6 +67,47 @@ type RuntimeReleaseRetention struct {
 // snapshothipd sweep reads it to decide what its node cache may drop.
 type NodeCacheRetentionReader interface {
 	NodeCacheRetention(ctx context.Context) (NodeCacheRetention, error)
+}
+
+// RetiredLayerReader is implemented by PgStore and MemStore. The node cache
+// sweep reads it to drop its copies of layers shared storage no longer has.
+type RetiredLayerReader interface {
+	// RetiredLayerArtifactKeys returns those of keys whose layer was deleted
+	// from shared storage before the given time.
+	RetiredLayerArtifactKeys(ctx context.Context, keys []string, before time.Time) ([]string, error)
+}
+
+var (
+	_ RetiredLayerReader = (*PgStore)(nil)
+	_ RetiredLayerReader = (*MemStore)(nil)
+)
+
+// RetiredLayerArtifactKeys reads the layer deletion ledger.
+func (s *PgStore) RetiredLayerArtifactKeys(ctx context.Context, keys []string, before time.Time) ([]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	out, err := sqlc.New().ListRetiredLayerArtifactKeys(ctx, s.pool, sqlc.ListRetiredLayerArtifactKeysParams{
+		Keys: keys, RetiredBefore: pgtype.Timestamptz{Time: before, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: list retired layers: %w", err)
+	}
+	return out, nil
+}
+
+// RetiredLayerArtifactKeys is the in-memory equivalent.
+func (m *MemStore) RetiredLayerArtifactKeys(_ context.Context, keys []string, before time.Time) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, key := range keys {
+		if row, ok := m.layerArtifactRetention[key]; ok && row.State == LayerArtifactDeleted && row.deletedAt.Before(before) {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // SnapshotCapturePrefix is key without its last path element: every object of
