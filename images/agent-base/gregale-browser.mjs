@@ -2742,14 +2742,28 @@ export async function actOn(port, args, dialogs = null) {
           net.last = Date.now();
         });
       }
-      c.on('Page.frameStartedLoading', () => {
-        loading = true;
-      });
-      c.on('Page.loadEventFired', () => {
+      const ended = () => {
         loading = false;
         loaded();
         load = new Promise((r) => (loaded = r));
+      };
+      // A view a page changes without a reload (history.pushState) and a
+      // frame it adds start loading too, and fire no load event for the
+      // page: they end when the last loading frame stops. A frame that moves
+      // to its own process or is removed never reports a stop.
+      const frameLoads = new Set();
+      c.on('Page.frameStartedLoading', (p) => {
+        frameLoads.add(p.frameId);
+        loading = true;
       });
+      for (const done of ['Page.frameStoppedLoading', 'Page.frameDetached']) {
+        c.on(done, (p) => {
+          if (frameLoads.delete(p.frameId) && frameLoads.size === 0) {
+            ended();
+          }
+        });
+      }
+      c.on('Page.loadEventFired', ended);
       c.on('Network.responseReceived', (p) => {
         if (p.type === 'Document') {
           status = p.response.status;
@@ -2978,7 +2992,10 @@ export async function actOn(port, args, dialogs = null) {
           if (nav.errorText) {
             throw new Error(`could not load ${args.value}: ${nav.errorText}`);
           }
-          loading = true;
+          // No loader: the URL differs only in its #fragment, so nothing loads.
+          if (nav.loaderId) {
+            loading = true;
+          }
           await settle(0);
           break;
         }
