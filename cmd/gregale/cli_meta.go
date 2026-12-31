@@ -1527,7 +1527,7 @@ var cliCommands = []cliCommand{
 				{Name: "list", Short: "List AI integrations"},
 				{Name: "rm", Short: "Remove an AI integration", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
 					{Name: "yes", Short: "remove without asking", Bool: true},
-				}, Examples: []string{"gregale ai integrations rm <integration-id> --yes"}},
+				}, Examples: []string{"gregale ai integration delete <integration-id> --yes"}},
 			}},
 			{Name: "alerts", Short: "List budget alerts recorded at 80% and 100%", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "alerts to show, 1 to 100", Value: "N"},

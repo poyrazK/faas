@@ -16062,7 +16062,7 @@ Set or clear one app&#39;s own daily AI token limit
 
 ### ai integration
 
-list · delete
+List or remove AI integrations
 
 #### ai integration list
 

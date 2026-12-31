@@ -265,7 +265,7 @@ func TestBucketReadsFallBackWithoutChecksums(t *testing.T) {
 	if err := saveBucketSyncPlan(t.Context(), server.URL, planFile, &plan); err != nil {
 		t.Fatal(err)
 	}
-	report := runBucketSyncPullReport(t, stdout, stderr, []string{"bucket", "sync", "apply", planFile, "--confirm", "--json"}, 0)
+	report := runBucketSyncPullReport(t, stdout, stderr, []string{"bucket", "sync", "apply", planFile, "--confirm", "--progress", "ndjson", "--json"}, 0)
 	if len(report.Entries) != 1 || report.Entries[0].Status != "completed" {
 		t.Fatalf("restore = %+v", report)
 	}
