@@ -2351,7 +2351,14 @@ CREATE TABLE agent_mission_teams (
     result_task integer NOT NULL,
     inputs jsonb,
     idempotency_key text,
-    created_at timestamptz NOT NULL
+    created_at timestamptz NOT NULL,
+    trigger text,
+    workflow_run_id uuid,
+    triggered_at timestamptz,
+    untrusted boolean NOT NULL DEFAULT false,
+    github_repository text,
+    github_number bigint,
+    checkout_commit text
 );
 
 CREATE TABLE agent_mission_team_notices (

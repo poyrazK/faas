@@ -287,7 +287,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
 		// ADR-20261225110748: outcome checks.
-		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
+		// ADR-20261229103500 §4: a checkout and files on one run.
+		"20261230215024480_agent_run_checkout_with_files.sql",
+		"20261231090000100_agent_outcome_check_kinds.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

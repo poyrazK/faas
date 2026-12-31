@@ -24,6 +24,8 @@ type AgentTeamDefinition struct {
 	Tasks           []AgentTeamTask   `json:"tasks"`
 	// Result is the key of the task whose result is the team's.
 	Result string `json:"result"`
+	// Triggers start the released team.
+	Triggers []AgentTrigger `json:"triggers,omitempty"`
 }
 
 // AgentTeamMember is a hosted agent of a team. Shared is one the team's own
@@ -97,6 +99,18 @@ type AgentMissionTeam struct {
 	Inputs     json.RawMessage `json:"inputs,omitempty"`
 	ResultTask int             `json:"result_task"`
 	Result     json.RawMessage `json:"result,omitempty"`
+	// Trigger is the kind of trigger that started the team, empty when a
+	// person or program did. PullRequest is the one it is about, whose commit
+	// Commit the team's runs get.
+	Trigger     string                `json:"trigger,omitempty"`
+	PullRequest *AgentTeamPullRequest `json:"pull_request,omitempty"`
+}
+
+// AgentTeamPullRequest is the pull request a team works on.
+type AgentTeamPullRequest struct {
+	Repository string `json:"repository"`
+	Number     int64  `json:"number"`
+	Commit     string `json:"commit"`
 }
 
 func agentTeamsPath(app string) string {

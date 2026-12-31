@@ -1341,6 +1341,15 @@ CREATE FUNCTION public.app_agent_triggers(p_app uuid) RETURNS TABLE(deployment_i
     CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
     WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
       AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+    UNION ALL
+    SELECT d.id, t.definition
+    FROM apps a
+    JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agent_teams, '{}'::jsonb)) pin(name, version)
+    JOIN agent_team_versions v ON v.app_id = a.id AND v.name = pin.name AND v.version = pin.version::integer
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+    WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+      AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
 $$;
 
 
@@ -39465,7 +39474,8 @@ CREATE FUNCTION public.workflow_event_recipients(target_account uuid, event_sour
  FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
  CROSS JOIN LATERAL app_agent_triggers(a.id) t
  WHERE a.account_id = target_account
-   AND EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+   AND (EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+     OR EXISTS (SELECT 1 FROM agent_team_versions v WHERE v.app_id = a.id))
    AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
    AND t.definition->'workflow'->'trigger'->>'type' = 'event'
    AND event_fanout_pattern_matches(t.definition->'workflow'->'trigger'->>'source', event_source)
@@ -43381,6 +43391,13 @@ CREATE TABLE public.agent_mission_teams (
     inputs jsonb,
     idempotency_key text,
     created_at timestamp with time zone NOT NULL,
+    trigger text,
+    workflow_run_id uuid,
+    triggered_at timestamp with time zone,
+    untrusted boolean DEFAULT false NOT NULL,
+    github_repository text,
+    github_number bigint,
+    checkout_commit text,
     CONSTRAINT agent_mission_teams_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))),
     CONSTRAINT agent_mission_teams_inputs_check CHECK (((inputs IS NULL) OR (jsonb_typeof(inputs) = 'object'::text))),
     CONSTRAINT agent_mission_teams_result_task_check CHECK (((result_task >= 1) AND (result_task <= 4096))),
@@ -45106,7 +45123,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_runs_requested_ai_budget_check CHECK (((requested_ai_budget_millicents IS NULL) OR (requested_ai_budget_millicents > 0))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
-    CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
+    CONSTRAINT agent_runs_source_v2_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'verifying'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_range CHECK (((timeout_sec >= 1) AND (timeout_sec <= 28800))),
     CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text, 'test'::text]))),
@@ -48851,6 +48868,22 @@ CREATE TABLE public.app_release_gates (
 
 
 --
+-- Name: app_release_notes_delivery; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_release_notes_delivery (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    channel_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    updated_by text NOT NULL,
+    enabled_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_release_notes_delivery_channel_ids_check CHECK ((cardinality(channel_ids) <= 5)),
+    CONSTRAINT app_release_notes_delivery_updated_by_check CHECK (((length(updated_by) >= 1) AND (length(updated_by) <= 320)))
+);
+
+
+--
 -- Name: app_rollback_health_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49553,7 +49586,7 @@ CREATE TABLE public.app_webhooks (
     customer_owned boolean DEFAULT false NOT NULL,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 11) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'release.notes.ready'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 11) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -78146,7 +78179,7 @@ CREATE TABLE public.release_approval_events (
     CONSTRAINT release_approval_events_attempts_check CHECK (((attempts >= 0) AND (attempts <= 10))),
     CONSTRAINT release_approval_events_cache_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'cache_pending'::text, 'delivered'::text, 'failed'::text]))),
     CONSTRAINT release_approval_events_channel_ids_check CHECK (((cardinality(channel_ids) >= 1) AND (cardinality(channel_ids) <= 5))),
-    CONSTRAINT release_approval_events_env_change_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text, 'environment_change_requested'::text, 'environment_change_approved'::text, 'environment_change_rejected'::text, 'environment_change_expired'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
+    CONSTRAINT release_approval_events_env_change_event_check CHECK (((event = ANY (ARRAY['requested'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'schedule_started'::text, 'schedule_blocked'::text, 'release_notes'::text, 'environment_change_requested'::text, 'environment_change_approved'::text, 'environment_change_rejected'::text, 'environment_change_expired'::text])) OR ((event ~ '^cache_refresh_failed:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:'::text) AND (event = ((('cache_refresh_failed:'::text || split_part(event, ':'::text, 2)) || ':'::text) || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)) OR ((event = ('canary_cache_held:'::text || (channel_ids[1])::text)) AND (cardinality(channel_ids) = 1)))),
     CONSTRAINT release_approval_events_last_error_check CHECK ((length(last_error) <= 512)),
     CONSTRAINT release_approval_events_payload_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 8192)))
 );
@@ -79086,6 +79119,24 @@ CREATE TABLE public.release_note_summaries (
     CONSTRAINT release_note_summaries_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 200))),
     CONSTRAINT release_note_summaries_status_check CHECK ((status = ANY (ARRAY['writing'::text, 'ready'::text, 'failed'::text]))),
     CONSTRAINT release_note_summaries_summary_check CHECK ((octet_length(summary) <= 8192))
+);
+
+
+--
+-- Name: release_notes_sends; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_notes_sends (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT release_notes_sends_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_notes_sends_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_notes_sends_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text])))
 );
 
 
@@ -89728,6 +89779,14 @@ ALTER TABLE ONLY public.agent_mission_teams
 
 
 --
+-- Name: agent_mission_teams agent_mission_teams_trigger_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_mission_teams
+    ADD CONSTRAINT agent_mission_teams_trigger_check CHECK ((((trigger IS NULL) = (workflow_run_id IS NULL)) AND ((trigger IS NULL) = (triggered_at IS NULL)) AND ((github_repository IS NULL) = (github_number IS NULL)) AND ((github_repository IS NULL) = (checkout_commit IS NULL)) AND ((checkout_commit IS NULL) OR (checkout_commit ~ '^[0-9a-f]{40}$'::text)))) NOT VALID;
+
+
+--
 -- Name: agent_mission_threads agent_mission_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92069,6 +92128,14 @@ ALTER TABLE ONLY public.app_release_gates
 
 ALTER TABLE ONLY public.app_release_gates
     ADD CONSTRAINT app_release_gates_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: app_release_notes_delivery app_release_notes_delivery_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_release_notes_delivery
+    ADD CONSTRAINT app_release_notes_delivery_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -105856,6 +105923,14 @@ ALTER TABLE ONLY public.release_note_summaries
 
 
 --
+-- Name: release_notes_sends release_notes_sends_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_notes_sends
+    ADD CONSTRAINT release_notes_sends_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: release_outcome_checks release_outcome_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110903,6 +110978,20 @@ CREATE UNIQUE INDEX agent_mission_teams_idempotency_key ON public.agent_mission_
 
 
 --
+-- Name: agent_mission_teams_trigger_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_teams_trigger_idx ON public.agent_mission_teams USING btree (app_id, name, triggered_at DESC) WHERE (trigger IS NOT NULL);
+
+
+--
+-- Name: agent_mission_teams_workflow_run; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_teams_workflow_run ON public.agent_mission_teams USING btree (workflow_run_id) WHERE (workflow_run_id IS NOT NULL);
+
+
+--
 -- Name: agent_mission_threads_handoff_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113084,6 +113173,13 @@ CREATE INDEX app_release_gates_slo ON public.app_release_gates USING btree (slo_
 --
 
 CREATE INDEX app_release_gates_synthetic_check ON public.app_release_gates USING btree (synthetic_check_id) WHERE (synthetic_check_id IS NOT NULL);
+
+
+--
+-- Name: app_release_notes_delivery_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_release_notes_delivery_account_idx ON public.app_release_notes_delivery USING btree (account_id);
 
 
 --
@@ -124232,6 +124328,20 @@ CREATE INDEX release_note_summaries_queue_idx ON public.release_note_summaries U
 --
 
 CREATE UNIQUE INDEX release_note_summaries_writing_idx ON public.release_note_summaries USING btree (deployment_id, baseline_id) WHERE (status = 'writing'::text);
+
+
+--
+-- Name: release_notes_sends_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_notes_sends_app_idx ON public.release_notes_sends USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: release_notes_sends_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_notes_sends_due_idx ON public.release_notes_sends USING btree (next_attempt_at) WHERE (state = 'pending'::text);
 
 
 --
@@ -141715,6 +141825,22 @@ ALTER TABLE ONLY public.app_release_gates
 
 
 --
+-- Name: app_release_notes_delivery app_release_notes_delivery_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_release_notes_delivery
+    ADD CONSTRAINT app_release_notes_delivery_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_release_notes_delivery app_release_notes_delivery_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_release_notes_delivery
+    ADD CONSTRAINT app_release_notes_delivery_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_rollback_protections app_rollback_protections_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -157632,6 +157758,22 @@ ALTER TABLE ONLY public.release_note_summaries
 
 ALTER TABLE ONLY public.release_note_summaries
     ADD CONSTRAINT release_note_summaries_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_notes_sends release_notes_sends_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_notes_sends
+    ADD CONSTRAINT release_notes_sends_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_notes_sends release_notes_sends_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_notes_sends
+    ADD CONSTRAINT release_notes_sends_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

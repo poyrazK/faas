@@ -47,6 +47,7 @@ gregale_check_preview_route_staged
 gregale_check_task_tool_deploy
 gregale_check_uploaded_task_tool_deploy
 gregale_checkout_sandbox_repo
+gregale_choose_agent_run_winner
 gregale_claim_mission_task
 gregale_close_sandbox
 gregale_close_sandbox_port
@@ -149,6 +150,7 @@ gregale_save_workflow_draft
 gregale_score_agent_run
 gregale_set_sandbox_browser_run_schedule
 gregale_set_sandbox_desktop_run_schedule
+gregale_start_agent_run
 gregale_start_job
 gregale_start_mission
 gregale_start_sandbox_browser_run

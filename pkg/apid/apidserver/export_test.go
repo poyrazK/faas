@@ -3320,6 +3320,11 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
 
+// ConfigureAgentStoreForTest serves the hosted agent routes from store.
+func (s *server) ConfigureAgentStoreForTest(store agents.Store) {
+	s.agentAPI = &agents.Handler{Store: store, Audit: func(context.Context, string, string, map[string]any) {}}
+}
+
 // RestartSecretSyncTargetForTest restarts what reads a shared sync target.
 func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
 	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
