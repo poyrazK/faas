@@ -19,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
+	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
@@ -58,7 +59,11 @@ const FleetIdentityEnv = "FAAS_E2E_FLEET_AGE_IDENTITY"
 func fleetIdentity(d *AgentDaemons) (*agekey.Identity, error) {
 	if path := os.Getenv(FleetIdentityEnv); path != "" {
 		d.FleetIdentity = path
-		return secretbox.LoadHostKey(path)
+		ids, err := sealdomain.LoadReaderIdentities("", path)
+		if err != nil {
+			return nil, err
+		}
+		return ids[0], nil
 	}
 	return secretbox.GenerateAndSaveHostKey(d.FleetIdentity)
 }

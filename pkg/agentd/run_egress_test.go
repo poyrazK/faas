@@ -88,7 +88,7 @@ func TestRunWithNetworkAndSecrets(t *testing.T) {
 		t.Fatalf("exposed secrets alone: %v %v %v", claimed, err, fake.start.GetEgress())
 	}
 	fake = &fakeSchedd{}
-	id = queue("ok-exposed-test", exposed)
+	queue("ok-exposed-test", exposed)
 	replica = newAgentd(t, store, fake).WithRunSecrets(&fakeRunSecrets{resp: &secretdpb.SealAgentRunCredentialsResponse{Missing: []string{"DATABASE_URL"}}})
 	if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed || fake.start == nil || fake.start.GetEgress() != nil {
 		t.Fatalf("an exposed secret without a value: %v %v %v", claimed, err, fake.start.GetEgress())
