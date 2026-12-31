@@ -305,7 +305,9 @@ func TestSandboxLastCheckAfterAFailedPause(t *testing.T) {
 	v.err = errors.New("no ack")
 	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sandboxDeadGuestKill: true}
 	act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
+	var read chan struct{} // Closed once the reading let go of its hold, which refuses a pause.
 	v.ask = func(context.Context) error {
+		<-read
 		if v.asked == 1 && !act.beginPause() {
 			t.Error("the pause was refused")
 		}
@@ -314,8 +316,10 @@ func TestSandboxLastCheckAfterAFailedPause(t *testing.T) {
 	reads := 0
 	silence := func() {
 		for range api.SandboxGuestProbeMisses {
+			read = make(chan struct{})
 			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
 				time.Unix(1_800_000_000, 0).Add(time.Duration(reads)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+			close(read)
 			act.lastCheck.Wait()
 			reads++
 		}
