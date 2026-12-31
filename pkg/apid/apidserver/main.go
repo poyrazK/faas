@@ -945,6 +945,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseNotesDeliveryWorker(ctx) })
 		// ADR-20261205155648: announce held changes that expired undecided.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })

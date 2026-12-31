@@ -4859,6 +4859,15 @@ type AppReleaseGate struct {
 	MetricLabels      []byte
 }
 
+type AppReleaseNotesDelivery struct {
+	AppID      pgtype.UUID
+	AccountID  pgtype.UUID
+	ChannelIds []pgtype.UUID
+	UpdatedBy  string
+	EnabledAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AppResourceAccount struct {
 	AppID                  pgtype.UUID
 	ID                     pgtype.UUID
@@ -21633,6 +21642,16 @@ type ReleaseNoteSummary struct {
 	Summary       string
 	ErrorCode     string
 	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type ReleaseNotesSend struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	State         string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	FinishedAt    pgtype.Timestamptz
 }
