@@ -99,7 +99,8 @@ test('a scan sees the tree pkg/wsync saw', async () => {
     for (const l of V.scan.links) await fsp.symlink(l.target, path.join(dir, l.path));
     const m = await w.localMatcher(dir);
     const res = await w.scan(dir, m);
-    assert.deepEqual(res.entries.map(clean), V.scan.entries.map(clean));
+    const seen = (e: w.Entry) => clean(w.fileModes.keepsExec ? e : { ...e, mode: 0 });
+    assert.deepEqual(res.entries.map(seen), V.scan.entries.map(seen));
     assert.deepEqual(m.patterns, V.scan.patterns);
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
@@ -251,6 +252,7 @@ test('the push stream this SDK writes reads back as its ops, and Go reads the fi
     }
     await fsp.symlink('a.txt', path.join(dir, 'link'));
     const scanned = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
+    for (const [p, [, mode]] of Object.entries(files)) scanned.get(p)!.mode = mode; // Windows has none
     const old = 'f:' + '1'.repeat(64);
     const ops: w.Op[] = [
       { kind: 'put', path: 'a.txt', entry: scanned.get('a.txt'), base: old },
@@ -739,6 +741,7 @@ test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options',
 
 test('a name with a line break is not a sync path and no scan lists it', async () => {
   for (const p of ['a\nb', 'a\rb', 'dir/x\n']) assert.equal(w.validPath(p), false, JSON.stringify(p));
+  if (process.platform === 'win32') return; // no such names there
   const dir = await tmpdir();
   await fsp.writeFile(path.join(dir, 'ok'), '1');
   await fsp.writeFile(path.join(dir, 'a\nb'), '2');
@@ -859,7 +862,7 @@ test('a pulled file takes only the executable bit of the mode the sandbox sent',
   });
   assert.equal(res.applied, true, JSON.stringify(res));
   const mode = (p: string) => statSync(path.join(dir, p)).mode & 0o777;
-  assert.deepEqual([mode('open.txt'), mode('run.sh'), mode('locked.txt')], [0o644, 0o755, 0o644]);
+  if (w.fileModes.keepsExec) assert.deepEqual([mode('open.txt'), mode('run.sh'), mode('locked.txt')], [0o644, 0o755, 0o644]);
 });
 
 test('.git in any letter case, nested staging names and names that are not UTF-8 are never synced', () => {
@@ -965,7 +968,7 @@ test('undo restores deleted files with their mode, and refuses files edited sinc
 
     u = await undoSync(local, { stateDir: state, path: 'dir/a.txt' });
     assert.deepEqual([u.applied, u.restored], [true, 1]);
-    assert.equal(statSync(path.join(local, 'dir/a.txt')).mode & 0o777, 0o600);
+    if (w.fileModes.keepsExec) assert.equal(statSync(path.join(local, 'dir/a.txt')).mode & 0o777, 0o600);
     assert.equal(await read(local, 'dir/b.txt'), 'edited since');
 
     u = await undoSync(local, { stateDir: state, from: r.keptAs, force: true });

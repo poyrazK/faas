@@ -769,6 +769,15 @@ same content: Git takes a file for changed when its size is not the one in the
 index, without reading it. What is staged there stays staged. A setting that
 is not set here is left alone there. No file is converted by the sync itself.
 
+### The SDKs on Windows (amendment 28, 2026-12-31)
+
+`sandbox-sync-platforms.yml` runs the sync's tests on macOS, and those of the
+TypeScript and Python SDKs on Windows; the CLI is not built for Windows. Windows
+has no executable bit, so a pulled script looked changed there and the next push
+took its bit away in the sandbox. Those two SDKs now remember the bit both sides
+last agreed on, or the sandbox's for a file never synced, as Git does with
+`core.fileMode=false`. The Go SDK does not yet.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the
