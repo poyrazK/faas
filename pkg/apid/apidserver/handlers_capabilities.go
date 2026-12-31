@@ -356,3 +356,10 @@ func runtimeUnavailableDetail(key string) string {
 	}
 	return "This feature is not available on this Gregale installation right now. Contact support for availability."
 }
+
+// publicListenerUnavailableProblem refuses a new public TCP or UDP listener on
+// an installation whose edge does not run them. Existing listeners can still
+// be read, disabled and removed.
+func publicListenerUnavailableProblem(capability string) *api.Problem {
+	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Public listeners are not available", runtimeUnavailableDetail(capability))
+}

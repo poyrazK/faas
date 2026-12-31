@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -38,6 +39,10 @@ func cmdSandboxSessions(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, sandboxSessionsUsage, "sandbox-sessions")
 		return 1
+	}
+	args, code := resolveSandboxSessionName(args)
+	if code != 0 {
+		return code
 	}
 	switch args[0] {
 	case subCreate:
@@ -113,6 +118,46 @@ func cmdSandboxSessions(args []string) int {
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox session subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-sessions", parent, args[0])
+}
+
+// sandboxSessionIDVerbs take a session as their first argument.
+var sandboxSessionIDVerbs = []string{"exec", "logs", "events", "doctor", "attach", "import", "export", subGet, "usage", "stats",
+	"update", "pause", "resume", "fork", "ssh", "port-forward", "traffic", "watch", subRm}
+
+// resolveSandboxSessionName lets those verbs take the name given at create in
+// place of the ID (prod hunt r172). Only an argument right after the verb is
+// read as a name; one no open session has is passed on unchanged, so the
+// command reports it as before.
+func resolveSandboxSessionName(args []string) ([]string, int) {
+	if len(args) < 2 || !slices.Contains(sandboxSessionIDVerbs, args[0]) || args[1] == "" || strings.HasPrefix(args[1], "-") {
+		return args, 0
+	}
+	if _, err := uuid.Parse(args[1]); err == nil {
+		return args, 0
+	}
+	client, err := authedClient()
+	if err != nil {
+		return args, 0 // the command itself asks for a login
+	}
+	out, err := client.ListSandboxesNamed(context.Background(), args[1])
+	if err != nil {
+		return args, 0
+	}
+	var ids []string
+	for _, session := range out.Items {
+		if session.Name == args[1] {
+			ids = append(ids, session.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return args, 0
+	case 1:
+		resolved := slices.Clone(args)
+		resolved[1] = ids[0]
+		return resolved, 0
+	}
+	return nil, printErr("Several sandbox sessions have this name", fmt.Errorf("%q names %s; pass one ID", args[1], strings.Join(ids, ", ")))
 }
 
 // cmdSandboxSessionCreate queues sessions alike: one create, or with

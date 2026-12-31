@@ -1361,6 +1361,11 @@ func cmdJobsAttempts(args []string) int {
 		if _, err := fmt.Fprintf(osStdout, "%d\t%s\t%s\t%s\t%s\t%s\n", attempt.Attempt, attempt.Status, attempt.InputID, outcomeCode, workDecisionLabel(attempt.WorkDecision), attempt.ErrorMessage); err != nil {
 			return printErr("Output failed", err)
 		}
+		if attempt.ExitCode != nil {
+			if _, err := fmt.Fprintf(osStdout, "  Exit code: %d\n", *attempt.ExitCode); err != nil {
+				return printErr("Output failed", err)
+			}
+		}
 		if jobSlugPattern.MatchString(args[0]) && attempt.RunID == runID && attempt.TaskIndex == taskIdx && attempt.Attempt > 0 {
 			command := savedNameSuggestionCommand([]string{"jobs", "logs", args[0], runID, strconv.Itoa(taskIdx), "--attempt", strconv.Itoa(attempt.Attempt)})
 			if _, err := fmt.Fprintf(osStdout, "  Retained output (POSIX shells): %s\n", command); err != nil {

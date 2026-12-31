@@ -4233,6 +4233,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			detected, rt, hnd, err := resolveDeployShape(sourceDir, deployFunction, deployApp, jsonOutput || execution.compactProgress, deployRuntime, deployHandler)
 			if err != nil {
+				if staticOnlySource(sourceDir) {
+					err = errStaticOnlySource
+				}
 				return printErr("No deployable source found in "+filepath.Base(sourceDir), err)
 			}
 			switch detected {
