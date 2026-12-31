@@ -127,6 +127,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
 	s.check("cli_port_forward", j.portForward)
+	s.check("cli_ssh", j.ssh)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is
 	// kept from idling out (SandboxIdleExpirySec) until close_session.
