@@ -2423,6 +2423,7 @@ export type { MFARecoverRequest } from './models/MFARecoverRequest.js';
 export type { MFARecoverResponse } from './models/MFARecoverResponse.js';
 export type { MFAVerifyRequest } from './models/MFAVerifyRequest.js';
 export type { MFAVerifyResponse } from './models/MFAVerifyResponse.js';
+export type { MigrationCheck } from './models/MigrationCheck.js';
 export type { MigrationCutover } from './models/MigrationCutover.js';
 export type { MigrationCutoverActionRequest } from './models/MigrationCutoverActionRequest.js';
 export type { MigrationCutoverList } from './models/MigrationCutoverList.js';
@@ -2431,6 +2432,7 @@ export type { MigrationDatabaseSwitch } from './models/MigrationDatabaseSwitch.j
 export type { MigrationDatabaseSwitchList } from './models/MigrationDatabaseSwitchList.js';
 export type { MigrationDependencyChecks } from './models/MigrationDependencyChecks.js';
 export type { MigrationDNSRecord } from './models/MigrationDNSRecord.js';
+export type { MigrationRisk } from './models/MigrationRisk.js';
 export type { MigrationServiceConnectionCheck } from './models/MigrationServiceConnectionCheck.js';
 export type { MigrationVerification } from './models/MigrationVerification.js';
 export type { MigrationVerificationCheck } from './models/MigrationVerificationCheck.js';

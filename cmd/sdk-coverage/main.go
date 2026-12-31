@@ -2365,6 +2365,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/deployments/{id}/release-outcome":                          "RecordReleaseOutcomeCheck",
 	"GET /v1/deployments/{id}/diff":                                      "GetReleaseDiff",
 	"GET /v1/deployments/{id}/diff/activations":                          "ListReleaseDiffActivations",
+	"GET /v1/deployments/{id}/migration-check":                           "GetMigrationCheck",
 	"GET /v1/deployments/{id}/release-notes":                             "GetReleaseNotes",
 	"GET /v1/deployments/{id}/release-notes/summary":                     "GetReleaseNotesSummary",
 	"POST /v1/deployments/{id}/release-notes/summary":                    "CreateReleaseNotesSummary",

@@ -15959,6 +15959,14 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Migration check (ADR-20261227090000): the SQL migrations one source may
+	// hold, the size of one new file and of all it reads, the new files and
+	// risks it keeps, and how long it may delay a deploy.
+	MigrationCheckMaxFiles      = 2000
+	MigrationCheckMaxFileBytes  = 512 << 10
+	MigrationCheckMaxTotalBytes = 2 << 20
+	MigrationCheckMaxListed     = 50
+	MigrationCheckTimeoutSecs   = 20
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30
