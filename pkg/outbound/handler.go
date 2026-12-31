@@ -1539,6 +1539,9 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	if retryAfter != "" {
 		p = p.WithHeader("Retry-After", retryAfter)
 	}
+	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds >= sdkRetryWaitLimit {
+		w.Header().Set(ShouldRetryHeader, "false")
+	}
 	api.WriteProblem(w, p)
 }
 
@@ -1642,9 +1645,11 @@ const (
 // retrying a 429: "false" stops their default retries (two, with backoff).
 const ShouldRetryHeader = "X-Should-Retry"
 
-// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
-// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
-// (about 0.5-8 s) for anything longer, including exactly 60.
+// sdkRetryWaitLimit is the longest Retry-After, in seconds, an SDK should wait
+// out. Older OpenAI and Anthropic SDKs honor 0 <= t < 60 s and retry on their
+// own short backoff for anything longer; newer ones (@anthropic-ai/sdk 1.25)
+// wait whatever they are told, so a limit that resets tomorrow would hold the
+// app's request until then. writeProblem stops the retry from here on.
 const sdkRetryWaitLimit = 60
 
 // refusalWorthRetrying reports whether an SDK's default retry of a refusal
