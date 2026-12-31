@@ -332,4 +332,4 @@ satisfied the sample floor while the few real requests were below it. Probe
 evidence no longer advances a stage when real requests alone fail more often
 on the candidate than on its predecessor, by the rates that abort a rollout
 but without their sample floor. The stage holds, and the next requests
-decide. Validation: `TestProbeEvidenceAdvanceAllowed`.
+decide. Validation: `TestProbeBackedLowTrafficEvidence`.
