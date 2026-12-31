@@ -73,15 +73,17 @@ func (h *Handler) volumes(w http.ResponseWriter) (VolumeStore, bool) {
 func (h *Handler) namedVolumesOn() bool { return h.Persistent && h.NamedVolumes }
 
 // capabilityOn reports a product capability's flag for acct (on without a
-// gate).
-func (h *Handler) capabilityOn(acct state.Account, capability string) bool {
-	return h.CapabilityOn == nil || h.CapabilityOn(acct, capability)
+// gate). r carries the organization the request acts under, which a flag may
+// name; nil, as for background work, decides by account and plan alone.
+func (h *Handler) capabilityOn(r *http.Request, acct state.Account, capability string) bool {
+	return h.CapabilityOn == nil || h.CapabilityOn(r, acct, capability)
 }
 
 // Product capabilities a create asks for (pkg/productcap).
 const (
-	checkpointsCapability  = "sandbox-checkpoints"
-	namedVolumesCapability = "sandbox-named-volumes"
+	checkpointsCapability     = "sandbox-checkpoints"
+	namedVolumesCapability    = "sandbox-named-volumes"
+	codeInterpreterCapability = "sandbox-code-interpreter"
 )
 
 func namedVolumesUnsupported() *api.Problem {
@@ -260,7 +262,7 @@ func (h *Handler) validVolumes(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	plan := acct.Plan
-	if !h.namedVolumesOn() || !h.capabilityOn(acct, namedVolumesCapability) {
+	if !h.namedVolumesOn() || !h.capabilityOn(nil, acct, namedVolumesCapability) {
 		return namedVolumesUnsupported()
 	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {

@@ -16,6 +16,8 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventReleaseNotesReady, AppWebhookEventEnvironmentGitOpsChanged,
 			AppWebhookEvent(api.AgentRunFinishedWebhookEvent), AppWebhookEvent(api.AgentRunApprovalRequestedWebhookEvent),
 			AppWebhookEvent(api.AgentRunToolCallRequestedWebhookEvent),
+			AppWebhookEvent(api.AgentConversationRepliedWebhookEvent), AppWebhookEvent(api.AgentConversationMessageFailedWebhookEvent),
+			AppWebhookEvent(api.AgentSchedulePausedWebhookEvent), AppWebhookEvent(api.AgentCustomerLimitWebhookEvent),
 			AppWebhookEvent(api.TenantConnectionConnectedWebhookEvent), AppWebhookEvent(api.TenantConnectionReconnectRequiredWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalRequestedWebhookEvent), AppWebhookEvent(api.AgentApprovalApprovedWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent), AppWebhookEvent(api.AgentConnectionPausedWebhookEvent),

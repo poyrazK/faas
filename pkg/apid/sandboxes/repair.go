@@ -40,7 +40,7 @@ func (h *Handler) AdmitRepair(ctx context.Context, acct state.Account) (string, 
 		Preset: api.SandboxPresetUbuntu, LifetimeS: 360, IdleTimeoutS: 360,
 		Network: &api.SandboxNetwork{Mode: api.SandboxNetworkRegistries},
 	}, platform: true}
-	if problem := h.platformImage(&body); problem != nil {
+	if problem := h.platformImage(nil, acct, &body); problem != nil {
 		return "", problem
 	}
 	admission, problem := h.admission(ctx, acct, body)
