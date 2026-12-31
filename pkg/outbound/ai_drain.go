@@ -8,8 +8,8 @@ import (
 )
 
 // aiDrainSettleWindow is how long before a stopping outboundd's drain grace
-// ends it cuts the billable AI calls still running, so each settles at its
-// reservation (as unknown usage, ADR-996) before the process exits. A call
+// ends it cuts the billable AI calls still running, so each settles (as
+// unknown usage, ADR-996 and ADR-20261231150000) before the process exits. A call
 // may run 30 minutes and the drain grace is 25 s; without the cut the
 // process exited under them, their leases expired unsettled and their spend
 // never reached the caps (prod hunt 2026-11-28: outboundd restarted 40

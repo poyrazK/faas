@@ -219,6 +219,12 @@ A call the provider received but never answered, because the timeout ran out
 or your app went away, counts toward your caps at its reservation: the
 provider may still bill it.
 
+A streamed answer that is cut before the provider reports its usage counts at
+an estimate of the text you received, never above the call's output ceiling.
+If no text arrived yet, or the model may have been thinking or running a
+provider tool, the call counts at its full output ceiling. Set `max_tokens`
+to limit what a cut call can count.
+
 ## Caps and policies
 
 Set limits and policies with the `gregale ai` commands:

@@ -593,6 +593,9 @@ type aiEnvelope struct {
 	Status            json.RawMessage `json:"status"`
 	IncompleteDetails json.RawMessage `json:"incomplete_details"`
 	PromptFeedback    json.RawMessage `json:"promptFeedback"`
+	// Error is an error a provider ends a started stream with
+	// (ADR-20261231150000).
+	Error json.RawMessage `json:"error"`
 	// Predictions carries Vertex AI text-embedding token counts (ADR-995).
 	Predictions []struct {
 		Embeddings *struct {
@@ -992,6 +995,11 @@ type aiUsageObserver struct {
 	tools aiToolCalls
 	// quality follows the answer's quality flags (ADR 20261021171712).
 	quality aiQuality
+	// answer is how much of a streamed answer arrived, for a call that ends
+	// before its usage (ADR-20261231150000); responsesStream marks OpenAI
+	// Responses events, which say when the model thinks.
+	answer          aiAnswerSeen
+	responsesStream bool
 }
 
 // newAIUsageObserver observes a call in the provider's default format.
@@ -1188,7 +1196,15 @@ func (o *aiUsageObserver) endLine() {
 func (o *aiUsageObserver) dispatchEvent() {
 	data, overflow := o.data, o.dataOverflow
 	o.data, o.dataOverflow = o.data[:0], false
-	if overflow || len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+	if bytes.Equal(data, []byte("[DONE]")) {
+		o.answer.ended = true
+		return
+	}
+	if overflow {
+		// What a skipped event held is not known.
+		o.answer.hidden = true
+	}
+	if overflow || len(data) == 0 {
 		return
 	}
 	o.applyJSON(data)
@@ -1239,6 +1255,10 @@ func (o *aiUsageObserver) applyImageCount(body []byte) {
 }
 
 func (o *aiUsageObserver) applyEnvelope(envelope aiEnvelope) {
+	if o.mode == aiBodyEventStream || o.mode == aiBodyAWSEventStream {
+		o.answer.note(o.format, &envelope)
+		o.responsesStream = o.responsesStream || strings.HasPrefix(envelope.Type, "response.")
+	}
 	o.raw.merge(envelope.Usage)
 	o.raw.merge(envelope.UsageMetadata)
 	o.raw.merge(envelope.Metrics)
