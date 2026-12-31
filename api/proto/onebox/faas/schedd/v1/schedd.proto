@@ -464,6 +464,13 @@ service Schedd {
   // "database_compute_quota"). DatabaseUsage reads the month's compute.
   // apid only.
   rpc SetDatabaseComputeQuota(SetDatabaseComputeQuotaRequest) returns (DatabaseRuntime);
+  // SetDatabaseIdleTimeout sets how long a scale-to-zero database runs with
+  // no activity before it is parked; zero returns it to the scheduler's
+  // configured timeout. A running database takes it at once. apid only.
+  rpc SetDatabaseIdleTimeout(SetDatabaseIdleTimeoutRequest) returns (DatabaseRuntime);
+  // DatabaseComputeRuns reports when a database's VM started and stopped,
+  // from the usage ledger, also after it was deleted. apid only.
+  rpc DatabaseComputeRuns(DatabaseUsageRequest) returns (DatabaseComputeRunsResponse);
 
   // InterruptHostedTaskWorker is available only on the local scheduler socket.
   // The private acceptance caller must first observe an exact live Task lease.
@@ -2699,6 +2706,11 @@ message SetDatabaseComputeQuotaRequest {
   int64 quota_unit_seconds = 2;
 }
 
+message SetDatabaseIdleTimeoutRequest {
+  string database_id = 1;
+  int64 idle_timeout_seconds = 2;
+}
+
 message DatabaseReplicaStatus {
   bool available = 1;
   optional int64 replay_lag_bytes = 2;
@@ -2761,6 +2773,8 @@ message DatabaseRuntime {
   // sessions then go to the primary.
   string replica_vmmd_target = 26;
   int64 primary_epoch_micros = 27;
+  // The database's own idle timeout; zero is the scheduler's configured one.
+  int64 idle_timeout_seconds = 28;
 }
 
 message DatabaseMajorSpan {
@@ -2878,6 +2892,23 @@ message DatabaseUsageResponse {
   int64 storage_byte_seconds = 3;
   int64 history_byte_seconds = 4;
   int64 egress_bytes = 5;
+}
+
+// DatabaseComputeRun is one stretch a database's VM ran without stopping.
+message DatabaseComputeRun {
+  google.protobuf.Timestamp started_at = 1;
+  // Absent while the VM still runs.
+  google.protobuf.Timestamp ended_at = 2;
+  // Its vCPUs, the compute unit; the last ones when it was resized.
+  int64 compute_units = 3;
+}
+
+message DatabaseComputeRunsResponse {
+  // The runs that overlap the window, or end within one idle timeout after
+  // it, oldest first.
+  repeated DatabaseComputeRun runs = 1;
+  // The idle timeout in force; zero once the database is deleted.
+  int64 idle_timeout_seconds = 2;
 }
 
 message DatabaseAdminRequest {
