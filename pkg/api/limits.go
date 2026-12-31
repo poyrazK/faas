@@ -15422,6 +15422,10 @@ const (
 	// guest before it calls it dead: one that is only overloaded misses the
 	// short readings, but answers within this.
 	SandboxGuestLastCheckSec = 20
+	// SandboxCallConnectSec is how long a customer's sandbox call keeps
+	// trying to connect to an overloaded guest before it fails. The request
+	// is sent only once connected, so no try can run it twice.
+	SandboxCallConnectSec = 8
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.

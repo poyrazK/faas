@@ -6291,6 +6291,9 @@ type Querier interface {
 	// Used by GET /v1/triggers/{id}/records (dashboard + apid handler).
 	// Returns records in dispatch-time order with the standard projection.
 	ListTriggerRecordsForTrigger(ctx context.Context, db DBTX, arg ListTriggerRecordsForTriggerParams) ([]ListTriggerRecordsForTriggerRow, error)
+	// GET /v1/triggers/{id}/records?state=: ListTriggerRecordsForTrigger narrowed
+	// to one state (ADR-20261231100000).
+	ListTriggerRecordsInState(ctx context.Context, db DBTX, arg ListTriggerRecordsInStateParams) ([]ListTriggerRecordsInStateRow, error)
 	// Same rationale as TriggerByID — full Trigger projection so
 	// sqlc's generated Row type matches the existing pgstore return
 	// type. (commit 6 of the issue #757 mega-PR.)

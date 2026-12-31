@@ -100,6 +100,8 @@ func TestSparseSnapshotLocalAndCachePublication(t *testing.T) {
 			if err := cache.Put(t.Context(), "apps/dense/layer", bytes.NewReader(bytes.Repeat([]byte{1}, len(data)))); err != nil {
 				t.Fatal(err)
 			}
+			// So small an overrun is evicted in the background.
+			cache.WaitDeferred()
 			if _, err := os.Stat(snapshotPath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("dense cache usage did not evict the oldest snapshot: %v", err)
 			}
