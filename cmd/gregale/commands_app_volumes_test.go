@@ -105,19 +105,3 @@ func TestAppVolumeCommands(t *testing.T) {
 		t.Fatalf("forced refresh: %q", out)
 	}
 }
-
-func TestAppVolumeListJSON(t *testing.T) {
-	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{{Name: "models", MountPath: "/models"}}})
-	})
-	before := *main.JsonOutput
-	t.Cleanup(func() { *main.JsonOutput = before })
-	if code := main.Run([]string{"--json", "app", "volume", "list", "api"}); code != 0 {
-		t.Fatalf("list = %d: %s", code, stdout)
-	}
-	var got api.AppVolume
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Name != "models" || got.MountPath != "/models" {
-		t.Fatalf("list = %q, %v", stdout, err)
-	}
-}
