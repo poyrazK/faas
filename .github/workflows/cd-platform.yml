@@ -358,10 +358,24 @@ jobs:
       node_canary: ${{ toJSON(matrix.target) == toJSON(fromJSON(needs.plan.outputs.targets)[0]) }}
     secrets: inherit
 
+  # Native managed-database nodes (ADR-1027) come last: the scheduler they
+  # answer to and the app route to them are already on the release. A release
+  # whose manifest has no database host does nothing here.
+  database:
+    name: Roll out database nodes
+    needs: [compute]
+    if: ${{ always() && needs.compute.result == 'success' }}
+    uses: ./.github/workflows/cd-database.yml
+    with:
+      deploy_environment: ${{ inputs.deploy_environment }}
+      hosted_runner: ${{ inputs.hosted_runners }}
+      release_tag: ${{ inputs.release_tag }}
+    secrets: inherit
+
   verify:
     name: Report fleet release convergence
     if: always()
-    needs: [control, compute-prepare, compute-prepare-compat, compute, plan]
+    needs: [control, compute-prepare, compute-prepare-compat, compute, database, plan]
     runs-on: ${{ inputs.hosted_runners && 'ubuntu-latest' || fromJSON(inputs.deploy_environment == 'production-us' && '["self-hosted","linux","faas-fleet-us"]' || '["self-hosted","linux","faas-fleet"]') }}
     environment: ${{ inputs.deploy_environment }}
     # Initial parallel deploys, bounded serial coverage follow-ups, and the
@@ -379,6 +393,7 @@ jobs:
       COMPUTE_PREPARE_RESULT: ${{ needs.compute-prepare.result }}
       COMPUTE_PREPARE_COMPAT_RESULT: ${{ needs.compute-prepare-compat.result }}
       COMPUTE_RESULT: ${{ needs.compute.result }}
+      DATABASE_RESULT: ${{ needs.database.result }}
       COMPUTE_ROLLOUT_MODE: ${{ inputs.compute_rollout_mode }}
       PLAN_RESULT: ${{ needs.plan.result }}
       RELEASE_TAG: ${{ inputs.release_tag }}
@@ -482,6 +497,7 @@ jobs:
             echo "| Compute target plan | ${PLAN_RESULT} |"
             echo "| Compute fleet preparation | ${selected_prepare_result} |"
             echo "| Compute fleet activation | ${COMPUTE_RESULT} |"
+            echo "| Database nodes | ${DATABASE_RESULT} |"
             echo "| Active-node release gate | exit ${gate_exit} |"
             echo
             echo '```json'
@@ -502,8 +518,8 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$PLAN_RESULT" != "success" || "$control_ok" != "true" || "$prepare_ok" != "true" || "$COMPUTE_RESULT" != "success" || "$gate_exit" -ne 0 ]]; then
-            echo "::error::platform rollout failed: plan=${PLAN_RESULT} control=${CONTROL_RESULT} compute-prepare=${selected_prepare_result} compute=${COMPUTE_RESULT} active-node-gate=${gate_exit}" >&2
+          if [[ "$PLAN_RESULT" != "success" || "$control_ok" != "true" || "$prepare_ok" != "true" || "$COMPUTE_RESULT" != "success" || "$DATABASE_RESULT" != "success" || "$gate_exit" -ne 0 ]]; then
+            echo "::error::platform rollout failed: plan=${PLAN_RESULT} control=${CONTROL_RESULT} compute-prepare=${selected_prepare_result} compute=${COMPUTE_RESULT} database=${DATABASE_RESULT} active-node-gate=${gate_exit}" >&2
             exit 1
           fi
           active_node_count="$(jq -er '.active_node_count | select(. > 0)' "$status_file")"

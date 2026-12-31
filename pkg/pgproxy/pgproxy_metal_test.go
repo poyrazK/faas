@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"net"
 	"os"
 	"path/filepath"
@@ -91,8 +92,8 @@ func TestMetalProxyWakesParkedDatabase(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(filepath.Join("/sys/fs/cgroup", parent)) })
 	rt, err := dbvm.NewRuntime(dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, "pjail"), VolumeRoot: filepath.Join(workdir, "proxyvolumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: map[int]string{17: base}, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: &metalLeaser{},
+		KernelPath: dbvmtest.KernelPath(), Bases: map[int]string{17: base}, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: &metalLeaser{},
 	})
 	if err != nil {
 		t.Fatal(err)
