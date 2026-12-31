@@ -143,6 +143,7 @@ var routeActions = map[string]authz.OrgAction{
 	// Release diff (ADR-20261021101117).
 	"GET /v1/deployments/{id}/diff":                   authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/diff/activations":       authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/migration-check":        authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
 	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,
@@ -340,6 +341,9 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/issue-ingest-tokens":                                                                           authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/issue-ingest-tokens":                                                                          authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}":                                                             authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/issue-browser-keys":                                                                            authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/issue-browser-keys":                                                                           authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}":                                                                authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/realtime/endpoints":                                                                            authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/realtime/endpoints/{id}":                                                                       authz.OrgActionManageAppSecurity,
 	"PATCH /v1/apps/{slug}/realtime/endpoints/{id}":                                                                     authz.OrgActionManageAppSecurity,

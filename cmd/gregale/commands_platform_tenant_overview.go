@@ -73,6 +73,7 @@ func printCustomer360(out api.Customer360Response) {
 	_, _ = fmt.Fprintf(osStdout, "Linked: %d consumers, %d surfaces\n", len(out.Identity.Consumers), len(out.Identity.Surfaces))
 	printCustomer360Health(out.HealthScore)
 	printCustomer360Upgrade(out.UpgradeSignal)
+	printCustomer360Outreach(out.Outreach)
 	_, _ = fmt.Fprintln(osStdout)
 
 	_, _ = fmt.Fprintf(osStdout, "Usage: %d requests, %d errors, %d ms compute\n", out.Usage.Requests, out.Usage.Errors, out.Usage.ComputeMS)

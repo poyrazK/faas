@@ -326,6 +326,8 @@ touch them. The tables below map each earlier name.
 | `gregale agents rules-check` | `gregale agent rule check` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
+| `gregale agents runs choose` | `gregale agent run choose` |
+| `gregale agents runs compare` | `gregale agent run compare` |
 | `gregale agents runs deny` | `gregale agent run deny` |
 | `gregale agents runs get` | `gregale agent run get` |
 | `gregale agents runs list` | `gregale agent run list` |
@@ -498,7 +500,10 @@ touch them. The tables below map each earlier name.
 | `gregale deployment event-check` | `gregale release event check` |
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
+| `gregale deployment migrations` | `gregale release migrations` |
+| `gregale deployment notes` | `gregale release notes` |
 | `gregale deployment repair` | `gregale release repair` |
+| `gregale deployment report` | `gregale release report` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
@@ -814,6 +819,16 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants features` | `gregale api tenant feature list` |
 | `gregale platform-tenants link-consumer` | `gregale api tenant consumer link` |
 | `gregale platform-tenants link-surface` | `gregale api tenant surface link` |
+| `gregale platform-tenants outreach-allow` | `gregale api tenant outreach allow` |
+| `gregale platform-tenants outreach-approve` | `gregale api tenant outreach approve` |
+| `gregale platform-tenants outreach-connect` | `gregale api tenant outreach connect` |
+| `gregale platform-tenants outreach-disconnect` | `gregale api tenant outreach disconnect` |
+| `gregale platform-tenants outreach-dismiss` | `gregale api tenant outreach dismiss` |
+| `gregale platform-tenants outreach-message` | `gregale api tenant outreach read` |
+| `gregale platform-tenants outreach-messages` | `gregale api tenant outreach list` |
+| `gregale platform-tenants outreach-set` | `gregale api tenant outreach set` |
+| `gregale platform-tenants outreach-stop` | `gregale api tenant outreach stop` |
+| `gregale platform-tenants outreach` | `gregale api tenant outreach get` |
 | `gregale platform-tenants overdue-holds` | `gregale api tenant overdue-hold list` |
 | `gregale platform-tenants plan-create` | `gregale api tenant plan create` |
 | `gregale platform-tenants plan-history` | `gregale api tenant plan history` |
@@ -1020,6 +1035,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents questions` | `gregale agent questions` |
+| `gregale web-agents settings` | `gregale agent settings` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

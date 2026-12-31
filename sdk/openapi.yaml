@@ -53005,6 +53005,10 @@ components:
       type: http
       scheme: bearer
       description: "An analytics ingest key: a secret server key (gik_s_) or a publishable browser key (gik_p_)."
+    issueBrowserKey:
+      type: http
+      scheme: bearer
+      description: "A public browser key (gib_) that only reports errors, from its allowed origins."
     flagsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -66202,6 +66206,10 @@ components:
           description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -69076,6 +69084,10 @@ components:
         old_tab_protection:
           description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
           type: [boolean, "null"]
+        migration_check:
+          description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -70138,6 +70150,10 @@ components:
           description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -71840,6 +71856,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler versions it does not provide."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -84867,6 +84886,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
         override_freeze:
           type: string
           minLength: 1
@@ -100953,6 +100975,14 @@ components:
         ready: {type: boolean}
         created_at: {type: string, format: date-time}
         retired_at: {type: string, format: date-time}
+    IssueBrowserContext:
+      description: "What a browser occurrence says about its page view. The page claims it; nothing is verified."
+      type: object
+      readOnly: true
+      properties:
+        name: {type: string, description: Browser name.}
+        version: {type: string, description: Browser major version.}
+        user_id: {type: string, description: Opaque user ID the app gave.}
     IssueSymbolicationResult:
       description: "Symbolication outcome and mapped frames for one reported exception in its deployment."
       type: object
@@ -100985,6 +101015,7 @@ components:
           description: Sanitized operational dimensions; unknown keys are discarded. Allowed keys are component, operation, feature_flag, feature_variant, dependency, region, job_type, workflow, state, error_class, release_channel, runtime.
         symbolication_strategy: {type: string, enum: [deployment-source-maps-v1], description: Opt-in server mapping against this credential's deployment artifacts; requires failure-site-v1 or cause-chain-v1.}
         symbolication: {$ref: '#/components/schemas/IssueSymbolicationResult'}
+        browser: {$ref: '#/components/schemas/IssueBrowserContext'}
         causes: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/IssueCause'}}
         causes_incomplete: {type: boolean, description: "Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause."}
         event_id: {type: string, format: uuid}
@@ -101063,8 +101094,8 @@ components:
       properties:
         cause_index: {type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception."}
         grouping_version: {type: integer}
-        strategy: {type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1]}
-        basis: {type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind]}
+        strategy: {type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1, browser-v1]}
+        basis: {type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind, browser-script]}
         source_kind: {type: string}
         exception_type: {type: string}
         frames: {type: array, items: {$ref: '#/components/schemas/IssueGroupingFrame'}}
@@ -101395,7 +101426,7 @@ components:
       properties:
         assignee_account_id: {type: string, format: uuid}
         exception_type: {type: string, minLength: 1, maxLength: 256, description: Exact exception type match.}
-        source_kind: {type: string, enum: [exception, http, runtime, worker]}
+        source_kind: {type: string, enum: [exception, http, runtime, worker, browser]}
         route_prefix: {type: string, pattern: '^/', maxLength: 256, description: Path prefix; matches only at a path-segment boundary.}
         source_path_prefix: {type: string, minLength: 1, maxLength: 256, description: 'Local source path prefix (256 UTF-8 bytes); matches any application frame in the exception or its causes at a path-segment boundary. Backslashes and dot segments normalize; parent traversal, URLs, queries, and fragments are rejected. No glob or filesystem access.'}
         tag: {type: string, maxLength: 193, description: 'Exact allowlisted operational key=value matcher against sanitized reported tags; value <=128 UTF-8 bytes. Missing keys do not match an empty value.'}
@@ -101462,7 +101493,7 @@ components:
         exception_type: {type: string, maxLength: 256}
         error_code: {type: string, maxLength: 256}
         route: {type: string, maxLength: 256}
-        source_kind: {type: string, enum: ['', exception, http, runtime, worker]}
+        source_kind: {type: string, enum: ['', exception, http, runtime, worker, browser]}
     IssueSplitPreview:
       description: Read-only counts for one original fingerprint, across all retained evidence. Unavailable lifetime history cannot be classified; no split or routing change is performed.
       type: object

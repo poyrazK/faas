@@ -1,0 +1,31 @@
+# FaasSandboxVolumeDiskRefused
+
+## Meaning
+
+A compute node has refused sandbox sessions for volume disk for 30 minutes
+(`vmmd_sandbox_volume_refusals_total`, ADR-20261230101742). The sessions wait
+in the queue and are tried again; a writer of a volume's files is sent
+elsewhere. One waiting session counts once per try.
+
+The alert is `info`: it holds no rollout, and running sessions are not touched.
+
+## Diagnose
+
+1. vmmd's log says which check refused:
+   `journalctl -u faas-vmmd | grep "no disk for the session's volumes"`.
+   - `bytes promised, … budget`: the node's budget is used up.
+   - `bytes free, … floor`: the disk is too full, whatever the budget says.
+2. Compare `vmmd_sandbox_volume_claimed_bytes` with
+   `vmmd_sandbox_volume_budget_bytes` on every node. The scheduler does not see
+   the budget: one node can refuse while another has room.
+3. For the floor, see what holds the disk: `df -h /srv/fc` and
+   `du -sh /srv/fc/sandbox-volumes /srv/fc/cache`.
+
+## Fix
+
+- **Budget used up, disk free:** raise `sandbox_volume_node_budget_gb` in the
+  operator settings. Keep budget plus `sandbox_node_min_free_disk_gb` below the
+  15% of the disk the node cache leaves free. It applies without a restart.
+- **Disk full:** follow [FaasLvFcUsageHigh](FaasLvFcUsageHigh.md).
+- **Both nodes full with real use:** add disk. Do not lower the floor: other
+  tenants' apps are on the same disk.

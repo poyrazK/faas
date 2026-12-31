@@ -13153,10 +13153,41 @@ WITH expired AS (
  ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountRecentBrowserEvents :one
+SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id) AND browser AND received_at >= sqlc.arg(since);
+-- name: IssueEvictOldestBrowserEvents :execrows
+-- Browser events make room for each other at their share of the cap, so a
+-- noisy page never pushes out what the server side reported.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id) AND e.browser
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountActiveBrowser :one
+-- Grouping version 6 is browser-v1; only browser events use it.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id) AND i.grouping_version = 6
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssueCountBrowserKeys :one
+SELECT count(*) FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL;
+-- name: IssueInsertBrowserKey :one
+INSERT INTO issue_browser_keys(app_id,environment,name,public_key,allowed_origins)
+VALUES(sqlc.arg(app_id),sqlc.arg(environment),sqlc.arg(name),sqlc.arg(public_key),sqlc.arg(allowed_origins)) RETURNING *;
+-- name: IssueListBrowserKeys :many
+SELECT * FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL ORDER BY created_at DESC, id;
+-- name: IssueRevokeBrowserKey :execrows
+UPDATE issue_browser_keys SET revoked_at=now() WHERE app_id=sqlc.arg(app_id) AND id=sqlc.arg(id) AND revoked_at IS NULL;
+-- name: IssueFindBrowserKey :one
+SELECT k.* FROM issue_browser_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.public_key=sqlc.arg(public_key) AND k.revoked_at IS NULL AND a.status <> 'deleted';
+-- name: IssueTouchBrowserKey :exec
+-- Written at most once a minute, so a busy page does not rewrite the row.
+UPDATE issue_browser_keys SET last_used_at=sqlc.arg(now)::timestamptz
+WHERE id=sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at < sqlc.arg(now)::timestamptz - interval '1 minute');
 -- name: IssueCreateEventUsage :exec
 INSERT INTO issue_event_usage(app_id) VALUES(sqlc.arg(app_id)) ON CONFLICT (app_id) DO NOTHING;
 -- name: IssueLockEventUsage :one
-SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
+SELECT retained_count, initialized, browser_count FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
 -- name: IssueInitializeEventUsage :exec
 UPDATE issue_event_usage SET retained_count=sqlc.arg(retained_count), initialized=true
 WHERE app_id=sqlc.arg(app_id) AND NOT initialized;
@@ -13169,9 +13200,13 @@ WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id):
 ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
+-- name: IssueFindBrowserEvent :one
+-- A page retries an event without naming a deployment, so the retry may
+-- resolve to a newer one.
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND event_id=sqlc.arg(event_id) AND browser ORDER BY received_at LIMIT 1;
 -- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
-VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END);
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
+VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END,sqlc.arg(browser));
 -- name: IssueObserve :one
 UPDATE app_issues SET event_count=event_count+sqlc.arg(occurrence_count)::bigint,first_seen_at=LEAST(first_seen_at,sqlc.arg(occurred_at)),last_seen_at=GREATEST(last_seen_at,COALESCE(sqlc.narg(last_occurred_at)::timestamptz,sqlc.arg(occurred_at))),
 state=CASE WHEN sqlc.arg(regressed)::boolean THEN 'open' ELSE state END,

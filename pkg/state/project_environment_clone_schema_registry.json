@@ -149,6 +149,20 @@
     "kind": "operational"
   },
   {
+    "table": "deployment_migration_checks",
+    "columns": [
+      "accepted",
+      "baseline_id",
+      "created_at",
+      "deployment_id",
+      "file_hashes",
+      "findings",
+      "policy",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_note_summaries",
     "columns": [
       "account_id",
@@ -589,6 +603,25 @@
       "month",
       "spent_millicents",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_agent_allowance_leases",
+    "columns": [
+      "account_id",
+      "expires_at",
+      "lease_id",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_agent_allowance_usage",
+    "columns": [
+      "account_id",
+      "request_count",
+      "usage_date"
     ],
     "kind": "operational"
   },
@@ -11022,6 +11055,32 @@
     "kind": "operational"
   },
   {
+    "table": "issue_browser_keys",
+    "columns": [
+      "allowed_origins",
+      "app_id",
+      "created_at",
+      "environment",
+      "id",
+      "last_used_at",
+      "name",
+      "public_key",
+      "revoked_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only",
+      "live": [
+        {
+          "column": "revoked_at",
+          "null": true
+        }
+      ]
+    }
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -11036,6 +11095,7 @@
     "table": "issue_event_usage",
     "columns": [
       "app_id",
+      "browser_count",
       "initialized",
       "retained_count"
     ],
@@ -11047,6 +11107,7 @@
       "app_id",
       "attribution_checked_at",
       "attribution_version",
+      "browser",
       "deployment_id",
       "event_id",
       "http_time_buckets",
@@ -26764,6 +26825,8 @@
     "columns": [
       "account_id",
       "ai_budget_millicents",
+      "chosen_at",
+      "chosen_run_id",
       "created_at",
       "decided_at",
       "picked_by",
@@ -32704,6 +32767,51 @@
       "review_url",
       "seq",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "web_agents",
+    "columns": [
+      "app_id",
+      "created_at",
+      "hosted",
+      "pages_revision",
+      "reads",
+      "reads_hour",
+      "revision",
+      "seen_at",
+      "seen_revision",
+      "settings",
+      "site_more",
+      "site_read_at",
+      "site_url",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "web_agent_versions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "revision",
+      "settings"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "web_agent_pages",
+    "columns": [
+      "app_id",
+      "position",
+      "text",
+      "title",
+      "url"
     ],
     "kind": "operational"
   }
