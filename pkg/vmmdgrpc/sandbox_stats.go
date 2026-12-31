@@ -467,7 +467,13 @@ func (s *Server) sandboxGuestMissed(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 	// pause must not wait for it.
 	act.lastCheck.Go(func() {
 		s.logSilentGuestEvidence(vmm, wake, act)
-		if !s.sandboxGuestDead(vmm, wake, act, st) || !kill || !act.tryHold() {
+		if !s.sandboxGuestDead(vmm, wake, act, st) || !kill {
+			return
+		}
+		if !act.tryHold() {
+			// A pause began since the check last looked. It can fail and
+			// leave the VM running: judge the guest afresh.
+			st.guestAnswered()
 			return
 		}
 		defer act.release()

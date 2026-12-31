@@ -29,6 +29,8 @@ type EdgeRuleWAFResolved struct {
 	AnomalyThreshold int
 	ExcludeRuleIDs   []int
 	InspectBodyBytes int
+	// ExcludeFields are the rule's exclude_fields (ADR-831 amendment 30).
+	ExcludeFields []api.EdgeWAFFieldExclusion
 	// GraphQLPaths are the rule's graphql_paths (ADR-831 amendment 26).
 	GraphQLPaths []string
 	// Mode is observe, warn or block (api.EdgeWAFMode*).
@@ -75,14 +77,17 @@ type WAFSample struct {
 	ParanoiaLevel    int
 	AnomalyThreshold int
 	ExcludeRuleIDs   []int
-	ClientIP         string
-	Method           string
-	Host             string
-	URI              string
-	Proto            string
-	Header           http.Header
-	Body             []byte
-	BodyTruncated    bool
+	// ExcludeFields are the rule's field exclusions that cover this
+	// request's path (ADR-831 amendment 30).
+	ExcludeFields []api.EdgeWAFFieldExclusion
+	ClientIP      string
+	Method        string
+	Host          string
+	URI           string
+	Proto         string
+	Header        http.Header
+	Body          []byte
+	BodyTruncated bool
 	// bodyLimit is how much decoded body the off-path check scores
 	// (DecodeBody); 0 applies api.EdgeWAFDefaultInspectBodyBytes.
 	bodyLimit int
@@ -539,15 +544,17 @@ func (h *Handler) matchEdgeRuleWAF(r *http.Request, app App) []*EdgeRuleWAFResol
 }
 
 func newWAFSample(r *http.Request, app App, rule *EdgeRuleWAFResolved) WAFSample {
+	uri := originalRequestURI(r)
 	sample := WAFSample{
 		AppID: app.ID, AccountID: app.AccountID, RuleID: rule.ID,
 		RequestID:        requestIDFrom(r),
 		ParanoiaLevel:    rule.ParanoiaLevel,
 		AnomalyThreshold: rule.AnomalyThreshold,
 		ExcludeRuleIDs:   rule.ExcludeRuleIDs,
+		ExcludeFields:    api.EdgeWAFFieldExclusionsFor(rule.ExcludeFields, uri),
 		Method:           r.Method,
 		Host:             r.Host,
-		URI:              originalRequestURI(r),
+		URI:              uri,
 		Proto:            r.Proto,
 		Header:           r.Header.Clone(),
 		country:          wafSampleCountry(r.Context()),
