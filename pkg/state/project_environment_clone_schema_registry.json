@@ -28663,6 +28663,7 @@
       "held",
       "idle_parked_at",
       "idle_parked_from",
+      "idle_timeout_seconds",
       "last_active_at",
       "last_backup_at",
       "last_error",

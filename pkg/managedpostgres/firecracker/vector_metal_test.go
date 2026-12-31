@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -29,10 +28,7 @@ const (
 )
 
 func TestMetalManagedVectorImportAndRestore(t *testing.T) {
-	workdir, base := os.Getenv("FAAS_DBVM_WORKDIR"), os.Getenv("FAAS_DBVM_VECTOR_BASE")
-	if workdir == "" || base == "" {
-		t.Skip("set FAAS_DBVM_WORKDIR and FAAS_DBVM_VECTOR_BASE to a PostgreSQL 16 base with managed pgvector")
-	}
+	workdir, base := metalVectorBase(t)
 	sourceTLS := metalServerTLS(t, "localhost")
 	leaf, err := x509.ParseCertificate(sourceTLS.Certificates[0].Certificate[0])
 	if err != nil {

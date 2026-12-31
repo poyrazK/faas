@@ -119,6 +119,7 @@ COMMENT ON ROLE %[1]s IS 'gregale:credential:v1:%[4]s:%[5]s';
 	fmt.Fprintf(&b, `COMMIT;
 \connect %[2]s
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 GRANT CONNECT ON DATABASE %[2]s TO %[1]s;
 `, role, database)
 	switch access.Privileges() {
@@ -174,6 +175,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s IN SCHEMA %[3]s GRANT USAGE, SELECT ON S
   END IF;
 END $gregale$;
 `, role, dataAPISchema)
+	}
+	if access.Privileges() == managedpostgres.CredentialReadOnly || access.Privileges() == managedpostgres.CredentialReadWrite {
+		b.WriteString(revokeCaptureTablesSQL(role))
 	}
 	if access != managedpostgres.CredentialMigration {
 		fmt.Fprintf(&b, `DO $gregale$ BEGIN
