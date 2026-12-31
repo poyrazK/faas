@@ -370,6 +370,18 @@ func defaultLinkedProject(project *string) {
 	}
 }
 
+// needsProjectUsage is the usage line of a command that runs in a project.
+// extra names its other arguments, " and a flag KEY". Without a project it
+// also says how to get one: most apps are deployed on their own.
+func needsProjectUsage(command, project, extra string) string {
+	usage := fmt.Sprintf("gregale %s needs --project (or a linked checkout)%s", command, extra)
+	if project == "" {
+		usage += "\nNo project yet? In your app's directory, run `gregale deploy --project --project-slug APP --adopt`. " +
+			"It creates project APP, moves your app APP into it and deploys it again."
+	}
+	return usage
+}
+
 func resolveLinkedApp(explicit, start string) (string, error) {
 	if explicit != "" {
 		return explicit, nil

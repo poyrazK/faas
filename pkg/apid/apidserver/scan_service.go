@@ -1857,6 +1857,9 @@ func (s *server) scanService(
 			"Gregale could not load your apps for this project scan.",
 			"Retry the scan in a moment; if it continues, contact support.", listErr)
 	}
+	// The organization a project this scan creates belongs to: the company's,
+	// or the personal one the account's own apps carry.
+	ownerOrgID := projectaccess.OrganizationID(r.Context())
 	if _, shared := projectaccess.From(r.Context()); shared {
 		acctApps = projectaccess.FilterScanApps(r.Context(), acctApps)
 	} else {
@@ -1876,6 +1879,9 @@ func (s *server) scanService(
 			}
 			if org.Personal {
 				personal = append(personal, app)
+				if app.AccountID == acct.ID {
+					ownerOrgID = org.ID
+				}
 			}
 		}
 		acctApps = personal
@@ -1917,9 +1923,9 @@ func (s *server) scanService(
 		return nil, state.Project{}, nil, nil, nil, nil, slugProblem
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
-	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
+	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, ownerOrgID, appSlugs)
 	if adoptProblem == nil {
-		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, req.RepoFullName, adoptions)
+		adoptProblem = s.checkProjectAdoptions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: ownerOrgID, Slug: req.ProjectSlug}, req.RepoFullName, adoptions)
 	}
 	if adoptProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem

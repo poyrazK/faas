@@ -76,6 +76,54 @@ func TestProjectDeployAdoptsStandaloneApp(t *testing.T) {
 	}
 }
 
+// An app in a personal account carries the account's personal organization,
+// and a repository without a Compose file is one service named after the
+// project (ADR-20261219113705 amendment 5).
+func TestProjectDeployAdoptsPersonalAppWithoutCompose(t *testing.T) {
+	spool := t.TempDir()
+	t.Setenv("FAAS_SCAN_SPOOL_ROOT", spool)
+	t.Setenv("FAAS_SPOOL_ROOT", spool)
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct := *e.Store(), *e.Acct()
+	personal, err := store.CreateOrg(t.Context(), state.Org{Slug: state.PersonalOrgSlug(acct.ID), Name: "Personal", Personal: true,
+		PersonalOwnerAccountID: &acct.ID, Plan: api.PlanPro, Status: state.OrgStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(t.Context(), state.App{AccountID: acct.ID, OrgID: personal.ID, Slug: "solo-web", Type: state.AppTypeApp, RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filesTarGz(t, map[string]string{"Dockerfile": "FROM scratch\n"})
+
+	refused := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": "solo-web", "adopt": "false"})
+	var problem api.Problem
+	_ = json.Unmarshal(refused.Body.Bytes(), &problem)
+	if refused.Code != http.StatusConflict || problem.Code != projectapps.CodeAdoptionRequired {
+		t.Fatalf("scan without adopt = %d %s, want 409 %s", refused.Code, refused.Body.String(), projectapps.CodeAdoptionRequired)
+	}
+	scan := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": "solo-web", "adopt": "true"})
+	var plan api.PlanResponse
+	if err := json.Unmarshal(scan.Body.Bytes(), &plan); err != nil || scan.Code != http.StatusOK {
+		t.Fatalf("scan with adopt: %d %s, %v", scan.Code, scan.Body.String(), err)
+	}
+	if len(plan.WillDeploy) != 1 || plan.WillDeploy[0] != (api.PlanAffectedApp{Slug: "solo-web", ID: app.ID, Action: api.PlanAffectedActionAdopt}) {
+		t.Fatalf("will deploy = %+v, want solo-web adopted", plan.WillDeploy)
+	}
+	apply := localImagesRequest(t, e, "/v1/projects", source, map[string]string{"project_slug": "solo-web", "plan_token": plan.PlanToken})
+	if apply.Code != http.StatusOK {
+		t.Fatalf("apply: %d %s", apply.Code, apply.Body.String())
+	}
+	project, err := store.ProjectBySlug(t.Context(), acct.ID, "solo-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps, err := store.ListApps(t.Context(), acct.ID)
+	if err != nil || len(apps) != 1 || apps[0].ID != app.ID || apps[0].ProjectID != project.ID || apps[0].Slug != "solo-web" {
+		t.Fatalf("apps after apply = %+v, %v, want only solo-web in project %s", apps, err, project.ID)
+	}
+}
+
 func TestProjectDeployAdoptByDeployKind(t *testing.T) {
 	apps := []state.App{{ID: "1", AccountID: "a", Slug: "web"}}
 	workloads := []reposcan.Workload{{Name: "web"}}

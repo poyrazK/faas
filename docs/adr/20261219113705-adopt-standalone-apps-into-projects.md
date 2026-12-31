@@ -328,3 +328,16 @@ conflict for a pending app, and an older apid cannot clone the project.
 A contract migration (`--migrate`) waits while a pending app serves traffic,
 because the app may use the same database and the release does not replace its
 code. Name the app in the Compose file and deploy it first.
+
+## Amendment 5 (2026-12-31): adoption in a personal account
+
+`--adopt` compared an app's organization with the caller's company, which is
+empty in a personal account. Since every app carries its organization, the
+personal one included, no app matched there: the deploy created a second app
+with a suffixed name instead of moving the first, and a deploy without
+`--adopt` was not refused. All 221 standalone apps on production were
+affected. The scan now compares with the account's personal organization.
+
+`deploy --project` in the directory of a standalone app of the same name
+therefore answers `project_app_adoption_required` in a personal account too,
+where it used to create the second app.
