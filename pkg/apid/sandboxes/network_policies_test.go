@@ -404,3 +404,119 @@ func TestNetworkPolicyEditKeepsCredentialHostsInsideIt(t *testing.T) {
 	allow, _, _, _ = sandboxes.EffectiveEgress(account, p, agentstore.SandboxOwnEgress{}, nil, true)
 	wantRules(t, "a proxied session on port rules only", allow, []string{api.SandboxEgressNothing})
 }
+
+// adr: 20261230143000 §3 — a start from a checkpoint, and a fork, take the
+// policy's rules of now, not those its source ended or got stuck with.
+func TestStartsFromMemoryTakeThePolicysCurrentRules(t *testing.T) {
+	k := readyCheckpoint()
+	f, cs := checkpointFixture(t, k)
+	f.h.WebNetwork, f.h.EgressPolicy, f.h.NetworkUpdate, f.h.NetworkPolicies = true, true, true, true
+	mustPut(t, f, "ci", `{"allow":["evil-example.com","github.com"]}`)
+	src := createOn(t, f, `{"mode":"web","policy":"ci"}`)
+	cs.k.SourceID = src.ID
+	stuck := createOn(t, f, `{"mode":"web","policy":"ci"}`)
+	f.setState(t, src.ID, agentstore.SandboxClosed, false)
+	f.setState(t, stuck.ID, agentstore.SandboxReady, false) // its node takes no live update
+	mustPut(t, f, "ci", `{"allow":["github.com"]}`)
+	f.h.SweepNetworkPolicies(context.Background())
+	wantRules(t, "the ended source", f.session(t, src.ID).EgressAllow, []string{"evil-example.com", "github.com"})
+
+	if _, code := f.create(t, pro(), `{"checkpoint":"warm"}`); code != http.StatusCreated {
+		t.Fatalf("start = %d", code)
+	}
+	if cs.started.Rules == nil || cs.started.Rules.Policy.Revision != 2 {
+		t.Fatalf("start's rules = %+v", cs.started.Rules)
+	}
+	wantRules(t, "the start", cs.started.Rules.EgressAllow, []string{"github.com"})
+
+	if code := f.call(t, f.h.Fork, pro(), http.MethodPost, "/v1/sandboxes/"+stuck.ID+"/fork", `{}`, stuck.ID, nil); code != http.StatusAccepted {
+		t.Fatalf("fork = %d", code)
+	}
+	if f.store.forkRules == nil {
+		t.Fatal("the fork got no rules")
+	}
+	wantRules(t, "the fork", f.store.forkRules.EgressAllow, []string{"github.com"})
+}
+
+// adr: 20261230143000 §3 — closing a forward's service closes the hosts it
+// forwards from, since the gateway reaches the service for the session.
+func TestNetworkPolicyEditStopsAForwardToAClosedService(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit string
+		want []string
+	}{
+		"left out of allow": {`{"allow":["github.com","pypi.org"]}`, []string{"github.com"}},
+		"denied":            {`{"allow":["github.com","hooks-example.com"],"deny":["hooks-example.com"]}`, []string{"github.com", "hooks-example.com"}},
+		"denied alone":      {`{"deny":["hooks-example.com"]}`, []string{"github.com", "hooks-example.com"}},
+		"still open":        {`{"allow":["github.com","hooks-example.com","pypi.org"]}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := policyFixture(t)
+			first := `{"allow":["github.com","hooks-example.com"]}`
+			mustPut(t, f, "ci", first)
+			sb := createOn(t, f, `{"mode":"web","policy":"ci"}`)
+			f.setState(t, sb.ID, agentstore.SandboxReady, true)
+			f.store.mu.Lock()
+			for i := range f.store.sessions {
+				f.store.sessions[i].Credentials = []api.SandboxCredentialView{{Use: api.SandboxCredentialUseForward, Hosts: []string{"github.com"},
+					URL: "https://hooks-example.com/in"}}
+			}
+			f.store.mu.Unlock()
+			mustPut(t, f, "ci", tc.edit)
+			f.h.SweepNetworkPolicies(context.Background())
+			wantRules(t, "deny after the edit", f.session(t, sb.ID).EgressDeny, tc.want)
+			mustPut(t, f, "ci", first)
+			f.h.SweepNetworkPolicies(context.Background())
+			wantRules(t, "deny once open again", f.session(t, sb.ID).EgressDeny, nil)
+		})
+	}
+}
+
+// adr: 20261230143000 §4 — with the switch off a session still changes its
+// network within the policy it has, and takes no other.
+func TestSessionKeepsItsPolicyWithTheSwitchOff(t *testing.T) {
+	f := policyFixture(t)
+	mustPut(t, f, "ci", `{"allow":["github.com","pypi.org"]}`)
+	mustPut(t, f, "docs", `{"allow":["docs-example.com"]}`)
+	sb := createOn(t, f, `{"mode":"web","policy":"ci"}`)
+	f.setState(t, sb.ID, agentstore.SandboxReady, true)
+	f.h.NetworkPolicies = false
+	for name, body := range map[string]string{
+		"own rule":    `{"network":{"deny":["pypi.org"]}}`,
+		"named again": `{"network":{"policy":"ci","deny":["pypi.org"]}}`,
+		"credentials": `{"credentials":[]}`,
+	} {
+		var out api.UpdateSandboxNetworkResponse
+		if code := patchNetwork(t, f, sb.ID, body, &out); code != http.StatusOK || out.Network.Policy != "ci" {
+			t.Errorf("%s = %d %+v", name, code, out)
+		}
+	}
+	var p api.Problem
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"policy":"docs"}}`, &p); code < 400 || p.Code != api.CodeSandboxUnsupported {
+		t.Errorf("another policy = %d %+v", code, p)
+	}
+}
+
+// adr: 20261230143000 §2 — a proxied session leaves its policy's port rules
+// out, and can still change its own; a port rule of its own is refused.
+func TestProxiedSessionChangesItsRulesOnAPolicyWithPorts(t *testing.T) {
+	f := policyFixture(t)
+	f.h.EgressAddressRules = true
+	mustPut(t, f, "ci", `{"allow":["github.com"]}`)
+	sb := createOn(t, f, `{"mode":"web","policy":"ci"}`)
+	f.setState(t, sb.ID, agentstore.SandboxReady, true)
+	f.store.mu.Lock()
+	f.store.netState(sb.ID).EgressProxied = true
+	f.store.mu.Unlock()
+	mustPut(t, f, "ci", `{"allow":["db-example.com:5432","github.com"]}`)
+	f.h.SweepNetworkPolicies(context.Background())
+	var out api.UpdateSandboxNetworkResponse
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"deny":["gist.github.com"]}}`, &out); code != http.StatusOK {
+		t.Fatalf("own deny rule = %d", code)
+	}
+	wantRules(t, "allow", out.Network.Allow, []string{"github.com"})
+	var p api.Problem
+	if code := patchNetwork(t, f, sb.ID, `{"network":{"allow":["db-example.com:5432"]}}`, &p); code != http.StatusBadRequest || !strings.Contains(p.Detail, "egress_proxy") {
+		t.Fatalf("own port rule = %d %+v", code, p)
+	}
+}

@@ -17,7 +17,7 @@ A web session's egress rules come from two places: the account's default policy,
 - `GET /v1/sandbox-network-policies`, and `GET`, `PUT` and `DELETE /v1/sandbox-network-policies/{name}`. `PUT` creates the policy or replaces its rules whole. Reads take `sandboxes:read`, changes `sandboxes:write`.
 - Its allow rules must fall under the account's, as a session's must.
 - `revision` rises when the rules change. Saving the same rules again changes nothing.
-- A policy that a session not yet ended uses cannot be deleted (409).
+- A policy that a session not yet ended uses cannot be deleted (409), nor one that a kept checkpoint's source used: a start from the checkpoint would lose its limit.
 - `none` is reserved: `network.policy: "none"` in an update takes a session off its policy.
 
 ### 2. A session's effective rules
@@ -41,7 +41,8 @@ A web session's egress rules come from two places: the account's default policy,
 - A booting session is left for a later pass and takes the edit once it is ready. A paused or queued one takes it at its next start.
 - A policy answers `sandboxes: {active, pending}`, so a customer sees when an edit is everywhere.
 - A change of the *account's* policy still reaches new sessions only. A later edit of a named policy also brings in the account's rules of that moment.
-- Forks and checkpoint starts keep the policy.
+- Forks and checkpoint starts keep the policy, and start with its current rules: the source may have ended, or run on a node that takes no live update, before an edit.
+- A forward credential's service is reached by the egress gateway, not by the session, so closing that service in a policy would not stop the forward. The sweep then denies the hosts the credential forwards *from*, which stops those requests and cuts their connections. Opening the service again undoes it. These deny rules come on top of the 200 counted in §4; a session pushed past 200 by them ends rather than keep forwarding.
 
 ### 4. Limits and rollout
 
@@ -55,7 +56,7 @@ A node takes at most 200 deny rules for one session and ends a session that has 
 
 - The migration only adds. vmmd, schedd and agentd need no change.
 - The switch goes on after every apid runs the release: an older apid's update would drop a session's policy. It needs `FAAS_SANDBOX_EGRESS_POLICY` and `FAAS_SANDBOX_NETWORK_UPDATE`.
-- Turning it off refuses new use and stops the sweep. Sessions keep the rules they have.
+- Turning it off refuses new use and stops the sweep. Sessions keep the policy and the rules they have, and can still change their own rules and credentials within it.
 
 ## Consequences
 

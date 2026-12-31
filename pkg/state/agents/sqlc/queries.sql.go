@@ -13693,7 +13693,8 @@ const deleteSandboxNetworkPolicy = `-- name: DeleteSandboxNetworkPolicy :execrow
 DELETE FROM sandbox_network_policies p
  WHERE p.account_id=$1::text::uuid AND p.name=$2::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.account_id=p.account_id AND s.network_policy_id=p.id
-                    AND s.state NOT IN ('closed','failed','expired'))
+                    AND (s.state NOT IN ('closed','failed','expired')
+                      OR EXISTS (SELECT 1 FROM sandbox_checkpoints k WHERE k.source_session_id=s.id AND k.deleted_at IS NULL AND k.state <> 'failed')))
 `
 
 type DeleteSandboxNetworkPolicyParams struct {
@@ -13701,7 +13702,8 @@ type DeleteSandboxNetworkPolicyParams struct {
 	Name      string
 }
 
-// A policy that a session not yet ended uses stays.
+// A policy stays while a session not yet ended uses it, or a checkpoint kept
+// of any session on it: starts from the checkpoint run under the policy.
 func (q *Queries) DeleteSandboxNetworkPolicy(ctx context.Context, db DBTX, arg DeleteSandboxNetworkPolicyParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteSandboxNetworkPolicy, arg.AccountID, arg.Name)
 	if err != nil {
@@ -46634,6 +46636,42 @@ func (q *Queries) SetIssueFixPullRequest(ctx context.Context, db DBTX, arg SetIs
 		arg.Url,
 		arg.RunID,
 		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setNewSandboxPolicyRules = `-- name: SetNewSandboxPolicyRules :execrows
+UPDATE sandbox_sessions SET network_policy_revision=$1::bigint,
+  egress_allow=$2::text[], egress_deny=$3::text[],
+  egress_report_allow=$4::text[], egress_report_deny=$5::text[]
+ WHERE id = ANY($6::text[]::uuid[]) AND network_policy_id=$7::text::uuid
+   AND network_policy_revision < $1::bigint
+`
+
+type SetNewSandboxPolicyRulesParams struct {
+	PolicyRevision    int64
+	EgressAllow       []string
+	EgressDeny        []string
+	EgressReportAllow []string
+	EgressReportDeny  []string
+	SessionIds        []string
+	PolicyID          string
+}
+
+// ADR-20261230143000 §3: sessions just started from another's memory take
+// their policy's current rules when those copied from the source are older.
+func (q *Queries) SetNewSandboxPolicyRules(ctx context.Context, db DBTX, arg SetNewSandboxPolicyRulesParams) (int64, error) {
+	result, err := db.Exec(ctx, setNewSandboxPolicyRules,
+		arg.PolicyRevision,
+		arg.EgressAllow,
+		arg.EgressDeny,
+		arg.EgressReportAllow,
+		arg.EgressReportDeny,
+		arg.SessionIds,
+		arg.PolicyID,
 	)
 	if err != nil {
 		return 0, err

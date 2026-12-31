@@ -271,6 +271,9 @@ type SandboxCheckpointStart struct {
 	// caller that stopped midway finds it: starting it again returns the
 	// session already started, never a second one.
 	SessionID string
+	// Rules are the current rules of the source's named network policy, or
+	// nil without one (ADR-20261230143000 §3).
+	Rules *SandboxPolicyRules
 }
 
 // StartSandboxCheckpoint queues a's sessions, each restoring the
@@ -363,7 +366,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids, s.setPolicyRules(ctx, tx, ids, a.Rules)
 }
 
 // RecordSandboxCheckpointCapture records the checkpoint capture vmmd took

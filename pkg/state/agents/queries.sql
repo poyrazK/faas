@@ -12939,11 +12939,22 @@ SELECT EXISTS (SELECT 1 FROM sandbox_network_policies
   WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid)::boolean AS present;
 
 -- name: DeleteSandboxNetworkPolicy :execrows
--- A policy that a session not yet ended uses stays.
+-- A policy stays while a session not yet ended uses it, or a checkpoint kept
+-- of any session on it: starts from the checkpoint run under the policy.
 DELETE FROM sandbox_network_policies p
  WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.name=sqlc.arg(name)::text
    AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.account_id=p.account_id AND s.network_policy_id=p.id
-                    AND s.state NOT IN ('closed','failed','expired'));
+                    AND (s.state NOT IN ('closed','failed','expired')
+                      OR EXISTS (SELECT 1 FROM sandbox_checkpoints k WHERE k.source_session_id=s.id AND k.deleted_at IS NULL AND k.state <> 'failed')));
+
+-- name: SetNewSandboxPolicyRules :execrows
+-- ADR-20261230143000 §3: sessions just started from another's memory take
+-- their policy's current rules when those copied from the source are older.
+UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint,
+  egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
+  egress_report_allow=sqlc.narg(egress_report_allow)::text[], egress_report_deny=sqlc.narg(egress_report_deny)::text[]
+ WHERE id = ANY(sqlc.arg(session_ids)::text[]::uuid[]) AND network_policy_id=sqlc.arg(policy_id)::text::uuid
+   AND network_policy_revision < sqlc.arg(policy_revision)::bigint;
 
 -- name: ListSandboxesBehindNetworkPolicy :many
 -- ADR-20261230143000 §3: sessions whose rules were computed from an older

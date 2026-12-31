@@ -18,9 +18,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
-// ErrNetworkPolicyInUse refuses deleting a policy a session not yet ended
-// uses.
-var ErrNetworkPolicyInUse = errors.New("agents: a session that has not ended uses this network policy")
+// ErrNetworkPolicyInUse refuses deleting a policy that a session not yet
+// ended, or a saved checkpoint, uses.
+var ErrNetworkPolicyInUse = errors.New("agents: a session that has not ended or a saved checkpoint uses this network policy")
 
 // ErrNetworkPolicyGone refuses giving a session a policy that was deleted
 // after apid resolved its name.
@@ -51,6 +51,28 @@ type SandboxOwnEgress struct {
 	Allow  []string
 	Deny   []string
 	Report bool
+}
+
+// SandboxPolicyRules are the rules Policy gives sessions about to start from
+// another's memory. They replace those copied from the source when the source
+// has rules of an older revision of Policy.
+type SandboxPolicyRules struct {
+	Policy                              NetworkPolicy
+	EgressAllow, EgressDeny             []string
+	EgressReportAllow, EgressReportDeny []string
+}
+
+// setPolicyRules gives the sessions ids, just inserted in tx, the rules r.
+func (s *Store) setPolicyRules(ctx context.Context, tx pgx.Tx, ids []string, r *SandboxPolicyRules) error {
+	if r == nil {
+		return nil
+	}
+	if _, err := s.q.SetNewSandboxPolicyRules(ctx, tx, sqlc.SetNewSandboxPolicyRulesParams{SessionIds: ids, PolicyID: r.Policy.ID,
+		PolicyRevision: r.Policy.Revision, EgressAllow: optRules(r.EgressAllow), EgressDeny: optRules(r.EgressDeny),
+		EgressReportAllow: optRules(r.EgressReportAllow), EgressReportDeny: optRules(r.EgressReportDeny)}); err != nil {
+		return fmt.Errorf("set the sessions' network policy rules: %w", err)
+	}
+	return nil
 }
 
 // NetworkPolicyInfo is a policy as its account sees it, with how many
@@ -144,7 +166,7 @@ func (s *Store) NetworkPolicy(ctx context.Context, accountID, name string) (Netw
 		Report: r.Enforcement == api.SandboxEnforcementReport, Revision: r.Revision}, nil
 }
 
-// DeleteNetworkPolicy removes a policy no live session uses.
+// DeleteNetworkPolicy removes a policy no live session or checkpoint uses.
 func (s *Store) DeleteNetworkPolicy(ctx context.Context, accountID, name string) error {
 	return s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		n, err := s.q.DeleteSandboxNetworkPolicy(ctx, tx, sqlc.DeleteSandboxNetworkPolicyParams{AccountID: accountID, Name: name})

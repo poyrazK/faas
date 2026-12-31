@@ -101,10 +101,19 @@ func (h *Handler) egressPolicy(ctx context.Context, acct state.Account) (agentst
 	return p, nil
 }
 
+// egressFrom is what an update keeps of a session: its named policy, and
+// whether it leaves through a customer egress proxy.
+type egressFrom struct {
+	policy  string
+	proxied bool
+}
+
 // applyEgress sets a web-mode session's effective policy: the account's
 // deny plus the session's, and the session's allow, which must fall under
-// the account's, or else the account's (ADR-20261117091026 §2).
-func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork) *api.Problem {
+// the account's, or else the account's (ADR-20261117091026 §2). from is the
+// session being updated, or zero at create.
+func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork,
+	from egressFrom) *api.Problem {
 	var allow, deny []string
 	if n != nil {
 		allow, deny = n.Allow, n.Deny
@@ -130,7 +139,7 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		return prob
 	}
 	if n != nil {
-		if a.NetworkPolicy, prob = h.namedPolicy(ctx, acct, n.Policy); prob != nil {
+		if a.NetworkPolicy, prob = h.namedPolicy(ctx, acct, n.Policy, from.policy); prob != nil {
 			return prob
 		}
 	}
@@ -154,14 +163,19 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if len(allow)+len(deny) > 0 && !h.EgressPolicy {
 			return api.ErrSandboxUnsupported("network.allow", "egress policies are not on for this control plane yet")
 		}
-		if prob := h.addressRules(acct, allow, deny, n.EgressProxy != ""); prob != nil {
+		if prob := h.addressRules(acct, allow, deny, from.proxied || n.EgressProxy != ""); prob != nil {
 			return prob
 		}
 	}
 	a.OwnEgress = agentstore.SandboxOwnEgress{}
 	if a.NetworkPolicy != nil {
 		a.OwnEgress = agentstore.SandboxOwnEgress{Allow: allow, Deny: deny, Report: report}
-		e := effectiveEgress(account, *a.NetworkPolicy, a.OwnEgress, nil, false)
+		// A proxied session's own port rules are refused; its policy's are
+		// left out, as the sweep leaves them out.
+		if prob := h.addressRules(acct, allow, deny, from.proxied); prob != nil {
+			return prob
+		}
+		e := effectiveEgress(account, *a.NetworkPolicy, a.OwnEgress, nil, from.proxied)
 		if prob := h.addressRules(acct, e.allow, e.deny, n.EgressProxy != ""); prob != nil {
 			return prob
 		}

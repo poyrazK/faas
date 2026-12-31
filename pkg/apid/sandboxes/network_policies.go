@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -48,7 +49,7 @@ func networkPolicyProblem(err error, name string) *api.Problem {
 			fmt.Sprintf("the account has no network policy named %q; list them with GET /v1/sandbox-network-policies", name))
 	case errors.Is(err, agentstore.ErrNetworkPolicyInUse):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNetworkPolicyInUse, "Network policy in use",
-			fmt.Sprintf("a session that has not ended uses the network policy %q; close it, or move it to another policy, first", name))
+			fmt.Sprintf("a session that has not ended, or a saved checkpoint, uses the network policy %q; close or move the session, or delete the checkpoint, first", name))
 	}
 	return nil
 }
@@ -190,7 +191,7 @@ func (h *Handler) GetNetworkPolicy(w http.ResponseWriter, r *http.Request, acct 
 }
 
 // DeleteNetworkPolicy handles DELETE /v1/sandbox-network-policies/{name}. A
-// policy a session not yet ended uses stays.
+// policy stays while a session not yet ended, or a saved checkpoint, uses it.
 func (h *Handler) DeleteNetworkPolicy(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	store, ok := h.networkPolicies(w)
 	if !ok {
@@ -225,13 +226,15 @@ func networkPolicyView(p agentstore.NetworkPolicyInfo) api.SandboxNetworkPolicy 
 	return out
 }
 
-// namedPolicy resolves network.policy; nil is no policy.
-func (h *Handler) namedPolicy(ctx context.Context, acct state.Account, name string) (*agentstore.NetworkPolicy, *api.Problem) {
+// namedPolicy resolves network.policy; nil is no policy. kept is the policy
+// the session already has: it resolves with the switch off too, so turning
+// the switch off never freezes a running session's network.
+func (h *Handler) namedPolicy(ctx context.Context, acct state.Account, name, kept string) (*agentstore.NetworkPolicy, *api.Problem) {
 	if name == "" || name == api.SandboxNetworkPolicyNone {
 		return nil, nil
 	}
 	store, ok := h.Store.(NetworkPolicyStore)
-	if !ok || !h.NetworkPolicies {
+	if !ok || !h.NetworkPolicies && name != kept {
 		return nil, errNetworkPoliciesOff()
 	}
 	p, err := store.NetworkPolicy(ctx, acct.ID, name)
@@ -286,7 +289,10 @@ type egressRules struct{ allow, deny, reportAllow, reportDeny []string }
 // narrows the sessions that narrowed it too.
 //
 // creds' hosts join a session's own allow list as they do at create, inside
-// p. proxied drops the rules a customer egress proxy cannot carry.
+// p. The hosts of a forward credential whose service is closed are denied:
+// the gateway, not the session, reaches that service, so no rule on the
+// service itself would stop it. proxied drops the rules a customer egress
+// proxy cannot carry.
 func effectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.NetworkPolicy, own agentstore.SandboxOwnEgress,
 	creds []api.SandboxCredentialView, proxied bool) egressRules {
 	ceiling := policyCeiling(account, &p)
@@ -299,6 +305,7 @@ func effectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.Networ
 	} else {
 		e.allow, e.deny = api.SandboxEgressIntersect(own.Allow, e.allow), unionRules(e.deny, own.Deny)
 	}
+	e.deny = unionRules(e.deny, closedForwardHosts(creds, ceiling.Allow, e.deny))
 	if len(e.allow) == 0 {
 		return e
 	}
@@ -322,6 +329,67 @@ func effectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.Networ
 		e.deny = unionRules(e.deny, []string{api.SandboxEgressNothing})
 	}
 	return e
+}
+
+// closedForwardHosts are the host rules of the forward credentials that a
+// session under allow and deny may no longer use.
+func closedForwardHosts(creds []api.SandboxCredentialView, allow, deny []string) []string {
+	var hosts []string
+	for _, c := range creds {
+		if c.Use != api.SandboxCredentialUseForward {
+			continue
+		}
+		u, err := url.Parse(c.URL)
+		if err == nil && forwardOpen(u.Hostname(), allow, deny) {
+			continue
+		}
+		for _, host := range c.Hosts {
+			hosts = append(hosts, api.SandboxCredentialHostRule(host))
+		}
+	}
+	return hosts
+}
+
+// forwardOpen reports whether a forward may reach the service on host.
+func forwardOpen(host string, allow, deny []string) bool {
+	return !api.SandboxEgressRuleCovered(host, deny) && (len(allow) == 0 || api.SandboxCredentialHostAllowed(host, allow))
+}
+
+// startRules are the rules of sessions started from source's memory (forks
+// and checkpoint starts) under its policy as it is now. The source may have
+// ended, or run on a node that takes no live update, so its row can hold
+// rules the policy has since closed. nil: it has no policy.
+func (h *Handler) startRules(ctx context.Context, accountID, sourceID string, credentials bool) (*agentstore.SandboxPolicyRules, error) {
+	store, ok := h.Store.(NetworkPolicyStore)
+	if !ok || sourceID == "" {
+		return nil, nil //nolint:nilnil // nil is documented: no policy.
+	}
+	src, err := h.Store.Sandbox(ctx, accountID, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("read the source's network policy: %w", err)
+	}
+	if src.NetworkPolicy == "" {
+		return nil, nil //nolint:nilnil // as above.
+	}
+	cur, err := store.SandboxNetworkState(ctx, accountID, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("read the source's network: %w", err)
+	}
+	p, err := store.NetworkPolicy(ctx, accountID, src.NetworkPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("read network policy %q: %w", src.NetworkPolicy, err)
+	}
+	account, err := store.SandboxEgressPolicy(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read the account's egress policy: %w", err)
+	}
+	creds := src.Credentials
+	if !credentials {
+		creds = nil
+	}
+	e := effectiveEgress(account, p, src.OwnEgress, creds, cur.EgressProxied)
+	return &agentstore.SandboxPolicyRules{Policy: p, EgressAllow: e.allow, EgressDeny: e.deny,
+		EgressReportAllow: e.reportAllow, EgressReportDeny: e.reportDeny}, nil
 }
 
 func unionRules(a, b []string) []string {

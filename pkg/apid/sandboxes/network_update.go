@@ -199,7 +199,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			kept.Policy = sb.NetworkPolicy
 			n = &kept
 		}
-		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
+		if prob := h.applyEgress(ctx, acct, &a, n, egressFrom{policy: sb.NetworkPolicy, proxied: cur.EgressProxied}); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 		if prob := h.addressRules(acct, a.EgressAllow, a.EgressDeny, cur.EgressProxied); prob != nil {
@@ -274,7 +274,7 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 // change of its credentials alone, without the hosts of the old ones.
 func (h *Handler) keepPolicy(ctx context.Context, acct state.Account, sb agentstore.Sandbox, cur agentstore.SandboxNetworkState,
 	a *agentstore.SandboxAdmission) *api.Problem {
-	p, prob := h.namedPolicy(ctx, acct, sb.NetworkPolicy)
+	p, prob := h.namedPolicy(ctx, acct, sb.NetworkPolicy, sb.NetworkPolicy)
 	if prob != nil {
 		return prob
 	}

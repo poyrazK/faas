@@ -168,7 +168,18 @@ func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec to
 func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
 	sessionID string, diskOnly bool) (*toolRefusal, error) {
 	idx := acct.Plan.PlanIndex()
-	_, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID,
+	k, err := store.ToolSandboxCheckpoint(ctx, spec.AccountID, spec.VersionID, spec.CheckpointID)
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		return nil, fmt.Errorf("read the version's checkpoint: %w", err)
+	}
+	// A checkpoint that is gone has no source: the start below refuses it, or
+	// finds the session it already started. The sessions get none of the
+	// source's credentials.
+	rules, err := h.startRules(ctx, spec.AccountID, k.SourceID, false)
+	if err != nil {
+		return nil, err
+	}
+	_, err = store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID, Rules: rules,
 		Ref: spec.CheckpointID, Count: 1, Kind: api.SandboxKindEphemeral, ToolVersionID: spec.VersionID, DiskOnly: diskOnly, SessionID: sessionID,
 		Labels:    map[string]string{"gregale.tool": spec.ToolName, "gregale.tool_version": strconv.Itoa(spec.N)},
 		ExpiresAt: spec.ExpiresAt, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]})

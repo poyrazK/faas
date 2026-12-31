@@ -878,9 +878,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * when it resumes. Resolves to 'live' or 'next_start'.
    */
   async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+    // An unset variable passed as '' must not clear the session's own rules.
+    if (update.policy === '') throw new TypeError("updateNetwork: policy is empty; name a network policy, or give 'none' to leave it");
     const json: Record<string, unknown> = {};
     if (update.policy !== undefined || update.allow !== undefined || update.deny !== undefined) {
-      json.network = { policy: update.policy || undefined, allow: update.allow ?? [], deny: update.deny ?? [] };
+      json.network = { policy: update.policy, allow: update.allow ?? [], deny: update.deny ?? [] };
     }
     if (update.credentials !== undefined) json.credentials = update.credentials;
     if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny or credentials');

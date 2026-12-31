@@ -312,7 +312,8 @@ SELECT s.id, s.state, s.network_policy_revision, p.revision FROM sandbox_session
  WHERE s.state NOT IN ('closed', 'expired', 'failed') AND s.network_policy_revision < p.revision;
 ```
 
-Turning the switch off stops new use and the sweep; sessions keep their rules.
+Turning the switch off stops new use and the sweep. Sessions keep their policy
+and rules, and can still change their own rules and credentials within it.
 
 #### IP allowlists on ports
 
