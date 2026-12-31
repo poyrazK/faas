@@ -35,11 +35,18 @@ var (
 
 // NormalizeBrowser turns a page's report into a sanitized event. Everything
 // the owner decided to leave out is removed here, whatever the page sent.
-func NormalizeBrowser(in api.IssueBrowserEvent, userAgent string, now time.Time, limits api.IssueLimits) (api.IssueEvent, string, string, error) {
+// load may be nil; its error is returned as it is.
+func NormalizeBrowser(in api.IssueBrowserEvent, userAgent string, now time.Time, limits api.IssueLimits, load BrowserMapLoader) (api.IssueEvent, string, string, error) {
 	stack := stripAddressQueries(in.StackTrace)
-	frames := parseBrowserStack(stack)
+	frames, gaps := parseBrowserStack(stack)
 	if browserNoise(in.Message, stack, frames) {
 		return api.IssueEvent{}, "", "", ErrBrowserFiltered
+	}
+	// The maps are read before the event is sanitized: a script's content
+	// hash can look like a secret.
+	frames, symbolication, err := mapBrowserFrames(frames, gaps, load)
+	if err != nil {
+		return api.IssueEvent{}, "", "", err
 	}
 	name, version := browserFromUserAgent(userAgent)
 	event := api.IssueEvent{
@@ -48,7 +55,7 @@ func NormalizeBrowser(in api.IssueBrowserEvent, userAgent string, now time.Time,
 		ExceptionType: safetext.Truncate(in.ExceptionType, api.IssueMaxTypeBytes),
 		Message:       safetext.Truncate(stripAddressQueries(in.Message), api.IssueMessageMaxBytes),
 		StackTrace:    safetext.Truncate(stack, api.IssueStackMaxBytes), Frames: frames, FrameOrder: "newest-first",
-		Route:      browserPath(in.Page),
+		Route: browserPath(in.Page), Symbolication: symbolication,
 		SourceKind: api.IssueSourceBrowser, GroupingStrategy: BrowserStrategy, Tags: in.Tags,
 		Browser: &api.IssueBrowserContext{Name: name, Version: version, UserID: in.UserID},
 	}
@@ -59,7 +66,7 @@ func NormalizeBrowser(in api.IssueBrowserEvent, userAgent string, now time.Time,
 			event.BreadcrumbsDropped++
 		}
 	}
-	return Normalize(event, now, limits)
+	return normalizeEvent(event, now, limits)
 }
 
 // browserPath keeps only the path of an address or a path. It does not need
@@ -125,14 +132,19 @@ func browserBreadcrumb(a api.IssueBrowserActivity) (api.IssueBreadcrumb, bool) {
 	}
 }
 
-func parseBrowserStack(stack string) []api.IssueFrame {
+// parseBrowserStack also reports after which frames a line was left out.
+func parseBrowserStack(stack string) ([]api.IssueFrame, []bool) {
 	var out []api.IssueFrame
+	var gaps []bool
 	for _, line := range strings.Split(stack, "\n") {
 		m := nodeFrame.FindStringSubmatch(line)
 		if m == nil {
 			m = geckoFrame.FindStringSubmatch(line)
 		}
 		if m == nil {
+			if len(gaps) > 0 && strings.TrimSpace(line) != "" {
+				gaps[len(gaps)-1] = true
+			}
 			continue
 		}
 		f := api.IssueFrame{File: m[2], Function: strings.TrimPrefix(m[1], "async "), InApp: browserAppFile(m[2])}
@@ -141,11 +153,12 @@ func parseBrowserStack(stack string) []api.IssueFrame {
 		if f.Line > api.IssueFrameCoordinateMax || f.Column > api.IssueFrameCoordinateMax {
 			f.Line, f.Column = 0, 0
 		}
+		gaps = append(gaps, false)
 		if out = append(out, f); len(out) == api.IssueMaxFrames {
 			break
 		}
 	}
-	return out
+	return out, gaps
 }
 
 func browserAppFile(file string) bool {
@@ -193,8 +206,9 @@ func browserFromUserAgent(header string) (string, string) {
 }
 
 // decideBrowserGrouping uses the original file and function once source maps
-// named them. A minified name means nothing and changes on every build, so
-// without maps the message and the script's stable path decide.
+// named them, and the message too when they could not name the function. A
+// minified name means nothing and changes on every build, so without maps the
+// message and the script's stable path decide.
 func decideBrowserGrouping(in api.IssueEvent) groupingDecision {
 	out := groupingDecision{
 		parts: []string{fmt.Sprint(BrowserGroupingVersion), in.SourceKind, in.ExceptionType},
@@ -212,6 +226,9 @@ func decideBrowserGrouping(in api.IssueEvent) groupingDecision {
 			out.parts = append(out.parts, "frame", file, f.Function)
 			out.explanation.Basis = "failure-site"
 			out.explanation.Frames = []api.IssueGroupingFrame{{FrameIndex: i, File: file, Function: f.Function}}
+			if f.Function == "<anonymous>" {
+				break
+			}
 			return out
 		}
 		file := stableScriptPath(f.File)

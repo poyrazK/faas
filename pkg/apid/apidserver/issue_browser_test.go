@@ -204,7 +204,7 @@ func TestIssueBrowserEventsUseHalfTheLimits(t *testing.T) {
 		t.Helper()
 		event, fingerprint, title, err := issues.Normalize(api.IssueEvent{EventID: uuid.NewString(), OccurredAt: at, ExceptionType: "Error", Message: message}, at, api.PlanHobby.IssueLimits())
 		if browser {
-			event, fingerprint, title, err = issues.NormalizeBrowser(api.IssueBrowserEvent{EventID: uuid.NewString(), OccurredAt: at, ExceptionType: "Error", Message: message}, "", at, api.PlanHobby.IssueLimits())
+			event, fingerprint, title, err = issues.NormalizeBrowser(api.IssueBrowserEvent{EventID: uuid.NewString(), OccurredAt: at, ExceptionType: "Error", Message: message}, "", at, api.PlanHobby.IssueLimits(), nil)
 		}
 		if err != nil {
 			t.Fatal(err)
