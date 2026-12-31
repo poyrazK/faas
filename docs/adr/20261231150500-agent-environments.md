@@ -86,7 +86,7 @@ presets. So nothing is added to the customer's image:
    has none, and gives it the base's library folders through
    `/etc/ld-musl-x86_64.path`. glibc uses another loader and never reads either.
    An image with a musl loader keeps it, and its own library folders stay first.
-   When its loader cannot load the presets that way (old or glibc libraries), the
+   When its loader cannot load the run's preset that way (old or glibc libraries), the
    three libraries they need go before the image's. When that does not help
    either, the run fails with `agent_image_unsupported`.
 3. A folder with only the three harness commands goes first on `PATH`, so a
@@ -95,7 +95,8 @@ presets. So nothing is added to the customer's image:
    told to take from the system, is lent in a last folder.
 4. The commands are small scripts. They unset the image's `LD_PRELOAD`, and for
    OpenCode also `LD_LIBRARY_PATH`, which would load glibc libraries into a musl
-   program. They start Codex with `allow_login_shell=false`: in a login shell,
+   program. Codex gets `allow_login_shell = false` in `/etc/codex/config.toml`,
+   unless the image has that file: in a login shell,
    Debian's `/etc/profile` drops the image's `PATH`, and with it the Go image's
    `go`.
 
@@ -129,7 +130,7 @@ rebuilding customer images.
     `codex` command is a Node script, and the image need not have Node.
   - The check refuses `claude-code` in an image without `bash` or `zsh`, and
     says so.
-- **Proven in real VMs on 2026-12-31** (`TestMetalAgentRunPresetInItsOwnImage`): all
+- **Proven in real VMs on 2026-12-31, again after the review fixes** (`TestMetalAgentRunPresetInItsOwnImage`): all
   three harnesses, Codex with its `workspace-write` sandbox included, call the
   fake model and run a command in a Debian 12 image. The base and the image are
   unchanged afterwards, and leakcheck is clean. No real model was used.

@@ -47,7 +47,7 @@ func readPresetFile(t *testing.T, root, name string) string {
 	return string(data)
 }
 
-func allLoad(string) error { return nil }
+func allLoad(...string) error { return nil }
 
 const baseLibraries = agentPresetBaseDir + "/lib\n" + agentPresetBaseDir + "/usr/lib\n"
 
@@ -67,13 +67,24 @@ func TestLinkAgentPresetInAGlibcImage(t *testing.T) {
 	for name, want := range map[string]string{
 		agentPresetBinDir + "/claude":   "#!/bin/sh\nunset LD_PRELOAD\nexec " + modules + "/@anthropic-ai/claude-code/bin/claude.exe \"$@\"\n",
 		agentPresetBinDir + "/opencode": "#!/bin/sh\nunset LD_PRELOAD LD_LIBRARY_PATH\nexec " + modules + "/opencode-ai/bin/opencode.exe \"$@\"\n",
-		agentPresetBinDir + "/codex":    "#!/bin/sh\nexec " + modules + "/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex -c allow_login_shell=false \"$@\"\n",
+		agentPresetBinDir + "/codex":    "#!/bin/sh\nexec " + modules + "/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex \"$@\"\n",
 		agentPresetToolsDir + "/rg":     "#!/bin/sh\nunset LD_PRELOAD LD_LIBRARY_PATH\nexec " + agentPresetBaseDir + "/usr/bin/rg \"$@\"\n",
 		muslPath:                        baseLibraries,
+		codexConfig:                     "allow_login_shell = false\n",
 	} {
 		if got := readPresetFile(t, root, name); got != want {
 			t.Errorf("%s is %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestLinkAgentPresetKeepsAnImagesOwnCodexConfig(t *testing.T) {
+	root := presetImage(t, map[string]string{"bin/sh": "", codexConfig: "own"})
+	if err := linkAgentPreset(root, []string{"codex"}, allLoad); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPresetFile(t, root, codexConfig); got != "own" {
+		t.Errorf("config %q", got)
 	}
 }
 
@@ -106,8 +117,8 @@ func TestLinkAgentPresetKeepsAnImagesOwnMusl(t *testing.T) {
 // uses can refuse the image.
 func TestLinkAgentPresetLendsLibrariesToAnOwnMusl(t *testing.T) {
 	root := presetImage(t, map[string]string{"bin/sh": "", muslLoader: "own"})
-	needsLent := func(program string) error {
-		if strings.Contains(program, "opencode") && !strings.HasPrefix(readPresetFile(t, root, muslPath), agentPresetLibDir+"\n") {
+	needsLent := func(args ...string) error {
+		if args[0] == "--list" && !strings.HasPrefix(readPresetFile(t, root, muslPath), agentPresetLibDir+"\n") {
 			return errors.New("symbol not found")
 		}
 		return nil
@@ -122,18 +133,36 @@ func TestLinkAgentPresetLendsLibrariesToAnOwnMusl(t *testing.T) {
 		t.Errorf("libstdc++ -> %q, %v", got, err)
 	}
 
-	never := func(program string) error {
-		if strings.Contains(program, "opencode") {
-			return errors.New("symbol not found")
-		}
-		return nil
-	}
 	files := map[string]string{"bin/sh": "", muslLoader: "own"}
-	if err := linkAgentPreset(presetImage(t, files), []string{"sh", "-c", "exec", "opencode"}, never); !errors.Is(err, errAgentImageUnsupported) || !strings.Contains(err.Error(), "opencode") {
-		t.Errorf("an image that cannot load the run's preset: %v", err)
+	for name, load := range map[string]func(...string) error{
+		"a symbol is missing": func(args ...string) error {
+			if strings.Contains(args[len(args)-1], "opencode") {
+				return errors.New("symbol not found")
+			}
+			return nil
+		},
+		"the lent libraries crash": func(args ...string) error {
+			if args[0] != "--list" {
+				return errors.New("segmentation fault")
+			}
+			return needsLent(args...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root = presetImage(t, files)
+			if err := linkAgentPreset(root, []string{"sh", "-c", "exec", "opencode"}, load); !errors.Is(err, errAgentImageUnsupported) {
+				t.Errorf("an image that cannot load the run's preset: %v", err)
+			}
+		})
 	}
-	if err := linkAgentPreset(presetImage(t, files), []string{"claude", "-p"}, never); err != nil {
-		t.Errorf("a preset the run does not use refused the image: %v", err)
+	other := presetImage(t, files)
+	if err := linkAgentPreset(other, []string{"codex", "exec"}, func(args ...string) error {
+		if strings.Contains(args[len(args)-1], "codex") {
+			return nil
+		}
+		return errors.New("symbol not found")
+	}); err != nil || strings.Contains(readPresetFile(t, other, muslPath), agentPresetLibDir) {
+		t.Errorf("a preset the run does not use changed the image: %v", err)
 	}
 }
 

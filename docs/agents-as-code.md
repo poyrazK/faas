@@ -549,7 +549,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git make
 
 Do not install the harness: Gregale adds it, and keeps it up to date. Your
 image's programs come first on `PATH`. The image must be x86-64 Linux with
-`/bin/sh`, and Claude Code also needs `bash` or `zsh`. A run in an image without
+`/bin/sh`, and Claude Code also needs `bash` or `zsh`. An Alpine image must be a
+recent one: Claude Code and OpenCode do not start in Alpine 3.12. A run in an image without
 them fails with `agent_image_unsupported` and says what is missing. Commands
 that the agent runs do not see an `LD_PRELOAD` you set in the image with Claude
 Code or OpenCode, nor an `LD_LIBRARY_PATH` with OpenCode.

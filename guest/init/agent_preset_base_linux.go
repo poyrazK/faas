@@ -26,16 +26,16 @@ func mountAgentPresetBase(command []string) error {
 	if err := syscall.Mount(baseDevice(), agentPresetBaseDir, "ext4", flags, "noload"); err != nil {
 		return fmt.Errorf("mount the base %s: %w", baseDevice(), err)
 	}
-	return linkAgentPreset("/", command, muslLoads)
+	return linkAgentPreset("/", command, runMuslLoader)
 }
 
-// muslLoads has the image's musl loader load program and its libraries
-// without running it. The loader fails on a missing library or symbol.
-func muslLoads(program string) error {
+// runMuslLoader runs the image's musl loader. With --list it loads a program
+// and its libraries without starting it, and fails on a missing one or symbol.
+func runMuslLoader(args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), muslLoadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, muslLoader, "--list", program)
-	cmd.Env = []string{} // the harness starts without the image's LD_ variables
+	cmd := exec.CommandContext(ctx, muslLoader, args...) //nolint:gosec // programs of the base.
+	cmd.Env = []string{}                                 // the harness starts without the image's LD_ variables
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out[:min(len(out), 512)]))
 	}
