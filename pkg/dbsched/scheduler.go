@@ -1215,9 +1215,10 @@ func (s *Scheduler) KeepWarm(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	missing := s.missingVMs(ctx, vms)
 	woke := 0
 	for _, vm := range vms {
-		if !vm.Bootstrapped || vm.State == StateRunning && !s.vmLost(ctx, vm) {
+		if !vm.Bootstrapped || vm.State == StateRunning && (!missing[vm.DatabaseID] || !s.parkLost(ctx, vm)) {
 			continue
 		}
 		if !vm.AlwaysOn || s.refusal(ctx, vm) != nil {
@@ -1295,22 +1296,78 @@ func (s *Scheduler) SettleLostNodes(ctx context.Context) (int, error) {
 // cannot hold up the sweep.
 const vmProbeTimeout = 5 * time.Second
 
-// vmLost probes a running database and, when vmmd reports no VM, parks the
-// record so the next wake boots it again. Nothing else would: Wake hands a
+const (
+	// vmProbeParallel bounds one sweep's probes in flight.
+	vmProbeParallel = 16
+	// vmProbeNodeTimeouts is how many probes in a row may time out before the
+	// sweep gives a node up until the next one.
+	vmProbeNodeTimeouts = 3
+)
+
+// missingVMs probes the running databases and returns those whose vmmd
+// reports no VM. The idle loop waits for it, so one node that hangs costs it
+// a few timeouts and not one for each of its databases.
+func (s *Scheduler) missingVMs(ctx context.Context, vms []VM) map[string]bool {
+	var running []VM
+	for _, vm := range vms {
+		if vm.Bootstrapped && vm.State == StateRunning {
+			running = append(running, vm)
+		}
+	}
+	// A new order each time: databases behind a few hung guests get their turn.
+	rand.Shuffle(len(running), func(i, j int) { running[i], running[j] = running[j], running[i] })
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		missing  = map[string]bool{}
+		timeouts = map[string]int{}
+		slots    = make(chan struct{}, vmProbeParallel)
+	)
+	for _, vm := range running {
+		slots <- struct{}{}
+		mu.Lock()
+		skip := timeouts[vm.NodeID] >= vmProbeNodeTimeouts
+		mu.Unlock()
+		if skip || ctx.Err() != nil {
+			<-slots
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			gone, timedOut := s.probeVM(ctx, vm)
+			mu.Lock()
+			defer mu.Unlock()
+			if timedOut {
+				timeouts[vm.NodeID]++
+				return
+			}
+			timeouts[vm.NodeID] = 0
+			if gone {
+				missing[vm.DatabaseID] = true
+			}
+		}()
+	}
+	wg.Wait()
+	return missing
+}
+
+// parkLost parks the record of a running database whose VM a probe found
+// missing, so the next wake boots it again. Nothing else would: Wake hands a
 // running record out unprobed, and each connection it fails still restarts
 // the idle clock, so a retrying client kept its database down. Any other
 // failure (an unreachable node) leaves it alone: restarting a healthy
 // database on a network blip would be worse than waiting.
-func (s *Scheduler) vmLost(ctx context.Context, vm VM) bool {
-	if !s.vmMissing(ctx, vm) {
-		return false
-	}
+func (s *Scheduler) parkLost(ctx context.Context, vm VM) bool {
 	unlock := s.lock(vm.DatabaseID)
 	defer unlock()
 	// The database may have parked, or parked and booted again, since the
 	// sweep listed it: only what holds under its lock counts.
 	vm, err := s.store.Get(ctx, vm.DatabaseID)
-	if err != nil || vm.State != StateRunning || !s.vmMissing(ctx, vm) {
+	if err != nil || vm.State != StateRunning {
+		return false
+	}
+	if gone, _ := s.probeVM(ctx, vm); !gone {
 		return false
 	}
 	if err := s.store.Transition(ctx, vm.DatabaseID, []State{StateRunning}, StateParked, TransitionOptions{LastError: errCodeVMLost}); err != nil {
@@ -1322,16 +1379,17 @@ func (s *Scheduler) vmLost(ctx context.Context, vm VM) bool {
 	return true
 }
 
-// vmMissing reports whether vmmd answered that it runs no VM for vm.
-func (s *Scheduler) vmMissing(ctx context.Context, vm VM) bool {
+// probeVM reports whether vmmd answered that it runs no VM for vm, and
+// whether the probe ran out of time instead.
+func (s *Scheduler) probeVM(ctx context.Context, vm VM) (gone, timedOut bool) {
 	node, err := s.node(ctx, vm.NodeID)
 	if err != nil {
-		return false
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, vmProbeTimeout)
 	defer cancel()
 	_, err = s.vmm.Control(ctx, node, vm.DatabaseID, dbguest.Request{Op: dbguest.OpStatus})
-	return errors.Is(err, ErrVMNotRunning)
+	return errors.Is(err, ErrVMNotRunning), err != nil && ctx.Err() != nil
 }
 
 // Recover settles transitions a previous schedd process left in flight:

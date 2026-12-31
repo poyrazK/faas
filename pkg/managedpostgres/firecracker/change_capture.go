@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pgscram"
 )
@@ -17,9 +19,10 @@ import (
 
 var _ managedpostgres.ChangeCaptureProvider = (*Provider)(nil)
 
-// captureIdentity is the migration login capture is installed with. It is
-// usable only while a session runs.
-const captureIdentity = "gregale-change-capture"
+// captureIdentity starts the identity of the migration login a capture
+// session runs with. Each session has a login of its own, so ending one never
+// ends another on the same database.
+const captureIdentity = "gregale-change-capture/"
 
 // captureConnectionLimit is what the relay's login may hold, as on Neon.
 const captureConnectionLimit = 4
@@ -39,12 +42,12 @@ func (p *Provider) WithChangeCapture(ctx context.Context, d managedpostgres.Data
 	if observed.Status != managedpostgres.ProviderStatusReady || observed.DataResourceID != d.DataResourceID {
 		return managedpostgres.ErrConflict
 	}
-	login := managedpostgres.CredentialRequest{ProviderResourceID: d.ProviderResourceID, IdentityKey: captureIdentity, Access: managedpostgres.CredentialMigration}
+	login := managedpostgres.CredentialRequest{ProviderResourceID: d.ProviderResourceID, IdentityKey: captureIdentity + uuid.NewString(), Access: managedpostgres.CredentialMigration}
+	defer p.dropCaptureSession(context.WithoutCancel(ctx), login)
 	material, err := p.IssueCredentials(ctx, login)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = p.RevokeCredentials(context.WithoutCancel(ctx), login) }()
 	conn, err := p.connect(ctx, material)
 	if err != nil {
 		return managedpostgres.ErrUnavailable
@@ -55,6 +58,18 @@ func (p *Provider) WithChangeCapture(ctx context.Context, d managedpostgres.Data
 		return managedpostgres.ErrUnavailable
 	}
 	return run(managedpostgres.CaptureSession{Conn: conn, SchemaOwner: schemaOwner, Logins: captureLogins{provider: p, databaseID: d.ProviderResourceID}})
+}
+
+// dropCaptureSession ends a capture session's login and drops its role, which
+// nothing else uses. When the drop fails, the login is already refused.
+func (p *Provider) dropCaptureSession(ctx context.Context, login managedpostgres.CredentialRequest) {
+	if p.RevokeCredentials(ctx, login) != nil {
+		return
+	}
+	batch, err := dropLoginSQL(p.cfg.Database, credentialRoleName(login.ProviderResourceID, login.IdentityKey, login.Access))
+	if err == nil {
+		_ = p.admin(ctx, login.ProviderResourceID, batch)
+	}
 }
 
 type captureLogins struct {
@@ -112,27 +127,43 @@ DO $gregale$ BEGIN
     CREATE ROLE %[1]s LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT %[4]d PASSWORD '%[2]s';
   END IF;
 END $gregale$;
+COMMIT;
+\connect %[3]s
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 GRANT CONNECT ON DATABASE %[3]s TO %[1]s;
 COMMIT;
 `, role, verifier, database, captureConnectionLimit), nil
 }
 
-// dropCaptureLoginSQL ends the relay's sessions and drops its login. The
-// login owns nothing, so DROP OWNED only removes its grants.
+// dropCaptureLoginSQL ends the relay's sessions and drops its login.
 func dropCaptureLoginSQL(database, role string) (string, error) {
 	if !identifierPattern.MatchString(database) || !captureRolePattern.MatchString(role) {
 		return "", fmt.Errorf("firecracker: invalid capture login parameters")
 	}
+	return dropLoginSQL(database, role)
+}
+
+// dropLoginSQL ends a login's sessions and drops it. Anything it owns goes to
+// the schema owner first, so DROP OWNED only removes its grants.
+func dropLoginSQL(database, role string) (string, error) {
+	if !identifierPattern.MatchString(database) || !captureRolePattern.MatchString(role) && !rolePattern.MatchString(role) {
+		return "", fmt.Errorf("firecracker: invalid login to drop")
+	}
 	return fmt.Sprintf(`\connect %[2]s
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s') THEN
     ALTER ROLE %[1]s NOLOGIN;
     PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '%[1]s';
+    REASSIGN OWNED BY %[1]s TO %[3]s;
     DROP OWNED BY %[1]s;
     DROP ROLE %[1]s;
   END IF;
 END $gregale$;
-`, role, database), nil
+COMMIT;
+`, role, database, schemaOwner), nil
 }
 
 // revokeCaptureTablesSQL takes the change outbox back from a login that was

@@ -70,10 +70,30 @@ func TestDatabaseReleaseReplacesBinariesOnly(t *testing.T) {
 // the units look. It used to unpack one directory up.
 func TestDatabaseNodeUnpacksTheReleaseIntoBin(t *testing.T) {
 	stage := readRepoFile(t, "deploy", "ansible", "roles", "database_node", "tasks", "release_stage.yml")
-	if !strings.Contains(stage, `dest: "/opt/faas/releases/{{ database_node_release_git_sha }}/bin"`) {
+	if !strings.Contains(stage, `dest: "/opt/faas/releases/.staging-{{ database_node_release_git_sha }}/bin"`) {
 		t.Error("the release is not unpacked into its bin directory")
 	}
 	if !strings.Contains(stage, "loop: [vmmd, pgproxyd, dbbackupd, init]") {
 		t.Error("a release without the database daemons is not refused")
+	}
+}
+
+// An unpack that was cut short must not pass for a complete release: vmmd is
+// in the tarball before the other daemons, so its presence proves nothing.
+func TestDatabaseNodeReleaseAppearsWholeOrNotAtAll(t *testing.T) {
+	stage := readRepoFile(t, "deploy", "ansible", "roles", "database_node", "tasks", "release_stage.yml")
+	if strings.Contains(stage, "creates:") {
+		t.Error("one unpacked file stands for the whole release")
+	}
+	last := -1
+	for _, want := range []string{
+		"when: not database_node_release_dir.stat.exists", "state: absent", "ansible.builtin.unarchive:",
+		"sync -f", `mv --no-target-directory "$staging" "$release"`, "loop: [vmmd, pgproxyd, dbbackupd, init]",
+	} {
+		at := strings.Index(stage, want)
+		if at <= last {
+			t.Fatalf("%q is missing or out of order", want)
+		}
+		last = at
 	}
 }

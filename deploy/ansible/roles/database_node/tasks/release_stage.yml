@@ -55,25 +55,52 @@
       - /var/lib/faas/bootstrap/release.tar.gz
   changed_when: false
 
-- name: database_node — create the release directory
-  ansible.builtin.file:
-    path: "/opt/faas/releases/{{ database_node_release_git_sha }}/bin"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+# The release directory appears whole or not at all, so its presence means it
+# is complete. A run that was cut short (a full disk, a cancelled job) leaves
+# only the staging directory, which the next run starts over.
+- name: database_node — look for the unpacked release
+  ansible.builtin.stat:
+    path: "/opt/faas/releases/{{ database_node_release_git_sha }}"
+  register: database_node_release_dir
 
-# The canonical tarball is flat (pkg/releaseinstall): its files are the
-# release's bin directory.
-- name: database_node — extract the verified release
-  ansible.builtin.unarchive:
-    src: /var/lib/faas/bootstrap/release.tar.gz
-    dest: "/opt/faas/releases/{{ database_node_release_git_sha }}/bin"
-    remote_src: true
-    owner: root
-    group: root
-    extra_opts: ["--exclude=release-manifest.json"]
-    creates: "/opt/faas/releases/{{ database_node_release_git_sha }}/bin/vmmd"
+- name: database_node — unpack the verified release
+  when: not database_node_release_dir.stat.exists
+  block:
+    - name: database_node — clear what an earlier run left
+      ansible.builtin.file:
+        path: "/opt/faas/releases/.staging-{{ database_node_release_git_sha }}"
+        state: absent
+
+    - name: database_node — create the staging directory
+      ansible.builtin.file:
+        path: "/opt/faas/releases/.staging-{{ database_node_release_git_sha }}/bin"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # The canonical tarball is flat (pkg/releaseinstall): its files are the
+    # release's bin directory.
+    - name: database_node — extract the verified release
+      ansible.builtin.unarchive:
+        src: /var/lib/faas/bootstrap/release.tar.gz
+        dest: "/opt/faas/releases/.staging-{{ database_node_release_git_sha }}/bin"
+        remote_src: true
+        owner: root
+        group: root
+        extra_opts: ["--exclude=release-manifest.json"]
+
+    - name: database_node — move the release into place
+      ansible.builtin.shell:
+        cmd: >-
+          set -euo pipefail;
+          sync -f "$staging/bin/vmmd";
+          mv --no-target-directory "$staging" "$release"
+        executable: /bin/bash
+      environment:
+        staging: "/opt/faas/releases/.staging-{{ database_node_release_git_sha }}"
+        release: "/opt/faas/releases/{{ database_node_release_git_sha }}"
+      changed_when: true
 
 # A release from before the bundle carried them cannot serve this node.
 - name: database_node — require the database daemons in the release

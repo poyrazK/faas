@@ -87,9 +87,11 @@ type VmmdDialer struct {
 }
 
 // NewVmmdDialer dials vmmd through the overlay with pgproxyd's client mTLS.
+// Every client session runs over this connection, so it retries a node that
+// was away at once, like schedd's (ADR-1027).
 func NewVmmdDialer(tlsCfg *tls.Config) *VmmdDialer {
 	return NewVmmdDialerWith(tlsCfg, func(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.ClientConn, error) {
-		return overlay.Dial(ctx, overlay.New(target), tlsCfg)
+		return overlay.Dial(ctx, overlay.New(target), tlsCfg, wire.FastReconnect())
 	})
 }
 

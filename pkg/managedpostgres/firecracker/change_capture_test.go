@@ -89,7 +89,7 @@ func TestChangeCaptureLoginIsPublishedAndRemoved(t *testing.T) {
 }
 
 func TestChangeCaptureSessionLoginIsRevokedAfterAFailedConnect(t *testing.T) {
-	p, _, verifiers := newTestProvider(t)
+	p, sched, verifiers := newTestProvider(t)
 	ctx := context.Background()
 	if _, err := p.Provision(ctx, managedpostgres.ProvisionRequest{ResourceID: testDatabaseID, Spec: devSpec()}); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,9 @@ func TestChangeCaptureSessionLoginIsRevokedAfterAFailedConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.WithConnector(func(context.Context, managedpostgres.CredentialMaterial) (*pgx.Conn, error) {
+	var logins []string
+	p.WithConnector(func(_ context.Context, m managedpostgres.CredentialMaterial) (*pgx.Conn, error) {
+		logins = append(logins, m.Username)
 		return nil, errors.New("secret connection string")
 	})
 	d := managedpostgres.Database{ProviderResourceID: testDatabaseID, DataResourceID: observed.DataResourceID}
@@ -108,6 +110,14 @@ func TestChangeCaptureSessionLoginIsRevokedAfterAFailedConnect(t *testing.T) {
 	}
 	if n := len(verifiers.byID[testDatabaseID]); n != 0 {
 		t.Fatalf("%d logins left after the session", n)
+	}
+	if last := sched.admin[len(sched.admin)-1]; !strings.Contains(last, "DROP ROLE "+logins[0]+";") {
+		t.Fatalf("the session's role stays behind; last batch %q", last)
+	}
+	// Two sessions on one database never share a login, whose end would take
+	// the other's connection with it.
+	if err := p.WithChangeCapture(ctx, d, run); !errors.Is(err, managedpostgres.ErrUnavailable) || len(logins) != 2 || logins[0] == logins[1] {
+		t.Fatalf("second session = %v, logins %v", err, logins)
 	}
 	d.DataResourceID = "replaced"
 	if err := p.WithChangeCapture(ctx, d, run); !errors.Is(err, managedpostgres.ErrConflict) {
@@ -206,6 +216,29 @@ func exerciseChangeCapture(ctx context.Context, t *testing.T, p *Provider, id st
 		if err := inTx(step.login, install); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
+	}
+
+	// Another app's session on the same database starts and ends inside this
+	// one, which must keep its connection.
+	sessionLogins := func() (n int) {
+		t.Helper()
+		if err := migration.QueryRow(ctx, `SELECT count(*) FROM pg_roles WHERE rolname LIKE 'gregale\_mig\_%'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := sessionLogins()
+	if err := inTx(false, func(tx pgx.Tx, _ string) error {
+		if err := inTx(false, func(pgx.Tx, string) error { return nil }); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SELECT 1")
+		return err
+	}); err != nil {
+		t.Fatalf("a second capture session ended the first: %v", err)
+	}
+	if after := sessionLogins(); after != before {
+		t.Fatalf("capture sessions left %d logins", after-before)
 	}
 
 	late, reader := login("capture-late", managedpostgres.CredentialReadWrite), login("capture-ro", managedpostgres.CredentialReadOnly)

@@ -2705,3 +2705,18 @@ the next amendment.
 - **Older schedd.** Both calls may meet a schedd without them during a
   release: the timeout is deferred to a later sweep and the activity of that
   window is skipped.
+
+## Amendment: review findings (2026-12-31)
+
+- **Client sessions reconnect too.** pgproxyd's connections to vmmd use
+  `wire.FastReconnect` like the others; they had kept gRPC's default backoff.
+- **A hung node.** The keep-warm sweep probes 16 databases at a time and gives
+  a node up for that sweep after three timeouts in a row. It probed one by
+  one, so a hung node held idle parking, restores, moves and upgrades for up
+  to 5 s for each of its databases.
+- **Capture sessions.** Each has a migration login of its own, dropped at its
+  end. With one shared login, two apps changing capture on one database ended
+  each other's sessions.
+- **Release unpack.** A database node unpacks a release beside its final
+  directory and renames it, so a directory that exists is complete. An unpack
+  cut short used to pass for one, and that release could not be retried.

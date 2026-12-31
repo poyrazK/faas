@@ -119,6 +119,7 @@ COMMENT ON ROLE %[1]s IS 'gregale:credential:v1:%[4]s:%[5]s';
 	fmt.Fprintf(&b, `COMMIT;
 \connect %[2]s
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 GRANT CONNECT ON DATABASE %[2]s TO %[1]s;
 `, role, database)
 	switch access.Privileges() {
