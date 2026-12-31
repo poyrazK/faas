@@ -17,4 +17,12 @@ func TestSandboxMCPSwitchIsOneSetting(t *testing.T) {
 			t.Errorf("%s sets the switch %d times, want once", name, n)
 		}
 	}
+	// A compute node's vmmd opens the port with a setting of its own.
+	if vars := readRepoFile(t, "deploy", "ansible", "roles", "vmmd_service", "defaults", "main.yml"); !strings.Contains(vars, "\nvmmd_sandbox_mcp: false\n") {
+		t.Error("vmmd_service defaults do not set vmmd_sandbox_mcp: false")
+	}
+	const node = "Environment=FAAS_SANDBOX_MCP={{ '1' if (vmmd_sandbox_mcp | bool) else '0' }}"
+	if !strings.Contains(readRepoFile(t, "deploy", "ansible", "roles", "vmmd_service", "templates", "99-faas-adoption.conf.j2"), "\n"+node+"\n") {
+		t.Error("vmmd's drop-in does not set the switch")
+	}
 }

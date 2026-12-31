@@ -983,9 +983,11 @@ pause or delete the session to stop one.
 calls the listed tools of the account's own MCP servers at
 `http://127.0.0.1:2774/mcp`; the credentials stay in outboundd.
 
-Before turning it on: outboundd and every agent-pool node's vmmd run a release
-that carries it, and the outbound relay is configured on those nodes. A node
-with an older vmmd closes the session's connections. The guest image needs no
+Before turning it on: outboundd and every compute node's vmmd run a release
+that carries it, and the outbound relay is configured on those nodes. Then set
+`vmmd_sandbox_mcp: true` for the compute nodes and converge them: it opens the
+relay's host port to sessions started after vmmd restarts. Without it, or with
+an older vmmd, a session's connections are closed. The guest image needs no
 change.
 
 Verify, on an account with an outbound integration for a test MCP server:
@@ -997,6 +999,6 @@ Verify, on an account with an outbound integration for a test MCP server:
    address answers 404 in both.
 4. `outbound_capability_calls_total{source="connection"}` counts the calls.
 
-Off: set `faas_sandbox_mcp: false` and converge. New sessions cannot name
+Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
 servers, and running ones get 404 at once. To cut off one session, revoke the
 API key that created it or delete it.

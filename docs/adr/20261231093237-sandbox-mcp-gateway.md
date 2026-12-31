@@ -18,7 +18,8 @@ which allows every request to that host and not a list of tools. E2B has
 an MCP gateway in the sandbox, whose credentials are inside it.
 
 guest-init already relays `127.0.0.1:2774` to outboundd in every session.
-Nothing answered there: vmmd had no identity to give such a connection.
+Nothing answered there: vmmd keeps that host port closed to sessions and had no
+identity to give such a connection.
 
 ## Decision
 
@@ -82,7 +83,8 @@ stay off without a condition in each of them.
 ## Consequences
 
 - No change to the guest, the agent base image or a protocol file. vmmd and
-  outboundd must both carry it; until then a connection is closed, as before.
+  outboundd must both carry it and be switched on; until then a connection is
+  closed, as before.
 - A prompt injection in a session can call any listed tool within the day's
   count. List read-only tools for agents that read the open web.
 - outboundd caches a server's tool list per session, so an account that starts
@@ -92,8 +94,10 @@ stay off without a condition in each of them.
 
 ## Rollout
 
-`faas_sandbox_mcp` (`FAAS_SANDBOX_MCP` on apid and outboundd), off. Steps:
-runbook `SandboxSessionsSwitchOn.md` section 16.
+`vmmd_sandbox_mcp` on the compute nodes, then `faas_sandbox_mcp` on the control
+plane (both render `FAAS_SANDBOX_MCP`), off. vmmd opens a host port to a session
+only when it is named (ADR-20261027090013 §10); this one opens with the switch,
+so with it off a session reaches what it did before. Steps: runbook `SandboxSessionsSwitchOn.md` section 16.
 
 ## Not built
 
