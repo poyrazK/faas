@@ -62,6 +62,7 @@ func TestStaleVMsAndRetiredSpares(t *testing.T) {
 		"old base":   {vm("/srv/db/bases/17-old.ext4", launchVersion), true},
 		"old launch": {vm(current, launchVersion-1), true},
 	} {
+		c.vm.exited = make(chan struct{}) // running
 		rt.mu.Lock()
 		rt.vms[testID] = c.vm
 		rt.mu.Unlock()

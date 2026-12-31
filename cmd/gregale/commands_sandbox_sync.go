@@ -314,6 +314,9 @@ type sandboxSyncOptions struct {
 	// conflicts of one that stopped.
 	Report                *sandboxSyncReport
 	Quiet, QuietConflicts bool
+	// Volume, when set, syncs into a named volume the session writes: Rel is
+	// then an absolute path, no ignore file counts and no record is kept.
+	Volume *sandboxVolumeSync
 }
 
 func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) int {
@@ -323,7 +326,12 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	matcher, err := wsync.LocalMatcher(ctx, localDir)
+	var matcher *wsync.Matcher
+	if o.Volume != nil {
+		matcher, err = wsync.NewMatcher(nil)
+	} else {
+		matcher, err = wsync.LocalMatcher(ctx, localDir)
+	}
 	if err != nil {
 		return printErr("Could not read the ignore files", err)
 	}
@@ -343,7 +351,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		reading <- sessionRead{s, err}
 	}()
 	statePath, kept := loadSandboxSyncBase(id, localDir, rel)
-	scanned, tracked, scanNote, err := scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes, kept)
+	var scanned wsync.ScanResult
+	var tracked []string
+	var scanNote string
+	if o.Volume != nil {
+		scanned, err = scanSandboxVolumeFolder(ctx, root, matcher, hashes, o.Volume.MaxBytes)
+	} else {
+		scanned, tracked, scanNote, err = scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes, kept)
+	}
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
@@ -373,10 +388,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	}
 	localID, sureID := wsync.DirID(root)
 	inherited, movedFrom := "", ""
-	if kept.SandboxID == "" && len(listed.entries) > 0 {
+	if kept.SandboxID == "" && len(listed.entries) > 0 && o.Volume == nil {
 		kept, movedFrom = movedSandboxSyncBase(session.ID, localDir, localID, sureID, rel, scanned.Entries)
 	}
-	if kept.SandboxID == "" && len(listed.entries) > 0 {
+	if kept.SandboxID == "" && len(listed.entries) > 0 && o.Volume == nil {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
 	}
 	firstSync := kept.SandboxID == ""
@@ -459,6 +474,11 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		}
 	}
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(listed.entries)
+	if o.Volume != nil && o.Volume.Delete {
+		// What the volume has counts as agreed on, so a file the folder
+		// lacks is one it deleted.
+		base, baseDirs = remote, listed.dirs.List()
+	}
 	base = resolveSandboxSyncConflicts(o, base, local, remote)
 	unreadable := scanned.Unreadable()
 	heldFiles := unreadable.Hold(base, local, remote)
@@ -494,6 +514,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed - heldFiles, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, Skipped: scanned.Skipped, scanned: scanned.Tree()}
 	if rel == "." {
 		report.Remote = "/workspace"
+	} else if o.Volume != nil {
+		report.Remote = rel
 	}
 	if o.Report != nil {
 		defer func() { *o.Report = report }()
@@ -583,6 +605,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err := wsync.ApplyDirs(root, ".", dirs.PullRemove, dirs.PullMake, nil); err != nil {
 		savePulled(base, local)
 		return printErr("Could not sync the directory", err)
+	}
+	if o.Volume != nil {
+		report.Pushed, err = sendSandboxVolumeSync(ctx, client, session, rel, root, append(plan.Push, dirs.PushOps()...), remote)
+		if err != nil {
+			return printErr("Could not upload the folder", err)
+		}
+		report.Applied = true
+		return o.print(report)
 	}
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
 		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, push, remote)

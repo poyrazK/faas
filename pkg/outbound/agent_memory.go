@@ -163,14 +163,23 @@ const memoryPrompt = "You keep the long-term memory of an AI agent. Read what on
 
 // memoryOutputTokens leaves room for thinking on the models that always do.
 func memoryOutputTokens(model string) int {
+	if reasoningModel(model) {
+		return api.AgentMemoryReasoningMaxTokens
+	}
+	return api.AgentMemoryOutputMaxTokens
+}
+
+// reasoningModel reports an OpenAI model that always thinks, whose thinking
+// counts as output.
+func reasoningModel(model string) bool {
 	m := strings.ToLower(model)
 	m = m[strings.LastIndexAny(m, "/")+1:]
 	for _, family := range []string{"gpt-5", "o1", "o3", "o4"} {
 		if strings.HasPrefix(m, family) {
-			return api.AgentMemoryReasoningMaxTokens
+			return true
 		}
 	}
-	return api.AgentMemoryOutputMaxTokens
+	return false
 }
 
 func buildMemoryAttempt(integration Integration, job AgentMemoryJob) (replayAttempt, error) {

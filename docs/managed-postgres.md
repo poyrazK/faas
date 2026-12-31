@@ -557,7 +557,8 @@ found the compute running or the start failed) and calls Neon's endpoint
 start through neond, unpaced. Closing managed PostgreSQL operations stops
 these starts too. Roll out neond, which allows the `start endpoint` route,
 before apid; an older neond refuses the call and the database starts on the
-app's first query as before.
+app's first query as before. On native databases apid asks schedd to wake the
+parked database instead, and neond is not involved.
 `apid_managed_postgres_wake_starts_total{outcome}` counts claims (`started`,
 `running`, `failed`, `unsupported`).
 
@@ -631,8 +632,8 @@ them.
 | Setting | Meaning |
 | --- | --- |
 | `host_suffix` (required) | The `managed_postgres.host_suffix` of the manifest. Clients connect to `<database-id>.<suffix>`. |
-| `schedd_target` | Where apid reaches schedd. Default `unix:///run/faas/schedd.sock`. |
-| `schedd_client_cert_path`, `schedd_client_key_path`, `schedd_client_ca_path` | apid's client certificate for a TCP `schedd_target`. Leave them empty on the unix socket. |
+| `schedd_target` | Where apid reaches schedd: the manifest's schedd address as `tcp://schedd.faas:<port>`. schedd serves one address, and with database nodes that is TCP, so the default `unix:///run/faas/schedd.sock` works only where schedd still listens on it. |
+| `schedd_client_cert_path`, `schedd_client_key_path`, `schedd_client_ca_path` | apid's client certificate for a TCP `schedd_target`: `/etc/faas/tls/apid/githubd-client.crt`, `/etc/faas/tls/apid/githubd-client.key` and `/etc/faas/tls/ca/ca.crt`. The first is apid's one client identity (`apid.faas`), whatever its file name says. apid reads the certificate again for every new connection, so a renewed one needs no restart. Leave them empty on the unix socket. |
 | `max_storage_bytes` | The largest volume a spec may ask for. Default 100 GiB, minimum 1 GiB. |
 | `max_restore_window_seconds` | Point-in-time restore, on when positive. Set it only where every database node runs dbbackupd. |
 | `postgres_majors` | Comma-separated majors offered. Default `14,15,16,17,18`. |

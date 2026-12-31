@@ -73,6 +73,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |
+| `gregale app-volumes` | `gregale app volume` |
 | `gregale approvals` | `gregale release approval` |
 | `gregale apps` | `gregale app list` |
 | `gregale audit-events` | `gregale audit` |
@@ -341,6 +342,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents score delete` | `gregale agent score delete` |
 | `gregale agents score list` | `gregale agent score list` |
 | `gregale agents score set` | `gregale agent score set` |
+| `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents team list` | `gregale agent team list` |
 | `gregale agents team run` | `gregale agent team run` |

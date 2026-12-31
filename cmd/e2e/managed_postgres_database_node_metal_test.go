@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"math/big"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -55,7 +57,9 @@ import (
 // from: the linux/amd64 manifest, as base staging refuses manifest lists.
 const dbNodeImage = "docker.io/library/postgres@sha256:66aafa11cf15800a3c94763f7e11d1e7b2e37e5e84bc4ce027cb6e1e4bfaf4df"
 
-const dbNodeSuffix = "db.e2e.test"
+// apid connects to the endpoint by name for queries and drills, and
+// systemd-resolved answers any name under localhost with this host.
+const dbNodeSuffix = "db.e2e.localhost"
 
 func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	workdir, guestInit, bins := os.Getenv("FAAS_DBNODE_E2E_WORKDIR"), os.Getenv("FAAS_GUEST_INIT"), os.Getenv("FAAS_E2E_BIN_DIR")
@@ -145,6 +149,11 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	if got := dbNodeQuery(t, restoreURL, proxyAddr, "SELECT string_agg(body, ',') FROM notes"); got != "before" {
 		t.Fatalf("restored to %s the copy holds %q, want only the row before it", target, got)
 	}
+
+	checkDbNodeQuery(t, h, key, orders.ID)
+	checkDbNodeRestoreDrill(t, h, key, orders.ID, wantPoint)
+	checkDbNodeWakeWithApp(t, h, pool, key, orders.ID, vmID, app.ID)
+	checkDbNodeChanges(t, h, key, fleet, app.Slug, orders.ID, url, migrationURL, proxyAddr)
 
 	// A database with bindings refuses deletion; the bindings go first.
 	for _, id := range []string{restoreBinding, migrationBinding, runtimeBinding} {
@@ -253,7 +262,7 @@ metrics_addr = %q
 [database_vms]
 jail_base = %q
 volume_root = %q
-kernel_path = "/srv/fc/kernel/1.7.0"
+kernel_path = %q
 base_dir = %q
 guest_init = %q
 parent_cgroup = %q
@@ -261,7 +270,7 @@ archive_socket = %q
 
 [database_vms.images]
 "17" = %q
-`, sock, metrics, filepath.Join(run, "j"), filepath.Join(run, "v"), bases, guestInit, cgroup, archiveSock, dbNodeImage))
+`, sock, metrics, filepath.Join(run, "j"), filepath.Join(run, "v"), dbvmtest.KernelPath(), bases, guestInit, cgroup, archiveSock, dbNodeImage))
 	startDbNodeProc(t, run, "vmmd", filepath.Join(bins, "vmmd"), nil, []string{"FAAS_VMMD_CONFIG=" + filepath.Join(run, "vmmd.toml"), "FAAS_VMMD_ROLE=database"})
 	// A fresh node builds its base before it serves.
 	deadline := time.Now().Add(10 * time.Minute)
@@ -279,6 +288,78 @@ archive_socket = %q
 		time.Sleep(time.Second)
 	}
 	return dbNode{vmmdSock: sock, logs: run}
+}
+
+// checkDbNodeQuery reads the database through the query API and has a write
+// refused there.
+func checkDbNodeQuery(t *testing.T, h *e2etest.Harness, key, databaseID string) {
+	t.Helper()
+	path := "/v1/postgres/databases/" + databaseID + "/query"
+	raw, status := doReq(t, h, key, http.MethodPost, path, api.ManagedPostgresQueryRequest{SQL: "SELECT body FROM notes ORDER BY body"})
+	var result api.ManagedPostgresQueryResponse
+	if status != http.StatusOK || json.Unmarshal(raw, &result) != nil {
+		t.Fatalf("query = %d %s", status, raw)
+	}
+	if len(result.Rows) != 2 || result.Rows[0][0] == nil || *result.Rows[0][0] != "after" || result.Rows[1][0] == nil || *result.Rows[1][0] != "before" {
+		t.Fatalf("query returned %s", raw)
+	}
+	raw, status = doReq(t, h, key, http.MethodPost, path, api.ManagedPostgresQueryRequest{SQL: "INSERT INTO notes VALUES ('query')"})
+	if status < 400 || status >= 500 || !strings.Contains(string(raw), api.CodePostgresQueryFailed) {
+		t.Fatalf("a write through the query API = %d %s; want PostgreSQL to refuse it", status, raw)
+	}
+}
+
+// checkDbNodeRestoreDrill runs a customer restore drill to the point between
+// the two writes: its copy must hold the first row, not the second, and be
+// removed afterwards.
+func checkDbNodeRestoreDrill(t *testing.T, h *e2etest.Harness, key, databaseID string, point time.Time) {
+	t.Helper()
+	started := time.Now()
+	runID := uuid.NewString()
+	path := "/v1/postgres/databases/" + databaseID + "/restore-drill-runs"
+	raw, status := doReq(t, h, key, http.MethodPost, path, api.StartManagedPostgresRestoreDrillRequest{
+		RunID: runID, PointInTime: point, ExpectTable: "public.notes",
+		Checks: []api.ManagedPostgresRestoreDrillRowCheck{
+			{Name: "before", Kind: api.RestoreDrillRowExists, Table: "public.notes", KeyColumn: "body", KeyValue: "before"},
+			{Name: "after", Kind: api.RestoreDrillRowAbsent, Table: "public.notes", KeyColumn: "body", KeyValue: "after"},
+		},
+	})
+	if status != http.StatusAccepted {
+		t.Fatalf("start restore drill = %d %s", status, raw)
+	}
+	var run api.ManagedPostgresRestoreDrillRun
+	for deadline := time.Now().Add(10 * time.Minute); run.Step != "complete"; time.Sleep(time.Second) {
+		raw, status = doReq(t, h, key, http.MethodGet, path+"/"+runID, nil)
+		if status != http.StatusOK || json.Unmarshal(raw, &run) != nil {
+			t.Fatalf("get restore drill = %d %s", status, raw)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("restore drill never completed: %s", raw)
+		}
+	}
+	if run.Status != "passed" || run.CleanedAt == nil || len(run.CheckResults) != 2 || !run.RestoreDrillRowChecksConsistent() {
+		t.Fatalf("restore drill = %s; want passed, both checks passed and the copy removed", raw)
+	}
+	t.Logf("customer restore drill passed in %v", time.Since(started).Round(time.Millisecond))
+}
+
+// checkDbNodeWakeWithApp opts the database in to starting with its app
+// (ADR-20261125105038), announces a wake of the app as schedd does, and
+// expects the parked database to run without any client connecting.
+func checkDbNodeWakeWithApp(t *testing.T, h *e2etest.Harness, pool *pgxpool.Pool, key, databaseID, vmID, appID string) {
+	t.Helper()
+	raw, status := doReq(t, h, key, http.MethodPut, "/v1/postgres/databases/"+databaseID+"/wake-with-app", api.SetManagedPostgresWakeWithAppRequest{Enabled: true})
+	if status != http.StatusOK {
+		t.Fatalf("turn wake with app on = %d %s", status, raw)
+	}
+	waitDbNodeVMState(t, pool, vmID, "parked", 3*time.Minute)
+	announced := time.Now()
+	if _, err := pool.Exec(t.Context(), `SELECT pg_notify('instance_changed', json_build_object('instance_id', $1::text, 'app_id', $2::text, 'state', 'waking')::text)`,
+		uuid.NewString(), appID); err != nil {
+		t.Fatal(err)
+	}
+	waitDbNodeVMState(t, pool, vmID, "running", 20*time.Second)
+	t.Logf("app wake -> database running within %v", time.Since(announced).Round(time.Millisecond))
 }
 
 // startPgproxyd starts the proxy with a self-signed certificate for the

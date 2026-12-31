@@ -1155,6 +1155,20 @@ var cliCommands = []cliCommand{
 			}}},
 	},
 	{
+		// ADR-20261228093500.
+		Name:    "app-volumes",
+		DocSlug: "app-volumes",
+		Short:   "Named volumes an app reads, and deploys that pick up new data",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the volumes an app reads and the versions it has", Positionals: []string{"<app>"},
+				Examples: []string{"gregale app volume list my-app"}},
+			{Name: "refresh", Short: "Deploy the live source again to read the volumes' newest versions", Positionals: []string{"<app>"}, Flags: []cliFlag{
+				{Name: "force", Short: "deploy again even when the app reads the newest versions", Bool: true},
+				{Name: "no-wait", Short: "return before the deployment is live", Bool: true},
+			}, Examples: []string{"gregale app volume refresh my-app"}},
+		},
+	},
+	{
 		Name:        "bindings",
 		DocSlug:     "bindings",
 		Short:       "Inspect an app's resource bindings and credential rotation",
@@ -1825,6 +1839,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
 				{Name: "cron", Short: "with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list)", Value: "CRON_ID"},
 				{Name: "agent", Short: "with an agent_* --metric: watch only this agent", Value: "NAME"},
+				{Name: "score", Short: "with --metric agent_run_score_avg: average only this score", Value: "NAME"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
@@ -1866,6 +1881,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
 				{Name: "cron", Short: "cron_missed_runs or cron failure rule: watch only this cron (--cron= clears)", Value: "CRON_ID"},
 				{Name: "agent", Short: "agent_* rule: watch only this agent (--agent= clears)", Value: "NAME"},
+				{Name: "score", Short: "agent_run_score_avg rule: average only this score (--score= clears)", Value: "NAME"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{
@@ -3343,6 +3359,16 @@ var cliCommands = []cliCommand{
 				{Name: "attempt", Value: "N", Short: "read retained output for a positive attempt number (explicit task only)"},
 				{Name: "interactive", Bool: true, Short: "choose a Job, run, and task to inspect"},
 				{Name: "max-bytes", Short: "maximum log payload size (1..1048576)", Value: "N"},
+			}},
+			// ADR-20261228093500 §4.
+			{Name: "volume", Short: "Named volumes a job reads, and the one it writes", Subcommands: []cliSub{
+				{Name: "list", Short: "List the volumes a job attaches, or the versions one run had", Positionals: []string{"<job>"},
+					Flags:    []cliFlag{{Name: "run", Short: "the versions this run read and wrote", Value: "RUN_ID"}},
+					Examples: []string{"gregale job volume list nightly", "gregale job volume list nightly --run RUN_ID"}},
+				{Name: "set", Short: "Replace the volumes a job attaches, from its next run on", Positionals: []string{"<job>", "[NAME:/path[:ro[@VERSION]|:rw]...]"},
+					Flags:    []cliFlag{{Name: "none", Short: "remove every volume from the job", Bool: true}},
+					Examples: []string{"gregale job volume set train data:/data models:/models:rw", "gregale job volume set train --none"},
+					Notes:    []string{"A job writes one volume at most, with one task per run. Only a run that succeeds publishes what it wrote."}},
 			}},
 			{Name: "registry", Short: "Manage private registry credentials for one job", Subcommands: []cliSub{
 				{Name: "list", Short: "List registry credentials for the job", Positionals: []string{"<job>"}},
@@ -7106,10 +7132,13 @@ var cliCommands = []cliCommand{
 				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
 			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
 				"gregale sandbox volume file download data /results.csv - | head"}},
-			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+			{Name: "upload", Short: "Upload a file or a folder to a volume no session writes", Positionals: []string{"<name>", "<local-file|folder>", "[path]"}, Flags: []cliFlag{
+				{Name: "delete", Short: "with a folder: also delete the files it does not have", Bool: true},
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
-			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			}, Notes: []string{"A folder goes through a short sandbox that writes the volume, billed as any other. Files already there are skipped, and the volume gets one new version."},
+				Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json",
+					"gregale sandbox volume file upload data ./models /models --delete"}},
 			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
 				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},
@@ -7935,6 +7964,11 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
+			{Name: "scoring", Short: "Show how a model grades an agent's runs", Subcommands: []cliSub{
+				{Name: "get", Short: "Show the settings, this month's spend and the graded runs", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent scoring get support"}},
+			}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

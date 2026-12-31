@@ -34256,6 +34256,25 @@ $$;
 
 
 --
+-- Name: release_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ UPDATE sandbox_named_volumes v SET writer_job_run_id=NULL, updated_at=now()
+  FROM job_run_volume_attachments a
+  WHERE a.run_id=OLD.id AND a.mode='rw' AND v.id=a.volume_id AND v.writer_job_run_id=OLD.id;
+ IF TG_OP='DELETE' THEN
+  RETURN OLD;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: app_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -34949,6 +34968,29 @@ $$;
 
 
 --
+-- Name: require_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+BEGIN
+ FOR a IN SELECT x.version_id, x.volume_id FROM deployment_volume_attachments x WHERE x.deployment_id=NEW.id ORDER BY x.version_id LOOP
+  PERFORM 1 FROM sandbox_named_volume_versions r WHERE r.id=a.version_id AND r.state='stored' FOR SHARE;
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'a volume version deployment % reads is gone', NEW.id
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_gone',
+     DETAIL=coalesce((SELECT v.name FROM sandbox_named_volumes v WHERE v.id=a.volume_id), a.volume_id::text);
+  END IF;
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: require_environment_qualification_restore_guest_config(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35073,6 +35115,70 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: resolve_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mount_path, x.position, p.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM app_volume_attachments x JOIN apps p ON p.id=x.app_id JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.app_id=NEW.app_id ORDER BY x.position LOOP
+  SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+   WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+  IF resolved IS NULL THEN
+   RAISE EXCEPTION 'volume % has no stored version to deploy with', a.name
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_missing', DETAIL=a.name;
+  END IF;
+  INSERT INTO deployment_volume_attachments (deployment_id, volume_id, account_id, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: resolve_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mode, x.mount_path, x.position, x.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM job_volume_attachments x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.job_id=NEW.job_id ORDER BY x.position LOOP
+  resolved := NULL;
+  IF a.mode='rw' THEN
+   IF NEW.tasks > 1 THEN
+    RAISE EXCEPTION 'a run that writes volume % has one task', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_writer_tasks', DETAIL=a.name;
+   END IF;
+  ELSE
+   SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+    WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+   IF resolved IS NULL THEN
+    RAISE EXCEPTION 'volume % has no stored version to run with', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_version_missing', DETAIL=a.name;
+   END IF;
+  END IF;
+  INSERT INTO job_run_volume_attachments (run_id, volume_id, account_id, mode, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, a.mode, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -43984,14 +44090,17 @@ CREATE TABLE public.agent_rollouts (
     finished_at timestamp with time zone,
     notice_at timestamp with time zone,
     notice_attempts integer DEFAULT 0 NOT NULL,
+    max_score_drop integer,
+    settling_since timestamp with time zone,
     CONSTRAINT agent_rollouts_counts_check CHECK (((runs_new >= 0) AND (runs_admitted >= runs_new) AND (notice_attempts >= 0))),
     CONSTRAINT agent_rollouts_finished_check CHECK (((finished_at IS NULL) = (state = 'running'::text))),
     CONSTRAINT agent_rollouts_from_check CHECK (((from_version IS NOT NULL) OR (state = 'completed'::text))),
-    CONSTRAINT agent_rollouts_reason_check CHECK (((reason IS NULL) OR (reason = ANY (ARRAY['failures'::text, 'spend'::text, 'person'::text])))),
+    CONSTRAINT agent_rollouts_score_check CHECK (((max_score_drop IS NULL) OR ((max_score_drop >= 1) AND (max_score_drop <= 100)))),
     CONSTRAINT agent_rollouts_settings_check CHECK (((state <> 'running'::text) OR ((share_percent IS NOT NULL) AND (runs_wanted > 0)))),
     CONSTRAINT agent_rollouts_share_check CHECK (((share_percent IS NULL) OR ((share_percent >= 1) AND (share_percent <= 99)))),
     CONSTRAINT agent_rollouts_spend_check CHECK (((max_spend_increase IS NULL) OR (max_spend_increase > 0))),
-    CONSTRAINT agent_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'completed'::text, 'reverted'::text, 'superseded'::text])))
+    CONSTRAINT agent_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'completed'::text, 'reverted'::text, 'superseded'::text]))),
+    CONSTRAINT agent_rollouts_why_check CHECK (((reason IS NULL) OR (reason = ANY (ARRAY['failures'::text, 'spend'::text, 'person'::text, 'score'::text]))))
 );
 
 
@@ -44000,6 +44109,20 @@ CREATE TABLE public.agent_rollouts (
 --
 
 COMMENT ON TABLE public.agent_rollouts IS 'ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.';
+
+
+--
+-- Name: COLUMN agent_rollouts.max_score_drop; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_rollouts.max_score_drop IS 'ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version''s; null compares no scores.';
+
+
+--
+-- Name: COLUMN agent_rollouts.settling_since; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_rollouts.settling_since IS 'ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.';
 
 
 --
@@ -44597,6 +44720,38 @@ COMMENT ON TABLE public.agent_run_fanouts IS 'ADR-20261224162000: runs that fan 
 
 
 --
+-- Name: agent_run_gradings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_gradings (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    rubric_version integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    claimed_at timestamp with time zone,
+    next_attempt_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_run_gradings_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_run_gradings_finished_check CHECK (((finished_at IS NULL) = (state = 'pending'::text))),
+    CONSTRAINT agent_run_gradings_reason_check CHECK (((reason IS NULL) OR ((char_length(reason) >= 1) AND (char_length(reason) <= 64)))),
+    CONSTRAINT agent_run_gradings_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'done'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT agent_run_gradings_why_check CHECK (((reason IS NOT NULL) = (state = ANY (ARRAY['skipped'::text, 'failed'::text]))))
+);
+
+
+--
+-- Name: TABLE agent_run_gradings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_gradings IS 'ADR-20261222121500 amendment 8: runs a model grades. The grades are agent_run_scores rows with source auto.';
+
+
+--
 -- Name: agent_run_issues; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44915,10 +45070,10 @@ CREATE TABLE public.agent_run_scores (
     comment text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_scores_by_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text, 'customer'::text, 'auto'::text]))),
     CONSTRAINT agent_run_scores_comment_check CHECK ((octet_length(comment) <= 4096)),
     CONSTRAINT agent_run_scores_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
     CONSTRAINT agent_run_scores_rater_check CHECK ((char_length(rater) <= 128)),
-    CONSTRAINT agent_run_scores_source_v2_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text, 'customer'::text]))),
     CONSTRAINT agent_run_scores_value_check CHECK (((value >= (0)::double precision) AND (value <= (1)::double precision)))
 );
 
@@ -45249,6 +45404,28 @@ COMMENT ON TABLE public.agent_schedule_health IS 'ADR-20261225110748: whether ea
 
 
 --
+-- Name: agent_scoring_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_scoring_days (
+    agent_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    graded integer DEFAULT 0 NOT NULL,
+    spent_millicents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_scoring_days_graded_check CHECK ((graded >= 0)),
+    CONSTRAINT agent_scoring_days_spent_millicents_check CHECK ((spent_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE agent_scoring_days; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_scoring_days IS 'ADR-20261222121500 amendment 8: runs graded and model spend of an agent''s automatic scoring, per UTC day.';
+
+
+--
 -- Name: agent_seller_pages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45554,6 +45731,7 @@ CREATE TABLE public.agent_versions (
     fanout jsonb,
     loop_limit integer,
     outcome_checks jsonb,
+    scoring jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
@@ -45595,6 +45773,13 @@ COMMENT ON COLUMN public.agent_versions.capability_policy IS 'ADR-20261027090016
 --
 
 COMMENT ON COLUMN public.agent_versions.loop_limit IS 'ADR-20261222121500 amendment 5: repeats after which a looping run''s model calls are refused; null never stops one.';
+
+
+--
+-- Name: COLUMN agent_versions.scoring; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_versions.scoring IS 'ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version''s runs; null grades none.';
 
 
 --
@@ -46158,9 +46343,15 @@ CREATE TABLE public.alert_rules (
     anomaly_episode_channels boolean,
     environment_scope_id uuid,
     agent_name text,
+    agent_score_name text,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_agent_metrics_chk CHECK (((metric <> ALL (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))))),
-    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
+    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text, 'agent_run_score_avg'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
+    CONSTRAINT alert_rules_agent_score_chk CHECK (
+CASE
+    WHEN (metric = 'agent_run_score_avg'::text) THEN ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['lt'::text, 'lte'::text])) AND ((threshold >= (0)::double precision) AND (threshold <= (1)::double precision)) AND ((agent_score_name IS NULL) OR (agent_score_name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)))
+    ELSE (agent_score_name IS NULL)
+END),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_cache_refresh_wakes_chk CHECK (((metric <> 'cache_refresh_wakes'::text) OR ((edge_rule_id IS NOT NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (1)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold)))),
@@ -46192,7 +46383,7 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR (metric = 'agent_run_score_avg'::text))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_rules_negative_margin_customers_chk CHECK (((metric <> 'negative_margin_customers'::text) OR ((event_subscription_id IS NULL) AND (edge_rule_id IS NULL) AND (action = 'webhook'::text) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (0)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
@@ -46210,6 +46401,13 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_window_chk CHECK ((window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text, '7d'::text, '15d'::text]))),
     CONSTRAINT alert_rules_workflow_notification_chk CHECK (((metric <> ALL (ARRAY['workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text])) OR (action = 'webhook'::text)))
 );
+
+
+--
+-- Name: COLUMN alert_rules.agent_score_name; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.alert_rules.agent_score_name IS 'ADR-20261222121500 amendment 8: the score an agent_run_score_avg rule averages; null averages every score.';
 
 
 --
@@ -49478,6 +49676,30 @@ CREATE TABLE public.app_verification_contracts (
 --
 
 COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.yaml contract (validated JSON) run against deployment candidates before promotion (ADR-20261122220000).';
+
+
+--
+-- Name: app_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_volume_attachments (
+    app_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT app_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE app_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.app_volume_attachments IS 'ADR-20261228093500 §1: named volumes an app attaches read-only.';
 
 
 --
@@ -54296,7 +54518,9 @@ CREATE TABLE public.database_vms (
     recovery_region text DEFAULT ''::text NOT NULL,
     restore_from_recovery boolean DEFAULT false NOT NULL,
     restore_timeline bigint DEFAULT 0 NOT NULL,
+    idle_timeout_seconds integer,
     CONSTRAINT database_vms_compute_quota_check CHECK (((compute_quota_unit_seconds IS NULL) OR (compute_quota_unit_seconds > 0))),
+    CONSTRAINT database_vms_idle_timeout_check CHECK (((idle_timeout_seconds IS NULL) OR ((idle_timeout_seconds >= 60) AND (idle_timeout_seconds <= 604800)))),
     CONSTRAINT database_vms_last_error_check CHECK (((last_error IS NULL) OR (last_error ~ '^[a-z_]{1,64}$'::text))),
     CONSTRAINT database_vms_major_history CHECK ((jsonb_typeof(major_history) = 'array'::text)),
     CONSTRAINT database_vms_mem_mib_check CHECK (((mem_mib >= 128) AND (mem_mib <= 65536))),
@@ -55613,6 +55837,30 @@ CREATE TABLE public.deployment_verification_queries (
 --
 
 COMMENT ON TABLE public.deployment_verification_queries IS 'Read-only SQL checks imaged hands to apid during candidate verification; result is row count and first value only (ADR-20261122220000).';
+
+
+--
+-- Name: deployment_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_volume_attachments (
+    deployment_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT deployment_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE deployment_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_volume_attachments IS 'ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.';
 
 
 --
@@ -63546,6 +63794,36 @@ COMMENT ON TABLE public.job_run_objects IS 'Objects selected by a prefix run (AD
 
 
 --
+-- Name: job_run_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_run_volume_attachments (
+    run_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    publishing_instance_id uuid,
+    output_manifest jsonb,
+    published_version_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_run_volume_attachments_check CHECK (((mode = 'rw'::text) OR (version_id IS NOT NULL))),
+    CONSTRAINT job_run_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_run_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_run_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_run_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_run_volume_attachments IS 'ADR-20261228093500 §4: the volume versions a job run reads or writes over.';
+
+
+--
 -- Name: job_runs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63679,6 +63957,33 @@ CREATE TABLE public.job_tasks (
     CONSTRAINT job_tasks_task_index_check CHECK ((task_index >= 0)),
     CONSTRAINT job_tasks_terminal_pair_chk CHECK ((((finished_at IS NULL) AND (status = ANY (ARRAY['queued'::text, 'claimed'::text]))) OR ((finished_at IS NOT NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timeout'::text, 'cancelled'::text, 'oom'::text])))))
 );
+
+
+--
+-- Name: job_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_volume_attachments (
+    job_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
+    CONSTRAINT job_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_volume_attachments IS 'ADR-20261228093500 §4: named volumes a job attaches.';
 
 
 --
@@ -83045,6 +83350,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     stored_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    job_run_id uuid,
     CONSTRAINT sandbox_named_volume_versions_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
@@ -83084,6 +83390,7 @@ CREATE TABLE public.sandbox_named_volumes (
     private_session_id uuid,
     fork_of_volume_id uuid,
     unsaved_writes boolean DEFAULT false NOT NULL,
+    writer_job_run_id uuid,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -90272,6 +90579,14 @@ ALTER TABLE ONLY public.agent_run_fanouts
 
 
 --
+-- Name: agent_run_gradings agent_run_gradings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_gradings
+    ADD CONSTRAINT agent_run_gradings_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_issues agent_run_issues_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90469,6 +90784,14 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_pkey PRIMARY KEY (agent_id);
+
+
+--
+-- Name: agent_scoring_days agent_scoring_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scoring_days
+    ADD CONSTRAINT agent_scoring_days_pkey PRIMARY KEY (agent_id, day);
 
 
 --
@@ -92405,6 +92728,22 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_app_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_mount_path_key UNIQUE (app_id, mount_path);
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_pkey PRIMARY KEY (app_id, volume_id);
 
 
 --
@@ -95341,6 +95680,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_mount_path_key UNIQUE (deployment_id, mount_path);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_pkey PRIMARY KEY (deployment_id, volume_id);
 
 
 --
@@ -99008,6 +99363,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_pkey PRIMARY KEY (run_id, volume_id);
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_mount_path_key UNIQUE (run_id, mount_path);
+
+
+--
 -- Name: job_runs job_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99029,6 +99400,22 @@ ALTER TABLE ONLY public.job_task_attempts
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_pkey PRIMARY KEY (run_id, task_index);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_mount_path_key UNIQUE (job_id, mount_path);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_pkey PRIMARY KEY (job_id, volume_id);
 
 
 --
@@ -111525,6 +111912,34 @@ CREATE INDEX agent_run_fanouts_workflow_idx ON public.agent_run_fanouts USING bt
 
 
 --
+-- Name: agent_run_gradings_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_agent_idx ON public.agent_run_gradings USING btree (agent_id, rubric_version, created_at DESC);
+
+
+--
+-- Name: agent_run_gradings_leased_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_leased_idx ON public.agent_run_gradings USING btree (account_id) WHERE ((state = 'pending'::text) AND (claimed_until IS NOT NULL));
+
+
+--
+-- Name: agent_run_gradings_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_pending_idx ON public.agent_run_gradings USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_run_gradings_turn_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_turn_idx ON public.agent_run_gradings USING btree (account_id, claimed_at DESC) WHERE (claimed_at IS NOT NULL);
+
+
+--
 -- Name: agent_run_issues_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111851,6 +112266,13 @@ CREATE INDEX agent_sandbox_task_calls_undelivered_idx ON public.agent_sandbox_ta
 --
 
 CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health USING btree (account_id);
+
+
+--
+-- Name: agent_scoring_days_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_scoring_days_account_idx ON public.agent_scoring_days USING btree (account_id, day);
 
 
 --
@@ -113524,6 +113946,13 @@ CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listene
 --
 
 CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
+
+
+--
+-- Name: app_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_volume_attachments_volume ON public.app_volume_attachments USING btree (volume_id);
 
 
 --
@@ -116020,6 +116449,20 @@ CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_ve
 --
 
 CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: deployment_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_version ON public.deployment_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: deployment_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_volume ON public.deployment_volume_attachments USING btree (volume_id);
 
 
 --
@@ -118963,6 +119406,27 @@ CREATE INDEX job_run_objects_task_idx ON public.job_run_objects USING btree (run
 
 
 --
+-- Name: job_run_volume_attachments_publishing; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_publishing ON public.job_run_volume_attachments USING btree (run_id) WHERE (publishing_instance_id IS NOT NULL);
+
+
+--
+-- Name: job_run_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_version ON public.job_run_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: job_run_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_volume ON public.job_run_volume_attachments USING btree (volume_id);
+
+
+--
 -- Name: job_runs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -119051,6 +119515,20 @@ CREATE INDEX job_tasks_run_idx ON public.job_tasks USING btree (run_id, task_ind
 --
 
 CREATE UNIQUE INDEX job_tasks_run_input_id_unique ON public.job_tasks USING btree (run_id, input_id) WHERE (input_id IS NOT NULL);
+
+
+--
+-- Name: job_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_volume_attachments_volume ON public.job_volume_attachments USING btree (volume_id);
+
+
+--
+-- Name: job_volume_attachments_writer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX job_volume_attachments_writer ON public.job_volume_attachments USING btree (job_id) WHERE (mode = 'rw'::text);
 
 
 --
@@ -131080,6 +131558,20 @@ CREATE TRIGGER deployment_registry_verification_immutable BEFORE INSERT OR DELET
 
 
 --
+-- Name: deployments deployment_require_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_require_volumes BEFORE UPDATE OF status ON public.deployments FOR EACH ROW WHEN (((old.status = 'superseded'::text) AND (new.status <> ALL (ARRAY['superseded'::text, 'failed'::text, 'cancelled'::text])))) EXECUTE FUNCTION public.require_deployment_volumes();
+
+
+--
+-- Name: deployments deployment_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_resolve_volumes AFTER INSERT ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.resolve_deployment_volumes();
+
+
+--
 -- Name: project_release_sets deployment_rollout_stage_graph; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -133012,10 +133504,31 @@ CREATE TRIGGER issue_split_rule_guard BEFORE INSERT OR UPDATE ON public.issue_sp
 
 
 --
+-- Name: job_runs job_run_delete_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_delete_volumes BEFORE DELETE ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
 -- Name: jobs job_run_image_snapshot_binding; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER job_run_image_snapshot_binding AFTER UPDATE OF image_storage_key ON public.jobs FOR EACH ROW EXECUTE FUNCTION public.bind_job_run_image_snapshot();
+
+
+--
+-- Name: job_runs job_run_release_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_release_volumes AFTER UPDATE OF aggregate_status ON public.job_runs FOR EACH ROW WHEN (((new.aggregate_status <> ALL (ARRAY['queued'::text, 'running'::text])) AND (old.aggregate_status IS DISTINCT FROM new.aggregate_status))) EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
+-- Name: job_runs job_run_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_resolve_volumes AFTER INSERT ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.resolve_job_run_volumes();
 
 
 --
@@ -139253,6 +139766,14 @@ ALTER TABLE ONLY public.agent_run_fanouts
 
 
 --
+-- Name: agent_run_gradings agent_run_gradings_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_gradings
+    ADD CONSTRAINT agent_run_gradings_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_issues agent_run_issues_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139570,6 +140091,14 @@ ALTER TABLE ONLY public.agent_schedule_health
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_scoring_days agent_scoring_days_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scoring_days
+    ADD CONSTRAINT agent_scoring_days_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
 
 
 --
@@ -142258,6 +142787,30 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --
@@ -145762,6 +146315,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -149701,6 +150270,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: job_runs job_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -149762,6 +150347,30 @@ ALTER TABLE ONLY public.job_tasks
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --
