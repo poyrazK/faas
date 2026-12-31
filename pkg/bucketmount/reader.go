@@ -97,7 +97,7 @@ func (r *Reader) Start(ctx context.Context) error {
 		return nil
 	}
 	r.mu.Lock()
-	s := r.fetchLocked(0, true)
+	s := r.fetchLocked(0, true) //nolint:contextcheck // the request outlives this read; Close ends it
 	r.mu.Unlock()
 	return s.wait(ctx, 1)
 }
@@ -130,10 +130,10 @@ func (r *Reader) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
 		}
 		s := r.findLocked(at)
 		if s == nil {
-			s = r.fetchLocked(at, true)
+			s = r.fetchLocked(at, true) //nolint:contextcheck // the request outlives this read; Close ends it
 		}
 		s.readers++
-		r.advanceLocked(at, int64(len(p)-n))
+		r.advanceLocked(at, int64(len(p)-n)) //nolint:contextcheck // the request outlives this read; Close ends it
 		r.mu.Unlock()
 
 		want := min(int64(len(p)-n), s.off+s.size-at)

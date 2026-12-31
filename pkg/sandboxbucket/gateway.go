@@ -96,17 +96,17 @@ func (g *Gateway) ServeBucket(w http.ResponseWriter, r *http.Request, h sandboxp
 		status, result := http.StatusServiceUnavailable, "error"
 		if errors.Is(err, errDenied) {
 			status, result = http.StatusForbidden, "denied"
-			g.record(m, api.SandboxBucketErrorDenied)
+			g.record(m, api.SandboxBucketErrorDenied) //nolint:contextcheck // recorded even when the guest hangs up
 		} else if r.Context().Err() == nil {
 			g.log.Warn("sandbox bucket read", "sandbox_id", h.SandboxID, "mount", read.position, "err", err)
-			g.record(m, api.SandboxBucketErrorUnavailable)
+			g.record(m, api.SandboxBucketErrorUnavailable) //nolint:contextcheck // recorded even when the guest hangs up
 		}
 		http.Error(w, http.StatusText(status), status)
 		g.metrics.observe(op, result, 0, time.Since(started))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-	result, n := g.answer(w, m, resp)
+	result, n := g.answer(w, m, resp) //nolint:contextcheck // recorded even when the guest hangs up
 	g.metrics.observe(op, result, n, time.Since(started))
 }
 
