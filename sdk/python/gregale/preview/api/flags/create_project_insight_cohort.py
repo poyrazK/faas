@@ -105,9 +105,9 @@ def sync_detailed(
 ) -> Response[InsightCohort | Problem]:
     """Save a cohort.
 
-     Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
-    analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+     Members are computed within a minute, then hourly. Events sent with a browser key do not count. At
+    most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan
+    (Hobby 1,000, Pro 10,000, Scale 100,000).
 
     Args:
         slug (str):
@@ -147,9 +147,9 @@ def sync(
 ) -> InsightCohort | Problem | None:
     """Save a cohort.
 
-     Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
-    analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+     Members are computed within a minute, then hourly. Events sent with a browser key do not count. At
+    most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan
+    (Hobby 1,000, Pro 10,000, Scale 100,000).
 
     Args:
         slug (str):
@@ -184,9 +184,9 @@ async def asyncio_detailed(
 ) -> Response[InsightCohort | Problem]:
     """Save a cohort.
 
-     Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
-    analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+     Members are computed within a minute, then hourly. Events sent with a browser key do not count. At
+    most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan
+    (Hobby 1,000, Pro 10,000, Scale 100,000).
 
     Args:
         slug (str):
@@ -224,9 +224,9 @@ async def asyncio(
 ) -> InsightCohort | Problem | None:
     """Save a cohort.
 
-     Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
-    analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+     Members are computed within a minute, then hourly. Events sent with a browser key do not count. At
+    most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan
+    (Hobby 1,000, Pro 10,000, Scale 100,000).
 
     Args:
         slug (str):
