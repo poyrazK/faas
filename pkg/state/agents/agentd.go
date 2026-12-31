@@ -609,6 +609,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
+	if err := s.announceReply(ctx, tx, accountID, runID); err != nil {
+		return err
+	}
 	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
 }
 

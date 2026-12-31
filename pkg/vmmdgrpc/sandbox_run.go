@@ -2140,6 +2140,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
+	ctx = fcvm.WithSandboxConnectBudget(ctx)
 	if exec {
 		out, err := s.runExecAction(ctx, wake, a)
 		if err != nil {
@@ -2286,7 +2287,7 @@ func (s *Server) copyGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest
 	if !ok || s.sandboxStorage == nil {
 		return 0
 	}
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return 0
 	}

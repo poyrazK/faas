@@ -79,9 +79,7 @@ func (c *LocalCacheBackend) tierLocked(key string) int {
 // LocalEntries lists the blobs this node holds in its cache, without asking
 // the parent: what is on this disk, not what shared storage has.
 func (c *LocalCacheBackend) LocalEntries() ([]CachedEntry, error) {
-	c.mu.Lock()
-	entries, err := c.snapshotCacheLocked()
-	c.mu.Unlock()
+	entries, err := c.walkCache()
 	if err != nil {
 		return nil, err
 	}
@@ -109,14 +107,15 @@ func (c *LocalCacheBackend) EvictLocal(key string) error {
 // tenth of the budget. A full cache, where a re-fetch would only evict
 // another entry (the ADR-063 loop), never has room.
 func (c *LocalCacheBackend) RoomToRefetch(minMargin int64) (bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	margin := max(minMargin, c.maxBytes/10)
-	entries, err := c.snapshotCacheLocked()
+	entries, err := c.walkCache()
 	if err != nil {
 		return false, err
 	}
-	if newCacheFootprint(entries).total()+margin > c.maxBytes {
+	used := newCacheFootprint(entries).total()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	margin := max(minMargin, c.maxBytes/10)
+	if used+margin > c.maxBytes {
 		return false, nil
 	}
 	if c.minFreeBytes > 0 {
