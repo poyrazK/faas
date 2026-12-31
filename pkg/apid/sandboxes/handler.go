@@ -30,6 +30,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
+	"github.com/onebox-faas/faas/pkg/sandboxbucket"
 	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -174,6 +175,11 @@ type Handler struct {
 	// FAAS_SANDBOX_PRIVATE_GROUPS: they admit private.apps and private.group
 	// (ADR-20261223130000 §5).
 	PrivateApps, PrivateGroups bool
+	// BucketMounts is FAAS_SANDBOX_BUCKET_MOUNTS: sessions may read the
+	// account's buckets as folders (ADR-20261231182920 §9).
+	BucketMounts bool
+	// IssueBucketCredential makes a short-lived credential for a folder.
+	IssueBucketCredential func(ctx context.Context, g agentstore.SandboxBucketGrant) (sandboxbucket.Credential, error)
 	// Connectors is FAAS_SANDBOX_CONNECTORS: sessions may reach services of the
 	// account's own network through a connector (ADR-20261226073706).
 	// ConnectorStatus asks bridged which connectors run.
@@ -606,6 +612,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob := h.privateOff(body.Private); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
+	if len(body.Buckets) > 0 && !h.BucketMounts {
+		return agentstore.SandboxAdmission{}, api.ErrSandboxBucketsDisabled()
+	}
 	admission, prob := h.admission(ctx, acct, *body)
 	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {
@@ -629,6 +638,9 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	}
 	if prob == nil {
 		prob = h.privateAccess(r, body.Private, &admission)
+	}
+	if prob == nil {
+		prob = bucketAccess(r, acct, body, &admission)
 	}
 	if prob == nil && body.Template != "" {
 		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
@@ -661,7 +673,7 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
 	if src.Pull == api.ImageRunPullAlways {
-		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 {
+		if a.CLIApp != "" || a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers)+len(a.Private.Connectors) > 0 || len(a.Buckets) > 0 {
 			return protectedSandboxPullAlways()
 		}
 		if a.WorkspaceSnapshotID != "" {
@@ -1087,6 +1099,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
 	out.Private = privateView(sb.Private)
+	out.Buckets = bucketsView(sb.Buckets)
 	out.Record, out.MaxActions = sb.Record, sb.MaxActions
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
@@ -1143,6 +1156,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.ErrSandboxNameInUse(taken.Name)
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
+	case bucketStoreProblem(err) != nil:
+		return bucketStoreProblem(err)
 	case privateStoreProblem(err) != nil:
 		return privateStoreProblem(err)
 	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):

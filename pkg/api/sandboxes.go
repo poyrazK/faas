@@ -457,6 +457,9 @@ type CreateSandboxRequest struct {
 	// read-write, or a stored version read-only. At most
 	// SandboxVolumeAttachMax.
 	Volumes []SandboxVolumeAttach `json:"volumes,omitempty"`
+	// Buckets are buckets of the account the session reads as folders,
+	// read-only (ADR-20261231182920). At most SandboxBucketMountsMax.
+	Buckets []SandboxBucket `json:"buckets,omitempty"`
 	// Template boots the session from a sandbox template's newest finished
 	// build in place of a preset or image.
 	Template string `json:"template,omitempty"`
@@ -1398,6 +1401,9 @@ type Sandbox struct {
 	// Volumes are the named volumes the session attached at create
 	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
 	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
+	// Buckets are the buckets the session reads as folders
+	// (ADR-20261231182920), on GET /v1/sandboxes/{id} only.
+	Buckets []SandboxBucket `json:"buckets,omitempty"`
 	// CreatedByKeyID is the API key that created the session; absent for a
 	// sign-in (ADR-20261209153953 §1).
 	CreatedByKeyID string `json:"created_by_key_id,omitempty"`

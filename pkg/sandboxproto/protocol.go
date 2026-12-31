@@ -164,6 +164,11 @@ const (
 	// PrivateHostPort. Sent again, it replaces the names. Only vmmd sends
 	// it, after the boot or restore and before docker_start.
 	OpPrivateStart = "private_start"
+	// OpBucketsMount shows the session's buckets as folders
+	// (ADR-20261231182920 §4). Sent again after a restore, it keeps the
+	// folders and forgets the names they remember. Only vmmd sends it,
+	// before Docker and any command.
+	OpBucketsMount = "buckets_mount"
 	// OpSessionState reports what of the session would outlive a capture
 	// other sessions restore (ADR-20261209094558 §1.2): how many session
 	// environment variables are set, never their names or values. Only vmmd
@@ -190,7 +195,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart || op == OpPrivateStart ||
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart || op == OpPrivateStart || op == OpBucketsMount ||
 		op == OpSessionState || op == OpSync || op == OpFsUsage || op == OpAwakeWait
 }
 
@@ -362,6 +367,8 @@ type Request struct {
 	// PrivateDomains are private_start's names: <app>.internal,
 	// <app>.<environment>.internal and api.SandboxPrivateGroupWildcard.
 	PrivateDomains []string `json:"private_domains,omitempty"`
+	// BucketMounts are buckets_mount's folders.
+	BucketMounts []BucketMount `json:"bucket_mounts,omitempty"`
 	// Chunked asks file_fetch to send large files as chunk lists.
 	Chunked bool `json:"chunked,omitempty"`
 	// Passive marks a file_watch that is not the session's activity
@@ -625,6 +632,8 @@ func (r Request) Validate() error {
 		if !validPrivateDomains(r.PrivateDomains) {
 			err = errors.New("private_domains must be private names")
 		}
+	case OpBucketsMount:
+		err = ValidBucketMounts(r.BucketMounts)
 	case OpSessionState, OpFsUsage:
 	case OpAwakeWait:
 		err = positive("wait_ms", r.WaitMillis, MaxAwakeWaitMillis)

@@ -52,6 +52,9 @@ type SandboxStore interface {
 	// SandboxPrivateDomains are the names a session may call
 	// (ADR-20261223130000 §2).
 	SandboxPrivateDomains(ctx context.Context, id string) ([]string, error)
+	// SandboxBucketMounts are the bucket folders the guest shows
+	// (ADR-20261231182920).
+	SandboxBucketMounts(ctx context.Context, id string) ([]agentstore.SandboxBucketMount, error)
 	FinishSandbox(ctx context.Context, id, token, state, code, message string) error
 	PauseLostSandbox(ctx context.Context, id, token string, retention time.Duration) (bool, error)
 	ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error)
@@ -285,6 +288,9 @@ const (
 	// sandboxOutcomePrivate: the guest could not start the session's
 	// private access (ADR-20261223130000 §2).
 	sandboxOutcomePrivate = "private_unavailable"
+	// sandboxOutcomeBucket: the guest could not show one of the session's
+	// buckets as a folder (ADR-20261231182920).
+	sandboxOutcomeBucket = "bucket_unavailable"
 	// sandboxOutcomeTaskDone and sandboxOutcomeTaskFailed end a sandbox
 	// task (ADR-20261116182615 §3): its command ran, or could not, or never
 	// reported within its timeout.
@@ -676,6 +682,11 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
 		return
 	}
+	if start.BucketMounts, err = s.bucketMounts(ctx, claim.ID); err != nil {
+		s.log.Warn("agentd: sandbox start waits for its buckets", "sandbox_id", claim.ID, "err", err)
+		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
+		return
+	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
@@ -864,6 +875,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// As for Docker: it stays paused and shows why (ADR-20261223130000 §2).
 		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomePrivate,
 			Message: "private access did not start: " + privateRefused(recvErr).Detail})
+	case claim.Resuming && !ready && bucketRefused(recvErr) != nil:
+		s.returnResume(ctx, claim, false, recvErr, &agentstore.SandboxRefusal{Code: sandboxOutcomeBucket,
+			Message: "a bucket folder did not start: " + bucketRefused(recvErr).Detail})
 	case claim.Resuming && !ready:
 		// A resume that never booted goes back to paused with its capture; a
 		// refused one waits for the next request.
@@ -886,6 +900,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeDocker, "Docker did not start: " + dockerRefused(recvErr).Detail})
 	case privateRefused(recvErr) != nil:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomePrivate, "private access did not start: " + privateRefused(recvErr).Detail})
+	case bucketRefused(recvErr) != nil:
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeBucket, "a bucket folder did not start: " + bucketRefused(recvErr).Detail})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -928,6 +944,28 @@ func privateRefused(err error) *api.Problem {
 		return nil
 	}
 	return p
+}
+
+// bucketRefused is the problem of a boot whose guest could not show one of the
+// session's buckets (ADR-20261231182920), or nil.
+func bucketRefused(err error) *api.Problem {
+	p, ok := grpcerr.FromStatus(err)
+	if !ok || p == nil || p.Code != api.CodeSandboxBucketUnavailable {
+		return nil
+	}
+	return p
+}
+
+func (s *Sandboxes) bucketMounts(ctx context.Context, id string) ([]*scheddpb.SandboxRunBucketMount, error) {
+	mounts, err := s.store.SandboxBucketMounts(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var out []*scheddpb.SandboxRunBucketMount
+	for _, m := range mounts {
+		out = append(out, &scheddpb.SandboxRunBucketMount{Position: int32(m.Position), MountPath: m.MountPath}) //nolint:gosec // G115: at most SandboxBucketMountsPerSession.
+	}
+	return out, nil
 }
 
 // receive handles schedd's events until the stream ends.

@@ -14,12 +14,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxcalls"
+	"github.com/onebox-faas/faas/pkg/sandboxbucket"
 	"github.com/onebox-faas/faas/pkg/sandboxconnector"
 	"github.com/onebox-faas/faas/pkg/sandboxprivate"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,6 +54,11 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 		Grace:   drain.DrainGrace,
 		Log:     log,
 	}
+	if buckets, err := newSandboxBuckets(deps, log); err != nil {
+		log.Error("sandbox bucket folders are unavailable on this node", "err", err)
+	} else {
+		srv.Bucket = buckets.ServeBucket
+	}
 	ln, err := listenSandboxCalls(sandboxprivate.DefaultSocket)
 	if err != nil {
 		log.Error("sandbox private calls are unavailable on this node", "err", err)
@@ -74,6 +82,20 @@ func startSandboxCalls(ctx context.Context, deps runDeps, services *gateway.Serv
 			return drainCtx.Err()
 		}
 	}
+}
+
+// newSandboxBuckets reads sessions' bucket folders through the node's storage
+// gateway, the one the environment branch relay uses (ADR-20261231182920 §3).
+func newSandboxBuckets(deps runDeps, log *slog.Logger) (*sandboxbucket.Gateway, error) {
+	storage, err := objectRelayUpstream(os.Getenv(environmentBranchObjectRelayUpstreamEnv))
+	if err != nil {
+		return nil, err
+	}
+	var reg prometheus.Registerer
+	if deps.opsMetrics != nil {
+		reg = deps.opsMetrics.Registry()
+	}
+	return sandboxbucket.New(agentstore.New(deps.pool), apidBase(deps.apidLoopback), "http://"+storage, sandboxbucket.NewMetrics(reg), log), nil
 }
 
 // sandboxConnectorTickets writes a ticket for one connection of a session.

@@ -1,6 +1,7 @@
 # ADR-20261231182920: Mount a bucket as a read-only folder in a sandbox
 
-- **Status:** proposed, nothing built
+- **Status:** accepted (owner 2026-12-31); built, off behind
+  `FAAS_SANDBOX_BUCKET_MOUNTS`
 - **Date:** 2026-12-31
 - **Builds on:** ADR-20261223130000 (private calls: the vsock relay and the
   identity vmmd adds), ADR-20261122191423 and ADR-20261208152756 (short-lived
@@ -46,22 +47,25 @@ Owner decisions, 2026-12-31:
   session cannot mount one.
 - It works in every network mode, `none` included, and opens no network.
 - Mounts are fixed at create. A batch create gives each session the same ones.
-- CLI: `gregale sandbox session create --bucket research/datasets/imagenet/:/data`,
-  with `--bucket-environment` for another environment than production.
+- CLI: `gregale sandbox session create --bucket research/datasets/imagenet/:/data`.
+  `research@staging/datasets:/data` names another environment than production, as
+  `--private-app` does.
 
 ### 2. Who may mount, and who may enter
 
-- Creating the session needs `storage:read` and read access to the bucket,
-  besides `sandboxes:write`.
+- Creating the session needs `apps:read` and `storage:read`, besides
+  `sandboxes:write`. The app is a personal one of the account.
 - **Entering it needs `storage:read` too:** connect, run, files, open ports,
   network changes. Otherwise a key with only `sandboxes:write` could read a
-  bucket through a session somebody else made. The session row carries
-  `requires_storage_read`, checked where `requires_app_read` is.
-- The mark follows the data, as `requires_app_read` does: a workspace snapshot
-  or volume version saved from such a session has it, and so does a session
-  that starts from one.
-- A sandbox group does not lend the access: a session with a bucket is
-  reachable only from sessions that carry the mark.
+  bucket through a session somebody else made. It is
+  checked where the session's identity is, from its mounts.
+- The session is also marked `requires_app_read`, the existing mark for sessions
+  that hold an app's data, instead of a second mark of its own. The mark follows
+  the data: a workspace snapshot or volume version saved from the session has it,
+  and so does a session that starts from one. Using such a copy therefore needs
+  `apps:read` but not `storage:read`.
+- A sandbox group does not lend the access: a marked session is reachable only
+  from marked sessions.
 - The grant follows its issuer. When the API key that made it is revoked,
   expires or loses `storage:read`, reads stop.
 - Such a session cannot be published as a tool in the first version.
@@ -93,16 +97,17 @@ process -> kernel FUSE -> mount helper (guest) -> vsock -> vmmd
 - Revoking takes effect within the gateway's existing credential cache time.
   Bytes the guest has already read stay in its memory.
 
-A node without the storage gateway cannot serve a mount. schedd places these
-sessions only on nodes that report one, and the boot fails with
-`sandbox_bucket_unavailable` otherwise.
+Every compute node already runs the storage gateway on loopback
+(ADR-20261031122757), so schedd places these sessions like any other. Where it
+does not answer, reads fail as "unavailable" and the session shows it.
 
 ### 4. The mount helper
 
 - It is the guest-init binary started again as its own process, one per mount,
   before any customer command. If it dies, reads of that folder fail; PID 1 and
-  the session go on, and guest-init starts it again on the same `/dev/fuse`
-  descriptor.
+  the session go on, and guest-init unmounts the folder and mounts it anew. Files
+  open at that moment fail, and a container that had bound the folder has to
+  start again.
 - guest kernels already have `CONFIG_FUSE_FS=y` and guest-init already makes
   `/dev/fuse` for builds.
 - It uses a Go FUSE library rather than our own protocol code, subject to
@@ -110,9 +115,8 @@ sessions only on nodes that report one, and the boot fails with
 - The mount is `ro,nosuid,nodev,allow_other,default_permissions`. Files are
   0444, directories 0555, owned by the sandbox user. Docker containers in the
   session can bind it.
-- guest-init itself never opens a path on the mount. Its file API passes these
-  paths to a child process with a time limit, so a slow store cannot hold up
-  PID 1.
+- The file API reads the folder like any other path, each request in its own
+  goroutine; a slow store holds up that request and not PID 1.
 
 ### 5. How it behaves as a filesystem
 
@@ -130,7 +134,8 @@ seconds), so a new object can take that long to appear, and so can a missing
 one. Opening a file fetches its first block, which also gives its current ETag,
 so a small file costs one request. Every later read of the open file sends `If-Match` with it: if the object is replaced or deleted meanwhile, the
 read fails with `ESTALE`, never a mix of two versions. Opened again with the
-same ETag, a file is served from the guest's page cache.
+same ETag, a file is served from the guest's page cache; within 60 seconds of the
+last check it is opened without a request.
 
 **Reads.** At least `SandboxBucketReadMinBytes` (1 MiB) per request. Sequential
 reads grow to 8 MiB, with 4 at a time. The helper keeps no cache of its own:
@@ -168,7 +173,7 @@ answer, 1,000 per request, so `ls -l` makes no request per file.
 
 ### 7. Limits
 
-In `pkg/api/limits.go`, proposed:
+In `pkg/api/limits.go`:
 
 | Limit | Free / Hobby / Pro / Scale |
 |---|---|
@@ -196,8 +201,6 @@ so read-ahead costs egress.
   `last_error_at`.
 - `sandbox_bucket_tickets`: `ticket_sha256`, `sandbox_id`, `position`,
   `instance_id`, `expires_at`.
-- `sandbox_sessions.requires_storage_read`, and the same column on workspace
-  snapshots and named volume versions.
 - `object_storage_workload_credentials.sandbox_id`, with its caller check
   extended to a third kind, added `NOT VALID` and validated separately.
 
@@ -216,10 +219,10 @@ Slices:
    resume in the middle of a read. Stop and return to the block-device
    alternative below if sequential reads are under 100 MB/s or resume loses a
    read.
-2. Grants, `requires_storage_read` everywhere it applies, credential issue and
-   resolve.
+2. Grants, the checks on entry, credential issue and resolve.
 3. The vsock relay, gatewayd-internal, limits and metrics.
-4. guest-init, forks, API, CLI, SDKs and docs.
+4. guest-init, forks, API, CLI and docs. The SDKs take `buckets` when the switch
+   goes on, as for private calls.
 5. A real-VM test, then a `sandbox_bucket_mount` journey.
 
 Metrics: `gateway_sandbox_bucket_requests_total{op,result}`,

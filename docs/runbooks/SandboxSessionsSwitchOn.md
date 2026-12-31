@@ -770,6 +770,26 @@ A restart of faas-bridged or apid drops every open connection; connectors
 reconnect within seconds. To turn it off, set the variable to false and
 converge: new sessions cannot name connectors, and running ones lose them.
 
+## 16. Bucket folders
+
+ADR-20261231182920. Before turning them on, every node's vmmd, schedd, agentd,
+gatewayd-internal and s3-gatewayd run a release that carries them, and the
+runtime of that release is staged: an older guest refuses the folders and the
+session fails with `bucket_unavailable`. Object storage must be on, with
+s3-gatewayd on every sandbox node's loopback.
+
+Set `faas_sandbox_bucket_mounts: true` in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+apid gets `FAAS_SANDBOX_BUCKET_MOUNTS=1`.
+
+Verify: the `bucket_folder` step of `TestSandboxes`, then
+`gateway_sandbox_bucket_requests_total` on the node. `result="unavailable"` or
+`result="error"` there means the node's s3-gatewayd or apid did not answer;
+`gateway_sandbox_bucket_throttled_total` counts reads that waited.
+
+To turn it off, set the variable to false and converge: new sessions cannot name
+buckets, and running ones keep theirs until they end.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions

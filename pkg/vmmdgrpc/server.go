@@ -2746,6 +2746,9 @@ func toProblem(err error) *api.Problem {
 	if pe := (*fcvm.SandboxPrivateError)(nil); errors.As(err, &pe) {
 		return api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", pe.Detail)
 	}
+	if be := (*fcvm.SandboxBucketError)(nil); errors.As(err, &be) {
+		return api.NewProblem(409, api.CodeSandboxBucketUnavailable, "Bucket folder unavailable", be.Detail)
+	}
 	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
 		return api.NewProblem(503, api.CodeCapacity,
 			"Dedicated egress unavailable", "the node could not send the session from its dedicated egress address")

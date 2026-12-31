@@ -159,6 +159,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	if script == "private-refused" && start.GetResume() != nil {
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", "this node's sandbox guest cannot give private access yet"))
 	}
+	if script == "bucket-refused" && start.GetResume() != nil {
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxBucketUnavailable, "Bucket folder unavailable", "/data could not be mounted"))
+	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
 	}

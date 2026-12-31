@@ -112,6 +112,11 @@ func main() {
 	if len(os.Args) > 0 && os.Args[0] == appUlimitHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runUlimitExecHelper(os.Args[1:]))
 	}
+	// Nor does the process behind a sandbox's bucket folder
+	// (ADR-20261231182920 §4).
+	if len(os.Args) > 0 && os.Args[0] == bucketMountHelperArg0 && os.Getpid() != 1 {
+		os.Exit(runBucketMountHelper(os.Args[1:]))
+	}
 	// Nor does a debug session's helper (ADR-20261117070620).
 	if len(os.Args) > 0 && os.Args[0] == appTaskDebugHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runAppTaskDebugHelper(os.Args[1:]))

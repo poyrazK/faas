@@ -743,6 +743,8 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 
 A session can call internal apps that allow it, and sessions of a named group can reach each other on any TCP port, in every network mode. A session can also reach services of your own network through a connector you run there. See [Call apps and other sandboxes privately](sandbox-private-calls.md).
 
+A session can show one of your buckets as a read-only folder, without a storage key in the sandbox. See [Read a bucket as a folder in a sandbox](sandbox-buckets.md).
+
 ## Reach your own hosts and ports
 
 On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:

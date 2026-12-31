@@ -51,6 +51,11 @@ type ObjectWorkloadCredential struct {
 	JobRunID       string
 	TaskIndex      int
 	WriteKeyPrefix string
+	// SandboxID is the sandbox session a bucket folder's credential was
+	// issued to (ADR-20261231182920 §3); such a credential has no CallerAppID,
+	// is read-only, and resolves only while the session runs on InstanceID and
+	// still has the folder.
+	SandboxID string
 }
 
 // ObjectWorkloadCredentialStore issues and sweeps workload credentials.
@@ -77,9 +82,11 @@ func validObjectS3Permission(p string) bool {
 }
 
 func validObjectWorkloadCredential(c ObjectWorkloadCredential) bool {
-	caller := (validUUID(c.CallerAppID) && c.JobRunID == "" && c.TaskIndex == 0 && c.WriteKeyPrefix == "") ||
-		(c.CallerAppID == "" && validUUID(c.JobRunID) && c.TaskIndex >= 0 && c.BindingID == "" &&
-			len(c.WriteKeyPrefix) <= 512 && !strings.HasPrefix(c.WriteKeyPrefix, "/"))
+	caller := (validUUID(c.CallerAppID) && c.JobRunID == "" && c.TaskIndex == 0 && c.WriteKeyPrefix == "" && c.SandboxID == "") ||
+		(c.CallerAppID == "" && validUUID(c.JobRunID) && c.TaskIndex >= 0 && c.BindingID == "" && c.SandboxID == "" &&
+			len(c.WriteKeyPrefix) <= 512 && !strings.HasPrefix(c.WriteKeyPrefix, "/")) ||
+		(c.CallerAppID == "" && validUUID(c.SandboxID) && c.JobRunID == "" && c.TaskIndex == 0 && c.BindingID == "" && c.WriteKeyPrefix == "" &&
+			c.Permission == ObjectBucketPermissionRead)
 	return validUUID(c.ID) && validUUID(c.AccountID) && validUUID(c.BucketID) && caller &&
 		c.InstanceID != "" && len(c.InstanceID) <= 128 &&
 		strings.HasPrefix(c.AccessKeyID, ObjectWorkloadCredentialAccessKeyPrefix) && len(c.AccessKeyID) == 20 &&
@@ -96,7 +103,7 @@ func validObjectWorkloadCredential(c ObjectWorkloadCredential) bool {
 func objectWorkloadAsS3Credential(c ObjectWorkloadCredential, bucket ObjectBucket) ObjectS3Credential {
 	managedApp := c.CallerAppID
 	if managedApp == "" {
-		// A job task's credential acts for the bucket's own app: still a
+		// A job task's or sandbox session's credential acts for the bucket's own app: still a
 		// compute-style key, so it never reaches bucket settings.
 		managedApp = bucket.AppID
 	}
@@ -127,6 +134,14 @@ func (s *PgStore) CreateObjectWorkloadCredential(ctx context.Context, c ObjectWo
 			KeyPrefix: prefix, CreatedAt: pgtype.Timestamptz{Time: c.CreatedAt.UTC(), Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: c.ExpiresAt.UTC(), Valid: true},
 			JobRunID: mustPgUUID(c.JobRunID), TaskIndex: pgtype.Int4{Int32: int32(c.TaskIndex), Valid: true},
 			WriteKeyPrefix: pgtype.Text{String: c.WriteKeyPrefix, Valid: c.WriteKeyPrefix != ""},
+		}))
+	}
+	if c.SandboxID != "" {
+		return mapErr(sqlc.New().ObjectWorkloadSandboxCredentialInsert(ctx, s.pool, sqlc.ObjectWorkloadSandboxCredentialInsertParams{
+			ID: mustPgUUID(c.ID), AccountID: mustPgUUID(c.AccountID), BucketID: mustPgUUID(c.BucketID),
+			InstanceID: c.InstanceID, AccessKeyID: c.AccessKeyID, SecretSealed: c.SecretSealed, Kid: c.KID,
+			KeyPrefix: prefix, CreatedAt: pgtype.Timestamptz{Time: c.CreatedAt.UTC(), Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: c.ExpiresAt.UTC(), Valid: true},
+			SandboxID: mustPgUUID(c.SandboxID),
 		}))
 	}
 	return mapErr(sqlc.New().ObjectWorkloadCredentialInsert(ctx, s.pool, sqlc.ObjectWorkloadCredentialInsertParams{
@@ -224,7 +239,7 @@ func (s *PgStore) resolveObjectWorkloadCredential(ctx context.Context, accessKey
 		ID: pgUUIDString(row.ID), AccountID: pgUUIDString(row.AccountID), BucketID: pgUUIDString(row.BucketID), CallerAppID: pgUUIDString(row.CallerAppID),
 		AccessKeyID: row.AccessKeyID, SecretSealed: row.SecretSealed, KID: row.Kid, Permission: row.Permission, KeyPrefix: row.KeyPrefix,
 		CreatedAt: row.CreatedAt.Time, ExpiresAt: row.ExpiresAt.Time, BindingID: pgUUIDStringNullable(row.BindingID),
-		JobRunID: pgUUIDStringNullable(row.JobRunID), WriteKeyPrefix: row.WriteKeyPrefix,
+		JobRunID: pgUUIDStringNullable(row.JobRunID), WriteKeyPrefix: row.WriteKeyPrefix, SandboxID: pgUUIDStringNullable(row.SandboxID),
 	}
 	if !row.CallerAppID.Valid {
 		c.CallerAppID = ""
@@ -333,6 +348,11 @@ func (m *MemStore) RegrantObjectWorkloadCredentials(_ context.Context, callerApp
 func (m *MemStore) workloadCredentialHolderLiveLocked(c ObjectWorkloadCredential) bool {
 	if c.JobRunID != "" {
 		return m.jobTaskCredentialHolderLiveLocked(c)
+	}
+	if c.SandboxID != "" {
+		// Sandbox sessions live in the agent store (pkg/state/agents), which
+		// has no in-memory form: only Postgres can say one still runs.
+		return false
 	}
 	app, ok := m.apps[c.CallerAppID]
 	if !ok || app.Status == AppDeleted {

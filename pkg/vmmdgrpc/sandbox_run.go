@@ -1479,6 +1479,14 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.PrivateDomains = domains
 	}
+	if mounts := start.GetBucketMounts(); len(mounts) > 0 {
+		for _, m := range mounts {
+			wake.BucketMounts = append(wake.BucketMounts, sandboxproto.BucketMount{Position: int(m.GetPosition()), MountPath: m.GetMountPath()})
+		}
+		if err := sandboxproto.ValidBucketMounts(wake.BucketMounts); err != nil {
+			return fcvm.SandboxWakeRequest{}, invalid(err.Error())
+		}
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

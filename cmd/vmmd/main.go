@@ -1919,6 +1919,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err := mgr.RegisterSandboxPrivateRelay(ctx, jailer, nodeID, dialSandboxPrivate); err != nil {
 			return fmt.Errorf("register sandbox private relay: %w", err)
 		}
+		if err := mgr.RegisterSandboxBucketRelay(ctx, jailer, nodeID, dialSandboxPrivate); err != nil {
+			return fmt.Errorf("register sandbox bucket relay: %w", err)
+		}
 	}
 	// ADR-20261207161113 §6: Docker sessions pull Docker Hub through a
 	// node-local cache on their vsock.

@@ -143,6 +143,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("private_app_connects_to_session", j.keepingMainAlive(j.privateCaller))
 	s.check("private_group", j.keepingMainAlive(j.privateGroup))
 	s.check("connector", j.keepingMainAlive(j.connector))
+	s.check("bucket_folder", j.keepingMainAlive(j.bucketFolder))
 	s.check("sdk_download", j.sdkDownload)
 	s.check("checkpoint_volume_gating", j.storageGating)
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))

@@ -6864,6 +6864,62 @@ func (q *Queries) AttachSandboxCheckpointVolumes(ctx context.Context, db DBTX, a
 	return result.RowsAffected(), nil
 }
 
+const authorizeSandboxBucketRead = `-- name: AuthorizeSandboxBucketRead :execrows
+INSERT INTO sandbox_bucket_tickets (ticket_sha256, sandbox_id, position, instance_id, expires_at)
+SELECT $1::bytea, sb.id, m.position, $2::text, now() + make_interval(secs => $3::integer)
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_bucket_mounts m ON m.sandbox_id=sb.id AND m.position=$4::smallint
+  JOIN object_buckets b ON b.id=m.bucket_id AND b.account_id=sb.account_id AND b.state='ready'
+ WHERE sb.id=$5::text::uuid AND sb.account_id=$6::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND (m.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=m.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'storage:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$7::text
+          AND sb.instance_id=$2::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$7::text
+          AND sb.placed_instance_id=$2::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type AuthorizeSandboxBucketReadParams struct {
+	TicketSha256 []byte
+	InstanceID   string
+	TtlSec       int32
+	Position     int16
+	SessionID    string
+	AccountID    string
+	NodeID       string
+}
+
+// ADR-20261231182920 §3: gatewayd-internal writes a ticket for one credential of
+// a live session's mount. No row means it may not read. Keep the placement,
+// owner and issuer predicates in sync with ResolveSandboxPrivate, and the
+// issuer's with ObjectWorkloadCredentialResolve (pkg/state/queries.sql).
+func (q *Queries) AuthorizeSandboxBucketRead(ctx context.Context, db DBTX, arg AuthorizeSandboxBucketReadParams) (int64, error) {
+	result, err := db.Exec(ctx, authorizeSandboxBucketRead,
+		arg.TicketSha256,
+		arg.InstanceID,
+		arg.TtlSec,
+		arg.Position,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const authorizeSandboxConnectorDial = `-- name: AuthorizeSandboxConnectorDial :execrows
 INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, sandbox_id, service, expires_at)
 SELECT $1::bytea, c.id, sb.id, g.service, now() + make_interval(secs => $2::integer)
@@ -11228,6 +11284,35 @@ type CopyAgentRunOutputsParams struct {
 
 func (q *Queries) CopyAgentRunOutputs(ctx context.Context, db DBTX, arg CopyAgentRunOutputsParams) (int64, error) {
 	result, err := db.Exec(ctx, copyAgentRunOutputs, arg.RunID, arg.FromRunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const copySandboxBucketMounts = `-- name: CopySandboxBucketMounts :execrows
+INSERT INTO sandbox_bucket_mounts (sandbox_id, position, bucket_id, key_prefix, mount_path, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, m.position, m.bucket_id, m.key_prefix, m.mount_path,
+       nullif($2::text, '')::uuid, $3::boolean
+  FROM sandbox_bucket_mounts m WHERE m.sandbox_id=$4::text::uuid
+`
+
+type CopySandboxBucketMountsParams struct {
+	ToSessionID            string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	FromSessionID          string
+}
+
+// ADR-20261231182920 §6: a fork's guest already has its source's folders, so it
+// gets the same mounts, granted by whoever forked it.
+func (q *Queries) CopySandboxBucketMounts(ctx context.Context, db DBTX, arg CopySandboxBucketMountsParams) (int64, error) {
+	result, err := db.Exec(ctx, copySandboxBucketMounts,
+		arg.ToSessionID,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.FromSessionID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -25167,6 +25252,54 @@ func (q *Queries) InsertSandboxBrowserRecordingSegment(ctx context.Context, db D
 	return err
 }
 
+const insertSandboxBucketMount = `-- name: InsertSandboxBucketMount :execrows
+INSERT INTO sandbox_bucket_mounts (sandbox_id, position, bucket_id, key_prefix, mount_path, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, $2::smallint, b.id, $3::text, $4::text,
+       nullif($5::text, '')::uuid, $6::boolean
+  FROM apps a JOIN object_buckets b ON b.app_id=a.id LEFT JOIN orgs o ON o.id=a.org_id
+ WHERE a.slug=$7::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND a.account_id=$8::text::uuid AND b.account_id=a.account_id
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+   AND b.name=$9::text AND b.state='ready'
+   -- Production is stored as either name; see state.ProductionDeploymentScope.
+   AND (b.scope=$10::text OR $10::text='default' AND b.scope='production')
+ ORDER BY (b.scope='production') DESC LIMIT 1
+`
+
+type InsertSandboxBucketMountParams struct {
+	SessionID              string
+	Position               int16
+	KeyPrefix              string
+	MountPath              string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	Slug                   string
+	AccountID              string
+	Bucket                 string
+	Environment            string
+}
+
+// ADR-20261231182920 §1: a bucket the session reads as a folder. No row means
+// there is no such ready bucket of a personal app of the account.
+func (q *Queries) InsertSandboxBucketMount(ctx context.Context, db DBTX, arg InsertSandboxBucketMountParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxBucketMount,
+		arg.SessionID,
+		arg.Position,
+		arg.KeyPrefix,
+		arg.MountPath,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.Slug,
+		arg.AccountID,
+		arg.Bucket,
+		arg.Environment,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSandboxCLIApp = `-- name: InsertSandboxCLIApp :execrows
 INSERT INTO sandbox_cli_apps (sandbox_id, app_id, issuer_key_id, issued_by_account_session)
 SELECT $1::text::uuid, a.id, nullif($2::text, '')::uuid,
@@ -37846,6 +37979,15 @@ func (q *Queries) PruneObjectImportBatches(ctx context.Context, db DBTX) error {
 	return err
 }
 
+const pruneSandboxBucketTickets = `-- name: PruneSandboxBucketTickets :exec
+DELETE FROM sandbox_bucket_tickets WHERE expires_at < now() - interval '1 minute'
+`
+
+func (q *Queries) PruneSandboxBucketTickets(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxBucketTickets)
+	return err
+}
+
 const pruneSandboxCaptureReceipts = `-- name: PruneSandboxCaptureReceipts :exec
 WITH expired AS (
     SELECT account_id, key FROM idempotency_keys
@@ -40364,6 +40506,42 @@ func (q *Queries) RedactAgentMissionTaskMessage(ctx context.Context, db DBTX, ar
 		&i.CreatedAt,
 		&i.RedactedAt,
 		&i.RedactedBy,
+	)
+	return i, err
+}
+
+const redeemSandboxBucketTicket = `-- name: RedeemSandboxBucketTicket :one
+WITH used AS (
+  DELETE FROM sandbox_bucket_tickets WHERE ticket_sha256=$1::bytea
+  RETURNING sandbox_id, position, instance_id, expires_at
+)
+SELECT used.sandbox_id::text AS sandbox_id, used.instance_id, sb.account_id::text AS account_id, m.bucket_id::text AS bucket_id, b.name AS bucket, m.key_prefix
+  FROM used JOIN sandbox_sessions sb ON sb.id=used.sandbox_id
+  JOIN sandbox_bucket_mounts m ON m.sandbox_id=used.sandbox_id AND m.position=used.position
+  JOIN object_buckets b ON b.id=m.bucket_id
+ WHERE used.expires_at>now()
+`
+
+type RedeemSandboxBucketTicketRow struct {
+	SandboxID  string
+	InstanceID string
+	AccountID  string
+	BucketID   string
+	Bucket     string
+	KeyPrefix  string
+}
+
+// Single use: the row goes with the answer.
+func (q *Queries) RedeemSandboxBucketTicket(ctx context.Context, db DBTX, ticketSha256 []byte) (RedeemSandboxBucketTicketRow, error) {
+	row := db.QueryRow(ctx, redeemSandboxBucketTicket, ticketSha256)
+	var i RedeemSandboxBucketTicketRow
+	err := row.Scan(
+		&i.SandboxID,
+		&i.InstanceID,
+		&i.AccountID,
+		&i.BucketID,
+		&i.Bucket,
+		&i.KeyPrefix,
 	)
 	return i, err
 }
@@ -43543,6 +43721,53 @@ func (q *Queries) SandboxBrowserRecordingBytesUsed(ctx context.Context, db DBTX,
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sandboxBucketMounts = `-- name: SandboxBucketMounts :many
+SELECT m.position, a.slug, b.scope, b.name, m.key_prefix, m.mount_path, coalesce(m.last_error_code, '')::text AS last_error_code, m.last_error_at
+  FROM sandbox_bucket_mounts m JOIN object_buckets b ON b.id=m.bucket_id JOIN apps a ON a.id=b.app_id
+ WHERE m.sandbox_id=$1::text::uuid
+ ORDER BY m.position
+`
+
+type SandboxBucketMountsRow struct {
+	Position      int16
+	Slug          string
+	Scope         string
+	Name          string
+	KeyPrefix     string
+	MountPath     string
+	LastErrorCode string
+	LastErrorAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SandboxBucketMounts(ctx context.Context, db DBTX, sessionID string) ([]SandboxBucketMountsRow, error) {
+	rows, err := db.Query(ctx, sandboxBucketMounts, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxBucketMountsRow{}
+	for rows.Next() {
+		var i SandboxBucketMountsRow
+		if err := rows.Scan(
+			&i.Position,
+			&i.Slug,
+			&i.Scope,
+			&i.Name,
+			&i.KeyPrefix,
+			&i.MountPath,
+			&i.LastErrorCode,
+			&i.LastErrorAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxCLIAppGrantsEnabled = `-- name: SandboxCLIAppGrantsEnabled :one
@@ -46793,6 +47018,22 @@ func (q *Queries) SetSandboxBrowserProfileGeneration(ctx context.Context, db DBT
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setSandboxBucketError = `-- name: SetSandboxBucketError :exec
+UPDATE sandbox_bucket_mounts SET last_error_code=$1::text, last_error_at=now()
+ WHERE sandbox_id=$2::text::uuid AND position=$3::smallint
+`
+
+type SetSandboxBucketErrorParams struct {
+	Code      string
+	SessionID string
+	Position  int16
+}
+
+func (q *Queries) SetSandboxBucketError(ctx context.Context, db DBTX, arg SetSandboxBucketErrorParams) error {
+	_, err := db.Exec(ctx, setSandboxBucketError, arg.Code, arg.SessionID, arg.Position)
+	return err
 }
 
 const setSandboxPausedRetention = `-- name: SetSandboxPausedRetention :execrows

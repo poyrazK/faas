@@ -25921,6 +25921,30 @@ const (
 // Free registers none.
 var SandboxConnectorsMax = [4]int{0, 1, 5, 20}
 
+// SandboxBucketMountsMax bounds the buckets one sandbox session shows as
+// read-only folders, by plan (ADR-20261231182920 §7).
+var SandboxBucketMountsMax = [4]int{0, 2, 3, 4}
+
+// Limits of sandbox bucket mounts (ADR-20261231182920 §7). An account's
+// object requests are shared with its apps
+// (ObjectStorageAccountRequestsPerSecond), so its sessions get less than all
+// of them. A request past a rate waits up to SandboxBucketWaitSec.
+const (
+	// SandboxBucketMountsPerSession is the largest plan's.
+	SandboxBucketMountsPerSession         = 4
+	SandboxBucketRequestsPerSecond        = 20
+	SandboxBucketRequestBurst             = 40
+	SandboxBucketAccountRequestsPerSecond = 50
+	SandboxBucketAccountRequestBurst      = 100
+	SandboxBucketReadsInFlight            = 16
+	SandboxBucketConnsPerAccount          = 128
+	SandboxBucketConnsPerNode             = 2048
+	SandboxBucketWaitSec                  = 20
+	SandboxBucketPrefixMaxBytes           = 512
+	SandboxBucketAttrCacheSec             = 60
+	SandboxBucketTicketTTLSec             = 10
+)
+
 // Sandbox connectors (ADR-20261226073706 §5), the same on every plan that has
 // them: the services one connector serves and one session names, the places
 // one connector runs in at once, and the open connections through one

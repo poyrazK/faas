@@ -52,16 +52,9 @@ type environmentBranchObjectRelay struct {
 }
 
 func newEnvironmentBranchObjectRelay(resolve func(context.Context, string) (string, string, error), store environmentBranchObjectRelayStore, upstream string, log *slog.Logger) (*environmentBranchObjectRelay, error) {
-	if strings.TrimSpace(upstream) == "" {
-		upstream = environmentBranchObjectRelayDefaultUpstream
-	}
-	host, _, err := net.SplitHostPort(upstream)
+	upstream, err := objectRelayUpstream(upstream)
 	if err != nil {
-		return nil, fmt.Errorf("object relay upstream %q: %w", upstream, err)
-	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		// s3-gatewayd accepts the relay host only from a loopback peer.
-		return nil, fmt.Errorf("object relay upstream %q must be a loopback address", upstream)
+		return nil, err
 	}
 	target := &url.URL{Scheme: "http", Host: upstream}
 	proxy := &httputil.ReverseProxy{
@@ -76,6 +69,22 @@ func newEnvironmentBranchObjectRelay(resolve func(context.Context, string) (stri
 		},
 	}
 	return &environmentBranchObjectRelay{resolve: resolve, store: store, proxy: proxy, log: log}, nil
+}
+
+// objectRelayUpstream is the address of the node's s3-gatewayd.
+func objectRelayUpstream(upstream string) (string, error) {
+	if strings.TrimSpace(upstream) == "" {
+		upstream = environmentBranchObjectRelayDefaultUpstream
+	}
+	host, _, err := net.SplitHostPort(upstream)
+	if err != nil {
+		return "", fmt.Errorf("object relay upstream %q: %w", upstream, err)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		// s3-gatewayd accepts the relay host only from a loopback peer.
+		return "", fmt.Errorf("object relay upstream %q must be a loopback address", upstream)
+	}
+	return upstream, nil
 }
 
 func (relay *environmentBranchObjectRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {

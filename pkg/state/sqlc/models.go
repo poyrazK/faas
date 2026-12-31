@@ -16518,6 +16518,7 @@ type ObjectStorageWorkloadCredential struct {
 	JobRunID       pgtype.UUID
 	TaskIndex      pgtype.Int4
 	WriteKeyPrefix pgtype.Text
+	SandboxID      pgtype.UUID
 }
 
 type ObjectStorageWriteAdmission struct {
@@ -23262,6 +23263,26 @@ type SandboxBrowserRunSchedule struct {
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
 	Kind         string
+}
+
+type SandboxBucketMount struct {
+	SandboxID              pgtype.UUID
+	Position               int16
+	BucketID               pgtype.UUID
+	KeyPrefix              string
+	MountPath              string
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
+	LastErrorCode          pgtype.Text
+	LastErrorAt            pgtype.Timestamptz
+}
+
+type SandboxBucketTicket struct {
+	TicketSha256 []byte
+	SandboxID    pgtype.UUID
+	Position     int16
+	InstanceID   string
+	ExpiresAt    pgtype.Timestamptz
 }
 
 type SandboxCachePolicy struct {

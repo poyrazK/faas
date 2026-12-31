@@ -184,6 +184,8 @@ type sandboxServer struct {
 	log      *slog.Logger
 	// private is the session's private access (ADR-20261223130000).
 	private privateAccess
+	// buckets are the session's bucket folders (ADR-20261231182920 §4).
+	buckets bucketMounts
 	// templateStarted is set once a template's commands ran, at boot or by
 	// template_start, so they never run twice.
 	templateStarted atomic.Bool
@@ -321,6 +323,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.egressTrust(req)
 	case sandboxproto.OpPrivateStart:
 		return s.privateStart(req) //nolint:contextcheck // the relay outlives the request
+	case sandboxproto.OpBucketsMount:
+		return s.bucketsMount(req)
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpSessionState:

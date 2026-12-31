@@ -164,6 +164,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
 	var volumeArgs multiFlag
 	fs.Var(&volumeArgs, "volume", "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)")
+	var bucketArgs multiFlag
+	fs.Var(&bucketArgs, "bucket", "read an app's bucket, or a prefix of it, as a read-only folder: "+sandboxBucketSpec+" (repeatable)")
 	var labelArgs, credentialArgs, credentialValueArgs, typeCredentialArgs, typeCredentialValueArgs multiFlag
 	fs.Var(&typeCredentialArgs, "type-credential", "a browser's or desktop's typed credential from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
 	fs.Var(&typeCredentialValueArgs, "type-credential-value", "a browser's or desktop's typed credential from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
@@ -290,6 +292,10 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	if req.Buckets, err = sandboxBucketFlags(bucketArgs, req.Volumes); err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
 	if req.Preset == "" && req.Template == "" && req.Checkpoint == "" {
 		req.Preset = api.AgentPresetCodex
 	}
@@ -354,6 +360,7 @@ func cmdSandboxSessionCreate(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", s.ID, s.State, s.Kind)
 		printSandboxCredentials(s.Credentials)
 		printSandboxPrivate(s.Private)
+		printSandboxBuckets(s.Buckets)
 	}
 	return 0
 }

@@ -1704,6 +1704,27 @@ CREATE TABLE sandbox_connector_dials (
  expires_at timestamptz NOT NULL
 );
 
+CREATE TABLE sandbox_bucket_mounts (
+ sandbox_id uuid NOT NULL,
+ position smallint NOT NULL,
+ bucket_id uuid NOT NULL,
+ key_prefix text NOT NULL DEFAULT '',
+ mount_path text NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false,
+ last_error_code text,
+ last_error_at timestamptz,
+ PRIMARY KEY (sandbox_id, position)
+);
+
+CREATE TABLE sandbox_bucket_tickets (
+ ticket_sha256 bytea PRIMARY KEY,
+ sandbox_id uuid NOT NULL,
+ position smallint NOT NULL,
+ instance_id text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+
 CREATE TABLE sandbox_traffic (
  sandbox_id uuid NOT NULL,
  minute timestamptz NOT NULL,

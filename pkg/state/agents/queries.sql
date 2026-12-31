@@ -5980,6 +5980,83 @@ SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d
   FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
  WHERE d.ticket_sha256=sqlc.arg(ticket_sha256)::bytea AND d.expires_at>now();
 
+-- name: InsertSandboxBucketMount :execrows
+-- ADR-20261231182920 §1: a bucket the session reads as a folder. No row means
+-- there is no such ready bucket of a personal app of the account.
+INSERT INTO sandbox_bucket_mounts (sandbox_id, position, bucket_id, key_prefix, mount_path, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(session_id)::text::uuid, sqlc.arg(position)::smallint, b.id, sqlc.arg(key_prefix)::text, sqlc.arg(mount_path)::text,
+       nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean
+  FROM apps a JOIN object_buckets b ON b.app_id=a.id LEFT JOIN orgs o ON o.id=a.org_id
+ WHERE a.slug=sqlc.arg(slug)::text AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND a.account_id=sqlc.arg(account_id)::text::uuid AND b.account_id=a.account_id
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+   AND b.name=sqlc.arg(bucket)::text AND b.state='ready'
+   -- Production is stored as either name; see state.ProductionDeploymentScope.
+   AND (b.scope=sqlc.arg(environment)::text OR sqlc.arg(environment)::text='default' AND b.scope='production')
+ ORDER BY (b.scope='production') DESC LIMIT 1;
+
+-- name: CopySandboxBucketMounts :execrows
+-- ADR-20261231182920 §6: a fork's guest already has its source's folders, so it
+-- gets the same mounts, granted by whoever forked it.
+INSERT INTO sandbox_bucket_mounts (sandbox_id, position, bucket_id, key_prefix, mount_path, issuer_key_id, issued_by_account_session)
+SELECT sqlc.arg(to_session_id)::text::uuid, m.position, m.bucket_id, m.key_prefix, m.mount_path,
+       nullif(sqlc.arg(issuer_key_id)::text, '')::uuid, sqlc.arg(issued_by_account_session)::boolean
+  FROM sandbox_bucket_mounts m WHERE m.sandbox_id=sqlc.arg(from_session_id)::text::uuid;
+
+-- name: SandboxBucketMounts :many
+SELECT m.position, a.slug, b.scope, b.name, m.key_prefix, m.mount_path, coalesce(m.last_error_code, '')::text AS last_error_code, m.last_error_at
+  FROM sandbox_bucket_mounts m JOIN object_buckets b ON b.id=m.bucket_id JOIN apps a ON a.id=b.app_id
+ WHERE m.sandbox_id=sqlc.arg(session_id)::text::uuid
+ ORDER BY m.position;
+
+-- name: AuthorizeSandboxBucketRead :execrows
+-- ADR-20261231182920 §3: gatewayd-internal writes a ticket for one credential of
+-- a live session's mount. No row means it may not read. Keep the placement,
+-- owner and issuer predicates in sync with ResolveSandboxPrivate, and the
+-- issuer's with ObjectWorkloadCredentialResolve (pkg/state/queries.sql).
+INSERT INTO sandbox_bucket_tickets (ticket_sha256, sandbox_id, position, instance_id, expires_at)
+SELECT sqlc.arg(ticket_sha256)::bytea, sb.id, m.position, sqlc.arg(instance_id)::text, now() + make_interval(secs => sqlc.arg(ttl_sec)::integer)
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  JOIN sandbox_bucket_mounts m ON m.sandbox_id=sb.id AND m.position=sqlc.arg(position)::smallint
+  JOIN object_buckets b ON b.id=m.bucket_id AND b.account_id=sb.account_id AND b.state='ready'
+ WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read
+   AND (m.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=m.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'storage:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending))
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=sqlc.arg(node_id)::text
+          AND sb.instance_id=sqlc.arg(instance_id)::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=sqlc.arg(node_id)::text
+          AND sb.placed_instance_id=sqlc.arg(instance_id)::text)
+   )
+   AND sb.close_requested_at IS NULL
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
+
+-- name: PruneSandboxBucketTickets :exec
+DELETE FROM sandbox_bucket_tickets WHERE expires_at < now() - interval '1 minute';
+
+-- name: RedeemSandboxBucketTicket :one
+-- Single use: the row goes with the answer.
+WITH used AS (
+  DELETE FROM sandbox_bucket_tickets WHERE ticket_sha256=sqlc.arg(ticket_sha256)::bytea
+  RETURNING sandbox_id, position, instance_id, expires_at
+)
+SELECT used.sandbox_id::text AS sandbox_id, used.instance_id, sb.account_id::text AS account_id, m.bucket_id::text AS bucket_id, b.name AS bucket, m.key_prefix
+  FROM used JOIN sandbox_sessions sb ON sb.id=used.sandbox_id
+  JOIN sandbox_bucket_mounts m ON m.sandbox_id=used.sandbox_id AND m.position=used.position
+  JOIN object_buckets b ON b.id=m.bucket_id
+ WHERE used.expires_at>now();
+
+-- name: SetSandboxBucketError :exec
+UPDATE sandbox_bucket_mounts SET last_error_code=sqlc.arg(code)::text, last_error_at=now()
+ WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND position=sqlc.arg(position)::smallint;
+
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries

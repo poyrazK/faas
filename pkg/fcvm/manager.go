@@ -4400,6 +4400,8 @@ type WakeRequest struct {
 	sandboxEgressTrustBoot string
 	// sandboxPrivateBoot is Lease.SandboxPrivateBoot.
 	sandboxPrivateBoot string
+	// sandboxBucketsBoot is Lease.SandboxBucketsBoot.
+	sandboxBucketsBoot string
 	RehearsalRunID     string // exact durable containment run; ordinary legacy callers may omit it
 	// EnvironmentBranchContained asks for the contained branch profile
 	// (ADR-20261031193635). It can only add containment: vmmd reads the
@@ -5577,6 +5579,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.SandboxDockerBoot = req.sandboxDockerBoot
 	lease.SandboxEgressTrustBoot = req.sandboxEgressTrustBoot
 	lease.SandboxPrivateBoot = req.sandboxPrivateBoot
+	lease.SandboxBucketsBoot = req.sandboxBucketsBoot
 	lease.Quarantine = req.Quarantine && !req.ExecutionOnly
 	if req.IdentityReload && !req.ExecutionOnly {
 		lease.restoreIdentity = newRestoreIdentityExpectation()

@@ -34116,6 +34116,14 @@ INSERT INTO object_storage_workload_credentials
 VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), sqlc.arg(caller_app_id), sqlc.arg(instance_id), sqlc.arg(access_key_id),
         sqlc.arg(secret_sealed), sqlc.arg(kid), sqlc.arg(permission), sqlc.narg(key_prefix), sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.narg(binding_id));
 
+-- name: ObjectWorkloadSandboxCredentialInsert :exec
+-- A sandbox session's credential for one of its bucket folders
+-- (ADR-20261231182920 §3).
+INSERT INTO object_storage_workload_credentials
+    (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at, sandbox_id)
+VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), NULL, sqlc.arg(instance_id), sqlc.arg(access_key_id),
+        sqlc.arg(secret_sealed), sqlc.arg(kid), 'read', sqlc.narg(key_prefix), sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(sandbox_id));
+
 -- name: ObjectWorkloadCredentialResolve :one
 -- A workload credential resolves while it has not expired, its caller app
 -- still exists, the instance it was issued to still holds a VM, its bucket is
@@ -34131,7 +34139,7 @@ VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), sqlc.arg(caller
 SELECT c.id, c.account_id, c.bucket_id, c.caller_app_id, c.access_key_id, c.secret_sealed, c.kid,
        COALESCE(kb.permission, c.permission)::text AS permission,
        COALESCE(CASE WHEN c.binding_id IS NULL THEN c.key_prefix ELSE kb.key_prefix END, '')::text AS key_prefix,
-       c.created_at, c.expires_at, c.binding_id, c.job_run_id, COALESCE(c.write_key_prefix, '')::text AS write_key_prefix,
+       c.created_at, c.expires_at, c.binding_id, c.job_run_id, c.sandbox_id, COALESCE(c.write_key_prefix, '')::text AS write_key_prefix,
        b.app_id, b.org_id, b.name AS bucket_name, b.scope AS bucket_scope,
        b.region AS bucket_region, b.backend_id, b.backend_fingerprint,
        b.physical_name, b.state AS bucket_state, b.created_at AS bucket_created_at,
@@ -34153,7 +34161,25 @@ WHERE c.access_key_id = $1 AND c.expires_at > now() AND b.state = 'ready' AND NO
         AND EXISTS (SELECT 1 FROM job_tasks t JOIN job_runs r ON r.id = t.run_id
                     WHERE t.run_id = c.job_run_id AND t.task_index = c.task_index AND t.status = 'claimed'
                       AND t.instance_id::text = c.instance_id AND t.lease_expires_at > now()
-                      AND r.account_id = c.account_id AND r.aggregate_status IN ('queued', 'running'))))
+                      AND r.account_id = c.account_id AND r.aggregate_status IN ('queued', 'running')))
+    -- A sandbox session's credential (ADR-20261231182920 §3) lives only while
+    -- the session runs on that instance and still has the folder, granted by an
+    -- account session or by a key that may still read storage. Keep in sync
+    -- with AuthorizeSandboxBucketRead (pkg/state/agents/queries.sql).
+    OR (c.sandbox_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM sandbox_sessions sb JOIN sandbox_bucket_mounts m ON m.sandbox_id = sb.id
+                    WHERE sb.id = c.sandbox_id AND sb.account_id = c.account_id AND sb.tenant_id IS NULL
+                      AND m.bucket_id = c.bucket_id AND m.key_prefix = COALESCE(c.key_prefix, '')
+                      AND ((sb.state IN ('ready', 'frozen') AND sb.instance_id = c.instance_id)
+                        OR (sb.state IN ('starting', 'resuming') AND sb.placed_instance_id = c.instance_id))
+                      AND sb.close_requested_at IS NULL AND sb.lease_expires_at > now()
+                      AND (sb.kind = 'persistent' OR sb.expires_at > now())
+                      AND (m.issued_by_account_session OR EXISTS (
+                          SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id = k.org_id
+                          WHERE k.id = m.issuer_key_id AND k.account_id = sb.account_id
+                            AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > now())
+                            AND k.scopes && ARRAY['admin', 'storage:read']::text[]
+                            AND ko.personal_org AND ko.personal_owner_account_id = sb.account_id AND NOT ko.deleted_pending)))))
   AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.status IN ('active','past_due') AND o.abuse_hold_at IS NULL
        ELSE EXISTS (SELECT 1 FROM accounts a WHERE a.id = b.account_id AND a.status IN ('active','past_due') AND a.abuse_hold_at IS NULL) END);
 

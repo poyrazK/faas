@@ -70,6 +70,10 @@ func (h *Handler) CreateCheckpoint(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, prob)
 		return
 	}
+	if len(sb.Buckets) > 0 {
+		api.WriteProblem(w, api.ErrSandboxBucketAttached("checkpointed"))
+		return
+	}
 	k, err := store.CreateSandboxCheckpoint(r.Context(), agentstore.SandboxCheckpointCreate{AccountID: acct.ID,
 		SessionID: r.PathValue("id"), Name: body.Name, Labels: body.Labels,
 		Max: api.SandboxCheckpointsMax[acct.Plan.PlanIndex()]})

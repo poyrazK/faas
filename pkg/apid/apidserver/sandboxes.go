@@ -99,6 +99,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// carry them.
 		Connectors:      sandboxConnectorsOn(getenv),
 		ConnectorStatus: sandboxconnector.StatusClient{Relay: devBridgeRelayURL(getenv), HTTP: http.DefaultClient}.Status,
+		// ADR-20261231182920 §9: buckets as folders, once every node's vmmd,
+		// gatewayd-internal and s3-gatewayd, schedd, agentd and the agent base
+		// image carry them.
+		BucketMounts:          strings.TrimSpace(getenv("FAAS_SANDBOX_BUCKET_MOUNTS")) == "1",
+		IssueBucketCredential: s.issueSandboxBucketCredential,
 		// ADR-20261225075804 §5: apps that connect to sessions,
 		// organizations' apps, and platform tenants' sessions.
 		PrivateCallers: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_CALLERS")) == "1",

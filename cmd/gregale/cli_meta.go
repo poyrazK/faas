@@ -6383,6 +6383,7 @@ var cliCommands = []cliCommand{
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
 				{Name: "checkpoint", Short: "start from this checkpoint's memory and disk; it fixes the session's shape", Value: "NAME"},
 				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
+				{Name: "bucket", Short: "read an app's bucket, or a prefix of it, as a read-only folder (repeatable)", Value: "APP[@ENV]/BUCKET[/PREFIX/]:/path", Repeatable: true},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
