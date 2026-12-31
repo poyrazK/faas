@@ -1607,3 +1607,6 @@ var (
 	AgentAdmissionFailure = agentAdmissionFailure
 	PullRequestEventTime  = pullRequestEventTime
 )
+
+// DesktopActionToVMMD is a desktop action's fields on vmmd's stream.
+var DesktopActionToVMMD = desktopActionToVMMD

@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 // s3UploadLimits bounds how long an upload waits on a connection that has
@@ -48,7 +50,7 @@ func withWriteStall(dial dialContextFunc, stall, unacked time.Duration) dialCont
 		if err != nil {
 			return nil, err
 		}
-		if err := limitUnacked(conn, unacked); err != nil {
+		if err := wire.LimitUnacked(conn, unacked); err != nil {
 			// The write limit and the header timeout still hold.
 			slog.Default().Warn("storage: limit unacknowledged s3 data", "err", err)
 		}

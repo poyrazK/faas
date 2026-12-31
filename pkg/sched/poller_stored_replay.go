@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/state"
@@ -43,7 +44,11 @@ func (p *storedTriggerReplaySource) Poll(_ context.Context, t sqlc.Trigger) Poll
 				return PollResult{Error: fmt.Errorf("stored trigger replay metadata: %w", state.ErrInvalidArgument)}
 			}
 		}
-		result.Records = append(result.Records, SourceRecord{ItemIdentifier: r.ItemIdentifier, StableIdentifier: r.ItemIdentifier, StoredReplay: true, Payload: r.Payload, Headers: headers, Metadata: metadata, ReceivedAt: r.ReceivedAt.Time})
+		payload, err := decodeStoredPayload(r.Payload, metadata)
+		if err != nil {
+			return PollResult{Error: fmt.Errorf("stored trigger replay: %w", errors.Join(err, state.ErrInvalidArgument))}
+		}
+		result.Records = append(result.Records, SourceRecord{ItemIdentifier: r.ItemIdentifier, StableIdentifier: r.ItemIdentifier, StoredReplay: true, Payload: payload, Headers: headers, Metadata: metadata, ReceivedAt: r.ReceivedAt.Time})
 	}
 	return result
 }

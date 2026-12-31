@@ -4960,6 +4960,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
 				return printErr("Manifest Redis caches failed", err)
 			}
+			if err := deployManifestVolumes(ctx, client, slug, sourceDir, *environment); err != nil {
+				return printErr("Manifest volumes failed", err)
+			}
 			if jsonOutput {
 				return jsonOut(writeJSON(map[string]any{
 					"slug":   slug,
@@ -4992,6 +4995,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
 		return printErr("Manifest Redis caches failed", err)
+	}
+	if err := deployManifestVolumes(ctx, client, slug, sourceDir, *environment); err != nil {
+		return printErr("Manifest volumes failed", err)
 	}
 	// ADR-20261122220000: gregale.verify.yaml gates this deployment, so it
 	// is stored before the deployment is created. The contract is app-wide,
@@ -7673,7 +7679,13 @@ func cmdUsageList(args []string) int {
 	sortUsageRows(rows)
 	// The included allowance is account-wide, so it is printed once rather
 	// than repeated on every app row (production-us hunt #4).
-	_, _ = fmt.Fprintf(osStdout, "App — requests · GB-hours · traffic (not billed)\n")
+	var sandboxes int
+	for _, u := range rows {
+		if u.Kind == api.UsageKindSandbox {
+			sandboxes++
+		}
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s — requests · GB-hours · traffic (not billed)\n", usageRowsHeading(sandboxes))
 	var totalMBSeconds int64
 	for _, u := range rows {
 		totalMBSeconds += u.MBSeconds
@@ -7691,9 +7703,43 @@ func cmdUsageList(args []string) int {
 		}
 		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
-	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
-	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)
+	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %s\n", api.GBHoursFromMBSeconds(totalMBSeconds), usageRowsCount(len(rows)-sandboxes, sandboxes))
+	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every %s\n", rows[0].IncludedGBHours, usageRowsSharedBy(sandboxes))
 	return 0
+}
+
+// usageRowsHeading, usageRowsCount and usageRowsSharedBy word the usage list
+// for what it holds. Sandbox sessions draw on the same GB-hours as apps and
+// are listed beside them, but the heading, the total and the allowance line
+// called every row an app ("across 49 apps" for 49 sessions).
+func usageRowsHeading(sandboxes int) string {
+	if sandboxes == 0 {
+		return "App"
+	}
+	return "App or sandbox session"
+}
+
+func usageRowsCount(apps, sandboxes int) string {
+	count := func(n int, one string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return strconv.Itoa(n) + " " + one + "s"
+	}
+	switch {
+	case sandboxes == 0:
+		return count(apps, "app")
+	case apps == 0:
+		return count(sandboxes, "sandbox session")
+	}
+	return count(apps, "app") + " and " + count(sandboxes, "sandbox session")
+}
+
+func usageRowsSharedBy(sandboxes int) string {
+	if sandboxes == 0 {
+		return "app"
+	}
+	return "app and sandbox session"
 }
 
 // sortUsageRows orders usage rows by GB-hours, then requests, descending,
