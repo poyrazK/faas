@@ -193,7 +193,7 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:fetch":
 		s.fetches++
 		data, _ := io.ReadAll(r.Body)
-		paths := strings.Fields(string(data))
+		paths := strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' }) // one path per line, as in the guest
 		if s.onFetch != nil {
 			s.onFetch()
 		}

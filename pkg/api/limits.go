@@ -14213,6 +14213,11 @@ var (
 	// most of SandboxDesktopStepsTimeoutSec: one wait of
 	// SandboxDesktopRunWaitMaxSec, or several shorter ones.
 	SandboxDesktopStepsWaitMaxMS = SandboxDesktopRunWaitMaxSec * 1000
+	// A wait step that ends once the screen is quiet (amendment 11) asks the
+	// guest only when it is longer than SandboxDesktopQuietWaitMinMS: the
+	// guest watches the screen for 800 ms at least, so a shorter one saves
+	// nothing.
+	SandboxDesktopQuietWaitMinMS = 1000
 	// On a desktop whose image predates act --wait, a step but the last runs
 	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
 	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
@@ -26516,6 +26521,32 @@ const (
 	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
 	SandboxTelemetryErrorMaxBytes = 512
 )
+
+// AppVolumeRollbackDeploymentsKept is how many of an app's newest
+// superseded deployments, per scope, keep the volume versions they read,
+// so a rollback to one still has its data (ADR-20261228093500 §2).
+const AppVolumeRollbackDeploymentsKept = 5
+
+// VolumeReadCacheDefaultGB is how much of a node's disk the volume versions
+// its apps read may take (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app
+// with volumes there). It holds the largest volume a plan allows.
+const VolumeReadCacheDefaultGB = 200
+
+// AppVolumeCopyNodes is how many nodes a deployment's volume versions are
+// copied to before its first boot: a second one keeps a wake off a node that
+// has none. AppVolumePrimeWait is how long one attempt at that boot waits for
+// the first copy, and AppVolumePrepareMaxWait how long the deployment does
+// before it fails (ADR-20261228093500 §3).
+const (
+	AppVolumeCopyNodes      = 2
+	AppVolumePrimeWait      = 90 * time.Second
+	AppVolumePrepareMaxWait = 45 * time.Minute
+)
+
+// JobVolumePublishMax is how long the platform tries to store the volume a
+// job wrote before the attempt fails (ADR-20261228093500 §4). The job's VM is
+// gone by then, so the time is not billed.
+const JobVolumePublishMax = 30 * time.Minute
 
 // Web agents whose settings and site Gregale keeps (ADR-20261223163000
 // decisions 14 and 15). They are the same on every plan: the AI gateway's
