@@ -544,6 +544,15 @@ type Engine struct {
 	// pre-Phase-2 tests stay green.
 	ownerNodeID string
 
+	// volumes lists the volume versions deployments read; nil: none.
+	volumes DeploymentVolumeReader
+	// jobVolumes holds the volumes of job runs; nil: none.
+	jobVolumes    JobVolumeStore
+	jobVolumePins jobVolumePins
+	// deploymentVolumePins is the node a deployment's volumes are copied to
+	// after the nodes that had them were full.
+	deploymentVolumePins jobVolumePins
+
 	// publicAPIURL is this installation's public API, handed to workloads
 	// as GREGALE_API_URL (WithPublicAPIURL). Empty leaves the SDK default.
 	publicAPIURL string
@@ -4244,6 +4253,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		release()
 		return WakeResult{}, err
 	}
+	if prefetched.volumesErr != nil {
+		e.rollbackAdmittedInstance(ctx, ins.ID, appID, "wake_volumes_unavailable")
+		release()
+		return WakeResult{}, prefetched.volumesErr
+	}
 	pushDelivery, err := e.workerPushDelivery(ctx, app)
 	if err != nil {
 		e.rollbackAdmittedInstance(ctx, ins.ID, appID, "wake_queue_bindings_unavailable")
@@ -4252,6 +4266,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	}
 	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
+		Volumes: prefetched.volumes,
 		BaseKey: pinnedBase, LayerKey: layerKey(dep.RootfsKey, dep.ID),
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), CPUMillicores: int32(appCPUMillicores(app)),
 		CPUWeight: appCPUWeight(app), CPUUncapped: true,
@@ -6460,9 +6475,14 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 	if err != nil {
 		return AppSpec{}, state.RuntimeAppValuesSnapshot{}, fmt.Errorf("sched: build app spec: %w", err)
 	}
+	volumes, err := e.deploymentVolumes(ctx, dep.ID)
+	if err != nil {
+		return AppSpec{}, state.RuntimeAppValuesSnapshot{}, err
+	}
 	app = app.WithAPISandboxEgress()
 	return AppSpec{
 		migrationRuntime:   migrationInputs,
+		Volumes:            volumes,
 		WakeID:             ins.WakeID,
 		BaseKey:            pinnedBase,
 		LayerKey:           layerKey(dep.RootfsKey, dep.ID),
@@ -7263,6 +7283,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		RAMMB: app.RAMMB, VCPU: appVCPUs(app), CPUMillicores: primeStartupCPU, MaxConcurrency: app.MaxConcurrency,
 		BookedCPUMillicores: appCPUBookingMillicores(app),
 		PreferredNodeID:     app.NodeID,
+		VolumeNodeIDs:       volumeNodes(ctx),
 	}
 	primePlacementRequest, err = e.withStaticEgressPlacement(ctx, primePlacementRequest, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
 	if err != nil {
@@ -7298,6 +7319,9 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
 	}
 	if err != nil {
+		if e.copyVolumesElsewhere(ctx, primePlacementRequest, deploymentID, err) {
+			return fmt.Errorf("sched: prime: %w", errAppVolumesPreparing)
+		}
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")
 		}

@@ -37,6 +37,7 @@ import (
 type functionSetClient interface {
 	manifestCronClient
 	manifestQueueBindingClient
+	appVolumesClient
 	PostTriggersBatchCreate(ctx context.Context, req api.CreateTriggerBatchRequest) (map[string]any, error)
 	GetApp(ctx context.Context, slug string) (api.AppResponse, error)
 	UpdateApp(ctx context.Context, slug string, req api.UpdateAppRequest) (api.AppResponse, error)
@@ -692,6 +693,9 @@ func (d functionSetDeploy) applySettings(ctx context.Context, client functionSet
 		if _, err := client.UpdateApp(ctx, fn.slug, update); err != nil {
 			return fmt.Errorf("update app settings: %w", err)
 		}
+	}
+	if err := applyAppVolumes(ctx, client, fn.slug, fn.spec.Volumes); err != nil {
+		return err
 	}
 	for _, key := range slices.Sorted(maps.Keys(fn.spec.Env)) {
 		if err := client.PutAppsSlugEnvKey(ctx, fn.slug, key, fn.spec.Env[key]); err != nil {

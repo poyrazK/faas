@@ -95,6 +95,10 @@ type JobManifest struct {
 	ImageProcess bool   `json:"image_process,omitempty"`
 	User         string `json:"user,omitempty"`
 	Workdir      string `json:"workdir,omitempty"`
+	// Volumes is how many named volumes the job attaches
+	// (ADR-20261228093500 §4). A guest-init that predates it rejects the
+	// unknown field and fails the task rather than running it without them.
+	Volumes int `json:"volumes,omitempty"`
 }
 
 // JobInteractive is ADR-1330's guest contract: the supervisor accepts one
@@ -201,6 +205,9 @@ func (s JobColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: job cold boot: empty tap device")
 	}
 	if err := s.validateImageProcess(); err != nil {
+		return err
+	}
+	if err := validNamedVolumeDrives(s.Volumes); err != nil {
 		return err
 	}
 	if in := s.Interactive; in != nil {
@@ -361,6 +368,7 @@ func (v *JailerVMM) BootColdBootForJob(ctx context.Context, l Lease, spec JobCol
 		ImageProcess:        spec.ImageProcess,
 		User:                spec.ProcessUser,
 		Workdir:             spec.ProcessWorkdir,
+		Volumes:             len(spec.Volumes),
 	}
 
 	// bootNoWait provisions a private drive1 first, then stages the manifest and
@@ -560,6 +568,15 @@ func BuildJobColdBootConfig(s JobColdBootSpec, slot int) VMConfig {
 		{DriveID: DriveBase, PathOnHost: s.BaseKey, IsRootDevice: true, IsReadOnly: true},
 		{DriveID: DriveLayer, PathOnHost: s.ImageRef, IsRootDevice: false, IsReadOnly: false},
 	}
+	bootArgs := withGuestTimer(coldBootArgs)
+	if len(s.Volumes) > 0 {
+		numbers := make([]int, len(s.Volumes))
+		for i, vol := range s.Volumes {
+			numbers[i] = len(drives)
+			drives = append(drives, Drive{DriveID: namedVolumeDriveID(i), PathOnHost: vol.Path, IsReadOnly: vol.ReadOnly})
+		}
+		bootArgs = strings.TrimSpace(bootArgs) + " " + namedVolumesBootArg(numbers, s.Volumes)
+	}
 	return VMConfig{
 		BootSource: BootSource{
 			KernelImagePath: s.KernelKey,
@@ -567,7 +584,7 @@ func BuildJobColdBootConfig(s JobColdBootSpec, slot int) VMConfig {
 			// decideMode (M8) reads /etc/faas/{app,job}.json to
 			// pick runApp vs runJob; the kernel cmdline is
 			// unchanged.
-			BootArgs: withGuestTimer(coldBootArgs),
+			BootArgs: bootArgs,
 		},
 		Drives:        drives,
 		MachineConfig: Machine{VcpuCount: s.VcpuCount, MemSizeMib: s.MemSizeMiB, Smt: false},
