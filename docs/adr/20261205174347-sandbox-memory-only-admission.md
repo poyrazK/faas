@@ -415,6 +415,8 @@ Turning it on is the owner's call, on one canary node first.
 
 Every session thread carried its account's cookie; app VMs and vmmd carried none. The restart kept every running VM. The launch difference is from three or four launches each, too few to call. Still not measured on bare metal: a node full of busy sessions of different accounts, the case that halves throughput above.
 
+**Second node (2026-12-31).** On for the other compute node too. Its restart kept every running VM, and new sessions there carry a cookie.
+
 **Rejected (amendment 6).**
 - Hyper-threading off: it costs every busy workload up to half its CPU, apps included.
 - One cookie per VM: sessions of one account already trust each other, and it would idle half a core for each busy one-vCPU session.
