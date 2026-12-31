@@ -38,12 +38,15 @@ func NewRedisPollerWithoutEgressGuard(t sqlc.Trigger) (TriggerSource, error) {
 	return newRedisPollerWithClient(redis.NewClient(opts), t, cfg)
 }
 
-// NewNATSPollerWithoutEgressGuard does the same for NATS, on a connection
-// pool of its own.
+// unguardedNATSBrokers is the connection pool of tests. As in production a
+// rebuilt poller finds its predecessor's connection there.
+var unguardedNATSBrokers = newNATSBrokerPool(func(rawURL string) (*natsBroker, error) {
+	return newNATSBrokerWithDialer(rawURL, &net.Dialer{Timeout: 5 * time.Second})
+}, 5*time.Second)
+
+// NewNATSPollerWithoutEgressGuard does the same for NATS.
 func NewNATSPollerWithoutEgressGuard(t sqlc.Trigger) (TriggerSource, error) {
-	return newPooledNATSPoller(newNATSBrokerPool(func(rawURL string) (*natsBroker, error) {
-		return newNATSBrokerWithDialer(rawURL, &net.Dialer{Timeout: 5 * time.Second})
-	}, natsBrokerIdleTimeout), t)
+	return newPooledNATSPoller(unguardedNATSBrokers, t)
 }
 
 // SetNATSProgressInterval sets how often a delivery in progress is reported.
