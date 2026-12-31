@@ -105,6 +105,9 @@ func sandboxFolderSession(ctx context.Context, id string) (*Client, api.Sandbox,
 	}
 	session, err := client.GetSandbox(ctx, id)
 	if err == nil {
+		session, err = resumePausedSandbox(ctx, client, session, "")
+	}
+	if err == nil {
 		session, err = sandboxReadyForCommands(ctx, client, session)
 	}
 	if err != nil {

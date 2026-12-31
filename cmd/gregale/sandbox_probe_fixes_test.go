@@ -110,3 +110,35 @@ func TestSandboxSessionExecResumesAPausedSession(t *testing.T) {
 		t.Fatalf("exec --no-resume on a paused session = %d, resumed %v: %s", code, resumed.Load(), stderr)
 	}
 }
+
+// Only `exec` resumed a paused session; logs, services, files and the other
+// session commands answered "run `gregale sandbox session resume` first".
+// They resume too, say so on stderr, and reach the session only afterwards.
+func TestSandboxSessionCommandsResumeAPausedSession(t *testing.T) {
+	var resumed atomic.Bool
+	var early atomic.Int32
+	_, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == commandSandbox:
+			if resumed.Load() {
+				_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, Token: "resumed-token", State: "ready"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, State: "paused"})
+		case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/resume":
+			resumed.Store(true)
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: commandSandboxID, State: "resuming"})
+		default:
+			// The session's own data routes: reached only once it runs again.
+			if !resumed.Load() || r.Header.Get("Authorization") != "Bearer resumed-token" {
+				early.Add(1)
+			}
+			_, _ = w.Write([]byte(`{"exited":true}`))
+		}
+	})
+	_ = main.Run([]string{"sandbox", "session", "logs", commandSandboxID, commandHandle})
+	if !resumed.Load() || early.Load() != 0 || !strings.Contains(stderr.String(), "Resuming sandbox "+commandSandboxID) {
+		t.Fatalf("logs on a paused session: resumed %v, calls before the resume %d, stderr %q", resumed.Load(), early.Load(), stderr)
+	}
+}

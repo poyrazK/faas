@@ -62,7 +62,7 @@ func cmdSandboxSessionExec(args []string) int {
 	defer stop()
 	open := openSandboxSessionResuming
 	if req.NoResume {
-		open = openSandboxCommandSession
+		open = openSandboxSessionNoResume
 	}
 	session, err := open(ctx, client, id)
 	if err != nil {

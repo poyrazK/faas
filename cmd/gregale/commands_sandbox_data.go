@@ -18,12 +18,33 @@ import (
 // Bound each output page so even a command with a large retained buffer fits in one response.
 const sandboxCommandPageBytes = 48 << 10
 
+// openSandboxCommandSession opens a session a command works in. A paused
+// session is resumed first and the resume is named on stderr, as `exec`, `ssh`
+// and the SDKs do: logs, services, files and the rest answered only "run
+// `gregale sandbox session resume` first".
 func openSandboxCommandSession(ctx context.Context, client *api.Client, id string) (*sandboxSessionConnection, error) {
 	sb, err := client.GetSandbox(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	sb, err = sandboxReadyForCommands(ctx, client, sb)
+	if sb, err = resumePausedSandbox(ctx, client, sb, ""); err != nil {
+		return nil, fmt.Errorf("resume the paused session: %w", err)
+	}
+	return sandboxConnectionWhenReady(ctx, client, sb)
+}
+
+// openSandboxSessionNoResume is openSandboxCommandSession for a caller that
+// asked not to start a paused session (`exec --no-resume`): it fails instead.
+func openSandboxSessionNoResume(ctx context.Context, client *api.Client, id string) (*sandboxSessionConnection, error) {
+	sb, err := client.GetSandbox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return sandboxConnectionWhenReady(ctx, client, sb)
+}
+
+func sandboxConnectionWhenReady(ctx context.Context, client *api.Client, sb api.Sandbox) (*sandboxSessionConnection, error) {
+	sb, err := sandboxReadyForCommands(ctx, client, sb)
 	if err != nil {
 		return nil, err
 	}
