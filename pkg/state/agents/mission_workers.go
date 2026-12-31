@@ -170,6 +170,10 @@ type MissionTaskRun struct {
 	// says what each agent a planner may choose does.
 	Team    *api.AgentMissionTeam
 	Members map[string]string
+	// Checkout and GitHub are the pull request that started the team, if one
+	// did.
+	Checkout *Checkout
+	GitHub   *GitHubTarget
 }
 
 // ClaimWorkerTasks claims tasks for a worker while it has room and returns
@@ -239,6 +243,11 @@ func (t *missionTx) runFor(ctx context.Context, c sqlc.AgentMissionTaskClaim) (M
 	}
 	if err := t.teamFor(ctx, &out); err != nil {
 		return out, err
+	}
+	if out.Team != nil && out.Team.PullRequest != nil {
+		pr := out.Team.PullRequest
+		out.Checkout = &Checkout{Repository: pr.Repository, Commit: pr.Commit}
+		out.GitHub = &GitHubTarget{Repository: pr.Repository, Number: pr.Number}
 	}
 	if out.Untrusted, err = t.s.q.AgentMissionTaskTaint(ctx, t.tx, sqlc.AgentMissionTaskTaintParams{MissionID: t.m.ID, Number: c.Number, Needs: slices.Concat([]int32{}, task.Needs, related)}); err != nil {
 		return out, err

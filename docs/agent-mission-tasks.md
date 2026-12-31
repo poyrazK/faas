@@ -294,6 +294,27 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
   gregale agent mission task accept <mission-id> <check>                   # take the work as it is
   ```
 
+- **Triggers:** `triggers` on the team starts it from a schedule, a pull
+  request or a webhook of the app. They have the fields of an agent's triggers:
+
+  ```yaml
+      triggers:
+        - {schedule: "0 6 * * 1", timezone: Europe/Berlin, inputs: {tag: latest}}
+        - {github: pull_request, repository: acme/app, actions: [opened, synchronize]}
+        - {webhook: crm, events: [deal.won]}
+  ```
+
+  `overlap` says what happens while an earlier mission is open: `skip` starts
+  nothing (default for a schedule), `replace` cancels the mission of the same
+  pull request first (default for a pull request), and `allow` starts another
+  (default for a webhook). A comment can't start a team. Previews of the app
+  start no teams.
+- **Pull requests:** every hosted run gets the repository at the pull request's
+  commit in `/input/repo`, and its task's files in `/input/files`: 40 files and
+  10 MiB at most. Changes to the repository stay in that run, so an agent hands
+  them over as a patch file.
+- **Large events:** a webhook event over 16 KiB is not in the agents' prompts.
+  They get it as a file, `team-inputs.json`.
 - **End:** the mission finishes when no task is left. Its result is the last
   task's, or that of the work its last check approved. Name another with
   `result` on the team.
