@@ -3774,6 +3774,12 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return cmdDeployTarballToExisting(ctx, append([]string{"--project"}, args...), false)
 		}
 	}
+	if !projectRequested && !existingApp && !jsonOutput && !*simplePlan && *image == "" && *tarball == "" &&
+		*templateName == "" && *repo == "" && sourceDir != "" {
+		if compose := composeFileIn(sourceDir); compose != "" {
+			PrintProgress(osStderr, "%s is not used: this deploys the folder as one app (use --project to deploy the Compose project)", compose)
+		}
+	}
 	if !projectRequested && !existingApp && !jsonOutput && sourceDir != "" {
 		if committedName := committedProjectName(sourceDir); committedName != "" {
 			// Prod hunt r89: a plain deploy made a standalone app although

@@ -65,6 +65,23 @@ func previewAppDeletion(ctx context.Context, client *Client, slug string) (destr
 	for _, dep := range deps {
 		p.Resources = append(p.Resources, previewResource(dep))
 	}
+	// The server refuses to delete an app that still owns buckets, so the
+	// preview names them. Buckets another app granted are not this app's.
+	buckets, err := client.ListObjectBuckets(ctx, slug)
+	if err != nil && !isNotFound(err) {
+		p.Note += " Buckets could not be listed, so any bucket the app owns is missing here."
+	}
+	owned := 0
+	for _, bucket := range buckets.Items {
+		if bucket.State == "deleted" || (bucket.AppID != "" && bucket.AppID != app.ID) {
+			continue
+		}
+		owned++
+		p.Resources = append(p.Resources, destructivePreviewResource{Kind: "bucket", ID: bucket.Name, Status: bucket.State, CreatedAt: bucket.CreatedAt.Format(time.RFC3339Nano)})
+	}
+	if owned > 0 {
+		p.Note += fmt.Sprintf(" The app owns %d bucket(s); the server refuses to delete the app until they are deleted (%s bucket delete).", owned, recoveryCLI())
+	}
 	p.Count = len(p.Resources)
 	return p, nil
 }

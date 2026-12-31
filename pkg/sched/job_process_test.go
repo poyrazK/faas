@@ -122,3 +122,60 @@ func TestEngineWakeJobFailsImageRunOnVMMWithoutImageProcess(t *testing.T) {
 	assertInteractiveAdmissionFailed(t, store, run.ID, vmm.spec.InstanceID, "job_vmm_image_process_unsupported",
 		"cannot run image runs with the image's user and environment yet")
 }
+
+// Prod hunt r147: a job created without a command runs what its image runs.
+func TestEngineWakeJobWithoutCommandRunsTheImageCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		entrypoint, cmd []string
+		want            []string
+	}{
+		{name: "entrypoint and cmd", entrypoint: []string{"/entry"}, cmd: []string{"--all"}, want: []string{"/entry", "--all"}},
+		{name: "image without a command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := state.NewMemStore()
+			ctx := context.Background()
+			acct, err := store.CreateAccount(ctx, "job-default-command@example.com", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job, err := store.JobCreate(ctx, acct.ID, "nightly", "batch", "docker.io/library/alpine:latest", nil, 256, 60, 1, 3, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.JobSetImageMaterialization(ctx, job.ID, job.ImageRef, "ready",
+				"sha256:"+strings.Repeat("d", 64), "jobs/"+job.ID+".ext4", ""); err != nil {
+				t.Fatal(err)
+			}
+			store.SetJobImageConfigForTest(job.ID, tc.entrypoint, tc.cmd)
+			run, _, err := store.JobRunCreate(ctx, job.ID, acct.ID, "manual", nil, nil, nil, json.RawMessage(`{}`), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vmm := &imageProcessJobVMM{}
+			exits := &recordingJobExitWaiter{specs: make(chan sched.JobExitSpec, 1)}
+			e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0").
+				WithJobLeaser(sched.AdaptJobLeaser(sched.NewMemLeaser(nil))).WithJobVmmClient(vmm).WithJobExitWaiter(exits)
+			_, err = e.WakeJob(ctx, acct.ID, run.ID, 0)
+			if tc.want == nil {
+				if err == nil || vmm.calls != 0 {
+					t.Fatalf("WakeJob without any command = %v after %d boots", err, vmm.calls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("WakeJob: %v", err)
+			}
+			if strings.Join(vmm.spec.Command, " ") != strings.Join(tc.want, " ") || !vmm.spec.ImageProcess {
+				t.Fatalf("boot spec command = %q image process %t", vmm.spec.Command, vmm.spec.ImageProcess)
+			}
+			select {
+			case <-exits.specs:
+			case <-time.After(5 * time.Second):
+				t.Fatal("exit watch did not start")
+			}
+			waitJobTaskSettled(t, store, run.ID)
+		})
+	}
+}

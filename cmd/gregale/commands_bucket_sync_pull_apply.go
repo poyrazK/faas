@@ -766,6 +766,13 @@ func downloadBucketSyncPullRequest(ctx context.Context, c bucketTransferClient, 
 ) (string, error) {
 	o := bucketTransferOptions{app: plan.App, bucket: plan.Bucket}
 	signed, err := signBucketDownload(ctx, c, o, request)
+	if objectStorageUnsupported(err) && request.VersionID == "" && request.ChecksumMode != "" {
+		// Not every storage service serves checksummed reads (prod hunt
+		// r165). The planned ETag still selects the bytes, and the ETag and
+		// size of the response are checked below.
+		request.ChecksumMode = ""
+		signed, err = signBucketDownload(ctx, c, o, request)
+	}
 	if err != nil {
 		return "", bucketSyncPullReadError(err)
 	}

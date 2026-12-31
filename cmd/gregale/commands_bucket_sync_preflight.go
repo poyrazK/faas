@@ -709,8 +709,10 @@ func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferCli
 		case catalog.Items[index].VerifiedDownloadSHA256:
 			return &bucketSyncPreflightReadCapability{Status: "supported"}
 		default:
-			result.Status = "read_unsupported"
-			result.Detail = "the planned bucket lacks checksum-enabled reads required for current-object restores"
+			return &bucketSyncPreflightReadCapability{
+				Status: "supported",
+				Detail: "this bucket's storage serves no SHA-256 checksums; downloads are checked by ETag and size",
+			}
 		}
 	}
 	for i := range rows {

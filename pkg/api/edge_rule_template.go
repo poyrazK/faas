@@ -7,6 +7,8 @@ package api
 // validation, the gateway and the trace simulator.
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -62,7 +64,40 @@ type templateSegment struct {
 // concurrent expansion.
 type EdgeRuleTemplate struct {
 	mode     EdgeRuleTemplateMode
+	source   string
 	segments []templateSegment
+}
+
+type edgeRuleTemplateJSON struct {
+	Mode   EdgeRuleTemplateMode `json:"mode"`
+	Source string               `json:"source"`
+}
+
+// MarshalJSON carries the template's source, so a JSON copy of a compiled
+// rule keeps its template and a digest over that JSON changes with it.
+func (t *EdgeRuleTemplate) MarshalJSON() ([]byte, error) {
+	return json.Marshal(edgeRuleTemplateJSON{Mode: t.mode, Source: t.source})
+}
+
+// UnmarshalJSON compiles the carried source. A document without one fails
+// instead of decoding into a template that expands to nothing.
+func (t *EdgeRuleTemplate) UnmarshalJSON(b []byte) error {
+	var doc struct {
+		Mode   EdgeRuleTemplateMode `json:"mode"`
+		Source *string              `json:"source"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return fmt.Errorf("decode edge rule template: %w", err)
+	}
+	if doc.Source == nil {
+		return errors.New("decode edge rule template: no source")
+	}
+	compiled, err := CompileEdgeRuleTemplate(*doc.Source, doc.Mode)
+	if err != nil {
+		return fmt.Errorf("decode edge rule template: %w", err)
+	}
+	*t = *compiled
+	return nil
 }
 
 // CompileEdgeRuleTemplate parses and validates a template.
@@ -70,7 +105,7 @@ func CompileEdgeRuleTemplate(s string, mode EdgeRuleTemplateMode) (*EdgeRuleTemp
 	if len(s) > EdgeRuleTemplateMaxBytes {
 		return nil, fmt.Errorf("template longer than %d bytes", EdgeRuleTemplateMaxBytes)
 	}
-	t := &EdgeRuleTemplate{mode: mode}
+	t := &EdgeRuleTemplate{mode: mode, source: s}
 	var lit strings.Builder
 	vars := 0
 	for i := 0; i < len(s); i++ {

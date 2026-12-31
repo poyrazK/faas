@@ -265,7 +265,7 @@ func (s *PgStore) JobCreate(ctx context.Context, accountID, name, kind, imageRef
 		                  env_overrides, command)
 		 values ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
 		 returning `+jobSelectCols,
-		accountID, kind, name, imageRef, ramMB, taskTimeoutSec, maxParallelism, retryMax, []byte(envOverrides), command)
+		accountID, kind, name, imageRef, ramMB, taskTimeoutSec, maxParallelism, retryMax, []byte(envOverrides), nonNilArgs(command))
 	created, err := scanJob(row)
 	if err != nil {
 		return Job{}, err

@@ -10,6 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/configguard"
+	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -287,5 +288,66 @@ func TestConfigChangeOpensNoGuardWithoutALiveDeployment(t *testing.T) {
 	}
 	if rec := f.e.Do(t, http.MethodGet, "/v1/apps/"+f.app.Slug+"/config/guard", nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("GET config/guard = %d, want 404", rec.Code)
+	}
+}
+
+// Prod hunt r168: a value that crashes the app at start never serves a
+// request, so the guard waited for traffic while the old instance served and
+// left the value in place until that instance was gone.
+func TestConfigGuardRestoresAChangeThatStopsTheAppStarting(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after int
+		otherRelease  bool
+		want          string
+	}{
+		{name: "restart crashed", after: 2, want: state.ConfigGuardRestored},
+		{name: "one failure may be a node fault", after: 1, want: state.ConfigGuardWatching},
+		{name: "app was already failing to boot", before: 1, after: 3, want: state.ConfigGuardWatching},
+		{name: "another release's boots", after: 3, otherRelease: true, want: state.ConfigGuardWatching},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConfigGuardFixture(t, "cfg-boot", true)
+			ctx := context.Background()
+			f.write(http.MethodPut, "/env/MODE?guard=false", api.PutAppEnvRequest{Value: "good"}, http.StatusOK)
+			f.write(http.MethodPut, "/env/MODE", api.PutAppEnvRequest{Value: "bad"}, http.StatusOK)
+			live, err := (*f.e.Store()).LiveDeploymentForScope(ctx, f.app.ID, "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deployment := live.ID
+			if tc.otherRelease {
+				deployment = "00000000-0000-0000-0000-000000000009"
+			}
+			now := time.Now().UTC()
+			emit := func(at time.Time) {
+				failed := events.BootFailed{EmitAt: at, AppID: f.app.ID, DeploymentID: deployment, Reason: "vmm_boot_failed", FailedAt: at}
+				raw, err := json.Marshal(failed.Payload())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := (*f.e.Store()).AppendEvent(ctx, "schedd", failed.Kind(), nil, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range tc.before {
+				emit(now.Add(-30 * time.Minute))
+			}
+			for range tc.after {
+				emit(now.Add(time.Second))
+			}
+			f.sweep(now.Add(time.Minute))
+			g := f.guard()
+			if g.Status != tc.want {
+				t.Fatalf("guard = %+v decision %+v, want %s", g, g.Decision, tc.want)
+			}
+			value, _ := f.envValue("MODE")
+			if restored := value == "good"; restored != (tc.want == state.ConfigGuardRestored) {
+				t.Fatalf("MODE = %q with guard %s", value, g.Status)
+			}
+			if tc.want == state.ConfigGuardRestored && g.Decision.Rule != configguard.RuleFailedBoots {
+				t.Fatalf("decision = %+v", g.Decision)
+			}
+		})
 	}
 }

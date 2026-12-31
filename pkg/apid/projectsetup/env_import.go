@@ -78,6 +78,12 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 			}
 			continue
 		}
+		interpolated := value != nil && strings.Contains(*value, "$")
+		if interpolated && !env.Kubernetes[service] {
+			if literal, ok := composeLiteral(*value); ok {
+				value, interpolated = &literal, false
+			}
+		}
 		if value != nil {
 			if rewritten, host, ok := rewriteServiceAddress(*value, callable, privateHTTPS); ok {
 				if !privateHTTPS && secureScheme(*value) {
@@ -90,7 +96,7 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 				out.Rewritten[key] = host
 			}
 		}
-		reason := envSkipReason(key, value, services, limits)
+		reason := envSkipReason(key, value, services, limits, interpolated)
 		// A Compose value that calls a sibling service imports without the
 		// opt-in (ADR-20261104221217): it is the address Gregale gives that
 		// service, never a credential, and without it the service called a
@@ -253,7 +259,7 @@ func SplitEnvImport(unset []string, plan EnvImport) (stillUnset, imported []stri
 	return stillUnset, imported, reasons
 }
 
-func envSkipReason(key string, value *string, services []string, limits api.Limits) string {
+func envSkipReason(key string, value *string, services []string, limits api.Limits, interpolated bool) string {
 	switch {
 	case api.ValidateEnvKey(key) != nil:
 		return EnvSkipInvalid
@@ -265,17 +271,42 @@ func envSkipReason(key string, value *string, services []string, limits api.Limi
 		return EnvSkipInvalid
 	case secretKey(key) || secretValue(key, *value):
 		return EnvSkipSecret
-	case strings.Contains(*value, "$"):
+	case interpolated:
 		return EnvSkipInterpolated
 	}
 	host := valueHost(*value)
 	switch {
 	case slices.Contains(localHosts, host):
 		return EnvSkipLocalAddress
-	case slices.Contains(services, host), clusterLocalHost(host):
+	case clusterLocalHost(host), slices.Contains(services, host) && (host != strings.ToLower(strings.TrimSpace(*value)) || namesHost(key, host)):
 		return EnvSkipServiceAddress
 	}
 	return ""
+}
+
+// hostKeyParts are `_`-separated key parts whose value is an address.
+var hostKeyParts = []string{
+	"HOST", "HOSTS", "HOSTNAME", "ADDR", "ADDRESS", "SERVER", "SERVERS", "URL", "URI", "ENDPOINT", "BROKER", "BROKERS",
+	"NODE", "NODES", "PEER", "PEERS", "UPSTREAM", "TARGET", "SERVICE", "BACKEND", "PROXY", "MASTER", "PRIMARY", "REPLICA",
+}
+
+// namesHost reports whether a bare word that is also a service's name is that
+// service's address under key. CACHE_DRIVER=redis beside a redis service is a
+// choice, not an address, and the app needs it (prod hunt r149).
+func namesHost(key, service string) bool {
+	key = strings.ToUpper(key)
+	return strings.EqualFold(key, strings.ReplaceAll(service, "-", "_")) ||
+		slices.ContainsFunc(strings.Split(key, "_"), func(part string) bool { return slices.Contains(hostKeyParts, part) })
+}
+
+// composeLiteral is a Compose value with its `$$` escapes read as `$`. ok is
+// false for a value that takes one from a variable.
+func composeLiteral(value string) (literal string, ok bool) {
+	rest := strings.ReplaceAll(value, "$$", "")
+	if strings.Contains(rest, "$") {
+		return "", false
+	}
+	return strings.ReplaceAll(value, "$$", "$"), true
 }
 
 // clusterLocalHost is a Kubernetes cluster DNS name, which does not resolve

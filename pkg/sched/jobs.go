@@ -473,6 +473,17 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 	// An image run takes the image's USER, WORKDIR and ENV, as Docker does
 	// (ADR-1790); other jobs keep the guest default.
 	imageProcess := job.Kind == state.JobKindImageRun
+	if len(command) == 0 || command[0] == "" {
+		// A job created without a command runs the image's own ENTRYPOINT
+		// and CMD, as the image runs elsewhere: with its USER, WORKDIR and ENV.
+		command = api.ResolveImageRunCommand(job.ImageEntrypoint, job.ImageCmd, nil, nil)
+		if len(command) == 0 || command[0] == "" {
+			e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, 0,
+				"job_command_required", "the job has no command and its image has no ENTRYPOINT or CMD; set one with gregale job update --command")
+			return JobWakeResult{}, fmt.Errorf("sched: WakeJob %s: no command and none in the image", job.ID)
+		}
+		imageProcess = true
+	}
 	interactive, err := e.jobRunAttach(ctx, runID)
 	if ciOwned {
 		if runtimeInputs != nil || len(sealedEnv) != 0 || len(operationEnv) != 0 {
