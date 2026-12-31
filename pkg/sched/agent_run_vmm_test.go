@@ -97,7 +97,10 @@ func TestVMMClientRunAgentWaitsForARestartingVmmd(t *testing.T) {
 	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
 	var dials atomic.Int32
 	conn, err := grpc.NewClient("passthrough://bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 10 * time.Millisecond, Multiplier: 1, MaxDelay: 10 * time.Millisecond}}),
+		// Without MinConnectTimeout a connection gets only the 10 ms backoff to
+		// finish its handshake, and a busy machine dials a fifth time.
+		grpc.WithConnectParams(grpc.ConnectParams{MinConnectTimeout: 10 * time.Second,
+			Backoff: backoff.Config{BaseDelay: 10 * time.Millisecond, Multiplier: 1, MaxDelay: 10 * time.Millisecond}}),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
 			if dials.Add(1) <= 3 {
 				return nil, errors.New("connection refused")

@@ -519,8 +519,8 @@ type AdmissionSpec struct {
 type Decision struct {
 	Granted bool
 	LeaseID string
-	// LeaseDeadline bounds search dispatch, including time spent committing
-	// the grant. Search must never restart the full timeout after admission.
+	// LeaseDeadline is set on every grant. It bounds a connection's session
+	// and search dispatch, including time spent committing the grant. Search must never restart the full timeout after admission.
 	LeaseDeadline                  time.Time
 	RetryAfter                     time.Duration
 	Reason                         string

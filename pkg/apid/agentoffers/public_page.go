@@ -70,7 +70,7 @@ func (s *Service) checkPublicPage(ctx context.Context, acct state.Account, in *a
 		return nil, nil
 	}
 	page := &agentstore.PublicPage{AccountID: acct.ID, Slug: in.Slug, SignupPlanID: in.SignupPlanID, SignupsPerDay: cmp.Or(in.SignupsPerDay, api.AgentSignupsPerDayDefault),
-		AuthApp: in.AuthApp}
+		AuthApp: in.AuthApp, ShowRatings: in.ShowRatings}
 	if !publicSlug.MatchString(page.Slug) {
 		return nil, api.ErrValidation("public.slug must be 3 to 40 lowercase letters, digits and hyphens, and start and end with a letter or digit")
 	}
@@ -109,7 +109,7 @@ func (s *Service) savePublicPage(ctx context.Context, acct state.Account, page *
 		s.Host.Log().Error("agent offers: save the public page", "account_id", acct.ID, "err", err)
 		return api.ErrInternal("the page was saved, but not opened to new customers; save it again")
 	}
-	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay})
+	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay, "show_ratings": page.ShowRatings})
 	return nil
 }
 
@@ -132,7 +132,7 @@ func (s *Service) writeSellerPage(w http.ResponseWriter, r *http.Request, acct s
 	}
 	out.PublicURL = s.publicURL(look, page)
 	if page.SignupPlanID != "" {
-		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay, AuthApp: page.AuthApp}
+		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay, AuthApp: page.AuthApp, ShowRatings: page.ShowRatings}
 		offers, err := store.PublicAgents(r.Context(), acct.ID, page.SignupPlanID)
 		if err != nil {
 			s.fail(w, acct, "agent_public_page.agents", err)
@@ -276,12 +276,18 @@ func (s *Service) PublicListing(w http.ResponseWriter, r *http.Request) {
 			s.pageFailed(w, "agent_public_page.agents", err)
 			return
 		}
+		ratings, err := s.publicRatings(r.Context(), store, acct, page)
+		if err != nil {
+			s.pageFailed(w, "agent_public_page.ratings", err)
+			return
+		}
 		for _, o := range offers {
 			agent, err := publicAgent(o, s.Host.ChatOn(acct))
 			if err != nil {
 				s.pageFailed(w, "agent_public_page.agents", err)
 				return
 			}
+			agent.Rating = ratingSummary(ratings[o.AgentName], api.AgentRatingPublicMinCustomers)
 			out.Agents = append(out.Agents, agent)
 		}
 	}

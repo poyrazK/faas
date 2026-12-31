@@ -48,7 +48,7 @@ func (s *server) createAgentImageApp(ctx context.Context, acct state.Account) (s
 		case errors.As(err, &quota) && quota.Kind == state.QuotaErrorKindAgentImages:
 			return "", api.ErrAgentLimit(acct.Plan, "AgentImagesPerAccount", quota.Limit, quota.Observed+1)
 		case errors.As(err, &quota):
-			return "", appaccess.QuotaProblem(quota, limits)
+			return "", acct.NamePlanOwner(appaccess.QuotaProblem(quota, limits))
 		case errors.Is(err, state.ErrConflict) && attempt == 0:
 			continue
 		case state.ServiceCapacityProblem(err) != nil:

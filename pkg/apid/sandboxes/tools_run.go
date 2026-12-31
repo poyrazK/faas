@@ -239,6 +239,8 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 	if err := fence(); err != nil {
 		return 0, nil, err
 	}
+	// The guest applies max_output_bytes to each stream, and the gateway
+	// refuses more than the plan's SandboxExecOutputMaxBytes.
 	body := struct {
 		Cmd            []string `json:"cmd"`
 		Workdir        string   `json:"workdir"`
@@ -246,10 +248,11 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 		TimeoutMS      int      `json:"timeout_ms"`
 		MaxOutputBytes int      `json:"max_output_bytes"`
 	}{sandboxtool.CallArgv(spec.Command), "/workspace", true, spec.TimeoutSec * 1000,
-		api.SandboxToolOutputMaxBytes + api.SandboxToolExampleLogMaxBytes + 1}
+		api.SandboxToolOutputMaxBytes}
 	raw, err := h.JobClient.SandboxData(ctx, run.SessionID, token, http.MethodPost, "/exec", nil, body)
 	var res sandboxproto.ExecResult
 	if err != nil || json.Unmarshal(raw, &res) != nil || res.Handle == "" {
+		h.logToolDispatch(ctx, spec, run, "start", err)
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 			Error: "could not start the command in the sandbox"})
 	}
@@ -260,10 +263,24 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 	}{spec.Input, true}
 	if _, err := h.JobClient.SandboxData(ctx, run.SessionID, token, http.MethodPost,
 		"/exec/"+url.PathEscape(res.Handle)+"/input", nil, input); err != nil {
+		h.logToolDispatch(ctx, spec, run, "input", err)
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 			Error: "could not send the input to the command"})
 	}
 	return h.toolRunDelay(run, toolPollDelay), nil, nil
+}
+
+// logToolDispatch records why the sandbox did not take a run's command or
+// input; the run's own error says only that it did not.
+func (h *Handler) logToolDispatch(ctx context.Context, spec toolRunSpec, run *agentstore.SandboxToolRun, step string, err error) {
+	if h.Log == nil {
+		return
+	}
+	if err == nil {
+		err = errors.New("the sandbox answered no command handle")
+	}
+	h.Log.WarnContext(ctx, "sandbox tool command not dispatched", "step", step, "account_id", spec.AccountID,
+		"version_id", spec.VersionID, "sandbox_id", run.SessionID, "err", err)
 }
 
 // pollToolRun reads the command's new output and judges it once it ends.

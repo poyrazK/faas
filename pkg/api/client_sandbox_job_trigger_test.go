@@ -36,6 +36,9 @@ func TestSandboxJobTriggerValidate(t *testing.T) {
 		{"merge result without pull requests", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, MergeResult: true}, false},
 		{"merge result with a workflow", SandboxJobTrigger{Repository: "acme/api", Workflow: "ci", MergeResult: true}, false},
 		{"no failure email", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipFailureEmail: true}, true},
+		{"secrets on a push branch", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true}, true},
+		{"secrets on pull requests", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, AllowSecrets: true}, false},
+		{"secrets in a pipeline", SandboxJobTrigger{Repository: "acme/api", PushBranches: []string{"main"}, SkipPullRequests: true, AllowSecrets: true, Workflow: "ci"}, true},
 		{"no failure email for pull requests", SandboxJobTrigger{Repository: "acme/api", SkipFailureEmail: true}, false},
 		{"no paths", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{}}, false},
 		{"bad path", SandboxJobTrigger{Repository: "acme/api", Changes: &SandboxChanges{Include: []string{"/web"}}}, false},
@@ -57,7 +60,7 @@ func TestSandboxJobTriggerValidate(t *testing.T) {
 
 func TestSandboxJobDefinitionValidateTrigger(t *testing.T) {
 	plain := CreateSandboxJobRequest{Command: []string{"make", "test"}}
-	if prob := plain.ValidateTrigger(); prob != nil {
+	if prob := plain.ValidateTrigger(false); prob != nil {
 		t.Fatalf("plain definition refused: %v", prob)
 	}
 	secret := plain
@@ -65,9 +68,12 @@ func TestSandboxJobDefinitionValidateTrigger(t *testing.T) {
 	registry := plain
 	registry.RegistryCredentials = &SandboxRegistryCredentials{}
 	for name, spec := range map[string]CreateSandboxJobRequest{"secrets": secret, "registry credentials": registry} {
-		if spec.ValidateTrigger() == nil {
+		if spec.ValidateTrigger(false) == nil {
 			t.Fatalf("a definition with %s may run on pull requests", name)
 		}
+	}
+	if secret.ValidateTrigger(true) != nil || registry.ValidateTrigger(true) == nil {
+		t.Fatal("allow_secrets must admit secrets and nothing else")
 	}
 }
 

@@ -243,7 +243,7 @@ gregale debug issue ownership-rule set --app exports --rules-file issue-routing.
 The `GET /v1/apps/{slug}/issue-ownership-rules` endpoint reads the policy, and
 `PUT /v1/apps/{slug}/issue-ownership-rules` accepts the same `{ "rules": [...] }`
 object to replace it. A rule can match an exact exception
-type, one source kind (`exception`, `http`, `runtime`, or `worker`), and/or a
+type, one source kind (`exception`, `http`, `runtime`, `worker`, or `browser`), and/or a
 route path prefix. Route prefixes match the exact path or a following `/`, so
 `/exports` matches `/exports/42` but not `/export-service`. Each target must be
 the app owner or an active organization member; at most 50 rules are allowed.

@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -360,7 +361,7 @@ func stageRunLayerProfile(t *testing.T, path, skeleton string, profile api.Execu
 	if err := os.WriteFile(marker, []byte(`{"kind":"execution","version":1,"profile":"`+string(profile)+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range [][]string{{"truncate", "-s", "64M", path}, {"mkfs.ext4", "-q", "-O", "^has_journal", "-d", skeleton, "-L", "run-layer", "-F", path}} {
+	for _, command := range [][]string{rootfs.MkfsCommand(skeleton, path, 10)} {
 		if out, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v: %s", command[0], err, out)
 		}

@@ -34,6 +34,8 @@ func TestOrgRoute(t *testing.T) {
 		{name: "budget channels write refused", org: "acme", method: "PUT", path: "/v1/billing/budgets/b1/channels", refused: true},
 		{name: "budget channels read refused", org: "acme", method: "GET", path: "/v1/billing/budgets/b1/channels", refused: true},
 		{name: "budget channel item refused", org: "acme", method: "DELETE", path: "/v1/billing/budgets/b1/channels/c1", refused: true},
+		{name: "agent plan upgrade refused", org: "acme", method: "POST", path: "/v1/agent-connections/self/plan-upgrade", refused: true},
+		{name: "personal agent plan upgrade", method: "POST", path: "/v1/agent-connections/self/plan-upgrade", want: "/v1/agent-connections/self/plan-upgrade"},
 		{name: "account delete refused", org: "acme", method: "DELETE", path: "/v1/account?include_managed_postgres_databases=true", refused: true},
 		{name: "account export refused", org: "acme", method: "GET", path: "/v1/account/export", refused: true},
 		{name: "usage", org: "acme", method: "GET", path: "/v1/usage?month=2026-11", want: "/v1/orgs/acme/usage?month=2026-11"},

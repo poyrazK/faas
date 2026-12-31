@@ -35760,6 +35760,111 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/issue-browser-keys:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listIssueBrowserKeys
+      summary: List the app's active browser keys.
+      description: "The keys are public, so the list shows them in full."
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The app's active browser keys, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListIssueBrowserKeysResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+    post:
+      tags: [apps]
+      operationId: createIssueBrowserKey
+      summary: Create a public key that web pages report errors with.
+      description: "The key only reports errors, and only from its allowed origins. It does not expire. An app has at most 10 active browser keys."
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateIssueBrowserKeyRequest' }
+      responses:
+        '201':
+          description: The new browser key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueBrowserKey' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/issue-browser-keys/{key_id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: key_id
+        description: UUID of the browser key to revoke.
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [apps]
+      operationId: revokeIssueBrowserKey
+      summary: Revoke a browser key at once.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Pages that use the key can no longer report errors.
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/AppNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/issue-events/browser:
+    options:
+      tags: [apps]
+      operationId: preflightIssueBrowserEvents
+      summary: CORS preflight for browser errors.
+      description: "Allows POST with Authorization and Content-Type from any origin; the POST then refuses pages outside the key's allowed origins."
+      security: []
+      responses:
+        '204': { description: A page may send its errors. }
+    post:
+      tags: [apps]
+      operationId: postIssueBrowserEvents
+      summary: Report a web page's errors with a browser key.
+      description: "1 to 10 errors in at most 64 KiB, from one of the key's allowed origins. Query strings and fragments are removed from every address, and only the browser's name and major version are kept from User-Agent. Browser errors open their own issues, never count as verified customer impact, and use at most half of each Issues limit. An event that names no deployment is filed under the environment's live one. Sending an event ID again records it once."
+      security:
+        - issueBrowserKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngestIssueBrowserEventsRequest' }
+      responses:
+        '200':
+          description: How many events were kept and dropped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueBrowserEventsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/apps/{slug}/errors/summary:
     parameters:
@@ -46846,6 +46951,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReleaseDiff' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/migration-check:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getMigrationCheck
+      summary: List what a release's new SQL migrations can break.
+      description: "Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments."
+      responses:
+        '200':
+          description: The migration check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCheck' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -58460,6 +58583,57 @@ paths:
               schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionStatusResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug owning the promotion to resume.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Target environment of the promotion to resume.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: promotion
+        in: path
+        required: true
+        description: Durable promotion operation identifier to resume.
+        schema: { type: string, minLength: 1 }
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Stable key that makes this resume replayable without repeating cutover.
+        schema: { type: string, minLength: 1, maxLength: 255 }
+    post:
+      tags: [projects]
+      operationId: resumeProjectEnvironmentPromotion
+      summary: Finish a project environment promotion that stopped part way.
+      description: |
+        Continues a failed promotion, or a running one without progress for
+        two minutes, from its stored record: no promotion token is needed.
+        Services that already serve the promoted build are left as they are.
+        The releases and configuration it was started with must be unchanged.
+        A rolled back promotion, and one with health checks, is refused. A
+        promotion that already succeeded is returned as it is.
+      responses:
+        '200':
+          description: Promotion result with its per-workload status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '202':
+          description: Promotion accepted and still running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -74402,7 +74576,7 @@ paths:
       parameters:
         - { name: agent, in: query, schema: { type: string }, description: Only runs of this agent. }
         - { name: tenant, in: query, schema: { type: string, format: uuid }, description: Only runs for this tenant ID. }
-        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
         - { name: before, in: query, schema: { type: string, format: uuid }, description: Return runs older than this run ID (the previous page's cursor). }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Runs per page. }
       responses:
@@ -74451,6 +74625,48 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}/winner:
+    post:
+      tags: [workflows]
+      operationId: chooseHostedAgentRunWinner
+      summary: Choose another winner of a run that tried its task several times.
+      description: |
+        The run takes over the candidate's outputs, and a follow-up run
+        continues from its files while they are kept: 24 hours for a candidate
+        that did not win. The run's state does not change and its end is not
+        announced again. Any candidate that ended `succeeded` can be chosen,
+        also one that failed the checks or the test. Choosing the first winner
+        again takes the choice back. Requires hosted agent access and deploy
+        write scope.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentRunID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChooseHostedAgentRunWinnerRequest' }
+      responses:
+        '200':
+          description: The run with its new winner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRun' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The run did not fan out, has not ended, was cancelled, or the candidate is being delivered.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: The run ID names no finished candidate, or the agent has no deliveries.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/agent-runs/{id}/events:
@@ -74931,6 +75147,129 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/{id}/plan-mandate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose plan mandate to read or change; an agent key may use `self`.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionPlanMandate
+      summary: Read which plan a connected agent may upgrade to without asking.
+      description: |
+        The plan mandate of one of the account's agents: the highest plan it
+        may move the account to without a person's approval, that plan's
+        monthly price, and when the mandate ends. `active` is false when the
+        agent has no mandate, or it expired. An agent key may read only its
+        own. Answers 404 on accounts without agent plan purchases.
+      responses:
+        '200':
+          description: The agent's plan mandate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentPlanMandateResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionPlanMandate
+      summary: Let a connected agent upgrade the plan without asking.
+      description: |
+        Lets the agent move the account to a higher plan, up to `max_plan`,
+        without a person's approval, until the mandate expires. It covers
+        upgrades only, and replaces a mandate the agent already has. The
+        account gets an email each time the agent uses it. Lowering or
+        cancelling the plan ends every mandate of the account. Needs an admin
+        credential, a verified email and a recent sign-in check, as a plan
+        change does. Answers 409 for an agent that acts in an organization or
+        for one app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentPlanMandateRequest' }
+            example: {"max_plan":"pro","expires_in_days":30}
+      responses:
+        '200':
+          description: The agent's plan mandate after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentPlanMandateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: clearAgentConnectionPlanMandate
+      summary: Remove a connected agent's plan mandate.
+      description: |
+        Every plan upgrade the agent asks for needs a person's approval again.
+        Needs an admin credential. Removing a mandate the agent does not have
+        also answers 204.
+      responses:
+        '204': { description: No body. The agent has no plan mandate. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/self/plan-upgrade:
+    post:
+      tags: [keys]
+      operationId: agentUpgradePlan
+      summary: Upgrade the account's plan as an agent.
+      description: |
+        Moves the calling agent's account to a higher plan. Only an agent key
+        can call it, and only for a personal account.
+
+        A plan mandate that covers the plan lets the request through.
+        Otherwise it answers 428 `approval_required` with a link a person
+        opens to approve it, whatever kinds of approval the agent asks for;
+        repeat the same request after they approve.
+
+        Payment works as for a plan change: a subscription is charged the
+        prorated difference now and the answer is 202 until the provider
+        confirms it, a declined charge answers 402, and an account without a
+        subscription gets 402 `payment_required` with a `checkout_url` for a
+        person to open. A 402 here never carries `billing_portal_url`: a person
+        opens the billing portal themselves. A plan that is not higher answers
+        409. Repeating an accepted request with the same `Idempotency-Key`
+        returns the first answer, even after the plan changed. Answers 404 on
+        accounts without agent plan purchases.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentPlanUpgradeRequest' }
+            example: {"plan":"hobby"}
+      responses:
+        '202':
+          description: The provider accepted the upgrade; the plan changes when it confirms payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '428':
+          description: A person must approve this upgrade; `agent_approval` carries the review link.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/agent-connections/self/limits:
@@ -91275,6 +91614,36 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - $ref: '#/components/parameters/OrgProjectPromotion'
+      - $ref: '#/components/parameters/OrgProjectIdempotencyKey'
+    post:
+      tags: [projects]
+      operationId: resumeOrgProjectEnvironmentPromotion
+      summary: "Finish a company promotion that stopped part way."
+      description: "Continues an interrupted company promotion from its stored record, with the same rules as the personal resume route. Requires deployment permission in the organization."
+      responses:
+        '200':
+          description: "Company promotion result with its per-workload status."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '202':
+          description: "Company promotion accepted and still running."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentPromotionResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/abort:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -99845,6 +100214,10 @@ components:
       type: http
       scheme: bearer
       description: "An analytics ingest key: a secret server key (gik_s_) or a publishable browser key (gik_p_)."
+    issueBrowserKey:
+      type: http
+      scheme: bearer
+      description: "A public browser key (gib_) that only reports errors, from its allowed origins."
     flagsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -131608,6 +131981,10 @@ components:
           description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -137036,6 +137413,10 @@ components:
         old_tab_protection:
           description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
           type: [boolean, "null"]
+        migration_check:
+          description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -138230,6 +138611,10 @@ components:
           description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -140239,6 +140624,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler versions it does not provide."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -156707,9 +157095,10 @@ components:
       properties:
         promotion_token: { type: string, minLength: 1, maxLength: 16384 }
         reason: { type: string, minLength: 1, maxLength: 280 }
+        expires_in_seconds: { type: integer, minimum: 60, maximum: 86400, description: How long the review link works. Five minutes when omitted. }
 
     BrowserPromotionApprovalResponse:
-      description: Five-minute human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
+      description: Human review link with separate private polling material. Only review_url and expires_at may be exposed to agents.
       type: object
       required: [review_url, ticket, exchange_code, expires_at]
       properties:
@@ -158139,6 +158528,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
         override_freeze:
           type: string
           minLength: 1
@@ -163709,7 +164101,7 @@ components:
         context:
           type: string
           description: The agent context whose drives the run's VM gets, as name or name@version.
-        state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
+        state: { type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory], description: "`verifying`: the agent finished, and Gregale waits for its outcome checks." }
         ram_mb: { type: integer }
         timeout_sec: { type: integer }
         attempt: { type: integer }
@@ -163730,6 +164122,11 @@ components:
             span_id: { type: string, pattern: '^[a-f0-9]{16}$' }
         continued_from: { type: string, format: uuid, description: "The finished run this run continues." }
         workspace: { $ref: '#/components/schemas/HostedAgentRunWorkspace' }
+        outcome_check_status: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled], description: "What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished." }
+        outcome_checks:
+          type: array
+          items: { $ref: '#/components/schemas/HostedAgentRunOutcomeCheck' }
+          description: The run's outcome checks. Only reading one run returns them.
         fanout: { $ref: '#/components/schemas/HostedAgentRunFanout' }
         fanout_member:
           type: object
@@ -163743,6 +164140,18 @@ components:
         checkpoints: { $ref: '#/components/schemas/HostedAgentRunCheckpoints' }
         input_untrusted: { type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it. }
 
+    HostedAgentRunOutcomeCheck:
+      description: One outcome check of a hosted run, declared in the agent's gregale.yaml.
+      type: object
+      required: [name, state, attempts]
+      properties:
+        name: { type: string }
+        state: { type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled] }
+        advisory: { type: boolean, description: "True when the check is only reported and never changes how the run ends. Absent otherwise." }
+        attempts: { type: integer, description: How often the check was tried. }
+        outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+        finished_at: { type: string, format: date-time }
+
     HostedAgentRunFanout:
       description: The candidates of a run that tries its task several times, and which one won.
       type: object
@@ -163754,8 +164163,17 @@ components:
         candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
         judge_run_id: { type: string, format: uuid }
         winner_run_id: { type: string, format: uuid }
-        picked_by: { type: string, enum: [only, cheapest, first, judge], description: "How the winner was found. `only` means one candidate passed." }
+        automatic_winner_run_id: { type: string, format: uuid, description: "The winner a person replaced. Absent when nobody did, or when no candidate had passed." }
+        picked_by: { type: string, enum: [only, cheapest, first, judge, person], description: "How the winner was found. `only` means one candidate passed; `person` means it was chosen after the run had ended." }
         reason: { type: string }
+
+    ChooseHostedAgentRunWinnerRequest:
+      description: The candidate to make the winner of a run that fanned out.
+      type: object
+      required: [run_id]
+      properties:
+        run_id: { type: string, format: uuid, description: "The candidate to choose." }
+        deliver: { type: boolean, default: false, description: "Also send its result to where the agent delivers. A comment or check is updated; an email, review or pull request is a new one." }
 
     HostedAgentRunFanoutCandidate:
       description: One try of a run's task.
@@ -164048,6 +164466,34 @@ components:
         monthly_cents: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: "A monthly budget in cents." }
         unlimited: { type: boolean, description: "No budget of its own; the organization's ceiling still applies." }
         default: { type: boolean, description: "Return to the plan's default budget." }
+
+    AgentPlanMandateRequest:
+      description: "Lets an agent connection upgrade the plan without asking, up to max_plan."
+      type: object
+      required: [max_plan]
+      additionalProperties: false
+      properties:
+        max_plan: { type: string, enum: [hobby, pro, scale], description: "The highest plan the agent may move the account to." }
+        expires_in_days: { type: integer, minimum: 1, maximum: 365, default: 90, description: "Days until the mandate ends." }
+
+    AgentPlanMandateResponse:
+      description: "The plan an agent connection may upgrade the account to without asking."
+      type: object
+      required: [active]
+      properties:
+        active: { type: boolean, description: "False when the agent has no mandate or it expired: every upgrade asks a person." }
+        max_plan: { type: string, enum: [hobby, pro, scale], description: "The mandate's ceiling; absent when it is not active." }
+        max_monthly_price_cents: { type: integer, format: int64, description: "That plan's monthly list price in cents, before tax." }
+        expires_at: { type: string, format: date-time, description: "When the mandate ends." }
+        created_at: { type: string, format: date-time, description: "When a person last set it." }
+
+    AgentPlanUpgradeRequest:
+      description: "The plan an agent moves its account to."
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: { type: string, enum: [hobby, pro, scale], description: "A plan above the account's current one." }
 
     AgentLimitValue:
       description: One of an agent connection's limits.
@@ -166750,6 +167196,36 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    MigrationRisk:
+      description: "One statement of a new SQL migration that can break or slow the serving release."
+      type: object
+      required: [code, effect, path, next_action]
+      properties:
+        code: { type: string, description: "What the statement does, such as column_dropped or index_build_blocks_writes." }
+        effect: { type: string, enum: [breaks_serving_release, locks_table] }
+        path: { type: string, description: "The migration file, relative to the source." }
+        line: { type: integer, minimum: 1 }
+        schema: { type: string }
+        table: { type: string }
+        column: { type: string }
+        next_action: { type: string, description: "The safe way to make the change." }
+    MigrationCheck:
+      description: "The new SQL migrations of a source and the risks found in them."
+      type: object
+      required: [deployment_id, status, migrations, new_migrations, risks, unread]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [clear, risky, first_release, no_baseline, no_migrations, unavailable, not_checked] }
+        policy: { type: string, enum: [warn, block], description: "The app's migration_check when it was deployed." }
+        baseline_deployment_id: { type: string, format: uuid, description: "The release that was serving." }
+        migrations: { type: integer, minimum: 0, description: "SQL migrations in the source." }
+        new_migrations: { type: array, maxItems: 50, items: { type: string }, description: "Migrations the serving release did not have." }
+        risks: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MigrationRisk' } }
+        truncated: { type: boolean, description: "More new migrations or risks were found than are listed." }
+        unread: { type: array, maxItems: 50, items: { type: string }, description: "New migrations that could not be read as PostgreSQL." }
+        accepted: { type: boolean, description: "The deploy was told to go on with its risks." }
+        note: { type: string, description: "Why there is nothing to show." }
+        checked_at: { type: string, format: date-time }
     ReleaseNotes:
       description: "What a release brought since the release before it."
       type: object
@@ -174386,6 +174862,16 @@ components:
         median_command_ms: { type: number }
         mean_compute_mb_seconds: { type: number }
 
+    PlanUpgrade:
+      description: The lowest Gregale plan that lifts a plan-limit refusal, and its price. Omitted when no plan lifts it.
+      type: object
+      required: [plan, monthly_price_cents, currency]
+      properties:
+        plan: { type: string, enum: [hobby, pro, scale], description: The plan to move to. }
+        monthly_price_cents: { type: integer, format: int64, minimum: 1, description: "The plan's monthly list price in cents, before tax." }
+        currency: { type: string, enum: [usd], description: The currency of the price. }
+        organization: { type: string, description: "The slug of the organization whose plan refused the request. Omitted for your personal account's plan." }
+
     Problem:
       type: object
       required: [title, status, code]
@@ -174555,6 +175041,7 @@ components:
             On a `consumer_plan_limit_exceeded` 429, the API's hosted page
             where the consumer moves to another plan. On a platform tenant's
             request budget or missing feature refusal, the tenant's plan page.
+        plan_upgrade: { $ref: '#/components/schemas/PlanUpgrade' }
         feature:
           type: string
           description: |
@@ -182745,6 +183232,98 @@ components:
         ready: { type: boolean }
         created_at: { type: string, format: date-time }
         retired_at: { type: string, format: date-time }
+    IssueBrowserContext:
+      description: "What a browser occurrence says about its page view. The page claims it; nothing is verified."
+      type: object
+      readOnly: true
+      properties:
+        name: { type: string, description: Browser name. }
+        version: { type: string, description: Browser major version. }
+        user_id: { type: string, description: Opaque user ID the app gave. }
+
+    IssueBrowserActivity:
+      description: "One page change or failed request shortly before the error."
+      type: object
+      required: [occurred_at, kind, path]
+      properties:
+        occurred_at: { type: string, format: date-time }
+        kind: { type: string, enum: [navigation, request] }
+        path: { type: string, description: Path only; a query string or fragment is removed. }
+        method: { type: string, description: Request method in capitals; required for a request. }
+        status: { type: integer, description: Response status; 0 or absent when no response arrived. }
+
+    IssueBrowserEvent:
+      description: "One error of a web page."
+      type: object
+      required: [event_id, occurred_at, exception_type, message]
+      properties:
+        event_id: { type: string, format: uuid }
+        occurred_at: { type: string, format: date-time }
+        exception_type: { type: string }
+        message: { type: string }
+        stack_trace: { type: string }
+        page: { type: string, description: Path of the page; a query string or fragment is removed. }
+        deployment_id: { type: string, format: uuid, description: The app's deployment that built the page. }
+        user_id: { type: string, description: "Opaque ID of your user, kept to 128 bytes." }
+        tags:
+          type: object
+          additionalProperties: { type: string }
+          description: The same allowed keys as an issue event.
+        activity: { type: array, items: { $ref: '#/components/schemas/IssueBrowserActivity' } }
+
+    IngestIssueBrowserEventsRequest:
+      description: "A batch of a web page's errors."
+      type: object
+      required: [events]
+      properties:
+        events: { type: array, minItems: 1, maxItems: 10, items: { $ref: '#/components/schemas/IssueBrowserEvent' } }
+
+    IssueBrowserEventsDropped:
+      description: "Events that were not kept: malformed, not the page's own (a browser extension, or a script the browser hides), or over the app's limits."
+      type: object
+      required: [invalid, filtered, limit]
+      properties:
+        invalid: { type: integer }
+        filtered: { type: integer }
+        limit: { type: integer }
+
+    IssueBrowserEventsResponse:
+      description: "How many events of a batch were kept and dropped."
+      type: object
+      required: [accepted, dropped]
+      properties:
+        accepted: { type: integer }
+        dropped: { $ref: '#/components/schemas/IssueBrowserEventsDropped' }
+
+    CreateIssueBrowserKeyRequest:
+      description: "A new browser key for one app."
+      type: object
+      required: [name, allowed_origins]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        environment: { type: string, description: "Environment its errors are filed under; application, the default, is production." }
+        allowed_origins: { type: array, minItems: 1, maxItems: 10, items: { type: string }, description: "https origins such as https://shop.example; http only for localhost." }
+
+    IssueBrowserKey:
+      description: "A public key that web pages report errors with."
+      type: object
+      required: [id, name, environment, key, allowed_origins, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        environment: { type: string }
+        key: { type: string }
+        allowed_origins: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+
+    ListIssueBrowserKeysResponse:
+      description: "The app's active browser keys."
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/IssueBrowserKey' } }
+
     IssueSymbolicationResult:
       description: "Symbolication outcome and mapped frames for one reported exception in its deployment."
       type: object
@@ -182778,6 +183357,7 @@ components:
           description: Sanitized operational dimensions; unknown keys are discarded. Allowed keys are component, operation, feature_flag, feature_variant, dependency, region, job_type, workflow, state, error_class, release_channel, runtime.
         symbolication_strategy: { type: string, enum: [deployment-source-maps-v1], description: Opt-in server mapping against this credential's deployment artifacts; requires failure-site-v1 or cause-chain-v1. }
         symbolication: { $ref: '#/components/schemas/IssueSymbolicationResult' }
+        browser: { $ref: '#/components/schemas/IssueBrowserContext' }
         causes: { type: array, maxItems: 8, items: { $ref: '#/components/schemas/IssueCause' } }
         causes_incomplete: { type: boolean, description: "Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause." }
         event_id: { type: string, format: uuid }
@@ -182860,8 +183440,8 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1, browser-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind, browser-script] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
@@ -183383,7 +183963,7 @@ components:
       properties:
         assignee_account_id: { type: string, format: uuid }
         exception_type: { type: string, minLength: 1, maxLength: 256, description: Exact exception type match. }
-        source_kind: { type: string, enum: [exception, http, runtime, worker] }
+        source_kind: { type: string, enum: [exception, http, runtime, worker, browser] }
         route_prefix: { type: string, pattern: '^/', maxLength: 256, description: Path prefix; matches only at a path-segment boundary. }
         source_path_prefix: { type: string, minLength: 1, maxLength: 256, description: 'Local source path prefix (256 UTF-8 bytes); matches any application frame in the exception or its causes at a path-segment boundary. Backslashes and dot segments normalize; parent traversal, URLs, queries, and fragments are rejected. No glob or filesystem access.' }
         tag: { type: string, maxLength: 193, description: 'Exact allowlisted operational key=value matcher against sanitized reported tags; value <=128 UTF-8 bytes. Missing keys do not match an empty value.' }
@@ -183429,6 +184009,15 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Issue' } }
         next_cursor: { type: string }
+        automatic_capture: { $ref: '#/components/schemas/IssueAutomaticCapture' }
+
+    IssueAutomaticCapture:
+      description: "The app's automatic issue capture setting. Absent from an issue list when the account cannot use automatic capture."
+      type: object
+      required: [suggested]
+      properties:
+        setting: { type: string, enum: [auto, "off"], description: "Absent when the owner never chose, which means off." }
+        suggested: { type: boolean, description: "True when nobody chose a setting and this page has an open HTTP 5xx issue, whose exception and stack trace automatic capture could have recorded." }
 
     IssueEventResponse:
       description: "Receipt acknowledging an accepted or exact duplicate occurrence."
@@ -183448,7 +184037,7 @@ components:
         exception_type: { type: string, maxLength: 256 }
         error_code: { type: string, maxLength: 256 }
         route: { type: string, maxLength: 256 }
-        source_kind: { type: string, enum: ['', exception, http, runtime, worker] }
+        source_kind: { type: string, enum: ['', exception, http, runtime, worker, browser] }
 
     IssueSplitPreview:
       description: Read-only counts for one original fingerprint, across all retained evidence. Unavailable lifetime history cannot be classified; no split or routing change is performed.

@@ -85,7 +85,8 @@ func (j *sandboxJobTriggersJourney) schedule(t *testing.T) {
 }
 
 // pullRequestPipeline runs a two-stage pipeline on a pull request: the first
-// stage checks the commit out, the second reads the file it hands over.
+// stage checks the commit out, the second reads the file it hands over and
+// knows the event (amendment 11).
 func (j *sandboxJobTriggersJourney) pullRequestPipeline(t *testing.T) {
 	slug, _ := j.tg.sharedProbe(t) // A workflow is published only on a deployed app.
 	appID := str(object(t, j.tg.ok(t, time.Minute, "app", "get", slug, "--json").stdout), "id")
@@ -96,7 +97,7 @@ func (j *sandboxJobTriggersJourney) pullRequestPipeline(t *testing.T) {
 	})
 	j.setDefinitionFile(t, verify, map[string]any{
 		"workflow": map[string]any{"app_id": appID, "artifact": "dist"},
-		"command":  []string{"grep", "-q", "pipeline-" + j.tg.runID, "version.txt"},
+		"command":  []string{"sh", "-ec", `grep -q "pipeline-` + j.tg.runID + `" version.txt; test "$GITHUB_EVENT_NAME" = pull_request; test "$GITHUB_BASE_REF" = "` + j.branch + `-base"`},
 	})
 	j.applyWorkflow(t, slug, workflow, []map[string]any{
 		{"name": "build", "sandbox": map[string]any{"definition": build}},
@@ -158,12 +159,28 @@ func (j *sandboxJobsJourney) setDefinitionFile(t *testing.T, name string, spec m
 	t.Cleanup(func() { j.deleteDefinition(t, name) })
 }
 
-// expectSandboxCheck waits until the commit's one Check of that name has ended.
-func expectSandboxCheck(t *testing.T, repo, sha, name, conclusion string) {
+// expectSandboxCheck waits until the commit's one Check of that name has ended
+// and returns its title. A Check that ended in another way never recovers, so it
+// fails at once.
+func expectSandboxCheck(t *testing.T, repo, sha, name, conclusion string) string {
 	t.Helper()
+	var title string
 	eventually(t, "Check "+name+" ends as "+conclusion, 10*time.Minute, 15*time.Second, func() (bool, string) {
-		got := strings.TrimSpace(gh(t, "api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
-			"--jq", `[.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)"] | join(";")`))
-		return got == "completed|"+conclusion, "Checks: " + got
+		got, err := ghTry("api", "repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100",
+			"--jq", `.check_runs[] | select(.name == "Gregale / `+name+`") | "\(.status)|\(.conclusion)|\(.output.title)"`)
+		if err != nil {
+			return false, err.Error()
+		}
+		got = strings.TrimSpace(got)
+		ended, only := strings.CutPrefix(got, "completed|")
+		if !only || strings.Contains(got, "\n") {
+			return false, "Checks: " + got
+		}
+		var result string
+		if result, title, _ = strings.Cut(ended, "|"); result != conclusion {
+			t.Fatalf("Check %s ended as %s (%s), want %s", name, result, title, conclusion)
+		}
+		return true, ""
 	})
+	return title
 }

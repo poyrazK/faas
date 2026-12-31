@@ -18,6 +18,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.issue_breadcrumb import IssueBreadcrumb
+    from ..models.issue_browser_context import IssueBrowserContext
     from ..models.issue_cause import IssueCause
     from ..models.issue_event_tags import IssueEventTags
     from ..models.issue_frame import IssueFrame
@@ -51,6 +52,8 @@ class IssueOccurrence:
     chain-v1."""
     symbolication: IssueSymbolicationResult | Unset = UNSET
     """Symbolication outcome and mapped frames for one reported exception in its deployment."""
+    browser: IssueBrowserContext | Unset = UNSET
+    """What a browser occurrence says about its page view. The page claims it; nothing is verified."""
     causes: list[IssueCause] | Unset = UNSET
     causes_incomplete: bool | Unset = UNSET
     """Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause."""
@@ -133,6 +136,10 @@ class IssueOccurrence:
         symbolication: dict[str, Any] | Unset = UNSET
         if not isinstance(self.symbolication, Unset):
             symbolication = self.symbolication.to_dict()
+
+        browser: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.browser, Unset):
+            browser = self.browser.to_dict()
 
         causes: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.causes, Unset):
@@ -239,6 +246,8 @@ class IssueOccurrence:
             field_dict["symbolication_strategy"] = symbolication_strategy
         if symbolication is not UNSET:
             field_dict["symbolication"] = symbolication
+        if browser is not UNSET:
+            field_dict["browser"] = browser
         if causes is not UNSET:
             field_dict["causes"] = causes
         if causes_incomplete is not UNSET:
@@ -295,6 +304,7 @@ class IssueOccurrence:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.issue_breadcrumb import IssueBreadcrumb
+        from ..models.issue_browser_context import IssueBrowserContext
         from ..models.issue_cause import IssueCause
         from ..models.issue_event_tags import IssueEventTags
         from ..models.issue_frame import IssueFrame
@@ -348,6 +358,13 @@ class IssueOccurrence:
             symbolication = UNSET
         else:
             symbolication = IssueSymbolicationResult.from_dict(_symbolication)
+
+        _browser = d.pop("browser", UNSET)
+        browser: IssueBrowserContext | Unset
+        if isinstance(_browser, Unset):
+            browser = UNSET
+        else:
+            browser = IssueBrowserContext.from_dict(_browser)
 
         _causes = d.pop("causes", UNSET)
         causes: list[IssueCause] | Unset = UNSET
@@ -476,6 +493,7 @@ class IssueOccurrence:
             tags=tags,
             symbolication_strategy=symbolication_strategy,
             symbolication=symbolication,
+            browser=browser,
             causes=causes,
             causes_incomplete=causes_incomplete,
             stack_trace=stack_trace,
