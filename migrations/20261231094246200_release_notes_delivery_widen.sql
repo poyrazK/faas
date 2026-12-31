@@ -1,4 +1,4 @@
--- filename: 20261231001318200_release_notes_delivery_widen.sql
+-- filename: 20261231094246200_release_notes_delivery_widen.sql
 -- migration-compat: expand
 
 -- ADR-20261229180000: webhooks may name release.notes.ready, and a channel

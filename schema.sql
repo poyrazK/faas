@@ -24684,11 +24684,15 @@ CREATE FUNCTION public.issue_event_usage_delete() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
+ -- An app without a usage row has never stored a browser event: the insert
+ -- trigger above creates the row with the first one.
  INSERT INTO issue_event_usage (app_id, retained_count, initialized)
  SELECT d.app_id, count(*)::bigint, false FROM deleted_issue_events d JOIN apps a ON a.id=d.app_id
  GROUP BY d.app_id ORDER BY d.app_id
  ON CONFLICT (app_id) DO UPDATE SET retained_count=CASE WHEN issue_event_usage.initialized
-  THEN issue_event_usage.retained_count-EXCLUDED.retained_count ELSE issue_event_usage.retained_count END;
+  THEN issue_event_usage.retained_count-EXCLUDED.retained_count ELSE issue_event_usage.retained_count END,
+  browser_count=issue_event_usage.browser_count
+   -(SELECT count(*) FROM deleted_issue_events d WHERE d.app_id=issue_event_usage.app_id AND d.browser);
  RETURN NULL;
 END $$;
 
@@ -24701,11 +24705,12 @@ CREATE FUNCTION public.issue_event_usage_insert() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- INSERT INTO issue_event_usage (app_id, retained_count, initialized)
- SELECT n.app_id, count(*)::bigint, false FROM inserted_issue_events n JOIN apps a ON a.id=n.app_id
+ INSERT INTO issue_event_usage (app_id, retained_count, initialized, browser_count)
+ SELECT n.app_id, count(*)::bigint, false, count(*) FILTER (WHERE n.browser) FROM inserted_issue_events n JOIN apps a ON a.id=n.app_id
  GROUP BY n.app_id ORDER BY n.app_id
  ON CONFLICT (app_id) DO UPDATE SET retained_count=CASE WHEN issue_event_usage.initialized
-  THEN issue_event_usage.retained_count+EXCLUDED.retained_count ELSE issue_event_usage.retained_count END;
+  THEN issue_event_usage.retained_count+EXCLUDED.retained_count ELSE issue_event_usage.retained_count END,
+  browser_count=issue_event_usage.browser_count+EXCLUDED.browser_count;
  RETURN NULL;
 END $$;
 
@@ -48350,7 +48355,7 @@ CREATE TABLE public.app_issue_ownership_rules (
     CONSTRAINT app_issue_ownership_rules_check CHECK ((((exception_type IS NOT NULL) AND ((length(exception_type) >= 1) AND (length(exception_type) <= 256))) OR (source_kind IS NOT NULL) OR (route_prefix IS NOT NULL) OR (source_path_prefix IS NOT NULL) OR (tag_filter IS NOT NULL))),
     CONSTRAINT app_issue_ownership_rules_route_prefix_check CHECK (((route_prefix IS NULL) OR ((length(route_prefix) <= 256) AND ("left"(route_prefix, 1) = '/'::text) AND (POSITION(('?'::text) IN (route_prefix)) = 0) AND (POSITION(('#'::text) IN (route_prefix)) = 0)))),
     CONSTRAINT app_issue_ownership_rules_rule_order_check CHECK (((rule_order >= 0) AND (rule_order <= 49))),
-    CONSTRAINT app_issue_ownership_rules_source_kind_check CHECK (((source_kind IS NULL) OR (source_kind = ANY (ARRAY['exception'::text, 'http'::text, 'runtime'::text, 'worker'::text])))),
+    CONSTRAINT app_issue_ownership_rules_source_kind_v2_check CHECK (((source_kind IS NULL) OR (source_kind = ANY (ARRAY['exception'::text, 'http'::text, 'runtime'::text, 'worker'::text, 'browser'::text])))),
     CONSTRAINT app_issue_ownership_rules_source_path_prefix_check CHECK (((source_path_prefix IS NULL) OR ((octet_length(source_path_prefix) >= 1) AND (octet_length(source_path_prefix) <= 256)))),
     CONSTRAINT app_issue_ownership_rules_tag_filter_check CHECK (((tag_filter IS NULL) OR ((strpos(tag_filter, '='::text) > 0) AND (split_part(tag_filter, '='::text, 1) = ANY (ARRAY['component'::text, 'operation'::text, 'feature_flag'::text, 'feature_variant'::text, 'dependency'::text, 'region'::text, 'job_type'::text, 'workflow'::text, 'state'::text, 'error_class'::text, 'release_channel'::text, 'runtime'::text])) AND (octet_length(SUBSTRING(tag_filter FROM (strpos(tag_filter, '='::text) + 1))) <= 128)))),
     CONSTRAINT app_issue_ownership_rules_target_check CHECK ((num_nonnulls(assignee_account_id, assignee_team_id) = 1))
@@ -54907,6 +54912,27 @@ CREATE TABLE public.deployment_mcp_task_migration_overrides (
     deployment_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     used_at timestamp with time zone
+);
+
+
+--
+-- Name: deployment_migration_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_migration_checks (
+    deployment_id uuid NOT NULL,
+    baseline_id uuid,
+    status text NOT NULL,
+    policy text NOT NULL,
+    accepted boolean DEFAULT false NOT NULL,
+    file_hashes text[] DEFAULT '{}'::text[] NOT NULL,
+    findings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_migration_checks_check CHECK (((status <> 'risky'::text) OR (findings ? 'risks'::text))),
+    CONSTRAINT deployment_migration_checks_file_hashes_check CHECK ((cardinality(file_hashes) <= 2000)),
+    CONSTRAINT deployment_migration_checks_findings_check CHECK (((jsonb_typeof(findings) = 'object'::text) AND (pg_column_size(findings) <= 262144))),
+    CONSTRAINT deployment_migration_checks_policy_check CHECK ((policy = ANY (ARRAY['warn'::text, 'block'::text]))),
+    CONSTRAINT deployment_migration_checks_status_check CHECK ((status = ANY (ARRAY['clear'::text, 'risky'::text, 'first_release'::text, 'no_baseline'::text, 'no_migrations'::text, 'unavailable'::text])))
 );
 
 
@@ -62352,6 +62378,27 @@ CREATE TABLE public.issue_application_triage_activity (
 
 
 --
+-- Name: issue_browser_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_keys (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    name text NOT NULL,
+    public_key text NOT NULL,
+    allowed_origins text[] NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    CONSTRAINT issue_browser_keys_allowed_origins_check CHECK (((cardinality(allowed_origins) >= 1) AND (cardinality(allowed_origins) <= 10))),
+    CONSTRAINT issue_browser_keys_environment_check CHECK ((environment ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT issue_browser_keys_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
+    CONSTRAINT issue_browser_keys_public_key_check CHECK ((public_key ~ '^gib_[A-Za-z0-9_-]{43}$'::text))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62397,6 +62444,7 @@ CREATE TABLE public.issue_event_usage (
     app_id uuid NOT NULL,
     retained_count bigint DEFAULT 0 NOT NULL,
     initialized boolean DEFAULT false NOT NULL,
+    browser_count bigint DEFAULT 0 NOT NULL,
     CONSTRAINT issue_event_usage_retained_count_check CHECK ((retained_count >= 0))
 );
 
@@ -62424,6 +62472,7 @@ CREATE TABLE public.issue_events (
     occurrence_weight_known boolean DEFAULT false NOT NULL,
     http_time_buckets jsonb DEFAULT '[]'::jsonb NOT NULL,
     verified_subject_digest bytea,
+    browser boolean DEFAULT false NOT NULL,
     CONSTRAINT issue_events_payload_hash_check CHECK ((payload_hash ~ '^[a-f0-9]{64}$'::text)),
     CONSTRAINT issue_events_payload_v2_check CHECK (((jsonb_typeof(payload) = 'object'::text) AND (octet_length((payload)::text) <= 1048576)))
 );
@@ -62936,7 +62985,7 @@ CREATE TABLE public.issue_split_rules (
     CONSTRAINT issue_split_rules_initial_moved_event_count_check CHECK ((initial_moved_event_count >= 0)),
     CONSTRAINT issue_split_rules_priority_check CHECK (((priority >= 1) AND (priority <= 8))),
     CONSTRAINT issue_split_rules_route_check CHECK ((octet_length(route) <= 256)),
-    CONSTRAINT issue_split_rules_source_kind_check CHECK ((source_kind = ANY (ARRAY[''::text, 'exception'::text, 'http'::text, 'runtime'::text, 'worker'::text]))),
+    CONSTRAINT issue_split_rules_source_kind_v2_check CHECK ((source_kind = ANY (ARRAY[''::text, 'exception'::text, 'http'::text, 'runtime'::text, 'worker'::text, 'browser'::text]))),
     CONSTRAINT issue_split_rules_unavailable_history_event_count_check CHECK ((unavailable_history_event_count >= 0))
 );
 
@@ -94929,6 +94978,14 @@ ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
 
 
 --
+-- Name: deployment_migration_checks deployment_migration_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: deployment_openapi_docs deployment_openapi_docs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98374,6 +98431,22 @@ ALTER TABLE ONLY public.issue_application_triage_activity
 
 ALTER TABLE ONLY public.issue_application_triage
     ADD CONSTRAINT issue_application_triage_pkey PRIMARY KEY (issue_id);
+
+
+--
+-- Name: issue_browser_keys issue_browser_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: issue_browser_keys issue_browser_keys_public_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_public_key_key UNIQUE (public_key);
 
 
 --
@@ -115623,6 +115696,13 @@ CREATE INDEX deployment_mcp_task_holds_due_idx ON public.deployment_mcp_task_hol
 
 
 --
+-- Name: deployment_migration_checks_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_migration_checks_baseline_idx ON public.deployment_migration_checks USING btree (baseline_id) WHERE (baseline_id IS NOT NULL);
+
+
+--
 -- Name: deployment_openapi_docs_account_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118521,6 +118601,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_browser_keys_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree (app_id, created_at DESC);
+
+
+--
 -- Name: issue_customer_links_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118546,6 +118633,20 @@ CREATE INDEX issue_events_attribution_idx ON public.issue_events USING btree (at
 --
 
 CREATE INDEX issue_events_attribution_review_idx ON public.issue_events USING btree (id) WHERE ((attribution_version < 2) AND ((verified_consumer_id IS NOT NULL) OR (verified_platform_tenant_id IS NOT NULL)));
+
+
+--
+-- Name: issue_events_browser_event_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_browser_event_idx ON public.issue_events USING btree (app_id, event_id) WHERE browser;
+
+
+--
+-- Name: issue_events_browser_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_browser_idx ON public.issue_events USING btree (app_id, received_at) WHERE browser;
 
 
 --
@@ -145037,6 +145138,22 @@ ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
 
 
 --
+-- Name: deployment_migration_checks deployment_migration_checks_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_openapi_docs deployment_openapi_docs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -148850,6 +148967,14 @@ ALTER TABLE ONLY public.issue_application_triage
 
 ALTER TABLE ONLY public.issue_application_triage
     ADD CONSTRAINT issue_application_triage_snoozed_by_fkey FOREIGN KEY (snoozed_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: issue_browser_keys issue_browser_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_keys
+    ADD CONSTRAINT issue_browser_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

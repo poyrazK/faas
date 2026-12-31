@@ -45,7 +45,7 @@ type resumableUploadProgress func(uploaded, total int64)
 // this deploy. Metadata is persisted with the session; traffic/canary remain
 // on the legacy path until the rollout mutation is made transactional with
 // upload commit. The session's deploy options carry no per-revision env or
-// MCP task migration override, so those deploys use multipart too; before,
+// MCP task migration override or accepted migration risks, so those deploys use multipart too; before,
 // --mcp-task-migration-override was silently dropped (ADR-20261026152731).
 func canUseResumableUpload(sh shape, runtime, handler string, dockerfile bool, sourceRoot string, ann api.DeployAnnotations, trafficPercent int, canaryPreset, canaryStages string) bool {
 	return (sh == shapeApp || sh == shapeFunction) &&
@@ -53,6 +53,7 @@ func canUseResumableUpload(sh shape, runtime, handler string, dockerfile bool, s
 		ann.LivenessProbe == nil && // the resumable session carries no liveness probe
 		ann.ReadinessProbe == nil && // nor a readiness probe
 		!ann.MCPTaskMigrationOverride &&
+		!ann.AcceptMigrationRisks &&
 		trafficPercent < 0 &&
 		ann.Canary == nil && // a customer stage with no preset flag
 		canaryPreset == "" &&

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/onebox-faas/faas/pkg/apid/issuebrowser"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 
 	"log/slog"
@@ -316,6 +317,9 @@ type server struct {
 	// reader for the post-release watch (ADR-20261019071734; tests).
 	releaseGateEvidence   state.ReleaseGateEvidenceStore
 	flagsWorkloadVerifier *workloadidentity.Verifier
+	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
+	issueBrowserLimit issuebrowser.Limiter
+
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter
 	statementInvoices    statementinvoices.Service // ADR-1502; Host wired in newServer
@@ -6935,6 +6939,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
+	s.registerMigrationCheckRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))
 	// ADR-20261022120744: one release's phase and history.
 	mux.HandleFunc("GET /v1/deployments/{id}/timeline", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseTimeline)))

@@ -15,6 +15,10 @@ const FlagEventsMaxBodyBytes = 64 << 10
 const (
 	FlagEventMaxAge  = 24 * time.Hour
 	FlagEventMaxSkew = 5 * time.Minute
+	// AnalyticsClockTolerance is how far a batch's sent_at may be from the
+	// API's clock before the events' times are corrected by the difference:
+	// less than that can be the time the request took.
+	AnalyticsClockTolerance = time.Minute
 	// FlagEventMaxAbsValue bounds an event value (an integer, such as cents).
 	FlagEventMaxAbsValue int64 = 1_000_000_000_000
 )

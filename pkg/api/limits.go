@@ -15371,6 +15371,10 @@ const (
 	// A frozen or quiet-paused guest is never asked, so never counted.
 	SandboxGuestProbeMisses = 3
 	SandboxGuestDeadSec     = 60
+	// SandboxGuestLastCheckSec is how long vmmd then keeps asking such a
+	// guest before it calls it dead: one that is only overloaded misses the
+	// short readings, but answers within this.
+	SandboxGuestLastCheckSec = 20
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -15968,6 +15972,14 @@ const (
 	ReleaseNotesNoticeSummaryMaxBytes = 700
 	ReleaseNotesNoticeChangesMaxBytes = 300
 	ReleaseNotesWebhookCommitsMax     = 100
+	// Migration check (ADR-20261227090000): the SQL migrations one source may
+	// hold, the size of one new file and of all it reads, the new files and
+	// risks it keeps, and how long it may delay a deploy.
+	MigrationCheckMaxFiles      = 2000
+	MigrationCheckMaxFileBytes  = 512 << 10
+	MigrationCheckMaxTotalBytes = 2 << 20
+	MigrationCheckMaxListed     = 50
+	MigrationCheckTimeoutSecs   = 20
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30
@@ -20751,6 +20763,27 @@ type IssueLimits struct {
 	EventsPerMinute int
 	RetentionDays   int
 	TokensPerApp    int
+}
+
+// Browser errors (ADR-20261230093736). A browser key is public, so its events
+// use at most one part in IssueBrowserShareDivisor of each Issues limit.
+const (
+	IssueBrowserShareDivisor   = 2
+	IssueBrowserKeysPerApp     = 10
+	IssueBrowserOriginsMax     = 10
+	IssueBrowserBatchMax       = 10
+	IssueBrowserUserIDMaxBytes = 128
+	// Batches one key may send to one apid.
+	IssueBrowserKeyRequestsPerSecond = 5
+	IssueBrowserKeyBurst             = 20
+)
+
+// BrowserShare is the part of the limits browser events may use.
+func (l IssueLimits) BrowserShare() IssueLimits {
+	l.IssuesPerApp /= IssueBrowserShareDivisor
+	l.EventsPerApp /= IssueBrowserShareDivisor
+	l.EventsPerMinute /= IssueBrowserShareDivisor
+	return l
 }
 
 // IssueImpactAlertMaxCustomers bounds the configurable customer-impact alert threshold.

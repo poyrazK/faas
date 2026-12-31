@@ -482,6 +482,8 @@ var ClientIPFromRequest = clientIPFromRequest
 var CloneCaptureBarrierFixture = cloneCaptureBarrierFixture
 var CloneConfigurationFenceMatches = cloneConfigurationFenceMatches
 var ClosePoolAfterCancel = closePoolAfterCancel
+
+var StartFinalFlusher = startFinalFlusher
 var CompletePromotionProbe = completePromotionProbe
 var CompleteVerificationTask = completeVerificationTask
 var CompletenessWindow = completenessWindow
@@ -919,6 +921,7 @@ var SetupAlerts = setupAlerts
 var SetupChangePlan = setupChangePlan
 var SetupMW = setupMW
 var SetupPGHandler = setupPGHandler
+var IssueHasBrowserEvidence = issueHasBrowserEvidence
 var SetupWithMFA = setupWithMFA
 var SetupWithScopes = setupWithScopes
 var SourceDeltaLimits = sourceDeltaLimits

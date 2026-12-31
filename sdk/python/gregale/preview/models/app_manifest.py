@@ -20,6 +20,7 @@ from ..models.app_manifest_execution_mode_type_3_type_1 import (
     check_app_manifest_execution_mode_type_3_type_1,
 )
 from ..models.app_manifest_issue_capture import AppManifestIssueCapture, check_app_manifest_issue_capture
+from ..models.app_manifest_migration_check import AppManifestMigrationCheck, check_app_manifest_migration_check
 from ..models.app_manifest_pause import AppManifestPause, check_app_manifest_pause
 from ..models.app_manifest_release_policy import AppManifestReleasePolicy, check_app_manifest_release_policy
 from ..models.app_manifest_restart_policy_type_1 import (
@@ -224,6 +225,9 @@ class AppManifest:
     old_tab_protection: bool | Unset = False
     """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
     revision_pin_ttl_seconds."""
+    migration_check: AppManifestMigrationCheck | Unset = UNSET
+    """Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or
+    lock its tables, block refuses them."""
     release_policy: AppManifestReleasePolicy | Unset = UNSET
     """Effective default rollout for production releases."""
     release_probe_paths: list[str] | Unset = UNSET
@@ -462,6 +466,10 @@ class AppManifest:
 
         old_tab_protection = self.old_tab_protection
 
+        migration_check: str | Unset = UNSET
+        if not isinstance(self.migration_check, Unset):
+            migration_check = self.migration_check
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -571,6 +579,8 @@ class AppManifest:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
         if old_tab_protection is not UNSET:
             field_dict["old_tab_protection"] = old_tab_protection
+        if migration_check is not UNSET:
+            field_dict["migration_check"] = migration_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1032,6 +1042,13 @@ class AppManifest:
 
         old_tab_protection = d.pop("old_tab_protection", UNSET)
 
+        _migration_check = d.pop("migration_check", UNSET)
+        migration_check: AppManifestMigrationCheck | Unset
+        if isinstance(_migration_check, Unset):
+            migration_check = UNSET
+        else:
+            migration_check = check_app_manifest_migration_check(_migration_check)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppManifestReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1090,6 +1107,7 @@ class AppManifest:
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
+            migration_check=migration_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
         )
