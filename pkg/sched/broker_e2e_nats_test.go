@@ -112,7 +112,10 @@ func TestBrokerE2ENATSDeliversAnyPayload(t *testing.T) {
 			t.Errorf("record %d headers = %v, want its tenant and subject", i, d.Headers)
 		}
 	}
-	f.until("acknowledgements", 5*time.Second, func() bool { info := natsConsumer(t, js, stream); return info.NumAckPending == 0 && info.NumPending == 0 })
+	f.until("acknowledgements", 5*time.Second, func() bool {
+		info := natsConsumer(t, js, stream)
+		return info.NumAckPending == 0 && info.NumPending == 0
+	})
 }
 
 // The stream drops the message while its record waits for a retry.
