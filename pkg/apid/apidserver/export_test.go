@@ -919,6 +919,7 @@ var SetupAlerts = setupAlerts
 var SetupChangePlan = setupChangePlan
 var SetupMW = setupMW
 var SetupPGHandler = setupPGHandler
+var IssueHasBrowserEvidence = issueHasBrowserEvidence
 var SetupWithMFA = setupWithMFA
 var SetupWithScopes = setupWithScopes
 var SourceDeltaLimits = sourceDeltaLimits

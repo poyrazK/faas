@@ -2119,6 +2119,8 @@ type AgentRollout struct {
 	NoticeAttempts   int32
 	// ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version's; null compares no scores.
 	MaxScoreDrop pgtype.Int4
+	// ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.
+	SettlingSince pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -2450,6 +2452,8 @@ type AgentRunGrading struct {
 	Reason        pgtype.Text
 	Attempts      int32
 	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	FinishedAt    pgtype.Timestamptz
 }
@@ -12118,6 +12122,18 @@ type IssueApplicationTriageActivity struct {
 	Reason       string
 }
 
+type IssueBrowserKey struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -12157,12 +12173,14 @@ type IssueEvent struct {
 	HttpTimeBuckets          []byte
 	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
 	VerifiedSubjectDigest []byte
+	Browser               bool
 }
 
 type IssueEventUsage struct {
 	AppID         pgtype.UUID
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 type IssueFrequencyAlertReceipt struct {

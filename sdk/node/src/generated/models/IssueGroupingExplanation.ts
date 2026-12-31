@@ -12,8 +12,8 @@ export type IssueGroupingExplanation = {
    */
   cause_index?: number;
   grouping_version: number;
-  strategy: 'legacy' | 'failure-site-v1' | 'cause-chain-v1' | 'http-status-v1' | 'runtime-v1';
-  basis: 'override' | 'application-frames' | 'failure-site' | 'fallback' | 'http-status' | 'runtime-kind';
+  strategy: 'legacy' | 'failure-site-v1' | 'cause-chain-v1' | 'http-status-v1' | 'runtime-v1' | 'browser-v1';
+  basis: 'override' | 'application-frames' | 'failure-site' | 'fallback' | 'http-status' | 'runtime-kind' | 'browser-script';
   source_kind: string;
   exception_type: string;
   frames?: Array<IssueGroupingFrame>;
