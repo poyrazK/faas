@@ -2410,6 +2410,9 @@ type AppManifest struct {
 	// OldTabProtection serves browser tabs opened before a deploy from the
 	// release they loaded, for the pin window (ADR-20261225160000).
 	OldTabProtection bool `json:"old_tab_protection,omitempty"`
+	// MigrationCheck (ADR-20261227090000): "" / "warn", or "block" to refuse a
+	// deploy whose new SQL migrations are risky.
+	MigrationCheck string `json:"migration_check,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2473,7 +2476,7 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection && m.MigrationCheck == "" &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
@@ -3452,6 +3455,9 @@ type Deployment struct {
 	// creation and never changes; nil carries forward the released pins.
 	// Written only; the agent store reads the column.
 	AgentVersions json.RawMessage `json:"-"`
+	// AgentTeams pins the source's agent teams the same way
+	// (ADR-20261229103500 §3).
+	AgentTeams json.RawMessage `json:"-"`
 	// ReleaseCommand is immutable pre-activation intent captured from the
 	// exact source version (gregale.yaml release.command or Procfile release:).
 	// The orchestrator converts it into the deployment's unique release task;
@@ -4690,6 +4696,7 @@ const (
 
 	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
 	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventReleaseNotesReady                AppWebhookEvent = api.ReleaseNotesReadyWebhookEvent
 	AppWebhookEventRolloutOutcomeRecorded           AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
 	AppWebhookEventRolloutInvestigationReady        AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
 	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
@@ -4791,6 +4798,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventReleaseNotesReady,
 	AppWebhookEventRolloutOutcomeRecorded,
 	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,
@@ -9646,7 +9654,9 @@ type EdgeRuleWAFAction struct {
 	ParanoiaLevel    int    `json:"paranoia_level,omitempty"`
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
-	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// ExcludeFields (ADR-831 amendment 30).
+	ExcludeFields    []api.EdgeWAFFieldExclusion `json:"exclude_fields,omitempty"`
+	InspectBodyBytes int                         `json:"inspect_body_bytes,omitempty"`
 	// GraphQLPaths (ADR-831 amendment 26).
 	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }

@@ -70,6 +70,10 @@ type MarketServiceContent struct {
 	// Tools are the tools an "mcp" service sells. Path is then the app's MCP
 	// endpoint.
 	Tools []string `json:"tools,omitempty"`
+	// ToolDefinitions and MCPVersion are read from the app's MCP server when
+	// the service is published. What a publisher sends here is ignored.
+	ToolDefinitions []MarketTool `json:"tool_definitions,omitempty"`
+	MCPVersion      string       `json:"mcp_version,omitempty"`
 	// Skill is the skill on the app's agent card that an "agent" service
 	// sells. Buyers' agents call it with gregale_handoff.
 	Skill string `json:"skill,omitempty"`
@@ -79,6 +83,13 @@ type MarketServiceContent struct {
 	InputSchema   json.RawMessage `json:"input_schema,omitempty"`
 	ExampleInput  json.RawMessage `json:"example_input,omitempty"`
 	ExampleOutput json.RawMessage `json:"example_output,omitempty"`
+}
+
+// MarketTool is a sold tool as the app's MCP server describes it.
+type MarketTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
 }
 
 // PublishMarketListingRequest creates a listing or replaces its content and
@@ -236,6 +247,68 @@ type MarketEarnings struct {
 	TestMoney        bool   `json:"test_money"`
 }
 
+// How a service's AI cost is known: from calls the app tagged with the
+// service, or as a part of the app's whole AI spend.
+const (
+	MarketAITagged = "tagged"
+	MarketAIShared = "shared"
+)
+
+// MarketProfit is what each of a publisher's services earned and cost in a
+// month.
+type MarketProfit struct {
+	Month     string                `json:"month"`
+	Services  []MarketServiceProfit `json:"services"`
+	TestMoney bool                  `json:"test_money"`
+}
+
+// MarketServiceProfit is one service's month. Sales, fees and earnings are
+// net of refunds. Costs, CostEachMillicents and ProfitMillicents are missing
+// when the costs are not known.
+type MarketServiceProfit struct {
+	Name  string      `json:"name"`
+	App   string      `json:"app"`
+	Kind  string      `json:"kind"`
+	State string      `json:"state"`
+	Price MarketPrice `json:"price"`
+	// Calls are the settled calls. Those that neither succeeded nor failed
+	// were lost by the platform. Unmetered calls succeeded without
+	// reporting a unit, so they cost the buyer nothing.
+	Calls     int64 `json:"calls"`
+	Succeeded int64 `json:"succeeded"`
+	Failed    int64 `json:"failed"`
+	Unmetered int64 `json:"unmetered"`
+	// Sold is the units sold, or the charged calls of a service priced per
+	// call.
+	Sold               int64 `json:"sold"`
+	SalesMillicents    int64 `json:"sales_millicents"`
+	RefundedMillicents int64 `json:"refunded_millicents"`
+	FeesMillicents     int64 `json:"fees_millicents"`
+	EarnedMillicents   int64 `json:"earned_millicents"`
+
+	Costs *MarketServiceCosts `json:"costs,omitempty"`
+	// CostEachMillicents is the cost of one sold unit or call, rounded up,
+	// to compare with the price less Gregale's fee.
+	CostEachMillicents *int64 `json:"cost_each_millicents,omitempty"`
+	ProfitMillicents   *int64 `json:"profit_millicents,omitempty"`
+}
+
+// MarketServiceCosts estimates what a service cost its publisher: its part of
+// the app's Gregale cost and AI gateway spend, by how long its calls ran.
+type MarketServiceCosts struct {
+	TotalMillicents int64 `json:"total_millicents"`
+	// GregaleMillicents includes PlanFeeMillicents, the service's part of
+	// the account's plan fee.
+	GregaleMillicents int64 `json:"gregale_millicents"`
+	PlanFeeMillicents int64 `json:"plan_fee_millicents"`
+	// AIMillicents is exact when AIBasis is "tagged". It leaves out model
+	// calls made outside the AI gateway.
+	AIMillicents int64  `json:"ai_millicents"`
+	AIBasis      string `json:"ai_basis"`
+	// FailedMillicents is the part of the total that failed calls used.
+	FailedMillicents int64 `json:"failed_millicents"`
+}
+
 // RefundMarketCallRequest returns a call's whole price.
 type RefundMarketCallRequest struct {
 	Reason string `json:"reason"`
@@ -285,6 +358,17 @@ func (c *Client) UnpublishMarketListing(ctx context.Context, name string) error 
 func (c *Client) GetMarketEarnings(ctx context.Context, month string) (MarketEarnings, error) {
 	var out MarketEarnings
 	path := "/v1/market/earnings"
+	if month != "" {
+		path += "?month=" + url.QueryEscape(month)
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// GetMarketProfit returns each service's sales and costs in a UTC month
+// (YYYY-MM), by default the current one.
+func (c *Client) GetMarketProfit(ctx context.Context, month string) (MarketProfit, error) {
+	var out MarketProfit
+	path := "/v1/market/profit"
 	if month != "" {
 		path += "?month=" + url.QueryEscape(month)
 	}

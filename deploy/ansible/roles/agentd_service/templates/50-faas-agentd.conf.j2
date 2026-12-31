@@ -41,6 +41,9 @@ Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS={{ '1' if ((faas_environm
 # ADR-20261223230500 §9: the same for hosted runs on browser sessions
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_AGENTD_SANDBOX_BROWSER_RUNS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_browser_help | default(false) | bool) and (faas_sandbox_browser_run_workers | default(false) | bool)) else '0' }}
+# ADR-20261228185458: web-mode sessions' traffic log
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_TRAFFIC_LOG={{ '1' if (faas_sandbox_traffic_log | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_EPHEMERAL_DETACH={{ '1' if faas_agentd_sandbox_ephemeral_detach | bool else '0' }}
 {% if faas_agentd_schedd_target %}
 Environment=FAAS_AGENTD_SCHEDD_TARGET={{ faas_agentd_schedd_target }}

@@ -23,11 +23,18 @@ import (
 // ErrVolumeUploadNotFound: the volume has no upload of that ID.
 var ErrVolumeUploadNotFound = errors.New("agents: sandbox volume upload not found")
 
-// SandboxVolumeUpload is one file on its way into a volume.
+// SandboxVolumeUpload is one file on its way into a volume, or another change
+// to its files.
 type SandboxVolumeUpload struct {
-	ID        string
-	VolumeID  string
+	ID       string
+	VolumeID string
+	// Operation is one of api.SandboxVolumeOperations.
+	Operation string
 	Path      string
+	// ToPath is where a move takes Path.
+	ToPath string
+	// Recursive: a delete may take a directory with what is in it.
+	Recursive bool
 	Mode      uint32
 	SizeBytes int64
 	SHA256    string
@@ -48,23 +55,11 @@ func (s *Store) BeginSandboxVolumeUpload(ctx context.Context, accountID, ref, pa
 		return SandboxVolumeUpload{}, ErrNotFound
 	}
 	var id, volume string
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		vol, err := s.lockIdleNamedVolume(ctx, tx, accountID, ref)
-		if err != nil {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if volume, err = s.volumeForUpload(ctx, tx, accountID, ref); err != nil {
 			return err
 		}
-		if vol.UnsavedWrites {
-			return ErrNamedVolumeUnsaved
-		}
-		volume = vol.ID
-		n, err := s.q.CountSandboxVolumeUploads(ctx, tx, vol.ID)
-		if err != nil {
-			return fmt.Errorf("count sandbox volume uploads: %w", err)
-		}
-		if n >= int64(api.SandboxVolumeUploadsPendingMax) {
-			return &LimitError{Limit: "SandboxVolumeUploadsPendingMax", Max: api.SandboxVolumeUploadsPendingMax, Observed: int(n) + 1}
-		}
-		id, err = s.q.InsertSandboxVolumeUpload(ctx, tx, sqlc.InsertSandboxVolumeUploadParams{AccountID: accountID, VolumeID: vol.ID,
+		id, err = s.q.InsertSandboxVolumeUpload(ctx, tx, sqlc.InsertSandboxVolumeUploadParams{AccountID: accountID, VolumeID: volume,
 			Path: path, Mode: int32(mode & 0o777)}) //nolint:gosec // G115: masked.
 		if err != nil {
 			return fmt.Errorf("insert sandbox volume upload: %w", err)
@@ -75,6 +70,71 @@ func (s *Store) BeginSandboxVolumeUpload(ctx context.Context, accountID, ref, pa
 		return SandboxVolumeUpload{}, err
 	}
 	return s.SandboxVolumeUpload(ctx, accountID, volume, id)
+}
+
+// SandboxVolumeEdit is a change to a volume's files that has no bytes: a
+// delete, a move or a new directory.
+type SandboxVolumeEdit struct {
+	Operation    string
+	Path, ToPath string
+	Recursive    bool
+	Mode         uint32
+}
+
+// EditSandboxVolumeFiles records a change to a volume no session writes, for
+// agentd to make in order with the uploads received before and after it.
+func (s *Store) EditSandboxVolumeFiles(ctx context.Context, accountID, ref string, e SandboxVolumeEdit) (SandboxVolumeUpload, error) {
+	if !isUUID(accountID) {
+		return SandboxVolumeUpload{}, ErrNotFound
+	}
+	var id, volume string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if volume, err = s.volumeForUpload(ctx, tx, accountID, ref); err != nil {
+			return err
+		}
+		if id, err = s.q.InsertSandboxVolumeEdit(ctx, tx, sqlc.InsertSandboxVolumeEditParams{AccountID: accountID, VolumeID: volume, Path: e.Path,
+			Mode: int32(e.Mode & 0o777), Operation: e.Operation, ToPath: e.ToPath, Recursive: e.Recursive}); err != nil { //nolint:gosec // G115: masked.
+			return fmt.Errorf("insert sandbox volume edit: %w", err)
+		}
+		return s.q.NotifySandboxVolumeWork(ctx, tx)
+	})
+	if err != nil {
+		return SandboxVolumeUpload{}, err
+	}
+	return s.SandboxVolumeUpload(ctx, accountID, volume, id)
+}
+
+// volumeForUpload locks a volume no session writes that may take one more
+// change, and returns its ID.
+func (s *Store) volumeForUpload(ctx context.Context, tx pgx.Tx, accountID, ref string) (string, error) {
+	vol, err := s.lockIdleNamedVolume(ctx, tx, accountID, ref)
+	if err != nil {
+		return "", err
+	}
+	if vol.UnsavedWrites {
+		return "", ErrNamedVolumeUnsaved
+	}
+	n, err := s.q.CountSandboxVolumeUploads(ctx, tx, vol.ID)
+	if err != nil {
+		return "", fmt.Errorf("count sandbox volume uploads: %w", err)
+	}
+	if n >= int64(api.SandboxVolumeUploadsPendingMax) {
+		return "", &LimitError{Limit: "SandboxVolumeUploadsPendingMax", Max: api.SandboxVolumeUploadsPendingMax, Observed: int(n) + 1}
+	}
+	return vol.ID, nil
+}
+
+// PlaceSandboxVolumeUploads records the nodes that may write a claimed job,
+// before one is asked to.
+func (s *Store) PlaceSandboxVolumeUploads(ctx context.Context, job SandboxVolumeUploadJob, nodeIDs []string) error {
+	n, err := s.q.PlaceSandboxVolumeUploads(ctx, s.pool, sqlc.PlaceSandboxVolumeUploadsParams{NodeIds: nodeIDs, Ids: job.IDs(), VersionID: job.VersionID})
+	if err != nil {
+		return fmt.Errorf("place sandbox volume uploads: %w", err)
+	}
+	if int(n) != len(job.Uploads) {
+		return fmt.Errorf("place sandbox volume uploads: %d of %d are still claimed", n, len(job.Uploads))
+	}
+	return nil
 }
 
 // ReceiveSandboxVolumeUpload hands an upload whose bytes are stored to
@@ -140,7 +200,7 @@ func (s *Store) SandboxVolumeUpload(ctx context.Context, accountID, volumeID, id
 	if err != nil {
 		return SandboxVolumeUpload{}, fmt.Errorf("read sandbox volume upload: %w", err)
 	}
-	return SandboxVolumeUpload{ID: r.ID, VolumeID: r.VolumeID, Path: r.Path, Mode: uint32(r.Mode), SizeBytes: r.SizeBytes, //nolint:gosec // G115: 0..0777 by its CHECK.
+	return SandboxVolumeUpload{ID: r.ID, VolumeID: r.VolumeID, Operation: r.Operation, Path: r.Path, ToPath: r.ToPath, Recursive: r.Recursive, Mode: uint32(r.Mode), SizeBytes: r.SizeBytes, //nolint:gosec // G115: 0..0777 by its CHECK.
 		SHA256: r.Sha256, State: r.State, VersionID: r.VersionID, Error: r.Error, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}, nil
 }
 
@@ -197,7 +257,7 @@ func (s *Store) ClaimSandboxVolumeUploads(ctx context.Context) (job SandboxVolum
 		job = SandboxVolumeUploadJob{AccountID: v.AccountID, VolumeID: v.VolumeID, SizeGB: int(v.SizeGb), NodeID: v.NodeID, BaseVersionID: v.LatestVersionID,
 			VersionID: version}
 		for _, r := range rows {
-			job.Uploads = append(job.Uploads, SandboxVolumeUpload{ID: r.ID, VolumeID: v.VolumeID, Path: r.Path, Mode: uint32(r.Mode), //nolint:gosec // G115: 0..0777 by its CHECK.
+			job.Uploads = append(job.Uploads, SandboxVolumeUpload{ID: r.ID, VolumeID: v.VolumeID, Operation: r.Operation, Path: r.Path, ToPath: r.ToPath, Recursive: r.Recursive, Mode: uint32(r.Mode), //nolint:gosec // G115: 0..0777 by its CHECK.
 				SizeBytes: r.SizeBytes, SHA256: r.Sha256, State: "pending", Attempts: int(r.Attempts)})
 		}
 		ok = len(rows) > 0

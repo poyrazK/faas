@@ -48,7 +48,9 @@ type Inputs struct {
 	// HealthScore is set when the health capability is on.
 	HealthScore *api.Customer360HealthScore
 	// UpgradeSignal is set when the upgrade-signals capability is on.
-	UpgradeSignal   *api.CustomerUpgradeSignal
+	UpgradeSignal *api.CustomerUpgradeSignal
+	// Outreach is set when the customer-outreach capability is on.
+	Outreach        *api.Customer360Outreach
 	Start, End, Now time.Time
 	Unavailable     []string
 }
@@ -91,7 +93,7 @@ func Build(in Inputs) api.Customer360Response {
 	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {
 		out.User = user(in)
 	}
-	out.HealthScore, out.UpgradeSignal = in.HealthScore, in.UpgradeSignal
+	out.HealthScore, out.UpgradeSignal, out.Outreach = in.HealthScore, in.UpgradeSignal, in.Outreach
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
 	return out
 }

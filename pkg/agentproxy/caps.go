@@ -41,8 +41,10 @@ func newLimiter(caps Caps) *limiter {
 }
 
 // acquire takes one connection for vm's account to domain, or names the cap
-// it would pass. release returns it.
-func (l *limiter) acquire(vm netip.Addr, account, domain string) (release func(), refused string) {
+// it would pass. release returns it. PerDomainFleet keeps the fleet polite to
+// other people's sites, so a connection to the platform's own edge (ownEdge)
+// is not counted there: every app under one domain would share it.
+func (l *limiter) acquire(vm netip.Addr, account, domain string, ownEdge bool) (release func(), refused string) {
 	ad := [2]string{account, domain}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -51,12 +53,14 @@ func (l *limiter) acquire(vm netip.Addr, account, domain string) (release func()
 		return nil, OutcomeCapVM
 	case l.accountDomain[ad] >= l.caps.PerAccountDomain:
 		return nil, OutcomeCapAccountDomain
-	case l.domain[domain] >= l.caps.PerDomainFleet:
+	case !ownEdge && l.domain[domain] >= l.caps.PerDomainFleet:
 		return nil, OutcomeCapDomainFleet
 	}
 	l.vm[vm]++
 	l.accountDomain[ad]++
-	l.domain[domain]++
+	if !ownEdge {
+		l.domain[domain]++
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -64,7 +68,9 @@ func (l *limiter) acquire(vm netip.Addr, account, domain string) (release func()
 			defer l.mu.Unlock()
 			decrement(l.vm, vm)
 			decrement(l.accountDomain, ad)
-			decrement(l.domain, domain)
+			if !ownEdge {
+				decrement(l.domain, domain)
+			}
 		})
 	}, ""
 }

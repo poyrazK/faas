@@ -61,7 +61,7 @@ func TestClientRefusesAGatewayThatIgnoresTheDedicatedAddress(t *testing.T) {
 	held := netip.MustParseAddr("203.0.113.40")
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
 	reg.LocalAddr = func(a netip.Addr) bool { return a == held }
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	var deletes int
 	older := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

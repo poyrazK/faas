@@ -50,3 +50,19 @@ func TestCacheWrite1hFallback(t *testing.T) {
 		t.Fatal("HasCacheWrite1h")
 	}
 }
+
+// adr: 20261027132936 amendment 4 — Haiku 5.5 costs five times as much for
+// prompts above 100,000 tokens, cached ones included.
+func TestHaikuLongPromptPrice(t *testing.T) {
+	integration := Integration{AIProvider: api.OutboundAIProviderAnthropic}
+	for _, tc := range []struct{ input, cached, output, want int64 }{
+		{100_000, 0, 1_000, 1_000 + 50},
+		{379_325, 0, 1_000, 18_967 + 250}, // $0.19, as Anthropic bills it
+		{100_001, 100_000, 0, 501},
+	} {
+		usage := AIUsage{Model: "claude-haiku-5-5", Known: true, InputTokens: tc.input, CachedInputTokens: tc.cached, OutputTokens: tc.output}
+		if got := aiCallCostMillicents(integration, usage); got < tc.want || got > tc.want+1 {
+			t.Errorf("%+v: cost %d, want %d", tc, got, tc.want)
+		}
+	}
+}

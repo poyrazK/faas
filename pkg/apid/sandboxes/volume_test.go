@@ -14,7 +14,7 @@ import (
 func TestGrowAPausedSessionsVolume(t *testing.T) {
 	f := newFixture(t)
 	f.h.Persistent = true
-	sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent","volume_gb":10}`)
+	sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent","volume_gb":5}`)
 	eph, _ := f.create(t, pro(), `{"preset":"codex"}`)
 	setState := func(state string) {
 		for i := range f.store.sessions {
@@ -25,21 +25,21 @@ func TestGrowAPausedSessionsVolume(t *testing.T) {
 	}
 	setState(agentstore.SandboxReady)
 	var p api.Problem
-	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":20}`, sb.ID, &p); code != http.StatusConflict || p.Code != api.CodeSandboxNotPausable {
+	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":10}`, sb.ID, &p); code != http.StatusConflict || p.Code != api.CodeSandboxNotPausable {
 		t.Fatalf("a running session's grow = %d %+v", code, p)
 	}
 	setState(agentstore.SandboxPaused)
 	// A refused timeout leaves the volume as it was.
-	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":20,"idle_timeout_s":60}`, sb.ID, &p); code < 400 {
+	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":10,"idle_timeout_s":60}`, sb.ID, &p); code < 400 {
 		t.Fatalf("a grow with a persistent session's timeout = %d", code)
 	}
 	for _, s := range f.store.sessions {
-		if s.ID == sb.ID && s.VolumeGB != 10 {
+		if s.ID == sb.ID && s.VolumeGB != 5 {
 			t.Fatalf("a refused PATCH grew the volume to %d GB", s.VolumeGB)
 		}
 	}
 	var got api.Sandbox
-	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":20}`, sb.ID, &got); code != http.StatusOK || got.VolumeGB != 20 {
+	if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", `{"volume_gb":10}`, sb.ID, &got); code != http.StatusOK || got.VolumeGB != 10 {
 		t.Fatalf("grow = %d %+v", code, got)
 	}
 	for _, tc := range []struct {
@@ -47,8 +47,8 @@ func TestGrowAPausedSessionsVolume(t *testing.T) {
 		code           int
 		problem        string
 	}{
-		{"shrink", `{"volume_gb":5}`, sb.ID, http.StatusUnprocessableEntity, api.CodeValidation},
-		{"past the plan", `{"volume_gb":51}`, sb.ID, http.StatusPaymentRequired, ""},
+		{"shrink", `{"volume_gb":4}`, sb.ID, http.StatusUnprocessableEntity, api.CodeValidation},
+		{"past the plan", `{"volume_gb":11}`, sb.ID, http.StatusPaymentRequired, ""},
 		{"ephemeral", `{"volume_gb":5}`, eph.ID, http.StatusUnprocessableEntity, api.CodeValidation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

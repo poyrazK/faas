@@ -71,9 +71,32 @@ func newResolvedEgressHook(clients vmmdClientLookup, localNode *localNodeID, dat
 				return fmt.Errorf("local vmmd %s unavailable for DNS grant", nodeID)
 			}
 			defer func() { _ = lease.Close() }()
-			return allowResolvedEgress(ctx, client, host, name, owner, addrs, ttl, databasePort)
+			err := allowResolvedEgress(ctx, client, host, name, owner, addrs, ttl, databasePort)
+			if !errors.Is(err, errResolvedEgressRefused) {
+				return err
+			}
+			current, ok := sameOwnerAfterRestart(ctx, client, host, owner)
+			if !ok {
+				return err
+			}
+			return allowResolvedEgress(ctx, client, host, name, current, addrs, ttl, databasePort)
 		}, identity.GetIpv6(), nil
 	}
+}
+
+// sameOwnerAfterRestart returns owner with its new network generation, if the
+// guest that asked still holds the address. A vmmd restart gives every adopted
+// guest a new generation, so an answer whose lookup spans one is refused at
+// first. An instance ID names one customer's VM and is never given to
+// another's, so an address that went to another guest stays refused.
+func sameOwnerAfterRestart(ctx context.Context, cli vmmdpb.VmmdClient, host string, owner resolvedEgressOwner) (resolvedEgressOwner, bool) {
+	identity, err := cli.ResolveServiceCaller(ctx, &vmmdpb.ResolveServiceCallerRequest{SourceIp: host})
+	if err != nil || !identity.GetMatched() || identity.GetNetworkGeneration() == "" {
+		return resolvedEgressOwner{}, false
+	}
+	current := resolvedEgressOwner{identity.GetInstanceId(), identity.GetNetworkGeneration(), identity.GetAppId()}
+	same := current.instance == owner.instance && current.app == owner.app && current.generation != owner.generation
+	return current, same
 }
 
 type databaseEgressSource interface {

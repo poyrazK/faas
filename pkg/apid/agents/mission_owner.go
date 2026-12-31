@@ -104,6 +104,12 @@ func (h *Handler) GetMission(w http.ResponseWriter, r *http.Request, acct state.
 	if _, _, on := h.missionAccess(r, acct); on && h.MissionPageBase != "" {
 		out.PageURL = h.MissionPageBase + v.ID
 	}
+	if teams, ok := h.Store.(teamStore); ok {
+		if out.Team, err = teams.MissionTeam(r.Context(), v.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_mission.get", err))
+			return
+		}
+	}
 	out.Cost = &api.AgentMissionCost{TotalMillicents: total, Items: make([]api.AgentMissionCostItem, 0, len(costs))}
 	for _, c := range costs {
 		out.Cost.Items = append(out.Cost.Items, api.AgentMissionCostItem(c))

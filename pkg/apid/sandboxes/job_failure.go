@@ -53,7 +53,15 @@ func sandboxJobFailure(job *agentstore.SandboxJob, problem *api.Problem) *api.Sa
 			Phase: api.SandboxJobPhaseCommand, Code: api.SandboxJobFailureCommandExit,
 			Message: "The command exited with a nonzero status.", NextAction: "Review the job logs before retrying the command.",
 		}
-		if job.Progress.Signal != 0 {
+		switch {
+		case job.Progress.TimedOut:
+			// The guest stops a command at its limit with a signal. Naming
+			// the signal ("stopped on signal 15") hid that timeout_seconds
+			// was the cause.
+			failure.Code = api.SandboxJobFailureTimeBudget
+			failure.Message = "The command ran out of time (timeout_seconds) and was stopped."
+			failure.NextAction = "Review the job logs, then raise timeout_seconds or make the command faster before rerunning."
+		case job.Progress.Signal != 0:
 			failure.Code = api.SandboxJobFailureCommandSignaled
 			failure.Message = fmt.Sprintf("The command stopped on signal %d.", job.Progress.Signal)
 		}

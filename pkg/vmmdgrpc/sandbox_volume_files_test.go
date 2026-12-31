@@ -59,6 +59,11 @@ func TestWriteSandboxVolumeFilesIsChecked(t *testing.T) {
 		"one upload twice": func(r *vmmdpb.WriteSandboxVolumeFilesRequest) {
 			r.Files = append(r.Files, r.Files[0])
 		},
+		"unknown operation": func(r *vmmdpb.WriteSandboxVolumeFilesRequest) { r.Files[0].Operation = "chmod" },
+		"move to nowhere":   func(r *vmmdpb.WriteSandboxVolumeFilesRequest) { r.Files[0].Operation = "move" },
+		"script in to_path": func(r *vmmdpb.WriteSandboxVolumeFilesRequest) {
+			r.Files[0].Operation, r.Files[0].ToPath = "move", "/a\nrm /b"
+		},
 		"too many files": func(r *vmmdpb.WriteSandboxVolumeFilesRequest) {
 			for range api.SandboxVolumeUploadBatchFiles {
 				r.Files = append(r.Files, volumeFile("/b"))

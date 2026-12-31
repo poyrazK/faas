@@ -30,7 +30,7 @@ func TestSuggestRoutes(t *testing.T) {
 		}
 	}
 	refused(`{`, api.CodeValidation, http.StatusBadRequest)
-	refused(`{"integration":"`+ai+`"}`, "agent_context", http.StatusBadRequest)
+	refused(`{"integration":"`+ai+`"}`, "validation_error", http.StatusBadRequest)
 	refused(`{"integration":"`+acctID+`","model":"m"}`, "agent_context_draft_with_unavailable", http.StatusUnprocessableEntity)
 	refused(good, "agent_context_no_evidence", http.StatusUnprocessableEntity)
 	if resp, body := doRun(t, "GET", base+"/versions/live/files/instructions/ui.md", "task-1", nil, nil); resp.StatusCode != http.StatusOK {

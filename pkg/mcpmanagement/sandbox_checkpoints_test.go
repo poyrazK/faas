@@ -22,6 +22,8 @@ type checkpointAPI struct {
 	bodies map[string]json.RawMessage
 	// uploaded is the last volume file written.
 	uploaded []byte
+	// edited is the last other change to a volume's files.
+	edited string
 }
 
 func (f *checkpointAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +65,13 @@ func (f *checkpointAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(api.SandboxVolumeVersionHeader, "ver-9")
 		w.Header().Set("Content-Type", "application/octet-stream")
 		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(map[string]string{"/a": "hello world", "/bin": "\xff\xfe"}[r.URL.Query().Get("path")]))
+	case "DELETE /v1/sandbox-volumes/data/files", "POST /v1/sandbox-volumes/data/files:move", "POST /v1/sandbox-volumes/data/files:mkdir":
+		f.edited = strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + string(body))
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(api.SandboxVolumeUpload{ID: "up-1", State: api.SandboxVolumeUploadPending})
+	case "GET /v1/sandbox-volumes/data/files:diff":
+		_ = json.NewEncoder(w).Encode(api.SandboxVolumeDiff{From: r.URL.Query().Get("from"), To: "ver-9", Path: r.URL.Query().Get("path"),
+			Items: []api.SandboxVolumeChange{{Path: "/a", Change: api.SandboxVolumeChangeAdded}}})
 	case "GET /v1/sandbox-volumes/data/uploads/up-1":
 		_ = json.NewEncoder(w).Encode(api.SandboxVolumeUpload{ID: "up-1", State: api.SandboxVolumeUploadApplied, Version: "ver-10"})
 	default:
@@ -192,7 +201,27 @@ func TestSandboxVolumeFileTools(t *testing.T) {
 	if out := callTool(t, ctx, cs, "gregale_get_sandbox_volume_upload", map[string]any{"name": "data", "upload_id": "up-1"}, false); string(out["state"]) != `"applied"` {
 		t.Fatalf("upload = %v", out)
 	}
+	for want, args := range map[string]map[string]any{
+		"DELETE /v1/sandbox-volumes/data/files?path=%2Fa&recursive=true":   {"operation": "delete", "path": "/a", "recursive": true},
+		`POST /v1/sandbox-volumes/data/files:move {"from":"/a","to":"/b"}`: {"operation": "move", "path": "/a", "to_path": "/b"},
+		`POST /v1/sandbox-volumes/data/files:mkdir {"path":"/d"}`:          {"operation": "mkdir", "path": "/d"},
+	} {
+		args["name"] = "data"
+		if out := callTool(t, ctx, cs, "gregale_edit_sandbox_volume_files", args, false); string(out["id"]) != `"up-1"` || !strings.HasPrefix(f.edited, want) {
+			t.Errorf("edit = %v, sent %s, want %s", out, f.edited, want)
+		}
+	}
+	if out := callTool(t, ctx, cs, "gregale_diff_sandbox_volume", map[string]any{"name": "data", "from": "ver-1", "path": "/m"}, false); string(out["from"]) != `"ver-1"` || string(out["path"]) != `"/m"` {
+		t.Fatalf("diff = %v", out)
+	}
+	for _, args := range []map[string]any{{"operation": "chmod", "path": "/a"}, {"operation": "delete", "path": "/a", "to_path": "/b"}, {"operation": "move", "path": "/a", "to_path": "/b", "recursive": true}} {
+		args["name"] = "data"
+		if out := callTool(t, ctx, cs, "gregale_edit_sandbox_volume_files", args, true); toolErrorCode(t, out) != "invalid_argument" {
+			t.Errorf("%v = %v", args, out)
+		}
+	}
 	for tool, args := range map[string]map[string]any{
+		"gregale_diff_sandbox_volume":       {"name": "data", "from": ""},
 		"gregale_rollback_sandbox_volume":   {"name": "data", "version": ""},
 		"gregale_read_sandbox_volume_file":  {"name": "data", "path": "/a", "max_bytes": 1 << 20},
 		"gregale_write_sandbox_volume_file": {"name": "data", "path": "/w", "content": "a", "content_base64": "YQ=="},

@@ -53,6 +53,7 @@ The events most apps use:
 | `deployment.failed` | a deployment's status changes to failed; carries the error code and fix when there is one |
 | `rollout.completed` | a rollout finishes; includes `traffic_percent` |
 | `rollout.aborted` | a live rollout is aborted, with its reason |
+| `release.notes.ready` | a production release took over; carries its [release notes](release-notes.md#to-your-own-system). Only sent when you name it, and when delivery is on for the app |
 | `rollout.outcome.recorded` | the result of the production check after a promotion is recorded |
 | `app.parked`, `app.woken` | the app parks or wakes. These fire every time, which can be often for an app that idles |
 | `app.health.changed` | the app's health changes; only sent when you name it |

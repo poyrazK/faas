@@ -59,6 +59,10 @@ Environment=FAAS_SANDBOX_WEB_NETWORK=1
 # ADR-20261117091026 §3: web-mode domain allow/deny policies (account default
 # and per session). Nodes that cannot enforce one fail the session closed.
 Environment=FAAS_SANDBOX_EGRESS_POLICY=1
+{% if faas_sandbox_traffic_log | default(false) | bool %}
+# ADR-20261228185458: sessions' traffic logs, kept by agentd.
+Environment=FAAS_SANDBOX_TRAFFIC_LOG=1
+{% endif %}
 {% if faas_sandbox_egress_address_rules | default(false) | bool %}
 # ADR-20261211105334 §4: rules with a port or a public IPv4 range.
 Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1

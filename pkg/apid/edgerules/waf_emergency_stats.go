@@ -250,7 +250,7 @@ func emergencyHint(a *api.ObsWAFEmergencyAppStat, events []state.EdgeRuleEvent) 
 		if paths[ip] == nil {
 			paths[ip] = map[string]bool{}
 		}
-		paths[ip][reviewPath(e.Path)] = true
+		paths[ip][api.EdgeWAFReviewPath(e.Path)] = true
 		if e.OccurredAt.Before(first) {
 			first = e.OccurredAt
 		}

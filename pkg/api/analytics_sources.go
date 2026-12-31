@@ -70,6 +70,10 @@ type IngestEvent struct {
 // IngestEventsRequest is the body of POST /v1/events.
 type IngestEventsRequest struct {
 	Events []IngestEvent `json:"events"`
+	// SentAt is the sender's clock when it sent the batch. When it is more
+	// than AnalyticsClockTolerance off, the events' times are corrected by
+	// the difference, so a device with a wrong clock does not lose them.
+	SentAt time.Time `json:"sent_at,omitzero"`
 	// Identities link anonymous identifiers to users
 	// (ADR-20261220100138 §1), at most AnalyticsIdentitiesPerBatch.
 	Identities []AnalyticsIdentify `json:"identities,omitempty"`

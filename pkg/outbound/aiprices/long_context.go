@@ -17,11 +17,13 @@ type LongContextTier struct {
 // longContextTiers are the published long-context tiers, matched as a
 // substring of the catalog model so Bedrock and Vertex names match too.
 // Anthropic Sonnet 4.x and Gemini 2.5 Pro double input and add half to
-// output above 200k prompt tokens; Gemini 1.5 Pro doubles both above 128k.
+// output above 200k prompt tokens; Gemini 1.5 Pro doubles both above 128k;
+// Claude Haiku 5.5 costs five times as much above 100k.
 var longContextTiers = []struct {
 	family string
 	tier   LongContextTier
 }{
+	{"claude-haiku-5-5", LongContextTier{AboveInputTokens: 100_000, InputPercent: 500, OutputPercent: 500}},
 	{"claude-sonnet-4", LongContextTier{AboveInputTokens: 200_000, InputPercent: 200, OutputPercent: 150}},
 	{"gemini-2.5-pro", LongContextTier{AboveInputTokens: 200_000, InputPercent: 200, OutputPercent: 150}},
 	{"gemini-1.5-pro", LongContextTier{AboveInputTokens: 128_000, InputPercent: 200, OutputPercent: 200}},

@@ -704,7 +704,11 @@ func (r *VMMRouter) RestoreExecution(ctx context.Context, nodeID string, req Exe
 		return nil, api.NewProblem(501, api.CodeNotImplemented,
 			"Execution unavailable", "vmmd client does not support disposable VM restore")
 	}
-	return restoreClient.RestoreExecution(ctx, req)
+	// A claim can beat the notice by a moment. No customer code has reached the
+	// VM yet, so the restore may be repeated.
+	return withRestartNoticeRetry(ctx, r.notices, nodeID, func() (*ExecutionRestoreOutcome, error) {
+		return restoreClient.RestoreExecution(ctx, req)
+	})
 }
 
 // RestoreAppTask routes the command-free app runtime envelope to one node.

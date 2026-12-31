@@ -1605,4 +1605,5 @@ func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferred
 var (
 	AgentTriggerOutcome   = agentTriggerOutcome
 	AgentAdmissionFailure = agentAdmissionFailure
+	PullRequestEventTime  = pullRequestEventTime
 )

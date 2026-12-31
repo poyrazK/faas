@@ -307,8 +307,10 @@ func (c aiPromptsCLI) diff(args []string) int {
 // diffLines is a line diff by longest common subsequence: unchanged lines
 // start with a space, removed ones with -, added ones with +.
 func diffLines(a, b []string) []string {
+	// codeql[go/allocation-size-overflow] false-positive: a and b are the lines of two prompt versions already held in memory; len+1 cannot overflow int.
 	common := make([][]int, len(a)+1)
 	for i := range common {
+		// codeql[go/allocation-size-overflow] false-positive: see above.
 		common[i] = make([]int, len(b)+1)
 	}
 	for i := len(a) - 1; i >= 0; i-- {

@@ -48,6 +48,12 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		return OutcomeBrokerTLS
 	}
 
+	// A connection counts as let out only once something was reached.
+	traffic := &brokerTraffic{open: func() *TrafficConn {
+		return p.Traffic.Open(reg, host, dst, func() (up, down int64, ok bool) {
+			return counted.read.Load(), counted.written.Load(), true
+		})
+	}}
 	var outcome atomic.Value
 	outcome.Store(OutcomeAccepted)
 	// The transport dials on its own goroutines, some after this returns:
@@ -75,24 +81,27 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 				}
 				// The connection's outcome is its last dial's.
 				outcome.Store(OutcomeAccepted)
+				traffic.reached()
 				return c, nil
 			}
 			dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			c, err := p.Dial(dialCtx, rec.Egress, dst)
+			c, err := p.dialDirect(dialCtx, reg, rec.Egress, dst)
 			if err != nil {
 				outcome.Store(OutcomeUpstream)
 			} else {
 				outcome.Store(OutcomeAccepted)
+				traffic.reached()
 			}
 			return c, err
 		},
 	}
 	defer transport.CloseIdleConnections()
-	forward := p.forwardTransport(p.egress4For(reg), reg.Upstream)
+	forward := p.forwardTransport(reg)
 	defer forward.CloseIdleConnections()
 
 	var swaps, forwarded, refused atomic.Int64
+	var forwardFailed atomic.Bool
 	rp := &httputil.ReverseProxy{
 		Transport: brokerTransport{direct: transport, forward: forward},
 		Rewrite: func(pr *httputil.ProxyRequest) { //nolint:contextcheck // the choice travels in the request's own context.
@@ -105,13 +114,17 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 			pr.Out.Host = host
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			traffic.reached()
 			if used, ok := resp.Request.Context().Value(brokerUsedKey{}).([]scrubPair); ok {
 				scrubResponse(resp.Header, used)
 				scrubResponse(resp.Trailer, used)
 			}
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) { //nolint:contextcheck // the choice travels in the request's own context.
+			if forwardOf(r.Context()) != nil && !errors.Is(err, context.Canceled) {
+				forwardFailed.Store(true)
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
 		ErrorLog: log.New(io.Discard, "", 0),
@@ -125,6 +138,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		d := reg.Broker.decide(r, host)
 		if d.refused != "" {
 			refused.Add(1)
+			p.Traffic.End(reg, host, dst, OutcomeBrokerPlainHTTP)
 			writeNotAllowed(w, r, host, d.refused)
 			return
 		}
@@ -168,6 +182,11 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 	case <-ctx.Done():
 	}
 	_ = srv.Close()
+	rec.traffic = traffic.close()
+	if rec.traffic == nil && forwardFailed.Load() && outcome.Load() == OutcomeAccepted {
+		// No dial to the host failed: the forward's service did not answer.
+		p.Traffic.End(reg, host, dst, OutcomeUpstream)
+	}
 	rec.Swaps, rec.Forwarded, rec.Refused = swaps.Load(), forwarded.Load(), refused.Load()
 	rec.ProxyStatus = int(proxyStatus.Load())
 	rec.BytesUp, rec.BytesDown = counted.read.Load(), counted.written.Load()
@@ -175,6 +194,33 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 }
 
 type brokerUsedKey struct{}
+
+// brokerTraffic opens a brokered connection's running count at the first
+// thing it reaches. The transports dial on their own goroutines, some after
+// the connection ended: those open nothing.
+type brokerTraffic struct {
+	open func() *TrafficConn
+
+	mu     sync.Mutex
+	conn   *TrafficConn
+	closed bool
+}
+
+func (b *brokerTraffic) reached() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.closed && b.conn == nil {
+		b.conn = b.open()
+	}
+}
+
+// close returns the count, or nil when nothing was reached.
+func (b *brokerTraffic) close() *TrafficConn {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	return b.conn
+}
 
 // sameHost compares a request's Host or :authority, with any port 443, to
 // the connection's name.

@@ -73,15 +73,17 @@ func (h *Handler) volumes(w http.ResponseWriter) (VolumeStore, bool) {
 func (h *Handler) namedVolumesOn() bool { return h.Persistent && h.NamedVolumes }
 
 // capabilityOn reports a product capability's flag for acct (on without a
-// gate).
-func (h *Handler) capabilityOn(acct state.Account, capability string) bool {
-	return h.CapabilityOn == nil || h.CapabilityOn(acct, capability)
+// gate). r carries the organization the request acts under, which a flag may
+// name; nil, as for background work, decides by account and plan alone.
+func (h *Handler) capabilityOn(r *http.Request, acct state.Account, capability string) bool {
+	return h.CapabilityOn == nil || h.CapabilityOn(r, acct, capability)
 }
 
 // Product capabilities a create asks for (pkg/productcap).
 const (
-	checkpointsCapability  = "sandbox-checkpoints"
-	namedVolumesCapability = "sandbox-named-volumes"
+	checkpointsCapability     = "sandbox-checkpoints"
+	namedVolumesCapability    = "sandbox-named-volumes"
+	codeInterpreterCapability = "sandbox-code-interpreter"
 )
 
 func namedVolumesUnsupported() *api.Problem {
@@ -105,7 +107,7 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	v, err := store.CreateSandboxNamedVolume(r.Context(), agentstore.SandboxNamedVolumeCreate{AccountID: acct.ID, Name: body.Name,
 		SizeGB: body.SizeGB, Labels: body.Labels, FromVersion: body.FromVersion,
-		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()], MaxSizeGB: api.SandboxVolumeMaxGB[acct.Plan.PlanIndex()]})
+		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()], MaxSizeGB: api.SandboxNamedVolumeMaxGB[acct.Plan.PlanIndex()]})
 	if err != nil {
 		api.WriteProblem(w, h.volumeProblem(acct, "sandbox.volume.create", body.Name, err))
 		return
@@ -117,7 +119,7 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 // volumeCreateProblem checks a volume's name, size, labels and the plan.
 func volumeCreateProblem(acct state.Account, body api.CreateSandboxVolumeRequest) *api.Problem {
 	idx := acct.Plan.PlanIndex()
-	switch maxGB := api.SandboxVolumeMaxGB[idx]; {
+	switch maxGB := api.SandboxNamedVolumeMaxGB[idx]; {
 	case api.SandboxNamedVolumesMax[idx] == 0:
 		return api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumesMax", 0, 1)
 	case !api.ValidSandboxVolumeName(body.Name):
@@ -125,7 +127,7 @@ func volumeCreateProblem(acct state.Account, body api.CreateSandboxVolumeRequest
 	case body.SizeGB < 0, body.SizeGB == 0 && body.FromVersion == "":
 		return api.ErrValidation("size_gb must be at least 1")
 	case body.SizeGB > maxGB:
-		return api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", maxGB, body.SizeGB)
+		return api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumeMaxGB", maxGB, body.SizeGB)
 	}
 	return resourcelabels.Problem(labels.Change{Set: body.Labels}.Validate())
 }
@@ -194,8 +196,8 @@ func (h *Handler) GrowVolume(w http.ResponseWriter, r *http.Request, acct state.
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if maxGB := api.SandboxVolumeMaxGB[acct.Plan.PlanIndex()]; body.SizeGB > maxGB {
-		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", maxGB, body.SizeGB))
+	if maxGB := api.SandboxNamedVolumeMaxGB[acct.Plan.PlanIndex()]; body.SizeGB > maxGB {
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumeMaxGB", maxGB, body.SizeGB))
 		return
 	}
 	ref := r.PathValue("id")
@@ -260,7 +262,7 @@ func (h *Handler) validVolumes(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	plan := acct.Plan
-	if !h.namedVolumesOn() || !h.capabilityOn(acct, namedVolumesCapability) {
+	if !h.namedVolumesOn() || !h.capabilityOn(nil, acct, namedVolumesCapability) {
 		return namedVolumesUnsupported()
 	}
 	if maxN := api.SandboxVolumeAttachMax[plan.PlanIndex()]; len(in) > maxN {

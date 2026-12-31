@@ -2,6 +2,8 @@ package outbound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -201,4 +203,35 @@ func TestApprovalRequestSummary(t *testing.T) {
 
 func callRequest(name, args string) *mcp.CallToolRequest {
 	return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: name, Arguments: json.RawMessage(args)}}
+}
+
+// TestApprovalDigestIsOfTheForwardedArguments: apid checks an approved call
+// against the digest of the arguments it receives, so the approval must carry
+// that digest whatever spacing or characters the agent wrote. A digest of
+// the agent's own bytes left every approved call refused for an agent that
+// did not write compact JSON.
+func TestApprovalDigestIsOfTheForwardedArguments(t *testing.T) {
+	for _, args := range []string{
+		`{"url": "https://example.com/a?x=1&y=<2>"}`,
+		"{\n  \"url\": \"https://example.com\",\n  \"n\": [1, 2]\n}",
+		`{"url":"https://example.com"}`,
+		`{"text":"caf\u00e9 \u2028 é"}`,
+	} {
+		approval := approvalRequest("gregale_browse", []byte(args))
+		body, err := encodeRunToolCall(api.AgentRunToolCallRequest{Tool: "gregale_browse", Arguments: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var arrived api.AgentRunToolCallRequest
+		if err := json.Unmarshal(body, &arrived); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(arrived.Arguments)
+		if got := hex.EncodeToString(sum[:]); got != approval.ArgumentsSHA256 {
+			t.Errorf("%s: apid receives %s (digest %s), the approval names %s", args, arrived.Arguments, got, approval.ArgumentsSHA256)
+		}
+		if api.AgentRunArgumentsIncomplete(approval.ArgumentsSummary, approval.ArgumentsSHA256) {
+			t.Errorf("%s: the whole summary %q is reported as incomplete", args, approval.ArgumentsSummary)
+		}
+	}
 }

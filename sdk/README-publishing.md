@@ -38,6 +38,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 | Node | `@gregale/sdk-node` | `@gregale/sdk-node` | not published; release job off until `PUBLISH_SDK_NODE=true` |
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
+| Analytics for web pages | `@gregale/analytics-browser` | `@gregale/analytics-browser` | source package in `sdk/analytics-browser`; not published; release job off until `PUBLISH_ANALYTICS_BROWSER=true` |
 | Python | `gregale-sdk` | `gregale` (deprecated alias `faas_sdk`) | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
 
 ## What was broken
@@ -159,6 +160,18 @@ existing `NPM_TOKEN` repository secret before releasing. On each release tag it:
 `publishConfig.access` is `public` (Apache-2.0, see [Licensing](#licensing)).
 The `@gregale` scope already holds the CLI's `@gregale/cli-*` packages, so no
 registration step remains.
+
+## Browser analytics SDK
+
+`release.yml` has a `publish-analytics-browser` job for
+`@gregale/analytics-browser`, off until the repository variable
+`PUBLISH_ANALYTICS_BROWSER` is `true`. It works like the Auth job below: it
+builds, tests and checks the package, and publishes the version in
+`sdk/analytics-browser/package.json` unless the registry already has it.
+`docs/flags.md` keeps showing the paste-in snippets until the first version is
+published; then point it at the package. Publish only once production runs a
+release that accepts `sent_at` on `POST /v1/events`: an older API refuses the
+SDK's batches.
 
 ## Application Auth SDK
 

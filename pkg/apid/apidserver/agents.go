@@ -407,6 +407,28 @@ func startAgentMission(h *agents.Handler, w http.ResponseWriter, r *http.Request
 	h.StartMission(w, r, acct, requestOrgID(r))
 }
 
+// agentTeamRoute serves an app's team route once the agent_teams flag is on
+// too, for the app's organization (ADR-20261229103500).
+func (s *server) agentTeamRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, state.App)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionTaskRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+		if !ok {
+			return
+		}
+		if !s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, app)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent teams are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct, app)
+	})
+}
+
+// startAgentTeam starts a team as the signed-in person, who for a company's
+// app is not the account that owns it.
+func startAgentTeam(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
+	h.StartTeam(w, r, acct, actorAccount(r, acct), app)
+}
+
 // agentDirectoryRoute serves an owner directory route once the
 // agent_directory flag is on for the account (ADR-20261218143724 §2).
 func (s *server) agentDirectoryRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
@@ -1016,6 +1038,12 @@ func (s *server) decideAgentRunApproval(w http.ResponseWriter, r *http.Request, 
 func (s *server) cancelAgentRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CancelRun(w, r, acct)
+	}
+}
+
+func (s *server) chooseAgentRunWinner(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChooseWinner(w, r, acct)
 	}
 }
 

@@ -66,3 +66,22 @@ faas_execution_template_shapes:
     runtime: python313
     memory_mb: 256
     ephemeral_disk_mb: 64
+# The default Run shape in every offered runtime, captured a second time with a
+# network device, for Runs that name the hosts they reach (ADR-20261224160000
+# amendment 1). Without these such a Run cold boots, and its code starts about
+# 0.3 s after its VM (rc.425, 2026-12-29). Both nodes run rc.425, whose schedd
+# and vmmd have it. About 0.5 GB more disk per node.
+# Rollback: set to [] and release; those Runs cold boot again.
+faas_execution_networked_template_shapes:
+  - runtime: node22
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: node24
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python312
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64

@@ -10,7 +10,7 @@ import (
 // agentsOnlyFields are the sections an agents_only manifest may use. Buckets
 // stay because an agent can deliver its results to one.
 var agentsOnlyFields = map[string]bool{
-	"SchemaVersion": true, "Agents": true, "AgentsOnly": true, "Buckets": true,
+	"SchemaVersion": true, "Agents": true, "AgentsOnly": true, "Teams": true, "Buckets": true,
 	"Labels": true, "Project": true,
 }
 
@@ -26,8 +26,8 @@ func (m *Manifest) validateAgentsOnly() error {
 	}
 	for _, a := range m.Agents {
 		for _, c := range a.OutcomeChecks {
-			if c.SQL != nil {
-				return errAgentsOnlySQLCheck
+			if c.SQL != nil || c.HTTP != nil {
+				return errAgentsOnlyCheck
 			}
 		}
 	}

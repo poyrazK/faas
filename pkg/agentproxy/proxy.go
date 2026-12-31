@@ -46,6 +46,9 @@ type Proxy struct {
 	// (ADR-20261117185346 §5).
 	ConnLog *slog.Logger
 	Metrics *Metrics
+	// Traffic counts what each session's node collects for its traffic log;
+	// nil counts nothing.
+	Traffic *Traffic
 	// now is the clock; nil is time.Now.
 	now func() time.Time
 
@@ -107,6 +110,11 @@ func (p *Proxy) handle(ctx context.Context, conn net.Conn) {
 	rec.Source, _ = netip.ParseAddrPort(conn.RemoteAddr().String())
 	rec.Source = netip.AddrPortFrom(rec.Source.Addr().Unmap(), rec.Source.Port())
 	rec.Outcome = p.serve(ctx, conn, &rec)
+	if rec.traffic != nil {
+		p.Traffic.Close(rec.reg, rec.traffic, rec.BytesUp, rec.BytesDown)
+	} else if rec.reg.Addr.IsValid() {
+		p.Traffic.End(rec.reg, rec.Host, rec.Dest, rec.Outcome)
+	}
 	if p.Metrics != nil {
 		p.Metrics.connections.WithLabelValues(rec.Outcome).Inc()
 	}
@@ -132,7 +140,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if !ok {
 		return OutcomeUnregistered
 	}
-	rec.Node, rec.AccountID, rec.SandboxID = reg.Node, reg.AccountID, reg.SandboxID
+	rec.Node, rec.AccountID, rec.SandboxID, rec.reg = reg.Node, reg.AccountID, reg.SandboxID, reg
 	dst, err := p.OriginalDestination(conn)
 	if err != nil {
 		return OutcomeBadDestination
@@ -172,12 +180,14 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		return OutcomeBrokerReplaced
 	}
 	defer untrack()
-	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain)
+	// A customer's proxy connects by name, wherever the VM dialed.
+	ownEdge := reg.Upstream == nil && reg.Edge.reaches(dst.Addr())
+	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain, ownEdge)
 	if refused != "" {
 		return refused
 	}
 	defer release()
-	rec.Egress = p.egressFor(reg.Addr, dst.Addr())
+	rec.Egress = reg.sourceFor(p.egressFor(reg.Addr, dst.Addr()), dst.Addr())
 	if reg.Upstream != nil {
 		// A customer's proxy is reached over IPv4 whatever family the
 		// agent used (upstreamAddr).
@@ -210,7 +220,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 	} else {
 		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		upstream, err = p.Dial(dialCtx, rec.Egress, dst)
+		upstream, err = p.dialDirect(dialCtx, reg, rec.Egress, dst)
 		cancel()
 		if err != nil {
 			return OutcomeUpstream
@@ -218,6 +228,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	}
 	defer func() { _ = upstream.Close() }()
 	context.AfterFunc(cut, func() { _ = upstream.Close() })
+	rec.traffic = p.Traffic.Open(reg, host, dst, socketCounters(conn))
 	n, err := upstream.Write(prefix)
 	rec.BytesUp = int64(n)
 	if err != nil {

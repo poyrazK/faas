@@ -96,6 +96,7 @@ type handoffRegistration struct {
 	Upstream  *Upstream   `json:"upstream,omitempty"`
 	Broker    *BrokerSpec `json:"broker,omitempty"`
 	Egress    netip.Addr  `json:"egress"`
+	Edge      EdgeRoute   `json:"edge,omitzero"`
 }
 
 // brokerChange is the body of PUT /brokers/{addr}; no broker is none.
@@ -111,7 +112,7 @@ func (r *Registry) handoffState() []handoffRegistration {
 	for _, reg := range r.regs {
 		if now.Before(reg.Expires) {
 			out = append(out, handoffRegistration{Addr: reg.Addr, AccountID: reg.AccountID, SandboxID: reg.SandboxID,
-				Expires: reg.Expires, Upstream: reg.Upstream, Broker: reg.Broker.source(), Egress: reg.Egress})
+				Expires: reg.Expires, Upstream: reg.Upstream, Broker: reg.Broker.source(), Egress: reg.Egress, Edge: reg.Edge})
 		}
 	}
 	return out
@@ -134,7 +135,7 @@ func (r *Registry) adopt(state []handoffRegistration) (adopted int) {
 		}
 		r.mu.Lock()
 		r.regs[h.Addr] = Registration{Addr: h.Addr, Node: node, AccountID: h.AccountID, SandboxID: h.SandboxID, Expires: h.Expires,
-			Upstream: h.Upstream, Broker: broker, Egress: h.Egress}
+			Upstream: h.Upstream, Broker: broker, Egress: h.Egress, Edge: h.Edge}
 		r.mu.Unlock()
 		adopted++
 	}

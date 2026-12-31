@@ -150,8 +150,8 @@ const (
 // difference is the guest-side transport (H2C vs H1+chunked).
 // No application-level translation; HPACK state owned by the
 // transport.
-func handleH2CStream(w http.ResponseWriter, r *http.Request, guestIP string, guestPort uint16, deadline time.Time, pools ...*guestTransportPool) {
-	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+func handleH2CStream(w http.ResponseWriter, r *http.Request, guestIP string, guestPort uint16, limit time.Duration, pools ...*guestTransportPool) {
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	guestPort = bridgeRequestPort(r, guestPort)
 

@@ -130,6 +130,57 @@ and every answer names it.
   its own newer copy, and never finishes an upload. The switch goes on after
   every agentd, schedd and vmmd runs the release.
 
+## Amendment 1 (2026-12-29): edits, larger files, comparing versions, granted nodes
+
+### Delete, move and create a directory
+
+`DELETE …/files?path=&recursive=`, `POST …/files:move {from, to}` and
+`POST …/files:mkdir {path}` answer `202` with the same record an upload has, and
+go the same way: pending on the volume, taken by agentd in order with the
+uploads, written by debugfs on a node into one new version (§3). They are
+refused and fail for the same reasons.
+
+- **A directory with files in it** is deleted only with `recursive`.
+- **A move never replaces.** A target that exists fails it. A directory is
+  renamed within its parent only: debugfs does not rewrite `..`, so moving one
+  elsewhere would damage the filesystem.
+- **`mkdir`** makes missing parents, and fails when a file is at the path.
+- **On a full volume** uploads that do not fit fail alone. A delete behind them is
+  still made, and an upload behind the delete is tried in the room it made.
+- **An older vmmd or agentd** does not know the operation and looks for the bytes
+  of an upload, which do not exist. The change fails and nothing is written.
+
+### Uploads of 64 MiB
+
+An upload may be 64 MiB, before 16. One node batch holds 64 MiB, so a large one
+goes alone. An apid receives 32 uploads at once, before 64, because each is
+staged on its disk.
+
+### Comparing two versions
+
+`GET …/files:diff?from=&to=&path=` names what was added, removed and modified.
+apid reads both versions' directories and inodes, not the files' contents.
+
+- **A file is modified** when its inode's number, size, mode, owner, times or
+  generation differ. An uploaded file gets a generation of its own, so two
+  uploads of one size within a second differ. A session that rewrites a file with
+  the same content is reported as a change.
+- **A directory only one version has** stands for its contents.
+- **Bounds:** 1,000 changes, 100,000 entries read and 20 seconds. An answer that
+  stopped there says `truncated`; a `path` narrows it.
+
+### Nodes without a store key
+
+A node on storage grants (ADR-20261117190000) may reach volume data while it
+runs a session of the account, or while it writes the account's uploads. For the
+second, schedd now names the nodes it may pick (`PlaceSandboxVolumeWrite`) and
+agentd records them on the claimed uploads before it asks for the write. The
+key rules are in that ADR's amendment 3. The nodes besides the one that held the
+volume are picked anew for each try, so a few broken ones do not fail it.
+
+"Other names, larger files and deletions go through a session" (§3) now holds
+for other names and larger files only.
+
 ## Rollout
 
 `docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md`, "Files and rollback".

@@ -106,6 +106,10 @@ type Sandbox struct {
 	// was admitted under (ADR-20261117091026 §2); empty is none.
 	EgressAllow []string
 	EgressDeny  []string
+	// EgressReportAllow and EgressReportDeny are rules the session only
+	// reports (ADR-20261228185458 §6).
+	EgressReportAllow []string
+	EgressReportDeny  []string
 	// StaticEgress is "shared" or "dedicated" when the session leaves from a
 	// static address (ADR-20261220090000 §1).
 	StaticEgress string
@@ -285,6 +289,10 @@ type SandboxAdmission struct {
 	// policy (ADR-20261117091026 §2), fixed at admission.
 	EgressAllow []string
 	EgressDeny  []string
+	// EgressReportAllow and EgressReportDeny are rules the session only
+	// reports (ADR-20261228185458 §6).
+	EgressReportAllow []string
+	EgressReportDeny  []string
 	// VCPU and VolumeGB size a persistent session (0: the defaults), and
 	// PersistentMax is the plan's SandboxPersistentMax, checked under the
 	// account's agent lock.
@@ -531,7 +539,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		Kind: a.Kind, Preset: a.Preset, RamMb: int32(a.RAMMB), NetworkMode: a.NetworkMode, IdleTimeoutSec: int32(a.IdleTimeoutSec),
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
-		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
+		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), EgressReportAllow: optRules(a.EgressReportAllow), EgressReportDeny: optRules(a.EgressReportDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), StaticEgress: optText(a.StaticEgress), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, BrowserPaymentFrames: a.PaymentFrames, BrowserSignedRequests: a.SignedRequests, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
@@ -929,7 +937,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
 		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC(), ClosedAt: optTime(row.ClosedAt),
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
-		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
+		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, EgressReportAllow: row.EgressReportAllow, EgressReportDeny: row.EgressReportDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
 		Durability: row.Durability, PauseMode: row.PauseMode, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),

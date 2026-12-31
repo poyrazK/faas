@@ -69,7 +69,7 @@ func TestReleaseLeaseIsRetried(t *testing.T) {
 	backend.failures.Store(2)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the caller is gone
-	(&Handler{Backend: backend}).releaseLease(ctx, "integration", "lease")
+	(&Handler{Backend: backend}).releaseLease(ctx, "integration", "lease", false)
 	select {
 	case got := <-backend.released:
 		if got != "lease" {

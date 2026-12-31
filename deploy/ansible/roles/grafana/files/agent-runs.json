@@ -1608,6 +1608,11 @@
           "expr": "sum(increase(sandbox_checkpoint_starts_total[1h])) by (outcome)",
           "legendFormat": "{{outcome}}",
           "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_capture_copies_total[1h])) by (outcome)",
+          "legendFormat": "copy ahead: {{outcome}}",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

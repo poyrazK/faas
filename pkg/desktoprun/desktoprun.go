@@ -324,6 +324,8 @@ type ToolUse struct {
 
 // Usage is one call's token usage.
 type Usage struct {
+	// InputTokens is the input not read from the provider's cache. It includes
+	// what was written to it: Anthropic counts and bills those apart.
 	InputTokens     int64
 	OutputTokens    int64
 	CacheReadTokens int64
@@ -353,15 +355,16 @@ func ParseResponse(raw []byte) (Turn, error) {
 			Category string `json:"category"`
 		} `json:"stop_details"`
 		Usage struct {
-			InputTokens          int64 `json:"input_tokens"`
-			OutputTokens         int64 `json:"output_tokens"`
-			CacheReadInputTokens int64 `json:"cache_read_input_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return Turn{}, errors.New("the model's response is not a Messages response")
 	}
-	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens,
+	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens + resp.Usage.CacheCreationInputTokens,
 		OutputTokens: resp.Usage.OutputTokens, CacheReadTokens: resp.Usage.CacheReadInputTokens}}
 	if resp.StopDetails != nil {
 		t.RefusalCategory = resp.StopDetails.Category

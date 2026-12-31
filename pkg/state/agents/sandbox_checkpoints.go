@@ -455,6 +455,30 @@ func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value st
 	return id, true, nil
 }
 
+// SandboxToolCapture is the shape a tool version's calls start with. VCPU
+// is 0 for the plan's own; ImageKey is empty for a preset session.
+type SandboxToolCapture struct {
+	RAMMB, VCPU      int
+	Preset, ImageKey string
+}
+
+// SandboxToolCaptureShape is the shape of captureID's sessions when it is
+// the ready checkpoint of a live tool version, and ErrNotFound when it is
+// not (ADR-20261218142233 §8).
+func (s *Store) SandboxToolCaptureShape(ctx context.Context, captureID string) (SandboxToolCapture, error) {
+	if !isUUID(captureID) {
+		return SandboxToolCapture{}, ErrNotFound
+	}
+	r, err := s.q.SandboxToolCaptureShape(ctx, s.pool, captureID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxToolCapture{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxToolCapture{}, fmt.Errorf("read capture's tool: %w", err)
+	}
+	return SandboxToolCapture{RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), Preset: r.Preset, ImageKey: r.ImageRef}, nil
+}
+
 // SandboxCheckpointWarmth is what a session started from a checkpoint
 // prefers besides the capture's node (ADR-20261218142233 §8): the nodes
 // that most recently started other sessions from it, newest first, and

@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"context"
+	"io"
 	"os"
 	"time"
 )
@@ -24,4 +26,9 @@ func (c *LocalCacheBackend) SetDetachedFillTimeoutForTest(d time.Duration) {
 	c.fillsMu.Lock()
 	defer c.fillsMu.Unlock()
 	c.detachedFillTimeout = d
+}
+
+// OpenAheadFill is a read's wait for a copy-ahead in flight.
+func OpenAheadFill(ctx context.Context, c *LocalCacheBackend, key string, stall time.Duration) (io.ReadCloser, bool) {
+	return c.openAheadFill(ctx, key, stall)
 }

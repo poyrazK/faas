@@ -185,7 +185,7 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 		return unavailable("the " + tool.what() + " could not be read")
 	}
 	defer func() { _ = archive.Close() }()
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return unavailable("the session's VM is unreachable")
 	}

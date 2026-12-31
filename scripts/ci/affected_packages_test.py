@@ -175,6 +175,14 @@ class TextContractTest(unittest.TestCase):
                     self.assertTrue(ap.reads(path, inputs), path)
         self.assertFalse(ap.reads("docs/auth.md", ap.text_inputs("pkg/legal", repo)))
 
+    def test_docs_text_selects_no_package_that_links_the_pages(self):
+        # docs/ is a Go package that embeds the customer pages; its Markdown
+        # must not count as a code change of everything that links them.
+        pkgs = {"docs", "pkg/docsindex"}
+        self.assertIsNone(ap.owning_package("docs/flags.md", pkgs))
+        self.assertIsNone(ap.owning_package("docs/adr/x.md", pkgs))
+        self.assertEqual(ap.owning_package("docs/shipped.go", pkgs), "docs")
+
     def test_route_ownership_runs_when_routes_or_the_catalog_change(self):
         # The regression: 37 routes reached main without a capability because
         # pkg/apid/capgate ran only when its own files changed.

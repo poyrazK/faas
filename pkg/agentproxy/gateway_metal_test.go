@@ -527,16 +527,7 @@ func latestHandshake(out string) (time.Time, bool) {
 // the two routing rules vmmd keeps (ensureAgentEgressRouting).
 func (g *gwTopo) nodePolicy() {
 	t := g.t
-	p := netns.DefaultHostPolicy
-	p.TenantEgressIface = "wg-tenant"
-	p.AgentEgressIface = "wg-agent"
-	p.AgentEgressRules = []netns.AgentEgressRule{{PerVMHostIP: netip.MustParseAddr(gwAgentVM), AgentIP: g.agentIP,
-		AccountID: gwAccount, SandboxID: gwSandbox}}
-	if g.ipv6 {
-		p.AgentEgressRules[0].PerVMHostIP6, p.AgentEgressRules[0].AgentIP6 = g.agentVM6(), g.agentIP6()
-	}
-	p.AgentEgressRules = append(p.AgentEgressRules, g.extra...)
-	g.in(g.node, "nft", "-f", g.script("node.nft", p.Render()))
+	g.in(g.node, "nft", "-f", g.script("node.nft", g.hostPolicy().Render()))
 	mark := fmt.Sprintf("%#x/%#x", netns.AgentEgressRoutingMark, netns.AgentEgressRoutingMark)
 	families := []string{"-4"}
 	if g.ipv6 {
@@ -546,6 +537,20 @@ func (g *gwTopo) nodePolicy() {
 		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "95", "iif", netns.TenantBridge, "fwmark", mark, "lookup", gwRouteTable)
 		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "96", "iif", netns.TenantBridge, "fwmark", mark, "unreachable")
 	}
+}
+
+// hostPolicy is vmmd's host policy with vm1 as a live agent VM.
+func (g *gwTopo) hostPolicy() netns.HostPolicy {
+	p := netns.DefaultHostPolicy
+	p.TenantEgressIface = "wg-tenant"
+	p.AgentEgressIface = "wg-agent"
+	p.AgentEgressRules = []netns.AgentEgressRule{{PerVMHostIP: netip.MustParseAddr(gwAgentVM), AgentIP: g.agentIP,
+		AccountID: gwAccount, SandboxID: gwSandbox}}
+	if g.ipv6 {
+		p.AgentEgressRules[0].PerVMHostIP6, p.AgentEgressRules[0].AgentIP6 = g.agentVM6(), g.agentIP6()
+	}
+	p.AgentEgressRules = append(p.AgentEgressRules, g.extra...)
+	return p
 }
 
 func (g *gwTopo) gatewayPolicy() {

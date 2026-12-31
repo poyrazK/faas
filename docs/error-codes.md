@@ -2250,6 +2250,10 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
+
 ### `issue_compound_alert_revision_conflict`
 
 HTTP 409 Conflict · Policy changed
@@ -2613,6 +2617,14 @@ Review the recorded binding in the release diff before choosing a database to re
 ### `migration_recovery_blocked`
 
 HTTP 409 Conflict · Migration recovery blocked
+
+### `migration_risks_found`
+
+HTTP 422 Unprocessable Entity · Risky migrations
+
+Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).
+
+See [Check SQL migrations before a release](migration-check.md).
 
 ### `mirror_cross_app_mismatch`
 
@@ -5313,6 +5325,12 @@ See [Share a folder between sandbox sessions](sandbox-folders.md).
 HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `sandbox_previews_off`
 

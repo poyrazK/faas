@@ -19,6 +19,9 @@ const (
 	// AgentFanoutPickedOnly is reported when one candidate passed, so there
 	// was nothing to compare. It cannot be asked for.
 	AgentFanoutPickedOnly = "only"
+	// AgentFanoutPickedPerson is reported when a person chose the winner
+	// after the run had ended. It cannot be asked for.
+	AgentFanoutPickedPerson = "person"
 )
 
 // AgentFanout runs a task Count times and keeps one result. Variants names
@@ -75,7 +78,11 @@ type AgentRunFanout struct {
 	Candidates         []AgentRunFanoutCandidate `json:"candidates"`
 	JudgeRunID         string                    `json:"judge_run_id,omitempty"`
 	WinnerRunID        string                    `json:"winner_run_id,omitempty"`
-	// PickedBy is how the winner was found: only, first, cheapest or judge.
+	// AutomaticWinnerRunID is the winner that a person replaced; empty when
+	// none passed, or when nobody chose another.
+	AutomaticWinnerRunID string `json:"automatic_winner_run_id,omitempty"`
+	// PickedBy is how the winner was found: only, first, cheapest, judge or
+	// person.
 	// A judge that gave no usable answer leaves cheapest.
 	PickedBy string `json:"picked_by,omitempty"`
 	Reason   string `json:"reason,omitempty"`
@@ -98,6 +105,22 @@ type AgentRunFanoutMember struct {
 	RunID string `json:"run_id"`
 	Role  string `json:"role"`
 }
+
+// ChooseAgentRunWinnerRequest makes a candidate the winner of a run that
+// fanned out and has ended.
+type ChooseAgentRunWinnerRequest struct {
+	RunID string `json:"run_id"`
+	// Deliver sends the candidate's result to where the agent delivers.
+	Deliver bool `json:"deliver,omitempty"`
+}
+
+// Refusals of a chosen winner.
+const (
+	CodeAgentRunNotFanout        = "agent_run_not_fanout"
+	CodeAgentRunCandidateInvalid = "agent_run_candidate_invalid"
+	CodeAgentRunNoDeliveries     = "agent_run_no_deliveries"
+	CodeAgentRunDelivering       = "agent_run_delivering"
+)
 
 // CodeAgentRunFanoutUnavailable refuses a fan-out while it is not released.
 const CodeAgentRunFanoutUnavailable = "agent_run_fanout_unavailable"

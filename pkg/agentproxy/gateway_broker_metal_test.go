@@ -41,6 +41,7 @@ const (
 	npmHost          = "npm.broker.test"
 	modelHost        = "model.broker.test"
 	forwardedHost    = "orders.broker.test"
+	edgeAppHost      = "app.edge.test"
 	forwardHost      = "hook.example.com" // a forward takes public names only; the test resolves it
 	brokerValue      = "ghp_metalRealSecret42"
 	brokerPH         = "gregale_ph_metalbrokerabcdefghijklmnopqrstu"
@@ -134,7 +135,7 @@ func brokerUpstreamCert(t *testing.T, dir string) (caFile, leafFile, keyFile str
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost, rulesOpenHost, rulesShutHost, npmHost, modelHost, forwardedHost, forwardHost},
+	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost, rulesOpenHost, rulesShutHost, npmHost, modelHost, forwardedHost, forwardHost, edgeAppHost},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, &leafKey.PublicKey, caKey)
@@ -160,7 +161,14 @@ func (g *gwTopo) startBrokerUpstream(script, leaf, key string) {
 	t := g.t
 	t.Helper()
 	gwRun(t, "ip", "-n", g.inet, "addr", "add", brokerUpstreamIP+"/24", "dev", "eth0")
-	up := exec.Command("ip", "netns", "exec", g.inet, "python3", g.script("upstream.py", script), brokerUpstreamIP, leaf, key)
+	g.serveTLS(g.inet, brokerUpstreamIP, script, leaf, key)
+}
+
+// serveTLS runs script in ns on addr until the test ends.
+func (g *gwTopo) serveTLS(ns, addr, script, leaf, key string) {
+	t := g.t
+	t.Helper()
+	up := exec.Command("ip", "netns", "exec", ns, "python3", g.script("upstream.py", script), addr, leaf, key)
 	upOut, err := up.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

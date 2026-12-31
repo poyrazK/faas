@@ -70,6 +70,8 @@ func sandboxTreeRoutes(t *testing.T, dirs map[string]string) func(http.ResponseW
 		defer func() { _ = root.Close() }()
 		dir := r.URL.Query().Get("path")
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/files:transfer"):
+			http.NotFound(w, r) // a gateway from before the route
 		case strings.HasSuffix(r.URL.Path, "manifest"):
 			res, err := wsync.Scan(r.Context(), root, "app", wsync.ScanOptions{Matcher: &wsync.Matcher{}})
 			if err != nil {

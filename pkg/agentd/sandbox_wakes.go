@@ -204,6 +204,7 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 		return true, err
 	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
+	go s.copyToolCapture(ctx, c)
 	return true, nil
 }
 

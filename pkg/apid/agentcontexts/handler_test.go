@@ -130,8 +130,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		"20261224200337200_agent_context_agent_bindings.sql", "20261226010000100_agent_context_checks.sql",
 		"20261226020000100_agent_context_proposal_pull_requests.sql",
 		"20261226020000200_agent_context_proposal_pull_requests_validate.sql",
-		"20261226030000100_agent_context_semantic_search.sql", "20261230120000100_agent_context_suggestions.sql",
-		"20261230120000200_agent_context_suggestion_fixes.sql"} {
+		"20261226030000100_agent_context_semantic_search.sql", "20261231180132100_agent_context_suggestions.sql",
+		"20261231180132200_agent_context_suggestion_fixes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

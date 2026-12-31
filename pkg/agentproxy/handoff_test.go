@@ -98,7 +98,7 @@ func TestRegistrationWaitsOutAHandoff(t *testing.T) {
 				r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v1/registrations/127.0.4.9",
 					strings.NewReader(`{"account_id":"acct","sandbox_id":"sb"}`))
 				r.RemoteAddr = "127.0.4.1:999"
-				Handler(reg).ServeHTTP(rec, r)
+				Handler(reg, nil).ServeHTTP(rec, r)
 				codes <- rec.Code
 			}()
 			select {

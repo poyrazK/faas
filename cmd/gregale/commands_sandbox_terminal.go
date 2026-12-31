@@ -326,6 +326,9 @@ type sandboxTerminal struct {
 	// awake is set when the command keeps the sandbox running with nobody
 	// connected.
 	awake bool
+	// detached, when set, is what to say when the user leaves a terminal
+	// whose command does not pause with Claude.
+	detached string
 	// timedOut is set when the command ended at that limit.
 	timedOut bool
 }
@@ -391,6 +394,9 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 }
 
 func (t *sandboxTerminal) detachedNote() string {
+	if t.detached != "" {
+		return t.detached
+	}
 	if t.awake {
 		return "Detached. Claude Code goes on working in the sandbox. It pauses when Claude is done or waits for you, and at its spend limit."
 	}

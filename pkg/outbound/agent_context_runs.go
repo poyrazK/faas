@@ -125,7 +125,7 @@ func (h *Handler) recordContextTurn(ctx context.Context, integration Integration
 	}
 	segments := agentcontext.SegmentRequest(run.format, run.body)
 	if run.injected != nil {
-		agentcontext.MarkInjectedSegment(run.format, run.body, segments)
+		agentcontext.MarkInjectedSegments(run.format, run.body, segments, run.injected.blocks())
 	}
 	usage := settled.usage
 	turn := agentcontext.Turn{

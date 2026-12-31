@@ -19,7 +19,7 @@ import (
 
 const (
 	edgeWAFReviewUsage  = "usage: gregale edge rule waf review [--app <slug>] [--rule ID] [--since 7d]"
-	edgeWAFExcludeUsage = "usage: gregale edge rule waf update <rule-id> [--add ID,...] [--remove ID,...]"
+	edgeWAFExcludeUsage = "usage: gregale edge rule waf update <rule-id> [--add ID,...] [--remove ID,...] [--field ARGS:NAME [--path /PATH]]"
 )
 
 // cmdEdgeRulesWAFReview prints the WAF false-positive review for an app.
@@ -78,9 +78,12 @@ func printEdgeWAFReview(slug string, out api.EdgeWAFReviewResponse) {
 		}
 		_, _ = fmt.Fprintf(osStdout, "%-22s %-7s %-9s %6d %7d  %-24s %s\n",
 			g.Assessment, crs, g.Category, g.Events, g.Clients, terminalSafe(truncate(rule, 24)), terminalSafe(truncate(g.Path, 60)))
+		if g.Field != "" {
+			_, _ = fmt.Fprintf(osStdout, "  field: %s\n", terminalSafe(g.Field))
+		}
 		_, _ = fmt.Fprintf(osStdout, "  %s\n", terminalSafe(g.Reason))
 		if g.Assessment == api.EdgeWAFReviewLikelyFalsePositive {
-			_, _ = fmt.Fprintf(osStdout, "  exclude: gregale edge rule waf update %s --add %d\n", g.RuleID, g.CRSRuleID)
+			_, _ = fmt.Fprintf(osStdout, "  exclude: %s\n", terminalSafe(g.ExcludeCommand()))
 		}
 		if len(g.RequestIDs) > 0 {
 			_, _ = fmt.Fprintf(osStdout, "  example: gregale edge rule events --app %s --request-id %s\n", slug, g.RequestIDs[0])
@@ -101,6 +104,8 @@ func cmdEdgeRulesWAFExclude(args []string) int {
 	fs := newFlagSet("edge-rules waf-exclude", flag.ContinueOnError)
 	add := fs.String("add", "", "CRS rule IDs to exclude, comma-separated, e.g. 942190,942100")
 	remove := fs.String("remove", "", "CRS rule IDs to stop excluding, comma-separated")
+	field := fs.String("field", "", "limit --add and --remove to one request field, as detections name it, e.g. ARGS:json.body")
+	path := fs.String("path", "", "with --field, only on this request path, e.g. /api/posts or /orders/{id}")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -109,11 +114,14 @@ func cmdEdgeRulesWAFExclude(args []string) int {
 		return 1
 	}
 	req, err := edgeWAFExclusionsRequest(*add, *remove)
+	if err == nil {
+		req, err = edgeWAFFieldExclusionsRequest(req, *field, *path)
+	}
 	if err != nil {
-		return printErr("Invalid rule IDs", err)
+		return printErr("Invalid exclusion", err)
 	}
 	if prob := req.Validate(); prob != nil {
-		return printErr("Invalid rule IDs", errToError(prob))
+		return printErr("Invalid exclusion", errToError(prob))
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -151,18 +159,44 @@ func edgeWAFExclusionsRequest(add, remove string) (api.EdgeWAFExclusionsRequest,
 	return req, nil
 }
 
-// edgeWAFExcludedList renders a rule's exclude_rule_ids, or "nothing". The
+// edgeWAFFieldExclusionsRequest limits req's rule IDs to one field and,
+// when given, one path.
+func edgeWAFFieldExclusionsRequest(req api.EdgeWAFExclusionsRequest, field, path string) (api.EdgeWAFExclusionsRequest, error) {
+	if field == "" {
+		if path != "" {
+			return req, fmt.Errorf("--path needs --field: an exclusion is limited to a field, or to a field on one path")
+		}
+		return req, nil
+	}
+	limit := func(ids []int) []api.EdgeWAFFieldExclusion {
+		var out []api.EdgeWAFFieldExclusion
+		for _, id := range ids {
+			out = append(out, api.EdgeWAFFieldExclusion{RuleID: id, Field: field, Path: path})
+		}
+		return out
+	}
+	return api.EdgeWAFExclusionsRequest{AddFields: limit(req.Add), RemoveFields: limit(req.Remove)}, nil
+}
+
+// edgeWAFExcludedList renders a rule's exclude_rule_ids and exclude_fields, or "nothing". The
 // response's action is the stored union, {"kind":"waf","waf":{...}}.
 func edgeWAFExcludedList(rule api.EdgeRuleResponse) string {
 	var stored struct {
 		WAF api.EdgeRuleWAFAction `json:"waf"`
 	}
-	if err := json.Unmarshal(rule.Action, &stored); err != nil || len(stored.WAF.ExcludeRuleIDs) == 0 {
+	if err := json.Unmarshal(rule.Action, &stored); err != nil || len(stored.WAF.ExcludeRuleIDs)+len(stored.WAF.ExcludeFields) == 0 {
 		return "nothing"
 	}
 	ids := make([]string, len(stored.WAF.ExcludeRuleIDs))
 	for i, id := range stored.WAF.ExcludeRuleIDs {
 		ids[i] = strconv.Itoa(id)
+	}
+	for _, x := range stored.WAF.ExcludeFields {
+		entry := fmt.Sprintf("%d in %s", x.RuleID, x.Field)
+		if x.Path != "" {
+			entry += " on " + x.Path
+		}
+		ids = append(ids, terminalSafe(entry))
 	}
 	return strings.Join(ids, ", ")
 }

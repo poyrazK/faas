@@ -126,10 +126,13 @@ func (b *PostgresBackend) lowerAIReservation(ctx context.Context, integrationID,
 // releaseLease drops a finished call's lease. A lease that stays looks like
 // a lost host's call, and would be charged, so a failed release is retried in
 // the background until the sweep could take it.
-func (h *Handler) releaseLease(ctx context.Context, integrationID, leaseID string) {
+func (h *Handler) releaseLease(ctx context.Context, integrationID, leaseID string, unsent bool) {
 	release := func(ctx context.Context) error {
 		attempt, cancel := context.WithTimeout(ctx, aiUsageRecordAttemptTimeout)
 		defer cancel()
+		if refund, ok := h.Backend.(UnsentReleaser); ok && unsent {
+			return refund.ReleaseUnsent(attempt, integrationID, leaseID)
+		}
 		return h.Backend.Release(attempt, integrationID, leaseID)
 	}
 	ctx = context.WithoutCancel(ctx)

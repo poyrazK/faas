@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { IssueBreadcrumb } from './IssueBreadcrumb.js';
+import type { IssueBrowserContext } from './IssueBrowserContext.js';
 import type { IssueCause } from './IssueCause.js';
 import type { IssueFrame } from './IssueFrame.js';
 import type { IssueSymbolicationResult } from './IssueSymbolicationResult.js';
@@ -21,6 +22,7 @@ export type IssueEvent = {
    */
   symbolication_strategy?: 'deployment-source-maps-v1';
   symbolication?: IssueSymbolicationResult;
+  browser?: IssueBrowserContext;
   causes?: Array<IssueCause>;
   /**
    * Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause.

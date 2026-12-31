@@ -2395,7 +2395,7 @@ func (q *Queries) HeldPullRequestSync(ctx context.Context, db DBTX, arg HeldPull
 
 const injectedResolutions = `-- name: InjectedResolutions :many
 SELECT DISTINCT resolution_id FROM agent_context_run_events
- WHERE run_id = $1 AND kind = 'inject' AND resolution_id IS NOT NULL
+ WHERE run_id = $1 AND kind = 'inject' AND path = '' AND resolution_id IS NOT NULL
 `
 
 func (q *Queries) InjectedResolutions(ctx context.Context, db DBTX, runID pgtype.UUID) ([]pgtype.UUID, error) {
@@ -2411,6 +2411,36 @@ func (q *Queries) InjectedResolutions(ctx context.Context, db DBTX, runID pgtype
 			return nil, err
 		}
 		items = append(items, resolution_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const injectedRules = `-- name: InjectedRules :many
+SELECT DISTINCT package, version, path FROM agent_context_run_events WHERE run_id = $1 AND kind = 'inject' AND path <> ''
+`
+
+type InjectedRulesRow struct {
+	Package string
+	Version int32
+	Path    string
+}
+
+func (q *Queries) InjectedRules(ctx context.Context, db DBTX, runID pgtype.UUID) ([]InjectedRulesRow, error) {
+	rows, err := db.Query(ctx, injectedRules, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InjectedRulesRow{}
+	for rows.Next() {
+		var i InjectedRulesRow
+		if err := rows.Scan(&i.Package, &i.Version, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

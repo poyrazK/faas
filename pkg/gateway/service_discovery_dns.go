@@ -33,6 +33,11 @@ const (
 	SandboxWebDNSPort       = 5357
 	serviceDiscoveryTTL     = 5
 	serviceDiscoveryTimeout = 2 * time.Second
+	// dnsOwnerCaptureTimeout bounds asking vmmd who owns a query. It is separate
+	// from the upstream's budget and longer than a planned vmmd restart
+	// (1.5 s on production), which the call waits out. A lookup that uses up
+	// both budgets takes 5 s, when a guest's resolver asks again.
+	dnsOwnerCaptureTimeout = 3 * time.Second
 )
 
 // ServiceDiscoveryDNSHandler answers private service names on a compute
@@ -467,9 +472,12 @@ func (h *ServiceDiscoveryDNSHandler) writeRcodeWithAuthority(w dns.ResponseWrite
 
 func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg) {
 	started := time.Now()
+	captureCtx, cancelCapture := context.WithTimeout(context.Background(), dnsOwnerCaptureTimeout)
+	owner := h.captureDNSOwner(captureCtx, w, req)
+	cancelCapture()
 	ctx, cancel := context.WithTimeout(context.Background(), serviceDiscoveryTimeout)
 	defer cancel()
-	resp, upstream, outcome := h.resolveForwardedDNS(ctx, w, req)
+	resp, upstream, outcome := h.resolveForwardedDNS(ctx, w, req, owner)
 	// A complete upstream answer may need a guest TCP retry. Only the
 	// response writer knows the final UDP size and whether the write failed.
 	if err := writeForwardedDNS(w, req, resp); err != nil {
@@ -481,26 +489,41 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 	h.observeDNS(req.Question[0].Qtype, "forward", outcome, started)
 }
 
-func (h *ServiceDiscoveryDNSHandler) resolveForwardedDNS(ctx context.Context, w dns.ResponseWriter, req *dns.Msg) (*dns.Msg, string, string) {
+// forwardedDNSOwner is what vmmd said about a query's network owner: the hook
+// that opens its answer, and whether to drop AAAA records from it.
+type forwardedDNSOwner struct {
+	hook      ResolvedEgressHook
+	stripAAAA bool
+}
+
+// forwardedDNSName is the name a forwarded query asks for.
+func forwardedDNSName(req *dns.Msg) string {
+	return strings.TrimSuffix(strings.ToLower(req.Question[0].Name), ".")
+}
+
+// captureDNSOwner asks vmmd for the query's owner before the upstream lookup.
+func (h *ServiceDiscoveryDNSHandler) captureDNSOwner(ctx context.Context, w dns.ResponseWriter, req *dns.Msg) forwardedDNSOwner {
+	if h.prepareResolved == nil {
+		return forwardedDNSOwner{hook: h.onResolved}
+	}
+	remote := remoteAddress(w)
+	started := time.Now()
+	hook, ipv6, err := h.prepareResolved(ctx, remote, forwardedDNSName(req))
+	h.observeDNS(req.Question[0].Qtype, "capture", dnsHookOutcome(err), started)
+	if err != nil {
+		if h.egressWarns.admit("capture", remote, time.Now()) {
+			h.log.Warn("guest DNS owner capture failed", "remote", remote, "err", err)
+		}
+		return forwardedDNSOwner{stripAAAA: true}
+	}
+	return forwardedDNSOwner{hook: hook, stripAAAA: !ipv6}
+}
+
+func (h *ServiceDiscoveryDNSHandler) resolveForwardedDNS(ctx context.Context, w dns.ResponseWriter, req *dns.Msg, owner forwardedDNSOwner) (*dns.Msg, string, string) {
 	qtype := req.Question[0].Qtype
 	remote := remoteAddress(w)
-	name := strings.TrimSuffix(strings.ToLower(req.Question[0].Name), ".")
-	hook := h.onResolved
-	stripAAAA := false
-	if h.prepareResolved != nil {
-		var err error
-		var ipv6 bool
-		captureStart := time.Now()
-		hook, ipv6, err = h.prepareResolved(ctx, remote, name)
-		h.observeDNS(qtype, "capture", dnsHookOutcome(err), captureStart)
-		stripAAAA = err != nil || !ipv6
-		if err != nil {
-			hook = nil
-			if h.egressWarns.admit("capture", remote, time.Now()) {
-				h.log.Warn("guest DNS owner capture failed", "remote", remote, "err", err)
-			}
-		}
-	}
+	name := forwardedDNSName(req)
+	hook, stripAAAA := owner.hook, owner.stripAAAA
 	if h.ownerPolicyFirst && h.ownerRefusesName(ctx, hook, qtype, remote, name) {
 		return new(dns.Msg).SetRcode(req, dns.RcodeRefused), "", "refused"
 	}

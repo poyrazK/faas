@@ -381,6 +381,11 @@ func (h *Handler) serveGatedEdgeAnswer(w http.ResponseWriter, r *http.Request, a
 	if r.Method != http.MethodHead || app.HeadWakes || h.headWakes || isSyntheticProbe(r) {
 		return false
 	}
+	// An authorized smoke asks for the deployment's own answer. This one says
+	// nothing about it and wakes nothing, so a parked app never gave another.
+	if h.authorizedDeploymentSmoke(r, app) {
+		return false
+	}
 	// The cached headers come from a live response to a client the
 	// app's public access gate admitted, and this answer runs before
 	// that gate: an IP-allowlisted or credential-gated app replayed them,

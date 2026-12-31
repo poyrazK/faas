@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,13 +36,16 @@ func (s *Store) AttachJob(ctx context.Context, callID, invocationID string, expi
 	})
 }
 
+// ServedCall is the call a job serves. Tool is set for an MCP service.
+type ServedCall struct{ ID, Tool string }
+
 // JobCall returns the call a job serves, or ErrNotFound for any other job.
-func (s *Store) JobCall(ctx context.Context, invocationID string) (string, error) {
-	id, err := s.q.CallOfJob(ctx, s.pool, invocationID)
+func (s *Store) JobCall(ctx context.Context, invocationID string) (ServedCall, error) {
+	r, err := s.q.CallOfJob(ctx, s.pool, invocationID)
 	if err != nil {
-		return "", missing(err, "read market job")
+		return ServedCall{}, missing(err, "read market job")
 	}
-	return id, nil
+	return ServedCall(r), nil
 }
 
 // CallJob returns the background job that serves a call, or ErrNotFound while
@@ -54,15 +58,34 @@ func (s *Store) CallJob(ctx context.Context, callID string) (string, error) {
 	return id, nil
 }
 
-// ReportJob records what the app reported when it answered a job. The last
-// attempt's report counts.
-func (s *Store) ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error {
+// toolResultMark is stored beside the meters of a job. A meter's name starts
+// with a letter, so none can be called this.
+const toolResultMark = "$tool_result"
+
+// ReportJob records the units the app reported when it answered a job. The
+// last attempt's report counts. ToolResult tells that the gateway found the
+// result of the called tool in the answer: a tool call without it is free, so
+// a gateway that cannot read such answers charges nobody.
+func (s *Store) ReportJob(ctx context.Context, invocationID string, meters map[string]int64, toolResult bool) error {
+	if toolResult {
+		if meters = maps.Clone(meters); meters == nil {
+			meters = map[string]int64{}
+		}
+		meters[toolResultMark] = 1
+	}
 	raw, err := json.Marshal(meters)
 	if err != nil {
 		return fmt.Errorf("encode market job meters: %w", err)
 	}
 	n, err := s.q.SetJobMeters(ctx, s.pool, sqlc.SetJobMetersParams{InvocationID: invocationID, Meters: raw})
 	return found(n, err, "report market job")
+}
+
+// RefuseJob keeps what the app answered to a job that is about to fail, so
+// the buyer can read why.
+func (s *Store) RefuseJob(ctx context.Context, invocationID string, refusal []byte) error {
+	n, err := s.q.SetJobRefusal(ctx, s.pool, sqlc.SetJobRefusalParams{InvocationID: invocationID, Refusal: refusal})
+	return found(n, err, "keep the refusal of a market job")
 }
 
 // SettleJobs settles up to limit calls whose jobs have ended, and as many
@@ -89,10 +112,12 @@ func (s *Store) settleJobs(ctx context.Context, callID string, now time.Time, li
 	for _, j := range jobs {
 		res := Result{Outcome: market.Failed}
 		if j.State == "completed" {
-			res.Outcome = market.Succeeded
 			var meters map[string]int64
 			if err := json.Unmarshal(j.Meters, &meters); err != nil {
 				return settled, fmt.Errorf("decode market job meters: %w", err)
+			}
+			if j.Tool == "" || meters[toolResultMark] == 1 {
+				res.Outcome = market.Succeeded
 			}
 			res.Units, res.Metered = meters[j.Unit]
 		}

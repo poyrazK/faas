@@ -4,6 +4,8 @@
 // which a read of the session mints. Both live on the API host: the gateway
 // routes data-plane paths to the session's node.
 
+import { defaultFetch } from './http1.js';
+
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 
 /** A session as the API shows it. */
@@ -104,7 +106,7 @@ export class SandboxApi {
     }
     this.#apiKey = apiKey;
     this.apiBase = (options.apiBase ?? process.env.GREGALE_API_BASE ?? DEFAULT_API_BASE).replace(/\/+$/, '');
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = options.fetch ?? defaultFetch();
   }
 
   /** A control-plane call with the API key; answers the decoded JSON. */

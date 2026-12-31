@@ -141,9 +141,10 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 		return err
 	}
 	reg := prometheus.NewRegistry()
+	traffic := agentproxy.NewTraffic(trafficKeep, nil)
 	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses, Addresses6: cfg.addresses6,
 		OriginalDestination: origdst.TCP, Dial: dialFrom, PeekTimeout: time.Duration(api.AgentEgressPeekTimeoutSec) * time.Second,
-		ConnLog: log, Metrics: agentproxy.NewMetrics(reg, registry)}
+		ConnLog: log, Traffic: traffic, Metrics: agentproxy.NewMetrics(reg, registry)}
 	p.Configure(agentproxy.Caps{PerVM: api.AgentEgressConnsPerVM, PerAccountDomain: api.AgentEgressConnsPerAccountDomain,
 		PerDomainFleet: api.AgentEgressConnsPerDomainFleet})
 
@@ -152,7 +153,7 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	conns, endConns := context.WithCancel(context.WithoutCancel(ctx))
 	defer endConns()
 	errs := make(chan error, 6)
-	accepting, servers, err := listenAndServe(generation, conns, cfg, p, registry, reg, errs)
+	accepting, servers, err := listenAndServe(generation, conns, cfg, p, registry, traffic, reg, errs)
 	if err != nil {
 		return err
 	}
@@ -194,14 +195,20 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 			}
 		case <-sweep.C:
 			registry.Sweep()
+			traffic.Sweep()
 		}
 	}
 }
 
+// trafficKeep is how long a session's traffic waits for a node that stopped
+// collecting it: a few reports missed, a vmmd restart, or a template's ready
+// command, which runs before its session's first report.
+var trafficKeep = time.Duration(api.SandboxTemplateReadyTimeoutSecMax+5*api.SandboxTrafficReportSec) * time.Second
+
 // listenAndServe binds every listener, or takes it from a predecessor, and
 // serves it. accepting ends once the proxy listeners have stopped.
 func listenAndServe(generation, conns context.Context, cfg config, p *agentproxy.Proxy, registry *agentproxy.Registry,
-	metrics *prometheus.Registry, errs chan<- error) (accepting *sync.WaitGroup, servers []*http.Server, err error) {
+	traffic *agentproxy.Traffic, metrics *prometheus.Registry, errs chan<- error) (accepting *sync.WaitGroup, servers []*http.Server, err error) {
 	accepting = &sync.WaitGroup{}
 	listeners := []struct{ network, addr string }{{"tcp4", cfg.httpListen}, {"tcp4", cfg.tlsListen}}
 	if len(cfg.addresses6) > 0 {
@@ -216,7 +223,7 @@ func listenAndServe(generation, conns context.Context, cfg config, p *agentproxy
 		accepting.Go(func() { errs <- p.ServeUntil(generation, conns, ln) })
 	}
 	for _, s := range []*http.Server{
-		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry), ReadHeaderTimeout: 5 * time.Second},
+		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry, traffic), ReadHeaderTimeout: 5 * time.Second},
 		{Addr: cfg.metricsListen, Handler: promhttp.HandlerFor(metrics, promhttp.HandlerOpts{}), ReadHeaderTimeout: 5 * time.Second},
 	} {
 		ln, err := wire.ListenInherited("tcp", s.Addr)

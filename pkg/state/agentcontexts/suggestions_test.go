@@ -29,7 +29,8 @@ func TestSuggestedFixesFromEvidenceToPromotion(t *testing.T) {
 	}
 	exec(`INSERT INTO outbound_integrations (id, account_id, name, ai_provider) VALUES ($1, $2, 'ai', 'anthropic')`, suggestAI, acct)
 	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{
-		"instructions/ui.md": "Use Dialog.\n", "knowledge/nav.md": "drawer\n"}), "", true); err != nil {
+		"instructions/ui.md": "Use Dialog.\n", "knowledge/nav.md": "drawer\n",
+		"rules/sql.md": "---\npaths: ['*.sql']\n---\nUpper case.\n"}), "", true); err != nil {
 		t.Fatal(err)
 	}
 	res, err := s.Resolve(ctx, acct, "frontend", 1)
@@ -91,10 +92,12 @@ func TestSuggestedFixesFromEvidenceToPromotion(t *testing.T) {
 		t.Fatalf("evidence = %s, %v", evidence, err)
 	}
 
-	// outboundd answers with two fixes: one in an injected file, one not.
+	// outboundd answers with three fixes: in a pinned file, in a file that is
+	// only read, and in a rule.
 	exec(`UPDATE agent_context_suggestions SET state = 'answered', drafts = $2 WHERE id = $1`, started.ID,
 		`[{"reason":"two runs used alert()","correction":"Never use alert().","path":"instructions/ui.md","runs":["alert-1"],"topics":["refund policy"]},
-		  {"reason":"","correction":"The drawer closes.","path":"knowledge/nav.md","runs":["alert-1"],"topics":[]}]`)
+		  {"reason":"","correction":"The drawer closes.","path":"knowledge/nav.md","runs":["alert-1"],"topics":[]},
+		  {"reason":"","correction":"Name the columns.","path":"rules/sql.md","runs":["alert-1"],"topics":[]}]`)
 	if _, err := s.MaterializeSuggestions(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +110,7 @@ func TestSuggestedFixesFromEvidenceToPromotion(t *testing.T) {
 		return out
 	}
 	got := read()
-	if got.State != "done" || len(got.Fixes) != 2 || got.Fixes[0].Proposal.Status != "drafting" || !got.Fixes[0].TestPending || got.Fixes[0].Proposal.RunKey != "alert-1" {
+	if got.State != "done" || len(got.Fixes) != 3 || got.Fixes[0].Proposal.Status != "drafting" || !got.Fixes[0].TestPending || got.Fixes[0].Proposal.RunKey != "alert-1" {
 		t.Fatalf("proposed = %+v", got)
 	}
 	draft := func(proposal, path, before, line string) {
@@ -117,6 +120,8 @@ func TestSuggestedFixesFromEvidenceToPromotion(t *testing.T) {
 	}
 	draft(got.Fixes[0].Proposal.ID, "instructions/ui.md", "Use Dialog.", "Never use alert().")
 	draft(got.Fixes[1].Proposal.ID, "knowledge/nav.md", "drawer", "The drawer closes.")
+	exec(`UPDATE agent_context_proposals SET status = 'drafted', draft_diff = $2 WHERE id = $1`, got.Fixes[2].Proposal.ID,
+		"--- a/rules/sql.md\n+++ b/rules/sql.md\n@@ -4 +4,2 @@\n Upper case.\n+Name the columns.\n")
 	if _, err := s.MaterializeDrafts(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +136,10 @@ func TestSuggestedFixesFromEvidenceToPromotion(t *testing.T) {
 		other.Test != nil || other.TestPending || other.TestError != "agent_context_test_not_injected" {
 		t.Fatalf("tests = %+v / %+v", injected, other)
 	}
-	if list, err := s.ListEvaluations(ctx, acct, "frontend"); err != nil || len(list) != 1 {
+	if rule := got.Fixes[2]; rule.Test == nil || !rule.TestPending || rule.TestError != "" {
+		t.Fatalf("a fix of a rule is not tested: %+v", rule)
+	}
+	if list, err := s.ListEvaluations(ctx, acct, "frontend"); err != nil || len(list) != 2 {
 		t.Fatalf("evaluations = %+v, %v", list, err)
 	}
 

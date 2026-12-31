@@ -113,7 +113,7 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if len(allow)+len(deny) > 0 {
 			return api.ErrValidation("network.allow and network.deny apply to network.mode web only")
 		}
-		return nil
+		return h.validEnforcement(n, 0)
 	}
 	allow, prob := validRules("network.allow", allow, false, h.EgressIPv6)
 	if prob != nil {
@@ -134,6 +134,21 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 			}
 		}
 	}
+	report := n != nil && n.Enforcement == api.SandboxEnforcementReport
+	if prob := h.validEnforcement(n, len(allow)+len(deny)); prob != nil {
+		return prob
+	}
+	if report {
+		// ADR-20261228185458 §6: the account's policy alone is enforced.
+		if len(allow)+len(deny) > 0 && !h.EgressPolicy {
+			return api.ErrSandboxUnsupported("network.allow", "egress policies are not on for this control plane yet")
+		}
+		if prob := h.addressRules(acct, allow, deny, n.EgressProxy != ""); prob != nil {
+			return prob
+		}
+		a.EgressReportAllow, a.EgressReportDeny = allow, deny
+		allow, deny = nil, nil
+	}
 	if len(allow) == 0 {
 		allow = account.Allow
 	}
@@ -148,6 +163,48 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	}
 	a.EgressAllow, a.EgressDeny = allow, deny
 	return nil
+}
+
+// validEnforcement checks network.enforcement; rules is how many rules the
+// session gives itself.
+func (h *Handler) validEnforcement(n *api.SandboxNetwork, rules int) *api.Problem {
+	if n == nil {
+		return nil
+	}
+	if n.Reported != nil {
+		return api.ErrValidation("network.reported is part of the answer only; give the rules in network.allow and network.deny with network.enforcement report")
+	}
+	switch n.Enforcement {
+	case "", api.SandboxEnforcementEnforce:
+		return nil
+	case api.SandboxEnforcementReport:
+		if !h.TrafficLog {
+			return api.ErrSandboxUnsupported("network.enforcement", "report-only egress rules are not on for this control plane yet")
+		}
+		if rules == 0 {
+			return api.ErrValidation("network.enforcement report needs rules in network.allow or network.deny to report on")
+		}
+		return nil
+	}
+	return api.ErrValidation("network.enforcement must be enforce or report")
+}
+
+// reportedView is a session's report-only rules, or nil.
+func reportedView(allow, deny []string) *api.SandboxEgressPolicy {
+	if len(allow)+len(deny) == 0 {
+		return nil
+	}
+	p := policyView(agentstore.SandboxEgressPolicy{Allow: allow, Deny: deny})
+	return &p
+}
+
+// networkView is a session's network as the API shows it.
+func networkView(mode string, allow, deny, reportAllow, reportDeny []string) api.SandboxNetwork {
+	out := api.SandboxNetwork{Mode: mode, Allow: allow, Deny: deny, Reported: reportedView(reportAllow, reportDeny)}
+	if out.Reported != nil {
+		out.Enforcement = api.SandboxEnforcementReport
+	}
+	return out
 }
 
 // GetEgressPolicy handles GET /v1/sandbox-egress-policy: the account's
@@ -235,6 +292,7 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode,
 		SandboxEgressPolicy: policyView(agentstore.SandboxEgressPolicy{Allow: sb.EgressAllow, Deny: sb.EgressDeny}),
+		Reported:            reportedView(sb.EgressReportAllow, sb.EgressReportDeny),
 		Domains:             []api.SandboxEgressDomain{}}
 	if store, ok := h.Store.(NetworkUpdateStore); ok {
 		if cur, err := store.SandboxNetworkState(r.Context(), acct.ID, sb.ID); err == nil {

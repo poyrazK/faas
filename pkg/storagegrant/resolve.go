@@ -29,6 +29,31 @@ const (
 	ClassDeployment Class = "deployment"
 	// ClassSandboxAccount keys belong to one account's sandbox sessions.
 	ClassSandboxAccount Class = "sandbox_account"
+	// ClassSandboxVolume keys are one account's sandbox volumes: chunks named
+	// by their content, and backup manifests. A node that holds one of the
+	// account's volumes reads and creates them, and replaces none.
+	ClassSandboxVolume Class = "sandbox_volume"
+	// ClassSandboxVolumeInput keys are what a node writing such a volume only
+	// reads: uploaded files, and the fences of a chunk collection.
+	ClassSandboxVolumeInput Class = "sandbox_volume_input"
+	// ClassSandboxArchive keys are written once under an ID of their own by a
+	// node running one of the account's sandbox sessions: kept workspaces and
+	// the files an agent saves.
+	ClassSandboxArchive Class = "sandbox_archive"
+	// ClassBrowserProfile keys are the saves of one browser or desktop
+	// profile (Subject.Object). Its owner may be an organization, so the
+	// node must run a session that holds the profile, not one of the owner's.
+	ClassBrowserProfile Class = "browser_profile"
+	// ClassAgentRunInput keys are the input drives of an account's hosted
+	// agent runs. agentd writes them; the node running the run reads them.
+	ClassAgentRunInput Class = "agent_run_input"
+	// ClassAgentContextImage keys are an account's agent context images: a
+	// node building one of its versions writes them, and nodes running its
+	// agent runs read them.
+	ClassAgentContextImage Class = "agent_context_image"
+	// ClassAgentContextArchive keys are the source archives such a build
+	// reads.
+	ClassAgentContextArchive Class = "agent_context_archive"
 	// ClassJob keys belong to one job.
 	ClassJob Class = "job"
 	// ClassBuild keys (a build's uploaded source) belong to one build.
@@ -50,6 +75,9 @@ const (
 type Subject struct {
 	Class Class
 	ID    string
+	// Object narrows an account's key to one thing the node must hold: the
+	// profile of a ClassBrowserProfile key.
+	Object string
 }
 
 // sealedSuffix is the twin a sealed snapshot object is stored under.
@@ -113,6 +141,22 @@ func Resolve(key string) Subject {
 		if build, ok := strings.CutSuffix(rest, ".tar.gz"); ok && canonicalUUID(build) {
 			return Subject{Class: ClassBuild, ID: build}
 		}
+	case "agents":
+		return resolveAgents(rest)
+	case "agent-contexts":
+		return resolveAgentContext(rest)
+	case "agent-artifacts":
+		// <account>/<artifact> (pkg/agentartifacts Key).
+		if account, id, ok := strings.Cut(rest, "/"); ok && canonicalUUID(account) && canonicalUUID(id) {
+			return Subject{Class: ClassSandboxArchive, ID: account}
+		}
+	case "sandbox-volumes":
+		return resolveSandboxVolume(rest)
+	case "sandbox-volume-uploads":
+		// <account>/<upload> (ADR-20261228053000 §3).
+		if account, upload, ok := strings.Cut(rest, "/"); ok && canonicalUUID(account) && canonicalUUID(upload) {
+			return Subject{Class: ClassSandboxVolumeInput, ID: account}
+		}
 	case "sandbox-run-files":
 		// <account>/<session>/<action>/<n>: a desktop run's kept files
 		// (ADR-20261215080439 amendment 8).
@@ -139,6 +183,121 @@ func Resolve(key string) Subject {
 	return unknown
 }
 
+// resolveSandboxVolume handles <account>/chunks/<sha256>,
+// <account>/<volume>/backups/<backup>.json and <account>/gc/fence-<minute>
+// (pkg/volbackup). A collection's own state is the control plane's.
+func resolveSandboxVolume(rest string) Subject {
+	unknown := Subject{Class: ClassUnknown}
+	parts := strings.Split(rest, "/")
+	if !canonicalUUID(parts[0]) {
+		return unknown
+	}
+	switch {
+	case len(parts) == 3 && parts[1] == "chunks" && sha256Hex(parts[2]):
+		return Subject{Class: ClassSandboxVolume, ID: parts[0]}
+	case len(parts) == 3 && parts[1] == "gc":
+		slot, ok := strings.CutPrefix(parts[2], "fence-")
+		if n, err := strconv.ParseInt(slot, 10, 64); ok && err == nil && n >= 0 && strconv.FormatInt(n, 10) == slot {
+			return Subject{Class: ClassSandboxVolumeInput, ID: parts[0]}
+		}
+	case len(parts) == 4 && canonicalUUID(parts[1]) && parts[2] == "backups":
+		if backup, ok := strings.CutSuffix(parts[3], ".json"); ok && canonicalUUID(backup) {
+			return Subject{Class: ClassSandboxVolume, ID: parts[0]}
+		}
+	}
+	return unknown
+}
+
+// resolveAgents handles the agents/ keys a node reads or writes. The others
+// (checkpoints, outputs, conversation files, checkout references) are the
+// control plane's.
+func resolveAgents(rest string) Subject {
+	unknown := Subject{Class: ClassUnknown}
+	parts := strings.Split(rest, "/")
+	switch {
+	case parts[0] == "inputs":
+		return resolveAgentRunInput(parts[1:])
+	case len(parts) < 3 || !canonicalUUID(parts[1]) || (parts[0] != "workspaces" && !canonicalUUID(parts[2])):
+		return unknown
+	}
+	last := parts[len(parts)-1]
+	if parts[0] != "workspaces" {
+		// Profile saves and recording segments are sealed (pkg/crashcrypt).
+		last = strings.TrimSuffix(last, sealedSuffix)
+	}
+	switch parts[0] {
+	case "workspaces":
+		// <account>/<snapshot>/<reservation>.tar.gz, or <account>/<snapshot>.tar.gz
+		// for a direct upload (agents.ValidSandboxSnapshotKey).
+		id, ok := strings.CutSuffix(last, ".tar.gz")
+		if ok && canonicalUUID(id) && (len(parts) == 3 || len(parts) == 4 && canonicalUUID(parts[2])) {
+			return Subject{Class: ClassSandboxArchive, ID: parts[1]}
+		}
+	case "browser-profiles":
+		// <account>/<profile>/<save>.tar.gz
+		if len(parts) == 4 {
+			if save, ok := strings.CutSuffix(last, ".tar.gz"); ok && canonicalUUID(save) {
+				return Subject{Class: ClassBrowserProfile, ID: parts[1], Object: parts[2]}
+			}
+		}
+	case "browser-recordings":
+		// <account>/<session>/<segment>.seg. A segment's retry reuses its
+		// key, so these may be replaced.
+		if len(parts) == 4 {
+			if n, ok := strings.CutSuffix(last, ".seg"); ok && len(n) == 6 && strings.Trim(n, "0123456789") == "" {
+				return Subject{Class: ClassSandboxAccount, ID: parts[1]}
+			}
+		}
+	}
+	return unknown
+}
+
+// resolveAgentRunInput handles images/<account>/<sha256>.img,
+// workspaces/<account>/<run>.img and rewinds/<account>/<run>/<step>.img
+// under agents/inputs/ (pkg/agentrunproto).
+func resolveAgentRunInput(parts []string) Subject {
+	unknown := Subject{Class: ClassUnknown}
+	if len(parts) < 3 || !canonicalUUID(parts[1]) {
+		return unknown
+	}
+	name, ok := strings.CutSuffix(parts[len(parts)-1], ".img")
+	if !ok {
+		return unknown
+	}
+	switch {
+	case len(parts) == 3 && parts[0] == "images" && sha256Hex(name),
+		len(parts) == 3 && parts[0] == "workspaces" && canonicalUUID(name):
+	case len(parts) == 4 && parts[0] == "rewinds" && canonicalUUID(parts[2]):
+		if step, err := strconv.Atoi(name); err != nil || step < 0 || strconv.Itoa(step) != name {
+			return unknown
+		}
+	default:
+		return unknown
+	}
+	return Subject{Class: ClassAgentRunInput, ID: parts[1]}
+}
+
+// resolveAgentContext handles <account>/archives/<sha256>.tar.gz and
+// <account>/images/<kind>/<sha256>.ext4 (pkg/agentcontext).
+func resolveAgentContext(rest string) Subject {
+	parts := strings.Split(rest, "/")
+	if canonicalUUID(parts[0]) {
+		switch {
+		case len(parts) == 3 && parts[1] == "archives":
+			if sum, ok := strings.CutSuffix(parts[2], ".tar.gz"); ok && sha256Hex(sum) {
+				return Subject{Class: ClassAgentContextArchive, ID: parts[0]}
+			}
+		case len(parts) == 4 && parts[1] == "images" && plainSegment(parts[2]):
+			if sum, ok := strings.CutSuffix(parts[3], ".ext4"); ok && sha256Hex(sum) {
+				return Subject{Class: ClassAgentContextImage, ID: parts[0]}
+			}
+		}
+	}
+	return Subject{Class: ClassUnknown}
+}
+
+func sha256Hex(s string) bool { return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == "" }
+
 // resolveSnapshot handles snap/<namespace>/<object...>.
 func resolveSnapshot(rest string) Subject {
 	unknown := Subject{Class: ClassUnknown}
@@ -152,8 +311,10 @@ func resolveSnapshot(rest string) Subject {
 	case namespace == "sandbox-preset":
 		return Subject{Class: ClassPlatform}
 	}
-	if account, ok := strings.CutPrefix(namespace, "sandbox-template-"); ok && canonicalUUID(account) {
-		return Subject{Class: ClassSandboxAccount, ID: account}
+	for _, own := range []string{"sandbox-template-", "sandbox-session-"} {
+		if account, ok := strings.CutPrefix(namespace, own); ok && canonicalUUID(account) {
+			return Subject{Class: ClassSandboxAccount, ID: account}
+		}
 	}
 	return unknown
 }
@@ -237,7 +398,7 @@ func canonicalUUID(s string) bool {
 func baseScanName(name string) bool {
 	if gen, ok := strings.CutPrefix(name, "generations/"); ok {
 		sum, base, ok := strings.Cut(gen, "/")
-		if !ok || len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
+		if !ok || !sha256Hex(sum) {
 			return false
 		}
 		name = base

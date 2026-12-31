@@ -30,29 +30,13 @@ const sandboxEvacuateVMStopping = "vmmd_stopping"
 // vmmd and waits until their streams end, ctx ends or wait passes. It
 // returns the sessions still running.
 func (s *Server) EvacuateSandboxes(ctx context.Context, wait time.Duration, log *slog.Logger) int {
-	asked := 0
-	s.sandboxRuns.Range(func(_, v any) bool {
-		act := v.(*sandboxActivity)
-		if act.detached.Load() {
-			// No owner listens; the stop ends it.
-			return true
-		}
-		ev := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Evacuate{Evacuate: &vmmdpb.RunSandboxEvacuate{Reason: sandboxEvacuateVMStopping}}}
-		go func() {
-			select {
-			case act.outbox <- ev:
-			case <-act.done:
-			case <-ctx.Done():
-			}
-		}()
-		asked++
-		return true
-	})
-	if asked == 0 {
+	s.askSandboxesToLeave(ctx, func(*sandboxActivity) bool { return true })
+	live := s.liveSandboxes()
+	if live == 0 {
 		return 0
 	}
 	if log != nil {
-		log.Info("vmmd: evacuating sandbox sessions before stopping", "sessions", asked, "wait", wait)
+		log.Info("vmmd: evacuating sandbox sessions before stopping", "sessions", live, "wait", wait)
 	}
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -74,6 +58,27 @@ func (s *Server) EvacuateSandboxes(ctx context.Context, wait time.Duration, log 
 		case <-tick.C:
 		}
 	}
+}
+
+// askSandboxesToLeave asks the owners of the live sessions which selects to
+// move them off this vmmd, each once.
+func (s *Server) askSandboxesToLeave(ctx context.Context, which func(*sandboxActivity) bool) {
+	s.sandboxRuns.Range(func(_, v any) bool {
+		act := v.(*sandboxActivity)
+		// Nobody listens on a detached session; the stop ends it.
+		if act.detached.Load() || !which(act) || !act.askedToLeave.CompareAndSwap(false, true) {
+			return true
+		}
+		ev := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Evacuate{Evacuate: &vmmdpb.RunSandboxEvacuate{Reason: sandboxEvacuateVMStopping}}}
+		go func() {
+			select {
+			case act.outbox <- ev:
+			case <-act.done:
+			case <-ctx.Done():
+			}
+		}()
+		return true
+	})
 }
 
 // liveSandboxes counts the session streams this vmmd serves.

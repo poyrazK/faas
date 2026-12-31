@@ -248,6 +248,9 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	}()
 	registerErr := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, agentEgressSession(req.sandboxID, req.Instance), req.sandboxEgressProxy,
 		req.sandboxBroker, req.sandboxDedicatedEgress)
+	if registerErr == nil && req.sandboxTrafficLog && req.sandboxNetwork == api.SandboxNetworkWeb {
+		m.startGatewayTraffic(ctx, req.Instance, addr)
+	}
 	<-rendered
 	if registerErr != nil {
 		undo()

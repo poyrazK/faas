@@ -497,7 +497,7 @@ turn. `--tools` lists only the selected toolsets, comma-separated
 | `build-tools` | Local authoring, opt-in hosted Node/Go/Python publication and original-key read-only Task recovery inspection |
 | `registry` | Search durable published versions and describe exact tools; personal hosted connections require exact owner-created tool grants |
 | `invoke` | Invoke exact registered versions, read durable status/results and request cancellation; hosted calls require separate invocation consent and exact owner grants |
-| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen; drive a browser session with Playwright MCP's tools (see [Sandbox sessions](#sandbox-sessions)) |
+| `sandbox` | Sandbox sessions: create, read, pause, resume, fork and close sessions; run commands and Python code; read, write, list and remove workspace files; expose and close preview ports; see and use a desktop session's screen; drive a browser session with Playwright MCP's tools (see [Sandbox sessions](#sandbox-sessions)); start hosted agent runs, read them, and [compare their tries](agent-run-tools.md#from-another-agent) |
 | `all` | Every tool allowed by the server operator (explicit opt-in) |
 
 For example, `gregale mcp serve --transport stdio --tools core,diagnose`.
@@ -621,7 +621,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_issue` | One issue in full: latest stack, causes, breadcrumbs and crash logs, the first release that recorded it and the release before. See [Investigate an issue](#investigate-an-issue). Requires diagnostic consent. |
 | `gregale_get_request_evidence` | Bounded timeline, correlation stages, dependency timings, selected request path, matching regression context, native dependency deployment comparison and structured findings with local references; no raw spans, native span IDs, SQL, headers or bodies. |
 | `gregale_get_request_analytics` | Bounded route/method traffic, HTTP 4xx/5xx errors, cold boots, latency percentiles and optional guest execution/CPU/RSS, with historical windows and explicit measurement limits. |
-| `gregale_get_request_analytics_timeseries` | Historical UTC hourly traffic, HTTP 4xx/5xx errors, cold boots and weighted latency percentiles, app-wide or for an exact route/method pair; preserves empty and partial buckets and output limits. |
+| `gregale_get_request_analytics_timeseries` | Historical UTC hourly traffic, HTTP 4xx/5xx errors, cold boots and weighted latency percentiles, app-wide, for an exact route/method pair, or for one country or API consumer; preserves empty and partial buckets and output limits. |
 | `gregale_get_profiles` | Retained sampled CPU for an exact deployment/runtime/window, with bounded function labels and explicitly scoped capture/attribution summaries. Requires diagnostic consent; no collection or enablement. |
 | `gregale_get_wake_history` | Retained instance wake observations with explicit window-first keyset paging, triggers, readiness and admission measurements; older APIs retain latest-100 compatibility limits. |
 | `gregale_get_wake_timeline` | One bounded oldest-first stage read for an exact wake ID, with selected producer timings, admission presence and restore fallback category; explicit keyset continuation when supported, with bounded compatibility reads on older APIs. |
@@ -4914,7 +4914,12 @@ app-wide series, or supply an exact pair from an unchanged
 ```
 
 Add `status` (`404`, `5xx`) to count only matching requests, for example to see
-when server errors started.
+when server errors started. Add `country` (`US`) or `consumer_id` (an API
+consumer's UUID) to follow one country or one consumer; `__unknown__` and
+`__anonymous__` select requests without one. Neither filter combines with
+the other, with a route or with `status`. `unlisted_requests` then says how many
+requests of the window had no country or consumer listed, because a minute keeps
+its 50 busiest values: the filtered counts can be short by up to that many.
 
 Route labels are exact native data. Preserve a native method prefix such as
 `GET /orders` and supply the separate method; do not strip or reconstruct it.

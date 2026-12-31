@@ -293,8 +293,8 @@ func (s *Store) proposeFixes(ctx context.Context, tx pgx.Tx, sid pgtype.UUID) er
 }
 
 // testFix starts the replay of one drafted fix, or records why it cannot be
-// tested. A replay swaps the injected files, so a fix in a file that is not
-// injected would compare a call with itself.
+// tested. A replay swaps the pinned files and the rules, so a fix in another
+// file would compare a call with itself.
 func (s *Store) testFix(ctx context.Context, f sqlc.UntestedFixesRow) error {
 	accountID := idString(f.AccountID)
 	set := sqlc.SetFixTestParams{ProposalID: f.ProposalID, TestState: "skipped"}
@@ -329,10 +329,18 @@ func (s *Store) testFix(ctx context.Context, f sqlc.UntestedFixesRow) error {
 	return s.q.SetFixTest(ctx, s.pool, set)
 }
 
-// injectedChanged reports whether two versions inject different text.
+// injectedChanged reports whether two versions can inject different text: in
+// a pinned file, or in a rule for the calls it matches.
 func (s *Store) injectedChanged(ctx context.Context, accountID, name string, from, to int) (bool, error) {
 	texts := func(version int) (map[string]string, error) {
-		_, files, err := s.Pinned(ctx, accountID, name, version)
+		res, files, err := s.Pinned(ctx, accountID, name, version)
+		if err != nil {
+			return nil, err
+		}
+		rules, _, err := s.RuleFiles(ctx, accountID, res)
+		for _, r := range rules {
+			files = append(files, r.PinnedFile)
+		}
 		out := make(map[string]string, len(files))
 		for _, f := range files {
 			out[f.Package+"/"+f.Path] = string(f.Text)
