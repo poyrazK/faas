@@ -37,3 +37,18 @@ func NewRedisPollerWithoutEgressGuard(t sqlc.Trigger) (TriggerSource, error) {
 	opts.Dialer = redisTLSDial((&net.Dialer{Timeout: 5 * time.Second}).DialContext, opts.TLSConfig)
 	return newRedisPollerWithClient(redis.NewClient(opts), t, cfg)
 }
+
+// NewNATSPollerWithoutEgressGuard does the same for NATS, on a connection
+// pool of its own.
+func NewNATSPollerWithoutEgressGuard(t sqlc.Trigger) (TriggerSource, error) {
+	return newPooledNATSPoller(newNATSBrokerPool(func(rawURL string) (*natsBroker, error) {
+		return newNATSBrokerWithDialer(rawURL, &net.Dialer{Timeout: 5 * time.Second})
+	}, natsBrokerIdleTimeout), t)
+}
+
+// SetNATSProgressInterval sets how often a delivery in progress is reported.
+func SetNATSProgressInterval(t interface{ Cleanup(func()) }, every time.Duration) {
+	before := natsProgressInterval
+	natsProgressInterval = every
+	t.Cleanup(func() { natsProgressInterval = before })
+}

@@ -91,6 +91,11 @@ type natsBroker struct {
 // schedd shutdown so in-flight Fetch goroutines unwind and the
 // TCP socket closes.
 func NewNATSBroker(rawURL string) (*natsBroker, error) {
+	return newNATSBrokerWithDialer(rawURL, newNATSEgressDialer(5*time.Second))
+}
+
+// newNATSBrokerWithDialer is NewNATSBroker over dialer.
+func newNATSBrokerWithDialer(rawURL string, dialer nats.CustomDialer) (*natsBroker, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "nats" && parsed.Scheme != "tls") || parsed.Host == "" {
 		return nil, fmt.Errorf("nats_broker: invalid server URL")
@@ -100,7 +105,7 @@ func NewNATSBroker(rawURL string) (*natsBroker, error) {
 	}
 	opts := []nats.Option{
 		nats.Name("gregale-schedd"),
-		nats.SetCustomDialer(newNATSEgressDialer(5 * time.Second)),
+		nats.SetCustomDialer(dialer),
 		nats.MaxReconnects(-1),
 		// Durable consumers reconnect for the daemon's lifetime, but an outage
 		// must not make every trigger reconnect on the same fixed cadence.
@@ -608,20 +613,25 @@ func jsonStdUnmarshal(b []byte, v any) error {
 
 func init() {
 	registerPoller("nats", func(t sqlc.Trigger) (triggerSource, error) {
-		cfg, err := decodeNATSConfig(t)
-		if err != nil {
-			return nil, err
-		}
-		// The pool (nats_broker_pool.go) shares one connection per URL.
-		broker, release, err := natsBrokers.acquire(cfg.URL)
-		if err != nil {
-			return nil, err
-		}
-		src, err := newNATSPoller(broker, t)
-		if err != nil {
-			release()
-			return nil, err
-		}
-		return &pooledNATSPoller{triggerSource: src, broker: broker, release: release}, nil
+		return newPooledNATSPoller(natsBrokers, t)
 	})
+}
+
+// newPooledNATSPoller builds t's poller on a connection of pool, which shares
+// one per URL (nats_broker_pool.go).
+func newPooledNATSPoller(pool *natsBrokerPool, t sqlc.Trigger) (triggerSource, error) {
+	cfg, err := decodeNATSConfig(t)
+	if err != nil {
+		return nil, err
+	}
+	broker, release, err := pool.acquire(cfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	src, err := newNATSPoller(broker, t)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return &pooledNATSPoller{triggerSource: src, broker: broker, release: release}, nil
 }
