@@ -182,6 +182,31 @@
     "kind": "operational"
   },
   {
+    "table": "app_release_notes_delivery",
+    "columns": [
+      "account_id",
+      "app_id",
+      "channel_ids",
+      "enabled_at",
+      "updated_at",
+      "updated_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_notes_sends",
+    "columns": [
+      "app_id",
+      "attempts",
+      "created_at",
+      "deployment_id",
+      "finished_at",
+      "next_attempt_at",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_check_grants",
     "columns": [
       "digest",
