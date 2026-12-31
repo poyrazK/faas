@@ -1981,3 +1981,56 @@ with Markdown that shows shell commands. It refused every attack sent.
   like a SQL function followed by a parenthesis (`user(`), in a URL or a body.
   Value scoring (amendment 26) covers both.
 - The benign corpus pins these requests.
+
+## Amendment 30 (2026-12-30): an exclusion can cover one field on one path
+
+**Context.** `exclude_rule_ids` turns a CRS rule off for every field and path
+the WAF rule covers. An app that stores READMEs had to turn off most
+command-injection detection (amendment 29), or split its WAF rule by path.
+Detections already record where they matched (amendment 27).
+
+**Decision.**
+
+- A kind=waf action gets `exclude_fields`: up to
+  `api.MaxEdgeWAFExcludedFields` entries of a CRS `rule_id`, a `field` in the
+  form detections report (`ARGS:json.body`, `REQUEST_HEADERS:x-note`,
+  `REQUEST_COOKIES:prefs`) and an optional exact `path`. `*` stands for an
+  array index in a field, `{id}` for an id-like path segment, as in the review.
+  A whole body, URL or name collection is not a field.
+- A match is left out only when every part of the request the CRS rule matched
+  is a field excluded for it. The same text in a second field still scores, and
+  so does a match the engine cannot name. Sampled and in-path checks apply it
+  alike; emergency rules never do.
+- An exclusion with a path compares the path the client sent. A form apps and
+  proxies may route differently (an encoded slash, a dot segment, `//`, a `;`
+  parameter, another case) is not covered, so an excluded path cannot carry the
+  exclusion to another route. This is the reverse of how a WAF rule's own
+  `match_path` matches: there the wider reading protects, here the narrower one.
+- The review groups by field as well as CRS rule and path, and each group with
+  one known field carries `suggested_exclusion`. The CLI's printed command and
+  the dashboard's Exclude button use it (owner's decision, 2026-12-30) and fall
+  back to the whole rule when the field or path is not known.
+- Shell commands may now be `likely_false_positive`, with a button, when every
+  detection is in one query or body field on one path and amendment 25's
+  evidence holds (owner's decision, 2026-12-30). In a header or cookie they
+  stay `review`: Shellshock probes come that way, README text does not. A
+  distributed attack on one field can still look like this; the exclusion then
+  covers that field and path only.
+- `POST /v1/edge-rules/{id}/waf-exclusions` takes `add_fields` and
+  `remove_fields`; the CLI takes `--field` and `--path` with `--add` and
+  `--remove`.
+
+**Consequences.** An excluded field is unchecked for that CRS rule: an attack
+sent in it is not blocked by that rule. Each CRS rule still needs its own
+exclusion, so text that trips five rules takes five. Field names are compared
+exactly, so an app that reads parameter names in any case needs one exclusion
+per spelling.
+
+Release: `exclude_fields` is a new optional field. An N-1 apid beside N
+rebuilds the action without it, dropping stored entries, and an N-1 gateway
+ignores it and keeps blocking. Use it once every apid and gateway runs N.
+Tests: `TestEvaluateFieldExclusions` (pkg/edgewaf),
+`TestWAFSampleFieldExclusions` (pkg/gateway), `TestEdgeWAFExclusionField`,
+`TestEdgeWAFFieldExclusionsForPath`, `TestEdgeRuleWAFActionExcludeFields`
+(pkg/api), `TestWAFReviewFieldSuggestions`, `TestWAFFieldExclusionsUpdate`
+(pkg/apid/edgerules), `TestEdgeWAF` (tests/journeys).

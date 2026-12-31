@@ -382,13 +382,14 @@ func TestPg_AnalyticsAnonymousVisitors(t *testing.T) {
 	if err != nil || paths.Anchors != 1 {
 		t.Errorf("paths = %+v, %v; want 1 anchor", paths, err)
 	}
-	if did, err := s.AnalyticsCohortDid(ctx, match, 1, 10); err != nil || !reflect.DeepEqual(did, []string{a}) {
-		t.Errorf("cohort did = %v, %v; want %s", did, err, a)
+	// Every event here is a browser event, and those never feed cohorts.
+	if did, err := s.AnalyticsCohortDid(ctx, match, 1, 10); err != nil || len(did) != 0 {
+		t.Errorf("cohort did = %v, %v; want nobody", did, err)
 	}
 	other := match
 	other.Name = "other"
-	if didNot, err := s.AnalyticsCohortDidNot(ctx, other, day, 10); err != nil || !reflect.DeepEqual(didNot, []string{a}) {
-		t.Errorf("cohort did not = %v, %v; want %s", didNot, err, a)
+	if didNot, err := s.AnalyticsCohortDidNot(ctx, other, day, 10); err != nil || len(didNot) != 0 {
+		t.Errorf("cohort did not = %v, %v; want nobody", didNot, err)
 	}
 	steps := []state.AnalyticsStep{{Unit: state.AnalyticsUnitRef{SubjectHash: state.AnalyticsSubjectHash(f.env, "anon-1")}, After: day, Deadline: now}}
 	for unit, want := range map[string]int{state.AnalyticsUnitSubject: 1, state.AnalyticsUnitExposureSubject: 0} {
