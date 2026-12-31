@@ -481,6 +481,54 @@ test('a system without an executable bit keeps the one files have in the sandbox
   });
 });
 
+test('Sandbox.sync leaves out what it cannot read, on both sides, and names it', async (t) => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  const locked = ['locked [1] ', 'shut'];
+  const modes = (file: number, dir: number) => Promise.all([fsp.chmod(path.join(local, locked[0]!), file), fsp.chmod(path.join(local, locked[1]!), dir)]);
+  try {
+    if (process.platform === 'win32') return t.skip('no permission bits here');
+    for (const p of [locked[0]!, 'shut/a', 'b']) await put(local, p, 'one');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    assert.deepEqual((await sb.sync(local, { stateDir: state })).skipped, []);
+
+    await modes(0, 0);
+    if (await fsp.readdir(path.join(local, 'shut')).then(() => true, () => false)) return t.skip('this user reads every file');
+    await put(local, 'b', 'two');
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.deepEqual(r.skipped, locked.map((p) => ({ path: p, reason: w.SKIPPED_UNREADABLE })));
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['push put b']);
+    assert.deepEqual([await read(remote, locked[0]!), await read(remote, 'shut/a'), await read(remote, 'b')], ['one', 'one', 'two']);
+
+    // What the sandbox changed meanwhile comes here once they can be read.
+    await put(remote, locked[0]!, 'theirs');
+    await fsp.rm(path.join(remote, 'shut/a'));
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.planned, r.inSync], [true, [], 1]);
+    await assert.rejects(sb.sync(local, { stateDir: state, only: [{ path: 'shut/a', version: 'x' }] }), /shut\/a cannot be read here/);
+    await modes(0o644, 0o755);
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.skipped, r.conflicts], [true, [], []]);
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['pull put locked [1] ', 'pull delete shut/a', 'pull mkdir shut']);
+    assert.equal(await read(local, locked[0]!), 'theirs');
+
+    // An ignore file that cannot be read may name a secret: nothing is sent.
+    await put(local, 'svc/.gitignore', '.env\n');
+    await put(local, 'svc/.env', 'secret');
+    await fsp.chmod(path.join(local, 'svc/.gitignore'), 0);
+    await assert.rejects(sb.sync(local, { stateDir: state }), /svc\/\.gitignore cannot be read/);
+    await assert.rejects(fsp.stat(path.join(remote, 'svc')));
+  } finally {
+    await modes(0o644, 0o755).catch(() => {});
+    await Promise.all([local, remote, state].map((d) => fsp.rm(d, { recursive: true, force: true })));
+  }
+});
+
+test('too many unreadable paths are named in the error', () => {
+  const skipped = Array.from({ length: w.MAX_PATTERNS + 1 }, (_, i) => ({ path: `m/${i}`, reason: w.SKIPPED_UNREADABLE }));
+  assert.throws(() => new w.Unreadable(skipped).exclude(new w.Matcher()), /4097 files or directories cannot be read, such as m\/0, /);
+});
+
 test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();

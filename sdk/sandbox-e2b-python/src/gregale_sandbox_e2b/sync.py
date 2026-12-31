@@ -75,6 +75,10 @@ class SyncResult:
     left_remote: List[str] = field(default_factory=list)
     #: Paths only did not pick that differ.
     left_out: List[str] = field(default_factory=list)
+    #: Local paths no rule skips that a sync cannot carry: ones this user may
+    #: not read, or with a line break in the name. They stay as they are on
+    #: both sides.
+    skipped: List[wsync.Skipped] = field(default_factory=list)
     #: Deletes over the limit: without ``allow_deletes`` they stop the sync
     #: before it changes anything.
     held_deletes: List[wsync.BulkDelete] = field(default_factory=list)
@@ -268,7 +272,8 @@ def sync_workspace(
     hashes = state.hashes if state else HashFile(state_dir, local)
     hashes.begin()
     local_dirs: wsync.Dirs = {}
-    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs)
+    skipped: List[wsync.Skipped] = []
+    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs, skipped=skipped)
     hashes.save()
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
@@ -286,6 +291,11 @@ def sync_workspace(
     if state:
         state.tree, state.matcher = tree, matcher
     bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
+    unreadable = wsync.Unreadable(skipped)
+    held_files = unreadable.hold(agreed, all_local, all_remote)
+    for o in picked or []:
+        if o.version is not None and unreadable.has(o.path):
+            raise SandboxException(f"{o.path} cannot be read here, so its reviewed version cannot be synced")
     changed = [o.path for o in picked or [] if o.version is not None and wsync.version(all_remote.get(o.path)) != o.version]
     if changed:
         raise SandboxException(f"the sandbox changed {', '.join(changed)} since the reviewed version; nothing was changed here")
@@ -304,13 +314,14 @@ def sync_workspace(
     if remote_dirs is not None and picked is None:
         local_after, remote_after = files_after(plan, local_idx, remote_idx)
         dirs = plan_dirs(agreed_dirs, base, DirSide(local_dirs, local_idx, local_after), DirSide(remote_dirs, remote_idx, remote_after), direction)
+        dirs.base = sorted({*dirs.base, *(d for d in agreed_dirs if unreadable.has(d))})
     result = SyncResult(
         sandbox_id=conn.sandbox_id,
         local=local,
         remote="/workspace" if rel == "." else f"/workspace/{rel}",
         direction=direction,
         dry_run=dry_run,
-        in_sync=plan.in_sync - sum(p in agreed for p in left_out),
+        in_sync=plan.in_sync - sum(p in agreed for p in left_out) - held_files,
         planned=[SyncPlannedOp("pull", op.kind, op.path, wsync.version(remote_idx.get(op.path))) for op in plan.pull]
         + [SyncPlannedOp("pull", "put", wsync.conflict_copy(p), wsync.version(remote_idx.get(p))) for p in plan.keep_both]
         + [SyncPlannedOp("pull", "merge", p, wsync.version(remote_idx.get(p))) for p in merged]
@@ -322,6 +333,7 @@ def sync_workspace(
         left_local=plan.left_local,
         left_remote=plan.left_remote,
         left_out=left_out,
+        skipped=skipped,
         held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
         merged=list(merged),
         inherited_from=inherited,
