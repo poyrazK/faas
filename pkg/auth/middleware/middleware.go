@@ -1409,9 +1409,9 @@ func SuspendedProblem() *api.Problem {
 		"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL)
 }
 
-// quotaSuspensionReader reports a suspension that is only the plan's monthly
+// QuotaSuspensionReader reports a suspension that is only the plan's monthly
 // quota stop (state.PgStore.QuotaSuspended).
-type quotaSuspensionReader interface {
+type QuotaSuspensionReader interface {
 	QuotaSuspended(ctx context.Context, id string) (bool, error)
 }
 
@@ -1433,7 +1433,7 @@ func QuotaStopProblemFor(ctx context.Context, store any, acct state.Account) *ap
 	if acct.Status != state.AccountSuspended || acct.AbuseHeld() {
 		return nil
 	}
-	reader, ok := store.(quotaSuspensionReader)
+	reader, ok := store.(QuotaSuspensionReader)
 	if !ok {
 		return nil
 	}
