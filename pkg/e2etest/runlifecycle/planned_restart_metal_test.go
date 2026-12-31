@@ -186,7 +186,7 @@ func (s *restartSession) waitReady(t *testing.T) agentstore.Sandbox {
 }
 
 // requireSame checks that the session kept its VM, its boot and its process,
-// and that the process never stood still for long.
+// and that the process still runs.
 func (s *restartSession) requireSame(t *testing.T) {
 	t.Helper()
 	back := time.Now()
@@ -207,26 +207,26 @@ func (s *restartSession) requireSame(t *testing.T) {
 	if row := s.waitReady(t); row.InstanceID != s.instance {
 		t.Fatalf("the session moved from VM %s to %s", s.instance, row.InstanceID)
 	}
-	ticks, err := s.exec(t.Context(), false, "cat /tmp/ticks")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var last int64
-	var gap time.Duration
-	for _, line := range strings.Fields(ticks) {
-		at, err := strconv.ParseInt(line, 10, 64)
+	// An idle session is paused in place about two seconds after its last call
+	// (ADR-1151), restart or not, so the process may have stood still; it must
+	// go on now.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		tick, err := s.exec(t.Context(), false, "tail -n 1 /tmp/ticks")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if last != 0 {
-			gap = max(gap, time.Duration(at-last))
+		at, err := strconv.ParseInt(tick, 10, 64)
+		if err != nil {
+			t.Fatal(err)
 		}
-		last = at
+		if time.Unix(0, at).After(back) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the session's process has not run since %s before the restart ended", back.Sub(time.Unix(0, at)))
+		}
 	}
-	t.Logf("session: answered %s after vmmd was back, longest pause %s", answered.Round(10*time.Millisecond), gap.Round(10*time.Millisecond))
-	if gap > 3*time.Second {
-		t.Errorf("the session's process stood still for %s", gap)
-	}
+	t.Logf("session: answered %s after vmmd was back, same VM and process", answered.Round(10*time.Millisecond))
 }
 
 func (s *restartSession) close(t *testing.T) {
