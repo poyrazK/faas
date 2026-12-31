@@ -195,7 +195,13 @@ func completeAppTaskConnect(ctx context.Context, conn net.Conn) error {
 // completeVsockConnect performs Firecracker's host-initiated CONNECT
 // handshake to guest port.
 func completeVsockConnect(ctx context.Context, conn net.Conn, port uint32) error {
-	deadline := time.Now().Add(appTaskDialTimeout)
+	return completeVsockConnectWithin(ctx, conn, port, appTaskDialTimeout)
+}
+
+// completeVsockConnectWithin is completeVsockConnect with the time the guest
+// has to accept.
+func completeVsockConnectWithin(ctx context.Context, conn net.Conn, port uint32, within time.Duration) error {
+	deadline := time.Now().Add(within)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

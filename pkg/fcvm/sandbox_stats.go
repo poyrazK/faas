@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -62,4 +64,60 @@ func (m *Manager) SandboxFsUsage(ctx context.Context, instance, sandboxID string
 		return sandboxproto.FsUsageResult{}, fmt.Errorf("sandbox fs usage: %w", err)
 	}
 	return res, nil
+}
+
+// A last check's dial gives the guest longer to accept than an ordinary one
+// (appTaskDialTimeout, which an overloaded guest misses): a little more than
+// the 2 s after which Firecracker drops a connection the guest did not
+// accept. A dropped one is tried again.
+const (
+	sandboxLastCheckAccept = 2500 * time.Millisecond
+	sandboxLastCheckStep   = 200 * time.Millisecond
+)
+
+// SandboxGuestAnswers asks a session's guest until it answers or ctx ends,
+// and returns nil once it did, if only with an error of its own. Like
+// SandboxFsUsage it must not be asked of a frozen VM.
+func (m *Manager) SandboxGuestAnswers(ctx context.Context, instance, sandboxID string) error {
+	var last error
+	for {
+		err := m.askSandboxGuest(ctx, instance, sandboxID)
+		var guestErr *sandboxproto.GuestError
+		if err == nil || errors.As(err, &guestErr) {
+			return nil
+		}
+		if errors.Is(err, ErrSandboxNotFound) {
+			return err
+		}
+		if last == nil || ctx.Err() == nil {
+			last = err // Not the one ctx cut short.
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("sandbox guest did not answer: %w", last)
+		case <-time.After(sandboxLastCheckStep):
+		}
+	}
+}
+
+func (m *Manager) askSandboxGuest(ctx context.Context, instance, sandboxID string) error {
+	m.mu.Lock()
+	inst := m.live[instance]
+	m.mu.Unlock()
+	if inst == nil || sandboxID == "" || inst.SandboxID != sandboxID {
+		return ErrSandboxNotFound
+	}
+	dialer, ok := m.vmm.(interface {
+		dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error)
+	})
+	if !ok {
+		return errors.New("fcvm: the vmm cannot dial sandbox sessions")
+	}
+	conn, err := dialer.dialSandboxWithin(ctx, instance, sandboxLastCheckAccept)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpFsUsage},
+		func(uint32, []byte) error { return nil }, nil)
 }
