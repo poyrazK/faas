@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -71,8 +72,8 @@ func deadLetterCursor(r *http.Request) (string, *api.Problem) {
 // deadLetterCursorGone tells the end of the list from a cursor whose event is
 // gone, purged or never there: both read as an empty page, and a client that
 // pages took the second for the end.
-func deadLetterCursorGone(before string, found int, lookup func() error) *api.Problem {
-	if before == "" || found > 0 || !deadLetterMissing(lookup()) {
+func deadLetterCursorGone(ctx context.Context, before string, found int, lookup func(context.Context) error) *api.Problem {
+	if before == "" || found > 0 || !deadLetterMissing(lookup(ctx)) {
 		return nil
 	}
 	return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid before cursor",
@@ -98,8 +99,8 @@ func (s *server) listDeadLetterEvents(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrInternal("dead-letter events"))
 		return
 	}
-	if problem := deadLetterCursorGone(before, len(events), func() error {
-		_, err := s.store.DeadLetterEventByID(r.Context(), app.ID, before)
+	if problem := deadLetterCursorGone(r.Context(), before, len(events), func(ctx context.Context) error {
+		_, err := s.store.DeadLetterEventByID(ctx, app.ID, before)
 		return err
 	}); problem != nil {
 		api.WriteProblem(w, problem)

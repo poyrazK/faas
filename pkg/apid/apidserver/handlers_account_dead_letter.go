@@ -201,8 +201,8 @@ func (s *server) listAccountDeadLetterEvents(w http.ResponseWriter, r *http.Requ
 		api.WriteProblem(w, api.ErrInternal("account dead-letter events"))
 		return
 	}
-	if problem := deadLetterCursorGone(before, len(events), func() error {
-		_, err := s.store.DeadLetterEventByAccountID(r.Context(), acct.ID, before)
+	if problem := deadLetterCursorGone(r.Context(), before, len(events), func(ctx context.Context) error {
+		_, err := s.store.DeadLetterEventByAccountID(ctx, acct.ID, before)
 		return err
 	}); problem != nil {
 		api.WriteProblem(w, problem)
