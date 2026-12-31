@@ -83,11 +83,10 @@ func decodeEventDeliveryCursor(raw, appID, eventSource, eventID, deliveryState s
 // eventDeliveryCursorID refuses an invocation id Postgres would answer with an
 // error.
 func eventDeliveryCursorID(raw string) (string, error) {
-	id, err := uuid.Parse(raw)
-	if err != nil {
+	if len(raw) > 36 || uuid.Validate(raw) != nil { // 36 leaves out the URN form
 		return "", errInvalidEventDeliveryCursor
 	}
-	return id.String(), nil
+	return raw, nil
 }
 
 type eventFanoutFailureCursor struct {

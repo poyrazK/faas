@@ -61,12 +61,11 @@ func deadLetterCursor(r *http.Request) (string, *api.Problem) {
 	if raw == "" {
 		return "", nil
 	}
-	id, err := uuid.Parse(raw)
-	if err != nil {
+	if len(raw) > 36 || uuid.Validate(raw) != nil { // 36 leaves out the URN form
 		return "", api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid before cursor",
 			"before must be a next_before value returned by this list")
 	}
-	return id.String(), nil
+	return raw, nil
 }
 
 // deadLetterCursorGone tells the end of the list from a cursor whose event is
