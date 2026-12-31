@@ -5564,12 +5564,19 @@ var cliCommands = []cliCommand{
 				{Name: "rule", Short: "only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN)", Value: "ID"},
 				{Name: "since", Short: "how far back, e.g. 24h or 7d (default 7d, clamped to the plan window)", Value: "DURATION"},
 			}},
-			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{"Keeps the rest of the rule's WAF action and its penalty."}, Positionals: []string{"<rule-id>"}, Examples: []string{
+			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{
+				"Keeps the rest of the rule's WAF action and its penalty.",
+				"--field and --path keep a CRS rule on everywhere else: with them, --add and --remove change exclusions for that one field, on that one path. `gregale edge rule waf review` prints the field and path to use.",
+				"In a field name, * stands for an array index (ARGS:json.items.*.note); in a path, {id} stands for a number, UUID or other id.",
+			}, Positionals: []string{"<rule-id>"}, Examples: []string{
 				"gregale edge rule waf update RULE_ID --add 942190",
+				"gregale edge rule waf update RULE_ID --add 932230,932250 --field ARGS:json.body --path /api/posts",
 				"gregale edge rule waf update RULE_ID --remove 942100",
 			}, Flags: []cliFlag{
 				{Name: "add", Short: "CRS rule IDs to exclude, comma-separated", Value: "IDS"},
 				{Name: "remove", Short: "CRS rule IDs to stop excluding, comma-separated", Value: "IDS"},
+				{Name: "field", Short: "limit --add and --remove to one request field, as detections name it", Value: "ARGS:NAME"},
+				{Name: "path", Short: "with --field, only on this request path", Value: "/PATH"},
 			}},
 			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
 				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
