@@ -67,6 +67,7 @@ promtail_journal_units:
   - faas-notification-receiver-metrics.service
   - faas-s3-follower-metrics.service
   - faas-cgroup-metrics.service
+  - faas-tetragon-events.service
   - faas-kernel-lockdown.service
   - faas-cpu-energy-performance.service
   - faas-canary-artifact-sweep.service
