@@ -22,7 +22,7 @@ sandbox opens no port.
 2. Create a sandbox that uses it:
 
    ```sh
-   gregale sandbox session create --kind persistent --preset ubuntu --network web \
+   gregale sandbox session create --kind persistent --preset claude-code --network web \
      --credential ANTHROPIC_ENVIRONMENT_KEY=claude-worker/ANTHROPIC_ENVIRONMENT_KEY@api.anthropic.com
    ```
 
@@ -33,8 +33,11 @@ sandbox opens no port.
 
    ```sh
    gregale sandbox session exec SANDBOX_ID -- sh -c 'curl -fsSL https://platform.claude.com/install/ant.sh | sh'
-   gregale sandbox session ssh SANDBOX_ID -- ANTHROPIC_ENVIRONMENT_ID=env_... ant beta:worker poll --workdir /workspace
+   gregale sandbox session ssh SANDBOX_ID -- ANTHROPIC_ENVIRONMENT_ID=env_... /home/app/.local/bin/ant beta:worker poll --workdir /workspace
    ```
+
+The full path is needed because the installer's directory is not on the
+sandbox's `PATH`.
 
 Create a session that targets the environment, as in Anthropic's guide. Its
 commands and files are in the sandbox.

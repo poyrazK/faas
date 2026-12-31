@@ -153,6 +153,7 @@
         "/v1/account/platform-tenants/{}/agent-charges",
         "/v1/account/platform-tenants/{}/agent-model-keys",
         "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-charge-disputes",
         "/v1/account/agent-customer-settings",
         "/v1/account/platform-tenants/{}/agent-settings",
         "/v1/platform-tenant-self/agents",
@@ -6278,7 +6279,7 @@
       "id": "release-notes",
       "name": "Release notes",
       "category": "delivery",
-      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request, and send them to Slack, email or a webhook.",
       "maturity": "preview",
       "plans": [
         "free",
@@ -6289,10 +6290,12 @@
       "docs_url": "/docs/release-notes",
       "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
       "routes": [
-        "/v1/deployments/{}/release-notes"
+        "/v1/deployments/{}/release-notes",
+        "/v1/apps/{}/release-notes-delivery"
       ],
       "cli": [
-        "deployment notes"
+        "deployment notes",
+        "deployment notes-delivery"
       ]
     },
     {

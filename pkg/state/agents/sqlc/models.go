@@ -841,16 +841,23 @@ type AgentMissionTaskSubscription struct {
 }
 
 type AgentMissionTeam struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 type AgentMissionTeamNotice struct {
@@ -969,6 +976,7 @@ type AgentOfferRevision struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -1325,6 +1333,15 @@ type AgentRunCharge struct {
 	Reason           string
 	ConversationID   pgtype.UUID
 	FinishedAt       pgtype.Timestamptz
+}
+
+type AgentRunChargeDispute struct {
+	RunID     pgtype.UUID
+	State     string
+	Reason    string
+	Reply     string
+	CreatedAt pgtype.Timestamptz
+	DecidedAt pgtype.Timestamptz
 }
 
 type AgentRunChargeQueue struct {

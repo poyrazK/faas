@@ -137,7 +137,7 @@ var AllowedAppWebhookEvents = []string{
 	ReleaseEventRoutingRetryHandlerFinishedWebhook,
 	ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook,
 	ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
-	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
+	"rollout.completed", "rollout.aborted", ReleaseNotesReadyWebhookEvent, RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
 	PostgresBackupFirstRunWebhookEvent,
 	PostgresBackupFirstRunOverdueWebhookEvent,
@@ -173,7 +173,7 @@ var AllowedAppWebhookEvents = []string{
 // wildcard. Their filter is a non-empty subset of these account release and
 // environment events.
 var AllowedAccountReleaseWebhookEvents = []string{
-	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted",
+	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", ReleaseNotesReadyWebhookEvent,
 	"environment.gitops.changed",
 	AgentApprovalRequestedWebhookEvent, AgentApprovalApprovedWebhookEvent, AgentApprovalDeniedWebhookEvent,
 	AgentConnectionPausedWebhookEvent,
@@ -264,7 +264,7 @@ var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, Ag
 	AgentRunToolCallRequestedWebhookEvent,
 	AgentConversationRepliedWebhookEvent, AgentConversationMessageFailedWebhookEvent,
 	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent,
-	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent}
+	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent, AgentChargeDisputedWebhookEvent}
 
 // AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The

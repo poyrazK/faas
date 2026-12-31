@@ -43,6 +43,9 @@ type ContextBuilds struct {
 	// Archives stores each pinned commit's archive for builderd's image
 	// build (rollout step 3); nil skips it.
 	Archives *ContextArchives
+	// Images sweeps the images no version uses from Archives' store; nil
+	// skips it.
+	Images ContextImageSweeper
 	// BaseImage is the digest-pinned agent base image versions are built
 	// against; it is part of every version's digest.
 	BaseImage string
@@ -73,7 +76,7 @@ const (
 func (b *ContextBuilds) Run(ctx context.Context) {
 	poll := time.NewTicker(api.AgentContextBuildPollSeconds * time.Second)
 	defer poll.Stop()
-	var swept time.Time
+	var swept, sweptImages time.Time
 	for {
 		for {
 			worked, err := b.Once(ctx)
@@ -88,6 +91,12 @@ func (b *ContextBuilds) Run(ctx context.Context) {
 			swept = now
 			if err := b.Store.SweepBuilds(ctx, now); err != nil && ctx.Err() == nil {
 				b.Log.Warn("agentd: sweep context builds", "err", err)
+			}
+		}
+		if now := b.now(); now.Sub(sweptImages) >= contextImageSweepEvery {
+			sweptImages = now
+			if err := b.SweepImages(ctx); err != nil && ctx.Err() == nil {
+				b.Log.Warn("agentd: sweep context images", "err", err)
 			}
 		}
 		select {

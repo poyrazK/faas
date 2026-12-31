@@ -2755,6 +2755,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
 						orchestrator.WithAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
+						orchestrator.WithTeams(agentstore.New(pool), teamsSwitch(capabilityFlags))
 						log.Info("schedd workflow agent steps enabled — FAAS_SCHEDD_AGENT_STEPS=1")
 					}
 					loop.WithWorkflowsDispatched(true).

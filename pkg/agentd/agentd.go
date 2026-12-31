@@ -507,6 +507,17 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	if claim.Checkout != nil && claim.Source != nil {
+		// The input drive holds the checkout, so the files travel in the
+		// run's start frame.
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+			sent, err = a.checkouts.sourceFiles(ctx, claim)
+			return err
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	machine, req, err := prepare(claim)
 	if err == nil && len(sent) > 0 {
 		req.Files = append(req.Files, sent...)

@@ -75,7 +75,7 @@ func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string
 	}
 	idx := plan.PlanIndex()
 	limits := agentrunproto.Checkout{MaxExtractedBytes: api.AgentCheckoutExtractedMaxBytes[idx], MaxEntries: api.AgentCheckoutEntriesMax}
-	if src := claim.Source; src != nil {
+	if src := claim.Source; src != nil && co == nil {
 		// apid stored a dev run's working files as an input image already
 		// (ADR-20261223120000 §7).
 		limits.SHA256, limits.Bytes = src.SHA256, src.Bytes

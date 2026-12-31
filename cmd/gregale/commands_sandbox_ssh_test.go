@@ -310,11 +310,12 @@ func TestSandboxSSHEndToEnd(t *testing.T) {
 	}()
 	me, _ := user.Current()
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	login := func(input string, command string) string {
+	login := func(input string, command ...string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "ssh", "-F", config, "-o", "BatchMode=yes", "-o", "ProxyCommand=nc 127.0.0.1 "+port,
-			"-l", me.Username, sessionID+".gregale", command)
+			"-l", me.Username, sessionID+".gregale")
+		cmd.Args = append(cmd.Args, command...)
 		cmd.Stdin = strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -331,6 +332,9 @@ func TestSandboxSSHEndToEnd(t *testing.T) {
 	first, _ := os.ReadFile(pidFile)
 	if got := login("", "echo again"); got != "again\n" {
 		t.Fatalf("second login = %q", got)
+	}
+	if got := login("", "-tt", "test -t 0 && echo terminal"); !strings.Contains(got, "terminal") {
+		t.Fatalf("login on a terminal = %q", got)
 	}
 	if got := strings.TrimLeft(login("", "umask"), "0"); got != "22\n" {
 		t.Fatalf("umask = %q; files made over SSH would be private", got)
@@ -362,7 +366,7 @@ func TestSandboxSSHEndToEnd(t *testing.T) {
 
 // restartSandboxSSH stops sshd and gives its pid to a process that only
 // mentions sshd, as after a resume from files alone.
-func restartSandboxSSH(t *testing.T, pidFile, port string, login func(input, command string) string) {
+func restartSandboxSSH(t *testing.T, pidFile, port string, login func(input string, command ...string) string) {
 	t.Helper()
 	pid, _ := os.ReadFile(pidFile)
 	if err := exec.Command("kill", strings.TrimSpace(string(pid))).Run(); err != nil {

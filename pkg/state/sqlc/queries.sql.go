@@ -33837,14 +33837,14 @@ func (q *Queries) HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID 
 const holdBlockedAgentScheduleCursors = `-- name: HoldBlockedAgentScheduleCursors :execrows
 UPDATE workflow_schedule_cursors c SET schedule_since = $1::timestamptz
 FROM app_resource_accounts ac
-WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, $2::text)
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY($2::text[])
   AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
   AND c.schedule_since < $1::timestamptz - interval '30 seconds'
 `
 
 type HoldBlockedAgentScheduleCursorsParams struct {
-	Now         pgtype.Timestamptz
-	AgentPrefix string
+	Now               pgtype.Timestamptz
+	GeneratedPrefixes []string
 }
 
 // Scheduled times of an account that may not run schedules are not missed. The
@@ -33854,7 +33854,7 @@ type HoldBlockedAgentScheduleCursorsParams struct {
 // a schedule the plan does not run is reported with that reason. Each node
 // runs a pass a minute, and half a minute between moves makes that one write.
 func (q *Queries) HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.AgentPrefix)
+	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.GeneratedPrefixes)
 	if err != nil {
 		return 0, err
 	}
@@ -48669,7 +48669,8 @@ func (q *Queries) ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX
 const listAgentTriggerScheduleCandidates = `-- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -88425,7 +88426,7 @@ func (q *Queries) PruneReadinessNotifications(ctx context.Context, db DBTX, arg 
 const pruneRetiredAgentScheduleCursors = `-- name: PruneRetiredAgentScheduleCursors :execrows
 DELETE FROM workflow_schedule_cursors c
 USING apps a
-WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY($1::text[])
   AND c.last_evaluated_at < $2::timestamptz
   AND app_released_deployment(a.id, 'default') IS NOT NULL
   AND NOT EXISTS (
@@ -88437,11 +88438,19 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
       WHERE d.id = app_released_deployment(a.id, 'default')
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
 `
 
 type PruneRetiredAgentScheduleCursorsParams struct {
-	AgentPrefix string
-	IdleBefore  pgtype.Timestamptz
+	GeneratedPrefixes []string
+	IdleBefore        pgtype.Timestamptz
 }
 
 // The admission that prunes cursors runs only for an app that still has an
@@ -88450,7 +88459,7 @@ type PruneRetiredAgentScheduleCursorsParams struct {
 // release: then the schedule is still wanted, and its times are missed
 // (ADR-20261225110748).
 func (q *Queries) PruneRetiredAgentScheduleCursors(ctx context.Context, db DBTX, arg PruneRetiredAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.AgentPrefix, arg.IdleBefore)
+	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.GeneratedPrefixes, arg.IdleBefore)
 	if err != nil {
 		return 0, err
 	}
@@ -88660,7 +88669,7 @@ func (q *Queries) PruneWorkflowEventArchive(ctx context.Context, db DBTX, arg Pr
 
 const pruneWorkflowScheduleCursors = `-- name: PruneWorkflowScheduleCursors :exec
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = $1
-AND starts_with(c.workflow_name, $2::text) = $3::boolean
+AND (c.workflow_name ^@ ANY($2::text[])) = $3::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements($4::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -88668,10 +88677,10 @@ AND NOT EXISTS (
 `
 
 type PruneWorkflowScheduleCursorsParams struct {
-	AppID         pgtype.UUID
-	AgentPrefix   string
-	AgentTriggers bool
-	Workflows     []byte
+	AppID             pgtype.UUID
+	GeneratedPrefixes []string
+	AgentTriggers     bool
+	Workflows         []byte
 }
 
 // An app's own workflows and its agents' triggers are admitted from different
@@ -88679,7 +88688,7 @@ type PruneWorkflowScheduleCursorsParams struct {
 func (q *Queries) PruneWorkflowScheduleCursors(ctx context.Context, db DBTX, arg PruneWorkflowScheduleCursorsParams) error {
 	_, err := db.Exec(ctx, pruneWorkflowScheduleCursors,
 		arg.AppID,
-		arg.AgentPrefix,
+		arg.GeneratedPrefixes,
 		arg.AgentTriggers,
 		arg.Workflows,
 	)

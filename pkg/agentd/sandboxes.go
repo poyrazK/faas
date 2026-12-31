@@ -491,7 +491,7 @@ type session struct {
 	// profile is the browser profile the session holds, and profileSaves
 	// its saves' requests to their reservations (ADR-20261128180713 §2).
 	profile      *agentstore.SessionBrowserProfile
-	profileSaves map[string]string
+	profileSaves map[string]profileSave
 	// recordingSegs maps each recording segment's persist request to its
 	// reservation (ADR-20261201081510 §4).
 	recordingSegs map[string]recordingSegment
@@ -789,7 +789,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
 		namedWriteGB: writeGB, clearVolumePins: claim.Resuming && !pinnedSince.IsZero(),
 		acceptedOlderVolumes: olderAccepted && claim.Resume != nil && start.Resume == nil,
-		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]profileSave{},
 		recordingSegs: map[string]recordingSegment{}, warmth: warmth}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
