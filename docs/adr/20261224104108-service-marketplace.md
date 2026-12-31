@@ -289,7 +289,8 @@ Publishers still pay Gregale for their normal compute and AI use.
   for publishers.
 - Publishing a route makes one real call with the example input, through the
   app's own invocations. A failed example is not published, so an app with no
-  live release is refused too. Tools and agent skills are checked by name only.
+  live release is refused too. Publishing tools reads them from the app
+  (amendment 3). Agent skills are checked by name only.
 - The measurements are read from the calls on each search. A busy service will
   need a daily rollup.
 - An operator can suspend a listing. `gregalectl accounts
@@ -401,7 +402,7 @@ service and sets its monthly limit. The agent can only spend within it.
   in parts. An input is at most a tool call's size, so a large document goes as
   a link.
 - **Routes only.** Agent listings are called with `gregale_handoff`. MCP
-  listings cannot be called by these tools yet; the tool says so.
+  listings came later (amendment 3).
 - **Edge rules do not apply.** As with other background jobs, the publisher's
   JWT rules, traffic splits and rate limits at the edge are not run.
 - **Mission budgets.** A call from a mission's thread needs room for its highest
@@ -442,3 +443,36 @@ next to its price.
 - **Failed calls** get the part of the costs that their running time has in the
   service's. Calls the platform lost count in the costs, except expired ones,
   whose running time is not known.
+
+## Amendment 3 (2026-12-30): hosted agents call MCP tools
+
+`gregale_market_call` takes the name of a sold `tool` for an MCP service.
+Amendment 1 holds for it too: no key, one background job, the same limit,
+ledger, refunds and mission budget. The call reserves that tool's own price.
+
+- **One request, no session.** The job is one `tools/call` request. A server
+  that needs an MCP session first cannot be sold; Gregale's MCP hosting already
+  asks for servers without one.
+- **Publishing reads the tools.** It asks the app for `tools/list`, with the
+  current protocol version and then the older one, and stores the version that
+  worked and the sold tools' descriptions and input schemas (48 KiB together)
+  in the revision. A sold tool that the server does not have stops the
+  publication. An MCP listing therefore needs a live release to publish, which
+  it did not before. A server that changes its tools or protocol has to be
+  published again.
+- **The agent sees one schema at a time.** `gregale_market_search` with a
+  service lists its tools, and with a service and a tool returns that tool's
+  schema and price. Schemas and tool names that do not fit one tool result
+  come in parts. Catalog searches leave the definitions out.
+- **The gateway reads the answer.** It takes the result out of the JSON or
+  event-stream response before the job ends. A result with `isError`, a request
+  for more input, a JSON-RPC error and a response without the call's ID fail
+  the job, so they are free. The gateway keeps the answer of every failed paid
+  job, of a route too, so the buyer reads why it failed.
+- **A tool call is paid for only if the gateway reports its result.** A gateway
+  of an older release completes the job without that report, so during a
+  rollout such a call is free rather than charged for an error.
+- **A redirect is not an answer.** A paid job, of a route too, that the app
+  answers with 3xx fails and is free.
+- **Older listings** have no definitions and take no agent calls until their
+  publisher publishes them again. The market host serves them as before.

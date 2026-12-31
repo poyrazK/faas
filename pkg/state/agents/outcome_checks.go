@@ -110,11 +110,8 @@ func outcomeCheckRows(accountID, runID string, plan sqlc.GetAgentRunDeliveryPlan
 	values := outcomecheck.Values{RunID: plan.CheckedRunID, StartedAt: plan.StartedAt.Time, Inputs: plan.Inputs, Result: f.Result}
 	for i, c := range checks {
 		row := sqlc.InsertAgentRunOutcomeCheckParams{AccountID: accountID, RunID: runID, Ordinal: int16(i), Name: c.Name,
-			Kind: api.AgentOutcomeCheckSQL, Advisory: c.Advisory, AppID: optText(plan.AppID), State: api.AgentOutcomeCheckPending,
+			Kind: c.Kind(), Target: target(c), Advisory: c.Advisory, AppID: optText(plan.AppID), State: api.AgentOutcomeCheckPending,
 			WithinSeconds: float64(c.WithinSec), UnavailableSeconds: api.AgentOutcomeCheckUnavailableSec}
-		if c.SQL != nil {
-			row.Target = c.SQL.Database
-		}
 		if skip != "" {
 			row.State, row.Code = api.AgentOutcomeCheckSkipped, optText(skip)
 			rows = append(rows, row)
@@ -130,6 +127,18 @@ func outcomeCheckRows(accountID, runID string, plan sqlc.GetAgentRunDeliveryPlan
 		rows = append(rows, row)
 	}
 	return rows, verify, nil
+}
+
+// target names what a check reads, for the row: a database takes one query at
+// a time.
+func target(c api.AgentOutcomeCheck) string {
+	switch {
+	case c.SQL != nil:
+		return c.SQL.Database
+	case c.Object != nil:
+		return c.Object.Bucket
+	}
+	return ""
 }
 
 // beginVerifying moves a run that succeeded into verifying when it must wait
@@ -298,8 +307,9 @@ type OutcomeCheckClaim struct {
 	RunID     string
 	// AppID is the app that manages the agent; the check reads only what is
 	// bound to it.
-	AppID  string
-	Check  api.AgentOutcomeCheck
+	AppID string
+	Check api.AgentOutcomeCheck
+	// Params are outcomecheck.Params of the check.
 	Params []string
 	// Attempt counts this try. LastTry: the check's time is up, so a try that
 	// does not hold ends it.
@@ -310,17 +320,18 @@ type OutcomeCheckClaim struct {
 	LeaseToken string
 }
 
-// ClaimOutcomeChecks claims up to limit due checks under token for ttl: at
-// most perAccount of one account at once over all workers, and one of each
-// database. It claims none while another worker does.
-func (s *Store) ClaimOutcomeChecks(ctx context.Context, token string, ttl time.Duration, limit, perAccount int) ([]OutcomeCheckClaim, error) {
+// ClaimOutcomeChecks claims up to limit due checks of kinds, the ones the
+// caller can run, under token for ttl: at most perAccount of one account at
+// once over all workers, and one of each database. It claims none while
+// another worker does.
+func (s *Store) ClaimOutcomeChecks(ctx context.Context, token string, ttl time.Duration, kinds []string, limit, perAccount int) ([]OutcomeCheckClaim, error) {
 	var claims []OutcomeCheckClaim
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if mine, err := s.q.TryLockAgentOutcomeCheckClaims(ctx, tx); err != nil || !mine {
 			return err
 		}
 		rows, err := s.q.ClaimAgentRunOutcomeChecks(ctx, tx, sqlc.ClaimAgentRunOutcomeChecksParams{LeaseToken: token,
-			TtlSeconds: ttl.Seconds(), PerAccount: int32(perAccount), MaxRows: int32(limit)})
+			TtlSeconds: ttl.Seconds(), Kinds: kinds, PerAccount: int32(perAccount), MaxRows: int32(limit)})
 		if err != nil {
 			return err
 		}
@@ -345,7 +356,8 @@ func (s *Store) ClaimOutcomeChecks(ctx context.Context, token string, ttl time.D
 }
 
 // OutcomeCheckVerdict is how a try of a check ended. State pending tries it
-// again after Retry. Message holds no row value but numbers and booleans.
+// again after Retry. Message quotes numbers, booleans and status codes of what
+// the check read, and nothing else.
 type OutcomeCheckVerdict struct {
 	State   string
 	Code    string

@@ -5540,12 +5540,19 @@ var cliCommands = []cliCommand{
 				{Name: "rule", Short: "only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN)", Value: "ID"},
 				{Name: "since", Short: "how far back, e.g. 24h or 7d (default 7d, clamped to the plan window)", Value: "DURATION"},
 			}},
-			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{"Keeps the rest of the rule's WAF action and its penalty."}, Positionals: []string{"<rule-id>"}, Examples: []string{
+			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{
+				"Keeps the rest of the rule's WAF action and its penalty.",
+				"--field and --path keep a CRS rule on everywhere else: with them, --add and --remove change exclusions for that one field, on that one path. `gregale edge rule waf review` prints the field and path to use.",
+				"In a field name, * stands for an array index (ARGS:json.items.*.note); in a path, {id} stands for a number, UUID or other id.",
+			}, Positionals: []string{"<rule-id>"}, Examples: []string{
 				"gregale edge rule waf update RULE_ID --add 942190",
+				"gregale edge rule waf update RULE_ID --add 932230,932250 --field ARGS:json.body --path /api/posts",
 				"gregale edge rule waf update RULE_ID --remove 942100",
 			}, Flags: []cliFlag{
 				{Name: "add", Short: "CRS rule IDs to exclude, comma-separated", Value: "IDS"},
 				{Name: "remove", Short: "CRS rule IDs to stop excluding, comma-separated", Value: "IDS"},
+				{Name: "field", Short: "limit --add and --remove to one request field, as detections name it", Value: "ARGS:NAME"},
+				{Name: "path", Short: "with --field, only on this request path", Value: "/PATH"},
 			}},
 			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
 				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
@@ -6303,6 +6310,7 @@ var cliCommands = []cliCommand{
 					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
 					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
 					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "secrets", Short: "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT", Value: "PROJECT/ENVIRONMENT"},
 					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
 				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
@@ -6695,7 +6703,7 @@ var cliCommands = []cliCommand{
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
 					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and what Git ignores are skipped, with the .gitignore files above the directory in the same repository; .gregaleignore files work the same way. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
 				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test", "gregale sandbox session sync $SANDBOX_ID . --commits"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
@@ -9243,6 +9251,8 @@ var cliCommands = []cliCommand{
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "status_class", "consumer_id"}},
 			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class)", Value: "STATUS"},
+			{Name: "country", Short: "only requests from this two-letter country code, such as US", Value: "COUNTRY"},
+			{Name: "consumer", Short: "only requests of this API consumer", Value: "ID"},
 			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
 			{Name: "series", Short: "show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},

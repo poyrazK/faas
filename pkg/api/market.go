@@ -70,6 +70,10 @@ type MarketServiceContent struct {
 	// Tools are the tools an "mcp" service sells. Path is then the app's MCP
 	// endpoint.
 	Tools []string `json:"tools,omitempty"`
+	// ToolDefinitions and MCPVersion are read from the app's MCP server when
+	// the service is published. What a publisher sends here is ignored.
+	ToolDefinitions []MarketTool `json:"tool_definitions,omitempty"`
+	MCPVersion      string       `json:"mcp_version,omitempty"`
 	// Skill is the skill on the app's agent card that an "agent" service
 	// sells. Buyers' agents call it with gregale_handoff.
 	Skill string `json:"skill,omitempty"`
@@ -79,6 +83,13 @@ type MarketServiceContent struct {
 	InputSchema   json.RawMessage `json:"input_schema,omitempty"`
 	ExampleInput  json.RawMessage `json:"example_input,omitempty"`
 	ExampleOutput json.RawMessage `json:"example_output,omitempty"`
+}
+
+// MarketTool is a sold tool as the app's MCP server describes it.
+type MarketTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
 }
 
 // PublishMarketListingRequest creates a listing or replaces its content and

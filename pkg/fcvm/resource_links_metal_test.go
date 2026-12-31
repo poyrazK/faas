@@ -5,13 +5,20 @@ package fcvm
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"golang.org/x/sys/unix"
 )
 
 func TestMetalResourceLinksReplacement(t *testing.T) {
@@ -101,5 +108,94 @@ func TestMetalResourceLinksReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// A burst of starts adds and removes veths all the time. On 2026-12-30 that
+// failed 24 of about 294 production starts, because every lookup dumped the
+// whole link table. The kernel marks a dump interrupted only when it takes more
+// than one read, so the namespace holds as many links as a busy node.
+func TestMetalResourceLinksLookupDuringLinkChurn(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root on dedicated Linux KVM")
+	}
+	ns := "gr-churn-" + uuid.NewString()[:8]
+	if out, err := exec.Command("ip", "netns", "add", ns).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("ip", "netns", "del", ns).Run() })
+	batch := func(lines string) error {
+		cmd := exec.Command("ip", "-n", ns, "-batch", "-")
+		cmd.Stdin = strings.NewReader(lines)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	var links strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&links, "link add vh%d type veth peer name vp%d\n", i, i)
+	}
+	if err := batch(links.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 4 {
+		churn := strings.Repeat(fmt.Sprintf("link add churn%d type dummy\nlink del churn%d\n", i, i), 50)
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if err := batch(churn); err != nil {
+						t.Errorf("churn: %v", err)
+						return
+					}
+				}
+			}
+		})
+	}
+	defer wg.Wait()
+	defer close(stop)
+
+	// The lookup reads the calling thread's namespace. The thread is not
+	// unlocked, so it ends with its goroutine instead of returning to the pool.
+	lookups, failed, slowest := 0, 0, time.Duration(0)
+	var last error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread()
+		fd, err := unix.Open("/run/netns/"+ns, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			last, failed = err, 1
+			return
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if err := unix.Setns(fd, unix.CLONE_NEWNET); err != nil {
+			last, failed = err, 1
+			return
+		}
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); lookups++ {
+			start := time.Now()
+			link, err := resourceNetworkLinkAt("vh7", 0)
+			slowest = max(slowest, time.Since(start))
+			if err == nil && (link == nil || link.Name != "vh7" || link.Kind != "veth") {
+				err = fmt.Errorf("vh7 read as %+v", link)
+			}
+			if err != nil {
+				last = err
+				failed++
+			}
+		}
+	}()
+	<-done
+	t.Logf("%d lookups during link churn, %d failed, slowest %s", lookups, failed, slowest)
+	if failed > 0 {
+		t.Fatalf("%d of %d lookups failed, last: %v", failed, lookups, last)
 	}
 }
