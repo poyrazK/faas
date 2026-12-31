@@ -7,9 +7,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +66,28 @@ func (r *checkedOutRun) over(archives ...[]byte) ([]byte, agentrunproto.Checkout
 	return drive, c
 }
 
+// sameTree compares workspaces, all but the times of directories: one of the
+// checkout that did not change is as old as the restore. It names what differs.
+func sameTree(t *testing.T, name string, got, want map[string]string) {
+	t.Helper()
+	without := func(entry string) string {
+		if fields := strings.Fields(entry); len(fields) > 0 && strings.HasPrefix(fields[0], "d") {
+			return fields[0]
+		}
+		return entry
+	}
+	for p := range want {
+		if without(got[p]) != without(want[p]) {
+			t.Errorf("%s: %s is %.60q, want %.60q", name, p, got[p], want[p])
+		}
+	}
+	for p := range got {
+		if _, ok := want[p]; !ok {
+			t.Errorf("%s: %s should be gone", name, p)
+		}
+	}
+}
+
 func TestSaveOnlyWhatChangedSinceTheCheckout(t *testing.T) {
 	r := startFromCommit(t)
 	repo := filepath.Base(r.dirs.Repo)
@@ -86,6 +108,10 @@ func TestSaveOnlyWhatChangedSinceTheCheckout(t *testing.T) {
 			t.Errorf("archive %d is %d bytes; want no unchanged files in it", i, len(a))
 		}
 	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(r.dirs.Repo, "bin"), old, old); err != nil {
+		t.Fatal(err)
+	}
 	want := tree(t, r.dirs)
 
 	for name, archives := range map[string][][]byte{"steps": r.archives, "workspace": {workspace.Bytes()}} {
@@ -100,9 +126,7 @@ func TestSaveOnlyWhatChangedSinceTheCheckout(t *testing.T) {
 		if err != nil || state == nil {
 			t.Fatalf("%s: %v, state %v", name, err, state)
 		}
-		if got := tree(t, next); !maps.Equal(got, want) {
-			t.Errorf("%s restored %v\nwant %v", name, got, want)
-		}
+		sameTree(t, name, tree(t, next), want)
 		at := func(dir string) time.Time {
 			info, err := os.Stat(filepath.Join(dir, "big"))
 			if err != nil {
@@ -122,9 +146,7 @@ func TestSaveOnlyWhatChangedSinceTheCheckout(t *testing.T) {
 		if _, err := agentrunproto.ExtractCheckoutChanges(bytes.NewReader(drive), third, keepOwner, c, nil, nil, deadline()); err != nil {
 			t.Fatal(err)
 		}
-		if got := tree(t, third); !maps.Equal(got, want) {
-			t.Errorf("%s: the run after the next has %v\nwant %v", name, got, want)
-		}
+		sameTree(t, name+", the run after the next", tree(t, third), want)
 	}
 }
 

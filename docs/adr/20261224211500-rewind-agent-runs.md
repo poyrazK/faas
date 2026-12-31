@@ -260,7 +260,8 @@ in the workspace it leaves. The size of the repository no longer counts toward
 - **guest-init** scans the checkout right after unpacking it. Checkpoint 0 and the final
   workspace are what differs from that scan, with files the run deleted recorded as
   removed. Unpacked files get the times in the commit's archive, so a restore gives them
-  the same ones and build tools do not see every source file as new.
+  the same ones and build tools do not see every source file as new. A directory the run did
+  not change gets the time of the restore.
 - **The commit's archive is already stored**, as the input image the run got
   (`agents/inputs/images/<account>/<sha256>.img`). agentd writes it in front of the
   changes when it makes the next run's input image, and `checkout_bytes` in the request

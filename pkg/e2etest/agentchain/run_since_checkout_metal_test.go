@@ -135,7 +135,7 @@ func TestMetalAgentRunRewindsALargeCheckout(t *testing.T) {
 		if got.Unchanged != whole || !strings.HasPrefix(whole, "2000 ") {
 			t.Errorf("%s: unchanged files are %q, were %q; want 2000 with the commit's time", prompt, got.Unchanged, whole)
 		}
-		if ended.Workspace == nil || !ended.Workspace.Kept {
+		if ended.Workspace == nil || ended.Workspace.Status != "kept" {
 			t.Errorf("%s: workspace %+v", prompt, ended.Workspace)
 		}
 		var saved, first int64

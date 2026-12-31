@@ -63,7 +63,7 @@ func TestRunSavesOnlyWhatChangedSinceItsCheckout(t *testing.T) {
 		if claimed, err := f.replica.ClaimOnce(ctx); err != nil || !claimed {
 			t.Fatal(claimed, err)
 		}
-		return runState(t, f.store, run.ID)
+		return runState(t, f.store, run.ID) //nolint:contextcheck // the shared helper reads with its own test context
 	}
 	first := fromCommit()
 	if first.State != agentstore.StateSucceeded || f.kept(first.ID) != 3 || !first.Workspace.Kept || first.Workspace.Bytes != int64(len(commitArchive)+len("the end")) {
