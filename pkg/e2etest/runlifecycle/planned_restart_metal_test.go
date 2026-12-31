@@ -101,8 +101,12 @@ func (s *restartSession) exec(ctx context.Context, background bool, script strin
 	if err != nil {
 		return "", err
 	}
+	limit := 10 * time.Second
+	if background { // It outlives every restart of the test.
+		limit = 20 * time.Minute
+	}
 	request, err := json.Marshal(sandboxproto.Request{Op: "exec", Argv: []string{"sh", "-c", script}, RunAs: sandboxproto.RunAsUser,
-		Background: background, TimeoutMillis: 10_000, MaxOutputBytes: 1 << 20})
+		Background: background, TimeoutMillis: limit.Milliseconds(), MaxOutputBytes: 1 << 20})
 	if err != nil {
 		return "", err
 	}
