@@ -40,7 +40,7 @@ push is about to overwrite.
 The CLI and guest-init run the same package, so both sides pick and hash
 files identically.
 
-- **Ignore rules.** `.gitignore` grammar (`!`, trailing `/`, leading or inner
+- **Ignore rules** (widened by amendment 23). `.gitignore` grammar (`!`, trailing `/`, leading or inner
   `/` anchors, `*`, `?`, `[...]`, `**`), last match wins. A sync starts from
   defaults (`node_modules/`, `.venv/`, `__pycache__/`, `.pytest_cache/`,
   `.mypy_cache/`, `.DS_Store`), then the root's `.gitignore`, then its
@@ -684,6 +684,35 @@ gateway first (`files:transfer`, amendment 20).
 - **A dry run stays with the caller.** It moves only file lists and the small
   files a merge reads, and its answer is complete where the gateway's lists
   stop at 1,000 paths.
+
+### Ignored files as Git sees them (amendment 23, owner 2026-12-30)
+
+A sync read only the ignore files in the directory it was given. In a
+subdirectory of a repository, files the repository's own `.gitignore` names,
+`.env` among them, were sent. Now a sync of a local directory skips what Git
+skips there (`wsync.LocalMatcher`; ports in the TypeScript and Python SDKs):
+
+- After the defaults come, each overriding the ones before: the user's ignore
+  file (`core.excludesFile`, or `$XDG_CONFIG_HOME/git/ignore`),
+  `.git/info/exclude`, the `.gitignore` and `.gregaleignore` of each directory
+  from the repository's top down, the root's own, and nested ones as the walk
+  reaches them. `.gregaleignore` now works in every directory.
+- A pattern above the root is rewritten to what it matches beneath it. One
+  that ignores the root itself, or a directory between, is dropped: the user
+  named that directory. One that a later `!` line overrules for that directory
+  stays: with `*`, `!*/` and `!*.go`, a sync of `pkg` still skips `pkg/.env`.
+- An empty `core.excludesFile` names no file, so the default one is not read.
+- Git's grammar is read as Git reads it: `[!a]`, `]` and `-` at the edge of a
+  class, an escaped trailing space, a byte order mark, and letter case under
+  `core.ignorecase`. All of it is rewritten into the patterns guests already
+  understand, so a guest of an older release skips the same files. Were the two
+  sides to differ, a file only one of them skips would look deleted.
+- An ignore file above the root or at it that cannot be read stops the sync.
+
+A file already in a sandbox that becomes ignored stays there and stops
+syncing. The repository is found without the `git` binary; the two settings
+need it, and without it have their defaults. A sync of a directory outside any
+repository reads the same files as before.
 
 ### Tool surfaces (slice 5b)
 
