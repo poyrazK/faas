@@ -1,4 +1,4 @@
--- filename: 20261231092111100_database_vm_idle_timeout.sql
+-- filename: 20261231155636100_database_vm_idle_timeout.sql
 
 -- ADR-1027 amendment 2026-12-30: a native database's own scale-to-zero
 -- timeout, which apid's suspend timeout sweep writes through schedd. NULL is
