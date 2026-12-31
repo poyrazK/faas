@@ -26,8 +26,39 @@ type SandboxJobTrigger struct {
 	Matrix SandboxJobMatrix `json:"matrix,omitempty" jsonschema:"Environment variables with the values each one takes, such as {\"NODE\": [\"20\", \"22\"]}. Runs one job per combination, at most 16, each with its own GitHub Check. Values are public in the Check names."`
 	// Workflow runs a pipeline of saved definitions instead of this one alone.
 	Workflow string `json:"workflow,omitempty" jsonschema:"Run this stored workflow of sandbox stages instead of the definition alone. It belongs to the app in the definition's workflow binding. Stages of the trigger's repository test the commit. Not with matrix."`
+	// Changes skips a commit that touches none of the job's files. Its Check
+	// passes, so a required one does not block the pull request.
+	Changes *SandboxChanges `json:"changes,omitempty" jsonschema:"Run on a pull request or a push only when it changes a file that matches include, or any file when include is empty, and no exclude pattern. Patterns match whole paths, such as web/** or **/*.md. A skipped commit gets a passing Check. Does not apply to the schedule. Not with workflow, whose stages have their own changes."`
+	// MergeResult tests what the pull request's base branch would be after the
+	// merge, not the head commit alone.
+	MergeResult bool `json:"merge_result,omitempty" jsonschema:"Test each pull request as merged into its base branch instead of its head commit alone. A pull request with merge conflicts fails its Check. A later change of the base branch does not run the job again. Not with skip_pull_requests or workflow."`
+	// SkipFailureEmail turns off the email about a push branch or a schedule that
+	// starts to fail, and the one when it passes again.
+	SkipFailureEmail bool `json:"skip_failure_email,omitempty" jsonschema:"Do not email the account when the job starts to fail on a push branch or on its schedule, or when it passes again. Pull requests never send an email."`
+	// AllowSecrets gives the secrets of the definition, or of the workflow's stages, to its runs. Whoever can change
+	// a named branch can read them, so pull requests must be off.
+	AllowSecrets bool `json:"allow_secrets,omitempty" jsonschema:"Give the definition's secrets, or those of the workflow's stages, to the runs on push_branches and the schedule. Whoever can push to those branches can read them, so protect the branches in GitHub. Needs skip_pull_requests and a credential with secrets:read."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
+}
+
+// SandboxJobTriggerResult is a trigger as it was set. Its lists are filled only
+// for allow_secrets, whose secrets are as safe as the branches it names.
+type SandboxJobTriggerResult struct {
+	SandboxJobTrigger
+	// UnprotectedBranches have no protection rule or ruleset in GitHub.
+	UnprotectedBranches []string `json:"unprotected_branches,omitempty"`
+	// UncheckedBranches do not exist yet, or GitHub could not be read.
+	UncheckedBranches []string `json:"unchecked_branches,omitempty"`
+}
+
+// Branches are the branches whose pushes or schedule run the definition.
+func (t SandboxJobTrigger) Branches() []string {
+	out := slices.Clone(t.PushBranches)
+	if t.Schedule != nil && !slices.Contains(out, t.Schedule.Branch) {
+		out = append(out, t.Schedule.Branch)
+	}
+	return out
 }
 
 func (t SandboxJobTrigger) Validate() *Problem {
@@ -39,6 +70,26 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if prob := t.Matrix.Validate(); prob != nil {
 		return prob
+	}
+	if t.MergeResult && (t.SkipPullRequests || t.Workflow != "") {
+		return ErrValidation("merge_result needs pull requests and does not go with a workflow")
+	}
+	if t.SkipFailureEmail && len(t.PushBranches) == 0 && t.Schedule == nil {
+		return ErrValidation("skip_failure_email needs push_branches or a schedule: pull requests send no email")
+	}
+	if t.AllowSecrets && !t.SkipPullRequests {
+		return ErrValidation("allow_secrets needs skip_pull_requests: save the job for pull requests as a second definition without secrets")
+	}
+	if t.Changes != nil {
+		if t.Workflow != "" {
+			return ErrValidation("a trigger with a workflow takes no changes: set them on the workflow's stages")
+		}
+		if t.SkipPullRequests && len(t.PushBranches) == 0 {
+			return ErrValidation("changes do not apply to a schedule and need pull requests or push_branches")
+		}
+		if err := t.Changes.validate(); err != nil {
+			return ErrValidation(err.Error())
+		}
 	}
 	if t.Workflow != "" {
 		if len(t.Matrix) > 0 {
@@ -88,10 +139,13 @@ func validTriggerBranch(name string) bool {
 // ValidateTrigger checks a definition may run on GitHub events and
 // schedules.
 // Whoever can push a branch can change the scripts a job runs, so nothing
-// secret may reach one.
-func (r CreateSandboxJobRequest) ValidateTrigger() *Problem {
-	if len(r.Secrets) > 0 || r.RegistryCredentials != nil {
-		return ErrValidation("a definition with secrets or registry_credentials cannot have a trigger")
+// secret may reach one, unless the owner allowed secrets on named branches.
+func (r CreateSandboxJobRequest) ValidateTrigger(allowSecrets bool) *Problem {
+	if r.RegistryCredentials != nil {
+		return ErrValidation("a definition with registry_credentials cannot have a trigger")
+	}
+	if len(r.Secrets) > 0 && !allowSecrets {
+		return ErrValidation("a definition with secrets needs a trigger with allow_secrets, which runs only on pushes and a schedule")
 	}
 	return nil
 }
@@ -113,8 +167,8 @@ func (c *Client) GetSandboxJobTrigger(ctx context.Context, name string) (Sandbox
 	return out, c.do(ctx, http.MethodGet, jobDefinitionPath(name)+"/trigger", nil, &out)
 }
 
-func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTrigger, error) {
-	var out SandboxJobTrigger
+func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTriggerResult, error) {
+	var out SandboxJobTriggerResult
 	if prob := ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
 		return out, prob
 	}

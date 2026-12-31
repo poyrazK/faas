@@ -62,7 +62,7 @@ and the agent searches them when a visitor asks. After your site changes:
 ```sh
 gregale agent knowledge import          # reads the same site again
 gregale agent knowledge import https://help.example.com   # adds another one
-gregale deploy --rollout immediate
+gregale deploy --rollout immediate --no-require-authn
 ```
 
 - It runs on your machine and uses no model. It reads 100 pages at most, unless
@@ -148,6 +148,106 @@ per network address. The chat of a signed-in user is theirs alone: it is
 cleared when someone else signs in or they sign out. If your site does that
 without loading a page, call `agent.user(...)` again, with `null` to sign out.
 
+## Use it in other places
+
+The same agent, with the same knowledge, tools and caps:
+
+```sh
+gregale agent connect slack
+gregale agent connect discord
+gregale agent connect mcp
+```
+
+- **Slack.** The command prints a link that creates the Slack app with
+  everything filled in, then asks for two values to copy from it. Mention the
+  agent in a channel, or write to it directly. It reads the thread it is asked
+  in, so a thread is one conversation.
+- **Discord.** The command asks for your Discord app's bot token, adds `/ask` and
+  forgets the token. Each `/ask` stands alone.
+- **MCP.** Claude, ChatGPT, Cursor and other AI apps get an address,
+  `https://<your-app-url>/mcp`, with the tools `search` and `fetch` for what the
+  agent knows. They use their own model, never yours. **Anyone with the address
+  can read all of `knowledge/`.** Give them a tool from `tools.js` with
+  `public: true`. They call it directly, so check its input.
+
+People there are anonymous to your site: tools with `signedIn: true` are not
+offered, and neither are functions of your page. Limits count per person in
+Slack and Discord, and per network address over MCP.
+
+To disconnect, run `gregale env unset --app <slug> SLACK_BOT_TOKEN --restart`, or
+the same with `DISCORD_PUBLIC_KEY`, or set `"mcp": false` in `agent.json` and
+deploy.
+
+## Let the agent change things on your server
+
+A tool in `tools.js` that books, cancels or refunds needs `approve: true`. The
+chat shows its `title` and every value it was given, and the tool runs only
+after the visitor presses **Allow**.
+
+```js
+{
+  name: "cancel_order",
+  title: "Cancel this order?",
+  description: "Cancel one of the visitor's orders that has not shipped.",
+  input_schema: { type: "object", properties: { order: { type: "string" } }, required: ["order"], additionalProperties: false },
+  signedIn: true,
+  approve: true,
+  run: async ({ order }, { user, key }) => cancelOrder(order, { owner: user.id, idempotencyKey: key }),
+}
+```
+
+- **Check that it is theirs.** Approval proves that the visitor said yes, not
+  that the order belongs to them. Use `signedIn: true` and `user.id`.
+- **Pass `key` on** as an idempotency key. A browser can send an approval twice,
+  and the key is then the same.
+- These tools work in the website's chat only. Slack, Discord and MCP have
+  no button to approve with, so they are not offered there.
+
+## Hand a chat over to a person
+
+```sh
+gregale agent connect handoff                  # to your account's email address
+gregale agent connect handoff --to '#support'  # to a Slack channel
+gregale agent connect handoff --to help@example.com --from agent@example.com
+```
+
+When the agent cannot help, or a visitor asks for a person, it asks for their
+email address and shows what it will send. Once they allow it, your team gets
+the chat, and answering an email goes straight to the visitor.
+
+- Slack needs `gregale agent connect slack` first. Invite the agent to the
+  channel, or it cannot post there.
+- Email needs a plan with Gregale email. Another address than your account's
+  own needs a sender on a domain you verified (`gregale email`).
+- Your team gets at most 20 chats an hour (`handoffsPerHour`), 3 of them from one
+  visitor (`handoffsPerVisitor`).
+- The address is what the visitor typed. Do not treat it as proof of who they
+  are.
+
+To stop, run `gregale env unset --app <slug> AGENT_HANDOFF_TO --restart`.
+
+## See what it could not answer
+
+```sh
+gregale agent connect questions   # once
+gregale agent questions
+```
+
+The first command makes the agent save what visitors ask in the chat, in a
+private bucket of your app. The second lists the questions it could not
+answer; `--all` shows the others and the answers too. Add what is missing to a
+file in `knowledge/` and deploy.
+
+- It is off until you turn it on. While it is on, the chat says that it is
+  saved. Mention it in your privacy policy as well.
+- A daily cron deletes everything before it is 30 days old.
+- Visitors may write personal data into a chat, so treat the bucket as such.
+  Chats in Slack and Discord, and calls over MCP, are not saved.
+- Your own interface shows no such notice: show `notice` from `/config.json`.
+
+To stop, run `gregale env unset --app <slug> AGENT_SAVE_QUESTIONS --restart`.
+What was saved is still deleted on time, as long as the cron stays.
+
 ## Make it yours
 
 | File | What it holds |
@@ -165,6 +265,13 @@ To change a limit from `limits.js`, name it in `agent.json`:
 "limits": { "messagesPerMinute": 20 }
 ```
 
+**Without a deploy.** `gregale agent settings set` changes the name, greeting,
+color, instructions, model, sites and common answers of the running agent.
+Visitors get them within seconds. They come before `agent.json` and `agent.md`;
+`--clear` goes back to the files, and `gregale agent settings history` and
+`restore` go back in time. Questions sent to the agent while Gregale cannot be
+reached are answered with the settings it has.
+
 **Updates.** `gregale agent update` brings the agent's code up to the newest
 starter. It never touches `agent.json`, `agent.md` or `knowledge/`, and keeps
 `tools.js`, `package.json` and `chat.css` once you have changed them. The other
@@ -172,7 +279,7 @@ files are the agent's code: change one, and updates ask you to move your change
 over by hand.
 
 Everything in `agent.md` and `knowledge/` can reach a visitor. Keep secrets
-out, and keep the tools in `tools.js` read-only.
+out, and give every tool in `tools.js` that changes something `approve: true`.
 
 **Another model.** `model` in `agent.json` names a Claude model. A model that
 Gregale supplies needs no key: `gregale ai model list` shows them, and
@@ -193,7 +300,8 @@ app and streams Server-Sent Events:
 |---|---|
 | `text` | `{"text"}`: the next piece of the answer |
 | `tool` | `{"name"}`: the agent is running a tool |
-| `page_tools` | `{"state", "calls"}`: run these tools, then continue (below) |
+| `page_tools` | `{"state", "calls"}`: run or approve these tools, then continue (below) |
+| `state` | `{"state"}`: keep this one if no `done` or `page_tools` follows; it knows what was done |
 | `done` | `{"state"}`: send it back with the next message |
 | `error` | `{"code", "message"}`: the message is safe to show |
 
@@ -211,6 +319,10 @@ same answer with a second request:
 ```json
 {"state": "...", "results": [{"id": "...", "content": "...", "is_error": false}]}
 ```
+
+A call with `"approve": true` runs on the server. Show the person its `title` and
+`input`, and answer with `{"id": "...", "approved": true}` only if they agree.
+Anything else counts as no.
 
 A backend that calls this route is one visitor to the app: all its users share
 one address and one set of limits. Send `user_token` with each request, a token

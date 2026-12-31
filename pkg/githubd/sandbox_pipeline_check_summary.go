@@ -27,7 +27,7 @@ func sandboxPipelineCheckVerdict(check agentstore.SandboxJobPullRequestCheck, p 
 		}
 		return title, text
 	}
-	if p == nil || check.Result == agentstore.SandboxJobPullRequestCancelled {
+	if p == nil || check.Result == agentstore.SandboxJobPullRequestCancelled || check.Result == agentstore.SandboxJobPullRequestActionRequired {
 		return title, text
 	}
 	failed := p.Failed()
@@ -42,7 +42,9 @@ func sandboxPipelineCheckVerdict(check agentstore.SandboxJobPullRequestCheck, p 
 	return "Stage " + failed.Name + " failed", text
 }
 
-func writeSandboxPipelineStages(b *strings.Builder, p *agentstore.SandboxPipelineProgress) {
+// writeSandboxPipelineStages returns the job whose logs matter most: the last one
+// that failed, else the first. It is empty while no stage has a job.
+func writeSandboxPipelineStages(b *strings.Builder, p *agentstore.SandboxPipelineProgress) string {
 	b.WriteString("\n| Stage | Definition | Result | Duration | Job |\n|---|---|---|---|---|\n")
 	logs := ""
 	for _, stage := range p.Stages {
@@ -58,7 +60,7 @@ func writeSandboxPipelineStages(b *strings.Builder, p *agentstore.SandboxPipelin
 				status = "skipped"
 			}
 			if r.JobID != "" {
-				job = "`" + r.JobID + "`"
+				job = "[`" + r.JobID + "`](" + DashboardSandboxJobURL(r.JobID) + ")"
 				if logs == "" || stage.Status == "failed" || stage.Status == "dead" {
 					logs = r.JobID
 				}
@@ -71,6 +73,7 @@ func writeSandboxPipelineStages(b *strings.Builder, p *agentstore.SandboxPipelin
 		fmt.Fprintf(b, "| `%s` | %s | %s | %s | %s |\n", stage.Name, definition, status, duration, job)
 	}
 	if logs != "" {
-		fmt.Fprintf(b, "\nRead a stage's logs with the Gregale CLI:\n\n```\ngregale sandbox job logs %s\n```\n", logs)
+		fmt.Fprintf(b, "\nOpen a job to read its logs, or use the CLI:\n\n```\ngregale sandbox job logs %s\n```\n", logs)
 	}
+	return logs
 }

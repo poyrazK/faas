@@ -54,13 +54,20 @@ type Claim struct {
 	// §7); a zero budget takes the plan's default.
 	Integrations       map[string]string
 	AIBudgetMillicents int64
+	// MissionBudgetMillicents is what the mission had left when the run was
+	// admitted for one of its tasks; 0 for every other run.
+	MissionBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
 	// GitHub is the issue or pull request the run is about, if any.
 	GitHub *GitHubTarget
-	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
-	// these or a checkout.
-	Source *RunSource
+	// Trigger is what started the run.
+	Trigger string
+	// Source is a dev run's working files (ADR-20261223120000 §7), or the
+	// files a customer sent along, which CustomerFiles names. A run has these
+	// or a checkout.
+	Source        *RunSource
+	CustomerFiles []SentFile
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -79,13 +86,29 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
+	Checkpoints   bool
+	// Override is what a member of a fan-out does differently from its
+	// version (ADR-20261224162000).
+	Override RunOverride
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
-	Continue       *Continuation
+	// ConversationBudgetMillicents is what the conversation has left for this
+	// turn, at least 1; 0 when it has no limit. ConversationFiles are the
+	// files the turn gets, its own message's first (amendment 6).
+	ConversationBudgetMillicents int64
+	ConversationFiles            []ConversationFile
+	Continue                     *Continuation
+	// Memory says the version remembers (ADR-20261224201500), and Memories
+	// are its most recent facts for the run's tenant.
+	Memory   bool
+	Memories []string
 	// ResultSchema is the JSON Schema the run's result must match, and
 	// Deliveries what a succeeded run delivers (ADR-20261224190100).
 	ResultSchema json.RawMessage
 	Deliveries   []Delivery
+	// FixesIssue is a run whose changes to its checkout are the fix of an
+	// issue (ADR-20261226173000).
+	FixesIssue bool
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
@@ -133,12 +156,15 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 			if err != nil {
 				return fmt.Errorf("read the account's oldest queued run: %w", err)
 			}
-			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: head})
+			if !room.fits(RunRAMMB(int(head.RamMb), head.Preset, room.plan)) {
+				continue
+			}
+			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: head.ID})
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
 			if n == 1 {
-				runID = head
+				runID = head.ID
 				// Read the claim in the same transaction: a failed read rolls
 				// the lease back instead of leaving the run leased and
 				// undriven until the lease expires.
@@ -151,6 +177,25 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 				}
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Override, err = s.override(ctx, tx, runID); err != nil {
+					return err
+				}
+				if claim.Override.TestCommand != "" || claim.Override.ModelsOnly {
+					// A test and a judge leave nothing to go on from and
+					// remember nothing, whatever their version does.
+					claim.KeepWorkspace, claim.Checkpoints, claim.Memory = false, false, false
+				}
+				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
+				if claim.Memory {
+					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
+				}
+				if claim.ConversationID != "" {
+					if claim.ConversationFiles, err = s.turnFiles(ctx, tx, runID); err != nil {
+						return err
+					}
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
@@ -175,8 +220,41 @@ func (s *Store) QueueStats(ctx context.Context) (queued int, oldest time.Duratio
 }
 
 // claimRoom is what an account may still start: any run at all, and a run a
-// customer started.
-type claimRoom struct{ any, customer bool }
+// customer started. memoryMB is the plan RAM its live runs and sessions hold.
+type claimRoom struct {
+	any, customer bool
+	plan          api.Plan
+	memoryMB      int
+}
+
+// fits reports whether a VM of ramMB stays within the plan's memory. The
+// oldest item waits for room and the account's later ones wait behind it, so
+// small ones cannot keep a large one out. With nothing live any size fits:
+// otherwise an item above the cap would wait forever.
+func (r claimRoom) fits(ramMB int) bool {
+	return memoryFits(r.plan, r.memoryMB, ramMB)
+}
+
+func memoryFits(plan api.Plan, usedMB, ramMB int) bool {
+	return usedMB == 0 || usedMB+ramMB <= api.AgentRunMemoryMBPerAccount[plan.PlanIndex()]
+}
+
+// liveMemoryMB sums the plan RAM of the account's live runs and sessions.
+func (s *Store) liveMemoryMB(ctx context.Context, db sqlc.DBTX, accountID string, plan api.Plan) (int, error) {
+	rows, err := s.q.AccountAgentMemory(ctx, db, accountID)
+	if err != nil {
+		return 0, fmt.Errorf("read account memory: %w", err)
+	}
+	total := 0
+	for _, r := range rows {
+		ram := int(r.RamMb)
+		if r.IsRun {
+			ram = RunRAMMB(ram, r.Preset, plan)
+		}
+		total += ram * int(r.Vms)
+	}
+	return total, nil
+}
 
 // claimable takes the account's lock without waiting and checks its load.
 // maxStarted bounds its started runs alone; zero does not.
@@ -199,7 +277,12 @@ func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxL
 	if int(load.Live) >= limit || maxStarted > 0 && int(load.StartedRuns) >= maxStarted {
 		return claimRoom{}, nil
 	}
-	return claimRoom{any: true, customer: int(load.CustomerLive) < api.AgentCustomerShare(limit)}, nil
+	room := claimRoom{any: true, customer: int(load.CustomerLive) < api.AgentCustomerShare(limit), plan: api.Plan(load.Plan)}
+	if !room.plan.Valid() {
+		return claimRoom{}, nil
+	}
+	room.memoryMB, err = s.liveMemoryMB(ctx, tx, accountID, room.plan)
+	return room, err
 }
 
 // MarkRunning records the placement and the run's model spend cap, and moves
@@ -400,6 +483,9 @@ type Finish struct {
 	// DeliveriesOff marks a replica that cannot deliver: a succeeded run's
 	// declared deliveries fail at once instead of waiting their window.
 	DeliveriesOff bool
+	// OutcomeChecks runs the version's outcome checks (ADR-20261225110748).
+	// Without it a run that has any shows them skipped.
+	OutcomeChecks bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
 	// Reply is what the harness answered, when the run is a conversation's
@@ -412,33 +498,45 @@ type Finish struct {
 
 // FinishRun records a terminal state and the run's outputs in one
 // transaction, fenced on the lease. A run that succeeded and declares
-// deliveries moves to delivering instead, and ends with its deliveries.
+// outcome checks or deliveries moves to verifying or delivering instead, and
+// ends with those.
 func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f Finish) error {
 	if !terminalState(f.State) {
 		return fmt.Errorf("agents: %q is not a terminal state", f.State)
 	}
-	files, err := json.Marshal(nonNilFiles(f.Files))
+	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {
-		return fmt.Errorf("encode output files: %w", err)
+		return err
 	}
-	var result []byte
-	if len(f.Result) > 0 {
-		result = f.Result
-	}
-	outputs := sqlc.InsertAgentRunOutputsParams{RunID: runID, AccountID: accountID, Result: result,
-		Files: files, LogTail: f.LogTail, LogTruncated: f.LogTruncated}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
 		}
-		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.State == StateSucceeded, f.Workspace); err != nil {
 			return err
 		}
-		delivering, err := s.beginDelivering(ctx, tx, accountID, runID, token, f, outputs)
-		if err != nil || delivering {
+		// A member of a fan-out delivers nothing: the winner's outputs are
+		// delivered by the run that fanned out.
+		member, err := s.member(ctx, tx, runID)
+		if err != nil {
 			return err
 		}
-		if err := s.explainBudgetStop(ctx, tx, runID, &f); err != nil {
+		if member == nil {
+			delivering, err := s.beginDelivering(ctx, tx, accountID, runID, f, outputs, enterRun{
+				verifying: func() (int64, error) {
+					return s.q.EnterAgentRunVerifying(ctx, tx, sqlc.EnterAgentRunVerifyingParams{ExitCode: optPtrInt(f.ExitCode),
+						Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+				},
+				delivering: func() (int64, error) {
+					return s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
+						Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+				},
+			})
+			if err != nil || delivering {
+				return err
+			}
+		}
+		if err := s.explainGatewayStop(ctx, tx, runID, &f); err != nil {
 			return err
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
@@ -459,8 +557,12 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 // notifyFinished fans agent_run.finished out to the account's subscribed
 // receivers in the finishing transaction, so a finished run is always
 // announced and never twice (ADR-20261027090010 §8). It reads what it announces from
-// the transaction: the run, its outputs and its deliveries.
+// the transaction: the run, its outputs and its deliveries. A member of a
+// fan-out is not announced; the run that fanned out is.
 func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID string) error {
+	if member, err := s.member(ctx, tx, runID); err != nil || member != nil {
+		return err
+	}
 	// Every way a run ends comes here, so a conversation's turn always gets
 	// a reply; one without text when none was saved.
 	if err := s.saveReply(ctx, tx, runID, Reply{}); err != nil {
@@ -470,9 +572,13 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
 	}
+	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's memory: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
-		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode}
+		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,
+		NoResult: run.NoResult}
 	if run.FinishedAt != nil {
 		payload.FinishedAt = *run.FinishedAt
 	}
@@ -487,16 +593,12 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	// Only a succeeded run delivers its result (ADR-20261027090010 §8); any other end
 	// is announced with its state and outcome alone.
 	if run.State == StateSucceeded {
-		if len(out.Result) > 0 && len(out.Result) <= api.AgentRunWebhookResultMaxBytes {
-			payload.Result = out.Result
-		} else if len(out.Result) > 0 {
-			payload.ResultOmitted = true
-		}
-		for _, file := range out.Files {
-			payload.Files = append(payload.Files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
-		}
+		payload.Result, payload.ResultOmitted, payload.Files = announcedOutputs(out)
 	}
 	if payload.Deliveries, err = s.runDeliveries(ctx, tx, accountID, runID); err != nil {
+		return err
+	}
+	if payload.OutcomeChecks, err = s.runOutcomeChecks(ctx, tx, accountID, runID); err != nil {
 		return err
 	}
 	body, err := json.Marshal(payload)
@@ -507,7 +609,19 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
-	return nil
+	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
+}
+
+// announcedOutputs is what an event holds of a run's outputs. A result too
+// large for one is left out, and omitted says so.
+func announcedOutputs(out Outputs) (result json.RawMessage, omitted bool, files []api.AgentOutputFile) {
+	if omitted = len(out.Result) > api.AgentRunWebhookResultMaxBytes; !omitted && len(out.Result) > 0 {
+		result = out.Result
+	}
+	for _, file := range out.Files {
+		files = append(files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
+	}
+	return result, omitted, files
 }
 
 // Reasons a run's attempt was lost (ADR-20261224110000).
@@ -559,7 +673,7 @@ func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, err
 	if err != nil {
 		return Expired{Requeued: requeued}, err
 	}
-	return out, nil
+	return out, s.closeStaleCallerCalls(ctx)
 }
 
 // RestartRun queues a running run whose machine was lost as its next
@@ -595,11 +709,17 @@ func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason
 	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
 	}
+	if err := s.q.CloseAgentRunCallerCalls(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("close the lost attempt's tool calls: %w", err)
+	}
 	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
 	}
 	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
 		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
+	}
+	if err := s.q.ExpireAgentRunCheckpoints(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("expire the lost attempt's checkpoints: %w", err)
 	}
 	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
 		Attempt: attempt, Reason: reason}); err != nil {
@@ -678,11 +798,12 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	c := Claim{RunID: row.ID, AccountID: row.AccountID, Plan: row.Plan, AgentID: row.AgentID, AgentName: row.AgentName,
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
 		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
-		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
+		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64, MissionBudgetMillicents: row.MissionBudgetMillicents,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
+		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, ConversationID: row.ConversationID, CancelRequested: row.CancelRequested, ResultSchema: compactJSON(row.ResultSchema)}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, ConversationBudgetMillicents: row.ConversationBudgetMillicents, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
 	if row.RequestedAiBudgetMillicents.Valid {
 		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
 	}
@@ -695,6 +816,10 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
+	var err error
+	if c.CustomerFiles, err = sentFiles(row.CustomerFiles); err != nil {
+		return Claim{}, err
 	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String

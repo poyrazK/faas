@@ -82,7 +82,16 @@ func ensureDevpts() error {
 // files under /tmp keeps them, as under Docker: the tmpfs becomes the
 // writable upper of an overlay whose lower is the image's /tmp. An image
 // with an empty /tmp gets the plain tmpfs it always had.
+//
+// A sandbox session started from an image keeps /tmp on the image's disk
+// instead, as Docker does: a hard link or rename between /tmp and the rest of
+// the image works, and /tmp has the disk's room, not half the RAM.
 func mountGuestTmp() error {
+	if onDisk, err := keepTmpOnImageDisk("/"); err != nil {
+		slog.Default().Warn("image /tmp stays RAM-backed", "err", err)
+	} else if onDisk {
+		return nil
+	}
 	if err := os.MkdirAll(guestTmpDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", guestTmpDir, err)
 	}

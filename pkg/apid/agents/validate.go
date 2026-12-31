@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -38,7 +40,7 @@ var modelProviders = map[string]bool{api.AgentModelOpenAI: true, api.AgentModelA
 
 var runStates = map[string]bool{
 	agentstore.StateQueued: true, agentstore.StateStarting: true, agentstore.StateRunning: true,
-	agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
+	agentstore.StateVerifying: true, agentstore.StateDelivering: true, agentstore.StateSucceeded: true, agentstore.StateFailed: true,
 	agentstore.StateTimedOut: true, agentstore.StateOutOfMemory: true, agentstore.StateCancelled: true,
 }
 
@@ -65,6 +67,9 @@ func (h *Handler) apiVersionSpec(in api.AgentVersionSpec, plan api.Plan, first b
 	if in.Harness.Image != "" {
 		return agentstore.VersionSpec{}, api.ErrValidation("harness.image cannot be set through the API; use harness.preset, or declare harness.build in gregale.yaml")
 	}
+	if len(in.OutcomeChecks) > 0 {
+		return agentstore.VersionSpec{}, api.ErrValidation("outcome_checks cannot be set through the API; declare them in gregale.yaml, and run `gregale agent adopt` to let an app manage an agent made through the API")
+	}
 	return h.versionSpec(in, plan, first)
 }
 
@@ -80,7 +85,10 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 		return agentstore.VersionSpec{}, api.ErrValidation("prompt_template is required")
 	}
 	idx := plan.PlanIndex()
-	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutMaxSec[idx]
+	ramMax, timeoutMax := api.AgentRunRAMMBMax[idx], api.AgentRunTimeoutShortMaxSec[idx]
+	if h.LongRuns {
+		timeoutMax = api.AgentRunTimeoutMaxSec[idx]
+	}
 	switch {
 	case in.RAMMB < 0 || (in.RAMMB > 0 && (in.RAMMB < api.AgentRunRAMMBMin || in.RAMMB%api.AgentRunRAMMBMin != 0)):
 		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf("ram_mb must be a multiple of %d MB, or omitted to size runs automatically", api.AgentRunRAMMBMin))
@@ -96,7 +104,18 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if timeout == 0 || timeout > timeoutMax {
 		return agentstore.VersionSpec{}, api.ErrAgentLimit(plan, "AgentRunTimeoutMaxSec", timeoutMax, max(timeout, 1))
 	}
-	integrations, prob := validIntegrations(in.Integrations, harness.Models)
+	if prob := validCheckpoints(in, harness); prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	if in.LoopLimit != 0 && (in.LoopLimit < api.AgentRunLoopRepeatsMin || in.LoopLimit > api.AgentRunLoopLimitMax) {
+		return agentstore.VersionSpec{}, api.ErrValidation(fmt.Sprintf(
+			"loop_limit must be between %d and %d, or omitted to never stop a looping run", api.AgentRunLoopRepeatsMin, api.AgentRunLoopLimitMax))
+	}
+	fanout, prob := validFanout(in.Fanout, plan, harness.Preset, in.Integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	integrations, prob := validIntegrations(in.Integrations, harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -112,7 +131,14 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled)
+	if p := in.CapabilityPolicy; p != nil && !h.ToolRulesEnabled && len(p.Rules)+len(p.Limits) > 0 {
+		return agentstore.VersionSpec{}, api.ErrValidation("tool rules and limits are not available yet; leave them out of the version")
+	}
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled, h.CallerToolsEnabled)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
+	memory, prob := validMemory(in.Memory, in.RecordContent, integrations)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
@@ -122,7 +148,23 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, ResultSchema: schema}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
+}
+
+// validCheckpoints refuses checkpoints for a version whose runs would take
+// none: only a preset's own command has a session to go back to.
+func validCheckpoints(in api.AgentVersionSpec, harness agentstore.Harness) *api.Problem {
+	if !in.Checkpoints {
+		return nil
+	}
+	if !in.KeepWorkspace {
+		return api.ErrValidation("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(harness.Preset)
+	if !ok || !slices.Equal(harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return api.ErrValidation("checkpoints needs a preset harness with its own command; omit harness.run")
+	}
+	return nil
 }
 
 // validDeliveries allows each known destination once. Every destination but a
@@ -190,8 +232,11 @@ func validResultSchema(raw json.RawMessage) (json.RawMessage, *api.Problem) {
 
 // validIntegrations requires each provider to be one the harness reads a
 // base URL for, and each value to be an integration ID. The store checks
-// the integration itself in the version's transaction.
-func validIntegrations(in, models map[string]string) (map[string]string, *api.Problem) {
+// the integration itself in the version's transaction. An agent of a preset
+// may also name a provider that only another preset reads, because a run may
+// fan out to that preset (ADR-20261224162000), but not only such ones: its
+// own harness would have no model.
+func validIntegrations(in map[string]string, harness agentstore.Harness) (map[string]string, *api.Problem) {
 	if len(in) == 0 {
 		return nil, nil
 	}
@@ -200,7 +245,7 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 	}
 	out := make(map[string]string, len(in))
 	for provider, raw := range in {
-		if _, ok := models[provider]; !ok {
+		if _, ok := harness.Models[provider]; !ok && (harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s: the harness reads no base URL for %q (harness.models)", provider, provider))
 		}
 		id, err := uuid.Parse(raw)
@@ -208,6 +253,9 @@ func validIntegrations(in, models map[string]string) (map[string]string, *api.Pr
 			return nil, api.ErrValidation(fmt.Sprintf("integrations.%s must be an AI gateway integration ID", provider))
 		}
 		out[provider] = id.String()
+	}
+	if !agentpresets.ReadsOne(harness.Models, in) {
+		return nil, api.ErrValidation(fmt.Sprintf("integrations: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(harness.Models)), " or ")))
 	}
 	return out, nil
 }
@@ -275,11 +323,14 @@ var runContextRef = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(?:
 func runRequest(in api.CreateAgentRunRequest) (agentstore.Admission, *api.Problem) {
 	a := agentstore.Admission{Version: in.Version, DedupeKey: in.DedupeKey, Prompt: in.Prompt, Trigger: "api",
 		InputUntrusted: in.InputUntrusted}
+	if in.FromStep != nil && (in.ContinueFrom == "" || *in.FromStep < 0) {
+		return a, api.ErrValidation("from_step is a step of the run in continue_from, from 0")
+	}
 	if in.ContinueFrom != "" {
 		if prob := validContinuation(in); prob != nil {
 			return a, prob
 		}
-		a.ContinueFrom = strings.ToLower(in.ContinueFrom)
+		a.ContinueFrom, a.FromStep = strings.ToLower(in.ContinueFrom), in.FromStep
 	}
 	if in.Version < 0 {
 		return a, api.ErrValidation("version must be positive, or omitted for the latest")
@@ -355,6 +406,9 @@ func validContinuation(in api.CreateAgentRunRequest) *api.Problem {
 	}
 	if in.Version != 0 || in.Tenant != "" || in.Checkout != nil || in.Context != "" || in.GitHub != nil {
 		return api.ErrValidation("a run with continue_from takes its version, tenant, checkout and github target from that run; omit them, and context")
+	}
+	if in.Fanout != nil {
+		return api.ErrValidation("a run with continue_from goes on from one run's files; omit fanout")
 	}
 	if in.Prompt == nil || strings.TrimSpace(*in.Prompt) == "" {
 		return api.ErrValidation("a run with continue_from needs a prompt: what the agent should do next")

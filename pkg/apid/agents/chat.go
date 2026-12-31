@@ -66,7 +66,7 @@ func (h *Handler) CreateConversationToken(w http.ResponseWriter, r *http.Request
 	h.Audit(r.Context(), "agent_conversation.token_created", acct.ID, map[string]any{"conversation_id": id, "allowed_origins": n.Origins})
 	w.Header().Set("Cache-Control", "no-store")
 	httpkit.WriteJSON(w, http.StatusCreated, api.AgentConversationToken{Token: token, ConversationID: id, AllowedOrigins: n.Origins,
-		MaxMessages: n.Messages, ExpiresAt: expires})
+		MaxMessages: n.Messages, Files: n.Files, ExpiresAt: expires})
 }
 
 // RevokeConversationTokens handles DELETE /v1/agent-conversations/{id}/tokens.
@@ -96,25 +96,34 @@ func tokenRequest(in api.CreateAgentConversationTokenRequest) (agentstore.NewCon
 	if in.MaxMessages == 0 {
 		in.MaxMessages = api.AgentConversationTokenMessages
 	}
-	n := agentstore.NewConversationToken{Messages: in.MaxMessages, TTL: time.Duration(in.TTLSeconds) * time.Second}
+	n := agentstore.NewConversationToken{Messages: in.MaxMessages, Files: in.Files, TTL: time.Duration(in.TTLSeconds) * time.Second}
 	switch {
 	case in.TTLSeconds < 60 || in.TTLSeconds > api.AgentConversationTokenMaxTTLSec:
 		return n, api.ErrValidation(fmt.Sprintf("ttl_seconds must be between 60 and %d", api.AgentConversationTokenMaxTTLSec))
 	case in.MaxMessages < 1 || in.MaxMessages > api.AgentConversationTokenMaxMessages:
 		return n, api.ErrValidation(fmt.Sprintf("max_messages must be between 1 and %d", api.AgentConversationTokenMaxMessages))
-	case len(in.AllowedOrigins) == 0 || len(in.AllowedOrigins) > api.AgentConversationTokenOriginsMax:
-		return n, api.ErrValidation(fmt.Sprintf("allowed_origins must name 1 to %d web origins", api.AgentConversationTokenOriginsMax))
 	}
-	for _, raw := range in.AllowedOrigins {
+	var prob *api.Problem
+	n.Origins, prob = webOrigins(in.AllowedOrigins)
+	return n, prob
+}
+
+// webOrigins checks the web origins a browser token is for.
+func webOrigins(in []string) ([]string, *api.Problem) {
+	if len(in) == 0 || len(in) > api.AgentConversationTokenOriginsMax {
+		return nil, api.ErrValidation(fmt.Sprintf("allowed_origins must name 1 to %d web origins", api.AgentConversationTokenOriginsMax))
+	}
+	var out []string
+	for _, raw := range in {
 		origin, ok := webOrigin(raw)
 		if !ok {
-			return n, api.ErrValidation(fmt.Sprintf("%q is not a web origin: use https://host or https://host:port (http only for localhost)", raw))
+			return nil, api.ErrValidation(fmt.Sprintf("%q is not a web origin: use https://host or https://host:port (http only for localhost)", raw))
 		}
-		if !slices.Contains(n.Origins, origin) {
-			n.Origins = append(n.Origins, origin)
+		if !slices.Contains(out, origin) {
+			out = append(out, origin)
 		}
 	}
-	return n, nil
+	return out, nil
 }
 
 func webOrigin(raw string) (string, bool) {
@@ -131,16 +140,23 @@ func webOrigin(raw string) (string, bool) {
 
 // chatPaths are the browser routes and the method of each.
 var chatPaths = map[string]string{"/v1/agent-chat": "GET", "/v1/agent-chat/messages": "GET, POST", "/v1/agent-chat/stream": "GET",
-	"/v1/agent-chat/stop": "POST"}
+	"/v1/agent-chat/stop": "POST", "/v1/agent-chat/files": "POST"}
+
+func chatMethods(path string) string {
+	if rest, ok := strings.CutPrefix(path, "/v1/agent-chat/messages/"); ok && strings.Contains(rest, "/files/") {
+		return "GET"
+	}
+	return chatPaths[path]
+}
 
 // ChatPreflight answers CORS preflight for the browser routes. It cannot see
 // the token, so it allows any origin; the request itself is checked.
 func ChatPreflight(w http.ResponseWriter, r *http.Request) {
-	if origin := r.Header.Get("Origin"); origin != "" && chatPaths[r.URL.Path] != "" {
+	if origin := r.Header.Get("Origin"); origin != "" && chatMethods(r.URL.Path) != "" {
 		header := w.Header()
 		header.Set("Access-Control-Allow-Origin", origin)
 		header.Add("Vary", "Origin")
-		header.Set("Access-Control-Allow-Methods", chatPaths[r.URL.Path])
+		header.Set("Access-Control-Allow-Methods", chatMethods(r.URL.Path))
 		header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID")
 		header.Set("Access-Control-Max-Age", "600")
 	}
@@ -246,8 +262,8 @@ func (h *Handler) writeChat(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	full := conversationJSON(c)
-	httpkit.WriteJSON(w, http.StatusOK, api.AgentChat{State: full.State, QueuedMessages: full.QueuedMessages, MessageCount: full.MessageCount,
-		MessagesLeft: t.MessagesLeft, TokenExpiresAt: t.ExpiresAt})
+	httpkit.WriteJSON(w, http.StatusOK, api.AgentChat{State: full.State, WaitingFor: full.WaitingFor, QueuedMessages: full.QueuedMessages, MessageCount: full.MessageCount,
+		MessagesLeft: t.MessagesLeft, Files: t.Files, TokenExpiresAt: t.ExpiresAt})
 }
 
 // ChatMessages handles GET /v1/agent-chat/messages.
@@ -268,7 +284,7 @@ func (h *Handler) ChatMessages(w http.ResponseWriter, r *http.Request, acct stat
 		found, out.NextAfter = found[:limit], found[limit-1].Seq
 	}
 	for _, m := range found {
-		out.Items = append(out.Items, chatMessageJSON(m))
+		out.Items = append(out.Items, chatMessageJSON(m, t.Files))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -288,6 +304,10 @@ func (h *Handler) ChatSend(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
+	if len(m.Files) > 0 && !t.Files {
+		api.WriteProblem(w, chatFilesOff(t))
+		return
+	}
 	m.TokenID = t.ID
 	msg, existing, err := h.conversationStore().SendMessage(r.Context(), acct.ID, t.ConversationID, m, agentstore.ConversationPlanLimits(acct.Plan))
 	if err != nil {
@@ -298,7 +318,7 @@ func (h *Handler) ChatSend(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if existing {
 		status = http.StatusOK
 	}
-	httpkit.WriteJSON(w, status, chatMessageJSON(msg))
+	httpkit.WriteJSON(w, status, chatMessageJSON(msg, t.Files))
 }
 
 // ChatStream handles GET /v1/agent-chat/stream. A stream does not outlive
@@ -311,7 +331,7 @@ func (h *Handler) ChatStream(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	defer h.chatStreams.release(t.ID)
 	hash := tokenHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	h.stream(w, r, acct, conversationFollower{id: t.ConversationID, browser: true, checked: time.Now(), alive: func(ctx context.Context) error {
+	h.stream(w, r, acct, conversationFollower{id: t.ConversationID, browser: true, files: t.Files, checked: time.Now(), alive: func(ctx context.Context) error {
 		_, err := h.ConversationTokens.ConversationTokenByHash(ctx, hash)
 		return err
 	}}, time.Until(t.ExpiresAt))
@@ -326,9 +346,18 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 		w.Header().Set("Retry-After", "60")
 		return api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many messages",
 			fmt.Sprintf("a conversation takes at most %d messages a minute from web pages", limit.Max))
+	case errors.As(err, &limit) && limit.Limit == "AgentConversationUploadsPerMinute":
+		w.Header().Set("Retry-After", "60")
+		return api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many files",
+			fmt.Sprintf("a conversation takes at most %d files a minute from web pages", limit.Max))
 	case errors.As(err, &limit) && limit.Limit == "AgentConversationQueuedMax":
 		return api.NewProblem(http.StatusTooManyRequests, api.CodeAgentLimit, "Too many waiting messages",
 			fmt.Sprintf("at most %d messages wait for the agent; send more once it has answered", limit.Max))
+	case errors.As(err, &limit) && strings.HasPrefix(limit.Limit, "AgentConversationFile"):
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "No room for more files", "this conversation cannot take the file")
+	case errors.Is(err, agentstore.ErrConversationBudget):
+		return api.NewProblem(http.StatusForbidden, api.CodeAgentConversationBudgetReached, "Conversation ended",
+			"this conversation has reached its limit and takes no more messages")
 	case errors.Is(err, agentstore.ErrTokenSpent):
 		return api.NewProblem(http.StatusForbidden, api.CodeAgentConversationTokenSpent, "No messages left",
 			"this conversation token has sent all its messages")
@@ -344,10 +373,13 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 	return api.ErrCapacity("the agent cannot answer right now")
 }
 
-func chatMessageJSON(m agentstore.Message) api.AgentChatMessage {
+func chatMessageJSON(m agentstore.Message, files bool) api.AgentChatMessage {
 	full := messageJSON(m)
 	out := api.AgentChatMessage{Seq: full.Seq, Role: full.Role, State: full.State, Content: full.Content, Truncated: full.Truncated,
-		ReplyTo: full.ReplyTo, CreatedAt: full.CreatedAt}
+		ReplyTo: full.ReplyTo, Question: full.Question, CreatedAt: full.CreatedAt}
+	if files && chatShowsFiles(m) {
+		out.Files = full.Files
+	}
 	switch {
 	case full.Error == nil:
 	case m.RunState == agentstore.StateTimedOut:

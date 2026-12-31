@@ -38,6 +38,11 @@ class AITaskRolloutReview:
     """Observation only. Manual promotion always uses the original recommendation."""
     fallback_analysis: AITaskFallbackReview | Unset = UNSET
     """Optional observational breakdown by assigned route. Never consulted for promotion."""
+    control_lost_tasks: int | Unset = UNSET
+    """Measured control tasks that lost a call when a gateway stopped unexpectedly. Up to 2% of each arm is left
+    out of the report; above that they stay in it and block a promotion with incomplete_spend."""
+    candidate_lost_tasks: int | Unset = UNSET
+    """The same count for the candidate."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -68,6 +73,10 @@ class AITaskRolloutReview:
         if not isinstance(self.fallback_analysis, Unset):
             fallback_analysis = self.fallback_analysis.to_dict()
 
+        control_lost_tasks = self.control_lost_tasks
+
+        candidate_lost_tasks = self.candidate_lost_tasks
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -86,6 +95,10 @@ class AITaskRolloutReview:
             field_dict["quality_cost"] = quality_cost
         if fallback_analysis is not UNSET:
             field_dict["fallback_analysis"] = fallback_analysis
+        if control_lost_tasks is not UNSET:
+            field_dict["control_lost_tasks"] = control_lost_tasks
+        if candidate_lost_tasks is not UNSET:
+            field_dict["candidate_lost_tasks"] = candidate_lost_tasks
 
         return field_dict
 
@@ -133,6 +146,10 @@ class AITaskRolloutReview:
         else:
             fallback_analysis = AITaskFallbackReview.from_dict(_fallback_analysis)
 
+        control_lost_tasks = d.pop("control_lost_tasks", UNSET)
+
+        candidate_lost_tasks = d.pop("candidate_lost_tasks", UNSET)
+
         ai_task_rollout_review = cls(
             rollout=rollout,
             report=report,
@@ -144,6 +161,8 @@ class AITaskRolloutReview:
             targets=targets,
             quality_cost=quality_cost,
             fallback_analysis=fallback_analysis,
+            control_lost_tasks=control_lost_tasks,
+            candidate_lost_tasks=candidate_lost_tasks,
         )
 
         ai_task_rollout_review.additional_properties = d

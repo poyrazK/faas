@@ -1,6 +1,7 @@
 package sandboxes
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,6 +29,7 @@ type pullRequestRunStore interface {
 	StartSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, agentstore.SandboxJob) error
 	StopSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string) error
 	ReplaceSandboxJobPullRequestRuns(context.Context, agentstore.SandboxJobPullRequestRun) (int, error)
+	SandboxJobPushBaseline(context.Context, agentstore.SandboxJobPullRequestRun, int) (string, error)
 	RetrySandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, time.Duration) error
 	FinishSandboxJobPullRequestRun(context.Context, agentstore.SandboxJobPullRequestRun, string, string) error
 }
@@ -240,6 +242,10 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 		}
 		return finish(result, reason)
 	}
+	if trigger.MergeResult && run.Branch == "" && run.MergeSHA == "" {
+		// GitHub tries the merge in the background after each push.
+		return store.DelaySandboxJobPullRequestRun(ctx, run, pullRequestBackoff(run.Attempts), agentstore.SandboxJobPullRequestMergeUnknown)
+	}
 	// Only the current head gets this far, so it may stop the older runs. It
 	// starts once their sandboxes are gone.
 	live, err := store.ReplaceSandboxJobPullRequestRuns(ctx, run)
@@ -252,7 +258,21 @@ func (h *Handler) admitPullRequestRun(ctx context.Context, store pullRequestRunS
 	if run.Workflow != "" {
 		return h.startPullRequestPipeline(ctx, store, run)
 	}
-	return h.startPullRequestJob(ctx, store, run)
+	unchanged, err := h.pathsUnchanged(ctx, store, run, trigger.Changes)
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		return finish(agentstore.SandboxJobPullRequestSuccess, agentstore.SandboxJobPullRequestPathsUnchanged)
+	}
+	return h.startPullRequestJob(ctx, store, run, h.runMayUseSecrets(run, trigger))
+}
+
+// runMayUseSecrets reports whether the run stands for a branch whose secrets the
+// owner allowed. An older release that replaces a trigger keeps AllowSecrets and
+// may turn pull requests on, so both are checked here again.
+func (h *Handler) runMayUseSecrets(run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) bool {
+	return h.JobTriggerSecrets && trigger.AllowSecrets && trigger.SkipPullRequests && run.Branch != "" && run.Number == 0 && run.MergeSHA == ""
 }
 
 // checkRunSource reads the run's pull request or branch from GitHub. It returns
@@ -264,6 +284,9 @@ func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJob
 		if trigger.Schedule == nil || trigger.Schedule.Branch != run.Branch {
 			return agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
 		}
+		if trigger.AllowSecrets { // A commit removed from the branch must not get them.
+			return h.checkBranchHead(ctx, *run)
+		}
 		return "", "", nil
 	}
 	if run.Branch != "" {
@@ -274,15 +297,22 @@ func (h *Handler) checkRunSource(ctx context.Context, run *agentstore.SandboxJob
 		return "", "", err
 	}
 	run.BaseBranch = pr.BaseBranch
+	if trigger.MergeResult {
+		run.MergeSHA = pr.TestMergeSHA
+	}
 	result, reason := checkPullRequest(*run, trigger, pr)
 	return result, reason, nil
 }
 
 func (h *Handler) checkPushedBranch(ctx context.Context, run agentstore.SandboxJobPullRequestRun, trigger api.SandboxJobTrigger) (string, string, error) {
-	cancelled := agentstore.SandboxJobPullRequestCancelled
 	if !slices.Contains(trigger.PushBranches, run.Branch) {
-		return cancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
+		return agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestTriggerRemoved, nil
 	}
+	return h.checkBranchHead(ctx, run)
+}
+
+func (h *Handler) checkBranchHead(ctx context.Context, run agentstore.SandboxJobPullRequestRun) (string, string, error) {
+	cancelled := agentstore.SandboxJobPullRequestCancelled
 	if h.PipelineHead == nil {
 		return "", "", ci.ErrGitHubUnavailable
 	}
@@ -313,11 +343,13 @@ func checkPullRequest(run agentstore.SandboxJobPullRequestRun, trigger api.Sandb
 		return cancelled, agentstore.SandboxJobPullRequestDraft
 	case !trigger.MatchesBase(pr.BaseBranch):
 		return cancelled, agentstore.SandboxJobPullRequestBaseBranch
+	case trigger.MergeResult && pr.Conflict:
+		return agentstore.SandboxJobPullRequestFailure, agentstore.SandboxJobPullRequestMergeConflict
 	}
 	return "", ""
 }
 
-func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun) error {
+func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunStore, run agentstore.SandboxJobPullRequestRun, secrets bool) error {
 	fail := func(reason string) error {
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestFailure, reason)
 	}
@@ -332,22 +364,27 @@ func (h *Handler) startPullRequestJob(ctx context.Context, store pullRequestRunS
 	if err != nil {
 		return err
 	}
-	if def.Spec.ValidateTrigger() != nil {
+	if def.Spec.ValidateTrigger(secrets) != nil {
 		return store.FinishSandboxJobPullRequestRun(ctx, run, agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets)
 	}
 	source := api.SandboxJobDefinitionRun{SandboxCheckoutRequest: api.SandboxCheckoutRequest{
-		Repository: run.Repository, InstallationID: run.InstallationID, Ref: run.HeadSHA}}
+		Repository: run.Repository, InstallationID: run.InstallationID, Ref: cmp.Or(run.MergeSHA, run.HeadSHA)}}
 	req, prob := source.Resolve(def.Spec)
 	if prob != nil {
 		return fail("definition_invalid")
 	}
 	req.Concurrency = pullRequestConcurrency(req.Concurrency, run)
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/sandbox-jobs", nil)
+	admission := ctx
+	if secrets {
+		admission = allowTriggerSecrets(ctx)
+	}
+	r, err := http.NewRequestWithContext(admission, http.MethodPost, "/v1/sandbox-jobs", nil)
 	if err != nil {
 		return err
 	}
 	job, err := h.admitJob(r, acct, run.Key(), agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef, PullRequest: &run.SandboxJobPullRequestLink, Matrix: run.Matrix,
+		GitHubEvent: runGitHubEvent(run),
 	})
 	if err == nil {
 		return store.StartSandboxJobPullRequestRun(ctx, run, job)
@@ -396,6 +433,9 @@ func pullRequestAdmissionFailure(err error) (string, bool) {
 		return api.CodeSandboxJobGroupBusy, true
 	}
 	if prob := api.AsProblem(err); prob != nil {
+		if prob.Code == api.CodeSandboxJobSecretUnavailable {
+			return prob.Code, false // Waiting does not bring back a revoked secret.
+		}
 		return prob.Code, prob.Status >= http.StatusInternalServerError || prob.Status == http.StatusConflict || prob.Status == http.StatusTooManyRequests
 	}
 	return agentstore.SandboxJobPullRequestNoCapacity, true

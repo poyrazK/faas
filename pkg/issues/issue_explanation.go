@@ -49,6 +49,9 @@ type ExplanationInput struct {
 	PreviousRelease *ExplanationRelease `json:"previous_release,omitempty"`
 	// SourceCommit is the commit checked out at /input/repo; empty: none.
 	SourceCommit string `json:"source_commit,omitempty"`
+	// BrowserReported: a page reported some of this evidence, which anyone who
+	// opens the page can forge. No fix starts from such an explanation.
+	BrowserReported bool `json:"browser_reported,omitempty"`
 }
 
 // ExplanationRelease served before the issue's first release.
@@ -162,6 +165,12 @@ func jsonList(raw json.RawMessage) []json.RawMessage {
 		list = []json.RawMessage{raw}
 	}
 	return list[:min(len(list), explanationItems)]
+}
+
+// CleanExplanationText is s as an answer shows it: without control or
+// invisible characters, redacted and at most about limit bytes.
+func CleanExplanationText(s string, limit int) string {
+	return explanationText()(s, limit)
 }
 
 // explanationText drops control and invisible characters before it redacts:

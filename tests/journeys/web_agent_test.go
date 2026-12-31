@@ -6,9 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +58,10 @@ func TestWebAgent(t *testing.T) {
 	s.check("signed_in_visitor", j.signedIn)
 	s.check("update_finds_nothing", j.update)
 	s.check("learns_a_site", j.learn)
+	s.check("slack_setup_link", j.slackSetup)
+	s.check("other_ai_apps_search_it", j.mcp)
+	s.check("hands_over_and_saves_questions", j.inbox)
+	s.check("changes_without_a_deploy", j.liveSettings)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -186,6 +193,90 @@ func (j *webAgentJourney) learn(t *testing.T) {
 	if sites, _ = field(again, "sites").([]any); len(sites) != 1 {
 		t.Fatalf("a refresh reads the same site: %s", compact(again))
 	}
+}
+
+// slackSetup needs no Slack account: the running agent confirms the address, and
+// the command says what to do next.
+func (j *webAgentJourney) slackSetup(t *testing.T) {
+	doc := object(t, j.tg.runWithEnvOK(t, []string{"SLACK_SIGNING_SECRET=", "SLACK_BOT_TOKEN="}, 2*time.Minute, "agent", "connect", "slack", "--path", j.dir).stdout)
+	if doc["connected"] != false || !strings.Contains(str(doc, "setup_url"), url.QueryEscape(j.base+"/slack/events")) {
+		t.Fatalf("connect slack should link to a Slack app that sends to the agent: %s", compact(doc))
+	}
+}
+
+// mcp turns the MCP address on and searches the pages learned before.
+func (j *webAgentJourney) mcp(t *testing.T) {
+	doc := object(t, j.tg.ok(t, 12*time.Minute, "agent", "connect", "mcp", "--path", j.dir).stdout)
+	if str(doc, "setup_url") != j.base+"/mcp" {
+		t.Fatalf("connect mcp should report the address: %s", compact(doc))
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"deploy an app"}}}`
+	res, err := http.Post(j.base+"/mcp", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(raw), "https://gregale.dev/docs") {
+		t.Fatalf("search over MCP found none of the learned pages: %d %.500s", res.StatusCode, raw)
+	}
+}
+
+// inbox turns on handing over by email and saved questions. The stand-in key
+// gives no answers, so the list stays empty and no mail is sent.
+func (j *webAgentJourney) inbox(t *testing.T) {
+	if before := j.config(t); before["notice"] != nil || before["handoff"] != false {
+		t.Fatalf("both should be off for a new agent: %s", compact(before))
+	}
+	for _, place := range []string{"handoff", "questions"} {
+		if doc := object(t, j.tg.ok(t, 6*time.Minute, "agent", "connect", place, "--path", j.dir).stdout); doc["connected"] != true {
+			t.Fatalf("connect %s: %s", place, compact(doc))
+		}
+	}
+	if after := j.config(t); str(after, "notice") == "" || after["handoff"] != true {
+		t.Fatalf("the chat should say that it is saved, and offer a person: %s", compact(after))
+	}
+	doc := object(t, j.tg.ok(t, time.Minute, "agent", "questions", "--all", "--path", j.dir).stdout)
+	if list, ok := field(doc, "questions").([]any); !ok || len(list) != 0 {
+		t.Fatalf("nobody has been answered yet: %s", compact(doc))
+	}
+}
+
+// config is what the chat page asks the running agent for.
+func (j *webAgentJourney) config(t *testing.T) map[string]any {
+	t.Helper()
+	res, err := http.Get(j.base + "/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var out map[string]any
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// liveSettings changes the running agent, then takes the change back.
+func (j *webAgentJourney) liveSettings(t *testing.T) {
+	list, _ := field(object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout), "capabilities").([]any)
+	if !slices.ContainsFunc(list, func(c any) bool { return str(c, "key") == "web-agents" && str(c, "enabled") == "true" }) {
+		t.Skip("web-agents is not on for this account")
+	}
+	before := str(j.config(t), "greeting")
+	shows := func(want string) {
+		t.Helper()
+		eventually(t, "the chat to greet with "+want, time.Minute, 3*time.Second, func() (bool, string) {
+			got := str(j.config(t), "greeting")
+			return got == want, got
+		})
+	}
+	const greeting = "Hello from the journey"
+	first := object(t, j.tg.ok(t, time.Minute, "agent", "settings", "set", "--color", "#1f6feb", "--path", j.dir).stdout)
+	j.tg.ok(t, time.Minute, "agent", "settings", "set", "--greeting", greeting, "--path", j.dir)
+	shows(greeting)
+	j.tg.ok(t, time.Minute, "agent", "settings", "restore", fmt.Sprint(int64(num(first, "revision"))), "--path", j.dir)
+	shows(before)
 }
 
 // pageTool plays the visitor's browser: the answer stops for a tool of the

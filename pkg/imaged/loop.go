@@ -1370,8 +1370,9 @@ func (l *Loop) recoverBuildHandoffs(ctx context.Context) {
 func (l *Loop) recoverImageWork(ctx context.Context, work []state.BuildImageWork, source string) {
 	for _, item := range work {
 		if !l.handler.runtimeBaseRetries.due(item.DeploymentID) {
-			// Its runtime-base staging lost to another node's base; wait
-			// out the backoff instead of re-staging on every tick.
+			// Its runtime-base staging lost to another node's base, or its
+			// signed layer could not be published; wait out the backoff
+			// instead of trying again on every tick.
 			continue
 		}
 		prepare := func(ctx context.Context) {

@@ -13,16 +13,21 @@ import (
 
 // Problem codes of a customer's requests.
 const (
-	CodeAgentCustomerLimit  = "agent_customer_limit"
-	CodeAgentStartsPaused   = "agent_starts_paused"
-	CodeAgentNotInPlan      = "agent_not_in_plan"
-	CodeAgentInputsInvalid  = "agent_inputs_invalid"
-	CodeAgentStartsBusy     = "agent_starts_busy"
-	CodeAgentSpendHeld      = "agent_spend_held"
-	CodeAgentUnavailable    = "agent_unavailable"
-	CodeAgentRunSellerOwned = "agent_run_seller_owned"
-	CodeAgentPageSession    = "agent_page_session_ended"
-	CodeAgentPageForgery    = "agent_page_request_refused"
+	CodeAgentCustomerLimit   = "agent_customer_limit"
+	CodeAgentStartsPaused    = "agent_starts_paused"
+	CodeAgentNotInPlan       = "agent_not_in_plan"
+	CodeAgentInputsInvalid   = "agent_inputs_invalid"
+	CodeAgentStartsBusy      = "agent_starts_busy"
+	CodeAgentSpendHeld       = "agent_spend_held"
+	CodeAgentPaymentRequired = "agent_payment_required"
+	CodeAgentUnavailable     = "agent_unavailable"
+	CodeAgentRunSellerOwned  = "agent_run_seller_owned"
+	CodeAgentFilesInvalid    = "agent_files_invalid"
+	CodeAgentFilesNotFound   = "agent_files_not_found"
+	CodeAgentChatOff         = "agent_chat_off"
+	CodeAgentWebhookNotFound = "agent_webhook_not_found"
+	CodeAgentPageSession     = "agent_page_session_ended"
+	CodeAgentPageForgery     = "agent_page_request_refused"
 )
 
 // States of a run as its customer sees it.
@@ -53,6 +58,14 @@ type CustomerAgent struct {
 	TrialRunsLeft int `json:"trial_runs_left"`
 	// NeedsConnections are the providers the customer must connect first.
 	NeedsConnections []string `json:"needs_connections,omitempty"`
+	// Files is none, optional or required: whether a run takes files.
+	Files string `json:"files"`
+	// Chat: the customer can hold conversations with the agent.
+	Chat bool `json:"chat"`
+	// ChatPricing is message, or conversation when the price is charged once
+	// for up to ChatMessagesMax messages.
+	ChatPricing     string `json:"chat_pricing"`
+	ChatMessagesMax int    `json:"chat_messages_max,omitempty"`
 }
 
 // CustomerAgentPricing is what a run costs the customer, in USD millicents.
@@ -95,6 +108,23 @@ type CustomerAgentStartedUsage struct {
 type CreateCustomerAgentRunRequest struct {
 	Inputs    json.RawMessage `json:"inputs"`
 	DedupeKey string          `json:"dedupe_key,omitempty"`
+	// FilesID is the upload the run gets.
+	FilesID string `json:"files_id,omitempty"`
+}
+
+// CustomerAgentFile is one file a customer sent.
+type CustomerAgentFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// CustomerAgentFiles is one upload, the answer to
+// POST /v1/platform-tenant-self/agents/{agent}/files. A run or a conversation
+// names it by ID until it expires.
+type CustomerAgentFiles struct {
+	ID        string              `json:"id"`
+	Files     []CustomerAgentFile `json:"files"`
+	ExpiresAt time.Time           `json:"expires_at"`
 }
 
 // CustomerAgentRun is a run as its customer sees it. Inputs and DedupeKey
@@ -106,14 +136,21 @@ type CustomerAgentRun struct {
 	State             string `json:"state"`
 	StartedByCustomer bool   `json:"started_by_customer"`
 	// Scheduled: one of the customer's schedules started it.
-	Scheduled         bool                    `json:"scheduled,omitempty"`
-	Inputs            json.RawMessage         `json:"inputs,omitempty"`
+	Scheduled bool            `json:"scheduled,omitempty"`
+	Inputs    json.RawMessage `json:"inputs,omitempty"`
+	// Files are what the customer sent along, until they are deleted.
+	Files []CustomerAgentFile `json:"files,omitempty"`
+	// ConversationID is the customer's conversation the run answered in.
+	ConversationID    string                  `json:"conversation_id,omitempty"`
 	DedupeKey         string                  `json:"dedupe_key,omitempty"`
 	CancelRequestedAt *time.Time              `json:"cancel_requested_at,omitempty"`
 	QueuedAt          time.Time               `json:"queued_at"`
 	StartedAt         *time.Time              `json:"started_at,omitempty"`
 	FinishedAt        *time.Time              `json:"finished_at,omitempty"`
 	Charge            *CustomerAgentRunCharge `json:"charge,omitempty"`
+	// CanRate and Rating are set only when one finished run is read.
+	CanRate bool                 `json:"can_rate,omitempty"`
+	Rating  *CustomerAgentRating `json:"rating,omitempty"`
 }
 
 // CustomerAgentRunCharge is what a finished run cost; a run is charged
@@ -192,7 +229,9 @@ type AgentPageLink struct {
 
 // OpenAgentPageRequest is the body of POST /v1/customer-agents/session.
 type OpenAgentPageRequest struct {
-	Link string `json:"link"`
+	Link string `json:"link,omitempty"`
+	// Signup is the secret of an emailed sign-in link instead.
+	Signup string `json:"signup,omitempty"`
 }
 
 // AgentPageSession is what the page knows about its session. Every write
@@ -207,6 +246,13 @@ type AgentPageSession struct {
 	Scopes       []string  `json:"scopes"`
 	CSRFToken    string    `json:"csrf_token"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// Standing is trial, card, approved or held for a customer who signed up
+	// itself; on trial and held, only free runs start.
+	Standing string `json:"standing,omitempty"`
+	// Public is the seller's public page, where the customer signs in again.
+	Public string `json:"public,omitempty"`
+	// Seller is that page's name: the seller in ?seller= on Gregale's host.
+	Seller string `json:"seller,omitempty"`
 }
 
 // AgentCustomerSettingsRequest is the body of

@@ -49,7 +49,10 @@ type recoveryTest struct {
 	h    *e2etest.Harness
 }
 
-func TestMetalAgentRunRecovery(t *testing.T) {
+// startRecovery starts the daemons, with env on top, and an account whose
+// "ticker" agent runs recoveryHarness.
+func startRecovery(t *testing.T, env ...string) recoveryTest {
+	t.Helper()
 	base := os.Getenv("FAAS_E2E_AGENT_RUN_BASE")
 	if base == "" || os.Getenv("FAAS_TEST_KERNEL") == "" {
 		t.Skip("set FAAS_E2E_AGENT_RUN_BASE (an agent-base ext4 with this checkout's guest-init) and FAAS_TEST_KERNEL")
@@ -58,18 +61,15 @@ func TestMetalAgentRunRecovery(t *testing.T) {
 	storageRoot := moveStorage(t)
 	admitAgentBase(t, ctx, base)
 	pool := pgtest.OpenMigrated(t)
-	// With restart adoption on, as on production's compute nodes, a new vmmd
-	// ends the run VM of the one it replaced; without it the VM stays.
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd|e2etest.Outboundd,
-		"FAAS_STORAGE_ROOT="+storageRoot, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
-		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_RESTARTS=1", "FAAS_AGENTD_RUN_HANDOVER=1",
-		"FAAS_VMMD_ADOPTION_RECORD=true", "FAAS_VMMD_ADOPT_RUNNING_VMS=true", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
-		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))
-	defer func() {
+		append(env, "FAAS_STORAGE_ROOT="+storageRoot, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
+			"FAAS_VMMD_AGENT_RUNS=1", "FAAS_AGENTD_RUN_RESTARTS=1", "FAAS_AGENTD_RUN_HANDOVER=1",
+			"FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base, "FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))...)
+	t.Cleanup(func() {
 		if t.Failed() {
 			h.DumpLogs(t)
 		}
-	}()
+	})
 	root := recoveryTest{apiClient: apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "recovery")}, ctx: ctx, pool: pool, h: h}
 	var integration api.OutboundIntegrationOffer
 	root.do(http.MethodPost, "/v1/outbound/integrations", api.CreateOutboundIntegrationRequest{Name: "anthropic", Origin: "https://api.anthropic.com",
@@ -80,6 +80,37 @@ func TestMetalAgentRunRecovery(t *testing.T) {
 	root.do(http.MethodPost, "/v1/agents", api.CreateAgentRequest{Name: "ticker", AgentVersionSpec: api.AgentVersionSpec{
 		Harness: api.AgentHarness{Preset: "claude-code", Run: []string{"node", "-e", recoveryHarness}}, PromptTemplate: "{{prompt}}", TimeoutSec: 300,
 		Integrations: map[string]string{"anthropic": integration.ID}, AIBudgetMillicents: 200_000}}, nil)
+	return root
+}
+
+// adr: 20261017 — a vmmd without restart adoption also ends the run VM of the
+// one it replaced: no orphan sweep takes an agent run's VM.
+func TestMetalAgentRunLostWithoutAdoption(t *testing.T) {
+	root := startRecovery(t)
+	for _, act := range []bool{false, true} {
+		prompt, name := "read", "restarts once"
+		if act {
+			prompt, name = "act", "after acting fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := root.with(t)
+			id := r.startAndWaitForCall(prompt, act)
+			before := time.Now()
+			r.must(r.h.RestartVMMD())
+			// Before the next attempt boots a VM of its own.
+			r.requireNoVMs()
+			if act {
+				r.requireFailed(r.finished(id), before)
+				return
+			}
+			r.requireRestarted(r.finished(id), before)
+		})
+	}
+}
+
+func TestMetalAgentRunRecovery(t *testing.T) {
+	// Restart adoption is on, as on production's compute nodes.
+	root := startRecovery(t, "FAAS_VMMD_ADOPTION_RECORD=true", "FAAS_VMMD_ADOPT_RUNNING_VMS=true")
 
 	crashAgentd := func(r recoveryTest) {
 		r.must(r.h.StopAgentd(syscall.SIGKILL, 10*time.Second))

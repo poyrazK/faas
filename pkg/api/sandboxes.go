@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -299,8 +300,17 @@ const (
 	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
+	// CodeSandboxPreviewDomainNotFound: the account has no such preview domain.
+	CodeSandboxPreviewDomainNotFound = "sandbox_preview_domain_not_found"
+	// CodeSandboxPreviewDomainConflict: this or another account has the domain.
+	CodeSandboxPreviewDomainConflict = "sandbox_preview_domain_conflict"
+	// CodeSandboxPreviewHostnameTaken: another live port has the chosen name.
+	CodeSandboxPreviewHostnameTaken = "sandbox_preview_hostname_taken"
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
+	// CodeSandboxPreviewTimeout: the server behind the port accepted the
+	// request and sent no response headers within the preview's wait.
+	CodeSandboxPreviewTimeout = "sandbox_preview_timeout"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
 	CodeSandboxPreviewsOff = "sandbox_previews_off"
 
@@ -403,20 +413,31 @@ func ValidSandboxTemplateName(name string) bool {
 // SandboxIdleExpirySec and a lifetime of the plan's SandboxMaxLifetimeSec.
 type CreateSandboxRequest struct {
 	Preset string `json:"preset"`
-	Kind   string `json:"kind,omitempty"`
-	RAMMB  int    `json:"ram_mb,omitempty"`
-	Tenant string `json:"tenant,omitempty"`
+	// Name names the session among the account's open ones: 1-63 lowercase
+	// letters, digits and inner hyphens. It is free again once the session is
+	// closed or ends (ADR-20261224200000 §1).
+	Name string `json:"name,omitempty"`
+	// GetOrCreate returns the open session of Name when there is one, as it
+	// is: the request's other fields shape only a new session.
+	GetOrCreate bool   `json:"get_or_create,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	RAMMB       int    `json:"ram_mb,omitempty"`
+	Tenant      string `json:"tenant,omitempty"`
 	// CLIApp grants the session read-only CLI access to one personal app.
 	CLIApp string `json:"cli_app,omitempty"`
 	// Identity names the OIDC identity processes in the session can mint
 	// tokens for (ADR-20261223213000): 3-40 lowercase letters, digits and
 	// hyphens. It needs the sandboxes:identity scope and an ephemeral
 	// session, as does every later call that enters the session.
-	Identity     string            `json:"identity,omitempty"`
-	Network      *SandboxNetwork   `json:"network,omitempty"`
-	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
-	LifetimeS    int               `json:"lifetime_s,omitempty"`
-	Labels       map[string]string `json:"labels,omitempty"`
+	Identity     string          `json:"identity,omitempty"`
+	Network      *SandboxNetwork `json:"network,omitempty"`
+	IdleTimeoutS int             `json:"idle_timeout_s,omitempty"`
+	LifetimeS    int             `json:"lifetime_s,omitempty"`
+	// PausedRetentionS is how long a persistent session stays paused before
+	// it is deleted; left out, the plan's SandboxPausedRetentionDays
+	// (ADR-20261227171500).
+	PausedRetentionS int64             `json:"paused_retention_s,omitempty"`
+	Labels           map[string]string `json:"labels,omitempty"`
 	// SnapshotID starts the session from a persisted workspace.
 	SnapshotID string `json:"snapshot_id,omitempty"`
 	// Ports exposes guest ports from the start, as POST
@@ -492,6 +513,10 @@ type CreateSandboxRequest struct {
 	// payment providers' frames (ADR-20261128180713 §4); without it they
 	// read them, and type and select there are refused.
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests has the browser session sign its requests as Gregale's
+	// browser (Web Bot Auth, ADR-20261226130000), so a site can tell it from
+	// one that only claims to be.
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is how the browser session answers its pages' JavaScript
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
@@ -750,6 +775,13 @@ type SandboxNetwork struct {
 	// policy, never widening it.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// Enforcement is SandboxEnforcementReport for a session whose own Allow
+	// and Deny are only reported (ADR-20261228185458 §6): the account's policy
+	// alone is enforced, and the traffic log marks what the rules would have
+	// refused. Empty enforces them. In an answer Allow and Deny are the
+	// enforced policy, and Reported the rules only reported.
+	Enforcement string               `json:"enforcement,omitempty"`
+	Reported    *SandboxEgressPolicy `json:"reported,omitempty"`
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
@@ -759,6 +791,12 @@ type SandboxNetwork struct {
 	// only on the nodes holding that address. Empty leaves from any node.
 	StaticEgress string `json:"static_egress,omitempty"`
 }
+
+// How a session's own egress rules apply (ADR-20261228185458 §6).
+const (
+	SandboxEnforcementEnforce = "enforce"
+	SandboxEnforcementReport  = "report"
+)
 
 // The static egress a session may ask for (ADR-20261220090000 §1).
 const (
@@ -859,6 +897,95 @@ type SandboxPreviewPolicy struct {
 	AllowedIPs []string `json:"allowed_ips"`
 }
 
+// States of a SandboxPreviewDomain.
+const (
+	// SandboxPreviewDomainPending: a DNS record is missing or wrong.
+	SandboxPreviewDomainPending = "pending"
+	// SandboxPreviewDomainIssuing: the records are right and the first
+	// certificate is being ordered.
+	SandboxPreviewDomainIssuing = "issuing"
+	// SandboxPreviewDomainActive: previews answer on the domain.
+	SandboxPreviewDomainActive = "active"
+	// SandboxPreviewDomainFailed: the last order failed and no certificate
+	// is valid; certificate_error says why and next_attempt_at when it is
+	// tried again.
+	SandboxPreviewDomainFailed = "failed"
+)
+
+// CreateSandboxPreviewDomainRequest registers a customer's domain for sandbox
+// previews (ADR-20261225220552).
+type CreateSandboxPreviewDomainRequest struct {
+	Domain string `json:"domain"`
+}
+
+// SandboxPreviewDNSRecord is one DNS record the customer publishes. OK is
+// whether the last check found it.
+type SandboxPreviewDNSRecord struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	Purpose string `json:"purpose"`
+	OK      bool   `json:"ok"`
+}
+
+// SandboxPreviewDomain is a customer's domain whose names
+// <port>-<sandbox id>.<domain> serve the account's sandbox previews. Warning
+// says what sandboxes on the domain can read, when the domain shares cookies
+// with a parent site.
+type SandboxPreviewDomain struct {
+	Domain               string                    `json:"domain"`
+	State                string                    `json:"state"`
+	Records              []SandboxPreviewDNSRecord `json:"records"`
+	Verified             bool                      `json:"verified"`
+	CertificateExpiresAt *time.Time                `json:"certificate_expires_at,omitempty"`
+	CertificateError     string                    `json:"certificate_error,omitempty"`
+	NextAttemptAt        *time.Time                `json:"next_attempt_at,omitempty"`
+	CheckedAt            *time.Time                `json:"checked_at,omitempty"`
+	CreatedAt            time.Time                 `json:"created_at"`
+	Warning              string                    `json:"warning,omitempty"`
+}
+
+// SandboxPreviewDomainList answers GET /v1/sandbox-preview-domains.
+type SandboxPreviewDomainList struct {
+	Items []SandboxPreviewDomain `json:"items"`
+}
+
+// SandboxPreviewChallengeName is the name in the platform's challenge zone that
+// a preview domain's _acme-challenge record points at. The domain's id is
+// random, so no other account can name it.
+func SandboxPreviewChallengeName(domainID, zone string) string { return domainID + "." + zone }
+
+// SplitSandboxPreviewHost splits a host into its preview label and the domain
+// under it; ok is false unless the first label has the form
+// <port>-<sandbox id>.
+func SplitSandboxPreviewHost(host string) (port int, sandboxID, domain string, ok bool) {
+	_, domain, found := strings.Cut(host, ".")
+	if !found {
+		return 0, "", "", false
+	}
+	port, sandboxID, ok = ParseSandboxPreviewHost(host, domain)
+	return port, sandboxID, domain, ok
+}
+
+// ParseSandboxPreviewHostname checks a chosen name (ADR-20261225220552 §6) and
+// returns it in lower case. It must not look like a sandbox's own address.
+func ParseSandboxPreviewHostname(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	label, domain, ok := strings.Cut(host, ".")
+	if !ok || !sandboxPreviewLabel.MatchString(label) {
+		return "", errors.New("must be one label of a-z, 0-9 and - under your preview domain, such as demo.preview.example.com")
+	}
+	if domain, err := NormalizeSandboxPreviewDomain(domain); err != nil || domain == "" {
+		return "", errors.New("must end in one of your preview domains")
+	}
+	if _, _, _, ok := SplitSandboxPreviewHost(host); ok {
+		return "", errors.New("must not have the form <port>-<sandbox id>, which every sandbox already answers on")
+	}
+	return host, nil
+}
+
+var sandboxPreviewLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 // SandboxEgress is a session's egress record (ADR-20261117091026 §4): the
 // policy it was admitted under and the domains it was granted or refused.
 type SandboxEgress struct {
@@ -872,8 +999,10 @@ type SandboxEgress struct {
 	AppliedRevision int64 `json:"applied_revision"`
 	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
 	// when it is not running or its node gives it IPv4 only.
-	IPv6    bool                  `json:"ipv6"`
-	Domains []SandboxEgressDomain `json:"domains"`
+	IPv6 bool `json:"ipv6"`
+	// Reported are the rules the session only reports.
+	Reported *SandboxEgressPolicy  `json:"reported,omitempty"`
+	Domains  []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -943,7 +1072,8 @@ func SandboxEgressRuleCovered(rule string, allow []string) bool {
 }
 
 // UpdateSandboxRequest changes a live session's idle timeout, or its
-// lifetime counted from its creation, within the plan's limits.
+// lifetime counted from its creation, within the plan's limits, or a
+// persistent session's volume size or paused retention.
 type UpdateSandboxRequest struct {
 	IdleTimeoutS *int `json:"idle_timeout_s,omitempty"`
 	LifetimeS    *int `json:"lifetime_s,omitempty"`
@@ -951,6 +1081,11 @@ type UpdateSandboxRequest struct {
 	// (ADR-20261122132055 §4); it never shrinks, and the session sees the
 	// new size when it resumes.
 	VolumeGB *int `json:"volume_gb,omitempty"`
+	// PausedRetentionS is how long a persistent session stays paused before
+	// it is deleted, SandboxPausedRetentionMinSec to
+	// SandboxPausedRetentionMaxSec; 0 goes back to the plan's. A paused
+	// session's clock starts again from this call (ADR-20261227171500).
+	PausedRetentionS *int64 `json:"paused_retention_s,omitempty"`
 }
 
 // SandboxStorageHour is one metered hour of an account's paused sessions
@@ -1164,6 +1299,10 @@ func SandboxUsageEstimateMillicents(billableMBMillis, rate int64) int64 {
 // the forks' kind, ephemeral when empty; Labels are theirs, the source's
 // when nil.
 type ForkSandboxRequest struct {
+	// Name names the sessions among the account's open ones: Name itself for
+	// one, Name-1, Name-2 and so on for several. One taken name refuses the
+	// request (ADR-20261224200000 amendment 2).
+	Name   string            `json:"name,omitempty"`
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
@@ -1172,7 +1311,8 @@ type ForkSandboxRequest struct {
 // CreateSandboxesRequest starts Count sessions alike in one call
 // (ADR-20261027090013 item 16): every field but Count is a create's, and
 // Count is 1-SandboxBatchCreateMax. The batch is admitted whole or not at
-// all.
+// all. A Name is the sessions' as ForkSandboxRequest's is; GetOrCreate is
+// refused.
 type CreateSandboxesRequest struct {
 	CreateSandboxRequest
 	Count int `json:"count"`
@@ -1193,17 +1333,26 @@ type ForkSandboxResponse struct {
 // returned on create and on every read of a live session; it is never
 // stored, and the session's end revokes it.
 type Sandbox struct {
-	ID           string            `json:"id"`
-	State        string            `json:"state"`
-	Kind         string            `json:"kind"`
-	Preset       string            `json:"preset"`
-	RAMMB        int               `json:"ram_mb"`
-	Network      SandboxNetwork    `json:"network"`
-	Tenant       string            `json:"tenant,omitempty"`
-	IdleTimeoutS int               `json:"idle_timeout_s"`
-	ExpiresAt    time.Time         `json:"expires_at"`
-	Labels       map[string]string `json:"labels"`
-	Outcome      *SandboxOutcome   `json:"outcome,omitempty"`
+	ID string `json:"id"`
+	// Name is the session's name, if it has one.
+	Name string `json:"name,omitempty"`
+	// Reused is set when a get_or_create answered with a session that was
+	// already open.
+	Reused       bool           `json:"reused,omitempty"`
+	State        string         `json:"state"`
+	Kind         string         `json:"kind"`
+	Preset       string         `json:"preset"`
+	RAMMB        int            `json:"ram_mb"`
+	Network      SandboxNetwork `json:"network"`
+	Tenant       string         `json:"tenant,omitempty"`
+	IdleTimeoutS int            `json:"idle_timeout_s"`
+	ExpiresAt    time.Time      `json:"expires_at"`
+	// PausedRetentionS is a persistent session's own paused retention;
+	// absent, its plan's applies. A paused session's expires_at is when it
+	// is deleted.
+	PausedRetentionS int64             `json:"paused_retention_s,omitempty"`
+	Labels           map[string]string `json:"labels"`
+	Outcome          *SandboxOutcome   `json:"outcome,omitempty"`
 	// EndedInError is whether the session broke, once it has ended
 	// (ADR-20261223210000 §2): false for a close, an expiry or a limit,
 	// whatever the outcome code; absent until it ends.
@@ -1271,6 +1420,9 @@ type Sandbox struct {
 	// AllowPaymentFrames says the browser session's agents may type into
 	// payment providers' frames (ADR-20261128180713 §4).
 	AllowPaymentFrames bool `json:"allow_payment_frames,omitempty"`
+	// SignedRequests says the browser session signs its requests
+	// (ADR-20261226130000).
+	SignedRequests bool `json:"signed_requests,omitempty"`
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
@@ -1511,6 +1663,11 @@ type ExposeSandboxPortRequest struct {
 	Visibility string    `json:"visibility,omitempty"`
 	TCP        *bool     `json:"tcp,omitempty"`
 	AllowedIPs *[]string `json:"allowed_ips,omitempty"`
+	// Hostname also serves the port at a name you choose, one label under one
+	// of the account's verified preview domains, such as
+	// demo.preview.example.com (ADR-20261225220552 §6). Left out, the port
+	// keeps its name; "" releases it. The ports route takes it, create does not.
+	Hostname *string `json:"hostname,omitempty"`
 }
 
 // WantsTCP reports whether the request asks for a public TCP port.
@@ -1535,6 +1692,12 @@ type SandboxPort struct {
 	// AllowedIPs are the only client addresses the port answers; empty is
 	// no restriction.
 	AllowedIPs []string `json:"allowed_ips,omitempty"`
+	// Hostname is the port's chosen name on one of the account's preview
+	// domains.
+	Hostname string `json:"hostname,omitempty"`
+	// CustomURLs are the port's addresses on the account's own preview
+	// domains, besides URL; the chosen name comes first.
+	CustomURLs []string `json:"custom_urls,omitempty"`
 }
 
 // CreateSandboxPreviewTokenRequest mints a private port's preview token for
@@ -1952,6 +2115,10 @@ const (
 	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
 	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
 	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
+	// CodeSandboxTelemetryNotFound: no telemetry destination of that name.
+	// CodeSandboxTelemetryExists: one of that name exists.
+	CodeSandboxTelemetryNotFound = "sandbox_telemetry_not_found"
+	CodeSandboxTelemetryExists   = "sandbox_telemetry_exists"
 )
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):

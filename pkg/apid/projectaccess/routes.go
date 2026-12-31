@@ -105,6 +105,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets":                    authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promote":                         authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback": authz.OrgActionDeployProject,
+	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":   authz.OrgActionDeployProject,
 	// A member who may start and roll back a promotion may also stop or
 	// recover it (abort/recover), recover its migration, and preview one that
 	// carries release secrets (the handler still requires secrets:write).
@@ -208,6 +209,9 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation}":               authz.OrgActionDeployProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}":                                         authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}":                                        authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                          authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                         authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/deployment-changes":                                                                  authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                              authz.OrgActionReadProject,
 	"PUT /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                              authz.OrgActionDeployProject,
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                           authz.OrgActionDeployProject,

@@ -132,6 +132,9 @@ type AgentSellerPageRequest struct {
 	HomeURL     string `json:"home_url,omitempty"`
 	AccentColor string `json:"accent_color,omitempty"`
 	Domain      string `json:"domain,omitempty"`
+	// Public opens the page to strangers. Without it the page takes no new
+	// customers; those who signed up still sign in.
+	Public *AgentPublicPageSettings `json:"public,omitempty"`
 }
 
 // AgentSellerPageLogoRequest is the body of PUT /v1/account/agent-page/logo:
@@ -153,4 +156,9 @@ type AgentSellerPage struct {
 	HasLogo      bool       `json:"has_logo"`
 	URL          string     `json:"url"`
 	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
+	// Public is absent while the page takes no new customers.
+	Public *AgentPublicPageSettings `json:"public,omitempty"`
+	// PublicURL is where strangers sign up, and customers who did sign in.
+	PublicURL string              `json:"public_url,omitempty"`
+	Warnings  []AgentOfferWarning `json:"warnings,omitempty"`
 }

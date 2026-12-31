@@ -225,7 +225,7 @@ func run(args []string) (status int) {
 	// Help under a tree noun or a shortcut comes from the tree manifest the
 	// reference renders, so it names the same verbs at every depth.
 	if words, ok := treeHelpWords(typed); ok {
-		if cliTreeTopicHidden(cliTreeTopic{Path: words[:1]}) {
+		if cliTreeTopicHidden(cliTreeTopic{Path: leadingTreeWords(words)}) {
 			return unknownCommand(strings.Join(leadingTreeWords(words), " "))
 		}
 		if printTreeManifestHelp(osStdout, words) {
@@ -296,6 +296,13 @@ func run(args []string) (status int) {
 		if path, hidden := hiddenCommand(args, hasHelpFlag(args[1:])); hidden {
 			if !slices.Equal(typed, args) {
 				path = strings.Join(leadingTreeWords(typed), " ") // the name the user typed
+			}
+			// A bare noun whose own command is hidden still lists what the
+			// account has under it (`gregale sandbox` on the Free plan).
+			if words := leadingTreeWords(typed); len(words) == 1 && !hasHelpFlag(args[1:]) {
+				if _, ok := lookupCliTreeNoun(words[0]); ok && !cliTreePathHidden(words) && printTreeManifestHelp(osStderr, words) {
+					return 1
+				}
 			}
 			return unknownCommand(path)
 		}
@@ -714,14 +721,22 @@ func run(args []string) (status int) {
 		return cmdSandboxTools(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-preview-domains":
+		return cmdSandboxPreviewDomains(args[1:])
+	case "sandbox-connector":
+		return cmdSandboxConnector(args[1:])
 	case "sandbox-preview-policy":
 		return cmdSandboxPreviewPolicy(args[1:])
+	case "sandbox-telemetry":
+		return cmdSandboxTelemetry(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":
 		return cmdSandboxEgressAddresses(args[1:])
 	case "sandbox-dev":
 		return cmdSandboxDev(args[1:])
+	case "sandbox-handoff":
+		return cmdSandboxHandoff(args[1:])
 	case "sandbox-sdk":
 		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":
@@ -822,6 +837,9 @@ func run(args []string) (status int) {
 	case "channels":
 		// ADR-749: Slack, PagerDuty and email alert destinations.
 		return cmdChannels(args[1:])
+	case "market":
+		// ADR-20261224104108: the service marketplace.
+		return cmdMarket(args[1:])
 	case "dashboards":
 		// ADR-20261022173833: saved custom dashboards.
 		return cmdDashboards(args[1:])

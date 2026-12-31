@@ -6,6 +6,15 @@ app's production release, and goes back when you roll the release back.
 
 Agents as code must be enabled for your account.
 
+## Start from an example
+
+```sh
+gregale init --template pr-reviewer --path ./agents
+```
+
+This writes a pull request reviewer with two test cases and an agent that reads
+a feed every week. Its `README.md` lists the few commands to deploy it.
+
 ## Declare an agent
 
 ```yaml
@@ -57,11 +66,30 @@ If the repository has only agents, and no app to serve, add
       - name: tasks                   # a provider your customers sign in to
         provider: linear
         tools: [{ name: save_issue }]
+    caller_tools:                     # your own code answers these
+      - name: find_order
+        description: Finds an order by its number.
+        read_only: true
+        timeout: 60s
+        input_schema: { type: object, required: [id], properties: { id: { type: integer } } }
+    tool_rules:                       # decide by a call's arguments
+      - { tool: billing__refund, when: [{ argument: amount, op: at_most, value: 50 }], mode: allow }
+    tool_limits:                      # and bound what one run may do
+      - { tool: billing__refund, calls: 5, sum: { argument: amount, max: 200 }, over: approve }
     sensitive: [billing__lookup]
     taint_mode: deny                  # refuse, not ask, after untrusted input
     record_content: true              # keep prompts and answers in the timeline
     keep_workspace: true              # keep the files, so a run can continue
+    loop_limit: 20                    # stop a run stuck on the same tool calls
+    checkpoints: true                 # and go back to any step; preset agents only
+    memory: { model: gpt-5-mini }     # remember facts between runs; needs record_content
 ```
+
+A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
+waits for your answer ([how to answer](agent-run-tools.md#let-your-own-code-answer-a-tool)).
+
+[How rules and limits work](agent-run-tools.md#decide-by-a-calls-arguments).
+`gregale agent rule check` tries them on past runs.
 
 The agent sees only the connection tools you list. An integration is named, not
 given by ID, and the deploy stops if the account has none or two of that name.
@@ -138,6 +166,18 @@ Start a comment on an open pull request with the agent's name:
 
 An endpoint that starts an agent no longer delivers its events to the app.
 
+## Try a task several times
+
+```yaml
+    fanout:
+      variants: [codex, claude-code]  # or count: 3
+      test: npm test                  # must exit 0
+      budget_usd: "2"                 # for all runs together
+```
+
+Each run of the agent then tries the task once per variant and delivers only
+the best result. See [Run a task several times](agent-run-tools.md#run-a-task-several-times).
+
 ### When a scheduled agent stops working
 
 Gregale emails the account's verified address when a scheduled agent first
@@ -154,7 +194,7 @@ For an organization's app the email goes to the member who created the app, and
 to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
-create an [alert rule](alerts.md#hosted-agent-failures-and-missed-schedules).
+create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -181,7 +221,11 @@ gregale agent test pr-triage          # run the cases now, without deploying
 gregale agent tests <deployment-id>   # the cases a deployment ran, and their cost
 ```
 
-A case can start from a commit: `checkout: acme/shop@<full commit SHA>`.
+A case can start from a commit: `checkout: acme/shop@<full commit SHA>`. Add
+`pull_request: 12` to make it about a pull request of that repository: the run
+gets the title, description and diff, as it does for a real one. The diff is the
+one at that commit, also after new commits, a force push or a merge. Title and
+description are read from GitHub when the case runs.
 
 ### Save a run as a test case
 
@@ -191,10 +235,40 @@ gregale agent capture pr-triage --run <run-id> --case missing-tests \
 ```
 
 This writes the run's inputs to `agents/tests/pr-triage-missing-tests.json` and
-adds the case to `gregale.yaml`, with the run's checkout. The inputs are real
-data, so read the file before you commit it. A run that had its own prompt, an
-agent context, a pull request or issue, or continued another run cannot be
-saved, nor can a dev run without a checkout.
+adds the case to `gregale.yaml`, with the run's checkout and pull request. The
+inputs are real data, so read the file before you commit it. A run that had its
+own prompt or an agent context, or continued another run, cannot be saved. Nor
+can a run about a pull request or issue without a checkout of its repository, or
+a dev run without a checkout.
+
+### Try other models and agents on your test cases
+
+```sh
+gregale agent export pr-triage --output ./tasks
+harbor run -p ./tasks -a claude-code -m anthropic/claude-haiku-5-5
+```
+
+The first command writes each test case as a task for
+[Harbor](https://www.harborframework.com), an open source tool that runs agents
+on tasks and scores them. A task has the case's prompt, inputs and checkout. The
+reward is 1 when `result.json` matches the result schema and every check of the
+case, and 0 otherwise. The command needs no login, and the runs use your own
+model key.
+
+- A task with a checkout holds that code, so share it only with people who may
+  read the repository. For a private repository, the command uses your own Git
+  credentials.
+- A task about a pull request holds its title, description and diff. The command
+  reads them from GitHub with `GH_TOKEN`, `GITHUB_TOKEN` or your `gh` login. A
+  public repository needs none of these.
+- Gregale's tools and connections are not available in a task, and its container
+  has network access. The command warns you when the agent uses such tools, or
+  when the repository itself shows what a case expects.
+- An agent with an image of its own cannot be exported.
+
+Harbor builds the tasks with Docker on your machine. To build and run them on
+Gregale, add `--env harbor_gregale:GregaleEnvironment --ek build=true`; see
+[Harbor in the sandbox guide](sandbox-migration.md).
 
 ## Compare a new version with past runs
 
@@ -253,6 +327,12 @@ gregale agent rollout rollback pr-triage   # all runs to the old version
 - An agent's first version, and a version that took all runs before, take all
   runs at once.
 
+## Sell the agent
+
+An `offer` block sells the agent to your [platform tenants](platform-tenants.md)
+at a price you set. See [Sell an agent to your
+customers](sell-agents.md#keep-the-offer-in-your-repository).
+
 ## Check the result
 
 ```yaml
@@ -267,6 +347,51 @@ The agent gets this JSON Schema as `/input/result_schema.json`. If its
 `result.json` does not match, a preset agent is told why and gets one chance to
 fix it, in the time and budget the run has left. A result that still does not
 match fails the run with `result_schema_mismatch`.
+
+## Check that the work was done
+
+A run normally succeeds when the agent finishes. With `outcome_checks`, it
+succeeds only when what it should have done is there. Outcome checks must be
+enabled for your account.
+
+```yaml
+    outcome_checks:
+      - name: invoices-written
+        sql:
+          database: main                # a managed Postgres database bound to the app
+          query: SELECT 1 FROM invoices WHERE created_at >= $1 LIMIT 1
+          params: ["{{run.started_at}}"]
+          expect: { rows: 1 }           # or value: "42", or null: true
+        within: 2m                      # how long the row may take; 1m by default
+```
+
+When the agent has finished, the run is `verifying`: Gregale runs the query
+until it holds or `within` ends. Only then does it send the `deliver` entries.
+
+- If a check does not hold, the run fails with `outcome_check_failed` and nothing
+  is delivered. The agent is not started again. In a [gradual
+  rollout](#roll-out-a-new-version-gradually) it counts as a failed run.
+- If Gregale cannot reach the database, it tries for 15 more minutes. The run
+  then fails with `outcome_check_unavailable`.
+- With `advisory: true` a check is reported but changes nothing. Start with that
+  to try a new check.
+- The query is read-only and may take 5 seconds. Put values of the run in
+  `params`, never in the query: `{{run.id}}`, `{{run.started_at}}`,
+  `{{inputs.KEY}}` and `{{result.KEY}}`.
+- Use `run.started_at` or `run.id`, or yesterday's row passes the check. The agent
+  can read its ID from `GREGALE_RUN_ID`. `gregale agent validate` warns about
+  checks that use neither.
+
+With `fanout`, only the winning candidate is checked, and `run.id` and
+`run.started_at` are its own. If a check does not hold, no other candidate takes
+its place. Use `run.id` in the query, not only `run.started_at`: candidates can
+run at the same time, so a losing one's row could pass the check or break
+`rows: 1`.
+
+`agent dev`, tests, conversations, requests in pull request comments and versions
+that are not live in production skip the checks. The run then shows `skipped`.
+
+An app with `agents_only` has no database, so it cannot use these checks.
 
 ## Send the result to GitHub
 
@@ -326,10 +451,11 @@ the run then does as untrusted: see `sensitive` tools in
 
 ## Time and spend limits
 
-Every run can read its limits from the environment:
+Every run can read its ID and its limits from the environment:
 
 | Variable | Value |
 |---|---|
+| `GREGALE_RUN_ID` | The run's ID |
 | `GREGALE_RUN_TIMEOUT_SEC` | How long the run may take |
 | `GREGALE_RUN_DEADLINE` | When it is stopped, in Unix seconds |
 | `GREGALE_RUN_BUDGET_USD` | What its model calls may cost, when it can call a model |
@@ -343,6 +469,10 @@ A run whose last model call did not fit its budget ends with
 `ai_budget_millicents`, which counts for that run only. If the agent keeps its
 workspace, add `continue_from` and it
 [goes on from where it stopped](agent-run-tools.md#continue-a-run).
+
+Set `loop_limit` to also stop a run that is
+[stuck on the same tool calls](agent-run-tools.md#runs-that-loop) before it
+spends its budget.
 
 ## Run your own image
 
@@ -374,6 +504,18 @@ gregale deploy
 
 Runs keep the current version until that deployment is live.
 
+## What it costs
+
+Every run is billed the same way, whether a trigger, `agent dev`,
+`agent replay` or a test case started it:
+
+- **Running time**, by the memory the run uses. It draws on your plan's included
+  GB-hours first. See [the rate](plans.md#sandbox-running-time).
+- **Model calls**, billed by your model provider. `budget_usd` limits them for
+  each run.
+
+A release runs the test cases of each agent it changes, once per version.
+
 ## Limits
 
 | | Hobby | Pro | Scale |
@@ -381,6 +523,7 @@ Runs keep the current version until that deployment is live.
 | Agents in one `gregale.yaml` | 5 | 20 | 50 |
 | Images kept per account | 10 | 50 | 200 |
 | Files kept for `agent dev` | 1 GiB | 5 GiB | 10 GiB |
+| Outcome checks of one agent | 3 | 10 | 20 |
 
 Each agent can have 5 triggers and 10 test cases. A change to any part of the
 agent's section, including a trigger or a test case, makes a new version.

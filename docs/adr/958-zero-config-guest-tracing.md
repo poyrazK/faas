@@ -522,3 +522,26 @@ the bundle as from the installed packages.
 
 Pending: both paths inside a microVM on the native KVM host, and on production
 after a release.
+
+## Amendment 2026-12-26: spans leave before the idle pause
+
+The first production run of `TestAutomaticTracing` recorded no span for any of
+its three apps. There were two causes:
+
+- **Old runner images.** v0.1.18-rc.423 shipped the function adapters and
+  guest-init of the amendment above with runner images from before it.
+  `release.yml` finds the images by the newest commit that touched their inputs,
+  and its list omitted `guest/tracing`. The list now has it, and
+  `scripts/ci/release_runtime_inputs_test.py` fails when a runner Dockerfile
+  copies a file the list omits.
+- **The idle pause.** The idle ladder (ADR-20261107122928) stops a VM's vCPUs 1 s
+  after its last request. OTel SDKs send spans every 5 s, so the newest requests
+  had no spans until another request resumed the VM. guest-init now sets
+  `OTEL_BSP_SCHEDULE_DELAY` and `OTEL_BLRP_SCHEDULE_DELAY` to
+  `api.TraceFlushDelayMillis` (half the pause delay, 500 ms), unless the app sets
+  them. With the bundled bootstrap, one request's spans left 485 ms after its
+  response instead of 4,989 ms.
+
+A busy instance sends at most 120 trace exports a minute, against 1,000 a minute
+per account on Hobby. Metric exports keep the SDKs' 60 s interval: the SDK keeps
+the values and sends them once the VM runs again.

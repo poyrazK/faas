@@ -2,6 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -88,6 +91,107 @@ func (h agentOffersHost) OffersOn(acct state.Account) bool {
 		h.s.capGate.Enabled(agentOffersCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}))
 }
 
+func (h agentOffersHost) CheckSignupPlan(ctx context.Context, acct state.Account, planID string) *api.Problem {
+	return h.s.tenantPlans.CheckSignupPlan(ctx, acct, planID)
+}
+
+func (h agentOffersHost) SignupTenant(ctx context.Context, acct state.Account, externalRef, name, planID string) (string, error) {
+	store, ok := h.s.store.(state.PlatformTenantStore)
+	if !ok {
+		return "", errors.New("platform tenants are unavailable")
+	}
+	// Checked first, so a plan that cannot be assigned leaves no tenant behind.
+	if prob := h.CheckSignupPlan(ctx, acct, planID); prob != nil {
+		return "", fmt.Errorf("check the sign-up plan: %s", prob.Detail)
+	}
+	tenant, created, err := store.CreatePlatformTenant(ctx, acct.ID, externalRef, name, acct.Plan.ConsumerKeysPerAccount())
+	if err != nil {
+		return "", fmt.Errorf("create the customer's tenant: %w", err)
+	}
+	if created {
+		h.s.audit.Emit(ctx, "platform_tenant.created", &acct.ID, map[string]any{"tenant_id": tenant.ID, "external_ref": tenant.ExternalRef, "by": "signup"})
+	}
+	if prob := h.s.tenantPlans.AssignFirst(ctx, acct, tenant, planID); prob != nil {
+		return "", fmt.Errorf("assign the sign-up plan: %s", prob.Detail)
+	}
+	return tenant.ID, nil
+}
+
+func (h agentOffersHost) AuthOrigin(ctx context.Context, acct state.Account, slug string) (string, error) {
+	_, origin, err := h.s.productAuthOrigin(ctx, acct, slug)
+	return origin, err
+}
+
+func (h agentOffersHost) Cards() agentoffers.Cards { return agentCards(h) }
+
+// agentCards keeps customers' cards in the seller's own Stripe
+// (ADR-20261227203000 §3).
+type agentCards struct{ s *server }
+
+// Ready wants a live key: with a test one, anyone could open paid runs with
+// Stripe's published test cards.
+func (c agentCards) Ready(ctx context.Context, acct state.Account) bool {
+	_, live, prob := c.s.statementInvoices.StripeKey(ctx, acct.ID)
+	return prob == nil && live
+}
+
+func (c agentCards) CustomerExists(ctx context.Context, acct state.Account, customer string) (bool, *api.Problem) {
+	return c.s.statementInvoices.StripeCustomerExists(ctx, acct, customer)
+}
+
+func (c agentCards) Customer(ctx context.Context, acct state.Account, tenantID, email, gone string) (string, *api.Problem) {
+	key := "gregale-agent-customer-" + tenantID
+	if gone != "" {
+		key += "-" + gone // Stripe would answer the old key with the customer that is gone
+	}
+	return c.s.statementInvoices.SignupCustomer(ctx, acct, state.BillingProviderStripe, key, email, "",
+		map[string]string{"gregale_tenant": tenantID})
+}
+
+func (c agentCards) Checkout(ctx context.Context, acct state.Account, customer, successURL, cancelURL string) (string, *api.Problem) {
+	return c.s.statementInvoices.StripeSetupCheckout(ctx, acct, customer, api.BillingCurrency, "", successURL, cancelURL)
+}
+
+func (c agentCards) Complete(ctx context.Context, acct state.Account, customer, checkout string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.CompleteStripeSetup(ctx, acct, customer, checkout)
+}
+
+func (c agentCards) Card(ctx context.Context, acct state.Account, customer string) (*api.ProductPaymentMethod, *api.Problem) {
+	return c.s.statementInvoices.StripePaymentMethod(ctx, acct, customer)
+}
+
+func (h agentOffersHost) ChatOn(acct state.Account) bool {
+	return h.s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+}
+
+func (h agentOffersHost) RatingsOn(acct state.Account) bool {
+	return h.s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+}
+
+func (h agentOffersHost) StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
+	return h.s.agentAPI.StoreInputArchive(ctx, accountID, source, archive)
+}
+
+func (h agentOffersHost) RemoveRunFiles(ctx context.Context, accountID, digest string) error {
+	return h.s.agentAPI.RemoveInputArchive(ctx, accountID, digest)
+}
+
+func (h agentOffersHost) Webhooks() state.CustomerAgentWebhookStore {
+	store, _ := h.s.store.(state.CustomerAgentWebhookStore)
+	return store
+}
+
+func (h agentOffersHost) CheckWebhookURL(ctx context.Context, rawURL string) *api.Problem {
+	if prob := validateWebhookURL(rawURL); prob != nil {
+		return prob
+	}
+	return webhookTargetProblem(resolveAndCheckEgress(ctx, rawURL))
+}
+
+func (h agentOffersHost) SealWebhookSecret(secret string) ([]byte, *api.Problem) {
+	return sealAccountReleaseWebhookSecret(secret)
+}
+
 func (h agentOffersHost) Connections() agentoffers.Connections {
 	if !h.s.tenantConnectionsOn() {
 		return nil
@@ -130,14 +234,17 @@ func (c agentPageConnections) End(ctx context.Context, accountID, tenantID, prov
 // agentCustomerWorkInterval is how late a scheduled run or an email may be.
 const agentCustomerWorkInterval = 30 * time.Second
 
-// runAgentCustomerWork starts due runs and sends run emails until ctx ends.
+// runAgentCustomerWork makes released offers current, starts due runs, sends
+// run emails and removes old uploads until ctx ends.
 // Every row it works on is claimed first, so each apid may run it.
 func (s *server) runAgentCustomerWork(ctx context.Context) {
 	t := time.NewTicker(agentCustomerWorkInterval)
 	defer t.Stop()
 	for {
+		s.agentOffers.ApplyReleasedOffers(ctx)
 		s.agentOffers.RunDueSchedules(ctx, time.Now)
 		s.agentOffers.SendRunNotices(ctx)
+		s.agentOffers.CleanUp(ctx)
 		select {
 		case <-ctx.Done():
 			return

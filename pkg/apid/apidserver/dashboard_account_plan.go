@@ -84,7 +84,8 @@ func (s *server) dashboardApplyAccountPlan(w http.ResponseWriter, r *http.Reques
 // provider and returns the ?upgrade= flag for the billing page. ok is false
 // when acct has no subscription the provider changes through its API, and the
 // caller falls back to the portal. The plan checks are the API's: a subject
-// over the target plan's limits is refused before the provider is asked.
+// over the target plan's limits is refused before the provider is asked, and
+// the agents' plan mandates end first, so none buys the plan back.
 func (s *server) dashboardScheduleDowngrade(ctx context.Context, acct state.Account, target api.Plan) (string, bool) {
 	billingAcct, changer, ok, err := s.subscriptionChanger(ctx, acct)
 	if err != nil {
@@ -95,6 +96,10 @@ func (s *server) dashboardScheduleDowngrade(ctx context.Context, acct state.Acco
 	}
 	if problem := s.planDowngradeProblem(ctx, acct, target); problem != nil {
 		return "downgrade_blocked", true
+	}
+	if err := s.endAgentPlanMandates(ctx, acct); err != nil {
+		s.log.Error("dashboard downgrade: end agent plan mandates", "account", acct.ID, "err", err)
+		return "downgrade_failed", true
 	}
 	if _, err := changer.ChangeSubscriptionPlan(ctx, billingAcct, target); err != nil {
 		s.log.Error("dashboard downgrade: change subscription", "account", acct.ID,

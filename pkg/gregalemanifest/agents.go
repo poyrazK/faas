@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"path"
 	"regexp"
@@ -47,20 +48,41 @@ type AgentConfig struct {
 	TaintMode   string                  `yaml:"taint_mode,omitempty"`
 	WebSearch   *AgentWebSearchConfig   `yaml:"web_search,omitempty"`
 	Connections []AgentConnectionConfig `yaml:"connections,omitempty"`
+	// CallerTools are tools your own code answers (ADR-20261227160000 §2).
+	CallerTools []AgentCallerToolConfig `yaml:"caller_tools,omitempty"`
+	// ToolRules decide a call from its arguments, and ToolLimits bound a
+	// tool's use in one run (ADR-20261228090000).
+	ToolRules  []AgentToolRuleConfig  `yaml:"tool_rules,omitempty"`
+	ToolLimits []AgentToolLimitConfig `yaml:"tool_limits,omitempty"`
+	// Memory has runs remember facts for later runs (ADR-20261224201500).
+	Memory *AgentMemoryConfig `yaml:"memory,omitempty"`
 	// RecordContent keeps what runs read and wrote, redacted.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
 	// one (ADR-20261223080000).
 	KeepWorkspace bool `yaml:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls this many times in
+	// a row (ADR-20261222121500 amendment 5).
+	LoopLimit int `yaml:"loop_limit,omitempty"`
+	// Checkpoints also keeps the run as it was before each model call, so a
+	// new run can start from any of them (ADR-20261224211500).
+	Checkpoints bool `yaml:"checkpoints,omitempty"`
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed.
+	OutcomeChecks []AgentOutcomeCheckConfig `yaml:"outcome_checks,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
 	Tests []AgentTestConfig `yaml:"tests,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanoutConfig `yaml:"fanout,omitempty"`
 	// Rollout gives a new version a share of the runs first (§11).
 	Rollout *AgentRolloutConfig `yaml:"rollout,omitempty"`
+	// Offer sells the agent to the account's platform tenants.
+	Offer *AgentOfferConfig `yaml:"offer,omitempty"`
 
 	// PromptText is the prompt file's content (ResolveAgents). Never parsed.
 	PromptText string `yaml:"-" json:"-"`
@@ -172,6 +194,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateHarness(); err != nil {
 		return err
 	}
+	if err := a.validateCheckpoints(); err != nil {
+		return err
+	}
 	if err := validAgentFilePath(a.Prompt); err != nil {
 		return fmt.Errorf("prompt %w", err)
 	}
@@ -194,6 +219,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateTools(); err != nil {
 		return err
 	}
+	if err := a.validFanout(plan); err != nil {
+		return err
+	}
 	if err := a.validateAccess(); err != nil {
 		return err
 	}
@@ -209,8 +237,16 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if _, err := a.ResultSchemaJSON(); err != nil {
 		return err
 	}
+	if err := a.validateOutcomeChecks(plan); err != nil {
+		return err
+	}
 	if _, err = a.AgentTriggers(); err != nil {
 		return err
+	}
+	if a.Offer != nil {
+		if _, err := a.Offer.Request(); err != nil {
+			return fmt.Errorf("offer: %w", err)
+		}
 	}
 	return a.validateTests()
 }
@@ -233,6 +269,22 @@ func (a *AgentConfig) validateHarness() error {
 	}
 	if _, ok := agentpresets.Lookup(h.Preset); !ok {
 		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))
+	}
+	return nil
+}
+
+// validateCheckpoints mirrors the API's rule: only a preset's own command has
+// a session to go back to.
+func (a *AgentConfig) validateCheckpoints() error {
+	if !a.Checkpoints {
+		return nil
+	}
+	if !a.KeepWorkspace {
+		return errors.New("checkpoints needs keep_workspace")
+	}
+	preset, ok := agentpresets.Lookup(a.Harness.Preset)
+	if !ok || len(a.Harness.Run) > 0 && !slices.Equal(a.Harness.Run, preset.Run) || len(preset.Continue) == 0 {
+		return errors.New("checkpoints needs harness.preset with its own command; omit harness.run")
 	}
 	return nil
 }
@@ -321,12 +373,15 @@ func (a *AgentConfig) validateModels() error {
 		variables = preset.Models
 	}
 	for provider, name := range a.Models {
-		if _, ok := variables[provider]; !ok {
+		if _, ok := variables[provider]; !ok && (a.Harness.Preset == "" || !agentpresets.Reads(provider)) {
 			return fmt.Errorf("models.%s: the harness reads no base URL for %q (harness.models)", provider, provider)
 		}
 		if name == "" {
 			return fmt.Errorf("models.%s must name an AI integration", provider)
 		}
+	}
+	if len(a.Models) > 0 && !agentpresets.ReadsOne(variables, a.Models) {
+		return fmt.Errorf("models: the harness reads none of these providers; add one for %s", strings.Join(slices.Sorted(maps.Keys(variables)), " or "))
 	}
 	return nil
 }
@@ -417,16 +472,21 @@ func (a *AgentConfig) TimeoutSeconds() (int, error) {
 // BudgetMillicents is the declared budget, or 0 for the plan's default. One
 // USD is 100,000 millicents.
 func (a *AgentConfig) BudgetMillicents() (int64, error) {
-	if a.BudgetUSD == "" {
+	return AgentUSDMillicents("budget_usd", a.BudgetUSD)
+}
+
+// AgentUSDMillicents reads a USD amount of field exactly; "" is 0.
+func AgentUSDMillicents(field, usd string) (int64, error) {
+	if usd == "" {
 		return 0, nil
 	}
-	amount, ok := new(big.Rat).SetString(a.BudgetUSD)
-	if !agentBudgetAmount.MatchString(a.BudgetUSD) || !ok || amount.Sign() == 0 {
-		return 0, fmt.Errorf("budget_usd %q must be a positive amount with at most 5 decimals, such as 0.50", a.BudgetUSD)
+	amount, ok := new(big.Rat).SetString(usd)
+	if !agentBudgetAmount.MatchString(usd) || !ok || amount.Sign() == 0 {
+		return 0, fmt.Errorf("%s %q must be a positive amount with at most 5 decimals, such as 0.50", field, usd)
 	}
 	amount.Mul(amount, big.NewRat(100_000, 1))
 	if amount.Cmp(new(big.Rat).SetInt64(api.MaxOutboundAICostMillicents)) > 0 {
-		return 0, fmt.Errorf("budget_usd %q is too large", a.BudgetUSD)
+		return 0, fmt.Errorf("%s %q is too large", field, usd)
 	}
 	return amount.Num().Int64(), nil
 }
@@ -448,10 +508,17 @@ func (m *Manifest) AgentFiles() []string {
 			}
 		}
 	}
+	for _, t := range m.Teams {
+		for _, c := range t.Tasks {
+			if !slices.Contains(files, c.Brief) {
+				files = append(files, c.Brief)
+			}
+		}
+	}
 	return files
 }
 
-// ResolveAgents loads every prompt through read, which returns nil for a
+// ResolveAgents loads every prompt, and every team's briefs, through read, which returns nil for a
 // file that is missing or is not a regular file. The section must have
 // passed validation.
 func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, error)) error {
@@ -479,7 +546,7 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 			return fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
 	}
-	return nil
+	return m.resolveTeams(read)
 }
 
 // AgentSource is the source archive the agents section was read from, for the

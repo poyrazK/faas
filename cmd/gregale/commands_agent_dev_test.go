@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 // fakeDevRunsAPI wants working files uploaded before a run starts, and ends
@@ -25,6 +27,7 @@ type fakeDevRunsAPI struct {
 	requests []api.CreateAgentDevRunRequest
 	streams  []string
 	state    string
+	noResult bool
 	// images are the answers about the agent's image, in order.
 	images []string
 }
@@ -65,7 +68,7 @@ func (f *fakeDevRunsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprint(w, "id: 2\nevent: tool_started\ndata: {\"seq\":2,\"type\":\"tool_started\",\"at\":\"2026-12-23T10:00:01Z\",\"data\":{\"tool\":\"web_fetch\"}}\n\nid: 2\nevent: end\ndata: {}\n\n")
 	case route == "GET /v1/agent-runs/run-1":
-		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", State: f.state, Outcome: &api.AgentRunOutcome{Code: "exit_code"}, Usage: &api.AgentRunUsage{ModelCalls: 2}})
+		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", State: f.state, NoResult: f.noResult, Outcome: &api.AgentRunOutcome{Code: "exit_code"}, Usage: &api.AgentRunUsage{ModelCalls: 2}})
 	case route == "GET /v1/agent-runs/run-1/outputs":
 		_ = json.NewEncoder(w).Encode(api.AgentRunOutputs{Result: json.RawMessage(`{"verdict":"ok"}`)})
 	default:
@@ -120,7 +123,15 @@ func TestAgentDev(t *testing.T) {
 		}
 	}
 
-	f.state = "failed"
+	if strings.Contains(out.String(), "wrote no result.json") {
+		t.Errorf("a run with a result is reported without one:\n%s", out.String())
+	}
+	f.noResult, f.streams = true, []string{"seen"}
+	if code := cmdAgents([]string{"dev", "triage", "--path", agentDevDir(t), "--no-files"}); code != 0 || !strings.Contains(out.String(), "wrote no result.json") {
+		t.Fatalf("a run without a result exits %d: %s", code, out.String())
+	}
+
+	f.state, f.noResult = "failed", false
 	f.streams = []string{"seen"}
 	if code := cmdAgents([]string{"dev", "triage", "--path", agentDevDir(t), "--no-files"}); code != 1 || f.requests[len(f.requests)-1].SourceSHA256 != "" {
 		t.Fatalf("a failed run exits %d, request %+v", code, f.requests[len(f.requests)-1])
@@ -142,6 +153,40 @@ func TestAgentDevRequestRefusals(t *testing.T) {
 	}
 	if _, ok := parseAgentDev([]string{"triage", "--no-files", "--checkout", "a/b@c"}); ok {
 		t.Error("--no-files and --checkout were accepted together")
+	}
+}
+
+// An inline script that starts with a blank line reaches Gregale as written.
+func TestAgentDevRequestKeepsAnInlineScript(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "prompt.md", "Check it.\n")
+	writeFile(t, dir, "gregale.yaml", `agents:
+  - name: check
+    harness:
+      preset: codex
+      run: ["python3", "-c", "\nimport json\ntry: x = 1\nexcept Exception: pass\n"]
+    prompt: prompt.md
+    timeout: 5m
+    tests:
+      - name: one
+        expect:
+          - { pointer: /n, equals: 3 }
+          - { pointer: /ok, equals: "true" }
+`)
+	want, ok, err := gregalemanifest.Load(dir)
+	if err != nil || !ok {
+		t.Fatalf("load: %t %v", ok, err)
+	}
+	req, err := agentDevRequest(agentDevOptions{name: "check", dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gregalemanifest.ParseBytes([]byte(req.Manifest))
+	if err != nil {
+		t.Fatalf("the manifest sent is invalid: %v\n%s", err, req.Manifest)
+	}
+	if !reflect.DeepEqual(got.Agents, want.Agents) {
+		t.Fatalf("sent %+v, want %+v", got.Agents, want.Agents)
 	}
 }
 

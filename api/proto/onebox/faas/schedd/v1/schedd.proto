@@ -333,6 +333,19 @@ service Schedd {
   // DeleteSandboxVolume removes a persistent session's workspace volume
   // from one node (ADR-20261122132055 §4), relayed to that node's vmmd.
   rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse);
+  // WriteSandboxVolumeFiles has a node write uploaded files into a new
+  // version of a named volume (ADR-20261228053000 §3): the preferred node
+  // while it takes work, otherwise another of the agent pool.
+  rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
+  // PlaceSandboxVolumeWrite picks the nodes WriteSandboxVolumeFiles may ask,
+  // so agentd records them first and secretd grants them the volume's objects
+  // (ADR-20261117190000 amendment 3).
+  rpc PlaceSandboxVolumeWrite(PlaceSandboxVolumeWriteRequest) returns (PlaceSandboxVolumeWriteResponse);
+  // CopySandboxCapture has the agent nodes besides the capture's own fetch
+  // an uploaded session capture into their caches (ADR-20261218142233 §8).
+  // It answers once every node did or failed; a failed copy is only counted,
+  // since a start there reads the shared store anyway.
+  rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
   // ReportMemoryPressure (ADR-1155) is vmmd's best-effort relay of a guest
   // memory-pressure report: MemAvailable fell to the pressure share of
   // MemTotal while a profile collector was registered. schedd queues one
@@ -1607,6 +1620,12 @@ message SandboxRunStart {
   // (its apps' and its group's wildcard); empty for no private access. They
   // grant nothing: gatewayd-internal checks each connection.
   repeated string private_domains = 50;
+  // ADR-20261226130000: the browser signs its requests as Gregale; relayed to vmmd.
+  bool browser_signed_requests = 51;
+  // traffic_log asks for the session's traffic (traffic frames,
+  // ADR-20261228185458 §4). A sender sets it only when it reads them, since
+  // an older reader ends a session on a frame it does not know.
+  bool traffic_log = 52;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1880,7 +1899,44 @@ message SandboxRunEvent {
     // network_applied relays vmmd's answer to network (ADR-20261210094342
     // §3).
     SandboxRunNetworkApplied network_applied = 19;
+    // traffic relays vmmd's RunSandboxTraffic.
+    SandboxRunTraffic traffic = 20;
   }
+}
+
+// SandboxRunTraffic is a session's traffic since the last such frame
+// (ADR-20261228185458): groups by minute, and each refusal.
+message SandboxRunTraffic {
+  repeated SandboxRunTrafficGroup groups = 1;
+  repeated SandboxRunTrafficRefusal refusals = 2;
+  // refusals_dropped counts refusals left out of refusals.
+  int64 refusals_dropped = 3;
+}
+
+message SandboxRunTrafficGroup {
+  int64 minute_unix = 1;
+  // host is empty for the hosts past SandboxTrafficHostsPerMinute.
+  string host = 2;
+  int32 port = 3;
+  // protocol is "tcp" or "udp".
+  string protocol = 4;
+  // result is "allowed", or "failed" when the destination was not reached.
+  string result = 5;
+  int64 connections = 6;
+  int64 bytes_up = 7;
+  int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
+}
+
+message SandboxRunTrafficRefusal {
+  int64 at_unix_ms = 1;
+  string host = 2;
+  // port is 0 for a refused lookup.
+  int32 port = 3;
+  string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message SandboxRunReattach {
@@ -1905,6 +1961,14 @@ message SandboxRunForked {
   // session_env_checked: vmmd found the session's environment empty before
   // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 9;
+  // named_versions are the versions taken of the named volumes the session
+  // writes, uploading in the background (ADR-20261227150000 §4).
+  repeated SandboxRunForkVolumeVersion named_versions = 10;
+}
+
+message SandboxRunForkVolumeVersion {
+  string volume_id = 1;
+  string version_id = 2;
 }
 
 message SandboxRunForkRefused {
@@ -1939,6 +2003,79 @@ message DeleteSandboxVolumeRequest {
 
 message DeleteSandboxVolumeResponse {
   bool deleted = 1;
+}
+
+message CopySandboxCaptureRequest {
+  string account_id = 1;
+  // storage_key is the capture's memory key.
+  string storage_key = 2;
+  // node_id took the capture and holds it already.
+  string node_id = 3;
+  // ram_mb, vcpu and base are those of the sessions that start from the
+  // capture, as in SandboxRunStart: it goes only to nodes that take them.
+  int32 ram_mb = 4;
+  int32 vcpu = 5;
+  string base = 6;
+}
+
+message CopySandboxCaptureResponse {
+  // copied nodes fetched the capture, held ones had it already, and failed
+  // ones did neither, a node too old for the call included.
+  int32 copied = 1;
+  int32 held = 2;
+  int32 failed = 3;
+}
+
+message WriteSandboxVolumeFilesRequest {
+  string preferred_node_id = 1;
+  string account_id = 2;
+  string volume_id = 3;
+  string base_version_id = 4;
+  string version_id = 5;
+  int32 size_gb = 6;
+  repeated SandboxVolumeFile files = 7;
+  // node_ids, when set, are the only nodes that may write
+  // (PlaceSandboxVolumeWrite), and preferred_node_id is ignored.
+  repeated string node_ids = 8;
+}
+
+message PlaceSandboxVolumeWriteRequest {
+  string preferred_node_id = 1;
+}
+
+message PlaceSandboxVolumeWriteResponse {
+  // node_ids are the nodes to ask, in order; never empty.
+  repeated string node_ids = 1;
+}
+
+message SandboxVolumeFile {
+  string upload_id = 1;
+  string path = 2;
+  uint32 mode = 3;
+  int64 size_bytes = 4;
+  string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
+}
+
+message WriteSandboxVolumeFilesResponse {
+  // node_id is the node that stored the version.
+  string node_id = 1;
+  bool stored = 2;
+  int64 size_bytes = 3;
+  int32 data_chunks = 4;
+  int64 uploaded_bytes = 5;
+  repeated SandboxVolumeFileFailure failures = 6;
+}
+
+message SandboxVolumeFileFailure {
+  string upload_id = 1;
+  string message = 2;
 }
 
 message SandboxRunPaused {
@@ -2269,6 +2406,29 @@ message AgentRunUsage {
   bool cold_boot = 10;
   int64 frozen_ms = 11;
   bool final = 12;
+  // reading relays vmmd's AgentRunUsage.reading.
+  SandboxReading reading = 13;
+}
+
+// SandboxReading is a session VM's live stats over one usage interval
+// (ADR-20261226103000 §2). cpu_percent and cpu_peak_percent are shares of
+// the VM's vCPUs; received_bytes and sent_bytes count since started_at, when
+// this VM's counters began. disk_total_bytes is 0 until the guest answered.
+message SandboxReading {
+  google.protobuf.Timestamp at = 1;
+  google.protobuf.Timestamp started_at = 2;
+  double cpu_percent = 3;
+  double cpu_peak_percent = 4;
+  int32 vcpus = 5;
+  int64 memory_bytes = 6;
+  int64 memory_limit_bytes = 7;
+  int64 disk_used_bytes = 8;
+  int64 disk_total_bytes = 9;
+  int64 received_bytes = 10;
+  int64 sent_bytes = 11;
+  // cpu_missing and memory_missing say the figure could not be read.
+  bool cpu_missing = 12;
+  bool memory_missing = 13;
 }
 
 message ReportMemoryPressureRequest {

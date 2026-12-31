@@ -224,7 +224,7 @@ const (
 // silently drop valid inputs like `--ram 0` or `--idle -1`.
 func cmdApp(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--old-tab-protection[=true|false]] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
 		return 1
 	}
 	slug := args[0]
@@ -251,6 +251,7 @@ func cmdApp(args []string) int {
 	spareInstances := fs.Int("spare-instances", 0, "ready instances to keep above current demand while the app is serving; billed as running (Pro and Scale)")
 	idle := fs.Int("idle", 0, "update idle timeout (seconds)")
 	revisionPinTTL := fs.Duration("revision-pin-ttl", 0, "revision pin lifetime (0 disables; whole seconds, maximum 168h)")
+	oldTabProtection := fs.Bool("old-tab-protection", false, "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl")
 	requestTimeout := fs.Int("request-timeout", 0, "per-app request timeout in seconds (0 = plan default, max 30)")
 	functionConcurrency := fs.Int("function-concurrency", 0, "requests one Node/Python function worker serves at once (0 = one; applies from the next deploy)")
 	// --min sets the per-app cold-wake floor (ux_spec §6.5).
@@ -332,6 +333,8 @@ func cmdApp(args []string) int {
 	preAuthBurst := fs.Int("pre-auth-burst", 0, "pre-auth burst per source")
 	releasePolicy := fs.String("release-policy", "", "default rollout for production releases: safe|fast|immediate")
 	sandboxCallers := fs.String("sandbox-callers", "", "environments whose deployments accept private calls from sandbox sessions, such as production,staging, or none")
+	tenantSandboxCallers := fs.String("tenant-sandbox-callers", "", "environments whose deployments accept private calls from platform tenants' sandbox sessions, or none")
+	sandboxTargets := fs.String("sandbox-targets", "", "environments whose code may connect to sandbox sessions that name the app with --private-caller, or none")
 	releaseProbePaths := fs.String("release-probe-paths", "", "comma-separated GET paths (at most 3) the default rollout probe checks instead of /; empty restores /")
 	healthPath := fs.String("health-path", "", "monitor-facing health path (default /healthz)")
 	healthPathWakes := fs.Bool("health-path-wakes", false, "allow health probes to wake the app (Pro/Scale only)")
@@ -471,6 +474,9 @@ func cmdApp(args []string) int {
 	var req api.UpdateAppRequest
 	if explicit["revision-pin-ttl"] {
 		req.RevisionPinTTLSeconds = &revisionPinSeconds
+	}
+	if explicit["old-tab-protection"] {
+		req.OldTabProtection = oldTabProtection
 	}
 	if explicit["ram"] {
 		if *ram <= 0 {
@@ -701,12 +707,22 @@ func cmdApp(args []string) int {
 		}
 		req.ReleasePolicy = &v
 	}
-	if explicit["sandbox-callers"] {
-		environments, err := sandboxCallersFlag(*sandboxCallers)
-		if err != nil {
-			return printErr("Invalid --sandbox-callers", err)
+	for _, list := range []struct {
+		flag, value, field string
+		set                **[]string
+	}{
+		{"sandbox-callers", *sandboxCallers, "sandbox_caller_environments", &req.SandboxCallerEnvironments},
+		{"tenant-sandbox-callers", *tenantSandboxCallers, "tenant_sandbox_caller_environments", &req.TenantSandboxCallerEnvironments},
+		{"sandbox-targets", *sandboxTargets, "sandbox_target_environments", &req.SandboxTargetEnvironments},
+	} {
+		if !explicit[list.flag] {
+			continue
 		}
-		req.SandboxCallerEnvironments = environments
+		environments, err := sandboxEnvironmentsFlag(list.field, list.value)
+		if err != nil {
+			return printErr("Invalid --"+list.flag, err)
+		}
+		*list.set = environments
 	}
 	if explicit["release-probe-paths"] {
 		paths := []string{}
@@ -2305,6 +2321,10 @@ type deployExecution struct {
 	// overrideEnv carries non-secret values that belong only to the new
 	// deployment revision. MCP hosting uses it to pin a candidate catalog.
 	overrideEnv map[string]string
+	// replaces is the serving deployment a zero-traffic candidate is meant to
+	// replace. It is part of the derived retry key, so repeating a deploy that
+	// was promoted builds a new candidate instead of replaying the live one.
+	replaces string
 	// livenessProbe replaces the plan-default /healthz liveness probe on a
 	// tarball deploy. The Data API sends /livez: its /healthz reports SQL
 	// readiness, which a busy pool or a database blip fails without the
@@ -4418,8 +4438,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		appProtocolIntent = *appProtocolPtr
 	}
 	deployIntent := deployIdempotencyIntent{
-		OverrideEnv: execution.overrideEnv,
-		Slug:        slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
+		OverrideEnv: execution.overrideEnv, Replaces: execution.replaces,
+		Slug: slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
 		Image: localImageIntent(*image, localImage), SourceSHA256: sourceSHA256, SourceRoot: sourceRoot,
 		Profile: *profile, Dockerfile: *dockerfile, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
 		AppProtocol: appProtocolIntent, ExecutionMode: *executionMode, RestartPolicy: *restartPolicy,

@@ -53,7 +53,7 @@ func TestPrepare(t *testing.T) {
 	}
 	image := claim
 	image.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "--task={prompt}"}}
-	if machine, req, err := prepare(image); err != nil || !maps.Equal(req.Env, map[string]string{"GREGALE_RUN_TIMEOUT_SEC": "120"}) || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
+	if machine, req, err := prepare(image); err != nil || !maps.Equal(req.Env, map[string]string{"GREGALE_RUN_ID": image.RunID, "GREGALE_RUN_TIMEOUT_SEC": "120"}) || req.Command[1] != "--task=Fix #9" || machine.RAMMB != api.AgentImageDefaultRAMMB {
 		t.Fatalf("image harness: %+v %+v %v", machine, req, err)
 	}
 	for name, mutate := range map[string]func(*agentstore.Claim){
@@ -112,11 +112,14 @@ func TestPrepareCapabilityEnv(t *testing.T) {
 	denied := base
 	denied.CapabilityPolicy = &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityDeny}},
 		Budgets: &api.AgentCapabilityBudgets{ToolCalls: 10}}
+	turn := base // adr: 20261224213000 amendment 5: it may ask its user
+	turn.ConversationID = "conv-1"
 	for name, tc := range map[string]struct {
 		claim agentstore.Claim
 		want  string
 	}{
 		"allowed": {allowed, "http://127.0.0.1:2774/mcp"},
+		"a turn":  {turn, "http://127.0.0.1:2774/mcp"},
 		"denied":  {denied, ""},
 		"none":    {base, ""},
 	} {
@@ -165,17 +168,17 @@ func TestPrepareWiresPresetHarnesses(t *testing.T) {
 		switch name {
 		case "codex":
 			if !strings.Contains(cmd, `-c mcp_servers.gregale.url="`+url+`"`) ||
-				!strings.Contains(cmd, "mcp_servers.gregale.tool_timeout_sec=3720") || req.Command[1] != "-c" ||
+				!strings.Contains(cmd, "mcp_servers.gregale.tool_timeout_sec=5520") || req.Command[1] != "-c" ||
 				!strings.Contains(cmd, `-c mcp_servers.gregale.default_tools_approval_mode="approve" `) {
 				t.Errorf("codex: %q", cmd)
 			}
 		case "claude-code":
 			if !strings.HasSuffix(cmd, `--mcp-config {"mcpServers":{"gregale":{"type":"http","url":"`+url+`"}}} --allowedTools mcp__gregale`) ||
-				req.Env["MCP_TOOL_TIMEOUT"] != "3720000" {
+				req.Env["MCP_TOOL_TIMEOUT"] != "5520000" {
 				t.Errorf("claude-code: %q %v", cmd, req.Env)
 			}
 		case "opencode":
-			if req.Env["OPENCODE_CONFIG_CONTENT"] != `{"mcp":{"gregale":{"enabled":true,"timeout":3720000,"type":"remote","url":"`+url+`"}}}` ||
+			if req.Env["OPENCODE_CONFIG_CONTENT"] != `{"mcp":{"gregale":{"enabled":true,"timeout":5520000,"type":"remote","url":"`+url+`"}}}` ||
 				!slices.Equal(req.Command, []string{"opencode", "run", "go" + limits120}) {
 				t.Errorf("opencode: %q %v", cmd, req.Env)
 			}
@@ -204,7 +207,7 @@ func TestDeadlineCredit(t *testing.T) {
 		"no policy":         {nil, 600, 0, 600},
 		"no approve tool":   {allow, 600, 0, 600},
 		"room for the cap":  {approve, 600, api.AgentRunApprovalCreditMaxSec, 600 + api.AgentRunApprovalCreditMaxSec},
-		"scale plan max":    {approve, 3600, 3600, 7200},
+		"scale plan max":    {approve, 28_800, 3600, 32_400},
 		"ceiling bounds it": {approve, agentrunproto.MaxTimeoutSec, 0, agentrunproto.MaxTimeoutSec},
 	} {
 		credit, ceiling := deadlineCredit(agentstore.Claim{TimeoutSec: tc.timeout, CapabilityPolicy: tc.policy})
@@ -301,6 +304,51 @@ func TestPrepareContinuesASession(t *testing.T) {
 		claim.Continue.Session, claim.Harness.Run = true, []string{preset.Run[0], "mine", "{prompt}"}
 		if _, req, err := prepare(claim); err != nil || !slices.Equal(req.Command, []string{preset.Run[0], "mine", "You triage. " + prompt}) {
 			t.Errorf("%s with the seller's command: %q %v", preset.Name, req.Command, err)
+		}
+	}
+}
+
+// adr: 20261224162000 — a member of a fan-out runs its variant, the test
+// command or the judge's prompt instead of its version's harness.
+func TestPrepareFanoutMembers(t *testing.T) {
+	claude, _ := agentpresets.Lookup("claude-code")
+	codex, _ := agentpresets.Lookup("codex")
+	prompt := "look at {{prompt}}"
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "Triage: {{prompt}}", Prompt: &prompt,
+		Harness: agentstore.Harness{Preset: "codex", Run: codex.Run, Models: codex.Models}, Integrations: map[string]string{"openai": "i-1", "anthropic": "i-2"},
+		CapabilityPolicy: &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: "allow"}}}}
+
+	variant := claim
+	variant.Override.Preset = "claude-code"
+	_, req, err := prepare(overridden(variant))
+	if err != nil || req.Command[0] != claude.Run[0] || req.Env[claude.Models["anthropic"]] == "" || req.Env[codex.Models["openai"]] != "" {
+		t.Fatalf("variant %+v %v", req, err)
+	}
+
+	test := claim
+	test.Override.TestCommand = `echo "{prompt}" && npm test`
+	_, req, err = prepare(overridden(test))
+	if err != nil || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
+		t.Fatalf("test %+v %v", req, err)
+	}
+	for _, arg := range req.Command {
+		if strings.Contains(arg, "npm test") {
+			t.Errorf("the test command is in the argv, where placeholders are filled in: %q", arg)
+		}
+	}
+
+	judge := claim
+	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
+	if _, req, err = prepare(overridden(judge)); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
+		t.Fatalf("judge %+v %v", req, err)
+	}
+	_, plain, err := prepare(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range plain.Env {
+		if strings.Contains(name, "MCP") && req.Env[name] != "" {
+			t.Errorf("the judge got the agent's tools through %s", name)
 		}
 	}
 }

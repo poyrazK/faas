@@ -1,8 +1,9 @@
 # ADR-20261225110748 · An agent run succeeds only when its outcome holds
 
-- **Status:** accepted (owner, 2026-12-25); not built
+- **Status:** accepted (owner, 2026-12-25); steps 1 and 2 of the rollout are
+  built, and checks are off by default
 - **Date:** 2026-12-25
-- **Builds on:** ADR-20261224190100 (checked results, faas#9367, not merged yet),
+- **Builds on:** ADR-20261224190100 (checked results, faas#9367),
   ADR-20261122220000 (verification contracts), ADR-20261223120000 (agents as code)
 - **Amends:** ADR-20261027090010 §4 (a new run state), ADR-20261222164500 §3
   (two new outcome codes), ADR-045 (two alert metrics)
@@ -97,7 +98,8 @@ agents:
 - agentd moves a run to `verifying` in the transaction that stores its outputs,
   when the harness succeeded and the result matches its schema. The VM is gone,
   so the wait uses no agent memory.
-- Each check runs at once and then again with backoff until it holds or `within`
+- Each check runs at once and then again until it holds or `within` ends: after
+  2, 4, 8 and 16 seconds, then every 30 seconds, and once more when `within`
   ends. A write that arrives late is therefore not a failure.
 - **Nothing is delivered before the required checks hold.** Otherwise the comment
   that says "fixed" is posted first. A check can therefore not look at a file
@@ -106,11 +108,23 @@ agents:
   This also limits how many checks one account has open.
 - Cancelling a `verifying` run ends its checks and delivers nothing.
 - A workflow's agent step waits for the run's end.
-  `WorkflowAgentStepDefaultTimeout` (90 minutes) covers the longest run, its
+  `WorkflowAgentStepDefaultTimeout` (90 minutes; 12 hours since ADR-20261227160000) covers the longest run, its
   deliveries and a queue wait, so it grows by the 30 minutes that checks can take.
-- Runs of `agent dev`, release tests and replays skip checks, because their
-  effects are withheld. So do runs of a version that is not released to
-  production. The run then shows `skipped` with the reason, not a pass.
+- **A run only waits for its required checks.** An advisory check starts with
+  them and may end after the run. Its verdict changes nothing.
+- **Some runs skip their checks.** The run then shows `skipped` with the reason,
+  never `passed`. This is decided when the run is admitted:
+
+  | Reason | Run | Why |
+  |---|---|---|
+  | `dev_run`, `release_test` | `agent dev`, a release test | Its effects are withheld. |
+  | `not_released` | a version, or a deployment, that is not the app's production release | It works on other data. |
+  | `conversation` | a turn of a conversation | Many turns only answer a question. |
+  | `comment_request` | a request in a pull request comment | The person asked for one thing, not for the agent's usual work. |
+  | `checks_off` | any, while the agentd switch is off | Decided when the run ends. |
+
+  A continued run does what the run it continues does. A version that a seller
+  offers to customers counts as released.
 
 ### 3. apid checks, agentd decides
 
@@ -119,12 +133,17 @@ agents:
   with the move to `verifying`.
 - **apid claims due rows under a lease and runs them.** It alone holds the
   Postgres credentials, it already sends requests pinned to one deployment, and
-  it already reads object metadata. It writes only the verdict.
-- **agentd alone moves the run,** when the last required check ends. A sweep
-  finds runs that were missed, as it does for `delivering`. This is how emailed
-  deliveries already work, and it adds no call between daemons.
-- SQL uses `managedpostgres.Service.QueryReadOnly`, extended to pass parameters.
-  Its audit entry records the hash of the statement.
+  it already reads object metadata. It writes only the verdict. An apid that
+  stops leaves its row to the next one when the lease (60 s) ends.
+- Claims are fair over all apids: at most two checks of an account and one of a
+  database run at a time. The values a check binds are kept only while it is
+  open.
+- **agentd alone moves the run.** It looks every second for verifying runs whose
+  required checks have ended, and locks a run before it moves it, so a run leaves
+  `verifying` once. It does so also when the switch is off, so turning it off
+  strands no run. This adds no call between daemons.
+- SQL uses `managedpostgres.Service.QueryReadOnlyArguments`, which binds the
+  params. Its audit entry records the hash of the statement.
 - HTTP goes to the app's live deployment with the platform challenge, so a cache
   or another deployment cannot answer. It wakes a sleeping app and costs what a
   request costs. A check also wakes a sleeping database.
@@ -142,8 +161,13 @@ agents:
 - **A run that Gregale could not check is not a success.** It is a platform
   fault, so nobody pays, and it has its own code. Gregale keeps trying for
   `AgentOutcomeCheckUnavailableSec` first.
-- A query that PostgreSQL refuses, or a database or bucket that does not exist,
-  is a failed check and is not tried again.
+- When one check does not hold and another could not run, the run ends
+  `outcome_check_failed`: the agent's failure is certain.
+- A query that PostgreSQL refuses, a database or bucket that does not exist, or a
+  param whose value is missing is a failed check and is not tried again. A query
+  that runs out of time or waits for a lock does not hold yet. A connection,
+  rollback, resource or system error of PostgreSQL says nothing about the
+  statement, so the check could not run.
 - `advisory: true` reports a check without changing the run.
 - The result and files are kept as partial outputs, so a person can see what the
   agent claimed.
@@ -153,7 +177,8 @@ agents:
   gradual rollout (faas#9337), so a version that stopped doing the work goes back
   by itself.
 - In a fan-out only the parent is checked, once, with the winner's `run.id` and
-  start time.
+  start time: that is the run whose agent did the work. While it is checked it
+  has no VM, so it holds none of the account's memory.
 
 ### 5. The owner is told
 
@@ -172,9 +197,9 @@ agents:
   schedule first fails or misses a time, and one when it works again. Failures
   in between send nothing. An alert that must be set up first does not reach the
   person who does not know that the agent stopped.
-- `agent_run.finished` gains the checks. `GET /v1/agent-runs/{id}` and the run
-  timeline show them, and a run list shows which successes were checked. A
-  platform tenant sees the outcome code only.
+- `agent_run.finished` and `GET /v1/agent-runs/{id}` gain the checks. A run list
+  shows which successes were checked (`outcome_check_status`), and the timeline
+  shows the `verifying` state. A platform tenant sees the outcome code only.
 
 ## Limits (`pkg/api/limits.go`)
 
@@ -200,17 +225,16 @@ Checks are behind the internal capability `agent-outcome-checks`, under
 off by default. Without the capability the `outcome_checks` key is refused.
 
 1. The two alert metrics and the email, under the existing `agents` capability.
-   They need no new run state and help every agent at once.
+   They need no new run state and help every agent at once. Built (faas#9403).
 2. Migration, the `verifying` state and SQL checks. Order: migration, apid,
-   agentd, then the switch.
+   agentd, then the switch. Built.
 3. `object` and `http` checks.
 4. `gregale agent check RUN_ID`, which tries the local checks against a finished
    run without starting the agent.
 5. A production test of each kind, then the capability for customers.
 
-faas#9367 must merge before step 2, since both change how a run ends. To go back
-to a release without `verifying`, turn the switch off and wait until no run is
-verifying, at most 30 minutes.
+To go back to a release without `verifying`, turn the switch off and wait until no
+run is verifying, at most 30 minutes.
 
 ## Tests that must exist
 
@@ -236,7 +260,7 @@ verifying, at most 30 minutes.
 - **One database answers one check at a time,** because `QueryReadOnly` allows
   one query per database. A Scale account that starts its 100,000 daily runs and
   checks all of them in one database has 0.86 s for each. This has not been
-  measured; step 2 measures it before the switch goes on.
+  measured; the production test measures it before customers get checks.
 - **A check on app data is only as useful as the agent's access to it.** A run has
   no network of its own. Today it can change an app only through a browser or
   sandbox session. Connections, the direct way, are switched off
@@ -269,3 +293,5 @@ verifying, at most 30 minutes.
 - **D3.** The account gets the email without setting up an alert, one per change.
 - **D4.** The alerts (step 1) ship before the checks and do not wait for
   faas#9367.
+- **D5 (2026-12-26).** Conversation turns and pull request comment requests skip
+  the checks and show `skipped`.

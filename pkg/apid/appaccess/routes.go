@@ -141,8 +141,11 @@ var routeActions = map[string]authz.OrgAction{
 	// A check after a release command with an unknown outcome (ADR-1448 amendment 1).
 	"POST /v1/deployments/{id}/release-outcome": authz.OrgActionDeployApp,
 	// Release diff (ADR-20261021101117).
-	"GET /v1/deployments/{id}/diff":             authz.OrgActionReadApp,
-	"GET /v1/deployments/{id}/diff/activations": authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/diff":                   authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/diff/activations":       authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,
+	"POST /v1/deployments/{id}/release-notes/summary": authz.OrgActionDeployApp,
 	// Release timeline (ADR-20261022120744).
 	"GET /v1/deployments/{id}/timeline":                        authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/rebuilds/{rebuild_id}":           authz.OrgActionReadApp,
@@ -219,8 +222,11 @@ var routeActions = map[string]authz.OrgAction{
 	// steer and replay them, as they deploy the code the runs execute.
 	// Binding a callback's webhook verification secret manages a secret. Run
 	// URLs name no app, so indirectlyAddressedApp resolves the run's app.
-	"POST /v1/apps/{slug}/workflows/{name}/runs":                             authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions":                   authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/workflows/{name}/runs":           authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions": authz.OrgActionDeployApp,
+	// A team runs the app's agents, as a deploy may.
+	"GET /v1/apps/{slug}/agent-teams":                                        authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                       authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/session-agents":                                     authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/workflows/run-starts/{name}":                        authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/workflows/runs":                                     authz.OrgActionReadApp,
@@ -334,6 +340,9 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/issue-ingest-tokens":                                                                           authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/issue-ingest-tokens":                                                                          authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}":                                                             authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/issue-browser-keys":                                                                            authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/issue-browser-keys":                                                                           authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}":                                                                authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/realtime/endpoints":                                                                            authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/realtime/endpoints/{id}":                                                                       authz.OrgActionManageAppSecurity,
 	"PATCH /v1/apps/{slug}/realtime/endpoints/{id}":                                                                     authz.OrgActionManageAppSecurity,

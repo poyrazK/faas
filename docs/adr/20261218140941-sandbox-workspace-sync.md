@@ -516,9 +516,9 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   between the two, kept in both, and a fork point, the source's manifest
   written just before `sandbox session fork` or the MCP fork tool forks a
   running session (four are kept). A fork carries both kinds along, so a fork
-  and its source, two forks, or a fork's fork find one. A paused session, or
-  a fork made through the bare API, has no fork point: every differing file
-  is then a conflict and the answer says `first`.
+  and its source, two forks, or a fork's fork find one. With neither, every
+  differing file is a conflict and the answer says `first`. (Amendment 17:
+  every fork has a fork point.)
 - **Where records live.** In the sandbox, as
   `/workspace/.gregale-sync-<uuid>/record.json.gz`: a name every released
   guest already leaves out of manifests, archives and diffs, so this needs no
@@ -531,8 +531,159 @@ session's file changes into another. Both run `pkg/sandboxtransfer`.
   most 50,000 files a side and sends at most 256 MiB, because a remote one
   runs in our MCP server; the CLI has the sync's limits. Both sessions must
   be readable by the caller's own credential.
-- **Not included.** Merging edits of one text file (the tool tells the agent
-  how to join them), empty directories, chunked large files, and the SDKs.
+- **Not included.** Merging edits of one text file and fork points of every
+  fork (amendment 17), empty directories and chunked large files
+  (amendment 18), and the SDKs (amendment 20).
+
+### Fork points from the guest, and merging (amendment 17, owner 2026-12-25)
+
+Only a fork that our CLI or MCP tool made of a running session had a starting
+point, and one line edited in both sandboxes stopped a transfer of the whole
+file.
+
+- **The fork's guest records its start.** vmmd already tells a restored fork
+  that it is one (`forked`), before any command of the fork runs. Its guest
+  then writes the fork point, whoever forked the session, running or paused.
+  Pausing and capturing are unchanged and cost nothing more. A fork that
+  starts from the disk alone is not told, and has none.
+- **Only what the capture held.** Programs of the source run on in the fork
+  and may write before the scan; recorded as the source's, such a write would
+  be hidden from a transfer. The resume hook keeps the clock it finds before
+  it steps it, and a file is recorded only when its change time is not later
+  and no directory above it was renamed since. While another process runs in
+  the hook, a second is taken off that clock, which is more than a guest runs
+  before it.
+- **What is not known is recorded too.** The guest lists the workspace before
+  it reads any file. A listed file it cannot vouch for goes to `unknown`, and
+  a directory that changed since the capture, which may have lost a file, to
+  `unknown_dirs`. A path that only one sandbox has, and that the record does
+  not rule out, is a conflict in either direction: it may be one side's new
+  file or the other's delete. A client's own mark, still made before a fork,
+  answers for these files, and for the directories when it is under 30
+  seconds old.
+- **Bounds.** A fork's start waits at most 300 ms for it; the scan ends after
+  30 s, 50,000 files or 2 GiB, and the fork then has none.
+- **Two forks of one session** each hold their own point. A file that both
+  list with one version is what they had in common, also when the forks were
+  made at different times. For a file the session changed in between, the
+  newest client mark both hold answers, so the guest keeps the marks; without
+  one it is a conflict.
+- **No clock orders the records.** Laptops, gateways and guests date them. A
+  transfer needs both sandboxes, so a pair record is always newer than a fork
+  point, and fork points are listed newest first.
+- **Merging.** As a sync does: a UTF-8 text file under 256 KiB edited in both
+  is merged by lines from the common version when the edits are apart and a
+  JSON file stays JSON. `--on-conflict from|to` decides only the files that do
+  not merge, so that settling one file does not undo the edits of another.
+  `--merge=false` (MCP `no_merge`) picks whole files. One transfer merges at
+  most 16 MiB of text, which it holds until it is sent. The source is not changed;
+  its version is what the two now agree on.
+- **The common version's text** is kept beside the records, `texts.json.gz`,
+  by hash and at most 8 MiB: by the guest at the fork, and by each transfer
+  for what it sent. A text that is not there leaves a conflict. Files that
+  commonly hold secrets (`.env`, keys, credentials) are never kept there, and
+  a text goes once no record lists it.
+- **Git.** A record's directory holds a `.gitignore` of `*`, so a repository
+  at `/workspace` does not see it.
+
+### Large files and empty directories in a transfer (amendment 18, owner 2026-12-25)
+
+- **Chunks.** As in a sync, a file of 256 KiB or more is sent as
+  content-defined chunks. The source lists its files' chunks, the target
+  names those it lacks after indexing its own version of each file, and the
+  source's chunk stream becomes the target's. The apply then builds each file
+  and checks its hash. A failed request is retried up to four times, and what
+  arrived is kept. A session that knows no chunks gets the files whole.
+- **The byte limit counts what is sent**, not the size of the files, so a
+  small edit of a large file passes it. A dry run reports whole sizes.
+- **Empty directories** follow the rule of a sync: made or removed when only
+  the source did it since the common point, and never removed when the target
+  has something in it. Records carry them (`dirs`, `omitempty`); a record
+  from before has none, so a directory is then only ever made. They stay
+  behind when `--only` is given or a session does not list directories.
+
+### Comparing forks (amendment 19, owner 2026-12-25)
+
+- `gregale sandbox session compare SOURCE [FORK...] [-- PROGRAM]` and
+  `gregale_compare_sandbox_forks` answer, for up to 16 forks
+  (`SandboxCompareForksMax`), what a transfer of each to the source would
+  change or conflict on, and the files more than one fork changed, with
+  whether they hold one version. It is a dry-run transfer per fork, four at a
+  time, so it says exactly what choosing a fork will do.
+- Without named forks, the source's running forks are compared. A paused one
+  is not resumed for it, because resuming bills.
+- A program runs in every fork at once, after the comparison, so its own
+  output files are not listed as the fork's work. A failing program is an
+  answer; only a fork that cannot be compared or run is an error, and it does
+  not hide the others. An interrupted comparison exits 130. An MCP call runs it for at most 60 seconds.
+- Nothing picks a winner: tests that pass say little of which change is best.
+
+### Transfers in the SDKs (amendment 20, owner 2026-12-25)
+
+- **One route, not three more planners.** `POST
+  /v1/sandboxes/{to}/files:transfer` on the session data plane runs
+  `pkg/sandboxtransfer` in gatewayd-internal, so Go (`Client.Transfer`),
+  TypeScript (`transferTo`) and Python (`transfer_to`) send one request and
+  cannot differ from the CLI in what they merge or refuse.
+- **Two tokens.** The target's session token is the call's credential, and
+  the body names the source with its own. Both must verify, for the sessions
+  named and one account; anything else answers as a missing session.
+- **Its reads and writes are calls of the same routes**, made in the process
+  over an `http.RoundTripper`, so each keeps its token check, plan limits,
+  traffic-security enrollment and implicit resume. The gateway reads no
+  database for it and keeps no file; the target's fresh token, if it resumed,
+  is on the answer.
+- **Bounds.** 50,000 files a side and 256 MiB sent, as an MCP call; 80
+  seconds, under the client's 90. A gateway runs two at once, since it holds
+  both file lists and the merged texts in memory, and one per account. The
+  next ones wait up to 20 seconds for a turn, then get 503 with
+  `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
+- The CLI and MCP tools keep running the transfer themselves: the CLI has
+  larger limits, and both work with gateways from before this route. (Changed
+  by amendment 22.)
+
+### Commits, both ways (amendment 21, owner 2026-12-30)
+
+A handoff brings the sandbox's commits back and works for repositories the
+sandbox cannot fetch (ADR-20261227143703 amendments 3 and 4). `--commits` on
+`session sync` and `sandbox dev` does the same.
+
+- **Off by default.** It sends a commit from this computer and makes a branch
+  in the local repository, which nobody who runs a sync today asked for.
+- **When.** After the files of every whole sync, so a watch brings a commit
+  with the next change; `sandbox dev` also at its end, and with a program once,
+  after it. A commit that changes no file raises no event and waits for the
+  next sync. Commits that fail to come make the command fail; the files stay.
+- **Taking them over.** The HEAD move used to refuse any HEAD but the one the
+  last sync left, so after `git reset gregale/<id>` the sandbox never followed
+  again. It now also moves on from a HEAD that is part of the local history,
+  which drops nothing. A sandbox branch with commits of its own is not moved.
+- **An agent's index and branch.** The move ran after every sync and reset the
+  index even with nothing to move, which unstaged what an agent had just added
+  and put it back on the local branch. It now does nothing when HEAD is at the
+  local commit already. Both changes apply without `--commits` too.
+- **Closing.** `sandbox dev` leaves its session running when commits stay
+  there (another branch, no shared history).
+- `--commits` does not go with `--only`, `--diff`, `--dry-run`,
+  `--show-conflicts`, `--direction push` or `--git=false`. Not in the MCP tool
+  or the SDKs.
+
+### Transfers skip the caller (amendment 22, owner 2026-12-30)
+
+`session transfer` and the MCP tool relayed the files, so bringing 30 MB from
+one sandbox to another took 26 seconds on a 1.5 MB/s uplink. They now ask the
+gateway first (`files:transfer`, amendment 20).
+
+- **The relay stays as the fallback**, on any failure of the direct call: a
+  gateway from before the route, a transfer over its limits or time, a busy
+  gateway. An error in the request itself is found again by the relay, which
+  names it as before. A caller that gave up does not start over.
+- **Starting over is safe.** The target takes changes only over the versions
+  the plan read, and keeps the chunks that arrived. If the gateway finished but
+  its answer was lost, the relay finds nothing left to bring.
+- **A dry run stays with the caller.** It moves only file lists and the small
+  files a merge reads, and its answer is complete where the gateway's lists
+  stop at 1,000 paths.
 
 ### Tool surfaces (slice 5b)
 

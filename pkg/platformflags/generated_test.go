@@ -80,6 +80,7 @@ func TestGeneratedFlagDefaultsFollowTier(t *testing.T) {
 // ungatedGeneratedFlags are capabilities whose generated flag gates nothing
 // by design, with the reason (ADR-20261023115741).
 var ungatedGeneratedFlags = map[string]string{
+	"agent-outcome-checks":      "outcome_checks is one key of an agent in gregale.yaml (ADR-20261225110748); apidserver agentOutcomeChecksAllowed checks the capability itself",
 	"canary-audience":           "audience is one field of the canary spec on the shared deploy routes; canaryAudienceReleased checks the capability itself",
 	"framework-profiles":        "detection runs inside the CLI's deploy and init flows; there is no request or daemon decision to gate",
 	"frozen-tier":               "operator performance switch (FAAS_FROZEN_TIER) with no customer-visible behaviour to release",

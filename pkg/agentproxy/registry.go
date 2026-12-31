@@ -28,6 +28,9 @@ type Registration struct {
 	// (ADR-20261220090000 §5), in place of the gateway's own addresses.
 	// Invalid leaves from those.
 	Egress netip.Addr
+	// Edge is how the VM's calls to the platform's own edge leave
+	// (ADR-20261230090000).
+	Edge EdgeRoute
 }
 
 // Slices maps agent tunnel addresses to the node slices they belong to:
@@ -59,12 +62,22 @@ type Registry struct {
 
 	mu   sync.Mutex
 	regs map[netip.Addr]Registration
+	// conns are the open connections of each VM (conns.go).
+	conns map[netip.Addr]map[*vmConn]struct{}
 
 	// LocalAddr reports whether an address is on one of the gateway's own
 	// interfaces. A registration's dedicated egress address must be: vmmd
 	// adds it to the namespace before registering. Nil refuses every
 	// dedicated address.
 	LocalAddr func(netip.Addr) bool
+
+	// frozen is open while a hand-off is under way, and handedOff is set
+	// once a successor serves (handoff.go); guarded by mu.
+	frozen    chan struct{}
+	handedOff bool
+	// onBrokerChange tells a draining predecessor about a new broker; set
+	// before the registry serves.
+	onBrokerChange func(netip.Addr, *BrokerSpec)
 }
 
 // NewRegistry is an empty registry for the tunnel's slices; a registration
@@ -73,7 +86,8 @@ func NewRegistry(slices Slices, ttl time.Duration, now func() time.Time) *Regist
 	if now == nil {
 		now = time.Now
 	}
-	return &Registry{slices: slices, ttl: ttl, now: now, regs: map[netip.Addr]Registration{}}
+	return &Registry{slices: slices, ttl: ttl, now: now, regs: map[netip.Addr]Registration{},
+		conns: map[netip.Addr]map[*vmConn]struct{}{}}
 }
 
 // ErrNotYourSlice refuses a peer that registers an address outside its own
@@ -88,15 +102,26 @@ var ErrEgressNotLocal = errors.New("the dedicated egress address is not on the g
 // Register adds or renews addr's registration on behalf of peer, the
 // node's tunnel address. A node registers only its own slice's VMs, never
 // its own address. egress, when valid, is the dedicated address the VM
-// leaves from; it must be a public IPv4 address on the gateway.
+// leaves from; it must be a public IPv4 address on the gateway. A new
+// broker cuts the VM's open connections to the hosts it or the last one
+// brokers.
 func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
 	egress netip.Addr) (Registration, error) {
+	return r.RegisterEdge(peer, addr, accountID, sandboxID, upstream, broker, egress, EdgeRoute{})
+}
+
+// RegisterEdge is Register with the VM's route to the platform's own edge.
+func (r *Registry) RegisterEdge(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
+	egress netip.Addr, edge EdgeRoute) (Registration, error) {
 	node, ok := r.slices.nodeOf(addr)
 	if !ok || node != peer || addr == node {
 		return Registration{}, ErrNotYourSlice
 	}
 	if accountID == "" || len(accountID) > 64 || sandboxID == "" || len(sandboxID) > 64 {
 		return Registration{}, fmt.Errorf("a registration needs an account and a sandbox of at most 64 bytes")
+	}
+	if err := edge.validate(); err != nil {
+		return Registration{}, err
 	}
 	if egress.IsValid() {
 		if err := api.ValidateStaticEgressIP(egress); err != nil {
@@ -110,15 +135,27 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 		}
 	}
 	r.mu.Lock()
+	if err := r.movingLocked(); err != nil {
+		r.mu.Unlock()
+		return Registration{}, err
+	}
+	before := r.regs[addr].Broker
 	if old, ok := r.regs[addr]; ok && old.Broker.Same(broker) {
 		// vmmd's renewal resends the broker: keep the one with its
 		// certificates (ADR-20261208174206 §5).
 		broker = old.Broker
 	}
 	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream,
-		Broker: broker, Egress: egress}
+		Broker: broker, Egress: egress, Edge: edge}
 	r.regs[addr] = reg
+	stale := r.staleConns(addr, broker)
 	r.mu.Unlock()
+	for _, c := range stale {
+		c.cut()
+	}
+	if r.onBrokerChange != nil && before != broker {
+		r.onBrokerChange(addr, broker.source())
+	}
 	return reg, nil
 }
 
@@ -128,8 +165,11 @@ func (r *Registry) Unregister(peer, addr netip.Addr) error {
 		return ErrNotYourSlice
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.movingLocked(); err != nil {
+		return err
+	}
 	delete(r.regs, addr)
-	r.mu.Unlock()
 	return nil
 }
 

@@ -28,6 +28,11 @@ type runFakeStore struct {
 	startURL   string
 	typed      []agentstore.SandboxDesktopRunTypedCredential
 	oneCallErr error
+	// stored, when set, is the run a read answers.
+	stored *agentstore.SandboxDesktopRun
+	// retained are the snapshots runs renewed, and for how long.
+	retained     []string
+	snapshotGone bool
 }
 
 func (f *runFakeStore) CreateSandboxDesktopRun(_ context.Context, _, _, _ string, req api.SandboxDesktopRunRequest,
@@ -45,7 +50,21 @@ func (f *runFakeStore) CreateSandboxWithRun(_ context.Context, a agentstore.Sand
 	return agentstore.Sandbox{ID: "sbx-new", AccountID: a.AccountID, State: agentstore.SandboxQueued, Browser: a.Browser}, "run-1", nil
 }
 
+func (f *runFakeStore) RetainSandboxSnapshot(_ context.Context, _, id string, until time.Time) error {
+	if f.snapshotGone {
+		return agentstore.ErrSnapshotUnavailable
+	}
+	f.retained = append(f.retained, id+" "+until.UTC().Format(time.RFC3339))
+	return nil
+}
+
 func (f *runFakeStore) GetSandboxDesktopRun(_ context.Context, accountID, sessionID, id string) (agentstore.SandboxDesktopRun, error) {
+	if f.stored != nil {
+		if f.stored.AccountID != accountID || f.stored.SessionID != sessionID || f.stored.ID != id {
+			return agentstore.SandboxDesktopRun{}, agentstore.ErrNotFound
+		}
+		return *f.stored, nil
+	}
 	req := f.created[len(f.created)-1]
 	return agentstore.SandboxDesktopRun{ID: id, SessionID: sessionID, AccountID: accountID, State: api.SandboxDesktopRunQueued, Goal: req.Goal,
 		View: req.View, Confirm: req.Confirm, StartURL: f.startURL}, nil

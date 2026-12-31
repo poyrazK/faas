@@ -6,6 +6,7 @@
 Environment=FAAS_EXECUTION_DISPATCH=1
 Environment=FAAS_SCHEDD_EXECUTION_DISPATCH_CONCURRENCY={{ faas_code_runs_concurrency | int }}
 Environment=FAAS_EXECUTION_KERNEL_DIGEST={{ faas_code_runs_kernel_digest }}
+Environment=FAAS_EXECUTION_STARTUP_CPU_BOOST={{ '1' if (faas_code_runs_startup_cpu_boost | default(false) | bool) else '0' }}
 {% if faas_execution_template_account_id | default('') | length > 0 %}
 Environment=FAAS_EXECUTION_TEMPLATE_CAPTURE=1
 Environment=FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID={{ faas_execution_template_account_id }}

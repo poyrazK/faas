@@ -60,6 +60,8 @@ type backgroundCommand struct {
 	timedOut    bool
 	// reseedOnFork: the command gets SIGUSR2 in each fork of the session.
 	reseedOnFork bool
+	// awake is set for a keep_awake command (sandbox_awake.go).
+	awake *commandAwake
 
 	// inTurn admits one exec_input at a time; a call waits for its turn no
 	// longer than one write may take. linePending is guarded by it.
@@ -174,7 +176,7 @@ func (c *sandboxCommands) launchLocked(spec sandboxCommandSpec, req sandboxproto
 		key: req.CommandKey, requestHash: fingerprint, limits: spec.limits,
 		stdout: newOutputRing(req.MaxOutputBytes), stderr: newOutputRing(req.MaxOutputBytes),
 		exited: make(chan struct{}), done: make(chan struct{}),
-		inTurn: make(chan struct{}, 1), reseedOnFork: req.ReseedOnFork}
+		inTurn: make(chan struct{}, 1), reseedOnFork: req.ReseedOnFork, awake: newCommandAwake(req, started)}
 	c.byID[cmd.handle] = cmd
 	c.order = append(c.order, cmd.handle)
 	c.emitLocked(api.SandboxEvent{Type: api.EventCommandStarted, Handle: cmd.handle, Service: req.ServiceName})
@@ -227,6 +229,7 @@ func (b *backgroundCommand) run(timeout time.Duration, c *sandboxCommands, servi
 				n, err := s.r.Read(buf)
 				if n > 0 {
 					_, _ = s.ring.Write(buf[:n])
+					b.awake.touch(c.now())
 				}
 				if err != nil {
 					return
@@ -274,7 +277,7 @@ func (b *backgroundCommand) run(timeout time.Duration, c *sandboxCommands, servi
 }
 
 func (b *backgroundCommand) info() sandboxproto.Command {
-	out := sandboxproto.Command{Handle: b.handle, Argv: b.argv, Running: true, TTY: b.tty, StartedAtUnix: b.started.UnixMilli()}
+	out := sandboxproto.Command{Handle: b.handle, Argv: b.argv, Running: true, TTY: b.tty, KeepAwake: b.awake.on(), StartedAtUnix: b.started.UnixMilli()}
 	select {
 	case <-b.done:
 		code := b.exit.code
@@ -377,6 +380,8 @@ func (c *sandboxCommands) signalFork() int {
 	n := 0
 	for _, handle := range c.order {
 		cmd := c.byID[handle]
+		// A fork is billed on its own: nobody agreed to keep it awake.
+		cmd.awake.drop()
 		select {
 		case <-cmd.done:
 			continue
@@ -514,6 +519,7 @@ func (c *sandboxCommands) input(req sandboxproto.Request) (any, error) {
 			return nil, sandboxError(sandboxproto.CodeInternal, "resize %s: %s", cmd.handle, err.Error())
 		}
 	}
+	cmd.awake.touch(c.now())
 	data := req.Input
 	if cmd.tty {
 		if req.CloseInput {

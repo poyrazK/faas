@@ -12,6 +12,8 @@
 //   GET  /sse         three server-sent events, then closes
 //   GET  /egress      tries a fixed set of outbound connections (never a
 //                     caller-chosen target) and reports which connected
+//   GET  /sandbox?session=ID  connects to a sandbox session that lets this
+//                     app in, at ID.sandbox.internal:8080, and reports it
 //   GET  /entropy     16 fresh random bytes and the guest clock, to prove
 //                     restored instances reseed their RNG and step the clock
 //   GET  /ready       readiness for a gregale.yaml health override
@@ -26,6 +28,8 @@
 //   GET  /outbound?integration=ID&route=echo|denied  calls a managed outbound
 //                     integration through GREGALE_OUTBOUND_URL on a fixed path
 //                     (never a caller-chosen target) and reports the answer
+//   *    /forwarded/* a sandbox forward rule's endpoint: answers the method, the
+//                     body and the Gregale-* headers it received
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
 //   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
@@ -57,14 +61,17 @@
 //                     headers; customer names the platform tenant the call
 //                     serves in X-Gregale-AI-Customer; context and run name
 //                     an agent context package (X-Gregale-Agent-Context) and
-//                     a context run (X-Gregale-Context-Run). model=NAME calls
+//                     a context run (X-Gregale-Context-Run); mission tags
+//                     the call with an agent mission. model=NAME calls
 //                     another model; case=stream reads a streamed answer and
 //                     case=store sends a field Gregale models refuse
 //   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
 //                     landed in each arm, with the control and candidate
-//                     assignments and one unmeasured one
+//                     assignments and one unmeasured one; &finish=1 also
+//                     makes each measured task's call and reports it
+//                     completed, answering how many finished
 //   GET  /ai-rollout?rollout=ID&op=call&task=ID  makes the task's AI call
 //                     through the canary's prompt on the task's route
 //   GET  /ai-rollout?rollout=ID&op=outcome&task=ID&event=ID&status=completed|failed
@@ -412,7 +419,7 @@ async function rolloutHelper(method, rollout, task, suffix, body) {
 // arms they landed in. Nine in ten tasks stay outside a canary ("normal"),
 // so a journey asks for a batch and uses the measured ones; normal is the
 // batch's last unmeasured assignment.
-async function enrollRollout(rollout, count) {
+async function enrollRollout(rollout, count, finish) {
   const out = { configured: true, enrolled: 0, arms: {}, measured: [] };
   for (let i = 0; i < count; i++) {
     const r = await rolloutHelper("PUT", rollout, randomUUID(), "");
@@ -431,12 +438,25 @@ async function enrollRollout(rollout, count) {
       out.normal = r.body;
     }
   }
+  if (finish) {
+    const done = await Promise.all(out.measured.map((a) => finishTask(rollout, a.task_id)));
+    out.finished = done.filter((r) => r.status === 204).length;
+    out.failure ??= done.find((r) => r.status !== 204);
+  }
   return out;
+}
+
+// finishTask makes a task's call and reports it completed with good quality;
+// it answers with the step that failed, or the outcome's 204.
+async function finishTask(rollout, task) {
+  const call = await rolloutHelper("POST", rollout, task, "/call", {});
+  if (call.status !== 200) return call;
+  return rolloutHelper("PUT", rollout, task, "/outcome", { event_id: randomUUID(), status: "completed", quality_passed: true });
 }
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens, customer, context, run, model, variant) {
+async function callAI(maxTokens, customer, context, run, model, variant, mission) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
@@ -452,6 +472,7 @@ async function callAI(maxTokens, customer, context, run, model, variant) {
   if (customer) headers["x-gregale-ai-customer"] = customer;
   if (context) headers["x-gregale-agent-context"] = context;
   if (run) headers["x-gregale-context-run"] = run;
+  if (mission) headers["x-gregale-ai-tags"] = `mission=${mission}`;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -504,6 +525,16 @@ const server = http.createServer((req, res) => {
       path: url.pathname,
       authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
     });
+  }
+  if (url.pathname === "/forwarded" || url.pathname.startsWith("/forwarded/")) {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => json(res, 200, {
+      forwarded: Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("gregale-"))),
+      method: req.method,
+      body: body.slice(0, 200),
+    }));
+    return;
   }
   switch (url.pathname) {
     case "/":
@@ -640,6 +671,18 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
+    case "/sandbox": {
+      // Only a sandbox session's own private name, on the journey's port.
+      const session = url.searchParams.get("session") || "";
+      if (!uuidPattern.test(session)) return json(res, 400, { error: "session must be a UUID" });
+      const call = http.get({ host: `${session}.sandbox.internal`, port: 8080, path: "/", timeout: 15000 }, (answer) => {
+        let body = "";
+        answer.on("data", (c) => (body += c)).on("end", () => json(res, 200, { connected: true, body: body.slice(0, 200) }));
+      });
+      call.once("timeout", () => call.destroy(new Error("timeout")));
+      call.once("error", (err) => json(res, 200, { connected: false, error: err.code || err.message }));
+      return;
+    }
     case "/outbound": {
       const integration = url.searchParams.get("integration") || "";
       const route = url.searchParams.get("route") || "";
@@ -665,7 +708,7 @@ const server = http.createServer((req, res) => {
         if (!(Number.isInteger(count) && count >= 1 && count <= 50)) {
           return json(res, 400, { error: "count must be 1 to 50" });
         }
-        enrollRollout(rollout, count).then((out) => json(res, 200, out));
+        enrollRollout(rollout, count, q.get("finish") === "1").then((out) => json(res, 200, out));
         return;
       }
       if (op === "call") {
@@ -693,7 +736,11 @@ const server = http.createServer((req, res) => {
       if (model && !/^[a-z0-9][a-z0-9._\/-]{0,127}$/.test(model)) {
         return json(res, 400, { error: "model must be a model name" });
       }
-      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"))
+      const mission = url.searchParams.get("mission") || "";
+      if (mission && !uuidPattern.test(mission)) {
+        return json(res, 400, { error: "mission must be a UUID" });
+      }
+      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"), mission)
         .then((out) => json(res, 200, out));
       return;
     }

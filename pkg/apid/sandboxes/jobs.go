@@ -223,7 +223,8 @@ func (h *Handler) prepareJobPlan(r *http.Request, acct state.Account, req *agent
 			}
 		}
 	}
-	req.EffectiveNetwork = &api.SandboxNetwork{Mode: admission.NetworkMode, Allow: admission.EgressAllow, Deny: admission.EgressDeny}
+	network := networkView(admission.NetworkMode, admission.EgressAllow, admission.EgressDeny, admission.EgressReportAllow, admission.EgressReportDeny)
+	req.EffectiveNetwork = &network
 	if admission.EgressProxyID != "" {
 		req.EffectiveNetwork.EgressProxy = req.Network.EgressProxy
 	}
@@ -389,6 +390,7 @@ func (h *Handler) rerunJob(r *http.Request, acct state.Account, origin, key stri
 	input.WorkflowRunID = ""
 	input.RerunOf = original.ID
 	input.WorkspaceSource = nil
+	input.GitHubEvent = rerunGitHubEvent(&original)
 	if input.SnapshotID == "" {
 		checkout := original.Progress.Checkout
 		if checkout == nil || !canonicalSandboxSHA(checkout.CommitSHA) {

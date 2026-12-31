@@ -962,6 +962,8 @@ jobs:
           SEAL_DOMAIN_EDGE_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_AGE_RECIPIENT }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY }}
           SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT }}
+          SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY }}
+          SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT }}
           SEAL_DOMAIN_NEON_AGE_KEY: ${{ secrets.SEAL_DOMAIN_NEON_AGE_KEY }}
           SEAL_DOMAIN_NEON_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_NEON_AGE_RECIPIENT }}
           SEAL_DOMAIN_CONSUMER_AGE_KEY: ${{ secrets.SEAL_DOMAIN_CONSUMER_AGE_KEY }}
@@ -1062,6 +1064,12 @@ jobs:
           # POSTGRES_COMPUTE_DAEMON_ROLES_ENABLED is true.
           if [[ -f scripts/ci/compute_db_roles.py ]]; then
             python3 -I scripts/ci/compute_db_roles.py verifiers "$work/vars.yml"
+          fi
+          # The production manifest routes the log archive; a stale bucket in the
+          # operator variables would outrank it. A release cut before the script
+          # keeps the operator's.
+          if [[ -f scripts/ci/log_archive_vars.sh ]]; then
+            bash scripts/ci/log_archive_vars.sh "$work/vars.yml" "$CANONICAL_ROOT/production-manifest.yaml"
           fi
           printf '%s\n' "$COMPUTE_SSH_KEY" > "$work/ssh-key"
           printf '%s\n' "$COMPUTE_KNOWN_HOSTS" > "$work/known_hosts"
@@ -2147,6 +2155,8 @@ jobs:
           SEAL_DOMAIN_EDGE_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_AGE_RECIPIENT }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY }}
           SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_EDGE_TLS_AGE_RECIPIENT }}
+          SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY: ${{ secrets.SEAL_DOMAIN_PREVIEW_TLS_AGE_KEY }}
+          SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT }}
           SEAL_DOMAIN_NEON_AGE_KEY: ${{ secrets.SEAL_DOMAIN_NEON_AGE_KEY }}
           SEAL_DOMAIN_NEON_AGE_RECIPIENT: ${{ secrets.SEAL_DOMAIN_NEON_AGE_RECIPIENT }}
           SEAL_DOMAIN_CONSUMER_AGE_KEY: ${{ secrets.SEAL_DOMAIN_CONSUMER_AGE_KEY }}
@@ -2261,6 +2271,12 @@ jobs:
           # manifest, read from the host and checked against the release
           # manifest's hash.
           scripts/ci/unit_deploy.sh host-manifest "$work/host-state.json" "$work/production-manifest.yaml"
+          # The production manifest routes the log archive; a stale bucket in the
+          # operator variables would outrank it. A release cut before the script
+          # keeps the operator's.
+          if [[ -f scripts/ci/log_archive_vars.sh ]]; then
+            bash scripts/ci/log_archive_vars.sh "$work/vars.yml" "$work/production-manifest.yaml"
+          fi
           remote="$(scripts/ci/unit_deploy.sh host-stage "$UNITS_DIR/tools/deployctl")"
           # The SLO gate ignores alerts that were already firing before this.
           {

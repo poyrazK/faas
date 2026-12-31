@@ -2,6 +2,7 @@ package githubd
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -65,17 +66,30 @@ func sandboxJobCheckPayload(check agentstore.SandboxJobPullRequestCheck, job *ag
 		fmt.Fprintf(&b, "- Job: `%s`\n", check.JobID)
 	}
 	if job != nil {
+		if c := job.Progress.Checkout; c != nil && check.Event == agentstore.SandboxJobEventPullRequest && c.CommitSHA != "" && c.CommitSHA != check.HeadSHA {
+			fmt.Fprintf(&b, "- Tested as merged into the base branch: %s\n", c.CommitSHA)
+		}
 		writeSandboxJobCheckResults(&b, job)
-		fmt.Fprintf(&b, "\nRead the logs with the Gregale CLI:\n\n```\ngregale sandbox job logs %s\n```\n", check.JobID)
+		out.DetailsURL = DashboardSandboxJobURL(check.JobID)
+		fmt.Fprintf(&b, "\n[Read the logs on Gregale](%s), or with the CLI:\n\n```\ngregale sandbox job logs %s\n```\n", out.DetailsURL, check.JobID)
 	}
 	if check.WorkflowRunID != "" {
 		fmt.Fprintf(&b, "- Workflow run: `%s`\n", check.WorkflowRunID)
 	}
 	if pipeline != nil {
-		writeSandboxPipelineStages(&b, pipeline)
+		out.DetailsURL = DashboardSandboxJobURL(writeSandboxPipelineStages(&b, pipeline))
 	}
 	out.Output = &checkRunOutput{Title: title, Summary: b.String()}
 	return out, true
+}
+
+// DashboardSandboxJobURL is the dashboard page with a job's steps and logs. Only
+// the account that owns the job can read it.
+func DashboardSandboxJobURL(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "https://" + PlatformDomain() + "/dashboard/sandbox-jobs/" + url.PathEscape(id)
 }
 
 // neverApplied reports a run its trigger turned out not to cover: the pull
@@ -93,10 +107,13 @@ var sandboxJobCheckReasons = map[string][2]string{
 	agentstore.SandboxJobPullRequestTriggerRemoved:    {"Trigger removed", "The trigger was removed before the job started."},
 	agentstore.SandboxJobPullRequestDisabled:          {"GitHub jobs are off", "Gregale turned off jobs on GitHub events before this one started."},
 	agentstore.SandboxJobPullRequestFork:              {"Forks do not run", "The pull request comes from a fork. Gregale does not run a fork's code in your account. To test it, push its commits to a branch of this repository and open a pull request from there."},
-	agentstore.SandboxJobPullRequestDefinitionSecrets: {"The definition uses secrets", "The saved definition now uses secrets, and jobs that GitHub starts cannot have any. Remove them from the definition, or remove its trigger."},
+	agentstore.SandboxJobPullRequestDefinitionSecrets: {"The definition uses secrets", "The saved definition, or a stage of its pipeline, uses secrets that the trigger does not allow. Pull requests never get secrets. Remove them, or use a trigger that runs only on pushes and a schedule."},
+	api.CodeSandboxJobSecretUnavailable:               {"A secret is missing", "A secret of the saved definition does not exist or was revoked. Set it again, then re-run this Check."},
 	agentstore.SandboxJobPullRequestRunLimit:          {"Too many waiting runs", "The account reached its limit for GitHub runs that wait to start. Re-run this Check when earlier runs have finished."},
 	agentstore.SandboxJobPullRequestGitHubUnavailable: {"Could not read GitHub", "Gregale could not read the commit's state from GitHub, so the job did not start. The commit was not tested. Re-run this Check to try again."},
 	agentstore.SandboxJobPullRequestNoCapacity:        {"No capacity", "Gregale had no capacity to start the job. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
+	agentstore.SandboxJobPullRequestMergeConflict:     {"Merge conflict", "The job tests the pull request as merged into its base branch, and the two conflict. Resolve the conflict and push."},
+	agentstore.SandboxJobPullRequestMergeUnknown:      {"No merge result", "The job tests the pull request as merged into its base branch, and GitHub gave no merge result. Re-run this Check to try again."},
 	agentstore.SandboxJobPullRequestBranchDeleted:     {"Branch deleted", "The branch was deleted before the job started."},
 	"job_unavailable":                                 {"The job is gone", "Gregale lost the job's record. This is a problem at Gregale, not in the commit. Re-run this Check to try again."},
 	"job_cancelled":                                   {"Cancelled", "The job was cancelled."},
@@ -113,6 +130,9 @@ var sandboxJobCheckReasons = map[string][2]string{
 }
 
 func sandboxJobCheckVerdict(check agentstore.SandboxJobPullRequestCheck, job *agentstore.SandboxJob) (string, string) {
+	if check.Reason == agentstore.SandboxJobPullRequestPathsUnchanged {
+		return "Nothing to test", "The commit changes no file that the job is set to test, so it did not run. Re-run this Check to run it anyway."
+	}
 	if check.Result == agentstore.SandboxJobPullRequestSuccess {
 		return "Passed", "The job passed."
 	}

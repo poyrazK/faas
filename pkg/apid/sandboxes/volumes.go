@@ -105,7 +105,7 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	v, err := store.CreateSandboxNamedVolume(r.Context(), agentstore.SandboxNamedVolumeCreate{AccountID: acct.ID, Name: body.Name,
 		SizeGB: body.SizeGB, Labels: body.Labels, FromVersion: body.FromVersion,
-		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()], MaxSizeGB: api.SandboxVolumeMaxGB[acct.Plan.PlanIndex()]})
+		Max: api.SandboxNamedVolumesMax[acct.Plan.PlanIndex()], MaxSizeGB: api.SandboxNamedVolumeMaxGB[acct.Plan.PlanIndex()]})
 	if err != nil {
 		api.WriteProblem(w, h.volumeProblem(acct, "sandbox.volume.create", body.Name, err))
 		return
@@ -117,7 +117,7 @@ func (h *Handler) CreateVolume(w http.ResponseWriter, r *http.Request, acct stat
 // volumeCreateProblem checks a volume's name, size, labels and the plan.
 func volumeCreateProblem(acct state.Account, body api.CreateSandboxVolumeRequest) *api.Problem {
 	idx := acct.Plan.PlanIndex()
-	switch maxGB := api.SandboxVolumeMaxGB[idx]; {
+	switch maxGB := api.SandboxNamedVolumeMaxGB[idx]; {
 	case api.SandboxNamedVolumesMax[idx] == 0:
 		return api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumesMax", 0, 1)
 	case !api.ValidSandboxVolumeName(body.Name):
@@ -125,7 +125,7 @@ func volumeCreateProblem(acct state.Account, body api.CreateSandboxVolumeRequest
 	case body.SizeGB < 0, body.SizeGB == 0 && body.FromVersion == "":
 		return api.ErrValidation("size_gb must be at least 1")
 	case body.SizeGB > maxGB:
-		return api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", maxGB, body.SizeGB)
+		return api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumeMaxGB", maxGB, body.SizeGB)
 	}
 	return resourcelabels.Problem(labels.Change{Set: body.Labels}.Validate())
 }
@@ -194,8 +194,8 @@ func (h *Handler) GrowVolume(w http.ResponseWriter, r *http.Request, acct state.
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if maxGB := api.SandboxVolumeMaxGB[acct.Plan.PlanIndex()]; body.SizeGB > maxGB {
-		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxVolumeMaxGB", maxGB, body.SizeGB))
+	if maxGB := api.SandboxNamedVolumeMaxGB[acct.Plan.PlanIndex()]; body.SizeGB > maxGB {
+		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxNamedVolumeMaxGB", maxGB, body.SizeGB))
 		return
 	}
 	ref := r.PathValue("id")
@@ -340,6 +340,10 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 		return api.ErrSandboxVolumeRWAttached()
 	case errors.Is(err, agentstore.ErrNamedVolumeCopying):
 		return api.ErrSandboxVolumeCopying()
+	case errors.Is(err, agentstore.ErrNamedVolumeUploading):
+		return api.ErrSandboxVolumeUploading()
+	case errors.Is(err, agentstore.ErrNamedVolumeUnsaved):
+		return api.ErrSandboxVolumeUnsaved()
 	case errors.Is(err, agentstore.ErrNamedVolumeTwice):
 		return api.ErrValidation("a session attaches a volume once; two of its volumes name the same one, by name and by ID")
 	case errors.Is(err, agentstore.ErrNamedVolumeNoVersion):
@@ -354,7 +358,7 @@ func namedVolumeStoreProblem(err error) *api.Problem {
 
 func volumeView(v agentstore.SandboxNamedVolume) api.SandboxVolume {
 	out := api.SandboxVolume{ID: v.ID, Name: v.Name, SizeGB: v.SizeGB, WriterSandboxID: v.WriterSessionID,
-		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, StoredBytes: v.StoredBytes,
+		VersionRequestedAt: v.VersionRequestedAt, CopyFromVersion: v.CopyFromVersionID, PendingUploads: v.PendingUploads, StoredBytes: v.StoredBytes,
 		Labels: v.Labels, CreatedAt: v.CreatedAt}
 	if v.LatestVersion != nil {
 		lv := versionView(*v.LatestVersion)

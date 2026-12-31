@@ -1,9 +1,10 @@
-# Add your agent to a website or app
+# Add your agent to a website, app, Slack or Discord
 
 `gregale agent create` prints one line that puts your agent on a site
 ([Put an agent on your website](deploy-ai-agent.md#put-an-agent-on-your-website)).
 This page says where that line goes in common site builders, and how to use the
-agent in React, Next.js, desktop and mobile apps.
+agent in React, Next.js, desktop and mobile apps, Slack, Discord and other AI
+apps.
 
 ```html
 <script src="https://<your-app-url>/agent.js" data-label="Ask us" defer></script>
@@ -171,7 +172,100 @@ Open the agent's URL in a webview: it is a full chat page.
 For a chat screen of your own, call the agent's HTTP route instead: see "Build
 your own interface" in the README in your agent's directory.
 
-## When it does not show
+## Slack
+
+In the agent's directory, run:
+
+```bash
+gregale agent connect slack
+```
+
+1. Open the link it prints, choose your workspace and press **Create**. The
+   name, permissions and address are filled in.
+2. Press **Install to Workspace**.
+3. Paste the **Signing Secret** (under **Basic Information**) and the **Bot User
+   OAuth Token** (under **OAuth & Permissions**) into the command. It stores both
+   as secrets of your app.
+
+Then type `/invite @YourAgent` in a channel and ask `@YourAgent what do you
+know?`, or write to it directly. The agent reads the thread it is asked in, so a
+thread is one conversation. It answers only when mentioned, and it never
+notifies a channel.
+
+If it stays silent, open **Event Subscriptions** in the Slack app and press
+**Verify** or **Retry** next to the Request URL.
+
+In a script, set `SLACK_SIGNING_SECRET` and `SLACK_BOT_TOKEN` first.
+
+## Discord
+
+```bash
+gregale agent connect discord
+```
+
+1. Create an app in Discord's developer portal, at the link it prints.
+2. Open **Bot**, press **Reset Token** and paste the token into the command. It is
+   used once and not stored.
+3. Open the link the command prints at the end and add the app to your server.
+
+People then write `/ask` and a question in any channel. Each `/ask` stands alone:
+the agent does not see the messages around it. In a script, set
+`DISCORD_BOT_TOKEN` first.
+
+## Claude, ChatGPT, Cursor and other AI apps
+
+```bash
+gregale agent connect mcp
+```
+
+This deploys the agent with an MCP address, `https://<your-app-url>/mcp`. Anyone who
+adds it to an AI app can search and read what your agent knows, from there:
+
+- **Claude and ChatGPT:** add a custom connector with that address and no sign-in.
+  Your plan or workspace must allow custom connectors.
+- **Claude Code:** `claude mcp add --transport http support https://<your-app-url>/mcp`
+- **Cursor and others:** `{"mcpServers": {"support": {"url": "https://<your-app-url>/mcp"}}}`
+
+The AI app uses its own model, so this costs you no model calls. **Anyone with
+the address can read everything in `knowledge/`.** To offer a function from
+`tools.js` too, add `public: true` to it and check its input. An error it
+throws reaches them without its message.
+
+The README in your agent's directory says how to disconnect each one.
+
+## Hand a chat over to a person
+
+```bash
+gregale agent connect handoff
+```
+
+When the agent cannot help, or a visitor asks for a person, it asks for their
+email address and, once they allow it, sends you the chat. It goes to your
+account's email address, and your reply goes to the visitor. For a Slack
+channel, connect Slack first and add `--to '#support'`. For another address, add
+`--to` and a `--from` on a domain you verified for [email](email.md).
+
+## See what it could not answer
+
+```bash
+gregale agent connect questions
+gregale agent questions
+```
+
+The first command makes the agent save what visitors ask on your site. It is
+off until you run it, the chat tells visitors while it is on, and everything is
+deleted before it is 30 days old. The second command lists the questions the
+agent could not answer, so you can add the answers to `knowledge/` and deploy.
+It needs a paid plan, because the questions are kept in a
+[bucket](object-storage.md).
+
+## Let it book, cancel or refund
+
+Give a tool in the agent's `tools.js` `approve: true`. The chat then shows the
+visitor what it is about to do, and the tool runs only after they press
+**Allow**. The agent's `README.md` has an example.
+
+## When it does not show on your site
 
 | What you see | What to do |
 |---|---|

@@ -110,3 +110,35 @@ repeated.
   `snapshotting`. If a deletion or the watchdog retired it, the capture is not
   published.
 - Deploy primes and ordinary parks still capture under the lock.
+
+## Amendment 2026-12-29: a hook that keeps rejecting restores holds the recapture
+
+An app's `after_restore` hook (ADR-348) can reject every restore. On
+2026-12-29 one production app, whose database had been deleted, answered 503
+to each hook call. Every visit cost three VM starts: the rejected restore, the
+cold boot that served the request, and a clean recapture whose snapshot the
+next restore was rejected with. At one visit every
+15 minutes that was 96 rejected restores and 96 useless snapshots a day.
+
+- schedd counts, per deployment, the restores in a row that ended in
+  `after_restore_failed` (ADR-349). Restores that overlap count once, so a
+  burst during a short fault is one rejection. The first `RestoreHookFreeRecaptures` (2)
+  are recaptured at once, as before. After that the recapture waits
+  15 minutes, doubling with each further rejection up to 6 hours. The park
+  still destroys the used instance and never captures it. A warm capture
+  (ADR-070) waits out the same hold.
+- Meanwhile the app cold-boots, as it already did after each rejection
+  (ADR-005), without the failed restore first.
+- The hold ends when a restore succeeds, or when the deployment boots with
+  other configuration than the rejected restores had (a changed variable,
+  secret or project config, inherited ones included). That releases its
+  queued recaptures on every node. A new deployment starts without one. It is in
+  memory, so a schedd restart forgets it.
+- The queue is keyed by deployment as well as app and node, so in a traffic
+  split a held deployment does not displace the other one's recapture.
+- A cold boot until the held recapture lands is the app's doing, so it
+  reports `snapshot_grace` and stays out of the platform wake SLO, as the rejected
+  restores did.
+- The metric gains the outcome `held`: a park that queued a recapture behind
+  a hold. Customers keep seeing `after_restore_failed` on the wake timeline
+  of each rejected restore (ADR-350).

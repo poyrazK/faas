@@ -154,9 +154,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · Too many requests; API rate limit reached; Too many event batches
-
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+HTTP 429 Too Many Requests · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `app_admission_unavailable`
 
@@ -965,6 +963,12 @@ HTTP 503 Service Unavailable
 Gregale could not start your new release to check it; your current release keeps serving
 
 See [Container compatibility](container-compatibility.md), [Troubleshooting](troubleshooting.md).
+
+### `desktop_run_batches_unavailable`
+
+HTTP 503 Service Unavailable · Desktop run batches are not available
+
+See [Give a desktop a goal](desktop-runs.md).
 
 ### `dev_debug_not_developer_environment`
 
@@ -2246,6 +2250,10 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
+
 ### `issue_compound_alert_revision_conflict`
 
 HTTP 409 Conflict · Policy changed
@@ -3096,7 +3104,7 @@ HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, R
 
 ### `outbound_ai_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable · AI integrations unavailable
 
 ### `outbound_ai_user_invalid`
 
@@ -4820,9 +4828,29 @@ A platform problem stopped the release task; your release command did not cause 
 
 See [Deploys](deploys.md), [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
+### `release_ingress_mismatch`
+
+HTTP 409 Conflict · Releases use different public proxies
+
+To change the proxy, move all traffic at once: deploy with `--rollout immediate`, or give a waiting release 100% of the traffic. To keep the canary, deploy the same primary_ingress companion and port as the serving release.
+
+See [Application companions](companions.md#changing-the-proxy).
+
 ### `release_not_parked`
 
 HTTP 409 Conflict · Release cannot be scheduled
+
+### `release_notes_commits_unavailable`
+
+HTTP 409 Conflict · No commits to summarize
+
+### `release_notes_model_required`
+
+HTTP 422 Unprocessable Entity · AI model needed
+
+### `release_notes_summary_limit`
+
+HTTP 429 Too Many Requests · Daily summary limit reached
 
 ### `release_outcome_uncertain`
 
@@ -5272,11 +5300,29 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_desktop_run_unavailable`
+
+HTTP 503 Service Unavailable · Browser runs are not available; Desktop runs are not available; Run files are not available
+
+See [Give a desktop a goal](desktop-runs.md).
+
+### `sandbox_directory_not_empty`
+
+The response's `title` and `detail` describe the failure.
+
+See [Share a folder between sandbox sessions](sandbox-folders.md).
+
 ### `sandbox_docker_unavailable`
 
 HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `sandbox_previews_off`
 

@@ -91,6 +91,7 @@ type VMRequest struct {
 	BuildDependencyDigest string      `json:"build_dependency_digest,omitempty"`
 	PublicBuildURLs       map[string]string
 	DockerfileBuild       *api.DockerfileBuildOptions // Compose build.args/target (ADR-20261019142544)
+	FunctionImage         *api.FunctionImage          // what a function adds to its runtime base (ADR-20261225170000)
 	GoCommand             string                      // cmd/<name> a Go module build compiles (ADR-20261025134512)
 	// BuildSecrets is the ciphertext of the app secrets the build mounts
 	// (ADR-20261022185329); vmmd opens it into the builder VM.
@@ -113,6 +114,9 @@ type VMRequest struct {
 	Function               bool // handler build; allows markerless Node/Python sources
 	SharedRuntime          bool // container app built on a shared runner base (H10-140)
 	NextStandalone         bool // build Next.js apps with standalone output (ADR-20261124160000)
+	// NextDeploymentID is the ID a Next.js build stamps on its own requests,
+	// or "" for none (ADR-20261225160000).
+	NextDeploymentID string
 	// NodeTrace lists the node_modules files a Node app's StartCommand
 	// (the app's own, "" for Railpack's) and ReleaseCommand load
 	// (ADR-20261130205742).
@@ -226,6 +230,7 @@ type BuildOutcome struct {
 	PublicBuildURLsSHA256 string
 	DockerfileBuildSHA256 string
 	GoCommand             string // the Go command the guest built; empty from older guests
+	FunctionImageSHA256   string // the function image the guest built; empty from older guests
 	BuildID               string // echoes handle.BuildID
 	InstanceID            string // echoes handle.Instance
 	// ExportDir is the node-local handoff directory. imaged leases image.tar

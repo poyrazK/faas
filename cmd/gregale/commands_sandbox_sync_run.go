@@ -90,6 +90,7 @@ func runInSyncedSandbox(ctx context.Context, client *Client, o sandboxSyncOption
 	out := sandboxSyncRunReport{Command: sandboxSyncRunCommand{Argv: command, Workdir: path.Join("/workspace", o.Rel)}}
 	before := o
 	before.Brief, before.Quiet, before.Report = true, jsonOutput, &out.Before
+	before.Commits = false // they come once, after the program
 	if code := runSandboxSync(ctx, client, before); code != 0 {
 		return code // nothing ran
 	}
@@ -115,7 +116,7 @@ func runInSyncedSandbox(ctx context.Context, client *Client, o sandboxSyncOption
 	for _, h := range out.After.HeldDeletes {
 		_, _ = fmt.Fprintf(osStderr, "[sync] left as they are: %s. Sync with --allow-deletes to delete them.\n", sandboxSyncHeldText(h))
 	}
-	if !synced {
+	if !out.After.Applied {
 		_, _ = fmt.Fprintln(osStderr, "The program ran, but its files are not all on this computer: sync again once the problem above is solved. Do not run it again for them.")
 	}
 	return code
@@ -147,35 +148,49 @@ func (r *sandboxSyncRunReport) print(code int) int {
 // its exit code, and whether it started. Its output is printed as it comes,
 // or kept for the --json answer. An interrupt stops it.
 func (c *sandboxSyncRunCommand) run(ctx context.Context, client *Client, id string, timeout time.Duration) (int, bool) {
+	var capture *sandboxCommandCapture
+	if jsonOutput {
+		capture = &sandboxCommandCapture{}
+	}
+	code, started, err := c.execute(ctx, client, id, timeout, capture)
+	if err != nil {
+		return printErr("Could not run the program", err), started
+	}
+	if code == 124 && c.TimedOut {
+		_, _ = fmt.Fprintln(osStderr, "The program was stopped at its time limit.")
+	}
+	return code, started
+}
+
+// execute is run without a word of its own: its output is printed as it
+// comes, or kept in capture.
+func (c *sandboxSyncRunCommand) execute(ctx context.Context, client *Client, id string, timeout time.Duration, capture *sandboxCommandCapture) (code int, started bool, err error) {
 	session, err := openSandboxCommandSession(ctx, client, id)
 	if err != nil {
-		return printErr("Could not reach the sandbox session", err), false
+		return 1, false, fmt.Errorf("reach the sandbox session: %w", err)
 	}
 	begun, err := startBackgroundSandboxCommand(ctx, session, sandboxExecRequest{Command: c.Argv, Workdir: c.Workdir, Background: true,
 		TimeoutMillis: int64((timeout + time.Millisecond - 1) / time.Millisecond)})
 	if err != nil {
-		return printErr("Could not start the program", err), false
+		return 1, false, fmt.Errorf("start it: %w", err)
 	}
 	c.Handle = begun.Handle
-	opts := sandboxLogOptions{follow: true}
-	if jsonOutput {
-		opts.capture = &sandboxCommandCapture{}
-	}
-	code, err := followSandboxDevCommand(ctx, session, begun.Handle, &opts)
+	opts := sandboxLogOptions{follow: true, capture: capture}
+	code, err = followSandboxDevCommand(ctx, session, begun.Handle, &opts)
 	switch {
 	case ctx.Err() != nil:
 		stopSandboxDevCommand(ctx, session, begun.Handle, &opts)
-		code = 130
+		code, err = 130, nil
 	case err != nil:
-		code = printErr("Could not read the program's output", err)
+		code, err = 1, fmt.Errorf("read its output: %w", err)
 	case opts.timedOut:
-		_, _ = fmt.Fprintln(osStderr, "The program was stopped at its time limit.")
-		code = 124
+		c.TimedOut, code = true, 124
 	}
 	if out := opts.capture; out != nil {
 		c.Stdout, c.Stderr, c.OutputTruncated = string(out.stdout), string(out.stderr), out.truncated
 		c.ExitCode, c.Signal, c.TimedOut, c.Usage = out.last.ExitCode, out.last.Signal, out.last.TimedOut, out.last.Usage
 		c.SandboxCommandTermination = out.last.SandboxCommandTermination
+		c.TimedOut = c.TimedOut || opts.timedOut
 	}
-	return code, true
+	return code, true, err
 }

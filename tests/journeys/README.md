@@ -87,6 +87,18 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   has a real model answer when `GREGALE_E2E_WEB_AGENT_INTEGRATION` names an
   Anthropic integration of the account with a real key. The provider bills two
   short calls. The rest of the journey uses a stand-in key.
+- **Agent run model** (optional): `TestAgentRunResults/real_model` has Claude
+  Code open a page and correct a refused result when
+  `GREGALE_E2E_AGENT_RUN_INTEGRATION` names an Anthropic integration of the
+  account with a real key. The provider bills about $0.15; the run is capped at
+  $0.40. The rest of the journey uses no model. `TestAgentRunRewind` uses the same
+  integration for four short runs, each capped at $0.40; without it only its
+  refusals run. `TestAgentRunFanout/a_judge_picks` uses it for one short run with
+  the same cap.
+- **Agent starter model** (optional): `TestAgentStarter` deploys the
+  `pr-reviewer` starter when `GREGALE_E2E_AGENT_STARTER_INTEGRATION` names an
+  OpenAI integration of the account with a real key. The provider bills two
+  short runs. Without the variable the journey skips.
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
@@ -368,7 +380,7 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlanRefused` and `TestSandboxFreePlan` run only on a Free account;
+`TestRunsFreePlan` and `TestSandboxFreePlan` run only on a Free account;
 the `free-plan-journeys` workflow runs them daily on the Free fixture.
 
 ### Secret sync
@@ -396,6 +408,14 @@ skips unless both are set:
   access to that one vault.
 
 Each uses one of the plan's secret syncs (Hobby has 2); Free has none.
+
+### Real AI provider
+
+`TestAIEvaluationRealProvider` runs a model comparison and a task canary
+against Gemini instead of the suite's stand-in. It skips unless
+`GREGALE_E2E_GEMINI_KEY_FILE` names a file holding a Gemini API key. A run
+makes about ten short calls and costs well under a cent. The key is stored in
+two integrations of the test account, which the journey deletes at the end.
 
 ### Payment journeys
 

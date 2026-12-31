@@ -81,7 +81,7 @@ func (t *fakeTool) Call(_ context.Context, run AgentRunIdentity, args json.RawMe
 	return "ran for " + run.RunID, false, t.err
 }
 
-var capabilityTestRun = AgentRunIdentity{AccountID: "a", RunID: "run-1", AgentID: "ag", AgentVersion: 1}
+var capabilityTestRun = AgentRunIdentity{AccountID: "a", RunID: "7f9c2ba4-0000-4000-8000-000000000001", AgentID: "ag", AgentVersion: 1}
 
 func allow(tools ...string) *api.AgentCapabilityPolicy {
 	p := &api.AgentCapabilityPolicy{}
@@ -93,6 +93,12 @@ func allow(tools ...string) *api.AgentCapabilityPolicy {
 
 // serveCapabilities serves the gateway as an agent run's relay would.
 func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) *httptest.Server {
+	t.Helper()
+	srv, _ := serveCapabilityGateway(t, store, tools...)
+	return srv
+}
+
+func serveCapabilityGateway(t *testing.T, store AgentCapabilityStore, tools ...CapabilityTool) (*httptest.Server, *CapabilityGateway) {
 	t.Helper()
 	metrics, err := NewCapabilityMetrics(prometheus.NewRegistry())
 	if err != nil {
@@ -108,7 +114,7 @@ func serveCapabilities(t *testing.T, store AgentCapabilityStore, tools ...Capabi
 		h.ServeHTTP(w, r.WithContext(withRelayPrincipal(r.Context(), relayPrincipal{agentRun: &run})))
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, g
 }
 
 func connect(t *testing.T, srv *httptest.Server) *mcp.ClientSession {
@@ -164,7 +170,7 @@ func TestCapabilityGatewayListsAndCallsAllowedTools(t *testing.T) {
 	if got := listed(t, cs); !slices.Equal(got, []string{"web_fetch"}) {
 		t.Fatalf("listed %v, want only web_fetch: off_tool is switched off and denied_tool is not allowed", got)
 	}
-	if text, isErr := callText(t, cs, "web_fetch"); isErr || text != "ran for run-1" {
+	if text, isErr := callText(t, cs, "web_fetch"); isErr || text != "ran for "+capabilityTestRun.RunID {
 		t.Fatalf("web_fetch: %q error=%v", text, isErr)
 	}
 	if string(fetch.got) != `{"url":"https://example.com"}` {

@@ -256,7 +256,9 @@ func newClientTransport() http.RoundTripper {
 		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
 		releaseStart := clone.Clone()
 		releaseStart.ResponseHeaderTimeout = ProjectReleaseStartTimeout
-		return agentReasonTransport{next: clone, cacheRecheck: recheck, releaseStart: releaseStart}
+		longAnswer := clone.Clone()
+		longAnswer.ResponseHeaderTimeout = max(MarketPublishTimeout, IssueFixClientTimeout)
+		return agentReasonTransport{next: clone, cacheRecheck: recheck, releaseStart: releaseStart, longAnswer: longAnswer}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -3009,6 +3011,15 @@ func (c *Client) RollbackProjectEnvironmentPromotion(ctx context.Context, projec
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/rollback"
 	c, ctx = c.longOperation(ctx)
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, nil, &out, environmentRollbackHeaders(ctx))
+}
+
+// ResumeProjectEnvironmentPromotion finishes a promotion that stopped part way,
+// from its stored record. A promotion that already succeeded is returned.
+func (c *Client) ResumeProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionResponse, error) {
+	var out ProjectEnvironmentPromotionResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/resume"
+	c, ctx = c.longOperation(ctx)
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
 // PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback is the

@@ -163,6 +163,16 @@ revision that review printed. It sends **new tasks of this canary** to the
 candidate; it changes no route, prompt or deployment. To finish, point the
 prompt at the candidate route and deploy as usual.
 
+If a Gregale gateway stops unexpectedly during a task's call, the call's real
+cost is unknown. The review leaves such tasks out, up to 2% of each half, and
+shows how many. You still pay for their calls. Above 2% it keeps them and says
+`incomplete_spend`, and you cannot promote the candidate.
+
+A call that Gregale refuses before it reaches your provider, for example at a
+rate limit, costs nothing and does not stop a promotion. If every call of a task
+was refused and your app still reports it completed, the review says
+`incomplete_spend`: something it cannot see did the work.
+
 Gregale stops a canary by itself when 3 of the last 10 candidate calls fail,
 are slower than your limit or have no known cost. After a stop, new tasks use
 the control route. Evidence that arrives after a promotion also stops it.
@@ -202,6 +212,7 @@ default a person approves anything that spends money or changes production.
 | Comparisons of one route | 20 a day; results are kept 30 minutes |
 | Task canaries | 20 per app in 30 days, one running per prompt |
 | Tasks in one canary | 50,000; 64 calls per task |
+| Tasks a review leaves out after a gateway failure | 2% of each half |
 | Task studies | 20 per app, 5,000 tasks each, kept 30 days |
 
 ## Related

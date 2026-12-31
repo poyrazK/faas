@@ -28,6 +28,8 @@ type aiCallPlan struct {
 	// (ADR-20261128190000). hasBody is planAICall's, for re-estimating.
 	outputCappable bool
 	hasBody        bool
+	// bodyUnread marks a body too large to buffer; at most its model is known.
+	bodyUnread bool
 	// batchUnpriced marks a batch creation with a request whose model has no
 	// price (planBatch), so its reservation is too low.
 	batchUnpriced bool
@@ -125,7 +127,7 @@ func planAICall(r *http.Request, integration Integration, bindingAppID, path str
 			return nil, rejection
 		}
 	}
-	plan.hasBody = hasBody
+	plan.hasBody, plan.bodyUnread = hasBody, hasBody && ai == nil
 	plan.reserve = estimateAIReservation(r, integration, plan, ai, hasBody)
 	return plan, nil
 }
