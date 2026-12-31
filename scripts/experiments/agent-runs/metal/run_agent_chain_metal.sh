@@ -93,6 +93,8 @@ cleanup() {
   if [[ -f $work/pg/postmaster.pid ]]; then
     runuser -u postgres -- "$pg_bin/pg_ctl" -D "$work/pg" -m fast stop >/dev/null
   fi
+  # TestMetalAgentRunConnections serves on this address; a killed run leaves it.
+  ip addr del 25.255.255.1/32 dev lo 2>/dev/null
   for m in "$work/base/rootfs/dev" "$work/base/rootfs/proc"; do
     if mountpoint -q "$m" 2>/dev/null; then umount "$m"; fi
   done

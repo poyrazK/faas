@@ -908,6 +908,7 @@ func ActionFromBody(kind string, raw json.RawMessage) state.EdgeRuleAction {
 				ParanoiaLevel:    a.ParanoiaLevel,
 				AnomalyThreshold: a.AnomalyThreshold,
 				ExcludeRuleIDs:   a.ExcludeRuleIDs,
+				ExcludeFields:    a.ExcludeFields,
 				InspectBodyBytes: a.InspectBodyBytes,
 				GraphQLPaths:     a.GraphQLPaths,
 			}

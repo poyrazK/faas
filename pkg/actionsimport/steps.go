@@ -41,6 +41,9 @@ func (c *converter) convertStep(i int, s step) {
 	}
 	c.checkScript(label, s.Run)
 	c.Spec.Steps = append(c.Spec.Steps, run)
+	if pullRequestCondition.MatchString(string(s.If)) {
+		c.pullRequests = append(c.pullRequests, label)
+	}
 	c.published(s)
 }
 
@@ -153,7 +156,7 @@ func (c *converter) stepEnv(s step) ([]variable, error) {
 				return nil, fmt.Errorf("its variables %s and %s use each other", v.name, name)
 			}
 		}
-		if err := c.matrixClash(name, value); err != nil {
+		if err := c.clash(name, value); err != nil {
 			return nil, err
 		}
 		env = append(env, variable{name, value})

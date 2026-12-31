@@ -1,6 +1,7 @@
 # Sandbox benchmark
 
-Measures what a customer waits for, the same way for Gregale, E2B and Daytona:
+Measures what a customer waits for, the same way for Gregale, E2B, Daytona and
+Vercel Sandbox:
 
 | Measurement | From | Until |
 |---|---|---|
@@ -21,6 +22,7 @@ real sandboxes, which cost money**: 81 at each service with the defaults, up to
 python3 -m venv venv && . venv/bin/activate
 pip install -r requirements.txt ../../sdk/sandbox-e2b-python
 export GREGALE_API_KEY=... E2B_API_KEY=... DAYTONA_API_KEY=...
+export VERCEL_TOKEN=... VERCEL_TEAM_ID=... VERCEL_PROJECT_ID=...
 python3 benchmark.py run --location "AWS us-east-1" --yes
 python3 benchmark.py report result.json
 ```
@@ -51,6 +53,11 @@ service that refuses because of your plan counts as failed, so choose a
   the services are not in the same place. Run it from more than one location and
   name them.
 - The default sandboxes differ in CPU and memory. The report shows both.
+- Vercel resumes a sandbox from its saved files, so its processes are gone; the
+  others bring back a running process. The report shows which kept it.
+- Vercel's sandboxes are persistent by default. Only the resume test uses that;
+  the others turn it off, as Vercel's documentation advises for one-off work.
+- Vercel couples memory to CPUs (2 GB each) and may refuse `--memory-mb`.
 - It is one moment. Repeat it on several days before you publish numbers.
 - It does not measure price, disk, or how fast the sandbox computes.
 

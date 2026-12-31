@@ -483,6 +483,8 @@ var ClientIPFromRequest = clientIPFromRequest
 var CloneCaptureBarrierFixture = cloneCaptureBarrierFixture
 var CloneConfigurationFenceMatches = cloneConfigurationFenceMatches
 var ClosePoolAfterCancel = closePoolAfterCancel
+
+var StartFinalFlusher = startFinalFlusher
 var CompletePromotionProbe = completePromotionProbe
 var CompleteVerificationTask = completeVerificationTask
 var CompletenessWindow = completenessWindow
