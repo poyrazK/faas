@@ -124,6 +124,27 @@ def new_index(entries: Iterable[Entry]) -> Index:
     return {e.path: e for e in entries}
 
 
+#: Windows has no executable bit. What the sandbox's file has is remembered
+#: there, as Git does with core.fileMode=false, so a pulled script does not
+#: look changed and lose its bit in the next push.
+KEEPS_EXEC = os.name != "nt"
+
+
+def recall_exec(e: Entry, executable: bool) -> None:
+    """Gives a local file's entry the executable bit this system cannot hold."""
+    if not KEEPS_EXEC and e.type == "file":
+        e.mode = 0o755 if executable else 0o644
+
+
+def recall_exec_from(local: Index, base: Index, remote: Index) -> None:
+    """recall_exec for a scan: the bit both sides last agreed on, or for a file
+    never synced that of the same file in the sandbox."""
+    for p, e in local.items():
+        b, r = base.get(p), remote.get(p)
+        known = b if b is not None else r if r is not None and r.hash == e.hash else None
+        recall_exec(e, known is not None and version(known).endswith(":x"))
+
+
 def version(e: Optional[Entry]) -> str:
     """What a sync compares: type, contents and the executable bit."""
     if e is None:
@@ -1288,6 +1309,8 @@ def apply_pull(
         for d in deletes:
             refuse_linked_parents(root, d.path, deleted)
             held = _current_entry(os.path.join(root, *d.path.split("/")), d.path)
+            if isinstance(held, Entry):
+                recall_exec(held, d.base.endswith(":x"))
             cur = held if isinstance(held, str) else version(held)
             if isinstance(held, Entry):
                 replaced.append(Replaced(held, ABSENT))
@@ -1297,6 +1320,8 @@ def apply_pull(
         for dest, _, op in staged:
             refuse_linked_parents(root, dest, deleted)
             held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            if isinstance(held, Entry):
+                recall_exec(held, expect.get(dest, ABSENT).endswith(":x"))
             if isinstance(held, Entry) and not force and expect.get(dest, ABSENT) == ABSENT:
                 name = _held_name(root, dest)
                 if name != dest and name not in deleted:

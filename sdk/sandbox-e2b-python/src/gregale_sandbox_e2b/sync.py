@@ -273,9 +273,6 @@ def sync_workspace(
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
     all_local = wsync.new_index(scanned)
-    tree = tree_of(all_local, local_dirs)
-    if state:
-        state.tree, state.matcher = tree, matcher
     all_remote = wsync.new_index(remote_entries)
     record, inherited = wsync.load_base(state_file, conn.sandbox_id, local, rel), None
     if record is None and all_remote:
@@ -284,6 +281,10 @@ def sync_workspace(
             record, inherited = found
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
+    wsync.recall_exec_from(all_local, agreed, all_remote)
+    tree = tree_of(all_local, local_dirs)
+    if state:
+        state.tree, state.matcher = tree, matcher
     bases = Bases(state_file, Bases(wsync.base_path(state_dir, inherited, local, rel)) if inherited else None)
     changed = [o.path for o in picked or [] if o.version is not None and wsync.version(all_remote.get(o.path)) != o.version]
     if changed:

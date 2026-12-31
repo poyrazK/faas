@@ -40,6 +40,7 @@ import {
   nextBase,
   planSync,
   readStream,
+  recallExecFrom,
   localMatcher,
   saveBase,
   scan,
@@ -285,12 +286,13 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const remote = await remoteManifest(conn, rel, matcher, scanned.dirs.size > 0, opts.signal);
   const stateFile = basePath(stateDir, conn.sandboxId, local, rel);
   const allLocal = newIndex(scanned.entries);
-  const tree = treeOf(allLocal, scanned.dirs);
-  if (state) Object.assign(state, { tree, matcher });
   const allRemote = newIndex(remote.entries);
   const own = await loadBase(stateFile, conn.sandboxId, local, rel);
   const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
   const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  recallExecFrom(allLocal, agreed, allRemote);
+  const tree = treeOf(allLocal, scanned.dirs);
+  if (state) Object.assign(state, { tree, matcher });
   const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
   const changed = (only ?? []).filter((o) => o.version !== undefined && version(allRemote.get(o.path)) !== o.version).map((o) => o.path);
   if (changed.length > 0) throw new Error(`the sandbox changed ${changed.join(', ')} since the reviewed version; nothing was changed here`);

@@ -454,6 +454,31 @@ async function put(root: string, rel: string, content: string) {
 
 const read = (root: string, rel: string) => fsp.readFile(path.join(root, rel), 'utf8');
 
+test('a system without an executable bit keeps the one files have in the sandbox', async (t) => {
+  if (process.platform === 'win32') return t.skip("the fake sandbox's files have no such bit there");
+  await pair({ 'same.sh': 'same' }, async ({ local, remote, state, sb }) => {
+    w.fileModes.keepsExec = false;
+    try {
+      await put(remote, 'run.sh', 'one');
+      for (const p of ['run.sh', 'same.sh']) await fsp.chmod(path.join(remote, p), 0o755);
+      const step = async (planned: string[]) => {
+        const r = await sb.sync(local, { stateDir: state });
+        assert.deepEqual([r.applied, r.conflicts, r.planned.map((o) => `${o.side} ${o.op} ${o.path}`)], [true, [], planned]);
+        for (const p of ['run.sh', 'same.sh']) assert.ok((await fsp.stat(path.join(remote, p))).mode & 0o111, p);
+        await fsp.chmod(path.join(local, 'run.sh'), 0o644);
+      };
+      await step(['pull put run.sh', 'pull put same.sh']);
+      await step([]);
+      await put(local, 'run.sh', 'two');
+      await step(['push put run.sh']);
+      await put(remote, 'run.sh', 'three');
+      await step(['pull put run.sh']);
+    } finally {
+      w.fileModes.keepsExec = true;
+    }
+  });
+});
+
 test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();

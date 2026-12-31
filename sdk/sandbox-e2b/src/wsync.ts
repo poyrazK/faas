@@ -57,6 +57,29 @@ export function compareBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
+/**
+ * Windows has no executable bit. What the sandbox's file has is remembered
+ * there, as Git does with core.fileMode=false, so a pulled script does not
+ * look changed and lose its bit in the next push. An object, for tests.
+ */
+export const fileModes = { keepsExec: process.platform !== 'win32' };
+
+/** Gives a local file's entry the executable bit this system cannot hold. */
+export function recallExec(e: Entry, executable: boolean): void {
+  if (!fileModes.keepsExec && e.type === 'file') e.mode = executable ? 0o755 : 0o644;
+}
+
+/**
+ * recallExec for a scan: the bit both sides last agreed on, or for a file
+ * never synced that of the same file in the sandbox.
+ */
+export function recallExecFrom(local: Index, base: Index, remote: Index): void {
+  for (const [p, e] of local) {
+    const r = remote.get(p);
+    recallExec(e, version(base.get(p) ?? (r?.hash === e.hash ? r : undefined)).endsWith(':x'));
+  }
+}
+
 /** What a sync compares: type, contents and the executable bit. */
 export function version(e: Entry | undefined): string {
   if (!e) return ABSENT;
@@ -1288,6 +1311,7 @@ export async function applyPull(
     for (const op of deletes) {
       await refuseLinkedParents(root, op.path, deleted);
       const held = await currentEntry(path.join(root, ...op.path.split('/')), op.path);
+      if (held && held !== 'dir') recallExec(held, op.base.endsWith(':x'));
       const cur = held === 'dir' ? held : version(held);
       if (held && held !== 'dir') replaced.push({ ...held, now: ABSENT });
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
@@ -1296,6 +1320,7 @@ export async function applyPull(
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
       let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir') recallExec(held, (args.expect.get(s.dest) ?? ABSENT).endsWith(':x'));
       if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
         const name = await heldName(root, s.dest);
         if (name !== s.dest && !deleted.has(name)) {

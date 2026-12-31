@@ -158,6 +158,10 @@ def apply_dirs(root: str, remove: List[str], make: List[str]) -> None:
             os.makedirs(os.path.join(root, *d.split("/")), exist_ok=True)
         except (FileExistsError, NotADirectoryError):
             pass
+        except FileNotFoundError:
+            # Windows' answer for a directory beneath a file.
+            if os.name != "nt":
+                raise
 
 
 def tree_of(files: Index, dirs: Dirs) -> Dict[str, str]:

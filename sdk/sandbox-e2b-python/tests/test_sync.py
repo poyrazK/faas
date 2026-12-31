@@ -116,14 +116,18 @@ class VectorsTest(unittest.TestCase):
             for f in V["scan"]["files"]:
                 full = os.path.join(d, f["path"])
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w") as fh:
+                with open(full, "w", newline="") as fh:
                     fh.write(f["content"])
                 os.chmod(full, 0o755 if f.get("exec") else 0o644)
             for link in V["scan"]["links"]:
                 os.symlink(link["target"], os.path.join(d, link["path"]))
             m = w.local_matcher(d)
             got, _ = w.scan(d, m)
-            self.assertEqual([e.to_json() for e in got], [e.to_json() for e in entries(V["scan"]["entries"])])
+            want = entries(V["scan"]["entries"])
+            if not w.KEEPS_EXEC:
+                for e in got + want:
+                    e.mode = 0
+            self.assertEqual([e.to_json() for e in got], [e.to_json() for e in want])
             self.assertEqual(m.patterns, V["scan"]["patterns"])
         finally:
             shutil.rmtree(d)
@@ -223,9 +227,9 @@ class VectorsTest(unittest.TestCase):
     def test_chunks(self) -> None:
         v = V["chunks"]
         data = b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(v["seeds"])) + bytes(v["zeros"])
-        with tempfile.NamedTemporaryFile() as f:
+        with tempfile.NamedTemporaryFile(delete_on_close=False) as f:
             f.write(data)
-            f.flush()
+            f.close()
             refs, whole = ch.chunk_file(f.name)
         self.assertEqual(whole, v["sha256"])
         self.assertEqual([(r.hash, r.size) for r in refs], [(c["Hash"], c["Size"]) for c in v["chunks"]])
@@ -255,11 +259,13 @@ class VectorsTest(unittest.TestCase):
             for p, (c, mode) in files.items():
                 full = os.path.join(d, p)
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w") as fh:
+                with open(full, "w", newline="") as fh:
                     fh.write(c)
                 os.chmod(full, mode)
             os.symlink("a.txt", os.path.join(d, "link"))
             idx = w.new_index(w.scan(d, w.Matcher())[0])
+            for p, (_, mode) in files.items():
+                idx[p].mode = mode  # Windows has none
             old = "f:" + "1" * 64
             ops = [
                 w.Op("put", "a.txt", old, idx["a.txt"]),
@@ -304,6 +310,8 @@ class VectorsTest(unittest.TestCase):
     def test_line_break_names_are_skipped(self) -> None:
         for p in ("a\nb", "a\rb", "dir/x\n"):
             self.assertFalse(w.valid_path(p), repr(p))
+        if os.name == "nt":
+            return  # no such names there
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         for name, body in (("ok", "1"), ("a\nb", "2")):
@@ -414,6 +422,8 @@ class VectorsTest(unittest.TestCase):
             ops.append(w.StreamOp(kind="put", path=name, type="file", mode=mode, size=len(data), hash=hashlib.sha256(data).hexdigest(), data=data))
         res = w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
         self.assertTrue(res.applied, res)
+        if not w.KEEPS_EXEC:
+            return
         modes = [stat.S_IMODE(os.stat(os.path.join(d, n)).st_mode) for n in ("open.txt", "run.sh", "locked.txt")]
         self.assertEqual(modes, [0o644, 0o755, 0o644])
 
@@ -630,7 +640,7 @@ class FakeSandbox:
 def put(root: str, rel: str, content: str) -> None:
     full = os.path.join(root, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w") as f:
+    with open(full, "w", newline="") as f:
         f.write(content)
 
 
@@ -766,6 +776,28 @@ class SandboxSyncTest(unittest.TestCase):
 
         r = sb.sync(self.local, state_dir=self.state)
         self.assertEqual((r.applied, r.left_out, read(self.local, "c"), read(self.remote, "d")), (True, [], "changed since", "mine"))
+
+    @unittest.skipIf(os.name == "nt", "the fake sandbox's files have no such bit there")
+    def test_a_system_without_an_executable_bit_keeps_the_sandboxs(self) -> None:
+        with mock.patch.object(w, "KEEPS_EXEC", False):
+            put(self.remote, "run.sh", "one")
+            put(self.remote, "same.sh", "same")
+            put(self.local, "same.sh", "same")
+            for p in ("run.sh", "same.sh"):
+                os.chmod(os.path.join(self.remote, p), 0o755)
+
+            def step(planned: List[Tuple[str, str, str]]) -> None:
+                r = self.sync()
+                self.assertEqual((r.applied, r.conflicts, [(o.side, o.op, o.path) for o in r.planned]), (True, [], planned))
+                self.assertTrue(all(os.stat(os.path.join(self.remote, p)).st_mode & 0o111 for p in ("run.sh", "same.sh")))
+                os.chmod(os.path.join(self.local, "run.sh"), 0o644)
+
+            step([("pull", "put", "run.sh")])
+            step([])
+            put(self.local, "run.sh", "two")
+            step([("push", "put", "run.sh")])
+            put(self.remote, "run.sh", "three")
+            step([("pull", "put", "run.sh")])
 
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
@@ -1029,7 +1061,8 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.local, "dir/a.txt")))
         u = undo_sync(self.local, path="dir/a.txt", state_dir=self.state)
         self.assertEqual((u.applied, u.restored), (True, 1))
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.local, "dir/a.txt")).st_mode), 0o600)
+        if w.KEEPS_EXEC:
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.local, "dir/a.txt")).st_mode), 0o600)
         undo_sync(self.local, from_id=r.kept_as, force=True, state_dir=self.state)
         self.assertEqual(read(self.local, "dir/b.txt"), "dir/b.txt")
         with self.assertRaisesRegex(ValueError, "no sync"):
