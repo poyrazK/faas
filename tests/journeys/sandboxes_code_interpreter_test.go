@@ -14,6 +14,10 @@ import (
 
 const sandboxCodeInterpreterCapability = "sandbox-code-interpreter"
 
+// codeClient waits for a cell's own timeout_ms (at most 120 s here) and for
+// the kernel's start, which the timeout does not count.
+var codeClient = &http.Client{Timeout: 3 * time.Minute, CheckRedirect: httpClient.CheckRedirect}
+
 // codeResult is one rich output of a run, as MIME type to value.
 type codeResult struct {
 	Data         map[string]json.RawMessage `json:"data"`
@@ -48,7 +52,7 @@ func (e codeExecution) value() string {
 // runCode runs one cell and fails the step unless the API answered.
 func (j *sandboxJourney) runCode(t *testing.T, id, token string, body map[string]any) codeExecution {
 	t.Helper()
-	res := j.data(http.MethodPost, id, token, "/code", nil, body)
+	res := j.dataVia(codeClient, http.MethodPost, id, token, "/code", nil, body)
 	if res.err != nil || res.status != http.StatusOK {
 		t.Fatalf("run %q: %s", body["code"], j.tg.redact(res.String()))
 	}
@@ -113,7 +117,7 @@ func (j *sandboxJourney) codeInterpreter(t *testing.T) {
 		t.Errorf("x after an interrupted run = %+v, want 41", got)
 	}
 
-	res := j.data(http.MethodPost, id, token, "/code/contexts", nil, map[string]any{})
+	res := j.dataVia(codeClient, http.MethodPost, id, token, "/code/contexts", nil, map[string]any{})
 	var second struct {
 		ID string `json:"id"`
 	}

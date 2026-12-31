@@ -279,6 +279,12 @@ func (j *sandboxJourney) waitReady(t *testing.T, id string) string {
 // data sends one data-plane request with the session token. body is sent
 // as JSON unless it is []byte.
 func (j *sandboxJourney) data(method, id, token, path string, query url.Values, body any) httpResult {
+	return j.dataVia(httpClient, method, id, token, path, query, body)
+}
+
+// dataVia is data through client, for a call that may outlast httpClient's
+// timeout.
+func (j *sandboxJourney) dataVia(client *http.Client, method, id, token, path string, query url.Values, body any) httpResult {
 	var reader io.Reader
 	contentType := ""
 	switch b := body.(type) {
@@ -306,7 +312,7 @@ func (j *sandboxJourney) data(method, id, token, path string, query url.Values, 
 		req.Header.Set("Content-Type", contentType)
 	}
 	start := time.Now()
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return httpResult{err: err, elapsed: time.Since(start)}
 	}

@@ -62,7 +62,10 @@ func TestCodeInterpreterNeedsTheAccountsFlag(t *testing.T) {
 		return "11111111-1111-1111-1111-111111111111", src.Image, nil
 	}
 	on := false
-	f.h.CapabilityOn = func(_ state.Account, capability string) bool {
+	f.h.CapabilityOn = func(r *http.Request, _ state.Account, capability string) bool {
+		if capability == "sandbox-code-interpreter" && r == nil {
+			t.Error("the flag was decided without the request, which names the organization")
+		}
 		return capability != "sandbox-code-interpreter" || on
 	}
 	const body = `{"preset":"code-interpreter"}`
