@@ -10405,7 +10405,8 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 -- The run a claimed run continues and that run's workspace, whatever its
 -- expiry: a workspace a queued run needs is not deleted.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes
  FROM agent_run_continuations c
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
@@ -10439,7 +10440,8 @@ UPDATE agent_run_workspaces SET status='kept',
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
-  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text
+  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text,
+  checkout_sha256=sqlc.narg(checkout_sha256)::text, checkout_bytes=sqlc.narg(checkout_bytes)::bigint
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id;
 
@@ -10500,7 +10502,7 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- answered: from the second call, or when the run itself resumed one. Each
 -- attempt has its own rows and objects, so a lost one that still writes
 -- cannot touch those of the next.
-INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at, checkout_sha256, checkout_bytes)
 SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
   sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
@@ -10509,7 +10511,8 @@ SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.ar
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
       WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND sqlc.arg(step)::integer > 0),
-    now() + make_interval(days=>sqlc.arg(retention_days)::integer))
+    now() + make_interval(days=>sqlc.arg(retention_days)::integer)),
+  sqlc.narg(checkout_sha256)::text, sqlc.narg(checkout_bytes)::bigint
   FROM agent_runs r
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
@@ -10583,7 +10586,8 @@ SELECT ((at.seq IS NOT NULL OR sqlc.arg(step)::integer = 0) AND t.dropped = 0)::
 -- The checkpoints of a run's last attempt up to a step, whatever their
 -- expiry: those a queued run needs are not deleted.
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
-  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
+  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes,
+  coalesce(checkout_sha256, '')::text AS checkout_sha256, coalesce(checkout_bytes, 0)::bigint AS checkout_bytes
   FROM agent_run_checkpoints k
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step <= sqlc.arg(step)::integer
  AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)

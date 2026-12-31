@@ -18270,20 +18270,23 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 
 const getAgentRunContinuation = `-- name: GetAgentRunContinuation :one
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes
  FROM agent_run_continuations c
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=$1::text::uuid
 `
 
 type GetAgentRunContinuationRow struct {
-	FromRunID  string
-	AccountID  string
-	FromStep   pgtype.Int4
-	StorageKey string
-	Sha256     string
-	SizeBytes  int64
-	HasSession bool
+	FromRunID      string
+	AccountID      string
+	FromStep       pgtype.Int4
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	CheckoutSha256 string
+	CheckoutBytes  int64
 }
 
 // The run a claimed run continues and that run's workspace, whatever its
@@ -18299,6 +18302,8 @@ func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID st
 		&i.Sha256,
 		&i.SizeBytes,
 		&i.HasSession,
+		&i.CheckoutSha256,
+		&i.CheckoutBytes,
 	)
 	return i, err
 }
@@ -26210,8 +26215,9 @@ UPDATE agent_run_workspaces SET status='kept',
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=$5::text::uuid AND (f.has_session OR k.has_session))),
-  checkpoints_stopped=$6::text
- WHERE run_id=$5::text::uuid AND account_id=$7::text::uuid AND status='saving'
+  checkpoints_stopped=$6::text,
+  checkout_sha256=$7::text, checkout_bytes=$8::bigint
+ WHERE run_id=$5::text::uuid AND account_id=$9::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id
 `
 
@@ -26222,6 +26228,8 @@ type KeepAgentRunWorkspaceParams struct {
 	HasSession                bool
 	RunID                     string
 	CheckpointsStopped        pgtype.Text
+	CheckoutSha256            pgtype.Text
+	CheckoutBytes             pgtype.Int8
 	AccountID                 string
 }
 
@@ -26238,6 +26246,8 @@ func (q *Queries) KeepAgentRunWorkspace(ctx context.Context, db DBTX, arg KeepAg
 		arg.HasSession,
 		arg.RunID,
 		arg.CheckpointsStopped,
+		arg.CheckoutSha256,
+		arg.CheckoutBytes,
 		arg.AccountID,
 	)
 	var conversation_id string
@@ -27581,7 +27591,8 @@ func (q *Queries) ListAgentRunCallerCalls(ctx context.Context, db DBTX, arg List
 
 const listAgentRunCheckpointsTo = `-- name: ListAgentRunCheckpointsTo :many
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
-  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
+  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes,
+  coalesce(checkout_sha256, '')::text AS checkout_sha256, coalesce(checkout_bytes, 0)::bigint AS checkout_bytes
   FROM agent_run_checkpoints k
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND step <= $3::integer
  AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
@@ -27595,15 +27606,17 @@ type ListAgentRunCheckpointsToParams struct {
 }
 
 type ListAgentRunCheckpointsToRow struct {
-	Step        int32
-	Status      string
-	StorageKey  string
-	Sha256      string
-	SizeBytes   int64
-	HasSession  bool
-	ImageKey    string
-	ImageSha256 string
-	ImageBytes  int64
+	Step           int32
+	Status         string
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	ImageKey       string
+	ImageSha256    string
+	ImageBytes     int64
+	CheckoutSha256 string
+	CheckoutBytes  int64
 }
 
 // The checkpoints of a run's last attempt up to a step, whatever their
@@ -27627,6 +27640,8 @@ func (q *Queries) ListAgentRunCheckpointsTo(ctx context.Context, db DBTX, arg Li
 			&i.ImageKey,
 			&i.ImageSha256,
 			&i.ImageBytes,
+			&i.CheckoutSha256,
+			&i.CheckoutBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -41622,7 +41637,7 @@ func (q *Queries) ReserveAgentMissionWorkAgain(ctx context.Context, db DBTX, arg
 }
 
 const reserveAgentRunCheckpoint = `-- name: ReserveAgentRunCheckpoint :execrows
-INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at, checkout_sha256, checkout_bytes)
 SELECT r.id, r.attempt, $1::integer, r.account_id, 'saving', $2::text, $3::text, $4::bigint,
   $5::boolean AND ($1::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
@@ -41631,23 +41646,26 @@ SELECT r.id, r.attempt, $1::integer, r.account_id, 'saving', $2::text, $3::text,
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
       WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND $1::integer > 0),
-    now() + make_interval(days=>$6::integer))
+    now() + make_interval(days=>$6::integer)),
+  $7::text, $8::bigint
   FROM agent_runs r
- WHERE r.id=$7::text::uuid AND r.account_id=$8::text::uuid
- AND r.lease_token=$9::text AND r.state='running'
+ WHERE r.id=$9::text::uuid AND r.account_id=$10::text::uuid
+ AND r.lease_token=$11::text AND r.state='running'
 ON CONFLICT (run_id, attempt, step) DO NOTHING
 `
 
 type ReserveAgentRunCheckpointParams struct {
-	Step          int32
-	StorageKey    string
-	Sha256        string
-	SizeBytes     int64
-	HasSession    bool
-	RetentionDays int32
-	RunID         string
-	AccountID     string
-	LeaseToken    string
+	Step           int32
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	RetentionDays  int32
+	CheckoutSha256 pgtype.Text
+	CheckoutBytes  pgtype.Int8
+	RunID          string
+	AccountID      string
+	LeaseToken     string
 }
 
 // Names a checkpoint's object before it is written (ADR-20261224211500), so
@@ -41664,6 +41682,8 @@ func (q *Queries) ReserveAgentRunCheckpoint(ctx context.Context, db DBTX, arg Re
 		arg.SizeBytes,
 		arg.HasSession,
 		arg.RetentionDays,
+		arg.CheckoutSha256,
+		arg.CheckoutBytes,
 		arg.RunID,
 		arg.AccountID,
 		arg.LeaseToken,

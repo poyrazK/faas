@@ -131,6 +131,9 @@ func (a *Agentd) wireWorkspace(claim agentstore.Claim, req *agentrunproto.Reques
 		last := len(api.AgentCheckoutExtractedMaxBytes) - 1
 		req.Restore = &agentrunproto.Checkout{SHA256: c.SHA256, Bytes: c.Bytes,
 			MaxExtractedBytes: api.AgentCheckoutExtractedMaxBytes[last], MaxEntries: api.AgentCheckoutEntriesMax}
+		if c.Checkout != nil {
+			req.Restore.CheckoutBytes = c.Checkout.Bytes
+		}
 		if c.Rewind != nil {
 			req.Restore.Layers = len(c.Rewind.Checkpoints)
 		}
@@ -187,29 +190,52 @@ func (r *run) keepWorkspace(ctx context.Context, w *agentrunproto.Workspace) *ag
 	}
 	ctx, cancel := context.WithTimeout(ctx, workspaceStoreTimeout)
 	defer cancel()
-	if err := r.storeWorkspace(ctx, *w); err != nil {
+	saved, err := r.storeWorkspace(ctx, *w)
+	if err != nil {
 		r.a.log.Warn("agentd: keep workspace", "run_id", r.claim.RunID, "err", err)
 		return &agentstore.SavedWorkspace{Reason: agentrunproto.WorkspaceFailed}
 	}
-	return &agentstore.SavedWorkspace{SHA256: w.SHA256, Bytes: w.Bytes, Session: w.Session}
+	return saved
 }
 
-func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) error {
+// storeWorkspace stores the input image of the next run: the archive, after
+// the commit's own when it holds only what changed since.
+func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) (*agentstore.SavedWorkspace, error) {
 	s := &r.workspace
 	if s.err != nil {
-		return fmt.Errorf("spool: %w", s.err)
+		return nil, fmt.Errorf("spool: %w", s.err)
 	}
 	if s.file == nil || s.size != w.Bytes || hex.EncodeToString(s.hash.Sum(nil)) != w.SHA256 {
-		return errors.New("the archive does not match its size or digest")
+		return nil, errors.New("the archive does not match its size or digest")
 	}
 	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind: %w", err)
+		return nil, fmt.Errorf("rewind: %w", err)
+	}
+	saved := &agentstore.SavedWorkspace{SHA256: w.SHA256, Bytes: w.Bytes, Session: w.Session}
+	image, sum := s.file, [sha256.Size]byte(s.hash.Sum(nil))
+	if w.FromCheckout {
+		if r.checkout == nil {
+			return nil, errNoCheckout
+		}
+		whole, err := r.a.workspaces.spoolImage(ctx, r.claim.AccountID, r.checkout)
+		if err != nil {
+			return nil, err
+		}
+		defer dropFile(whole.file)
+		if _, err := io.Copy(whole, s.file); err != nil {
+			return nil, fmt.Errorf("spool: %w", err)
+		}
+		if sum, err = whole.finish(); err != nil {
+			return nil, err
+		}
+		image = whole.file
+		saved.SHA256, saved.Bytes, saved.Checkout = hex.EncodeToString(sum[:]), whole.size, r.checkout
 	}
 	key := agentrunproto.WorkspaceImageKey(r.claim.AccountID, r.claim.RunID)
 	if err := r.a.workspaces.Store.ReserveWorkspace(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, key); err != nil {
-		return err
+		return nil, err
 	}
-	return putInputImage(ctx, r.a.workspaces.Storage, key, s.file, w.Bytes, [sha256.Size]byte(s.hash.Sum(nil)))
+	return saved, putInputImage(ctx, r.a.workspaces.Storage, key, image, saved.Bytes, sum)
 }
 
 // putInputImage stores archive as an input image.

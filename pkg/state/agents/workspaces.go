@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -45,9 +46,33 @@ type Continuation struct {
 	SHA256    string
 	Bytes     int64
 	Session   bool
+	// Checkout is the commit's archive the workspace's changes start from,
+	// which the input image begins with; nil: the workspace is whole.
+	Checkout *CheckoutArchive
 	// Rewind is set for a run that goes back to a step. Key, SHA256 and
 	// Bytes are then the step's input image, empty until one is made.
 	Rewind *Rewind
+}
+
+// CheckoutArchive names a commit's archive, stored as the account's input
+// image with that digest.
+type CheckoutArchive struct {
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+}
+
+func checkoutArchive(sha256 string, bytes int64) *CheckoutArchive {
+	if sha256 == "" {
+		return nil
+	}
+	return &CheckoutArchive{SHA256: sha256, Bytes: bytes}
+}
+
+func (c *CheckoutArchive) columns() (sha256 pgtype.Text, bytes pgtype.Int8) {
+	if c == nil {
+		return pgtype.Text{}, pgtype.Int8{}
+	}
+	return pgtype.Text{String: c.SHA256, Valid: true}, pgtype.Int8{Int64: c.Bytes, Valid: true}
 }
 
 // SavedWorkspace is what FinishRun records about a run's workspace: the
@@ -57,6 +82,8 @@ type SavedWorkspace struct {
 	Bytes   int64
 	Session bool
 	Reason  string
+	// Checkout is the commit's archive the object begins with, if it does.
+	Checkout *CheckoutArchive
 	// CheckpointsStopped is why the run took or kept no more checkpoints
 	// before it ended; empty: it did not stop, or takes none.
 	CheckpointsStopped string
@@ -160,7 +187,8 @@ func (s *Store) continuation(ctx context.Context, tx pgx.Tx, runID string) (*Con
 	if row.FromStep.Valid {
 		return s.rewind(ctx, tx, row.AccountID, row.FromRunID, int(row.FromStep.Int32))
 	}
-	return &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession}, nil
+	return &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession,
+		Checkout: checkoutArchive(row.CheckoutSha256, row.CheckoutBytes)}, nil
 }
 
 // ReserveWorkspace records the object a run's workspace is about to be
@@ -184,8 +212,10 @@ func (s *Store) recordWorkspace(ctx context.Context, tx pgx.Tx, accountID, runID
 		}
 		return nil
 	}
+	checkoutSHA256, checkoutBytes := w.Checkout.columns()
 	conversationID, err := s.q.KeepAgentRunWorkspace(ctx, tx, sqlc.KeepAgentRunWorkspaceParams{RunID: runID, AccountID: accountID, Sha256: w.SHA256,
-		SizeBytes: w.Bytes, HasSession: w.Session, CheckpointsStopped: optText(w.CheckpointsStopped), ConversationRetentionDays: api.AgentConversationRetentionDays})
+		SizeBytes: w.Bytes, HasSession: w.Session, CheckpointsStopped: optText(w.CheckpointsStopped), ConversationRetentionDays: api.AgentConversationRetentionDays,
+		CheckoutSha256: checkoutSHA256, CheckoutBytes: checkoutBytes})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("keep run workspace: it was not reserved")
 	}

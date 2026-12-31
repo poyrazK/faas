@@ -23,6 +23,9 @@ type SavedCheckpoint struct {
 	SHA256  string
 	Bytes   int64
 	Session bool
+	// Checkout is set for step 0 when it holds only what changed since the
+	// run's checkout.
+	Checkout *CheckoutArchive
 }
 
 // Rewind is the step a claimed run goes back to, and the checkpoints that
@@ -85,9 +88,10 @@ func (s *Store) ToolCallsAfterStep(ctx context.Context, accountID, runID string,
 // plan's count. It returns ErrLeaseLost once token no longer holds the run.
 func (s *Store) ReserveCheckpoint(ctx context.Context, accountID, runID, token string, cp SavedCheckpoint) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		checkoutSHA256, checkoutBytes := cp.Checkout.columns()
 		n, err := s.q.ReserveAgentRunCheckpoint(ctx, tx, sqlc.ReserveAgentRunCheckpointParams{RunID: runID, AccountID: accountID, LeaseToken: token,
 			Step: int32(cp.Step), StorageKey: cp.Key, Sha256: cp.SHA256, SizeBytes: cp.Bytes, HasSession: cp.Session,
-			RetentionDays: api.AgentRunWorkspaceRetentionDays})
+			RetentionDays: api.AgentRunWorkspaceRetentionDays, CheckoutSha256: checkoutSHA256, CheckoutBytes: checkoutBytes})
 		if err := fenced(n, err, "reserve run checkpoint"); err != nil || cp.Step != 0 {
 			return err
 		}
@@ -186,10 +190,11 @@ func (s *Store) rewind(ctx context.Context, tx pgx.Tx, accountID, fromRunID stri
 		if r.Status != "kept" {
 			return c, nil
 		}
-		saved = append(saved, SavedCheckpoint{Step: int(r.Step), Key: r.StorageKey, SHA256: r.Sha256, Bytes: r.SizeBytes, Session: r.HasSession})
+		saved = append(saved, SavedCheckpoint{Step: int(r.Step), Key: r.StorageKey, SHA256: r.Sha256, Bytes: r.SizeBytes, Session: r.HasSession,
+			Checkout: checkoutArchive(r.CheckoutSha256, r.CheckoutBytes)})
 	}
 	last := rows[len(rows)-1]
-	c.Rewind.Checkpoints, c.Session = saved, last.HasSession
+	c.Rewind.Checkpoints, c.Session, c.Checkout = saved, last.HasSession, saved[0].Checkout
 	if last.ImageSha256 != "" {
 		c.Key, c.SHA256, c.Bytes = last.ImageKey, last.ImageSha256, last.ImageBytes
 	}

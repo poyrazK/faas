@@ -471,6 +471,9 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// checkout is the commit's archive the run's files started from, when the
+	// guest may save only what changed since; it is not changed once set.
+	checkout *agentstore.CheckoutArchive
 	// checkpoints stores the run's checkpoints; only receive uses it.
 	checkpoints checkpointSaver
 	// reply is the standard output of a conversation's turn; only receive
@@ -574,6 +577,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	savedFrom := saveSinceCheckout(claim, &req)
 	a.wireRunResults(claim, repair, &req)
 	if err := req.Validate(); err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
@@ -599,7 +603,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 		return
 	}
 	r := &run{a: a, claim: claim, stream: stream, stopRun: stop, aiBudget: aiBudget(claim), ramMB: machine.RAMMB, opened: opened,
-		runCtx: runCtx}
+		runCtx: runCtx, checkout: savedFrom}
 	r.checkpoints.run = r
 	var deadlineSec int32
 	if a.cfg.ApprovalDeadlineCredit && a.creditStore() != nil {

@@ -104,6 +104,7 @@ func (s *checkpointSaver) spool(ctx context.Context, stream string, chunk []byte
 		if s.file != nil {
 			return errors.New("the checkpoint before is incomplete")
 		}
+		s.coming = agentrunproto.Checkpoint{}
 		if err := json.Unmarshal(chunk, &s.coming); err != nil {
 			return fmt.Errorf("decode checkpoint: %w", err)
 		}
@@ -158,9 +159,15 @@ func (s *checkpointSaver) store(ctx context.Context, cp spooledCheckpoint) error
 	ctx, cancel := context.WithTimeout(ctx, workspaceStoreTimeout)
 	defer cancel()
 	claim, w := s.run.claim, s.run.a.workspaces
+	var checkout *agentstore.CheckoutArchive
+	if cp.FromCheckout {
+		if checkout = s.run.checkout; checkout == nil {
+			return errNoCheckout
+		}
+	}
 	key := agentrunproto.CheckpointKey(claim.AccountID, claim.RunID, claim.Attempt, cp.Step)
 	if err := w.Store.ReserveCheckpoint(ctx, claim.AccountID, claim.RunID, claim.LeaseToken, agentstore.SavedCheckpoint{Step: cp.Step, Key: key,
-		SHA256: cp.SHA256, Bytes: cp.Bytes, Session: cp.Session}); err != nil {
+		SHA256: cp.SHA256, Bytes: cp.Bytes, Session: cp.Session, Checkout: checkout}); err != nil {
 		return err
 	}
 	if _, err := cp.file.Seek(0, io.SeekStart); err != nil {
@@ -224,39 +231,39 @@ func (a *Agentd) rewindImage(ctx context.Context, claim agentstore.Claim) (agent
 	if c.Key != "" {
 		return c, nil
 	}
-	file, err := os.CreateTemp(a.workspaces.TempDir, "agent-rewind-*")
-	if err != nil {
-		return c, fmt.Errorf("agentd: spool the step: %w", err)
+	image, err := a.workspaces.spoolImage(ctx, claim.AccountID, c.Checkout)
+	if errors.Is(err, errCheckoutGone) {
+		return c, stepUnavailable(c, err)
 	}
-	defer dropFile(file)
-	all := sha256.New()
-	var size int64
+	if err != nil {
+		return c, fmt.Errorf("agentd: %w", err)
+	}
+	defer dropFile(image.file)
 	for _, cp := range c.Rewind.Checkpoints {
-		if err := a.fetchCheckpoint(ctx, io.MultiWriter(file, all), cp); err != nil {
+		if err := a.fetchCheckpoint(ctx, image, cp); err != nil {
 			if errors.Is(err, errCheckpointDamaged) {
 				return c, stepUnavailable(c, err)
 			}
 			return c, fmt.Errorf("agentd: %w", err)
 		}
-		size += cp.Bytes
 	}
-	if size > agentrunproto.InputDriveBytes-agentrunproto.InputHeaderBytes {
-		return c, stepUnavailable(c, errors.New("its checkpoints do not fit the input drive"))
+	sum, err := image.finish()
+	if errors.Is(err, errImageTooLarge) {
+		return c, stepUnavailable(c, err)
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return c, fmt.Errorf("agentd: rewind the step's spool: %w", err)
+	if err != nil {
+		return c, fmt.Errorf("agentd: %w", err)
 	}
-	sum := [sha256.Size]byte(all.Sum(nil))
 	key := agentrunproto.RewindImageKey(claim.AccountID, c.FromRunID, c.Rewind.Step)
 	store := a.workspaces.Store
 	if err := store.ReserveRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, key); err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
-	if err := putInputImage(ctx, a.workspaces.Storage, key, file, size, sum); err != nil {
+	if err := putInputImage(ctx, a.workspaces.Storage, key, image.file, image.size, sum); err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
-	c.Key, c.SHA256, c.Bytes = key, hex.EncodeToString(sum[:]), size
-	if err := store.KeepRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, c.SHA256, size); err != nil {
+	c.Key, c.SHA256, c.Bytes = key, hex.EncodeToString(sum[:]), image.size
+	if err := store.KeepRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, c.SHA256, c.Bytes); err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
 	return c, nil
