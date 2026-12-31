@@ -52,13 +52,14 @@ func (s *Server) runExecAction(ctx context.Context, wake fcvm.SandboxWakeRequest
 	}
 	in := execActionInput(a)
 	timeout := time.Duration(api.SandboxExecTimeout(wake.Plan, a.GetKind(), in.TimeoutS)) * time.Second
-	ctx, cancel := context.WithTimeout(ctx, timeout+execActionSlack)
-	defer cancel()
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return nil, errors.New("the session's VM did not answer")
 	}
 	defer func() { _ = conn.Close() }()
+	// The action's own time starts once the guest is connected.
+	ctx, cancel := context.WithTimeout(ctx, timeout+execActionSlack)
+	defer cancel()
 	if api.IsArtifactTransfer(a.GetKind()) {
 		return s.transferAgentArtifact(ctx, conn, wake.AccountID, a)
 	}

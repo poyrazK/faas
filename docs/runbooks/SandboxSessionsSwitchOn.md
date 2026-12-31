@@ -792,7 +792,13 @@ to refuse new placements.
   one on, converge the control plane, then create a session with
   `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
-  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  node pulls the image. The code interpreter also needs the account flag
+  `sandbox_code_interpreter` (off for every account by default); release it to
+  the owner account first with `gregalectl flags allow --key
+  sandbox_code_interpreter --account-id <owner-account-id> --reason
+  "code interpreter trial" --yes`, run the `TestSandboxes` journey there
+  (`code_interpreter` logs the time to a ready session and to the first
+  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,

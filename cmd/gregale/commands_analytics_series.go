@@ -33,6 +33,7 @@ func renderRequestAnalyticsSeries(w io.Writer, response api.RequestAnalyticsTime
 	if response.Status != "" {
 		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
 	}
+	renderAnalyticsValueFilter(w, response.Country, response.ConsumerID, response.UnlistedRequests)
 	var requests, errorRequests, peak int64
 	for _, p := range response.Points {
 		requests += p.Requests

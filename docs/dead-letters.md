@@ -7,7 +7,7 @@ cause, or purge it. Dead letters are in beta on Hobby, Pro and Scale.
 | Source | What lands there | Shown as |
 |---|---|---|
 | `invocation` | async invocations (including async routes), inbound webhook deliveries, queue messages, delayed tasks and event subscription deliveries whose handler failed on every attempt, or refused its input with a 4xx | `origin` is `event_subscription` for event deliveries |
-| `trigger` | broker trigger records (Kafka, NATS, Redis Streams) that exhausted their attempts or had no stable identity | the trigger's id |
+| `trigger` | broker trigger records (Kafka, NATS, Redis Streams) that exhausted their attempts, had no stable identity, were too large or that the trigger's [filter](broker-triggers.md#filters) could not decide | the trigger's id |
 | `webhook` | outbound webhook deliveries that exhausted their retries | the webhook's id |
 | `event_route` | published events that could not be routed to a subscription | not replayable; see [routing failures](events.md#routing-failures-in-the-dead-letter-queue) |
 
@@ -44,10 +44,17 @@ first one.
 | `POST /v1/apps/{slug}/dlq/{id}/replay` | replay one |
 | `POST /v1/apps/{slug}/dlq:replay_all` | replay up to `limit` pending entries |
 | `DELETE /v1/apps/{slug}/dlq/{id}` | purge one |
-| `DELETE /v1/apps/{slug}/dlq` | purge every entry |
+| `DELETE /v1/apps/{slug}/dlq` | purge up to `limit` entries (200 by default) |
 | `GET /v1/account/dlq`, `/v1/account/dlq/{id}` | the same across every app you can see |
 | `POST /v1/account/dlq/{id}/replay`, `POST /v1/account/dlq:replay_all` | replay across apps |
-| `DELETE /v1/account/dlq/{id}`, `DELETE /v1/account/dlq` | purge across apps |
+| `DELETE /v1/account/dlq/{id}`, `DELETE /v1/account/dlq` | purge one, or up to `limit` entries (20 by default), across apps |
+
+`limit` is at most 200. To purge everything, repeat the `DELETE` until it
+answers `"purged": 0`; `gregale dlq purge --all` does that for you.
+
+Page through a list by passing its `next_before` as `before`. If the entry it
+names has been purged since, the list answers `400`: start again from the first
+page.
 
 Reading needs a key with read scope. Replaying and purging need
 `deploy:write`.
