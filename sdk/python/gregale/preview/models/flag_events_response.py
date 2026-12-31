@@ -20,25 +20,23 @@ T = TypeVar("T", bound="FlagEventsResponse")
 
 @_attrs_define
 class FlagEventsResponse:
-    """Accepted and dropped events of a batch, with the month's event usage."""
+    """Accepted and dropped events of a batch, and the month's event usage except to a browser key."""
 
     accepted: int
     dropped: FlagEventsResponseDropped
-    month: FlagEventsResponseMonth
     exposures: int | Unset = UNSET
     """Exposures that matched a running subject experiment of an active customer."""
     identities: AnalyticsIdentitiesResult | Unset = UNSET
     """A batch's identities by outcome."""
     profiles: AnalyticsProfilesResult | Unset = UNSET
     """A batch's profile changes by outcome."""
+    month: FlagEventsResponseMonth | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         accepted = self.accepted
 
         dropped = self.dropped.to_dict()
-
-        month = self.month.to_dict()
 
         exposures = self.exposures
 
@@ -50,13 +48,16 @@ class FlagEventsResponse:
         if not isinstance(self.profiles, Unset):
             profiles = self.profiles.to_dict()
 
+        month: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.month, Unset):
+            month = self.month.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "accepted": accepted,
                 "dropped": dropped,
-                "month": month,
             }
         )
         if exposures is not UNSET:
@@ -65,6 +66,8 @@ class FlagEventsResponse:
             field_dict["identities"] = identities
         if profiles is not UNSET:
             field_dict["profiles"] = profiles
+        if month is not UNSET:
+            field_dict["month"] = month
 
         return field_dict
 
@@ -79,8 +82,6 @@ class FlagEventsResponse:
         accepted = d.pop("accepted")
 
         dropped = FlagEventsResponseDropped.from_dict(d.pop("dropped"))
-
-        month = FlagEventsResponseMonth.from_dict(d.pop("month"))
 
         exposures = d.pop("exposures", UNSET)
 
@@ -98,13 +99,20 @@ class FlagEventsResponse:
         else:
             profiles = AnalyticsProfilesResult.from_dict(_profiles)
 
+        _month = d.pop("month", UNSET)
+        month: FlagEventsResponseMonth | Unset
+        if isinstance(_month, Unset):
+            month = UNSET
+        else:
+            month = FlagEventsResponseMonth.from_dict(_month)
+
         flag_events_response = cls(
             accepted=accepted,
             dropped=dropped,
-            month=month,
             exposures=exposures,
             identities=identities,
             profiles=profiles,
+            month=month,
         )
 
         flag_events_response.additional_properties = d
