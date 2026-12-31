@@ -85,6 +85,8 @@ func (c *creation) check() error {
 	}
 	c.req.AnthropicKey = strings.TrimSpace(c.req.AnthropicKey)
 	switch {
+	case c.req.KeyLater && (c.req.AnthropicKey != "" || c.req.IntegrationID != ""):
+		return invalid("key_later is for an agent without a key; leave out anthropic_key and integration_id, or key_later")
 	case c.req.AnthropicKey != "" && c.req.IntegrationID != "":
 		return invalid("send anthropic_key or integration_id, not both")
 	case c.req.IntegrationID != "" && (c.req.DailyCostLimitMillicents != nil || c.req.VisitorDailyTokenLimit != nil):
@@ -115,6 +117,8 @@ func (c *creation) run(ctx context.Context) (finished bool, err error) {
 	}
 	// A build that failed is tried again.
 	if c.latest != "" && c.latest != failed {
+		own, ok := ownOffer(offers.Items, c.app.Slug)
+		c.out.NeedsKey = ok && !own.CredentialConfigured
 		return true, nil
 	}
 	offer, err := c.checkIntegration(offers.Items)
@@ -194,8 +198,9 @@ func (c *creation) checkIntegration(offers []api.OutboundIntegrationOffer) (api.
 				return offer, invalid("integration %s is not an Anthropic AI integration with a key", offer.ID)
 			}
 			return offer, nil
-		case c.req.IntegrationID == "" && c.app.Slug != "" && anthropic && offer.Name == webagent.IntegrationName(c.app.Slug):
-			if !offer.CredentialConfigured && c.req.AnthropicKey == "" {
+		case c.req.IntegrationID == "" && c.app.Slug != "" && isOwn(offer, c.app.Slug):
+			c.out.NeedsKey = !offer.CredentialConfigured && c.req.AnthropicKey == ""
+			if c.out.NeedsKey && !c.req.KeyLater {
 				return offer, invalid("anthropic_key is required")
 			}
 			return offer, nil
@@ -206,14 +211,28 @@ func (c *creation) checkIntegration(offers []api.OutboundIntegrationOffer) (api.
 	switch {
 	case c.req.IntegrationID != "":
 		return api.OutboundIntegrationOffer{}, invalid("integration %s was not found on this account", c.req.IntegrationID)
-	case c.req.AnthropicKey == "":
-		return api.OutboundIntegrationOffer{}, invalid("anthropic_key or integration_id is required")
+	case c.req.AnthropicKey == "" && !c.req.KeyLater:
+		return api.OutboundIntegrationOffer{}, invalid("anthropic_key or integration_id is required; key_later creates the agent without them")
 	}
+	c.out.NeedsKey = c.req.AnthropicKey == ""
 	if limits, ok := api.OutboundAIAgentAllowanceForPlan(c.acct.Plan); ok && len(others) >= limits.OutboundAIAgentIntegrationsMax {
 		return api.OutboundIntegrationOffer{}, refuse(http.StatusConflict, api.CodeConflict, "No room for another AI integration",
 			fmt.Sprintf("the %s plan includes %d AI integration and you have %s; send its id as integration_id: %s", c.acct.Plan, limits.OutboundAIAgentIntegrationsMax, others[0].Name, others[0].ID))
 	}
 	return api.OutboundIntegrationOffer{}, nil
+}
+
+// isOwn reports whether an integration was made for the agent of an app.
+func isOwn(offer api.OutboundIntegrationOffer, slug string) bool {
+	return offer.AIProvider == api.OutboundAIProviderAnthropic && offer.Name == webagent.IntegrationName(slug)
+}
+
+func ownOffer(offers []api.OutboundIntegrationOffer, slug string) (api.OutboundIntegrationOffer, bool) {
+	i := slices.IndexFunc(offers, func(offer api.OutboundIntegrationOffer) bool { return isOwn(offer, slug) })
+	if i < 0 {
+		return api.OutboundIntegrationOffer{}, false
+	}
+	return offers[i], true
 }
 
 // prepare creates the app and its settings.

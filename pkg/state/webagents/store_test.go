@@ -31,13 +31,14 @@ func open(t *testing.T) *webagents.Store {
 		t.Fatal(err)
 	}
 	var up string
-	for _, n := range names {
-		if strings.HasSuffix(n.Name(), "_web_agent_live_settings.sql") {
+	for _, n := range names { // in order
+		if strings.HasSuffix(n.Name(), "_web_agent_live_settings.sql") || strings.HasSuffix(n.Name(), "_web_agent_tests.sql") {
 			raw, err := migrations.FS.ReadFile(n.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			up, _, _ = strings.Cut(string(raw), "-- +goose Down")
+			part, _, _ := strings.Cut(string(raw), "-- +goose Down")
+			up += part
 		}
 	}
 	for _, q := range []string{`CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL)`, up, up, // the second run proves replay

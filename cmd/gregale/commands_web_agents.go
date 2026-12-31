@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	webAgentsUsage      = "usage: gregale agent <create|update|settings|knowledge|connect|questions> [args]"
+	webAgentsUsage      = "usage: gregale agent <create|update|settings|tests|knowledge|connect|questions> [args]"
 	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--no-learn] [--model NAME] [--daily-cost USD] " +
 		"[--visitor-daily-tokens N] [--key-env NAME|--key-stdin|--key-file PATH|--integration ID]"
 	webAgentTemplate = templates.WebAgentTemplate
@@ -100,6 +100,8 @@ func cmdWebAgents(args []string) int {
 		return cmdWebAgentQuestions(args[1:])
 	case "settings":
 		return cmdWebAgentSettings(args[1:])
+	case "tests":
+		return cmdWebAgentTests(args[1:])
 	}
 	parent, _ := lookupCliCommand("web-agents")
 	return printUnknownSubcommand(os.Stderr, "web-agents", parent, args[0])

@@ -52,6 +52,9 @@ type CreateWebAgentRequest struct {
 	Name          string `json:"name,omitempty"`
 	AnthropicKey  string `json:"anthropic_key,omitempty"`
 	IntegrationID string `json:"integration_id,omitempty"`
+	// KeyLater creates the agent before its key is there. It answers visitors
+	// once its owner has entered one: see RequestWebAgentKey.
+	KeyLater bool `json:"key_later,omitempty"`
 	// SkipSite leaves the site's pages unread.
 	SkipSite bool                   `json:"skip_site,omitempty"`
 	Settings WebAgentSettingsChange `json:"settings"`
@@ -88,6 +91,8 @@ type WebAgent struct {
 	// The fields below are set by the calls that create or update an agent.
 	IntegrationID string `json:"integration_id,omitempty"`
 	DeploymentID  string `json:"deployment_id,omitempty"`
+	// NeedsKey is set when the agent cannot answer until its key is entered.
+	NeedsKey bool `json:"needs_key,omitempty"`
 	// SiteError says why the site could not be read; the agent works without.
 	SiteError string `json:"site_error,omitempty"`
 }
@@ -126,6 +131,96 @@ type WebAgentPageList struct {
 type WebAgentLive struct {
 	Settings WebAgentSettings `json:"settings"`
 	Pages    []WebAgentPage   `json:"pages"`
+}
+
+// WebAgentTest is a question to ask the agent before visitors get a change
+// (ADR-20261223163000 decision 16).
+type WebAgentTest struct {
+	Question string `json:"question"`
+	// Expect says in words what a good answer has. Without it, the agent must
+	// answer the question instead of saying that it does not know.
+	Expect string `json:"expect,omitempty"`
+}
+
+// WebAgentTestList holds an agent's tests.
+type WebAgentTestList struct {
+	Items []WebAgentTest `json:"items"`
+}
+
+// The states of a test run, and of one question in it. A question without a
+// state waits for its answer.
+const (
+	WebAgentTestQueued  = "queued"
+	WebAgentTestRunning = "running"
+	WebAgentTestPassed  = "passed"
+	WebAgentTestFailed  = "failed"
+	WebAgentTestError   = "error" // it could not be finished
+)
+
+// StartWebAgentTestRequest asks the agent every test with changed settings.
+// Visitors do not get them.
+type StartWebAgentTestRequest struct {
+	// Settings is the change to test; empty tests the settings visitors get.
+	Settings WebAgentSettingsChange `json:"settings"`
+	// Publish gives visitors the change when every test passes.
+	Publish bool `json:"publish,omitempty"`
+}
+
+// WebAgentTestResult is one question's outcome.
+type WebAgentTestResult struct {
+	WebAgentTest
+	State  string `json:"state,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// WebAgentTestRun is one run of the tests.
+type WebAgentTestRun struct {
+	ID       string               `json:"id"`
+	State    string               `json:"state"`
+	Results  []WebAgentTestResult `json:"results"`
+	Settings WebAgentSettings     `json:"settings"`
+	// Revision is the one the tested change was made from.
+	Revision int64 `json:"revision"`
+	Publish  bool  `json:"publish"`
+	// PublishedRevision is set once visitors get the tested settings.
+	PublishedRevision int64 `json:"published_revision,omitempty"`
+	// Detail says why a run could not finish or its change was not published.
+	Detail     string     `json:"detail,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// WebAgentTestRunList holds the latest runs, newest first.
+type WebAgentTestRunList struct {
+	Items []WebAgentTestRun `json:"items"`
+}
+
+// WebAgentTestJob is what the agent reads to do a run.
+type WebAgentTestJob struct {
+	WebAgentLive
+	ID string `json:"id"`
+	// URL is the agent's own public address.
+	URL   string         `json:"url"`
+	Tests []WebAgentTest `json:"tests"`
+}
+
+// WebAgentTestReport is one result the agent sends.
+type WebAgentTestReport struct {
+	Index  int    `json:"index"`
+	State  string `json:"state"`
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// WebAgentKeyName is what the page and GetSecretEntryStatus call that key.
+const WebAgentKeyName = "Anthropic API key"
+
+// WebAgentKeyRequest asks for a page on which the owner enters the agent's
+// Anthropic key.
+type WebAgentKeyRequest struct {
+	// Reason is shown on the page; at most 280 characters.
+	Reason string `json:"reason"`
 }
 
 func webAgentPath(slug, rest string) string {
@@ -184,4 +279,41 @@ func (c *Client) ListWebAgentPages(ctx context.Context, slug string) (WebAgentPa
 func (c *Client) UpdateWebAgent(ctx context.Context, slug string) (WebAgent, error) {
 	var out WebAgent
 	return out, c.do(ctx, http.MethodPost, webAgentPath(slug, "/update"), nil, &out)
+}
+
+// GetWebAgentTests returns the agent's tests.
+func (c *Client) GetWebAgentTests(ctx context.Context, slug string) (WebAgentTestList, error) {
+	var out WebAgentTestList
+	return out, c.do(ctx, http.MethodGet, webAgentPath(slug, "/tests"), nil, &out)
+}
+
+// SetWebAgentTests replaces the agent's tests.
+func (c *Client) SetWebAgentTests(ctx context.Context, slug string, req WebAgentTestList) (WebAgentTestList, error) {
+	var out WebAgentTestList
+	return out, c.do(ctx, http.MethodPut, webAgentPath(slug, "/tests"), req, &out)
+}
+
+// StartWebAgentTest starts a run of the tests.
+func (c *Client) StartWebAgentTest(ctx context.Context, slug string, req StartWebAgentTestRequest) (WebAgentTestRun, error) {
+	var out WebAgentTestRun
+	return out, c.do(ctx, http.MethodPost, webAgentPath(slug, "/test-runs"), req, &out)
+}
+
+// GetWebAgentTestRun returns one run.
+func (c *Client) GetWebAgentTestRun(ctx context.Context, slug, run string) (WebAgentTestRun, error) {
+	var out WebAgentTestRun
+	return out, c.do(ctx, http.MethodGet, webAgentPath(slug, "/test-runs/"+url.PathEscape(run)), nil, &out)
+}
+
+// ListWebAgentTestRuns returns the latest runs.
+func (c *Client) ListWebAgentTestRuns(ctx context.Context, slug string) (WebAgentTestRunList, error) {
+	var out WebAgentTestRunList
+	return out, c.do(ctx, http.MethodGet, webAgentPath(slug, "/test-runs"), nil, &out)
+}
+
+// RequestWebAgentKey opens a one-time page for the agent's Anthropic key.
+// Follow it with GetSecretEntryStatus.
+func (c *Client) RequestWebAgentKey(ctx context.Context, slug string, req WebAgentKeyRequest) (SecretEntryResponse, error) {
+	var out SecretEntryResponse
+	return out, c.do(ctx, http.MethodPost, webAgentPath(slug, "/key-requests"), req, &out)
 }

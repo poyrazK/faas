@@ -22,12 +22,16 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createApp } from "./app.js";
 import { VisitorLimiter } from "./limits.js";
 import { createLive, serveLive } from "./live.js";
+import { loadAgent } from "./config.js";
 import { openAIFormatClient } from "./openai-format.js";
+import { createTests } from "./tests.js";
 import { tools } from "./tools.js";
 
 const env = process.env;
 const bucket = (name) => env[`GREGALE_S3_QUESTIONS_${name}`];
 let limiter; // counts each visitor's messages, also across changed settings
+const live = createLive({ apiURL: env.GREGALE_API_URL, identityURL: env.FAAS_WORKLOAD_IDENTITY_ENDPOINT });
+const tests = createTests({ call: live.call, agent: (found) => build(loadAgent(undefined, found)) });
 
 // build makes the app for the agent's files and live settings.
 function build({ config, system, pageOrigins, docs, tools: siteTools }) {
@@ -41,14 +45,14 @@ function build({ config, system, pageOrigins, docs, tools: siteTools }) {
   const allTools = [...tools, ...siteTools.filter(({ name }) => !tools.some((tool) => tool.name === name))];
   limiter ??= new VisitorLimiter();
   console.log(`web-agent ready (model=${config.model} gateway=${gateway})`);
-  return createApp({ client, secret: env.AGENT_SECRET, userSecret: env.AGENT_USER_SECRET, config, system, tools: allTools, pageOrigins, docs, gateway, limiter,
+  return createApp({ client, secret: env.AGENT_SECRET, userSecret: env.AGENT_USER_SECRET, config, system, tools: allTools, pageOrigins, docs, gateway, limiter, tests,
     slack: { signingSecret: env.SLACK_SIGNING_SECRET, botToken: env.SLACK_BOT_TOKEN }, discord: { publicKey: env.DISCORD_PUBLIC_KEY },
     handoff: { to: env.AGENT_HANDOFF_TO, from: env.AGENT_HANDOFF_FROM, emailURL: env.GREGALE_EMAIL_URL, identityURL: env.FAAS_WORKLOAD_IDENTITY_ENDPOINT },
     questions: { on: env.AGENT_SAVE_QUESTIONS === "on", endpoint: bucket("ENDPOINT"), region: bucket("REGION"), bucket: bucket("BUCKET"), accessKeyID: bucket("ACCESS_KEY_ID"), secretAccessKey: bucket("SECRET_ACCESS_KEY") } });
 }
 
 try {
-  const app = serveLive({ build, live: createLive({ apiURL: env.GREGALE_API_URL, identityURL: env.FAAS_WORKLOAD_IDENTITY_ENDPOINT }) });
+  const app = serveLive({ build, live });
   const port = env.PORT || 8080;
   app.listen(port, () => console.log(`web-agent listening on :${port}`));
   process.on("SIGTERM", () => app.close(() => process.exit(0)));

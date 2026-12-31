@@ -111,7 +111,7 @@ func (s *server) mintFirstGitPreviewSecretEntry(w http.ResponseWriter, r *http.R
 		input.Scope = api.DefaultEnvScope
 		input.Reason = fmt.Sprintf("Set a production secret for the staged release of %s at commit %.12s.", p.Repo, p.Receipt.CommitSHA)
 	}
-	page, err := s.mintSecretEntry(r.Context(), owner, actor, credential, parent, input.Scope, input, source)
+	page, err := s.mintSecretEntry(r.Context(), owner, actor, credential, parent, input.Scope, input, secretEntryTarget{preview: source})
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not start scoped secret entry"))
 		return

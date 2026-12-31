@@ -3978,3 +3978,11 @@ func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, reco
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
 }
+
+// SetWebAgentTestPollForTest makes `agent tests run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
+}

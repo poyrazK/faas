@@ -2,21 +2,22 @@
 import { randomBytes } from "node:crypto";
 import { gatewayHeaders, visitorError } from "./http.js";
 import { limits } from "./limits.js";
-import { runTurn } from "./loop.js";
+import { runTurn, TurnError } from "./loop.js";
 
 // createAnswer returns a function that answers one message as text people may
 // read, whatever happens. history holds what was said before, oldest first.
+// With strict, a failure of the model is thrown instead.
 export function createAnswer({ client, config, system, tools, gateway, limiter, log = console }) {
   // Whoever writes from there is not known to your site, and has no button to
   // approve a tool with.
   const offered = tools.filter((tool) => !tool.signedIn && !tool.approve);
-  return async ({ message, history = [], who, surface, note }) => {
+  return async ({ message, history = [], who, surface, note, signal, strict = false }) => {
     if (message.length > limits.messageChars) return `Please keep messages under ${limits.messageChars} characters.`;
     const leave = limiter.enter(who);
     if (!leave) return "You're sending messages too quickly. Please wait a minute.";
     try {
       const { reply } = await runTurn({
-        client, model: config.model, tools: offered, log,
+        client, model: config.model, tools: offered, log, signal,
         system: [{ type: "text", text: system }, { type: "text", text: note }],
         turn: { messages: [...recent(history, message.length), { role: "user", content: message }], reply: "", calls: 0 },
         headers: gateway ? gatewayHeaders(config, who, `${surface}.${randomBytes(12).toString("hex")}`, surface) : {},
@@ -24,6 +25,7 @@ export function createAnswer({ client, config, system, tools, gateway, limiter, 
       });
       return reply;
     } catch (err) {
+      if (strict && !(err instanceof TurnError)) throw err;
       return visitorError(err, log).message;
     } finally {
       leave();

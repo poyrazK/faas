@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -37,6 +38,10 @@ func TestWebAgentsHiddenUntilReleased(t *testing.T) {
 		"/v1/apps/reports/web-agent/site":               http.MethodPost,
 		"/v1/apps/reports/web-agent/site/pages":         http.MethodGet,
 		"/v1/apps/reports/web-agent/update":             http.MethodPost,
+		"/v1/apps/reports/web-agent/tests":              http.MethodGet,
+		"/v1/apps/reports/web-agent/test-runs":          http.MethodPost,
+		"/v1/apps/reports/web-agent/test-runs/x":        http.MethodGet,
+		"/v1/apps/reports/web-agent/key-requests":       http.MethodPost,
 	} {
 		assertUnregisteredRoute(t, e.do(t, method, path, nil, nil))
 	}
@@ -119,9 +124,10 @@ func TestWebAgentSettingsReachTheRunningAgent(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &got); err != nil || r.Code != http.StatusOK || got.Settings.Greeting != greeting {
 		t.Fatalf("the agent reads its settings: %d %s %v", r.Code, r.Body, err)
 	}
+	testWithSettings(t, e.Do, app, agent, bearer(other, running(other), workloadidentity.WebAgentsAudience))
 	agent["If-None-Match"] = r.Header().Get("ETag")
 	if r := e.Do(t, http.MethodGet, live, nil, agent); r.Code != http.StatusNotModified {
-		t.Fatalf("nothing is new: %d %s", r.Code, r.Body)
+		t.Fatalf("tests that failed changed nothing, so nothing is new: %d %s", r.Code, r.Body)
 	}
 	if r := e.Do(t, http.MethodGet, live, nil, bearer(other, running(other), workloadidentity.WebAgentsAudience)); r.Code != http.StatusNotFound {
 		t.Fatalf("another app reads only its own: %d %s", r.Code, r.Body)
@@ -133,5 +139,41 @@ func TestWebAgentSettingsReachTheRunningAgent(t *testing.T) {
 		if r := e.Do(t, http.MethodGet, live, nil, auth); r.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d %s", name, r.Code, r.Body)
 		}
+	}
+}
+
+// testWithSettings runs the agent's tests with a change that one of them
+// fails, all through the public routes. Another app cannot touch the run.
+func testWithSettings(t *testing.T, do func(*testing.T, string, string, any, map[string]string) *httptest.ResponseRecorder, app state.App, agent, other map[string]string) {
+	t.Helper()
+	path := "/v1/apps/" + app.Slug + "/web-agent"
+	if r := do(t, http.MethodPut, path+"/tests", api.WebAgentTestList{Items: []api.WebAgentTest{{Question: "Do you ship?", Expect: "Two days"}}}, nil); r.Code != http.StatusOK {
+		t.Fatalf("set tests: %d %s", r.Code, r.Body)
+	}
+	greeting := "Welcome"
+	r := do(t, http.MethodPost, path+"/test-runs", api.StartWebAgentTestRequest{Settings: api.WebAgentSettingsChange{Greeting: &greeting}, Publish: true}, nil)
+	var run api.WebAgentTestRun
+	if err := json.Unmarshal(r.Body.Bytes(), &run); err != nil || r.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s %v", r.Code, r.Body, err)
+	}
+	runtime := "/v1/runtime/web-agent/test-runs/" + run.ID
+	if r := do(t, http.MethodPost, runtime+"/start", nil, other); r.Code != http.StatusNotFound {
+		t.Fatalf("another app took the run: %d %s", r.Code, r.Body)
+	}
+	r = do(t, http.MethodPost, runtime+"/start", nil, agent)
+	var job api.WebAgentTestJob
+	if err := json.Unmarshal(r.Body.Bytes(), &job); err != nil || r.Code != http.StatusOK || job.Settings.Greeting != greeting || job.URL == "" || job.Tests[0].Expect != "Two days" {
+		t.Fatalf("take the run: %d %s %v", r.Code, r.Body, err)
+	}
+	report := api.WebAgentTestReport{State: api.WebAgentTestFailed, Answer: "Maybe", Reason: "No time given."}
+	if r := do(t, http.MethodPost, runtime+"/results", report, other); r.Code != http.StatusNotFound {
+		t.Fatalf("another app reported: %d %s", r.Code, r.Body)
+	}
+	if r := do(t, http.MethodPost, runtime+"/results", report, agent); r.Code != http.StatusNoContent {
+		t.Fatalf("report: %d %s", r.Code, r.Body)
+	}
+	r = do(t, http.MethodGet, path+"/test-runs/"+run.ID, nil, nil)
+	if err := json.Unmarshal(r.Body.Bytes(), &run); err != nil || run.State != api.WebAgentTestFailed || run.PublishedRevision != 0 || run.Results[0].Reason != "No time given." || run.FinishedAt == nil {
+		t.Fatalf("finished: %d %s %v", r.Code, r.Body, err)
 	}
 }

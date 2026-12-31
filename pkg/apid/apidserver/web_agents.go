@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/webagents"
+	authmiddleware "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/publicdest"
 	"github.com/onebox-faas/faas/pkg/sitelearn"
@@ -36,6 +37,7 @@ func (s *server) setWebAgents(store webagents.Store) {
 		opts.Client = client
 		return sitelearn.Read(ctx, site, opts)
 	}
+	h.EnterKey = s.enterIntegrationKey
 	h.Audit = func(ctx context.Context, action, accountID string, fields map[string]any) {
 		s.audit.Emit(ctx, action, &accountID, fields)
 	}
@@ -72,9 +74,16 @@ func (s *server) webAgentRoute(serve func(*webagents.Handler, http.ResponseWrite
 	}
 }
 
-// webAgentLiveRoute serves a running agent its own app's settings. The app is
-// the one its workload token names.
-func (s *server) webAgentLiveRoute() http.HandlerFunc {
+// enterIntegrationKey opens the page of a secret request (ADR-20261026174727)
+// for an integration's key instead of an app's secret.
+func (s *server) enterIntegrationKey(r *http.Request, acct state.Account, app state.App, integrationID, reason string) (api.SecretEntryResponse, error) {
+	_, key, _, _ := authmiddleware.PrincipalFrom(r)
+	return s.mintSecretEntry(r.Context(), acct, actorAccount(r, acct), key, app, "", api.SecretEntryRequest{Key: api.WebAgentKeyName, Reason: reason}, secretEntryTarget{integrationID: integrationID})
+}
+
+// webAgentRuntimeRoute serves a running agent what is kept for its own app.
+// The app is the one its workload token names.
+func (s *server) webAgentRuntimeRoute(serve func(*webagents.Handler, http.ResponseWriter, *http.Request, state.App)) http.HandlerFunc {
 	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		app, _, _, _, problem := s.verifyWorkloadToken(r, workloadidentity.WebAgentsAudience, webAgentTokenProblem(http.StatusUnauthorized, api.CodeUnauthorized),
@@ -87,7 +96,7 @@ func (s *server) webAgentLiveRoute() http.HandlerFunc {
 			api.WriteProblem(w, webAgentsUnavailable())
 			return
 		}
-		s.webAgents.Live(w, r, app)
+		serve(s.webAgents, w, r, app)
 	})).ServeHTTP
 }
 
