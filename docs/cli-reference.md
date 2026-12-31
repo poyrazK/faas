@@ -20043,7 +20043,7 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--country <COUNTRY>] [--consumer <ID>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20051,6 +20051,8 @@ Break down past requests by route, country, referrer or status
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `status_class` · `consumer_id` |
 | `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class) |  |
+| `--country <COUNTRY>` | only requests from this two-letter country code, such as US |  |
+| `--consumer <ID>` | only requests of this API consumer |  |
 | `--compare` | compare with the previous window of the same length |  |
 | `--series` | show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |

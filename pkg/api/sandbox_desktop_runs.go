@@ -87,7 +87,9 @@ type SandboxDesktopRunRequest struct {
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
 // integration's usage under the sandbox_desktop_run caller.
 type SandboxDesktopRunUsage struct {
-	Calls           int   `json:"calls"`
+	Calls int `json:"calls"`
+	// InputTokens is the input not read from the provider's cache,
+	// including what was written to it.
 	InputTokens     int64 `json:"input_tokens"`
 	OutputTokens    int64 `json:"output_tokens"`
 	CacheReadTokens int64 `json:"cache_read_tokens"`

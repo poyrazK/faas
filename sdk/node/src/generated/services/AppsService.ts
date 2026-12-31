@@ -3867,6 +3867,8 @@ export class AppsService {
     until,
     groupBy = 'route',
     status,
+    country,
+    consumerId,
     compare,
   }: {
     /**
@@ -3890,6 +3892,14 @@ export class AppsService {
      */
     status?: string,
     /**
+     * Keep only requests from this two-letter country code (`US`), or `__unknown__` for requests without one. Totals and the one returned group then count only those requests, and `group_by` defaults to country. Cannot be combined with `consumer_id`, `status` or another `group_by`. Sampled measures are left out. A window the analytics rollups do not cover is rejected.
+     */
+    country?: string,
+    /**
+     * Keep only requests of this API consumer (its UUID), or `__anonymous__` for requests without one. It works as `country` does, with `group_by` defaulting to consumer_id.
+     */
+    consumerId?: string,
+    /**
      * `previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`.
      */
     compare?: 'previous',
@@ -3905,6 +3915,8 @@ export class AppsService {
         'until': until,
         'group_by': groupBy,
         'status': status,
+        'country': country,
+        'consumer_id': consumerId,
         'compare': compare,
       },
       errors: {
@@ -4652,6 +4664,8 @@ export class AppsService {
     method,
     groupBy,
     status,
+    country,
+    consumerId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -4685,6 +4699,14 @@ export class AppsService {
      * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
      */
     status?: string,
+    /**
+     * Series of one two-letter country code (`US`), or `__unknown__`. The answer has `points` and `window_totals`. Cannot be combined with `consumer_id`, `route`, `method`, `status` or another `group_by`. A window the analytics rollups do not cover is rejected.
+     */
+    country?: string,
+    /**
+     * Series of one API consumer (its UUID), or `__anonymous__`, with the same limits as `country`.
+     */
+    consumerId?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4700,6 +4722,8 @@ export class AppsService {
         'method': method,
         'group_by': groupBy,
         'status': status,
+        'country': country,
+        'consumer_id': consumerId,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
