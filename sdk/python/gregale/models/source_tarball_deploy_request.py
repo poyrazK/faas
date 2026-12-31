@@ -79,6 +79,8 @@ class SourceTarballDeployRequest:
     mcp_task_migration_override: bool | Unset = UNSET
     """One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler
     versions it does not provide."""
+    accept_migration_risks: bool | Unset = UNSET
+    """Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."""
     override_freeze: str | Unset = UNSET
     """Release this source tarball to production while a deploy freeze is active; the reason is audited."""
     release_at: datetime.datetime | Unset = UNSET
@@ -147,6 +149,8 @@ class SourceTarballDeployRequest:
 
         mcp_task_migration_override = self.mcp_task_migration_override
 
+        accept_migration_risks = self.accept_migration_risks
+
         override_freeze = self.override_freeze
 
         release_at: str | Unset = UNSET
@@ -192,6 +196,8 @@ class SourceTarballDeployRequest:
             field_dict["rollback_on_5xx"] = rollback_on_5xx
         if mcp_task_migration_override is not UNSET:
             field_dict["mcp_task_migration_override"] = mcp_task_migration_override
+        if accept_migration_risks is not UNSET:
+            field_dict["accept_migration_risks"] = accept_migration_risks
         if override_freeze is not UNSET:
             field_dict["override_freeze"] = override_freeze
         if release_at is not UNSET:
@@ -288,6 +294,8 @@ class SourceTarballDeployRequest:
 
         mcp_task_migration_override = d.pop("mcp_task_migration_override", UNSET)
 
+        accept_migration_risks = d.pop("accept_migration_risks", UNSET)
+
         override_freeze = d.pop("override_freeze", UNSET)
 
         _release_at = d.pop("release_at", UNSET)
@@ -322,6 +330,7 @@ class SourceTarballDeployRequest:
             canary=canary,
             rollback_on_5xx=rollback_on_5xx,
             mcp_task_migration_override=mcp_task_migration_override,
+            accept_migration_risks=accept_migration_risks,
             override_freeze=override_freeze,
             release_at=release_at,
             release_notify=release_notify,

@@ -79,6 +79,9 @@ func newMultipartWriterWithSourceRoot(dst *bytes.Buffer, slug string, dockerfile
 	if a.MCPTaskMigrationOverride {
 		_ = w.WriteField("mcp_task_migration_override", "true")
 	}
+	if a.AcceptMigrationRisks {
+		_ = w.WriteField("accept_migration_risks", "true")
+	}
 	if a.OverrideFreeze != "" {
 		_ = w.WriteField("override_freeze", a.OverrideFreeze)
 	}
@@ -186,9 +189,11 @@ type DeployAnnotations struct {
 	TrafficPercent           *int
 	Canary                   *CanaryPresetSpec
 	MCPTaskMigrationOverride bool
-	RollbackOn5xx            *bool
-	DisableStartupCPUBoost   *bool
-	Healthcheck              *DeploymentHealthcheck
+	// AcceptMigrationRisks deploys although the app blocks risky migrations.
+	AcceptMigrationRisks   bool
+	RollbackOn5xx          *bool
+	DisableStartupCPUBoost *bool
+	Healthcheck            *DeploymentHealthcheck
 	// LivenessProbe replaces the plan-default /healthz liveness probe. apid
 	// ignores it on a plan without liveness probes (Free).
 	LivenessProbe *DeploymentLivenessProbe
