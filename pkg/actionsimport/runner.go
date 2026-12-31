@@ -150,7 +150,9 @@ func (c *converter) assemble(p scriptParts) string {
 		out.WriteString(c.skip(p.condition))
 	}
 	// Only now, because a step that is skipped needs none of its values.
-	for _, line := range strings.SplitAfter(c.guards(p, c.sources(p, own+p.body)), "\n") {
+	sources := c.sources(p, own+p.body)
+	out.WriteString(c.secretGuards(sources))
+	for _, line := range strings.SplitAfter(c.guards(p, sources), "\n") {
 		if !strings.Contains(early, line) {
 			out.WriteString(line)
 		}
@@ -161,12 +163,12 @@ func (c *converter) assemble(p scriptParts) string {
 }
 
 // sources adds to a script the values of the job's variables that it names.
-// The matrix values and secrets always count, because a program can read a
+// The job's matrix values always count, because a program can read a
 // variable that the script does not name.
 func (c *converter) sources(p scriptParts, script string) string {
 	text := script
 	for _, v := range p.env {
-		if names(script, v.name) || strings.Contains(v.value, "${MATRIX_") || strings.Contains(v.value, "${"+secretPrefix) {
+		if names(script, v.name) || strings.Contains(v.value, "${MATRIX_") {
 			text += "\n" + v.value
 		}
 	}
@@ -177,7 +179,7 @@ func (c *converter) sources(p scriptParts, script string) string {
 func (c *converter) loads(outputs map[string]bool) string {
 	var out strings.Builder
 	if c.envFile || len(outputs) > 0 {
-		out.WriteString(loadFunction)
+		out.WriteString(c.loader())
 	}
 	if c.envFile {
 		out.WriteString("load \"$RUNNER_TEMP/env\" ''\n")
@@ -249,11 +251,6 @@ func (c *converter) guards(p scriptParts, all string) string {
 		if strings.Contains(all, "${"+name+"}") {
 			fmt.Fprintf(&out, ": \"${%s:?only a trigger sets the matrix values}\"\n", name)
 			c.NeedsTrigger = true
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.secrets)) {
-		if strings.Contains(all, "${"+secretPrefix+name+"}") {
-			fmt.Fprintf(&out, ": \"${%s:?the job has no such secret}\"\n", secretPrefix+name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Values(githubVariables)) {

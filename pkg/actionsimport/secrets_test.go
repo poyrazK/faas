@@ -29,15 +29,15 @@ jobs:
       - run: gh release create ${{ secrets.GITHUB_TOKEN }}
       - run: gh release list ${{ github.token }}
       - run: echo ${{ secrets.UNUSED || 'none' }}
-      - {run: echo clash, env: {SECRET_USER: me}}
+      - {run: echo clash, env: {JOB_SECRET_USER: me}}
 `
 
 func TestConvertKeepsStepsWithSecrets(t *testing.T) {
 	r := convertWithSecrets(t, deployWorkflow, "", "shop/ci")
 	want := []api.SandboxJobSecretRef{
-		{Env: "SECRET_DEPLOY_TOKEN", Reference: "shop/ci/DEPLOY_TOKEN"},
-		{Env: "SECRET_PATH", Reference: "shop/ci/PATH"},
-		{Env: "SECRET_USER", Reference: "shop/ci/USER"},
+		{Env: "JOB_SECRET_DEPLOY_TOKEN", Reference: "shop/ci/DEPLOY_TOKEN"},
+		{Env: "JOB_SECRET_PATH", Reference: "shop/ci/PATH"},
+		{Env: "JOB_SECRET_USER", Reference: "shop/ci/USER"},
 	}
 	if len(r.Spec.Steps) != 3 || !reflect.DeepEqual(r.Spec.Secrets, want) || r.Spec.Cache != nil {
 		t.Fatalf("definition %+v, notes %q", r.Spec, r.Notes)
@@ -49,13 +49,13 @@ func TestConvertKeepsStepsWithSecrets(t *testing.T) {
 	}
 	for _, note := range [][]string{
 		{"Step 5 is left out", "GITHUB_TOKEN"}, {"Step 6 is left out", "GITHUB_TOKEN"}, {"Step 7 is left out", "plain name"},
-		{"Step 8 is left out", "SECRET_USER"}, {"cache is left out"}, {"Every step can read", "DEPLOY_TOKEN, PATH, USER"}, {"Pull requests do not start"},
+		{"Step 8 is left out", "JOB_SECRET_USER"}, {"cache is left out"}, {"Every step can read", "DEPLOY_TOKEN, PATH, USER"}, {"Pull requests do not start"},
 	} {
 		if !hasNote(r, note...) {
 			t.Errorf("no note about %v in %q", note, r.Notes)
 		}
 	}
-	env := []string{"SECRET_DEPLOY_TOKEN=a $b", "SECRET_PATH=it's", "SECRET_USER=me"}
+	env := []string{"JOB_SECRET_DEPLOY_TOKEN=a $b", "JOB_SECRET_PATH=it's", "JOB_SECRET_USER=me"}
 	out, err := runSteps(t, r, env...)
 	if err != nil || out != "[it's] [a $b] [a $b]\nhas a token\nhttps://me@example.com\n" {
 		t.Errorf("printed %q, %v", out, err)
@@ -96,5 +96,41 @@ func TestConvertNotesWhatADeployJobLoses(t *testing.T) {
 		if r.Trigger != nil || !hasNote(r, "GitHub environment", "approvals") || !hasNote(r, "--no-pull-requests", "--allow-secrets") {
 			t.Errorf("trigger %+v, notes %q", r.Trigger, r.Notes)
 		}
+	}
+}
+
+// Names, conditions and files that real workflows combine with secrets.
+func TestConvertedSecretsBehaveAsOnGitHub(t *testing.T) {
+	r := convertWithSecrets(t, `
+on: {push: {branches: [main]}, pull_request: {}}
+env: {SLACK: "${{ secrets.SLACK }}"}
+jobs:
+  a:
+    steps:
+      - {run: 'echo "key $SECRET_KEY"', env: {SECRET_KEY: "${{ secrets.KEY }}"}}
+      - {run: 'echo "same $JOB_SECRET_KEY"', env: {JOB_SECRET_KEY: "${{ secrets.KEY }}"}}
+      - run: |
+          echo "SECRET_KEY=file" >> $GITHUB_ENV
+          echo "JOB_SECRET_KEY=file" >> $GITHUB_ENV
+      - run: echo "$SECRET_KEY ${{ secrets.KEY }}"
+      - {name: Notify, run: 'echo "sent to $SLACK"', if: env.SLACK != ''}
+      - {name: Comment, run: echo comment, if: github.event_name == 'pull_request'}
+      - {name: Other, run: echo other, if: github.event_name != 'pull_request'}
+`, "", "shop/ci")
+	if len(r.Spec.Steps) != 7 || len(r.Spec.Secrets) != 2 || !hasNote(r, "is optional") {
+		t.Fatalf("definition %+v, notes %q", r.Spec, r.Notes)
+	}
+	if !hasNote(r, "never true", `: Step "Comment"`) || hasNote(r, "never true", "Other") {
+		t.Errorf("notes %q", r.Notes)
+	}
+	env := []string{"JOB_SECRET_KEY=k", "GITHUB_EVENT_NAME=push"}
+	const skipped = "Skipped: the condition of this step is false.\n"
+	out, err := runSteps(t, r, env...)
+	if err != nil || out != "key k\nsame k\nfile k\n"+skipped+skipped+"other\n" {
+		t.Errorf("without the optional secret: %q, %v", out, err)
+	}
+	out, err = runSteps(t, r, append(env, "JOB_SECRET_SLACK=s")...)
+	if err != nil || !strings.Contains(out, "sent to s\n") {
+		t.Errorf("with the optional secret: %q, %v", out, err)
 	}
 }

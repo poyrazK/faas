@@ -621,7 +621,7 @@ Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
 3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. The
    workflow does not say where they are stored, so the person names the place with
    `--secrets PROJECT/ENVIRONMENT`. Without it the import leaves such steps out. In the job a
-   secret is the variable `SECRET_NAME`, so one named `PATH` replaces nothing. The printed
+   secret is the variable `JOB_SECRET_NAME`, so one named `PATH` replaces nothing. The printed
    trigger has `--no-pull-requests --allow-secrets`. A step with GitHub's own `GITHUB_TOKEN` stays
    out, as only GitHub's runners get that token.
 

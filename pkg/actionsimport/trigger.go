@@ -33,7 +33,7 @@ func (c *converter) convertTrigger(on *yaml.Node, matrix api.SandboxJobMatrix) {
 		switch e.name {
 		case "pull_request":
 			if trigger.AllowSecrets {
-				c.note("Pull requests do not start this job, because they never get secrets. To test them, import the job a second time under another name and without --secrets. The steps that need a secret are then left out")
+				c.notePullRequests()
 				continue
 			}
 			trigger.SkipPullRequests = false

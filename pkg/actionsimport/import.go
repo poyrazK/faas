@@ -203,6 +203,8 @@ type converter struct {
 	// project and environment that hold them.
 	secrets     map[string]bool
 	secretsFrom string
+	// pullRequests names what has a condition on that event.
+	pullRequests []string
 
 	jobCondition test
 	// matrixTypes has the YAML types of each matrix key's values.
@@ -266,6 +268,9 @@ func (c *converter) convertJobCondition(text string) error {
 		return fmt.Errorf("job %s never runs in a sandbox: its condition is false there", c.Job)
 	}
 	c.jobCondition = condition
+	if pullRequestCondition.MatchString(text) {
+		c.pullRequests = append(c.pullRequests, "the job")
+	}
 	return nil
 }
 
@@ -372,7 +377,7 @@ func (c *converter) clash(name, value string) error {
 			return fmt.Errorf("the matrix uses the name %s", name)
 		}
 	}
-	if secret, ok := strings.CutPrefix(name, secretPrefix); ok && c.secrets[secret] {
+	if secret, ok := strings.CutPrefix(name, secretPrefix); ok && c.secrets[secret] && value != `"${`+name+`}"` {
 		return fmt.Errorf("the secret %s uses the name %s", secret, name)
 	}
 	return nil

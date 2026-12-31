@@ -41,6 +41,9 @@ func (c *converter) convertStep(i int, s step) {
 	}
 	c.checkScript(label, s.Run)
 	c.Spec.Steps = append(c.Spec.Steps, run)
+	if pullRequestCondition.MatchString(string(s.If)) {
+		c.pullRequests = append(c.pullRequests, label)
+	}
 	c.published(s)
 }
 

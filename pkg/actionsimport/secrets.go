@@ -11,8 +11,9 @@ import (
 )
 
 // secretPrefix keeps a secret named PATH from replacing the shell's variable,
-// and one named like a variable of the workflow from replacing that.
-const secretPrefix = "SECRET_"
+// and one named like a variable of the workflow from replacing that. SECRET_
+// alone would not do: workflows have variables such as SECRET_KEY.
+const secretPrefix = "JOB_SECRET_"
 
 var (
 	secretName      = regexp.MustCompile(`secrets(?:\.|\[')([A-Za-z0-9_]+)|github\.token`)
@@ -73,12 +74,44 @@ func (c *converter) addSecrets() error {
 		return nil
 	}
 	if len(used) > api.SandboxJobSecretMaxBindings {
-		return fmt.Errorf("job %s uses %d secrets, and a sandbox job holds %d. Split the job, and import it again: %s", c.Job, len(used), api.SandboxJobSecretMaxBindings, strings.Join(used, ", "))
+		return fmt.Errorf("job %s uses %d secrets, and a sandbox job holds %d. Split the job, or take the secrets it does not need out of the env of the workflow and the job, and import it again: %s", c.Job, len(used), api.SandboxJobSecretMaxBindings, strings.Join(used, ", "))
 	}
 	c.note("Every step can read the job's secrets, also a step that does not name them: %s", strings.Join(used, ", "))
+	c.note("The job does not start until each of these secrets exists. If one is optional, remove it from \"secrets\" in the file")
 	if len(c.Spec.Cache) > 0 {
 		c.Spec.Cache = nil
 		c.note("The cache is left out, because a job with secrets cannot have one")
 	}
 	return nil
+}
+
+// secretGuards stop a step that uses a secret the job does not have. They come
+// after the step's condition, which may test for just that.
+func (c *converter) secretGuards(script string) string {
+	var out strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(c.secrets)) {
+		if strings.Contains(script, "${"+secretPrefix+name+"}") {
+			fmt.Fprintf(&out, ": \"${%s:?the job has no such secret}\"\n", secretPrefix+name)
+		}
+	}
+	return out.String()
+}
+
+// loader keeps a file that a step wrote from replacing a secret.
+func (c *converter) loader() string {
+	skip := "BASHOPTS"
+	for _, name := range slices.Sorted(maps.Keys(c.secrets)) {
+		skip += " | " + secretPrefix + name
+	}
+	return strings.Replace(loadFunction, "BASHOPTS", skip, 1)
+}
+
+var pullRequestCondition = regexp.MustCompile(`(?i)==\s*'pull_request'|'pull_request'\s*==|github\.base_ref`)
+
+// notePullRequests says that a job with secrets never gets this event.
+func (c *converter) notePullRequests() {
+	c.note("Pull requests do not start this job, because they never get secrets. To test them, import the job a second time under another name and without --secrets. The steps that need a secret are then left out")
+	if len(c.pullRequests) > 0 {
+		c.note("Conditions that test for a pull request are never true in this job, so check that it still does its work: %s", strings.Join(c.pullRequests, ", "))
+	}
 }
