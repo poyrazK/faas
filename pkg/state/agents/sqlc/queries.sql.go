@@ -34351,7 +34351,7 @@ SELECT a.name AS agent_name, coalesce(r.agent_version, 0)::integer AS agent_vers
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE p.account_id=$1::text::uuid AND p.plan_id=$2::text::uuid
   AND a.state='active' AND o.state='active' AND r.customer_start AND r.chat AND r.files<>'required' AND r.model_key<>'customer'
-  AND coalesce(r.connections, '[]'::jsonb)='[]'::jsonb AND coalesce(r.input_schema::jsonb->'required', '[]'::jsonb)='[]'::jsonb
+  AND coalesce(r.connections::jsonb, '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb) AND coalesce(r.input_schema::jsonb->'required', '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb)
  ORDER BY a.name
 `
 

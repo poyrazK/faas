@@ -44,7 +44,6 @@ type publicExtras struct {
 
 	widget  *agentstore.Widget
 	session agentstore.PageSession // the widget's session of any secret
-	opened  string                 // the site a link was opened on
 	visited agentstore.VisitorSession
 
 	ratingsOff bool

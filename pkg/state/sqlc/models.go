@@ -1865,15 +1865,18 @@ type AgentOfferRevision struct {
 }
 
 type AgentPageSession struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	TenantID      pgtype.UUID
-	SellerName    string
-	Scopes        []string
-	LinkSha256    pgtype.Text
-	SessionSha256 pgtype.Text
-	ExpiresAt     pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	TenantID       pgtype.UUID
+	SellerName     string
+	Scopes         []string
+	LinkSha256     pgtype.Text
+	SessionSha256  pgtype.Text
+	ExpiresAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	Site           pgtype.Text
+	Visitor        bool
+	ConversationID pgtype.UUID
 }
 
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
@@ -2903,6 +2906,16 @@ type AgentWebhookReceipt struct {
 	ReceivedAt     pgtype.Timestamptz
 	EventBody      []byte
 	DeliveredAt    pgtype.Timestamptz
+}
+
+type AgentWidget struct {
+	AccountID             pgtype.UUID
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
 }
 
 type AgentWorkArtifactUse struct {
