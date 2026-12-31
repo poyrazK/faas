@@ -232,7 +232,7 @@ func startAgentDevRun(ctx context.Context, runner *agentDevRunner, o agentDevOpt
 	if !jsonOutput {
 		PrintProgress(osStdout, "Uploading %d files (%d KiB)", files, (size+1023)/1024)
 	}
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return api.AgentRun{}, err
 	}
@@ -291,7 +291,7 @@ func gitIgnoredPaths(dir string) ([]string, error) {
 }
 
 func archiveDigest(name string) (digest string, size int64, err error) {
-	f, err := os.Open(name) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(name)
 	if err != nil {
 		return "", 0, err
 	}

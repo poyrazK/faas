@@ -401,7 +401,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 // archivedAgentCase returns the gregale.yaml in the archive that declares the
 // case, whose expected values the task's agent could read; "" when none does.
 func archivedAgentCase(archive, name string) (string, error) {
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return "", err
 	}
