@@ -117,6 +117,10 @@ type Config struct {
 	// SandboxVolumeBackupEvery is how often a named volume being written is
 	// backed up (FAAS_SANDBOX_VOLUME_BACKUP_SEC, which agentd takes too).
 	SandboxVolumeBackupEvery time.Duration `toml:"-"`
+	// VolumeReadCacheGB bounds the volume versions kept for the node's apps
+	// (FAAS_VMMD_VOLUME_READ_CACHE_GB, ADR-20261228093500 §3); 0 boots no app
+	// with volumes.
+	VolumeReadCacheGB int `toml:"-"`
 	// AdoptionDriveBase writes each guest's drive layer key into its
 	// adoption block, so an adopted guest's park uploads a drive delta
 	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
@@ -971,6 +975,12 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	}
 	if c.SandboxVolumeBackupEvery, err = api.ParseSandboxVolumeBackupSec(os.Getenv("FAAS_SANDBOX_VOLUME_BACKUP_SEC")); err != nil {
 		return nil, fmt.Errorf("vmmd: %w", err)
+	}
+	c.VolumeReadCacheGB = api.VolumeReadCacheDefaultGB
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_VOLUME_READ_CACHE_GB")); v != "" {
+		if c.VolumeReadCacheGB, err = strconv.Atoi(v); err != nil || c.VolumeReadCacheGB < 0 {
+			return nil, fmt.Errorf("vmmd: FAAS_VMMD_VOLUME_READ_CACHE_GB must be a whole number of GB (got %q)", v)
+		}
 	}
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v

@@ -127,8 +127,15 @@ type connectBudgetKey struct{}
 // one such delay, not one per connection. Once spent, a dial has one short
 // try, as DialSandboxSession does.
 func WithSandboxConnectBudget(ctx context.Context) context.Context {
+	return WithSandboxConnectWithin(ctx, api.SandboxCallConnectSec*time.Second)
+}
+
+// WithSandboxConnectWithin gives the patient dials under the returned
+// context within of their own: a command the action can do without then
+// leaves the action's connect time to the ones it needs.
+func WithSandboxConnectWithin(ctx context.Context, within time.Duration) context.Context {
 	left := new(atomic.Int64)
-	left.Store(int64(api.SandboxCallConnectSec * time.Second))
+	left.Store(int64(within))
 	return context.WithValue(ctx, connectBudgetKey{}, left)
 }
 

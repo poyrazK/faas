@@ -1832,6 +1832,10 @@ message SandboxRunDesktopAction {
   // steps are a desktop_steps action's steps, in order (ADR-20261124075005
   // amendment 23); settle_ms is the last step's wait before the screenshot.
   repeated SandboxRunDesktopStep steps = 18;
+  // until_quiet has a desktop_wait step end once the screen has stopped
+  // changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+  // older than the field pauses for all of settle_ms.
+  bool until_quiet = 19;
 }
 
 // SandboxRunDesktopStep is one step of a desktop_steps action: a step kind,

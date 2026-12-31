@@ -194,6 +194,8 @@ type sandboxServer struct {
 	// syncCache keeps workspace sync's file hashes between manifests
 	// (ADR-20261218140941).
 	syncCache *wsync.MemoryCache
+	// namedVolumes are the volumes the session attached at boot.
+	namedVolumes []namedVolume
 	// chunkIndex finds chunks inside workspace files for chunked transfers.
 	chunkIndex *wsync.ChunkIndex
 	// searches bounds concurrent directory walks and their read buffers.

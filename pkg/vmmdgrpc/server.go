@@ -2020,7 +2020,9 @@ func (s *Server) Ping(ctx context.Context, _ *vmmdpb.PingRequest) (*vmmdpb.PingR
 	const op = "Ping"
 	start := time.Now()
 	defer func() { s.ops.Observe(op, time.Since(start), nil) }()
+	_, appVolumes := s.appVolumes()
 	resp := &vmmdpb.PingResponse{
+		SupportsAppVolumes:                 appVolumes,
 		FcVersion:                          s.fcVer,
 		ServerTime:                         timestamppb.Now(),
 		SupportsSecretAliases:              true,

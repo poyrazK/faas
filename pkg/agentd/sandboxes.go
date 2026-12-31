@@ -217,6 +217,10 @@ type SandboxConfig struct {
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Every agent-run node's
 	// vmmd must know the step first.
 	DesktopRunWaitSteps bool
+	// DesktopRunQuietWaits has such a wait end early, once the screen is
+	// quiet, when it is the last step before the group's screenshot
+	// (amendment 11; FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS).
+	DesktopRunQuietWaits bool
 	// TrafficLog keeps web-mode sessions' connections by minute and their
 	// refusals (ADR-20261228185458; FAAS_SANDBOX_TRAFFIC_LOG). A node whose vmmd
 	// does not know the log reports none.

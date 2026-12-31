@@ -427,6 +427,9 @@ type SandboxDesktopAction struct {
 	AppArgs        []string
 	Target         string
 	SettleMS       int
+	// UntilQuiet ends a desktop_wait step once the screen is quiet
+	// (ADR-20261215080439 amendment 11).
+	UntilQuiet bool
 	// ADR-20261124075005 amendment 9: an element action's Ref and
 	// ElementAction, a tree's Scope.
 	Ref           int
@@ -1760,7 +1763,7 @@ func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopActio
 	out := &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
 		Button: d.Button, Double: d.Double, Triple: d.Triple, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
 		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
-		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
+		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope, UntilQuiet: d.UntilQuiet} //nolint:gosec // G115: agentd bounds the tree ref.
 	for _, st := range d.Steps {
 		out.Steps = append(out.Steps, &vmmdpb.RunSandboxDesktopStep{Kind: st.Kind, Text: st.Text, Direction: st.Direction,
 			Desktop: desktopActionToVMMD(st.Desktop)})

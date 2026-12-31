@@ -7,7 +7,8 @@ package vmmdgrpc
 // own command, with its screenshot. The action stops at the first step that
 // fails and answers, as JSON, how many steps ran, which failed and why,
 // with the screen then. A desktop_wait step runs no command: vmmd pauses
-// for it (ADR-20261215080439 amendment 5).
+// for it (ADR-20261215080439 amendment 5), or has the guest say when the
+// screen is quiet (amendment 11).
 
 import (
 	"context"
@@ -28,6 +29,9 @@ var (
 	// desktopStepPause is the wait after a step on a desktop whose image
 	// predates act --wait, in place of the settle wait.
 	desktopStepPause = time.Duration(api.SandboxDesktopStepPauseMS) * time.Millisecond
+	// desktopQuietWaitMin is the longest wait step that is slept through
+	// rather than watched for a quiet screen.
+	desktopQuietWaitMin = time.Duration(api.SandboxDesktopQuietWaitMinMS) * time.Millisecond
 	// desktopStepOutputMax bounds each step's output, and the error, in the
 	// answer.
 	desktopStepOutputMax = api.SandboxDesktopStepOutputMaxBytes
@@ -43,6 +47,8 @@ type desktopStep struct {
 	// pause is a desktop_wait step's, which has no command.
 	pause time.Duration
 	wait  bool
+	// untilQuiet ends the pause once the screen is quiet.
+	untilQuiet bool
 }
 
 // desktopSteps checks a desktop_steps action's steps and returns each
@@ -64,7 +70,7 @@ func desktopSteps(d *vmmdpb.RunSandboxDesktopAction) ([]desktopStep, string) {
 			}
 			pause := time.Duration(sd.GetSettleMs()) * time.Millisecond
 			waits += pause
-			out = append(out, desktopStep{pause: pause, wait: true})
+			out = append(out, desktopStep{pause: pause, wait: true, untilQuiet: sd.GetUntilQuiet()})
 			continue
 		}
 		if !slices.Contains(api.SandboxDesktopStepKinds, st.GetKind()) || sd == nil || len(sd.GetSteps()) > 0 {
@@ -142,7 +148,13 @@ func (s *Server) runDesktopSteps(ctx context.Context, runner sandboxTaskRunner, 
 	for i, st := range steps {
 		if st.wait {
 			// As the last step it is followed by the action's screenshot.
-			if why := pauseDesktopSteps(ctx, st.pause, deadline); why != "" {
+			pause := pauseDesktopSteps
+			if st.untilQuiet && st.pause > desktopQuietWaitMin {
+				pause = func(ctx context.Context, d time.Duration, deadline time.Time) string {
+					return pauseDesktopStepsUntilQuiet(ctx, runner, wake, d, deadline)
+				}
+			}
+			if why := pause(ctx, st.pause, deadline); why != "" {
 				return 0, run, s.desktopStepFailed(ctx, runner, wake, a, run, i, why, deadline)
 			}
 			if i < last {
@@ -186,6 +198,27 @@ func pauseDesktopSteps(ctx context.Context, d time.Duration, deadline time.Time)
 	case <-ctx.Done():
 		return "the action was cancelled"
 	}
+}
+
+// pauseDesktopStepsUntilQuiet is a wait step that ends once the screen has
+// stopped changing, d at most (ADR-20261215080439 amendment 11): the guest's
+// wait-quiet watches it. A desktop whose image predates the command, or
+// whose guest could not run it, waits out the rest of d instead, so this
+// never fails where pauseDesktopSteps would not.
+func pauseDesktopStepsUntilQuiet(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, d time.Duration, deadline time.Time) string {
+	if d >= time.Until(deadline) {
+		return "the steps ran out of the action's time"
+	}
+	end := time.Now().Add(d)
+	argv := []string{sandboxDesktopCmd, "wait-quiet", "--max-ms", strconv.FormatInt(d.Milliseconds(), 10)}
+	// Its own connect time: a guest too busy to accept must not use up what
+	// the action's screenshot needs.
+	quietCtx := fcvm.WithSandboxConnectWithin(ctx, desktopQuietWaitMin)
+	res, err := runner.RunSandboxTask(quietCtx, wake.Instance, wake.SandboxID, argv, d, 1024)
+	if err == nil && !res.TimedOut && res.ExitCode == 0 {
+		return ""
+	}
+	return pauseDesktopSteps(ctx, max(time.Until(end), 0), deadline)
 }
 
 // runDesktopStepSettled runs one step's command as act --wait, so the
