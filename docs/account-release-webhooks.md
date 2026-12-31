@@ -13,7 +13,9 @@ webhook quota**, which is shared with app-scoped subscriptions.
 ## Create a receiver
 
 Choose a non-empty subset of `deployment.live`, `deployment.failed`,
-`rollout.completed`, and `rollout.aborted`. Account receivers cannot subscribe
+`rollout.completed`, `rollout.aborted`, and `release.notes.ready` (the
+[release notes](release-notes.md#to-your-own-system) of apps that send them).
+Account receivers cannot subscribe
 to all present and future events with an empty filter.
 
 ```sh
