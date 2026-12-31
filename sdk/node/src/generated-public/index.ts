@@ -2482,6 +2482,9 @@ export type { ReleaseGitHubProductionSmoke } from './models/ReleaseGitHubProduct
 export type { ReleaseGitHubProductionSmokeAttempt } from './models/ReleaseGitHubProductionSmokeAttempt.js';
 export type { ReleaseGitHubWorkflowDelivery } from './models/ReleaseGitHubWorkflowDelivery.js';
 export type { ReleaseNextAction } from './models/ReleaseNextAction.js';
+export type { ReleaseNotesCommit } from './models/ReleaseNotesCommit.js';
+export type { ReleaseNotesPullRequest } from './models/ReleaseNotesPullRequest.js';
+export type { ReleaseNotesReadyWebhookPayload } from './models/ReleaseNotesReadyWebhookPayload.js';
 export type { ReleaseOutcomeCheck } from './models/ReleaseOutcomeCheck.js';
 export type { ReleasePerformanceCaptureSource } from './models/ReleasePerformanceCaptureSource.js';
 export type { ReleasePerformanceCaptureStatus } from './models/ReleasePerformanceCaptureStatus.js';

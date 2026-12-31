@@ -13,7 +13,7 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 	for _, event := range events {
 		switch AppWebhookEvent(event) {
 		case AppWebhookEvent(api.ExecutionPipelineFinishedWebhookEvent), AppWebhookEvent(api.RunBudgetThresholdWebhookEvent), AppWebhookEventExecutionFinished, AppWebhookEventDeploymentLive, AppWebhookEventDeploymentFailed,
-			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventEnvironmentGitOpsChanged,
+			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventReleaseNotesReady, AppWebhookEventEnvironmentGitOpsChanged,
 			AppWebhookEvent(api.AgentRunFinishedWebhookEvent), AppWebhookEvent(api.AgentRunApprovalRequestedWebhookEvent),
 			AppWebhookEvent(api.AgentRunToolCallRequestedWebhookEvent),
 			AppWebhookEvent(api.AgentConversationRepliedWebhookEvent), AppWebhookEvent(api.AgentConversationMessageFailedWebhookEvent),
