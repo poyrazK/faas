@@ -84,9 +84,7 @@ func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimit
 	p.Type = "https://gregale.dev/docs/errors/" + CodeAICustomerLimit
 	p.Limit, p.Observed, p.LimitKind, p.DocsURL = &limit, &observed, "ai_customer_daily_"+refusal.Kind, aiCustomerLimitDocs
 	p.UpgradeURL = upgradeURL
-	if retry != "" {
-		p = p.WithHeader("Retry-After", retry)
-	}
+	setRetryAfter(w, retry)
 	api.WriteProblem(w, p)
 }
 

@@ -8,6 +8,7 @@ package outbound
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -31,6 +32,11 @@ func TestAICustomerDailyTokenLimit(t *testing.T) {
 	if got.Code != http.StatusTooManyRequests || got.Header().Get("X-Gregale-Outbound-Rejection") != ReasonCustomerDailyTokenLimit ||
 		got.Header().Get("Retry-After") == "" {
 		t.Fatalf("call over the limit = %d %v %s", got.Code, got.Header(), got.Body.String())
+	}
+	// The day's limit resets at midnight UTC, too far off for an SDK to wait
+	// for, except in its last minute.
+	if wait, err := strconv.Atoi(got.Header().Get("Retry-After")); err != nil || (wait > sdkRetryWaitLimit) != (got.Header().Get(ShouldRetryHeader) == "false") {
+		t.Fatalf("Retry-After %q with %s %q", got.Header().Get("Retry-After"), ShouldRetryHeader, got.Header().Get(ShouldRetryHeader))
 	}
 	var problem api.Problem
 	if err := json.Unmarshal(got.Body.Bytes(), &problem); err != nil {
