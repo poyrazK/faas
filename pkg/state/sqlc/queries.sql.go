@@ -15799,6 +15799,48 @@ func (q *Queries) CutoverCheckedRollbackTarget(ctx context.Context, db DBTX, tar
 	return err
 }
 
+const databaseComputeIntervals = `-- name: DatabaseComputeIntervals :many
+SELECT started_at, ended_at, rate FROM database_usage
+WHERE database_id = $1 AND meter = 'compute' AND started_at <= $2
+  AND (ended_at IS NULL OR ended_at >= $3)
+ORDER BY started_at, ended_at NULLS LAST
+`
+
+type DatabaseComputeIntervalsParams struct {
+	DatabaseID pgtype.UUID
+	WindowTo   pgtype.Timestamptz
+	WindowFrom pgtype.Timestamptz
+}
+
+type DatabaseComputeIntervalsRow struct {
+	StartedAt pgtype.Timestamptz
+	EndedAt   pgtype.Timestamptz
+	Rate      int64
+}
+
+// The compute intervals that touch [from, to], oldest first. An interval
+// ending exactly at from is included: a resize closes one and opens the next
+// at the same instant, and the pair is one run.
+func (q *Queries) DatabaseComputeIntervals(ctx context.Context, db DBTX, arg DatabaseComputeIntervalsParams) ([]DatabaseComputeIntervalsRow, error) {
+	rows, err := db.Query(ctx, databaseComputeIntervals, arg.DatabaseID, arg.WindowTo, arg.WindowFrom)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DatabaseComputeIntervalsRow{}
+	for rows.Next() {
+		var i DatabaseComputeIntervalsRow
+		if err := rows.Scan(&i.StartedAt, &i.EndedAt, &i.Rate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const databaseHasUsage = `-- name: DatabaseHasUsage :one
 SELECT EXISTS (SELECT 1 FROM database_usage WHERE database_id = $1)
 `
@@ -30342,7 +30384,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE database_id = $1
 `
 
@@ -30391,6 +30434,7 @@ func (q *Queries) GetDatabaseVM(ctx context.Context, db DBTX, databaseID pgtype.
 		&i.RecoveryRegion,
 		&i.RestoreFromRecovery,
 		&i.RestoreTimeline,
+		&i.IdleTimeoutSeconds,
 	)
 	return i, err
 }
@@ -53323,7 +53367,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE state = ANY($1::text[]) ORDER BY database_id
 `
 
@@ -53378,6 +53423,7 @@ func (q *Queries) ListDatabaseVMsByState(ctx context.Context, db DBTX, states []
 			&i.RecoveryRegion,
 			&i.RestoreFromRecovery,
 			&i.RestoreTimeline,
+			&i.IdleTimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -120396,6 +120442,24 @@ type SetDatabaseVMHeldParams struct {
 
 func (q *Queries) SetDatabaseVMHeld(ctx context.Context, db DBTX, arg SetDatabaseVMHeldParams) (int64, error) {
 	result, err := db.Exec(ctx, setDatabaseVMHeld, arg.Held, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setDatabaseVMIdleTimeout = `-- name: SetDatabaseVMIdleTimeout :execrows
+UPDATE database_vms SET idle_timeout_seconds = $1
+WHERE database_id = $2 AND state <> 'deleting'
+`
+
+type SetDatabaseVMIdleTimeoutParams struct {
+	IdleTimeoutSeconds pgtype.Int4
+	DatabaseID         pgtype.UUID
+}
+
+func (q *Queries) SetDatabaseVMIdleTimeout(ctx context.Context, db DBTX, arg SetDatabaseVMIdleTimeoutParams) (int64, error) {
+	result, err := db.Exec(ctx, setDatabaseVMIdleTimeout, arg.IdleTimeoutSeconds, arg.DatabaseID)
 	if err != nil {
 		return 0, err
 	}

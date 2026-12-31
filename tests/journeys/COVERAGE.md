@@ -722,9 +722,11 @@ it with other inputs: every step runs and the model is called once, for the
 answer. When the page's button has another name, the model takes over at that
 step, and its run is saved over the recipe. A batch answers for three inputs, a
 second batch is cancelled, and a schedule due in two minutes runs the recipe
-with no model call. The model is the shared probe's stand-in. It skips where
-recipes, batches or schedules are not offered. It does not cover a recipe that
-signs in, signed requests or a real model; `TestMetalBrowserRecipes` checks a
+with no model call. A recipe that signs in keeps the login's name only: a
+repeat without that login is refused, and one with another value types that
+value. The model is the shared probe's stand-in. It skips where recipes,
+batches or schedules are not offered. It does not cover signed requests or a
+real model; `TestMetalBrowserRecipes` checks a
 signature inside a VM.
 
 `TestSandboxBrowserRunSites` (full tier) measures how often a real model
