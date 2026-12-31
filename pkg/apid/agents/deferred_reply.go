@@ -54,12 +54,13 @@ func needsInboxReservation(tool string) bool {
 	case toolCreateSchedule, toolCancelSchedule,
 		toolCreateWebhook, toolSubscribeEvent, toolCancelSubscription,
 		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff, toolDeclineHandoff, toolRequestInput, toolAnswerHandoff, toolMissionPost, toolMissionSubscribe,
+		toolTaskCreate, toolTaskClaim, toolTaskUpdate, toolTaskSubscribe,
 		toolAskHuman, toolCancelInput, toolAcquireLock, toolRenewLock, toolReleaseLock,
 		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact,
 		requestRollback, requestDeployment, requestScaling, requestEnv, requestResponse, requestPromotion,
 		pgRequest, pgExport, jobRequest, storedWorkflowAsk,
 		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects, createDownloadLink,
-		agentmcp.Propose, watchHostedApproval:
+		agentmcp.Propose, watchHostedApproval, toolMarketCall:
 		return true
 	}
 	return deferredTool(tool)

@@ -154,9 +154,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · Too many requests; API rate limit reached; Too many event batches
-
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+HTTP 429 Too Many Requests · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `app_admission_unavailable`
 
@@ -965,6 +963,12 @@ HTTP 503 Service Unavailable
 Gregale could not start your new release to check it; your current release keeps serving
 
 See [Container compatibility](container-compatibility.md), [Troubleshooting](troubleshooting.md).
+
+### `desktop_run_batches_unavailable`
+
+HTTP 503 Service Unavailable · Desktop run batches are not available
+
+See [Give a desktop a goal](desktop-runs.md).
 
 ### `dev_debug_not_developer_environment`
 
@@ -2246,6 +2250,10 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
+
 ### `issue_compound_alert_revision_conflict`
 
 HTTP 409 Conflict · Policy changed
@@ -2609,6 +2617,14 @@ Review the recorded binding in the release diff before choosing a database to re
 ### `migration_recovery_blocked`
 
 HTTP 409 Conflict · Migration recovery blocked
+
+### `migration_risks_found`
+
+HTTP 422 Unprocessable Entity · Risky migrations
+
+Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).
+
+See [Check SQL migrations before a release](migration-check.md).
 
 ### `mirror_cross_app_mismatch`
 
@@ -3096,7 +3112,7 @@ HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, R
 
 ### `outbound_ai_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable · AI integrations unavailable
 
 ### `outbound_ai_user_invalid`
 
@@ -5292,6 +5308,12 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_desktop_run_unavailable`
+
+HTTP 503 Service Unavailable · Browser runs are not available; Desktop runs are not available; Run files are not available
+
+See [Give a desktop a goal](desktop-runs.md).
+
 ### `sandbox_directory_not_empty`
 
 The response's `title` and `detail` describe the failure.
@@ -5303,6 +5325,12 @@ See [Share a folder between sandbox sessions](sandbox-folders.md).
 HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `sandbox_previews_off`
 

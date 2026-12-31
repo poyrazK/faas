@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Conversations with a hosted agent (ADR-20261224213000) against a deployed
@@ -18,12 +21,13 @@ import (
 // The agent is the codex preset with its command replaced by a script that
 // answers with the message and how many earlier ones it was given, so no
 // model runs. It also leaves a line in a file each turn, and counts them when
-// asked for "files". Live drafts come from a model's stream and are not covered.
+// asked for "files"; asked to "read", it answers with the file it was sent and
+// makes one of its own. Live drafts come from a model's stream and are not covered.
 
 // agentEchoScript is one turn: `python3 -c SCRIPT PROMPT`. Earlier messages
 // are JSON lines before the message itself. {prompt} must not appear here.
 const agentEchoScript = `
-import json, os, sys, time
+import glob, json, os, sys, time
 lines = sys.argv[1].splitlines()
 said = [l for l in lines if l.startswith("{") and '"role"' in l]
 if lines[-1] == "sleep":
@@ -35,6 +39,9 @@ reply = "heard %s after %d" % (lines[-1], len(said))
 if lines[-1] == "files":
     reply = "files of %d turns" % kept
 os.makedirs("/work/output", exist_ok=True)
+if "read" in lines: # the paths of the files follow the message
+    reply = "read " + " ".join(open(p).read() for p in glob.glob("/input/files/*/note.txt"))
+    open("/work/output/answer.txt", "w").write("an answer")
 with open("/work/output/result.json", "w") as f:
     json.dump({"reply": reply}, f)
 `
@@ -53,6 +60,9 @@ type conversationMessage struct {
 	State   string `json:"state"`
 	Content string `json:"content"`
 	ReplyTo int64  `json:"reply_to"`
+	Files   []struct {
+		Name string `json:"name"`
+	} `json:"files"`
 }
 
 // TestAgentConversations is a product that chats with its hosted agent, from
@@ -71,7 +81,10 @@ func TestAgentConversations(t *testing.T) {
 	s.check("browser_chat", j.browserChat)
 	s.check("token_limits", j.tokenLimits)
 	s.check("files_stay", j.filesStay)
+	s.check("reply_webhook", j.replyWebhook)
 	s.check("stop", j.stop)
+	s.check("budget", j.budget)
+	s.check("sends_files", j.sendsFiles) // last: later prompts name the file too
 	s.step("delete", j.delete)
 }
 
@@ -245,12 +258,102 @@ func (j *agentConversationJourney) filesStay(t *testing.T) {
 	}
 }
 
+// replyWebhook: an account receiver hears of a reply. It answers 404; the
+// delivery is what counts.
+func (j *agentConversationJourney) replyWebhook(t *testing.T) {
+	const hooks, event = "/v1/account/release-webhooks", "agent_conversation.replied"
+	secret := uuid.NewString()
+	j.tg.addSensitive(secret)
+	r := j.tg.apiCall(http.MethodPost, hooks, map[string]any{"target_url": j.tg.api + "/e2e-agent-conversations", "webhook_secret": secret,
+		"event_filter": []string{event}}, j.tg.token)
+	if r.status == http.StatusBadRequest && strings.Contains(string(r.body), "is not an account event") {
+		t.Skip("conversation events are not released on this target")
+	}
+	hook := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || hook == "" {
+		t.Fatalf("add the webhook: %s", r)
+	}
+	t.Cleanup(func() {
+		if r := j.tg.apiCall(http.MethodDelete, hooks+"/"+hook, nil, j.tg.token); r.status/100 != 2 {
+			t.Errorf("delete the webhook: %s", r)
+		}
+	})
+	j.reply(t, j.send(t, "tell my backend"))
+	eventually(t, "the reply's event was sent", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		r := j.tg.apiCall(http.MethodGet, hooks+"/"+hook+"/deliveries", nil, j.tg.token)
+		return r.status == http.StatusOK && strings.Contains(string(r.body), event), r.String()
+	})
+}
+
 func (j *agentConversationJourney) stop(t *testing.T) {
 	seq := j.send(t, "sleep")
 	j.call(t, http.MethodPost, j.path("/stop"), nil, http.StatusOK)
 	if got := j.reply(t, seq); got.State != "cancelled" {
 		t.Fatalf("stopped turn: %+v", got)
 	}
+}
+
+// budget: the conversation says what its limit is and what it cost; no model
+// ran, so the limit is never reached.
+func (j *agentConversationJourney) budget(t *testing.T) {
+	for _, want := range []float64{100000, 0} {
+		got := j.call(t, http.MethodPatch, j.path(""), map[string]any{"ai_budget_millicents": want}, http.StatusOK)
+		if num(got, "ai_budget_millicents") != want || num(got, "ai_spent_millicents") != 0 {
+			t.Fatalf("budget %v: %s", want, compact(got))
+		}
+	}
+}
+
+// sendsFiles: the agent reads a file sent with a message, and the one it
+// makes comes back with its reply.
+func (j *agentConversationJourney) sendsFiles(t *testing.T) {
+	const content = "from the user"
+	status, body := j.file(t, http.MethodPost, "/files?name=note.txt", content)
+	if strings.Contains(body, "agent_conversations_unavailable") {
+		t.Skip("files in conversations are switched off on this target")
+	}
+	var up struct {
+		ID string `json:"id"`
+	}
+	if status != http.StatusCreated || json.Unmarshal([]byte(body), &up) != nil || up.ID == "" {
+		t.Fatalf("upload: %d %s", status, body)
+	}
+	sent := j.call(t, http.MethodPost, j.path("/messages"), map[string]any{"content": "read", "files": []string{up.ID}}, http.StatusAccepted)
+	got := j.reply(t, int64(num(sent, "seq")))
+	if got.State != "done" || got.Content != "read "+content {
+		t.Fatalf("reply %+v", got)
+	}
+	found := false
+	for _, f := range got.Files {
+		found = found || f.Name == "answer.txt"
+	}
+	if !found {
+		t.Fatalf("the reply lists no answer.txt: %+v", got)
+	}
+	if status, body := j.file(t, http.MethodGet, fmt.Sprintf("/messages/%d/files/answer.txt", got.Seq), ""); status != http.StatusOK || body != "an answer" {
+		t.Errorf("the agent's file: %d %q", status, body)
+	}
+}
+
+func (j *agentConversationJourney) file(t *testing.T, method, rest, body string) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, j.tg.api+j.path(rest), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+j.key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(got)
 }
 
 func (j *agentConversationJourney) delete(t *testing.T) {

@@ -228,6 +228,7 @@ ROOT_WRAPPER_MODULES = (
     "functions.py",
     "functions_runtime.py",
     "_function_map.py",
+    "_function_batch.py",
     "_binding_client_runtime.py",
     "_async_binding_client_runtime.py",
     # The runtime flags client's stable path (ADR-20261210122852 §3);

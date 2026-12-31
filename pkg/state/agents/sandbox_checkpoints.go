@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -64,6 +65,9 @@ type SandboxCheckpoint struct {
 	// RequiresAppRead: the source is linked to an app, so its sessions
 	// need app read access, as the source's own calls do.
 	RequiresAppRead bool
+	// TenantID is the source's platform tenant, which its sessions get; ''
+	// for none.
+	TenantID string
 	// StoredBytes is the capture's memory and vmstate plus its volume
 	// backup's data chunks, metered as sandbox storage.
 	StoredBytes int64
@@ -125,7 +129,7 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if src.IsTask || src.CloseRequested || (src.State != SandboxReady && src.State != SandboxFrozen) {
 		return "", ErrSandboxNotCheckpointable
 	}
-	carried, err := s.carriedVolumes(ctx, tx, a.SessionID)
+	carried, _, err := s.carriedVolumes(ctx, tx, a.SessionID, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -205,7 +209,7 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, toolVersionID
 		k := SandboxCheckpoint{ID: r.ID, AccountID: r.AccountID, Name: r.Name, State: r.State, OutcomeCode: r.OutcomeCode,
 			OutcomeMessage: r.OutcomeMessage, SourceID: r.SourceSessionID, CaptureID: r.CaptureID, Kind: r.Kind, Preset: r.Preset,
 			RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), NetworkMode: r.NetworkMode, VolumeGB: int(r.VolumeGb), Browser: r.Browser,
-			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, Startable: r.Startable,
+			Docker: r.Docker, ImageRef: r.ImageRef, StoredBytes: r.CaptureBytes + r.VolumeBytes, RequiresAppRead: r.RequiresAppRead, TenantID: r.TenantID, Startable: r.Startable,
 			CreatedAt: r.CreatedAt.Time.UTC(), ReadyAt: optTime(r.ReadyAt)}
 		if err := json.Unmarshal(r.Labels, &k.Labels); err != nil {
 			return nil, fmt.Errorf("decode checkpoint labels: %w", err)
@@ -241,9 +245,11 @@ func (s *Store) DeleteToolSandboxCheckpoint(ctx context.Context, accountID, tool
 // replaces the source's. QueuedMax and PersistentMax are the plan's, checked
 // under the account's agent lock for the whole request.
 type SandboxCheckpointStart struct {
-	AccountID      string
-	Ref            string
-	Count          int
+	AccountID string
+	Ref       string
+	Count     int
+	// Name names the sessions as api.SandboxNumberedName does; "" names none.
+	Name           string
 	Kind           string
 	Labels         map[string]string
 	ExpiresAt      time.Time
@@ -320,6 +326,9 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 	if !usable || k.CaptureID == "" {
 		return nil, ErrCheckpointNotReady
 	}
+	if err := s.checkSandboxNames(ctx, tx, a.AccountID, a.Name, a.Count); err != nil {
+		return nil, err
+	}
 	if err := s.checkForkLimits(ctx, tx, SandboxForkAdmission{AccountID: a.AccountID, Count: a.Count, Kind: a.Kind,
 		QueuedMax: a.QueuedMax, PersistentMax: a.PersistentMax, CreatedByKeyID: a.CreatedByKeyID, Caps: a.Caps}); err != nil {
 		return nil, err
@@ -333,8 +342,9 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		idle = pgtype.Int4{Int32: int32(a.IdleTimeoutSec), Valid: true} //nolint:gosec // G115: bounded by the plan.
 	}
 	ids := make([]string, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{SessionID: a.SessionID, Kind: a.Kind,
+			Name:           optText(api.SandboxNumberedName(a.Name, i, a.Count)),
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
 			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly})
@@ -443,6 +453,30 @@ func (s *Store) OpenSandboxByLabel(ctx context.Context, accountID, key, value st
 		return "", false, fmt.Errorf("find sandbox by label: %w", err)
 	}
 	return id, true, nil
+}
+
+// SandboxToolCapture is the shape a tool version's calls start with. VCPU
+// is 0 for the plan's own; ImageKey is empty for a preset session.
+type SandboxToolCapture struct {
+	RAMMB, VCPU      int
+	Preset, ImageKey string
+}
+
+// SandboxToolCaptureShape is the shape of captureID's sessions when it is
+// the ready checkpoint of a live tool version, and ErrNotFound when it is
+// not (ADR-20261218142233 §8).
+func (s *Store) SandboxToolCaptureShape(ctx context.Context, captureID string) (SandboxToolCapture, error) {
+	if !isUUID(captureID) {
+		return SandboxToolCapture{}, ErrNotFound
+	}
+	r, err := s.q.SandboxToolCaptureShape(ctx, s.pool, captureID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxToolCapture{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxToolCapture{}, fmt.Errorf("read capture's tool: %w", err)
+	}
+	return SandboxToolCapture{RAMMB: int(r.RamMb), VCPU: int(r.Vcpu), Preset: r.Preset, ImageKey: r.ImageRef}, nil
 }
 
 // SandboxCheckpointWarmth is what a session started from a checkpoint

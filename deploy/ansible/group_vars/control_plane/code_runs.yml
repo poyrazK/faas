@@ -2,3 +2,25 @@
 # with group_vars/compute_nodes/code_runs.yml, after the release-mode evidence
 # passes and with the owner's approval.
 faas_code_runs_enabled: true
+# NumPy and pandas (`--profile python-data-v1`) for every plan with code runs.
+# Both compute nodes logged "imaged: run profile ready" on rc.423 (2026-12-26).
+# Rollback: set to false; apid then answers 501 for the profile.
+faas_code_runs_python_data: true
+# Runs may name the hosts they reach (ADR-20261224160000), on paid plans. Both
+# compute nodes run rc.423's vmmd, schedd and gatewayd-internal and route web
+# egress through the agent gateway (checked 2026-12-27). Shapes outside
+# faas_execution_networked_template_shapes cold boot.
+# Rollback: set to false; apid then refuses new ones.
+faas_code_runs_network_allowlist: true
+# Stored input and output files, JSON Schema contracts, v2 workflows and run
+# controls (ADR-20261114030000), on paid plans. apid and both compute nodes run
+# rc.423 on the same object store, which the files need (checked 2026-12-28).
+# Only accounts the run-extensions platform flag names can reach the routes.
+# Rollback: set to false; apid then refuses new ones, and stored files still
+# expire after 24 hours.
+faas_code_runs_files: true
+# Plain code runs on the Free plan (ADR-20261224120000): one unfinished run,
+# 10 s, 256 MB, 200 runs in any 24 hours, out of the plan's 20 GB-hours. schedd
+# keeps them behind paid runs and to 8 live runs across the fleet.
+# Rollback: set to false; apid then refuses Free, and admitted runs finish.
+faas_code_runs_free: true

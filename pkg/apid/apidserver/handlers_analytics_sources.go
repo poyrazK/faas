@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -165,7 +166,17 @@ func normalizeOrigin(raw string) (string, error) {
 	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return "", fmt.Errorf("%q is not an origin: use https://host or https://host:port", raw)
 	}
-	host := strings.ToLower(u.Host)
+	// Browsers send an origin without its default port and with an ASCII host.
+	host := strings.ToLower(u.Hostname())
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" && (u.Scheme != "https" || port != "443") && (u.Scheme != "http" || port != "80") {
+		host += ":" + port
+	}
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
 	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
 		return "", fmt.Errorf("%q: origins use https (http only for localhost)", raw)
@@ -290,6 +301,7 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
 		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	insights.CorrectEventTimes(req.Events, req.SentAt, now)
 	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now, anonymous)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
@@ -316,9 +328,12 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if sources, ok := s.store.(state.AnalyticsSourceStore); ok {
 		_ = sources.TouchAnalyticsIngestKey(r.Context(), key.ID, now)
 	}
-	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
-		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
-		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}})
+	out := api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
+		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid}}
+	if key.Kind == state.AnalyticsIngestKeyServer { // a browser key's answer is public
+		out.Month = api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // eventBatchProblem bounds an event batch: at most FlagEventsMaxBatch

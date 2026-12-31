@@ -42,6 +42,8 @@ func (s *Store) AdmitDevRun(ctx context.Context, a Admission, target DeployTarge
 			}
 			target.AppID = released.AppID
 		}
+		// A dev run tries the agent once (ADR-20261224162000).
+		declared.Spec.Fanout = nil
 		if err := s.resolveNames(ctx, tx, target, &declared); err != nil {
 			return err
 		}

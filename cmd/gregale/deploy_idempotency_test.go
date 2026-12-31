@@ -97,3 +97,25 @@ func TestDeployIdempotencyMutableRefsAndSecretBundles(t *testing.T) {
 		})
 	}
 }
+
+// `mcp server deploy` stages a zero-traffic candidate. Repeating it after a
+// failed check resumes that candidate; repeating it after the candidate was
+// promoted must build a new one, not replay the release that now serves
+// (production journey, 2026-12-30: "became live with 100% production traffic;
+// expected 0%").
+func TestDeployIdempotencyKeyFollowsTheReplacedDeployment(t *testing.T) {
+	key := func(replaces string) string {
+		t.Helper()
+		got, err := main.DeployIdempotencyKey("", main.DeployIdempotencyIntent{Slug: "demo", Shape: main.ShapeApp, SourceSHA256: "abc123", Replaces: replaces})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if key("dep-1") != key("dep-1") {
+		t.Error("a retry against the same serving deployment changed its key")
+	}
+	if key("") == key("dep-1") || key("dep-1") == key("dep-2") {
+		t.Error("a deploy after a promotion reuses the promoted deployment's key")
+	}
+}

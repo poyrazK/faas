@@ -84,6 +84,12 @@ type Input struct {
 	Confirm string
 	// StartURL is the page a one-call run starts at (§6).
 	StartURL string
+	// FilesMode is where a one-call desktop run leaves files (amendment 8),
+	// empty when it keeps none.
+	FilesMode string
+	// InputFiles are the files in /workspace the goal is about (amendment 9):
+	// nil for none, empty for unnamed ones.
+	InputFiles []string
 	// Replay is where a repeat of a saved run stopped, for the model that
 	// goes on from it (ADR-20261226090000); nil in any other run.
 	Replay *ReplayStop
@@ -95,8 +101,23 @@ func (in Input) system() string {
 	if in.View != "" {
 		return browserSystem(in.View, in.Confirm, in.Typed)
 	}
-	return System(in.Typed)
+	return System(in.Typed) + filesPrompt(in.FilesMode)
 }
+
+// filesPrompt tells the model where files outlive the run's desktop.
+func filesPrompt(mode string) string {
+	switch mode {
+	case api.SandboxDesktopRunFilesDownloads:
+		return filesFolderPrompt + " The browser already downloads into it."
+	case api.SandboxDesktopRunFilesFolder:
+		return filesFolderPrompt + " The browser downloads to ~/Downloads: move what the user needs from there."
+	}
+	return ""
+}
+
+const filesFolderPrompt = "\n\nThis desktop is deleted when you answer. Save every file the user asked for, or needs with your answer, in " +
+	"/workspace/" + api.SandboxDesktopRunFilesDir + ", and only those files: the user gets the files in that folder and nothing else. In a save dialog, type the full path. " +
+	"Wait for a save or download to finish before you answer, and name the files in your answer."
 
 func (in Input) tools() []any {
 	if in.View != "" {
@@ -157,11 +178,24 @@ func (in Input) goalMessage() string {
 	case in.StartURL != "":
 		goal += "\n\nThe browser is on an empty page. Start with navigate to " + in.StartURL
 	}
+	goal += inputFilesNote(in.InputFiles)
 	if len(schema) == 0 {
 		return "Goal:\n" + goal + "\n\nWhen you are done, answer in plain text with what you did and what you found."
 	}
 	return "Goal:\n" + goal + "\n\nWhen you are done, answer with only a JSON value that matches this JSON Schema, with no other text:\n" +
 		string(schema)
+}
+
+// inputFilesNote tells the model of the files its desktop started with. The
+// names are the caller's, as the goal is.
+func inputFilesNote(files []string) string {
+	switch {
+	case files == nil:
+		return ""
+	case len(files) == 0:
+		return "\n\nThe files for this are in /workspace on the desktop. In a file dialog, type the full path."
+	}
+	return "\n\nThe files for this are on the desktop. In a file dialog, type the full path:\n- /workspace/" + strings.Join(files, "\n- /workspace/")
 }
 
 type textBlock struct {
@@ -290,6 +324,8 @@ type ToolUse struct {
 
 // Usage is one call's token usage.
 type Usage struct {
+	// InputTokens is the input not read from the provider's cache. It includes
+	// what was written to it: Anthropic counts and bills those apart.
 	InputTokens     int64
 	OutputTokens    int64
 	CacheReadTokens int64
@@ -319,15 +355,16 @@ func ParseResponse(raw []byte) (Turn, error) {
 			Category string `json:"category"`
 		} `json:"stop_details"`
 		Usage struct {
-			InputTokens          int64 `json:"input_tokens"`
-			OutputTokens         int64 `json:"output_tokens"`
-			CacheReadInputTokens int64 `json:"cache_read_input_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return Turn{}, errors.New("the model's response is not a Messages response")
 	}
-	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens,
+	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens + resp.Usage.CacheCreationInputTokens,
 		OutputTokens: resp.Usage.OutputTokens, CacheReadTokens: resp.Usage.CacheReadInputTokens}}
 	if resp.StopDetails != nil {
 		t.RefusalCategory = resp.StopDetails.Category

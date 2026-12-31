@@ -43,6 +43,7 @@ func (c *LocalCacheBackend) ClaimEvictionOwnership() (func(), error) {
 		c.minFreeBytes = c.ownerMinFreeBytes
 	}
 	c.mu.Unlock()
+	c.removeStaleShareClones()
 	return func() {
 		c.mu.Lock()
 		c.evictionOwner = false
@@ -67,8 +68,9 @@ func ClaimCacheEvictionOwnership(root StorageBackend) (release func(), err error
 // other processes no longer evict what it keeps.
 func (c *LocalCacheBackend) EnforceBudget() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.enforceBudgetLocked("")
+	at, added := c.budgetScan.now(), c.budgetScan.added
+	c.mu.Unlock()
+	return c.budgetPass(at, added, "")
 }
 
 // deferToOwnerLocked reports whether another process owns eviction of this

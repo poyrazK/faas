@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +31,14 @@ func EnqueueAsyncRoute(ctx context.Context, store AsyncRouteInvocationStore, req
 		return AsyncRouteAccepted{}, err
 	}
 	invocationID := prepared.ID
+	if req.BeforeStore != nil {
+		if invocationID == "" {
+			return AsyncRouteAccepted{}, errors.New("async route: BeforeStore needs an idempotency key")
+		}
+		if err := req.BeforeStore(ctx, invocationID); err != nil {
+			return AsyncRouteAccepted{}, fmt.Errorf("async route: before store: %w", err)
+		}
+	}
 	inv, err := store.EnqueueInvocation(ctx, prepared)
 	if err == nil {
 		return AsyncRouteAccepted{ID: inv.ID, ReleaseID: version.ReleaseID, DeploymentID: version.DeploymentID}, nil

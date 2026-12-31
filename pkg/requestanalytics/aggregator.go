@@ -29,6 +29,8 @@ const (
 	OtherDimension = "__other__"
 	// AnonymousConsumer is the consumer_id value of an anonymous request.
 	AnonymousConsumer = "__anonymous__"
+	// UnknownCountry is the country value of a request without one.
+	UnknownCountry = "__unknown__"
 	// FoldedStatus is the status of every non-route row, whose deployment is
 	// the nil UUID: no reader splits those kinds by status or deployment
 	// (amendment 3).

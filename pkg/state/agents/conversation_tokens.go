@@ -28,6 +28,7 @@ type NewConversationToken struct {
 	Origins  []string
 	Messages int
 	TTL      time.Duration
+	Files    bool // it may send files and read them
 }
 
 // ConversationToken is what a live browser token allows.
@@ -37,6 +38,7 @@ type ConversationToken struct {
 	ConversationID string
 	Origins        []string
 	MessagesLeft   int
+	Files          bool
 	ExpiresAt      time.Time
 }
 
@@ -57,7 +59,7 @@ func (s *Store) CreateConversationToken(ctx context.Context, accountID, conversa
 			return &LimitError{Limit: "AgentConversationTokensMax", Max: api.AgentConversationTokensMax, Observed: int(live)}
 		}
 		at, err := s.q.InsertAgentConversationToken(ctx, tx, sqlc.InsertAgentConversationTokenParams{ConversationID: c.ID, TokenHash: n.Hash,
-			AllowedOrigins: n.Origins, MessagesLeft: int32(n.Messages), TtlSeconds: n.TTL.Seconds()})
+			AllowedOrigins: n.Origins, MessagesLeft: int32(n.Messages), TtlSeconds: n.TTL.Seconds(), Files: n.Files})
 		if err != nil {
 			return fmt.Errorf("insert conversation token: %w", err)
 		}
@@ -77,7 +79,7 @@ func (s *Store) ConversationTokenByHash(ctx context.Context, hash []byte) (Conve
 		return ConversationToken{}, fmt.Errorf("read conversation token: %w", err)
 	}
 	return ConversationToken{ID: row.ID, AccountID: row.AccountID, ConversationID: row.ConversationID, Origins: row.AllowedOrigins,
-		MessagesLeft: int(row.MessagesLeft), ExpiresAt: row.ExpiresAt.Time}, nil
+		MessagesLeft: int(row.MessagesLeft), Files: row.Files, ExpiresAt: row.ExpiresAt.Time}, nil
 }
 
 // RevokeConversationTokens ends every token of a conversation.

@@ -46,6 +46,7 @@ import (
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsrollup"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/apid/billingruns"
@@ -62,6 +63,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
@@ -75,6 +77,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/environmentgitops"
 	"github.com/onebox-faas/faas/pkg/environmentsync"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gitlabsource"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
@@ -480,6 +483,8 @@ var ClientIPFromRequest = clientIPFromRequest
 var CloneCaptureBarrierFixture = cloneCaptureBarrierFixture
 var CloneConfigurationFenceMatches = cloneConfigurationFenceMatches
 var ClosePoolAfterCancel = closePoolAfterCancel
+
+var StartFinalFlusher = startFinalFlusher
 var CompletePromotionProbe = completePromotionProbe
 var CompleteVerificationTask = completeVerificationTask
 var CompletenessWindow = completenessWindow
@@ -807,6 +812,7 @@ var ParseImageDigest = parseImageDigest
 var ParseIssueListFilter = parseIssueListFilter
 var ParseRequestAnalyticsGroupBy = parseRequestAnalyticsGroupBy
 var ParseRequestAnalyticsRouteFilter = parseRequestAnalyticsRouteFilter
+var ParseRequestAnalyticsValueFilter = parseRequestAnalyticsValueFilter
 var ParseRequestAnalyticsWindow = parseRequestAnalyticsWindow
 
 // RequestAnalyticsCompleteness judges the window [from, until) read at asOf.
@@ -917,6 +923,7 @@ var SetupAlerts = setupAlerts
 var SetupChangePlan = setupChangePlan
 var SetupMW = setupMW
 var SetupPGHandler = setupPGHandler
+var IssueHasBrowserEvidence = issueHasBrowserEvidence
 var SetupWithMFA = setupWithMFA
 var SetupWithScopes = setupWithScopes
 var SourceDeltaLimits = sourceDeltaLimits
@@ -1124,6 +1131,16 @@ func (r *fakeObjectProvider) Objects() *map[string][]byte { return &r.objects }
 
 // Members of googleJWKSVerifier
 func (r *googleJWKSVerifier) JwksURL() *string { return &r.jwksURL }
+
+// StartMarketJob queues an agent's paid marketplace call.
+func (r *server) StartMarketJob(ctx context.Context, job market.Job) (string, error) {
+	return r.startMarketJob(ctx, job)
+}
+
+// MarketBuyer is who an app's hosted agents call services for.
+func (r *server) MarketBuyer(ctx context.Context, acct state.Account, appID string) (market.Buyer, error) {
+	return r.marketBuyer(ctx, acct, appID)
+}
 
 // Members of invocationCompletionWaiter
 func (r *invocationCompletionWaiter) Mu() *sync.Mutex { return &r.mu }
@@ -1723,6 +1740,10 @@ func (r *server) SetReleaseGateEvidence(e state.ReleaseGateEvidenceStore) {
 func (r *server) StartDueScheduledReleases(ctx context.Context, now time.Time) {
 	r.startDueScheduledReleases(ctx, now)
 }
+func (r *server) ResumeProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.resumeProjectEnvironmentPromotion(p0, p1, p2)
+}
+
 func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.rollbackProjectEnvironmentPromotion(p0, p1, p2)
 }
@@ -2857,6 +2878,17 @@ func RequestAnalyticsResponseForTest(ctx context.Context, store state.Store, app
 	return (&server{store: store}).requestAnalyticsResponse(ctx, app, acct, requestAnalyticsWindow{From: from, Until: until, AsOf: until, Since: until.Sub(from), RequestedSince: "1h"}, "route")
 }
 
+// RequestAnalyticsPreviousForTest reads the previous period of a window that
+// keeps one country.
+func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string) (*api.RequestAnalyticsPreviousPeriod, error) {
+	filter, err := analyticsrollup.ParseValueFilter(country, "")
+	if err != nil {
+		return nil, err
+	}
+	window := requestAnalyticsWindow{From: from, Until: until, AsOf: until, Value: filter}
+	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, nil)
+}
+
 var KeyApprovalCategories = keyApprovalCategories
 
 // ProjectEnvironmentPlanURLs applies the two-service project fixture, adds a
@@ -3198,6 +3230,15 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools boo
 	return recorder
 }
 
+// CapabilitiesWithCodeInterpreterImage answers GET /v1/capabilities for a
+// Pro account with apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as given.
+func CapabilitiesWithCodeInterpreterImage(image string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{CodeInterpreterImage: image}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
 // account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
 func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
@@ -3294,4 +3335,21 @@ var LocalSpansWriterTarget = localSpansWriterTarget
 // (ADR-20261226110000 §3).
 func BrowserRunCaller(ctx context.Context, store state.Store, accountID, keyID string) (context.Context, error) {
 	return (&server{store: store}).browserRunCaller(ctx, accountID, keyID)
+}
+
+// NewPromptRepositoryForTest opens prompt-fix pull requests on fakes
+// (ADR-20261227160000 §3).
+func NewPromptRepositoryForTest(bindings interface {
+	GitHubBindingForApp(ctx context.Context, appID string) (state.GitHubBinding, error)
+}, head func(context.Context, string, int64, string, string) (string, bool, error),
+	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
+	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
+}
+
+// WithWebAgentsForTest returns the fixture with agents for websites, over its
+// database. As in production they are set up before the routes, which they call.
+func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
+	e.s.configureWebAgents(e.pool)
+	e.h = e.s.handler()
+	return e
 }

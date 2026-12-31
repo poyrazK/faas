@@ -7,6 +7,7 @@
 package agentd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,7 @@ type Store interface {
 	Requeue(ctx context.Context, runID, token string) error
 	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
+	SettleVerifyingRuns(ctx context.Context, limit int, deliveriesOff bool) ([]agentstore.VerifiedRun, error)
 	ExpireLeases(ctx context.Context, maxAttempts int) (agentstore.Expired, error)
 	RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (bool, error)
 	CancelSuspendedTenantRuns(ctx context.Context) (int64, error)
@@ -79,6 +81,10 @@ type Config struct {
 	// (ADR-20261027090010 amendment 2). It stays off until every node's
 	// schedd, vmmd and guest know the request field.
 	PartialOutputs bool
+	// Checkpoints takes a run's checkpoints when its version asks for them
+	// (ADR-20261224211500). It needs kept workspaces, and stays off until
+	// every node's schedd, vmmd and guest know the request field.
+	Checkpoints bool
 	// RunResults lets a preset's agent fix a result its schema refuses, and
 	// collects a checkout's changes for a pull request (ADR-20261224190100).
 	// It stays off for the same reason.
@@ -86,6 +92,10 @@ type Config struct {
 	// RunHandover hands the running runs of a replica that stops to the next
 	// one (ADR-20261225190100). It stays off until schedd knows the frames.
 	RunHandover bool
+	// OutcomeChecks holds a succeeded run in verifying until its version's
+	// outcome checks have ended (ADR-20261225110748). It stays off until every
+	// apid runs the checks and knows the state.
+	OutcomeChecks bool
 	// Memory tells runs of versions with memory what earlier runs learned
 	// (ADR-20261224201500).
 	Memory bool
@@ -244,6 +254,8 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	go a.settleVerified(ctx)
+	go a.advanceFanouts(ctx)
 	go a.watchCancels(ctx)
 	if a.deliverer != nil {
 		go a.deliverer.Run(ctx)
@@ -459,6 +471,8 @@ type run struct {
 	output outputNote
 	// workspace spools the run's workspace archive; only receive uses it.
 	workspace workspaceSpool
+	// checkpoints stores the run's checkpoints; only receive uses it.
+	checkpoints checkpointSaver
 	// reply is the standard output of a conversation's turn; only receive
 	// uses it.
 	reply tailBuffer
@@ -482,7 +496,22 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	if !a.cfg.Memory {
 		claim.Memory, claim.Memories = false, nil
 	}
+	claim = overridden(claim)
+	var sent []agentrunproto.File
+	if len(claim.ConversationFiles) > 0 {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+			claim.ConversationFiles, sent, err = a.readConversationFiles(ctx, claim)
+			return err
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	machine, req, err := prepare(claim)
+	if err == nil && len(sent) > 0 {
+		req.Files = append(req.Files, sent...)
+		err = req.Validate()
+	}
 	if err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
 		return
@@ -492,12 +521,30 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			OutcomeMessage: "the agent's image is not stored any more; deploy the app again to build it"})
 		return
 	}
+	if claim.Override.ModelsOnly {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			return a.addJudgeFiles(ctx, claim, &req)
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
 	req.PartialOutputs = a.cfg.PartialOutputs
 	repair := repairCommand(claim, req)
 	if claim.GitHub != nil && a.pullRequests != nil {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
 			a.addPullRequest(ctx, claim, &req)
 			return nil
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
+	if claim.Continue != nil && claim.Continue.Rewind != nil {
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
+			from, err := a.rewindImage(ctx, claim)
+			claim.Continue = &from
+			return err
 		}); err != nil {
 			a.checkoutFailed(ctx, claim, err)
 			return
@@ -553,6 +600,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	}
 	r := &run{a: a, claim: claim, stream: stream, stopRun: stop, aiBudget: aiBudget(claim), ramMB: machine.RAMMB, opened: opened,
 		runCtx: runCtx}
+	r.checkpoints.run = r
 	var deadlineSec int32
 	if a.cfg.ApprovalDeadlineCredit && a.creditStore() != nil {
 		if r.creditMaxSec, req.TimeoutSec = deadlineCredit(claim); r.creditMaxSec > 0 {
@@ -591,6 +639,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 // api.AgentSizeHistoryMinRuns measured runs of the run's input class. A
 // failed read is logged and sends 0, which books the run in full.
 func (a *Agentd) versionPeak(ctx context.Context, claim agentstore.Claim) int {
+	if claim.Override.Preset != "" || claim.Override.TestCommand != "" {
+		return 0 // the version's runs say nothing about another program
+	}
 	peak, runs, err := a.store.VersionPeak(ctx, claim.AccountID, claim.AgentID, claim.AgentVersion, claim.Checkout != nil || claim.Source != nil)
 	if err != nil {
 		a.log.Warn("agentd: version peak", "run_id", claim.RunID, "err", err)
@@ -759,6 +810,7 @@ func (r *run) keepLease(ctx context.Context) {
 
 func (r *run) receive(ctx context.Context) {
 	defer r.dropWorkspaceSpool()
+	defer r.checkpoints.drop()
 	for {
 		event, err := r.stream.Recv()
 		if err != nil {
@@ -778,6 +830,8 @@ func (r *run) receive(ctx context.Context) {
 			}
 		case event.GetOutput().GetStream() == agentrunproto.StreamWorkspace:
 			r.spoolWorkspace(event.GetOutput().GetChunk())
+		case event.GetOutput().GetStream() == agentrunproto.StreamCheckpoint || event.GetOutput().GetStream() == agentrunproto.StreamCheckpointData:
+			r.checkpoints.receive(ctx, event.GetOutput().GetStream(), event.GetOutput().GetChunk())
 		case event.GetOutput() != nil:
 			r.tail.write(event.GetOutput().GetChunk())
 			r.noteReply(event.GetOutput().GetStream(), event.GetOutput().GetChunk())
@@ -854,7 +908,10 @@ func (r *run) result(ctx context.Context, body []byte) {
 		f.Signal = &signal
 	}
 	f.Reply = savedReply(result.Result, r.reply.buf, r.reply.dropped)
-	f.Workspace = r.keepWorkspace(ctx, result.Workspace)
+	stopped := r.checkpoints.finish(workspaceStoreTimeout)
+	if f.Workspace = r.keepWorkspace(ctx, result.Workspace); f.Workspace != nil {
+		f.Workspace.CheckpointsStopped = cmp.Or(stopped, result.CheckpointsStopped)
+	}
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil && result.Status != agentrunproto.StatusSucceeded {
@@ -896,6 +953,7 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 	code := status.Code(err)
 	switch {
 	case cancelled && (code == codes.Aborted || !running):
+		r.checkpoints.finish(workspaceStoreTimeout)
 		r.finish(ctx, agentstore.Finish{State: agentstore.StateCancelled, OutcomeCode: "cancelled", LogTail: r.tail.String()})
 	case running:
 		// The seller sees a generic outcome; schedd's cause, which can name a
@@ -904,6 +962,7 @@ func (r *run) streamEnded(ctx context.Context, err error) {
 		if r.restart(ctx) {
 			return
 		}
+		r.checkpoints.finish(workspaceStoreTimeout) // those that arrived can still be gone back to
 		r.finish(ctx, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: agentstore.LostTransport,
 			OutcomeMessage: "the run's stream ended before its result", LogTail: r.tail.String(), LogTruncated: r.tail.dropped})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -950,7 +1009,7 @@ func (a *Agentd) requeue(ctx context.Context, claim agentstore.Claim, cause erro
 
 // finish moves the run to its terminal state and reports whether it did.
 func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstore.Finish) bool {
-	f.DeliveriesOff = a.deliverer == nil
+	f.DeliveriesOff, f.OutcomeChecks = a.deliverer == nil, a.cfg.OutcomeChecks
 	if err := a.store.FinishRun(ctx, claim.AccountID, claim.RunID, claim.LeaseToken, f); err != nil {
 		a.log.Warn("agentd: finish", "run_id", claim.RunID, "state", f.State, "err", err)
 		return false

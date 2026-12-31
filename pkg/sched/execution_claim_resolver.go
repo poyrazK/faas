@@ -80,6 +80,17 @@ type ExecutionClaimResolver struct {
 	catalog   *RuntimeSnapshotCatalog
 	artifacts ExecutionRuntimeArtifactsResolver
 	nodeID    string
+	// startupCPUBoost gives Runs below one CPU a start-up boost.
+	startupCPUBoost bool
+}
+
+// WithStartupCPUBoost turns the start-up CPU boost of small Runs on or off
+// (ADR-171 amendment 14). Off is the default.
+func (r *ExecutionClaimResolver) WithStartupCPUBoost(on bool) *ExecutionClaimResolver {
+	if r != nil {
+		r.startupCPUBoost = on
+	}
+	return r
 }
 
 func NewExecutionClaimResolver(accounts interface {
@@ -192,7 +203,8 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 		OutboundIntegrationIDs: outboundIntegrationIDs,
 		KernelKey:              artifacts.KernelKey, BaseKey: artifacts.BaseKey, LayerKey: artifacts.LayerKey,
 		VcpuCount: api.SizeVCPUs(claim.Limits.MemoryMB), MemSizeMiB: claim.Limits.MemoryMB,
-		CPUMillicores: claim.Limits.CPUMillicores,
+		CPUMillicores:   claim.Limits.CPUMillicores,
+		StartupCPUBoost: r.startupCPUBoost && claim.Limits.CPUMillicores < api.DefaultAppCPUMillicores,
 	}
 	if len(outboundIntegrationIDs) > 0 && claim.LeaseToken != nil {
 		request.LeaseToken = *claim.LeaseToken

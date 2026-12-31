@@ -2,10 +2,14 @@ package apidserver
 
 import (
 	"context"
+	"log/slog"
+	"net/http"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/outreach"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -121,6 +125,18 @@ var _ outreach.Host = outreachHost{}
 
 func (h outreachHost) Store() state.Store { return h.s.store }
 
+func (h outreachHost) TenantsAllowed(w http.ResponseWriter, acct state.Account) bool {
+	return customersHost(h).TenantsAllowed(w, acct)
+}
+
+func (h outreachHost) TenantByPath(w http.ResponseWriter, r *http.Request, acct state.Account) (state.PlatformTenant, bool) {
+	return customersHost(h).TenantByPath(w, r, acct)
+}
+
+func (h outreachHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool) {
+	return h.s.loadApp(w, r, acct, slug)
+}
+
 func (h outreachHost) HealthEnabled(acct state.Account) bool {
 	return h.s.customerCapabilityOn(customerHealthCapability, acct)
 }
@@ -131,6 +147,53 @@ func (h outreachHost) UpgradeSignalsEnabled(acct state.Account) bool {
 
 func (h outreachHost) SuggestPlan(ctx context.Context, acct state.Account, tenantID string, reasons []api.CustomerUpgradeReason) (*api.CustomerUpgradePlan, error) {
 	return customersHost(h).SuggestPlan(ctx, acct, tenantID, reasons)
+}
+
+func (h outreachHost) Log() *slog.Logger { return h.s.log }
+
+func (h outreachHost) Enabled(acct state.Account) bool {
+	return acct.Plan.ConsumerKeysPerApp() > 0 && h.s.customerCapabilityOn(customerOutreachCapability, acct)
+}
+
+func (h outreachHost) PlanLink(ctx context.Context, acct state.Account, tenantID string, ttl time.Duration) (string, error) {
+	if !acct.Plan.APIProductsAllowed() {
+		return "", nil // its customers cannot pick a plan
+	}
+	return h.s.tenantPlans.PlanLink(ctx, acct.ID, tenantID, ttl)
+}
+
+func (h outreachHost) AppOrigin(app state.App) string { return appURLForDomain(app.Slug, h.s.domain) }
+
+func (h outreachHost) PublicOrigin() string { return "https://" + h.s.platformHost() }
+
+func (h outreachHost) Recipients() ([]*agekey.Recipient, error) {
+	return accountRecipients(hostSecretRecipient())
+}
+
+func (h outreachHost) Identities() []*agekey.Identity { return accountIdentities() }
+
+func (h outreachHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
+
+func (h outreachHost) Audit(ctx context.Context, event, accountID string, fields map[string]any) {
+	h.s.audit.Emit(ctx, event, &accountID, fields)
+}
+
+// runCustomerOutreachSender mails what is due each CustomerOutreachSendTick
+// (ADR-20261224150000 §7). Every replica runs it: messages are leased.
+func (s *server) runCustomerOutreachSender(ctx context.Context) {
+	if _, ok := s.store.(state.CustomerOutreachStore); !ok {
+		return
+	}
+	t := time.NewTicker(api.CustomerOutreachSendTick)
+	defer t.Stop()
+	for {
+		s.outreach.SendDue(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // customerCapabilityOn decides a capability and its parent, Customer 360, for

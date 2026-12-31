@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -18,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubpr"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -110,6 +113,31 @@ func (s *RealService) OpenAgentPullRequest(ctx context.Context, t githubdgrpc.Ag
 	return s.AgentResults.OpenAgentPullRequest(ctx, t, pr)
 }
 
+// AgentSourceBlobs implements githubdgrpc.AgentSourceService.
+func (s *RealService) AgentSourceBlobs(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
+	source, ok := s.AgentResults.(githubdgrpc.AgentSourceService)
+	if t.Commit == "" || len(paths) == 0 || len(paths) > api.AgentRepositoryChangesMaxFiles ||
+		slices.ContainsFunc(paths, func(p string) bool { return !fs.ValidPath(p) || p == "." }) {
+		return nil, status.Error(codes.InvalidArgument, "githubd: source objects need a commit and valid paths")
+	}
+	if err := s.authorizeAgentTarget(ctx, t); err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
+	}
+	return source.AgentSourceBlobs(ctx, t, paths)
+}
+
+// AgentSourceBlobs forwards the optional RPC.
+func (s *RecoveryService) AgentSourceBlobs(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
+	service, ok := s.Service.(githubdgrpc.AgentSourceService)
+	if !ok {
+		return nil, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
+	}
+	return service.AgentSourceBlobs(ctx, t, paths)
+}
+
 func (s *RecoveryService) agentResults() (githubdgrpc.AgentResultService, error) {
 	service, ok := s.Service.(githubdgrpc.AgentResultService)
 	if !ok {
@@ -165,6 +193,41 @@ func (c *httpAgentResults) open(ctx context.Context, t githubdgrpc.AgentTarget, 
 type refusedStatus struct {
 	error
 	code int
+	// reason is GitHub's own, when it gave one.
+	reason string
+}
+
+// refusalReason reads why GitHub refused a request, as one short line.
+func refusalReason(body io.Reader) string {
+	var refusal struct {
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(body, 64<<10))
+	if json.Unmarshal(raw, &refusal) != nil {
+		return ""
+	}
+	parts := []string{refusal.Message}
+	for _, e := range refusal.Errors {
+		var one struct{ Message, Field, Code string }
+		switch {
+		case json.Unmarshal(e, &one) != nil:
+		case one.Message != "":
+			parts = append(parts, one.Message)
+		case one.Field != "":
+			parts = append(parts, one.Field+" "+one.Code)
+		}
+	}
+	line := strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, strings.Join(parts, "; "))
+	if r := []rune(line); len(r) > 300 {
+		line = string(r[:300])
+	}
+	return line
 }
 
 func (e refusedStatus) GRPCStatus() *status.Status { return status.Convert(e.error) }
@@ -210,7 +273,7 @@ func (g agentGitHub) call(ctx context.Context, method, path, op string, in, out 
 		if in != nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound) {
 			err = status.Errorf(codes.FailedPrecondition, "githubd: %s: GitHub refused with %d; the Gregale GitHub App needs %s on this repository", op, resp.StatusCode, g.needs)
 		}
-		return refusedStatus{error: err, code: resp.StatusCode}
+		return refusedStatus{error: err, code: resp.StatusCode, reason: refusalReason(resp.Body)}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, agentCompareMaxBytes+1))
 	if err != nil || len(raw) > agentCompareMaxBytes || json.Unmarshal(raw, out) != nil {
@@ -249,8 +312,7 @@ func (g agentGitHub) commit(ctx context.Context, t githubdgrpc.AgentTarget, pr a
 	if t.Commit == "" || t.Commit == pr.Head.SHA {
 		return pr.Head.SHA, nil
 	}
-	diffs := &httpPullRequestDiffs{tokens: g.tokens, client: g.client}
-	ours, err := diffs.hasCommit(ctx, g.token, githubdgrpc.PullRequestDiffQuery{Repository: t.Repository, Number: t.Number, HeadSHA: t.Commit})
+	ours, err := pullRequestReader(g.client, g.token).HasCommit(ctx, githubpr.Query{Repository: t.Repository, Number: t.Number, HeadSHA: t.Commit})
 	if err != nil {
 		return "", status.Error(codes.Unavailable, "githubd: the pull request's commits could not be read")
 	}

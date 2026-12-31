@@ -194,14 +194,21 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if v.Harness.Image != "" {
 		return gregalemanifest.AgentConfig{}, errors.New("its image was built from another project; copy that folder and set harness.build")
 	}
-	if v.Memory != nil {
-		return gregalemanifest.AgentConfig{}, errors.New("memory cannot be written to gregale.yaml")
-	}
 	out := gregalemanifest.AgentConfig{Name: agent.Name, Description: agent.Description, Prompt: path.Join("agents", agent.Name+".md"),
 		Harness: gregalemanifest.AgentHarnessConfig{Preset: v.Harness.Preset, Run: v.Harness.Run, Models: v.Harness.Models},
 		RAMMB:   v.RAMMB, Timeout: manifestSeconds(v.TimeoutSec), BudgetUSD: manifestUSD(v.AIBudgetMillicents),
 		PauseDuringModelCalls: v.PauseDuringModelCalls, PromptText: v.PromptTemplate,
-		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace}
+		RecordContent: v.RecordContent, KeepWorkspace: v.KeepWorkspace, LoopLimit: v.LoopLimit, Checkpoints: v.Checkpoints}
+	if m := v.Memory; m != nil {
+		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
+	}
+	if f := v.Fanout; f != nil {
+		fanout, err := pulledFanout(*f)
+		if err != nil {
+			return out, err
+		}
+		out.Fanout = fanout
+	}
 	if len(v.ResultSchema) > 0 {
 		if err := json.Unmarshal(v.ResultSchema, &out.ResultSchema); err != nil {
 			return out, fmt.Errorf("its result_schema: %w", err)
@@ -228,7 +235,64 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		}
 		out.Deliver = append(out.Deliver, delivery)
 	}
+	checks, err := pullOutcomeChecks(v.OutcomeChecks)
+	if err != nil {
+		return out, err
+	}
+	out.OutcomeChecks = checks
 	return out, pullPolicy(&out, v.CapabilityPolicy, names)
+}
+
+func pullOutcomeChecks(checks []api.AgentOutcomeCheck) ([]gregalemanifest.AgentOutcomeCheckConfig, error) {
+	var out []gregalemanifest.AgentOutcomeCheckConfig
+	for _, c := range checks {
+		check := gregalemanifest.AgentOutcomeCheckConfig{Name: c.Name, Advisory: c.Advisory, Within: manifestSeconds(c.WithinSec)}
+		if c.SQL != nil {
+			check.SQL = &gregalemanifest.AgentSQLCheckConfig{Database: c.SQL.Database, Query: c.SQL.Query, Params: c.SQL.Params,
+				Expect: gregalemanifest.AgentSQLExpectConfig(c.SQL.Expect)}
+		}
+		if c.Object != nil {
+			check.Object = (*gregalemanifest.AgentObjectCheckConfig)(c.Object)
+		}
+		if h := c.HTTP; h != nil {
+			check.HTTP = &gregalemanifest.AgentHTTPCheckConfig{Method: h.Method, Path: h.Path, Expect: gregalemanifest.AgentHTTPExpectConfig{
+				Status: h.Expect.Status, Headers: h.Expect.Headers, BodyContains: h.Expect.BodyContains}}
+			for pointer, raw := range h.Expect.JSON {
+				var value any
+				if err := json.Unmarshal(raw, &value); err != nil {
+					return nil, fmt.Errorf("its outcome check %s cannot be read: %w", c.Name, err)
+				}
+				if check.HTTP.Expect.JSON == nil {
+					check.HTTP.Expect.JSON = map[string]any{}
+				}
+				check.HTTP.Expect.JSON[pointer] = value
+			}
+		}
+		out = append(out, check)
+	}
+	return out, nil
+}
+
+// pulledFanout is the fanout section of an agent version.
+func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
+	for _, c := range f.Checks {
+		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}
+		if len(c.Equals) > 0 {
+			if err := json.Unmarshal(c.Equals, &check.Equals); err != nil {
+				return nil, fmt.Errorf("its fan-out check of %s cannot be read: %w", c.Pointer, err)
+			}
+			if check.Equals == nil {
+				return nil, fmt.Errorf("its fan-out check that %s is null cannot be written to gregale.yaml", c.Pointer)
+			}
+		}
+		out.Checks = append(out.Checks, check)
+	}
+	if j := f.Judge; j != nil {
+		out.Judge = &gregalemanifest.AgentFanoutJudgeConfig{Preset: j.Preset, Instructions: j.Instructions}
+	}
+	return out, nil
 }
 
 func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPolicy, names agentNames) error {
@@ -240,6 +304,9 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 		return err
 	}
 	if err := pullConnections(out, policy.Connections(), names); err != nil {
+		return err
+	}
+	if err := pullCallerTools(out, policy.CallerTools); err != nil {
 		return err
 	}
 	for _, tool := range policy.Tools {
@@ -262,6 +329,7 @@ func pullPolicy(out *gregalemanifest.AgentConfig, policy *api.AgentCapabilityPol
 	if policy.Budgets != nil {
 		out.ToolCalls = policy.Budgets.ToolCalls
 	}
+	out.SetToolRules(policy.Rules, policy.Limits)
 	return nil
 }
 
@@ -303,6 +371,20 @@ func pullConnections(out *gregalemanifest.AgentConfig, connections []api.AgentCo
 			connection.Tools = append(connection.Tools, gregalemanifest.AgentConnectionToolConfig{Name: t.Name, ReadOnly: t.ReadOnly, Mode: t.Mode})
 		}
 		out.Connections = append(out.Connections, connection)
+	}
+	return nil
+}
+
+func pullCallerTools(out *gregalemanifest.AgentConfig, tools []api.AgentCallerTool) error {
+	for _, t := range tools {
+		tool := gregalemanifest.AgentCallerToolConfig{Name: t.Name, Description: t.Description, ReadOnly: t.ReadOnly, Trusted: t.Trusted,
+			Mode: t.Mode, Timeout: manifestSeconds(t.TimeoutSec)}
+		if len(t.InputSchema) > 0 {
+			if err := json.Unmarshal(t.InputSchema, &tool.InputSchema); err != nil {
+				return fmt.Errorf("the input schema of its tool %s cannot be written to gregale.yaml: %w", t.Name, err)
+			}
+		}
+		out.CallerTools = append(out.CallerTools, tool)
 	}
 	return nil
 }

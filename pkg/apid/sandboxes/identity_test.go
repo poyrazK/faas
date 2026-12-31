@@ -125,8 +125,8 @@ func TestIdentitySessionIsClosedToOtherKeys(t *testing.T) {
 	}
 }
 
-// adr: 20261223213000 — only a create that names an identity gets a stored
-// response of its own; every other keeps the key an older apid stored it under.
+// adr: 20261223213000, 20261224200000 §1 — only a create that names an
+// identity or may answer with an open session gets a stored response of its own; every other keeps the key an older apid stored it under.
 func TestIdentityIdempotencyKey(t *testing.T) {
 	keyFor := func(caller *state.APIKey, body string) string {
 		t.Helper()
@@ -140,12 +140,50 @@ func TestIdentityIdempotencyKey(t *testing.T) {
 	}
 	writer, both := identityKey(api.ScopeSandboxesWrite), identityKey(api.ScopeSandboxesWrite, api.ScopeSandboxesIdentity)
 	for body, own := range map[string]bool{
-		`{}`: false, `{"preset":"codex"}`: false, `{"identity":""}`: false, `{"count":2,"identity":"ci-runner"}`: true,
+		`{}`: false, `{"preset":"codex"}`: false, `{"identity":""}`: false, `{"name":"triage"}`: false, `{"name":"triage","get_or_create":true}`: true, `{"count":2,"identity":"ci-runner"}`: true,
 		`{"IDENTITY":"ci-runner"}`: true, `{"identity":"ci-runner"`: true, `{"a":"` + strings.Repeat("x", 17<<10) + `"}`: true,
 	} {
 		plain, allowed := keyFor(writer, body), keyFor(both, body)
 		if (plain != "k") != own || (allowed != "k") != own || (plain != allowed) != own {
 			t.Errorf("%.40s: keys %q and %q", body, plain, allowed)
 		}
+	}
+}
+
+// adr: 20261224200000 §1 — get_or_create is a way into the open session, so
+// it needs the scope too, and never answers with another identity's session.
+func TestGetOrCreateRespectsTheIdentity(t *testing.T) {
+	writer := identityKey(api.ScopeSandboxesWrite)
+	both := identityKey(api.ScopeSandboxesWrite, api.ScopeSandboxesIdentity)
+	for name, tc := range map[string]struct {
+		key       *state.APIKey
+		open, ask string
+		want      int
+	}{
+		"sandbox key, identity session":   {writer, "ci-runner", "", http.StatusForbidden},
+		"both scopes, identity session":   {both, "ci-runner", "", http.StatusOK},
+		"both scopes, same identity":      {both, "ci-runner", "ci-runner", http.StatusOK},
+		"both scopes, another identity":   {both, "ci-runner", "deployer", http.StatusConflict},
+		"both scopes, no identity on it":  {both, "", "ci-runner", http.StatusConflict},
+		"sandbox key, session without it": {writer, "", "", http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.store.identities = true
+			if _, code := f.create(t, pro(), `{"preset":"codex","name":"triage"}`); code != http.StatusCreated {
+				t.Fatalf("create = %d", code)
+			}
+			f.store.sessions[0].State, f.store.sessions[0].Identity = agentstore.SandboxReady, tc.open
+			r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes",
+				strings.NewReader(`{"preset":"codex","name":"triage","get_or_create":true,"identity":"`+tc.ask+`"}`))
+			w := httptest.NewRecorder()
+			f.h.Create(w, r.WithContext(middleware.WithPrincipal(r.Context(), pro(), tc.key, nil)), pro())
+			if w.Code != tc.want || strings.Contains(w.Body.String(), `"token"`) != (tc.want == http.StatusOK) {
+				t.Fatalf("got %d, want %d: %s", w.Code, tc.want, w.Body)
+			}
+			if len(f.store.sessions) != 1 {
+				t.Fatalf("%d sessions, want the open one only", len(f.store.sessions))
+			}
+		})
 	}
 }

@@ -15,7 +15,8 @@ harbor run -d terminal-bench@2.0 -a claude-code -m anthropic/claude-opus-5-6 \
 ## What a task needs
 
 - **A prebuilt image:** `[environment].docker_image` in `task.toml`, on a public registry. Sessions from an image need the Hobby plan or higher. The image needs `bash` and `tar`; tasks that run as another user also need `su`.
-- **Or a template.** A task with only a `Dockerfile` is refused, because a trial does not build. Build it once with `gregale sandbox template publish path/to/task/environment` and pass its name: `--ek template=my-template`. In a dataset, `--ek 'template=tb-{name}'` uses each task's environment name.
+- **Or a `Dockerfile`.** Pass `--ek build=true`. The first trial of a task builds a template from its `environment/` folder, and later trials and runs reuse it; a changed folder is built again. It needs the `gregale` CLI, logged in with the account of your API key. Your plan limits how many templates you keep (Hobby 3, Pro 20, Scale 100), and a task uses one: list them with `gregale sandbox template list` and remove those named `harbor-…` with `gregale sandbox template delete`. Unlike `docker build`, the CLI leaves out folders such as `node_modules` and `.venv`, and masks secrets in `.env` files; the trial's log says so when it builds. To send such a folder, add a line such as `!vendor/` to `.gregaleignore` in the `environment/` folder.
+- **Or a template you built** with `gregale sandbox template publish path/to/task/environment`: `--ek template=my-template`. In a dataset, `--ek 'template=tb-{name}'` uses each task's environment name.
 - **One container.** Tasks that need Docker Compose, a GPU or Windows are refused before a session starts.
 
 ## Options
@@ -25,6 +26,7 @@ Pass these with `--ek name=value`.
 | Option | Default | |
 |---|---|---|
 | `template` | — | Start from this template, not the task's image |
+| `build` | `false` | Build a template for a task that has only a `Dockerfile` |
 | `workdir` | `/` | Working directory when neither the task nor its `Dockerfile` sets one |
 | `vcpu` | the plan's | vCPUs per session, where your account may choose them |
 | `lifetime_sec` | the plan's maximum | Longest a session may live |
@@ -57,7 +59,16 @@ The network policy holds for the whole session, so a task whose phases need diff
 
 ## Faster trials
 
-Harbor installs the agent again in every trial. Install it once and start each trial from the saved sandbox:
+Harbor installs the agent again in every trial. For Claude Code, most of that is Node.js and npm, which its own program does not need. This agent leaves them out and is otherwise Harbor's:
+
+```bash
+harbor run -p path/to/tasks --agent-import-path harbor_gregale.agents:ClaudeCode \
+  -m anthropic/claude-haiku-5-5 --env harbor_gregale:GregaleEnvironment
+```
+
+In four Terminal-Bench images on Gregale on 2026-12-26, the install took 16–21 s instead of 48–78 s. Keep Harbor's agent when the agent should find `node` or `npx` in an image that lacks them, for example to start an MCP server, and do not compare scores between the two: the agent has other tools at hand. Results and score cards name this one `claude-code-without-node`.
+
+To skip the install as well, do it once and start each trial from the saved sandbox:
 
 ```bash
 harbor-gregale warm save path/to/tasks -a claude-code

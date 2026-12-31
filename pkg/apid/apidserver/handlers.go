@@ -375,7 +375,7 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 		case state.ServiceCapacityProblem(err) != nil:
 			api.WriteProblem(w, state.ServiceCapacityProblem(err))
 		case errors.As(err, &qe):
-			api.WriteProblem(w, appaccess.QuotaProblem(qe, limits))
+			api.WriteProblem(w, acct.NamePlanOwner(appaccess.QuotaProblem(qe, limits)))
 		case errors.Is(err, state.ErrProjectAppManaged):
 			api.WriteProblem(w, projectapps.Problem(err, app.Slug, projectSlug))
 		case req.ProjectID != "" && errors.Is(err, state.ErrNotFound):
@@ -526,7 +526,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 		mc = lifecycle.ServiceReplicas.Desired
 	}
 	if prob := api.ValidateAppConfig(limits, ram, mc, req.VCPU); prob != nil {
-		return state.App{}, prob
+		return state.App{}, acct.NamePlanOwner(prob)
 	}
 	if prob := lifecycleProblem(acct.Plan, lifecycle, mc); prob != nil {
 		return state.App{}, prob
@@ -731,9 +731,9 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	if callersProblem != nil {
 		return state.App{}, callersProblem
 	}
-	sandboxCallers, sandboxCallersProblem := sandboxCallersForUpdate(req.SandboxCallerEnvironments)
-	if sandboxCallersProblem != nil {
-		return state.App{}, sandboxCallersProblem
+	setSandboxEnvironments, sandboxProblem := sandboxEnvironments{req.SandboxCallerEnvironments, req.TenantSandboxCallerEnvironments, req.SandboxTargetEnvironments}.normalized("")
+	if sandboxProblem != nil {
+		return state.App{}, sandboxProblem
 	}
 	allowedCallScopes, callScopesProblem := serviceCallScopesForCreate(req.AllowedServiceCallScopes)
 	if callScopesProblem != nil {
@@ -760,7 +760,7 @@ func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits a
 	}
 	appManifest := stateManifestFromAPI(lifecycle)
 	appManifest.AllowedServiceCallers = allowedCallers
-	appManifest.SandboxCallerEnvironments = sandboxCallers
+	setSandboxEnvironments(&appManifest)
 	appManifest.AllowedServiceCallScopes = allowedCallScopes
 	appManifest.ServiceBindings = bindings
 	appManifest.ServiceReliability = serviceReliability
@@ -1258,6 +1258,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		RequestTimeoutS:     a.Manifest.RequestTimeoutS,
 		FunctionConcurrency: a.Manifest.FunctionConcurrency,
 		FunctionCallables:   a.Manifest.FunctionCallables,
+		FunctionImage:       a.Manifest.FunctionImage,
 		FunctionInputSchema: a.Manifest.FunctionInputSchema,
 		// Issue #559: platform-advertised per-VM concurrency cap
 		// for the customer's plan. Distinct from MaxConcurrency
@@ -1319,6 +1320,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 			VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 			RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
 			OldTabProtection:             a.Manifest.OldTabProtection,
+			MigrationCheck:               a.Manifest.MigrationCheck,
 			ReleasePolicy:                a.Manifest.ReleasePolicy,
 			ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		},
@@ -1330,8 +1332,12 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		AllowedServiceCallers:     allowedCallers,
 		AllowedServiceCallScopes:  allowedCallScopes,
 		SandboxCallerEnvironments: sandboxCallersView(a.Manifest.SandboxCallerEnvironments),
-		EgressAllowlist:           ea,
-		EgressPorts:               append([]int{}, a.EgressPorts...),
+
+		TenantSandboxCallerEnvironments: sandboxCallersView(a.Manifest.TenantSandboxCallerEnvironments),
+		SandboxTargetEnvironments:       sandboxCallersView(a.Manifest.SandboxTargetEnvironments),
+
+		EgressAllowlist: ea,
+		EgressPorts:     append([]int{}, a.EgressPorts...),
 		// Issue #169 / #172: per-app reactive scale-up trigger
 		// targets. 0 = "disabled" (no autoscale rule). Reactive
 		// scale-up runs in pkg/sched/scaleup; the trigger reads
@@ -1351,6 +1357,7 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 		VersionAffinityManagedCookie: a.Manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        a.Manifest.RevisionPinTTLSeconds,
 		OldTabProtection:             a.Manifest.OldTabProtection,
+		MigrationCheck:               api.EffectiveMigrationCheckPolicy(a.Manifest.MigrationCheck),
 		ReleasePolicy:                api.EffectiveReleasePolicy(a.Manifest.ReleasePolicy),
 		ReleaseProbePaths:            a.Manifest.ReleaseProbePaths,
 		// ADR-093: per-route observability opt-in (DB round-trip).

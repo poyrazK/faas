@@ -33,8 +33,11 @@ type StorageGrantStore interface {
 	// of deploymentID started since since.
 	NodeBuildsDeployment(ctx context.Context, deploymentID, nodeName string, since time.Time) (bool, error)
 	// NodeRunsSandboxOf reports whether nodeID runs a live sandbox session
-	// of accountID.
+	// of accountID, or paused one within a day.
 	NodeRunsSandboxOf(ctx context.Context, accountID, nodeID string) (bool, error)
+	// NodeWritesSandboxVolumeOf reports whether nodeID may be writing files
+	// into one of accountID's named volumes now, for no session.
+	NodeWritesSandboxVolumeOf(ctx context.Context, accountID, nodeID string) (bool, error)
 	// NodeRunsSandboxTemplateOf reports whether nodeID runs a live sandbox
 	// session using an unpinned template the app builds.
 	NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error)
@@ -167,8 +170,11 @@ func (s *Server) GrantStorageObjects(ctx context.Context, req *secretdpb.GrantSt
 		open := sub.subject.Class == storagegrant.ClassPlatform || sub.subject.Class == storagegrant.ClassSharedImage
 		if !open || sub.access == accessWrite {
 			class, subjectID := sub.subject.Class, sub.subject.ID
-			if class == storagegrant.ClassSharedImage {
+			switch class {
+			case storagegrant.ClassSharedImage:
 				class = storagegrant.ClassPlatform
+			case storagegrant.ClassSandboxVolume, storagegrant.ClassSandboxVolumeInput:
+				class = storagegrant.ClassSandboxAccount
 			}
 			if sub.subject.Class == storagegrant.ClassPlatform {
 				subjectID = platformSubjectID
@@ -296,6 +302,21 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 			return refuse("the caller runs no sandbox session of the object's account")
 		}
 		budgetKey = "sandbox:" + sub.subject.ID
+	case storagegrant.ClassSandboxVolume, storagegrant.ClassSandboxVolumeInput:
+		if sub.access == accessWrite && sub.subject.Class == storagegrant.ClassSandboxVolumeInput {
+			return refuse("no node writes a volume's uploads or fences")
+		}
+		ok, err := s.storage.store.NodeRunsSandboxOf(ctx, sub.subject.ID, nodeID)
+		if err == nil && !ok {
+			ok, err = s.storage.store.NodeWritesSandboxVolumeOf(ctx, sub.subject.ID, nodeID)
+		}
+		if err != nil {
+			return lookupFailed("sandbox volume", err)
+		}
+		if !ok {
+			return refuse("the caller neither runs a sandbox session of the object's account nor writes its volumes")
+		}
+		budgetKey = "sandbox:" + sub.subject.ID
 	case storagegrant.ClassBuild:
 		if sub.access == accessWrite {
 			return refuse("no node writes build sources")
@@ -383,9 +404,10 @@ func (s *Server) jobPlaced(ctx context.Context, name, nodeID, jobID, sandboxBoot
 }
 
 // createOnlyClass: nodes may create these objects but never replace them
-// (build outputs and shared images; platform objects allow conditioned replaces).
+// (build outputs, shared images and sandbox volumes; platform objects allow
+// conditioned replaces).
 func createOnlyClass(c storagegrant.Class) bool {
-	return c == storagegrant.ClassBuildOutput || c == storagegrant.ClassSharedImage
+	return c == storagegrant.ClassBuildOutput || c == storagegrant.ClassSharedImage || c == storagegrant.ClassSandboxVolume
 }
 
 // replaces reports whether r overwrites an existing object: a replace, or

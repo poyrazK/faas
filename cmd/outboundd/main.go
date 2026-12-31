@@ -268,9 +268,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 			log.Info("capability gateway: large results are kept and shortened")
 		}
+		capabilities.Questions = agentRuns
 		if agentMemoryEnabled() {
 			capabilities.Memory = agentRuns
 			log.Info("capability gateway: agent memory is on")
+		}
+		if agentCallerToolsEnabled() {
+			capabilities.CallerTools = agentRuns
+			log.Info("capability gateway: caller tools are on")
 		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
@@ -327,6 +332,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 	}
+	// ADR-20261225073835 §6: a mission's model calls stop at its budget.
+	if handler.MissionStops, err = outbound.NewPostgresMissionStops(pool); err != nil {
+		return err
+	}
+	handler.MissionStopEnabled = func(accountID string, plan api.Plan) bool {
+		return outbound.MissionModelStopEnabled(aiGatewayFlags.Snapshot(), accountID, plan)
+	}
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule
 	// targeted by plan decides the same way in both daemons. Callers read
@@ -361,6 +373,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("outboundd: loaded the previous generation's caches", "responses", loaded)
 	}
 	go runAIUsagePrune(ctx, backend, log)
+	// ADR-20261223121730 amendment 2: calls of a gateway host that died are
+	// settled from their leases.
+	lostCallWorker := &outbound.AILostCallWorker{Backend: backend, Metrics: outboundMetrics, Log: log}
+	go lostCallWorker.Run(ctx)
 	// ADR-997: replays recorded by apid run through this daemon's handler.
 	replayWorker := &outbound.AIReplayWorker{Store: backend, Handler: handler, Log: log}
 	go replayWorker.Run(ctx)

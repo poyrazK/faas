@@ -145,6 +145,14 @@ func (s *Sandboxes) nudged(n agentstore.SandboxNudge) {
 	switch n.Channel {
 	case db.NotifySandboxSessionClaimable:
 		s.claimWake()
+		// It may be a fork of a paused session, whose private volumes are
+		// copied before it starts, or a volume's rollback or uploads.
+		for _, ch := range []chan struct{}{s.copies, s.uploads} {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
 	case db.NotifySandboxActionCreated, db.NotifySandboxExtractionDone:
 		// An extraction's answer ends its action on the pump's next
 		// pass (ADR-20261210083758 §3), as a new action starts.
@@ -164,6 +172,9 @@ func forkCaptureKeys(c agentstore.SandboxCapture) []string {
 	if c.VolumeBackupID != "" {
 		keys = append(keys, volbackup.ManifestKey(c.AccountID, c.SessionID, c.VolumeBackupID))
 	}
+	for _, v := range c.NamedVersions {
+		keys = append(keys, volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID))
+	}
 	return keys
 }
 
@@ -182,12 +193,18 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 			return true, err
 		}
 	}
+	if len(c.NamedVersions) > 0 {
+		if err := s.fillForkVolumes(ctx); err != nil {
+			return true, err
+		}
+	}
 	// A checkpoint whose capture this is is ready now, not at the next
 	// sweep (ADR-20261209094558).
 	if _, err := s.store.MarkSandboxCheckpointsReady(ctx); err != nil {
 		return true, err
 	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
+	go s.copyToolCapture(ctx, c)
 	return true, nil
 }
 

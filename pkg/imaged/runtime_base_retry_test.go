@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -84,6 +87,9 @@ func TestSettleImagePreparationDefersStaleRuntimeBase(t *testing.T) {
 	}{
 		{name: "stale runtime base", err: stale, wantDeferred: true},
 		{name: "stale runtime base past the window", err: stale, pastWindow: true},
+		{name: "signed layer not published again", err: layerResumeError(errors.New("put: 503")), wantDeferred: true},
+		{name: "signed layer past the window", err: layerResumeError(errors.New("put: 503")), pastWindow: true},
+		{name: "signed layer refused by signd", err: layerResumeError(fmt.Errorf("signd: sign: %w", status.Error(codes.PermissionDenied, "the deployment is not building")))},
 		{name: "other failure", err: errors.New("imaged: build app layer: disk full")},
 	}
 	for _, tt := range tests {

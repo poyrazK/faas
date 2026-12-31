@@ -307,11 +307,11 @@ func (c Contract) Validate() error {
 		var err error
 		switch {
 		case check.HTTP != nil:
-			err = check.HTTP.validate()
+			err = check.HTTP.Validate()
 		case check.MCP != nil:
 			err = check.MCP.validate()
 		case check.SQL != nil:
-			err = check.SQL.validate()
+			err = check.SQL.Validate()
 		}
 		if err != nil {
 			return invalidf("check %q: %v", check.Name, err)
@@ -346,7 +346,8 @@ func validatePath(path string) error {
 	return nil
 }
 
-func (h HTTPCheck) validate() error {
+// Validate checks the request and what its response must hold.
+func (h HTTPCheck) Validate() error {
 	switch h.EffectiveMethod() {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
@@ -478,7 +479,8 @@ func (m MCPCheck) validate() error {
 
 var databaseNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-func (s SQLCheck) validate() error {
+// Validate checks the database name, the statement and what it must return.
+func (s SQLCheck) Validate() error {
 	if !databaseNamePattern.MatchString(s.Database) {
 		return errors.New("database must name a managed Postgres database of the account")
 	}
@@ -520,6 +522,10 @@ func normalizeYAMLValues(c Contract) Contract {
 	}
 	return c
 }
+
+// JSONCompatible turns a YAML-decoded value, whose maps can have any keys, into
+// one that encoding/json accepts.
+func JSONCompatible(v any) any { return jsonCompatible(v) }
 
 func jsonCompatible(v any) any {
 	switch t := v.(type) {

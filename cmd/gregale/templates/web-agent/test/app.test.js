@@ -241,7 +241,7 @@ test("a page tool pauses the answer and its result continues it", async (t) => {
   assert.doesNotMatch(readable, /hidden/);
 
   const second = await chat({ state: first.last.data.state, results: [{ id: "p", content: "1 in cart" }] });
-  assert.deepEqual(second.events.map((e) => e.name), ["text", "done"]);
+  assert.deepEqual(second.events.map((e) => e.name), ["state", "text", "done"]);
   assert.deepEqual(client.calls[1].params.messages, [{ role: "user", content: "Add A1" }, { role: "assistant", content: asked }, { role: "user", content: [
     { type: "tool_result", tool_use_id: "p", content: "1 in cart" }, { type: "tool_result", tool_use_id: "s", content: "hidden-stock" }] }]);
   assert.deepEqual(client.calls[1].params.tools, client.calls[0].params.tools);

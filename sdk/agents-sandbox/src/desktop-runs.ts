@@ -52,7 +52,34 @@ export interface GregaleDesktopRun {
   usage: { calls: number; inputTokens: number; outputTokens: number; cacheReadTokens: number };
   createdAt: string;
   finishedAt?: string;
+  /** What a run that opened its own desktop left in /workspace/outputs; read one with `readFile`. */
+  files?: GregaleDesktopRunFile[];
+  /** How many files in that folder were not kept. */
+  filesLeftOut?: number;
+  /** Why no file could be saved. */
+  filesError?: string;
+  /** When the files' contents are deleted. */
+  filesExpireAt?: string;
   trace?: { n: number; note?: string; actions: GregaleDesktopRunAction[] }[];
+  /** How a browser run's repeat of a recipe went (ADR-20261226090000 §4). */
+  recipe?: GregaleRunRecipe;
+}
+
+export interface GregaleDesktopRunFile {
+  /** Its path in the output folder. */
+  name: string;
+  size: number;
+  sha256: string;
+}
+
+export interface GregaleRunRecipe {
+  name: string;
+  revision: number;
+  steps: number;
+  state: 'replaying' | 'completed' | 'model_took_over' | 'interrupted';
+  /** Where, from 1, and why the model took over. */
+  stoppedAtStep?: number;
+  reason?: string;
 }
 
 export type RunView = {
@@ -70,7 +97,12 @@ export type RunView = {
   usage: { calls: number; input_tokens: number; output_tokens: number; cache_read_tokens: number };
   created_at: string;
   finished_at?: string;
+  files?: GregaleDesktopRunFile[];
+  files_left_out?: number;
+  files_error?: string;
+  files_expire_at?: string;
   trace?: { n: number; note?: string; actions: { member: string; input?: unknown; seq?: number; screenshot_url?: string; error?: string }[] }[];
+  recipe?: { name: string; revision: number; steps: number; state: GregaleRunRecipe['state']; stopped_at_step?: number; reason?: string };
 };
 
 const ENDED = new Set<GregaleDesktopRunState>(['succeeded', 'failed', 'cancelled']);
@@ -101,6 +133,10 @@ export function runOf(v: RunView): GregaleDesktopRun {
     },
     createdAt: v.created_at,
     ...(v.finished_at ? { finishedAt: v.finished_at } : {}),
+    ...(v.files ? { files: v.files.map(({ name, size, sha256 }) => ({ name, size, sha256 })) } : {}),
+    ...(v.files_left_out ? { filesLeftOut: v.files_left_out } : {}),
+    ...(v.files_error ? { filesError: v.files_error } : {}),
+    ...(v.files_expire_at ? { filesExpireAt: v.files_expire_at } : {}),
     ...(v.trace
       ? {
           trace: v.trace.map((s) => ({
@@ -114,6 +150,18 @@ export function runOf(v: RunView): GregaleDesktopRun {
               ...(a.error ? { error: a.error } : {}),
             })),
           })),
+        }
+      : {}),
+    ...(v.recipe
+      ? {
+          recipe: {
+            name: v.recipe.name,
+            revision: v.recipe.revision,
+            steps: v.recipe.steps,
+            state: v.recipe.state,
+            ...(v.recipe.stopped_at_step ? { stoppedAtStep: v.recipe.stopped_at_step } : {}),
+            ...(v.recipe.reason ? { reason: v.recipe.reason } : {}),
+          },
         }
       : {}),
   };
@@ -158,6 +206,11 @@ export class DesktopRuns {
 
   async cancel(runId: string): Promise<GregaleDesktopRun> {
     return runOf(await this.api.control<RunView>('POST', `${this.#path(runId)}/cancel`));
+  }
+
+  /** The contents of a file the run left (GregaleDesktopRun.files). */
+  async readFile(runId: string, name: string): Promise<Uint8Array> {
+    return this.api.controlBytes('GET', `${this.#path(runId)}/files/${name.split('/').map(encodeURIComponent).join('/')}`);
   }
 
   /**

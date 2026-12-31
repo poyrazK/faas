@@ -25,12 +25,14 @@ const runID = "77777777-7777-7777-7777-777777777777"
 // fakeStore records what the handlers asked for and answers with err when
 // it is set.
 type fakeStore struct {
+	chosen    string
 	err       error
 	existing  bool
 	spec      agentstore.VersionSpec
 	maxAgents int
 	admission agentstore.Admission
 	filter    agentstore.RunFilter
+	traceRuns []agentstore.TraceRun
 	runs      []agentstore.Run
 	run       *agentstore.Run
 	audits    []string
@@ -40,6 +42,12 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	checks []api.AgentRunOutcomeCheck
+	// steps are the run's checkpoints; countedAfter is the run and step whose
+	// later tool calls were counted.
+	steps        agentstore.RunSteps
+	countedAfter string
+	countErr     error
 	// content is what RunEventContent answers.
 	content agentstore.RunEventContent
 	// failures is what RunFailures answers for failureDays.
@@ -55,6 +63,22 @@ type fakeStore struct {
 	// target and declared are what a deploy asked to resolve.
 	target   agentstore.DeployTarget
 	declared []agentstore.DeployedAgent
+	// calls are the caller-tool calls, and answered what was posted.
+	calls    []agentstore.CallerCall
+	answered string
+}
+
+func (f *fakeStore) RunCallerCalls(context.Context, string, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) WaitingCallerCalls(context.Context, string) ([]agentstore.CallerCall, error) {
+	return f.calls, f.err
+}
+
+func (f *fakeStore) AnswerCallerCall(_ context.Context, _, _, id, content string, _ bool) (agentstore.CallerCall, error) {
+	f.answered = content
+	return agentstore.CallerCall{ID: id, Answered: true}, f.err
 }
 
 func (f *fakeStore) RunApprovals(context.Context, string, string) ([]agentstore.Approval, error) {
@@ -129,7 +153,14 @@ func (f *fakeStore) DeleteAgent(context.Context, string, string) error { return 
 
 func (f *fakeStore) AdmitRun(_ context.Context, a agentstore.Admission) (agentstore.Run, bool, error) {
 	f.admission = a
+	if f.run != nil {
+		return *f.run, f.existing, f.err
+	}
 	return agentstore.Run{ID: runID, AgentName: a.Agent, State: agentstore.StateQueued, QueuedAt: time.Now()}, f.existing, f.err
+}
+
+func (f *fakeStore) RunsOfTrace(_ context.Context, _, _ string, _ int) ([]agentstore.TraceRun, error) {
+	return f.traceRuns, f.err
 }
 
 func (f *fakeStore) Run(_ context.Context, _, id string) (agentstore.Run, error) {
@@ -146,6 +177,11 @@ func (f *fakeStore) Runs(_ context.Context, _ string, filter agentstore.RunFilte
 
 func (f *fakeStore) CancelRun(_ context.Context, _, id string) (agentstore.Run, error) {
 	return agentstore.Run{ID: id, State: agentstore.StateCancelled, OutcomeCode: "cancelled"}, f.err
+}
+
+func (f *fakeStore) ChooseFanoutWinner(_ context.Context, _, id, candidate string, deliver bool) (agentstore.Run, error) {
+	f.chosen = fmt.Sprintf("%s %s %v", id, candidate, deliver)
+	return agentstore.Run{ID: id, State: agentstore.StateSucceeded}, f.err
 }
 
 func newHandler(store *fakeStore) *agents.Handler {
@@ -203,7 +239,9 @@ func TestCreateAgentValidation(t *testing.T) {
 		{"timeout over plan", "hobby", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","timeout_sec":301}`, http.StatusForbidden, api.CodeAgentLimit},
 		{"unknown field", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","gpu":true}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"},"ai_budget_millicents":90000}`, http.StatusCreated, ""},
-		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration without a base URL", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"acme":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
+		{"integration for another preset, which a fan-out may run", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b","anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3c"}}`, http.StatusCreated, ""},
+		{"integration for another preset only", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"anthropic":"0b6a3c2e-8f47-4d3b-9a1e-2c5d7e9f1a3b"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"integration not an ID", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","integrations":{"openai":"my-key"}}`, http.StatusBadRequest, api.CodeValidation},
 		{"negative budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":-1}`, http.StatusBadRequest, api.CodeValidation},
 		{"huge budget", "pro", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","ai_budget_millicents":1000000000001}`, http.StatusBadRequest, api.CodeValidation},
@@ -369,7 +407,7 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	a := store.admission
-	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 300, RAMMBMax: 1024}
+	want := agentstore.AdmitLimits{RunsPerDay: 500, QueuedMax: 20, TimeoutMaxSec: 900, RAMMBMax: 1024, FanoutMax: 2, CustomerStartsPerDay: 50}
 	if a.Agent != "triage" || a.Version != 2 || a.TenantID == "" || a.DedupeKey != "pr-7" || *a.Prompt != "look" ||
 		string(a.Inputs) != `{"pr":7}` || a.Trigger != "api" || a.Limits != want {
 		t.Fatalf("admission %+v", a)
@@ -562,5 +600,39 @@ func TestGetRunOutputFile(t *testing.T) {
 	h.Files = nil
 	if rec := file("docs/report.md"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no artifact store: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a run started with a trace context keeps
+// it; anything else in the header is ignored.
+func TestCreateRunKeepsItsCaller(t *testing.T) {
+	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	for header, want := range map[string]*agentstore.TraceContext{
+		"00-" + trace + "-" + span + "-01": {TraceID: trace, SpanID: span},
+		"00-" + trace + "-" + span + "-00": {TraceID: trace, SpanID: span},
+		"":                                 nil,
+		"00-zz-" + span + "-01":            nil,
+		"00-00000000000000000000000000000000-" + span + "-01": nil,
+	} {
+		store := &fakeStore{}
+		rec := serve(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			r.Header.Set("Traceparent", header)
+			newHandler(store).CreateRun(w, r, acct)
+		}, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", `{}`, map[string]string{"agent": "triage"})
+		got := store.admission.Caller
+		if rec.Code != http.StatusAccepted || (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%q: %d, caller %+v, want %+v", header, rec.Code, got, want)
+		}
+	}
+}
+
+func TestListRunsByScore(t *testing.T) {
+	for query, status := range map[string]int{"?score_below=0.5": 200, "?score_below=0.5&score=feedback": 200, "?score=feedback": 400, "?score_below=2": 400, "?score_below=NaN": 400,
+		"?score_below=0.5&score=Bad%20name": 400} {
+		store := &fakeStore{}
+		rec := serve(newHandler(store).ListRuns, api.PlanPro, http.MethodGet, "/v1/agent-runs"+query, "", nil)
+		if rec.Code != status || (store.filter.ScoreBelow != nil) != (status == 200) {
+			t.Errorf("%s: %d, filter %+v", query, rec.Code, store.filter)
+		}
 	}
 }

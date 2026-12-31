@@ -54,8 +54,9 @@ gregale sandbox checkpoint start warm-env --count 10
 Each session restores the checkpoint's memory and disk, with its own network
 address, tokens, clock and random state. The checkpoint fixes the session's
 shape (preset or image, RAM, vCPUs, network mode, volume size) and its
-named volumes, so a start takes only `kind`, `labels`, `idle_timeout_s` and
-`lifetime_s`; any other field is refused.
+named volumes, so a start takes only `name`, `get_or_create`, `kind`, `labels`,
+`idle_timeout_s` and `lifetime_s`; any other field is refused. See
+[Name a session](sandbox-migration.md#name-a-session).
 
 - **From the API:** `POST /v1/sandboxes` with `{"checkpoint": "warm-env"}` for
   one session, or `POST /v1/sandbox-checkpoints/warm-env/start` with
@@ -85,7 +86,7 @@ count until you delete them.
 Create a volume, then attach it to sessions at create:
 
 ```sh
-gregale sandbox volume create data --size-gb 10
+gregale sandbox volume create data --size-gb 1
 gregale sandbox session create --volume data:/data            # the writer
 gregale sandbox session create --volume data:/data:ro         # a reader
 gregale sandbox session create --volume data:/data:ro@<version>
@@ -111,9 +112,96 @@ gregale sandbox session create --volume data:/data:ro@<version>
 From the API, `POST /v1/sandbox-volumes` creates a volume and
 `POST /v1/sandboxes` takes
 `"volumes": [{"volume": "data", "mount_path": "/data", "mode": "ro"}]`. From
-the Agents SDK, `client.createVolume('data', { sizeGb: 10 })` creates it,
+the Agents SDK, `client.createVolume('data', { sizeGb: 1 })` creates it,
 `options.volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro' }]`
 attaches it, and `client.publishVolumeVersion('data')` publishes.
+
+## Go back to an earlier version
+
+```sh
+gregale sandbox volume version list data
+gregale sandbox volume rollback data --to <version>
+```
+
+The version you name becomes the volume's newest one again. The versions in
+between stay, so you can undo a rollback by rolling back to the version that was
+newest before it. The command waits until the rollback is stored; pass
+`--no-wait` to return at once.
+
+A volume can be rolled back while no session writes it. Close or delete the
+writer first (`sandbox_volume_in_use`).
+
+From the API, `POST /v1/sandbox-volumes/data/rollback` with
+`{"version": "<version>"}`. Read the volume until `copy_from_version` is gone.
+If the version cannot be read any more, the rollback is dropped: the volume
+keeps the `latest_version` it had, and the command says so.
+
+## Reach a volume's files without a session
+
+```sh
+gregale sandbox volume file list data /models
+gregale sandbox volume file download data /models/config.json
+gregale sandbox volume file upload data config.json /models/config.json
+gregale sandbox volume file move data /models/config.json /models/old.json
+gregale sandbox volume directory create data /results/today
+gregale sandbox volume file delete data /models/old.json
+```
+
+- **List and download** read the volume's newest stored version, or the one you
+  name with `--version`. They work while a session writes the volume, but do not
+  show what it wrote since that version. Run `gregale sandbox volume publish
+  data` first to see it.
+- **Upload** needs a volume no session writes. The file goes into a new version
+  and replaces what was at its path; missing directories are created. The
+  command waits until the file is in the volume. Until then no session can
+  attach the volume read-write. An upload that keeps failing is given up after
+  about half an hour.
+- **Move, make a directory and delete** work like an upload: they need a volume
+  no session writes, go into a new version, and the command waits for it.
+  `--recursive` deletes a directory with everything in it. A move does not
+  replace what is at the new path, and renames a directory only within the
+  directory it is in.
+- **After a lost session.** If the last session that wrote the volume ended
+  before its last writes were stored, an upload or another change is refused with
+  `409 sandbox_volume_version_behind`. Start a session that attaches the volume
+  read-write and close it, then upload. A rollback, also to the newest version,
+  gives those writes up.
+- **Limits.** An upload is at most 64 MiB. The path of an upload, a move, a new
+  directory or a delete holds letters, digits and `. _ @ + - /` only. A download
+  is at most 1 GiB. An account runs four listings, comparisons and downloads and
+  sends four uploads at once. For anything else, use a session that attaches the
+  volume.
+- **Symlinks** are listed with their target and are not followed.
+
+From the API:
+
+| Request | What it does |
+| --- | --- |
+| `GET /v1/sandbox-volumes/data/files:list?path=/models` | Lists a directory, 1,000 entries at a time (`next_cursor`). |
+| `GET /v1/sandbox-volumes/data/files?path=/models/config.json` | Downloads a file. A `Range` request for one range works; one for several gets the whole file. `X-Gregale-Volume-Version` names the version. |
+| `PUT /v1/sandbox-volumes/data/files?path=/models/config.json` | Uploads the request body. Answers `202` with an upload. |
+| `DELETE /v1/sandbox-volumes/data/files?path=/models/old.json` | Deletes a file; `&recursive=true` a directory with its contents. Answers `202`. |
+| `POST /v1/sandbox-volumes/data/files:move` | Moves `{"from": "/a", "to": "/b"}`. Answers `202`. |
+| `POST /v1/sandbox-volumes/data/files:mkdir` | Makes the directory `{"path": "/results/today"}`. Answers `202`. |
+| `GET /v1/sandbox-volumes/data/uploads/<id>` | Reads an upload or another change: `pending`, `applied` with its `version`, or `failed` with the reason. |
+| `GET /v1/sandbox-volumes/data/files:diff?from=<version>&to=<version>` | Names what differs between two versions. |
+
+From the Agents SDK, `client.volumeFiles('data')` has `list`, `read`, `write`,
+`delete`, `move`, `mkdir` and `diff`, and `client.rollbackVolume('data', version)`
+goes back. The E2B-compatible SDKs have the same calls on `Volume`.
+
+## See what changed between two versions
+
+```sh
+gregale sandbox volume diff data <from-version>
+gregale sandbox volume diff data <from-version> <to-version> --path /results
+```
+
+The answer names each path that was `added`, `removed` or `modified`; without a
+second version it compares with the newest one. A directory that only one
+version has stands for everything in it. A file counts as modified when it was
+written again, also with the same content. An answer that reached its limit of
+1,000 changes says so: narrow it with `--path`.
 
 ## Manage volumes
 
@@ -121,21 +209,24 @@ attaches it, and `client.publishVolumeVersion('data')` publishes.
 gregale sandbox volume list
 gregale sandbox volume get data
 gregale sandbox volume version list data
-gregale sandbox volume resize data --size-gb 20
+gregale sandbox volume resize data --size-gb 5
 gregale sandbox volume delete data
 ```
 
 - A volume grows while no session writes it, and never shrinks.
 - A volume cannot be deleted while a live session attaches it
   (`sandbox_volume_in_use`).
-- Versions younger than 24 hours are kept, with the newest one and any version
-  a session or checkpoint still reads; older ones are removed.
+- A version is kept for 24 hours after a later one replaced it. The newest one
+  and any version a session or checkpoint still reads stay longer. Of the
+  automatic backups, only the last of each ten minutes is kept.
 - Stored versions count as sandbox storage. Chunks shared between versions,
   copies and checkpoints count once.
-- Plans hold `SandboxNamedVolumesMax` volumes (Hobby 5, Pro 20, Scale 100), up
-  to `SandboxVolumeMaxGB` each (10, 50 and 200 GB). A session attaches at most
-  `SandboxVolumeAttachMax` of them (2, 4 and 8). Free has neither checkpoints
-  nor named volumes.
+- Plans hold `SandboxNamedVolumesMax` volumes (Hobby 2, Pro 3, Scale 5), up
+  to `SandboxNamedVolumeMaxGB` each (1, 5 and 10 GB). A session attaches at
+  most `SandboxVolumeAttachMax` of them (2, 3 and 4). Free has neither
+  checkpoints nor named volumes. Keep larger data in a bucket.
+- A session starts once a server has disk for its volumes at full size. When
+  none has, the session waits in the queue like any other that finds no room.
 
 ## Pause a session that writes a volume
 

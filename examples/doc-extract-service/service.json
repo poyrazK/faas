@@ -1,0 +1,37 @@
+{
+  "app": "doc-extract",
+  "kind": "route",
+  "content": {
+    "title": "Document extraction",
+    "summary": "Reads a PDF or text document and answers with JSON in your schema. Names the required fields the document does not state.",
+    "category": "documents",
+    "data_statement": "The document, schema and instructions go to Anthropic's API to be read. This service stores and logs none of them, nor the answer.",
+    "method": "POST",
+    "path": "/extract",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "An https link to a PDF, text, Markdown, HTML or JSON document of at most 10 MB. Send one of url, text and pdf." },
+        "text": { "type": "string", "description": "The document's text" },
+        "pdf": { "type": "string", "description": "A base64 PDF of at most 3 MB" },
+        "schema": { "type": "object", "description": "A JSON Schema with type object. Lengths, ranges, patterns and $ref are not supported. Let a field be null when the document may not state it." },
+        "instructions": { "type": "string", "maxLength": 2000, "description": "What to look for, such as which of two totals is meant" }
+      },
+      "required": ["schema"]
+    },
+    "example_input": {
+      "text": "Invoice 1042, issued 3 March 2027 by Northwind Tools. 4 drills at $85.00 each. Total due: $340.00.",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "invoice_number": { "type": "string" },
+          "issued_on": { "type": "string", "format": "date" },
+          "total_cents": { "type": "integer" },
+          "due_on": { "type": ["string", "null"], "format": "date" }
+        },
+        "required": ["invoice_number", "issued_on", "total_cents", "due_on"]
+      }
+    }
+  },
+  "price": { "model": "unit", "millicents": 1000, "unit": "page", "max_units_per_call": 100 }
+}

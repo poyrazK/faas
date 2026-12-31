@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -13,6 +15,18 @@ import (
 const repairSession = "gregale-internal-repair-patch"
 
 func RepairSession(s agentstore.Sandbox) bool { return s.Labels[repairSession] == "true" }
+
+// sessionLabels checks labels a customer sets on a session, or on a
+// checkpoint a session starts from. The repair label hides a session from
+// its account (every read answers 404), so no customer request may set it:
+// a fork or a checkpoint start that did would leave a running session
+// nobody can list or close.
+func sessionLabels(set map[string]string) *api.Problem {
+	if _, reserved := set[repairSession]; reserved {
+		return api.ErrValidation("the label is reserved for Gregale")
+	}
+	return resourcelabels.Problem(labels.Change{Set: set}.Validate())
+}
 
 func (h *Handler) RepairReady() bool {
 	return h != nil && h.Repair && h.Store != nil && h.Tokens != nil && (h.UbuntuBase || h.UbuntuImage != "")
@@ -26,7 +40,7 @@ func (h *Handler) AdmitRepair(ctx context.Context, acct state.Account) (string, 
 		Preset: api.SandboxPresetUbuntu, LifetimeS: 360, IdleTimeoutS: 360,
 		Network: &api.SandboxNetwork{Mode: api.SandboxNetworkRegistries},
 	}, platform: true}
-	if problem := h.platformImage(&body); problem != nil {
+	if problem := h.platformImage(nil, acct, &body); problem != nil {
 		return "", problem
 	}
 	admission, problem := h.admission(ctx, acct, body)

@@ -22,6 +22,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/storagegrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
 const (
@@ -38,6 +39,9 @@ func TestResolve(t *testing.T) {
 	sandbox := storagegrant.Subject{Class: storagegrant.ClassSandboxAccount, ID: acct}
 	jobSubject := storagegrant.Subject{Class: storagegrant.ClassJob, ID: job}
 	unknown := storagegrant.Subject{Class: storagegrant.ClassUnknown}
+	volume := storagegrant.Subject{Class: storagegrant.ClassSandboxVolume, ID: acct}
+	volumeInput := storagegrant.Subject{Class: storagegrant.ClassSandboxVolumeInput, ID: acct}
+	sum := strings.Repeat("ab", 32)
 	for key, want := range map[string]storagegrant.Subject{
 		// Every key builder in storagekey resolves.
 		storagekey.BaseForArch("node22", "amd64"):                            platform,
@@ -62,6 +66,10 @@ func TestResolve(t *testing.T) {
 		storagekey.SandboxScreenshot(acct, other, job):                       sandbox,
 		storagekey.SandboxPDF(acct, other, job):                              sandbox,
 		"sandbox-pdfs/" + acct + "/" + other + "/" + job + ".jpg":            unknown,
+		storagekey.SandboxRunFile(acct, other, job, 12):                      sandbox,
+		"sandbox-run-files/" + acct + "/" + other + "/" + job + "/0":         unknown,
+		"sandbox-run-files/" + acct + "/" + other + "/" + job + "/01":        unknown,
+		"sandbox-run-files/" + acct + "/" + other + "/" + job + "/a/1":       unknown,
 		"sources/" + job + ".tar.gz":                                         {Class: storagegrant.ClassBuild, ID: job},
 		"sources/" + job + ".tar":                                            unknown,
 		"snap/" + dep + "/captures/" + capture + "/v2/mem":                   deployment,
@@ -69,6 +77,18 @@ func TestResolve(t *testing.T) {
 		"snap/" + dep + "/warm/captures/" + capture + "/v2/drive":            deployment,
 		"snap/sandbox-template-" + acct + "/captures/" + capture + "/v2/mem": sandbox,
 		"snap/sandbox-preset/captures/" + capture + "/v2/mem":                platform,
+		"snap/sandbox-session-" + acct + "/captures/" + capture + "/v2/mem":  sandbox,
+		volbackup.ChunkKey(acct, sum):                                        volume,
+		volbackup.ManifestKey(acct, other, job):                              volume,
+		volbackup.UploadKey(acct, job):                                       volumeInput,
+		"sandbox-volumes/" + acct + "/gc/fence-1":                            volumeInput,
+		"sandbox-volumes/" + acct + "/gc/fence-01":                           unknown,
+		"sandbox-volumes/" + acct + "/gc/state.json":                         unknown,
+		"sandbox-volumes/" + acct + "/chunks/" + sum[1:]:                     unknown,
+		"sandbox-volumes/" + acct + "/" + other + "/backups/x.json":          unknown,
+		"sandbox-volumes/" + acct + "/" + other + "/" + job:                  unknown,
+		"sandbox-volume-uploads/" + acct:                                     unknown,
+		"sandbox-volume-uploads/" + acct + "/" + job + "/x":                  unknown,
 		// Sidecars belong to what they describe.
 		"sigs/" + storagekey.AppLayer("shop", dep) + ".sig":          deployment,
 		"sigs/" + storagekey.BaseForArch("node22", "amd64") + ".sig": platform,

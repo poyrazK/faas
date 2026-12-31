@@ -4,6 +4,11 @@
 [hidden] { display: none !important; }
 body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 1.5rem 1rem; background: var(--bg); color: var(--ink); }
 .top, main, footer { max-width: 46rem; margin: 0 auto; }
+.messages { list-style: none; margin: 0.5rem 0; padding: 0; }
+.messages li { margin: 0.75rem 0; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.messages li.user { margin-left: 15%; background: var(--bg); }
+.messages li.agent { margin-right: 15%; }
+.messages .muted { display: block; white-space: normal; }
 .top, .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .top { margin-bottom: 1rem; }
 .top { justify-content: flex-start; }
@@ -35,6 +40,7 @@ textarea { min-height: 5rem; resize: vertical; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-height: 40rem; overflow: auto; font-size: 0.875rem; }
 button { font: inherit; padding: 0.5rem 1rem; margin-top: 0.75rem; border: 1px solid transparent; border-radius: 8px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button.quiet { background: transparent; color: inherit; border-color: var(--line); }
+button.quiet[aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
 button:disabled { opacity: 0.5; cursor: default; }
 :focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 .top button { margin-top: 0; }
@@ -43,3 +49,4 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .item { border-top: 1px solid var(--line); padding: 0.75rem 0; }
 .item:first-child { border-top: 0; padding-top: 0; }
 footer { text-align: center; }
+.named { border-color: var(--accent); }

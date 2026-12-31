@@ -80,3 +80,14 @@ SELECT dsl.storage_key::text
   JOIN snapshots sn ON sn.deployment_id = dsl.deployment_id
  WHERE NOT sn.stale
    AND dsl.storage_key <> '';
+
+-- name: ListRetiredLayerArtifactKeys :many
+-- Of keys, the layers deleted from shared storage before retired_before. Only
+-- 'deleted' counts: the reference fence never lets such a key gain a consumer
+-- again, while a 'retained' or 'deleting' one may still be read.
+SELECT storage_key
+  FROM layer_artifact_retention
+ WHERE storage_key = ANY(sqlc.arg(keys)::text[])
+   AND state = 'deleted'
+   AND deleted_at < sqlc.arg(retired_before)::timestamptz
+ ORDER BY storage_key;

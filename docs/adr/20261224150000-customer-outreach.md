@@ -59,7 +59,10 @@ dismisses; `auto` sends it. Turning a trigger on without a mode picks
 
 A draft expires after `CustomerOutreachDraftTTL` (7 days), a trial's at the
 trial's end. The cause is checked again just before sending, so a customer
-that has since upgraded or paid is not mailed.
+that has since upgraded or paid is not mailed. A message about another plan
+or trial end than today's is dropped too, and the next pass writes a right
+one. A health drop still counts while the score is `CustomerHealthDropPoints`
+below its high from before the message.
 
 ### 4. At most one per customer per 7 days (owner decision 4)
 
@@ -106,7 +109,14 @@ retry sends those bytes with the outreach ID as the idempotency key. A
 provider that honours the key therefore mails each member once. A send is
 tried at most `CustomerOutreachMaxAttempts` (5) times. A refusal that
 retrying cannot fix, such as a revoked key, fails at once, says why and does
-not use up the customer's 7 days.
+not use up the customer's 7 days. That trigger then waits
+`CustomerOutreachFailedPause` (24 hours) for the customer, or until the owner
+saves a new key, so the hourly pass does not repeat the failure.
+
+The Auth app mails members one by one, so a 5xx may have reached some of them:
+it counts as sent if no retry succeeds. An organization with no owner or
+admin to mail fails with `no_organization`. The key goes only to the app's
+hostname on the platform's domain and never follows a redirect.
 
 The sealed bytes are deleted when the message finishes. Finished messages are
 kept `CustomerOutreachHistoryDays` (400).
@@ -115,7 +125,22 @@ kept `CustomerOutreachHistoryDays` (400).
 
 The capability `customer-outreach` (internal, parent `customer-360`) gates the
 settings, the pass and the sender. Turning it off stops queued messages too.
-The stop page always works.
+The stop page always works: its route belongs to `notification-emails`,
+which is generally available, and not to this capability.
+
+### 9. What the owner works with
+
+`/v1/account/customer-outreach` lists the triggers and connected Auth apps,
+changes a trigger, saves or removes an app's key, and lists, previews,
+approves and dismisses messages. `gregale api tenant outreach` does the same.
+A key is written, never returned. Only an app with a linked organization
+takes one.
+
+A preview is the text as it would be sent now, with placeholders for the two
+links: a real link would work for whoever reads the preview. When the message
+would not go out, the preview gives the reason instead (`cause_gone`,
+`no_organization` or `no_key`). Customer 360 shows a customer's latest
+messages, whether it stopped them, and what blocks one.
 
 ## Consequences
 

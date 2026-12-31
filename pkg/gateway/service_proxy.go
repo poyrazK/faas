@@ -164,6 +164,9 @@ type ServiceCaller struct {
 	// SandboxID is the sandbox session that called; AppID is then empty
 	// (ADR-20261223130000 §3). Never a guest header.
 	SandboxID string
+	// SandboxTenantID is that session's platform tenant, empty for the
+	// account's own.
+	SandboxTenantID string
 	// Reliability is a caller-owned override for this declared dependency.
 	Reliability *api.ServiceReliabilityPolicy
 }
@@ -2193,6 +2196,11 @@ func applyServiceEndpointIdentity(request *http.Request, target ServiceTarget, e
 	}
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		identity.PlatformTenantID = inherited.CustomerID
+	}
+	if caller.SandboxID != "" {
+		// A session's tenant is its row's, whatever its request inherited
+		// (ADR-20261225075804 §2).
+		identity.PlatformTenantID = caller.SandboxTenantID
 	}
 	identity.ApplyGuestHeaders(request.Header)
 	if inherited, ok := request.Context().Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {

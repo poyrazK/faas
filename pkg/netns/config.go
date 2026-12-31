@@ -777,6 +777,7 @@ func (c Config) NftCommands() [][]string {
 	// ever complete. Guest-INITIATED (ct state new) traffic still falls through
 	// to the denies, so lateral movement stays blocked.
 	cmds = append(cmds, c.privateNetworkMSSCommands(nft)...)
+	cmds = append(cmds, c.sandboxUDPRateRule(nft, "ip")...)
 	add("add", "rule", "ip", "faas", "forward", "ct", "state", "established,related", "accept")
 	if c.QualificationOnly && c.HostBridgeIP.IsValid() {
 		// The node-local readiness and smoke probes use the bridge address as
@@ -958,6 +959,7 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressFanoutRule(nft, "ip"))
 	cmds = append(cmds, c.egressFloodRule(nft, "ip")...)
 	cmds = append(cmds, c.egressRateRule(nft, "ip")...)
+	cmds = append(cmds, c.sandboxUDPAcceptRules(nft, "ip")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip"))
 	// ADR-20261211105334: a sandbox session's deny ranges, then its allowed
@@ -1032,6 +1034,7 @@ func (c Config) NftCommands() [][]string {
 	add("add", "chain", "ip6", "faas", "forward", "{", "type", "filter", "hook", "forward", "priority", "filter", ";", "policy", forwardPolicy, ";", "}")
 	// Accept reply traffic first (mirrors the v4 chain above) so a published
 	// request's IPv6 reply isn't dropped by the lateral-movement deny.
+	cmds = append(cmds, c.sandboxUDPRateRule(nft, "ip6")...)
 	add("add", "rule", "ip6", "faas", "forward", "ct", "state", "established,related", "accept")
 	// Circuit updates replace both families in one transaction; declare the
 	// IPv6 set and rule as well, after accepting established connections.
@@ -1073,6 +1076,7 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressFanoutRule(nft, "ip6"))
 	cmds = append(cmds, c.egressFloodRule(nft, "ip6")...)
 	cmds = append(cmds, c.egressRateRule(nft, "ip6")...)
+	cmds = append(cmds, c.sandboxUDPAcceptRules(nft, "ip6")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip6"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip6"))
 	cmds = append(cmds, c.sandboxRuleChainRules(nft, "ip6")...)
@@ -1092,6 +1096,8 @@ func (c Config) NftCommands() [][]string {
 		add("add", "rule", "ip6", "faas", "forward", "iifname", c.Tap,
 			"counter", "name", EgressDenyCounterAllowlist, "goto", EgressDropChain)
 	}
+	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip")...)
+	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip6")...)
 	cmds = append(cmds, c.ipv6NATRules(nft)...)
 	cmds = append(cmds, c.privateConntrackPolicyCommands(nft)...)
 	cmds = append(cmds, c.RehearsalNftCommands()...)

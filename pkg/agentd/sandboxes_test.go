@@ -59,6 +59,27 @@ type fakeSandboxSchedd struct {
 	// namedVersions are the named volume versions the fake vmmd stored, as
 	// volume/version, final ones last.
 	namedVersions []string
+	// volumeWrites are the volume file writes asked for, answered by
+	// volumeAnswer; without one no node takes them.
+	volumeWrites []*scheddpb.WriteSandboxVolumeFilesRequest
+	volumeAnswer func(*scheddpb.WriteSandboxVolumeFilesRequest) *scheddpb.WriteSandboxVolumeFilesResponse
+	// volumePlaceless is a schedd without PlaceSandboxVolumeWrite.
+	volumePlaceless bool
+	// captureCopies are the captures agentd asked to copy to other nodes.
+	captureCopies []*scheddpb.CopySandboxCaptureRequest
+}
+
+func (f *fakeSandboxSchedd) CopySandboxCapture(_ context.Context, req *scheddpb.CopySandboxCaptureRequest) (*scheddpb.CopySandboxCaptureResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.captureCopies = append(f.captureCopies, req)
+	return &scheddpb.CopySandboxCaptureResponse{Copied: 1}, nil
+}
+
+func (f *fakeSandboxSchedd) copiedCaptures() []*scheddpb.CopySandboxCaptureRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*scheddpb.CopySandboxCaptureRequest(nil), f.captureCopies...)
 }
 
 // sendNamedVersions reports a version of each named volume the session
@@ -196,6 +217,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				{Domain: "admin.example.com", Refused: "policy", AtUnixMs: 1_800_000_001_000},
 				{Domain: "example.com", AtUnixMs: 1_800_000_002_000}}}}}); err != nil {
 			return err
+		}
+		if start.GetTrafficLog() {
+			now := time.Now()
+			if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Traffic{Traffic: &scheddpb.SandboxRunTraffic{
+				Groups: []*scheddpb.SandboxRunTrafficGroup{{MinuteUnix: now.Unix(), Host: "example.com", Port: 443, Protocol: "tcp",
+					Result: "allowed", Connections: 2, BytesUp: 10, BytesDown: 20}},
+				Refusals: []*scheddpb.SandboxRunTrafficRefusal{{AtUnixMs: now.UnixMilli(), Host: "admin.example.com", Port: 443, Reason: "policy"}}}}}); err != nil {
+				return err
+			}
 		}
 	}
 	if start.GetVolumeGb() > 0 {
@@ -367,10 +397,19 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				volumeBackup = uuid.NewString()
 				f.volumeBackups = append(f.volumeBackups, volumeBackup)
 			}
+			var named []*scheddpb.SandboxRunForkVolumeVersion
+			for _, v := range start.GetNamedVolumes() {
+				if v.GetMode() == "rw" && !noEnv && script != "old-vmmd" {
+					version := uuid.NewString()
+					f.namedVersions = append(f.namedVersions, v.GetVolumeId()+"/"+version)
+					named = append(named, &scheddpb.SandboxRunForkVolumeVersion{VolumeId: v.GetVolumeId(), VersionId: version})
+				}
+			}
 			f.mu.Unlock()
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked,
+				NamedVersions: named}}})
 		case frame.GetClose() != nil:
 			f.mu.Lock()
 			f.closes++
@@ -868,7 +907,7 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: tc.script}}
-			done := holdSandbox(t, newSandboxes(t, store, fake, agentd.SandboxConfig{}))
+			done := holdSandbox(t, newSandboxes(t, store, fake, agentd.SandboxConfig{TrafficLog: true}))
 			if tc.state == agentstore.SandboxReady {
 				waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
 				var log []agentstore.SandboxDomain
@@ -879,6 +918,16 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				if log[0].Domain != "example.com" || log[0].Refused != "" || !log[0].FirstSeen.Equal(time.UnixMilli(1_800_000_000_000)) ||
 					log[1].Domain != "admin.example.com" || log[1].Refused != "policy" {
 					t.Fatalf("domain log %+v", log)
+				}
+				var refused []agentstore.SandboxTrafficRefusal
+				var traffic []agentstore.SandboxTrafficGroup
+				waitFor(t, "the traffic log", func() bool {
+					refused, _ = store.SandboxTrafficRefusals(context.Background(), account, sb.ID, 0, 10)
+					traffic, err = store.SandboxTraffic(context.Background(), account, sb.ID, nil, 10)
+					return err == nil && len(refused) == 1 && len(traffic) == 1
+				})
+				if refused[0].Host != "admin.example.com" || traffic[0].Connections != 2 || traffic[0].BytesDown != 20 {
+					t.Fatalf("traffic %+v, refusals %+v", traffic, refused)
 				}
 				if _, err := store.CloseSandbox(context.Background(), account, sb.ID); err != nil {
 					t.Fatal(err)
@@ -893,8 +942,8 @@ func TestSandboxEgressPolicyFailsClosed(t *testing.T) {
 				}
 			}
 			start := fake.starts[0]
-			if !start.GetWebDomainLog() {
-				t.Fatal("agentd did not ask for the domain log")
+			if !start.GetWebDomainLog() || !start.GetTrafficLog() {
+				t.Fatal("agentd did not ask for the domain and traffic logs")
 			}
 			if !slices.Equal(start.GetEgressAllow(), []string{"example.com"}) || !slices.Equal(start.GetEgressDeny(), []string{"admin.example.com"}) {
 				t.Fatalf("start policy %v / %v", start.GetEgressAllow(), start.GetEgressDeny())

@@ -276,7 +276,7 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	if !ok {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd serves no sandbox sessions")
 	}
-	conn, err := sessions.DialSandboxSession(ctx, instance, sandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, instance, sandboxID)
 	if errors.Is(err, fcvm.ErrSandboxNotFound) {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.NotFound, "no such sandbox session")
 	}
@@ -411,7 +411,7 @@ func (s *Server) hydrateSandboxWorkspace(ctx context.Context, wake fcvm.SandboxW
 		return unavailable("the persisted workspace could not be read")
 	}
 	defer func() { _ = archive.Close() }()
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return unavailable("the session's VM is unreachable")
 	}

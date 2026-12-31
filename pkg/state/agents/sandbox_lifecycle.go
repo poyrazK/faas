@@ -176,6 +176,9 @@ type SandboxCapture struct {
 	// with that backup.
 	VolumeBackupID string
 	HasVolume      bool
+	// NamedVersions are the versions a fork capture took of the named
+	// volumes its session writes (ADR-20261227150000 §4).
+	NamedVersions []SandboxNamedVolumeVersionRef
 	// DeltaBase is the capture whose memory this one's went up as a delta
 	// against, "" for a whole image; DeltaDepth is its place in the chain
 	// and DeltaChainKeys the mem keys of every base, nearest first, the
@@ -444,6 +447,18 @@ func (s *Store) MarkSandboxResumed(ctx context.Context, id, token, nodeID, insta
 	return fenced(n, err, "mark session resumed")
 }
 
+// WarnSandboxExpiring records the end a held session is warned about, which
+// publishes sandbox.expiring (ADR-20261224200000 §2). Warning again of the
+// same end, or of a session closing or no longer held, publishes nothing.
+func (s *Store) WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error {
+	_, err := s.q.WarnSandboxSessionExpiring(ctx, s.pool, sqlc.WarnSandboxSessionExpiringParams{
+		ExpiringAt: pgtype.Timestamptz{Time: at, Valid: true}, Reason: reason, SessionID: id, LeaseToken: token})
+	if err != nil {
+		return fmt.Errorf("warn sandbox session expiring: %w", err)
+	}
+	return nil
+}
+
 // BeginSandboxPause moves a running persistent session to pausing.
 func (s *Store) BeginSandboxPause(ctx context.Context, id, token string) error {
 	n, err := s.q.BeginSandboxSessionPause(ctx, s.pool, sqlc.BeginSandboxSessionPauseParams{SessionID: id, LeaseToken: token})
@@ -504,8 +519,8 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 }
 
 // MarkSandboxPaused records a pausing session's capture and moves it to
-// paused: it holds no lease and no VM, and expires retention from now unless
-// it resumes first. resume asks for its resume at once (an evacuation,
+// paused: it holds no lease and no VM, and expires its own paused retention,
+// or without one its plan's (retention), from now unless it resumes first. resume asks for its resume at once (an evacuation,
 // ADR-20261122132055 §7).
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
@@ -613,6 +628,11 @@ func (s *Store) FinishSandbox(ctx context.Context, id, token, state, code, messa
 // ones, whose VM ended with their replica's stream, and expires queued
 // sessions past their end.
 func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expired int64, err error) {
+	// Before anything pauses: a paused session no longer holds its image's
+	// job (ADR-20261227171500 §6).
+	if _, err := s.q.PinPersistentSandboxImages(ctx, s.pool); err != nil {
+		return 0, 0, 0, fmt.Errorf("pin persistent sessions' images: %w", err)
+	}
 	if requeued, err = s.q.RequeueExpiredStartingSandboxSessions(ctx, s.pool); err != nil {
 		return 0, 0, 0, fmt.Errorf("requeue expired sessions: %w", err)
 	}
@@ -646,6 +666,10 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {
 		return requeued, failed, 0, fmt.Errorf("expire queued sessions: %w", err)
 	}
+	if _, err := s.q.CapUnpaidPausedSandboxSessions(ctx, s.pool, sqlc.CapUnpaidPausedSandboxSessionsParams{
+		CapSeconds: float64(api.SandboxUnpaidPausedRetentionDays * 24 * 60 * 60), Plans: plansWithoutPersistent()}); err != nil {
+		return requeued, failed, expired, fmt.Errorf("cap unpaid paused sessions: %w", err)
+	}
 	// A paused session ends without a VM: closed when asked, expired past its
 	// retention; its capture is left for the capture sweep.
 	ended, err := s.q.EndPausedSandboxSessions(ctx, s.pool)
@@ -660,6 +684,17 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
 	return requeued, failed + unavailable, expired, nil
+}
+
+// plansWithoutPersistent are the plans that run no persistent sessions.
+func plansWithoutPersistent() []string {
+	var out []string
+	for _, p := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro, api.PlanScale} {
+		if api.SandboxPersistentMax[p.PlanIndex()] == 0 {
+			out = append(out, string(p))
+		}
+	}
+	return out
 }
 
 // claimRequestRules is a claimed session's effective request rule list. A

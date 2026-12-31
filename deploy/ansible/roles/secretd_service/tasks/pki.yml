@@ -1,0 +1,15 @@
+---
+# Fleet-PKI feature leaves (pkg/pki secret-opener): secretd.faas and apid's
+# client leaves for it, issued from the CA on this host. A run keeps a leaf
+# valid for 30 days or more, so this is also their renewal (pki_renew.yml),
+# which runs this file alone. The keys stay root-only: systemd hands them to
+# secretd and apid as credentials.
+- name: secretd_service — issue secretd's server and PostgreSQL verifier leaves
+  ansible.builtin.command:
+    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, secret-opener, --box-role, control-plane,
+           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
+  register: faas_secretd_leaf
+  changed_when: (faas_secretd_leaf.stdout | from_json).issued | length > 0
+  notify:
+    - restart faas-secretd
+    - restart faas-apid postgres verifier

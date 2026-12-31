@@ -356,7 +356,8 @@ type AgentContextRunDetail struct {
 	// CachedShare is the run's cached share of input tokens, 0 to 1.
 	CachedShare float64  `json:"cached_share"`
 	Warnings    []string `json:"warnings,omitempty"`
-	// Unread lists pinned resolution files the run never read.
+	// Unread lists the files of the run's resolution that it neither read
+	// nor got injected.
 	Unread []string `json:"unread,omitempty"`
 	// TurnsTruncated and EventsTruncated mark lists cut at their bounds.
 	TurnsTruncated  bool `json:"turns_truncated,omitempty"`

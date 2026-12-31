@@ -104,6 +104,10 @@ func (h *Handler) saveJobDefinition(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, prob)
 		return
 	}
+	if spec.Workflow != nil && len(spec.Secrets) > 0 && !h.JobTriggerSecrets {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("secrets", "secrets for pipeline stages are unavailable on this control plane"))
+		return
+	}
 	if prob := validNetwork(&agentstore.SandboxAdmission{}, spec.Network, h.WebNetwork); prob != nil {
 		api.WriteProblem(w, prob)
 		return

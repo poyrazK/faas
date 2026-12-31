@@ -147,7 +147,8 @@ The Check is named `Gregale / <definition>`, so it can be a required check.
   infrastructure retry runs first, under the pipeline rule for commands that
   never started.
 - The summary has the job ID, revision, each step's name, state, exit code and
-  duration, JUnit totals, and the command that shows the logs. It has **no log
+  duration, JUnit totals, the command that shows the logs, and a link to the job's
+  dashboard page, which only the owning account can read. It has **no log
   text and no output values**, because Checks on a public repository are
   public.
 - apid owns the run record. githubd is the only writer to GitHub, and keeps
@@ -316,7 +317,8 @@ Re-run and switch.
 - **No secrets**, as for every trigger.
 
 Not chosen: stored workflows' schedules, which need an app and a stored workflow
-and give the commit no Check. This adds no notification for a failed run.
+and give the commit no Check. This adds no notification for a failed run
+(amendment 8 does).
 
 ## Amendment 4 (2026-12-25): matrix runs
 
@@ -390,3 +392,238 @@ A manual resume of an ended pipeline does not change its Check. Re-run does.
 
 The migration is a contract change: a running record may now have a workflow run and no
 job.
+
+## Amendment 6 (2026-12-26): paths
+
+In a repository with several projects, every job ran on every commit. GitHub Actions
+users solve this with `paths`, but a workflow skipped that way never reports, and a
+required check then blocks the pull request for good.
+
+**The trigger** gets an optional `changes` with `include` and `exclude`, the grammar and
+matcher that pipeline stages and CI already use. It does not go with a workflow, whose
+stages filter themselves, nor with a trigger that only has a schedule.
+
+**A commit that changes none of the paths** ends as a success without a job, with the
+reason `paths_unchanged` and a Check that says "Nothing to test".
+
+- **A pull request** is compared with the commit it left its base branch at.
+- **A push** is compared with the branch's newest commit that passed the same job, matrix
+  combination and definition revision. A skipped commit is no baseline, so changes add up
+  until one matters, and a failure is tested again with the next push. GitHub's own
+  "before" commit was not chosen: a docs commit would turn a broken branch green.
+- **Any doubt runs the job:** no baseline, a rewritten branch, or a comparison that
+  GitHub refuses or cuts short.
+- **Re-run ignores the paths.** A person asked for that run. The record notes it.
+- **The decision is made last,** when the runs it replaces are gone. A waiting run
+  therefore reads GitHub's comparison once, and sees the result of the job it waited for.
+- **A later event of the pull request** decides again, since its base branch may differ.
+
+The migration only adds columns. An older apid ignores the paths and runs the job.
+
+## Amendment 7 (2026-12-26): merge results
+
+A job tests the head commit of a pull request. Two changes that pass alone can still
+break the base branch together. GitHub Actions tests a trial merge for this reason.
+
+**The trigger** gets an optional `merge_result`. The job then checks out the commit GitHub
+makes when it tries the merge. It is opt-in: the head commit is what the author has
+locally, and a trial merge changes under them.
+
+- **Which commit.** githubd reports GitHub's `merge_commit_sha` only while `mergeable` is
+  true for the open pull request. While GitHub still works it out the run waits, with
+  `merge_unknown` as its reason, for at most the usual hour.
+- **A conflict** fails the Check with `merge_conflict`. There is nothing to test, and a pass
+  would be false. Resolving it gives a new head commit, which runs.
+- **The Check stays on the head commit,** where GitHub's branch rules look. Its text names
+  the commit the job tested.
+- **A push to the base branch starts nothing.** It would run every open pull request again.
+  GitHub's "require branches to be up to date" rule covers the gap.
+- **Everything else follows the head commit:** replacing older runs, Re-run, forks, caches
+  and the paths of amendment 6.
+- **Not with a workflow.** The planner pins every stage to the head commit, and the merge
+  would have to be stored so that all stages test the same one. That can come later.
+
+Not chosen: merging in the sandbox. It needs both histories, git in every image and our own
+conflict rules, and could differ from what GitHub merges.
+
+githubd's reply gains two fields. An apid that gets a reply without them waits, so release
+githubd with or before apid, or leave the option unused until both run.
+
+## Amendment 8 (2026-12-27): failure emails
+
+The author of a pull request looks at its Checks. Nobody watches the Checks of a
+branch's last commit, so a broken nightly run can go unseen for weeks. The webhook
+`sandbox.job.finished` only helps people who already expect this.
+
+**One email when a branch starts to fail, one when it passes again.** A branch here is a
+trigger's push branch, or its schedule. Pull requests send none.
+
+- **The verdict** is that of the newest commit whose runs have all ended. One failed
+  matrix combination fails it, and the email lists each. Replaced and cancelled runs and
+  commits skipped by their paths say nothing. "Passes again" needs a run that ended after
+  the failure was recorded.
+- **A schedule that could not start** its last slot fails too: a deleted branch would
+  otherwise stop the nightly run in silence. An account that may not run jobs is left out.
+- **At most one failure email per branch every 6 hours.** A later one waits, and is dropped
+  when the branch passes first.
+- **Recipients:** the account's verified address, or the owners of its organization, as for
+  failed secret syncs.
+- **The text** names the job, branch, commit and reason and links to the logs. It holds no
+  output. Each attempt sends the first one's text, because the mail service refuses a used
+  key with other content.
+- **On by default** per trigger, since the person who needs it does not know to ask.
+  `skip_failure_email` turns it off.
+
+`sandbox_job_branch_health` holds one row per branch that has failed; apid is its only
+writer and compares it with the runs each minute. Deriving the change from the runs, and
+not recording it where a run ends, covers runs that end without a job and loses nothing when
+apid restarts.
+
+The runtime setting `sandbox_job_failure_email_enabled` starts off, until the emails are
+checked on production.
+
+## Amendment 9 (2026-12-27): import from GitHub Actions
+
+Most repositories that could use saved jobs already have a GitHub Actions workflow.
+`gregale sandbox job definition import` converts one of its jobs.
+
+- **It runs on the person's machine and sends nothing.** It writes a job file and prints
+  the commands that save the job and set its trigger. A person decides after reading
+  what did not carry over.
+- **Nothing is dropped in silence.** Each step, event or setting that has no equal becomes a
+  note. A step that needs a secret, or a value a sandbox does not have, is left out whole: a
+  command that runs with an empty value can do harm.
+- **Actions do not run.** Checkout is dropped, because a job starts with the tested commit. Cache
+  and upload-artifact map to the job's own settings. Running other actions would need GitHub's
+  runner in the sandbox.
+- **Expressions become shell variables**, for the matrix and `env` only. GitHub pastes the value into
+  the script, so the converter follows the script's quotes to keep the same result.
+  Matrix variables start with `MATRIX_`, so a key such as `path` cannot replace `PATH`. A step
+  that uses one stops when it has no value, because only a trigger sets it.
+- **Pull requests test the merge result**, as they do on GitHub.
+
+## Amendment 10 (2026-12-28): GitHub's variables and conditions
+
+Most steps that the import left out had a condition on the event or the branch, or used a
+value from an earlier step.
+
+- **The platform sets `GITHUB_*`** for each job with a GitHub checkout: commit, repository,
+  event, ref and base branch. Only the platform knows them. The job keeps its event beside the
+  link to its run, outside the comparison of repeated requests, so a rerun has it too and a
+  release in between changes nothing.
+- **An unknown value is left out, never guessed.** A run by hand on `main` could mean a branch or
+  a tag, so only a full `refs/...` sets `GITHUB_REF`. A pipeline does not pass its event on.
+- **`GITHUB_ACTIONS` stays unset.** Tools take it as a promise of the whole runner, such as
+  annotations and identity tokens.
+- **The import does the rest in the step's script:** `GITHUB_ENV`, `GITHUB_OUTPUT` and
+  `GITHUB_PATH` are files in the sandbox that later steps read, and a condition is a shell test at
+  the start. The job API stays without an expression language.
+- **A skipped step passes** and says so in its log, as a job's steps have no state for it.
+  Comparisons ignore case, as GitHub's do. A condition on the job joins each step's.
+- **A step stops when a value it needs is missing**, for a run by hand and for an older platform.
+
+## Amendment 11 (2026-12-29): the event in pipelines
+
+A deploy stage needs to know whether it runs for a push or a pull request, and an imported
+condition could not work in a pipeline.
+
+- **Every stage of a run that GitHub or a schedule started gets the event** of amendment 10. A
+  later stage has no checkout, so it also gets the repository and commit from the event.
+- **A stage whose files are not from the event's commit gets none:** another repository, another
+  commit, a saved snapshot, or an artifact of such a stage. The branch and commit would not
+  belong to its files. It keeps the variables of its own checkout, if it has one.
+- **A stage with `reuse` gets none.** Its result may serve other runs, which can stand for
+  another event. Adding the event to the comparison was rejected: a test stage would then run
+  again for each commit that builds the same files, which is what reuse avoids. The store
+  refuses to reuse a job that has an event.
+- **A stage's link to a pull request no longer sets `GITHUB_REF`.** It names the stage's cache. By
+  mistake it also set the ref and base branch, for stages with `reuse` too.
+- **A pipeline started any other way has no event,** and the variables are left out.
+
+## Amendment 12 (2026-12-29): secrets on named branches
+
+No job that GitHub starts can use a secret (section 4), so a push to `main` can be tested but
+not deployed. Section 4 stands for pull requests: whoever can push any branch can change the
+scripts a job runs. A push to a branch the owner named is different, because the owner can
+restrict who changes that branch.
+
+### What the owner sets
+
+- **A trigger gets `allow_secrets`** (CLI `--allow-secrets`), off by default. It needs
+  `skip_pull_requests`. Its push branches and its schedule's branch are then the only ones
+  whose runs get the definition's `secrets`.
+- **Tests and deployment are two definitions.** The one for pull requests has no secrets; the
+  one for `main` has them. One definition that drops its secrets on pull requests was rejected:
+  it would fail there without a clear reason, and one wrong setting would leak them.
+- **Setting such a trigger needs `secrets:read`**, as saving or running a definition with
+  secrets already does. That credential's consent covers later runs and later revisions, since
+  only a credential with the same right can save a revision that has secrets. The audit
+  log records who gave it. Removing the trigger takes it back for runs that have not started.
+- **Exact branch names only**, as today. A pattern such as `release/*` would let anyone create a
+  branch that matches.
+- **Branch protection is the owner's.** `trigger set` warns when GitHub reports a named branch as
+  unprotected, or cannot say. It does not refuse, because GitHub does not offer protection to
+  every private repository. Without protection, every writer of the repository can read the
+  secrets, and the guide says so.
+  The answer to setting the trigger lists `unprotected_branches` and `unchecked_branches`; a
+  branch that does not exist yet is unchecked. GitHub's answer covers branch protection rules
+  and rulesets, but not what they allow: a rule may still let every writer push.
+
+### What the platform checks
+
+Each time before a job gets its secrets, and again for a re-run:
+
+1. The run is a push or a schedule, never a pull request or a merge result.
+2. The trigger still has `allow_secrets` and still names the branch.
+3. The commit is the head of that branch now. Pushes already work this way, also for a re-run.
+   It is new for schedules, which otherwise test the commit they found when they were due.
+
+A definition with secrets that fails the first check, or whose trigger does not allow secrets, ends
+its Check as `action_required`. A branch that the trigger no longer names cancels the run, and so
+does a newer commit. If a secret was revoked, the run fails and says so. If GitHub cannot be read, the run
+waits and is tried again. The platform never starts the job without its secrets instead.
+
+Everything else keeps its rule: secrets come from a sandbox job environment that is not
+`production`, a job with secrets has no cache, JUnit report or output file, reading its logs
+needs `secrets:read`, and its Check shows steps and exit codes only. The guide recommends
+`broker`, which keeps the value out of the sandbox and limits the hosts it can go to.
+`registry_credentials` stay refused: they are checked against the person who starts a run.
+
+### Pipelines
+
+A deploy stage after a build is the main use, but a definition with a `workflow` binding can have
+no secrets, because any start of the workflow would then get them. That changes to:
+
+- Such a definition may have `secrets`. Only a run that a trigger with `allow_secrets` started
+  may start it. The trigger is read before the first stage, and the three checks above are made
+  when the stage with secrets starts, because earlier stages take time. A newer commit then
+  cancels the run, and its own pipeline deploys instead.
+- Any other start of the workflow (by hand, an event, a webhook, its own schedule) fails before
+  its first stage, so no half of a pipeline runs.
+- **A stage with secrets checks out the event's commit itself.** It takes no artifact, snapshot
+  or outputs of another stage. The first version of this amendment allowed files made from the
+  commit. That is not safe: saving a definition without secrets, or the workflow, takes no
+  `secrets:read`, so a credential without it could change the build stage and put its own script
+  into the files that the deploy stage runs. A deploy stage therefore builds what it deploys, or
+  fetches a build by commit from a registry. Passing files on would need the trigger to pin
+  the whole pipeline.
+- **No stage can use the files of a stage with secrets.** Its logs would show them to readers
+  without `secrets:read`.
+- It cannot set `reuse`, which already refuses secrets.
+- Checking a workflow with such a stage needs `secrets:read`.
+
+### Delivery
+
+Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
+
+1. `allow_secrets` for single jobs: column, API, CLI, checks, audit event, guide.
+2. Secrets in pipeline stages.
+3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. The
+   workflow does not say where they are stored, so the person names the place with
+   `--secrets PROJECT/ENVIRONMENT`. Without it the import leaves such steps out. In the job a
+   secret is the variable `JOB_SECRET_NAME`, so one named `PATH` replaces nothing. The printed
+   trigger has `--no-pull-requests --allow-secrets`. A step with GitHub's own `GITHUB_TOKEN` stays
+   out, as only GitHub's runners get that token.
+
+The column has a default, so an older release ignores it. The older one still refuses a
+definition with secrets, so a mixed deployment fails closed.

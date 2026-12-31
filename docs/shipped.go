@@ -226,6 +226,7 @@ import "embed"
 //go:embed functions-concurrency.md
 //go:embed functions-config-in-code.md
 //go:embed functions-durable-workflow.md
+//go:embed functions-image-in-code.md
 //go:embed functions-one-address.md
 //go:embed functions-per-function-settings.md
 //go:embed functions-several-in-one-project.md
@@ -252,6 +253,7 @@ import "embed"
 //go:embed internal-services-without-compose.md
 //go:embed issues.md
 //go:embed issues-alerts.md
+//go:embed issues-automatic-capture.md
 //go:embed issues-grouping.md
 //go:embed issues-ownership.md
 //go:embed issues-reference.md
@@ -269,6 +271,7 @@ import "embed"
 //go:embed migrate-from-heroku.md
 //go:embed migrate-from-railway.md
 //go:embed migrate-from-render.md
+//go:embed migration-check.md
 //go:embed multi-service-apps.md
 //go:embed native-postgres-operations.md
 //go:embed networking.md
@@ -368,6 +371,7 @@ import "embed"
 //go:embed sandbox-dev.md
 //go:embed sandbox-docker.md
 //go:embed sandbox-folders.md
+//go:embed sandbox-images-in-code.md
 //go:embed cold-wake.md
 //go:embed scale-to-zero-before-snapshot.md
 //go:embed scale-to-zero-faster-wakes.md
@@ -681,6 +685,7 @@ var Shipped = []ShippedPage{
 	{Slug: "functions-concurrency", File: "functions-concurrency.md"},
 	{Slug: "functions-config-in-code", File: "functions-config-in-code.md"},
 	{Slug: "functions-durable-workflow", File: "functions-durable-workflow.md"},
+	{Slug: "functions-image-in-code", File: "functions-image-in-code.md"},
 	{Slug: "functions-one-address", File: "functions-one-address.md"},
 	{Slug: "functions-per-function-settings", File: "functions-per-function-settings.md"},
 	{Slug: "functions-several-in-one-project", File: "functions-several-in-one-project.md"},
@@ -707,6 +712,7 @@ var Shipped = []ShippedPage{
 	{Slug: "internal-services-without-compose", File: "internal-services-without-compose.md"},
 	{Slug: "issues", File: "issues.md"},
 	{Slug: "issues-alerts", File: "issues-alerts.md"},
+	{Slug: "issues-automatic-capture", File: "issues-automatic-capture.md"},
 	{Slug: "issues-grouping", File: "issues-grouping.md"},
 	{Slug: "issues-ownership", File: "issues-ownership.md"},
 	{Slug: "issues-reference", File: "issues-reference.md"},
@@ -724,6 +730,7 @@ var Shipped = []ShippedPage{
 	{Slug: "migrate-from-heroku", File: "migrate-from-heroku.md"},
 	{Slug: "migrate-from-railway", File: "migrate-from-railway.md"},
 	{Slug: "migrate-from-render", File: "migrate-from-render.md"},
+	{Slug: "migration-check", File: "migration-check.md"},
 	{Slug: "multi-service", File: "multi-service-apps.md"},
 	{Slug: "native-postgres-operations", File: "native-postgres-operations.md", Capabilities: []string{"native-postgres-operations"}},
 	{Slug: "networking", File: "networking.md"},
@@ -823,6 +830,7 @@ var Shipped = []ShippedPage{
 	{Slug: "sandbox-dev", File: "sandbox-dev.md"},
 	{Slug: "sandbox-docker", File: "sandbox-docker.md"},
 	{Slug: "sandbox-folders", File: "sandbox-folders.md"},
+	{Slug: "sandbox-images-in-code", File: "sandbox-images-in-code.md"},
 	{Slug: "scale-to-zero", File: "cold-wake.md"},
 	{Slug: "scale-to-zero-before-snapshot", File: "scale-to-zero-before-snapshot.md"},
 	{Slug: "scale-to-zero-faster-wakes", File: "scale-to-zero-faster-wakes.md"},

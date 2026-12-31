@@ -381,6 +381,74 @@ func TestConversationTaintIsSticky(t *testing.T) {
 	}
 }
 
+// A turn that succeeded asks what its result names, else what it asked while
+// it ran; one that failed asks nothing. The next turn knows the question.
+func TestConversationQuestions(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	turn := func(state string, named *api.AgentConversationQuestion) *api.AgentConversationQuestion {
+		t.Helper()
+		claim := c.claim()
+		c.exec(`INSERT INTO agent_conversation_drafts (run_id, call_id, content, question) VALUES ($1, gen_random_uuid(), '', '{"text":"Asked?"}')`, claim.RunID)
+		if err := c.s.FinishRun(c.ctx, c.account, claim.RunID, claim.LeaseToken, agents.Finish{State: state, Reply: agents.Reply{Question: named}}); err != nil {
+			t.Fatal(err)
+		}
+		found, err := c.s.ConversationMessages(c.ctx, c.account, conv.ID, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found[len(found)-1].Question
+	}
+	if q := turn(agents.StateFailed, nil); q != nil {
+		t.Errorf("a failed turn asks %+v", q)
+	}
+	c.send(conv.ID, "two")
+	if q := turn(agents.StateSucceeded, nil); q == nil || q.Text != "Asked?" {
+		t.Errorf("asked while it ran: %+v", q)
+	}
+	c.send(conv.ID, "three")
+	if q := turn(agents.StateSucceeded, &api.AgentConversationQuestion{Text: "Named?", Choices: []string{"Yes", "No"}}); q == nil || q.Text != "Named?" || len(q.Choices) != 2 {
+		t.Errorf("named by its result: %+v", q)
+	}
+	c.send(conv.ID, "four")
+	if p := *c.claim().Prompt; !strings.Contains(p, "Asked?") || !strings.Contains(p, `Named?\n- Yes\n- No`) {
+		t.Errorf("prompt %q", p)
+	}
+}
+
+// A turn that holds a call for its owner says so until it is decided.
+func TestConversationWaitsForApproval(t *testing.T) {
+	c := openConversations(t)
+	conv := c.start("one")
+	claim := c.claim()
+	waits := func() string {
+		t.Helper()
+		live, err := c.s.FollowConversation(c.ctx, c.account, conv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.get(conv.ID); got.WaitsApproval != (live.PendingApprovals != "") {
+			t.Errorf("conversation waits %v, stream %q", got.WaitsApproval, live.PendingApprovals)
+		}
+		return live.PendingApprovals
+	}
+	if got := waits(); got != "" {
+		t.Errorf("waits for %q", got)
+	}
+	id := uuid.NewString()
+	c.exec(`INSERT INTO agent_run_approvals (id, run_id, account_id, tool, arguments_sha256, arguments_summary, expires_at)
+		VALUES ($1, $2, $3, 'web_fetch', repeat('ab', 32), '{}', now() + interval '5 minutes')`, id, claim.RunID, c.account)
+	if got := waits(); got != id {
+		t.Errorf("waits for %q, not %s", got, id)
+	}
+	if _, err := c.s.DecideRunApproval(c.ctx, c.account, claim.RunID, id, api.AgentRunApprovalDecisionApprove, "", "account"); err != nil {
+		t.Fatal(err)
+	}
+	if got := waits(); got != "" {
+		t.Errorf("a decided call waits: %q", got)
+	}
+}
+
 func TestConversationHistoryIsBounded(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("dropped")
@@ -396,7 +464,14 @@ func TestConversationHistoryIsBounded(t *testing.T) {
 
 func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	c := openConversations(t)
+	c.exec(`INSERT INTO app_webhooks (id, account_id, scope, event_filter) VALUES (gen_random_uuid(), $1, 'account', $2)`, c.account, api.AllowedAccountAgentWebhookEvents)
 	conv, other := c.start("SECRETWORD"), c.start("")
+	c.end(c.claim(), agents.StateSucceeded, "SECRETWORD", false)
+	c.exec(`UPDATE app_webhook_deliveries SET payload=payload || '{"result":"SECRETWORD","outcome":{"code":"x","message":"SECRETWORD"}}' WHERE event='agent_run.finished'`)
+	// Every delivery so far died, which copies its payload.
+	c.exec(`INSERT INTO dead_letter_events SELECT 'webhook_delivery', id, payload FROM app_webhook_deliveries`)
+	c.exec(`UPDATE app_webhook_deliveries SET status='dead'`)
+	c.send(conv.ID, "SECRETWORD")
 	claim := c.claim()
 	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
 		t.Fatal(err)
@@ -408,7 +483,13 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		t.Fatalf("removing one whose run goes on: %+v %v", ended, err)
 	}
 	c.end(claim, agents.StateCancelled, "SECRETWORD", true)
-	c.exec(`UPDATE agent_run_outputs SET files='[{"name":"a","size":1,"sha256":"x","key":"agents/outputs/a"}]'`)
+	c.exec(`UPDATE agent_run_outputs SET files='[{"name":"a","size":1,"sha256":"x","key":"agents/outputs/a"}]' WHERE run_id=$1`, claim.RunID)
+	// Nothing said is left to send once the delete returned.
+	const said = `SELECT (SELECT count(*) FROM app_webhook_deliveries WHERE payload::text LIKE '%SECRETWORD%' OR event LIKE 'agent_conversation.%')
+		+ (SELECT count(*) FROM dead_letter_events WHERE event_payload::text LIKE '%SECRETWORD%' OR event_payload ? 'conversation_id')`
+	if n := c.count(said); n != 0 {
+		t.Errorf("%d events still hold what was said", n)
+	}
 	ended, err := c.s.EndedConversations(c.ctx)
 	if err != nil || len(ended) != 1 || ended[0].ID != conv.ID {
 		t.Fatalf("ended %+v %v", ended, err)
@@ -434,6 +515,7 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
 		"memories":   `SELECT count(*) FROM agent_run_memories`,
 		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
+		"webhooks":   said,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,
 	} {
@@ -441,13 +523,24 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 			t.Errorf("%d rows left in %s", n, table)
 		}
 	}
-	if n := c.count(`SELECT count(*) FROM agent_runs`) + c.count(`SELECT count(*) FROM agent_run_ai_spend`); n != 2 {
-		t.Errorf("the run or its spend is gone")
+	if n := c.count(`SELECT count(*) FROM agent_runs`) + c.count(`SELECT count(*) FROM agent_run_ai_spend`) + c.count(`SELECT count(*) FROM app_webhook_deliveries`); n != 5 {
+		t.Errorf("a run, its spend or its agent_run.finished is gone")
 	}
 	c.get(other.ID)
 	c.exec(`UPDATE agent_conversations SET expires_at=now() - interval '1 second'`)
 	if ended, err := c.s.EndedConversations(c.ctx); err != nil || len(ended) != 1 || ended[0].ID != other.ID {
 		t.Errorf("expired %+v %v", ended, err)
+	}
+}
+
+// adr: 20261224211500 — a turn takes no checkpoints, or a removed
+// conversation would leave its files behind.
+func TestConversationTurnsTakeNoCheckpoints(t *testing.T) {
+	c := openConversations(t)
+	c.exec(`UPDATE agent_versions SET keep_workspace=true, checkpoints=true`)
+	c.start("hello")
+	if claim := c.claim(); !claim.KeepWorkspace || claim.Checkpoints || claim.ConversationID == "" {
+		t.Fatalf("claim keeps %v, checkpoints %v, conversation %q", claim.KeepWorkspace, claim.Checkpoints, claim.ConversationID)
 	}
 }
 
@@ -631,5 +724,21 @@ func TestConversationChangesAreAnnounced(t *testing.T) {
 	case id := <-changed:
 		t.Fatalf("one reply was announced again for %s", id)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// adr: 20261224162000 — a turn is one run, whatever its agent's version says.
+func TestConversationTurnsDoNotFanOut(t *testing.T) {
+	c := openConversations(t)
+	c.s.WithRunFanout(anyRunFanout)
+	fanned := spec()
+	fanned.Fanout = &api.AgentFanout{Count: 2, Pick: "cheapest"}
+	if _, _, err := c.s.AddVersion(c.ctx, c.account, "triage", fanned, 10); err != nil {
+		t.Fatal(err)
+	}
+	conversation := c.start("hello")
+	claim := c.claim()
+	if claim.RunID != conversation.RunID || claim.ConversationID != conversation.ID {
+		t.Fatalf("claimed %+v for %+v", claim, conversation)
 	}
 }

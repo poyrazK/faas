@@ -53,6 +53,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"edge", "Manage edge rules, rule lists, caching and CORS", "Configure"},
 	{"api", "Manage your API: routes, OpenAPI spec, consumers and tenants", "Configure"},
 	{"flag", "Roll out feature flags to selected customers", "Configure"},
+	{"market", "Find, call and sell services on the marketplace", "Configure"},
 	{"postgres", "Create, attach and restore managed PostgreSQL databases", "Data"},
 	{"redis", "Create and bind Redis-compatible caches (Valkey)", "Data"},
 	{"bucket", "Manage object storage buckets", "Data"},
@@ -114,6 +115,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release resume", "deploy resume"},
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
+	{"release notes", "deployment notes"},
+	{"release report", "deployment report"},
+	{"release migrations", "deployment migrations"},
 	{"release timeline", "deployment timeline"},
 	{"release diagnose", "deployment diagnose"},
 	{"release repair", "deployment repair"},
@@ -203,6 +207,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// ADR-20261228185458: what a session connected to, and rules from it.
+	{"sandbox session network suggest", "sandbox-sessions network-suggestion"},
+	{"sandbox session traffic list", "sandbox-sessions traffic"},
 	// #8981's session stacks and workspace baselines: tree names for verbs
 	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
@@ -214,6 +221,13 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
 	{"sandbox volume version list", "sandbox-volumes versions"},
+	// ADR-20261228053000: a volume's files without a session.
+	{"sandbox volume file list", "sandbox-volumes files"},
+	{"sandbox volume file download", "sandbox-volumes download"},
+	{"sandbox volume file upload", "sandbox-volumes upload"},
+	{"sandbox volume file delete", "sandbox-volumes delete-file"},
+	{"sandbox volume file move", "sandbox-volumes move-file"},
+	{"sandbox volume directory create", "sandbox-volumes mkdir"},
 	{"sandbox volume", "sandbox-volumes"},
 	// ADR-20261218142233: sandbox tools. Tree names for verbs outside the
 	// rules; the old spellings keep working.
@@ -244,18 +258,27 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	// ADR-20261214102716 §6: a session's request rules.
 	{"sandbox browser rule", "sandbox-browser rules"},
+	// ADR-20261226090000: a recipe is made from a succeeded run.
+	{"sandbox browser recipes create", "sandbox-browser recipes save"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261226073706: connectors to the account's own network.
+	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
+	{"sandbox preview domain", "sandbox-preview-domains"},
 	{"sandbox preview policy", "sandbox-preview-policy"},
+	// ADR-20261226103000: OpenTelemetry destinations for sandbox metrics and events.
+	{"sandbox telemetry", "sandbox-telemetry"},
 	// ADR-20261220090000 §2: the addresses static egress sessions leave from.
 	{"sandbox egress address", "sandbox-egress-addresses"},
 	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
 	{"sandbox sdk", "sandbox-sdk"},
 	// ADR-20261218140941 amendment 4: work in a sandbox from a local directory.
 	{"sandbox dev", "sandbox-dev"},
+	// ADR-20261227143703: go on with a local Claude Code task in a sandbox.
+	{"sandbox handoff", "sandbox-handoff"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -484,6 +507,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug incident note create", "debug incidents note"},
 	{"debug", "debug"},
 	{"dashboard", "dashboards"},
+	{"market", "market"},
 	{"open dashboard", "dashboard"},
 	{"audit", "audit-events"},
 	{"logs drain", "log-drains"},
@@ -532,12 +556,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent create", "web-agents create"}, // ADR-20261223163000
 	{"agent update", "web-agents update"},
 	{"agent knowledge", "web-agents knowledge"},
+	{"agent connect", "web-agents connect"},
+	{"agent questions", "web-agents questions"},
+	{"agent settings", "web-agents settings"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
 	// four words; `agent context package …` still works.
 	{"agent package proposals reject", "agent-contexts package proposals discard"},
 	{"agent package proposals create", "agent-contexts package propose"},
+	{"agent package proposals submit", "agent-contexts package proposals open-pr"},
 	{"agent package checks disable", "agent-contexts package git checks off"},
 	{"agent package checks", "agent-contexts package git checks"},
 	{"agent package", "agent-contexts package"},
@@ -548,9 +576,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent context binding list", "agent-contexts bindings"},
 	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
+	{"agent run start", "agents runs start"},
+	{"agent run list", "agents runs list"},
+	{"agent run get", "agents runs get"},
+	{"agent run compare", "agents runs compare"}, // ADR-20261224162000
+	{"agent run choose", "agents runs choose"},
+	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent run steps", "agents runs steps"}, // ADR-20261224211500
+	{"agent run rewind", "agents runs rewind"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
 	{"agent mission list", "agents missions list"}, // ADR-20261218143724
@@ -559,6 +595,46 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission read", "agents missions read"},
 	{"agent mission cancel", "agents missions cancel"},
 	{"agent mission budget", "agents missions budget"},
+	{"agent mission start", "agents missions start"},
+	{"agent mission finish", "agents missions finish"},
+	{"agent mission participants", "agents missions participants"},
+	{"agent mission join", "agents missions join"},
+	{"agent mission invite", "agents missions invite"},
+	{"agent mission worker create", "agents missions worker create"},
+	{"agent mission revoke", "agents missions revoke"},
+	{"agent mission feed", "agents missions feed"},
+	{"agent mission watch", "agents missions watch"},
+	{"agent mission task create", "agents missions task create"},
+	{"agent mission task list", "agents missions task list"},
+	{"agent mission task get", "agents missions task get"},
+	{"agent mission task claim", "agents missions task claim"},
+	{"agent mission task renew", "agents missions task renew"},
+	{"agent mission task comment", "agents missions task comment"},
+	{"agent mission task block", "agents missions task block"},
+	{"agent mission task answer", "agents missions task answer"},
+	{"agent mission task complete", "agents missions task complete"},
+	{"agent mission task fail", "agents missions task fail"},
+	{"agent mission task release", "agents missions task release"},
+	{"agent mission task reopen", "agents missions task reopen"},
+	{"agent mission task cancel", "agents missions task cancel"},
+	{"agent mission task accept", "agents missions task accept"},
+	{"agent mission task attach", "agents missions task attach"},
+	{"agent mission task download", "agents missions task download"},
+	{"agent mission task detach", "agents missions task detach"},
+	{"agent mission task redact", "agents missions task redact"},
+	{"agent mission task run", "agents missions task run"},
+	{"agent conversation start", "agents conversations start"}, // ADR-20261224213000
+	{"agent conversation list", "agents conversations list"},
+	{"agent conversation get", "agents conversations get"},
+	{"agent conversation message list", "agents conversations messages"},
+	{"agent conversation send", "agents conversations send"},
+	{"agent conversation file get", "agents conversations file-get"},
+	{"agent conversation budget", "agents conversations budget"},
+	{"agent conversation watch", "agents conversations watch"},
+	{"agent conversation stop", "agents conversations stop"},
+	{"agent conversation delete", "agents conversations delete"},
+	{"agent conversation token create", "agents conversations token-create"},
+	{"agent conversation token revoke", "agents conversations token-revoke"},
 	{"agent directory list", "agents directory list"},
 	{"agent directory get", "agents directory get"},
 	{"agent listing create", "agents listings create"},
@@ -584,6 +660,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
+	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
+	{"agent offer signup approve", "agents offers signup-approve"},
+	{"agent offer signup hold", "agents offers signup-hold"},
 	{"agent offer schedule list", "agents offers schedules"},
 	{"agent offer schedule delete", "agents offers schedule-delete"},
 	{"agent allowance create", "agents allowances create"},
@@ -604,15 +684,39 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent tests", "agents tests"},
 	{"agent replay", "agents replay"},
 	{"agent capture", "agents capture"},
+	{"agent stats", "agents stats"},
+	{"agent score list", "agents score list"},
+	{"agent score set", "agents score set"},
+	{"agent score delete", "agents score delete"},
+	{"agent telemetry list", "agents telemetry list"},
+	{"agent telemetry create", "agents telemetry create"},
+	{"agent telemetry update", "agents telemetry update"},
+	{"agent telemetry delete", "agents telemetry delete"},
+	{"agent trace list", "agents trace list"},
+	{"agent trace get", "agents trace get"},
+	{"agent trace delete", "agents trace delete"},
+	{"agent trace stats", "agents trace stats"},
+	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
 	{"agent pull", "agents pull"},
+	{"agent team list", "agents team list"}, // ADR-20261229103500
+	{"agent team run", "agents team run"},
 	{"agent adopt", "agents adopt"},
 	{"agent failure list", "agents failures"}, // ADR-20261224201600
 	{"agent failure explain", "agents failures-explain"},
 	{"agent failure explanation list", "agents failures-explanations"},
+	{"agent failure fix create", "agents failures-fix"}, // ADR-20261227160000
+	{"agent failure fix list", "agents failures-fixes"},
+	{"agent failure fix apply", "agents failures-fix-apply"},
+	{"agent memory list", "agents memories list"}, // ADR-20261224201500
+	{"agent memory accept", "agents memories accept"},
+	{"agent memory update", "agents memories update"},
+	{"agent memory delete", "agents memories delete"},
+	{"agent memory clear", "agents memories clear"},
+	{"agent rule check", "agents rules-check"}, // ADR-20261228090000
 	// What a seller's customers connected (ADR-20261027090017).
 	{"agent oauth client list", "agents oauth-clients list"},
 	{"agent oauth client create", "agents oauth-clients create"},
@@ -728,6 +832,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue token revoke", "issues revoke-token"},
 	{"debug issue token list", "issues tokens"},
 	{"debug issue explanation list", "issues explanations"},
+	{"debug issue fix start", "issues fix"},
+	{"debug issue fix list", "issues fixes"},
+	{"debug issue fix get", "issues fix-show"},
+	{"debug issue fix open-pr", "issues fix-open-pr"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},
@@ -788,6 +896,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connection approval set", "mcp connections approvals"},
 	{"mcp connection limit get", "mcp connections limits"},
 	{"mcp connection limit set", "mcp connections limits"},
+	{"mcp connection mandate get", "mcp connections plan-mandate"},
+	{"mcp connection mandate set", "mcp connections plan-mandate"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},
@@ -919,6 +1029,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
 	{"api tenant ranking list", "platform-tenants ranking"},
+	{"api tenant outreach get", "platform-tenants outreach"},
+	{"api tenant outreach set", "platform-tenants outreach-set"},
+	{"api tenant outreach connect", "platform-tenants outreach-connect"},
+	{"api tenant outreach disconnect", "platform-tenants outreach-disconnect"},
+	{"api tenant outreach list", "platform-tenants outreach-messages"},
+	{"api tenant outreach read", "platform-tenants outreach-message"},
+	{"api tenant outreach approve", "platform-tenants outreach-approve"},
+	{"api tenant outreach dismiss", "platform-tenants outreach-dismiss"},
+	{"api tenant outreach stop", "platform-tenants outreach-stop"},
+	{"api tenant outreach allow", "platform-tenants outreach-allow"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},
@@ -1943,11 +2063,43 @@ func cliTreeNounCommand(noun string) string {
 	return noun
 }
 
-// cliTreeTopicHidden reports a topic whose noun runs a command hidden for
-// the account (ADR-20261023115741): `realtime --help` is unknown while
-// realtime is. Only run() asks, so the capability read takes no context.
+// cliTreeTopicHidden reports a topic whose commands are hidden for the
+// account (ADR-20261023115741): `realtime --help` is unknown while realtime
+// is. Only run() asks, so the capability read takes no context.
 func cliTreeTopicHidden(topic cliTreeTopic) bool {
-	return capabilityHiddenForRun(cliPathCapability(cliTreeNounCommand(topic.Path[0])), true)
+	return cliTreePathHidden(topic.Path)
+}
+
+// cliTreePathHidden reports whether the tree path names only hidden
+// commands. A path below a noun answers for the command it runs. A noun
+// answers for everything under it: `sandbox` runs `runs` on its own, and
+// holds sessions, templates and jobs of other capabilities, so an account
+// with sessions and without code runs (the Free plan) still gets its help.
+// Judging the noun by `runs` alone answered "unknown command" for
+// `sandbox --help` and `sandbox session create --help` on such an account.
+func cliTreePathHidden(path []string) bool {
+	hidden := func(old string) bool { return capabilityHiddenForRun(cliPathCapability(old), true) }
+	for n := len(path); n > 1; n-- {
+		if old, ok := cliTreeOldPath(strings.Join(path[:n], " ")); ok {
+			return hidden(old)
+		}
+	}
+	// A verb of the noun's own command (`sandbox list` runs `runs list`) has
+	// no table entry: it answers for that verb.
+	if own := append([]string{cliTreeNounCommand(path[0])}, path[1:]...); len(own) > 1 {
+		if depth := oldPathDepth(own); depth > 1 {
+			return hidden(strings.Join(own[:depth], " "))
+		}
+	}
+	if !hidden(cliTreeNounCommand(path[0])) {
+		return false
+	}
+	for _, alias := range cliTreeAliases {
+		if strings.HasPrefix(alias.New, path[0]+" ") && !hidden(alias.Old) {
+			return false
+		}
+	}
+	return true
 }
 
 // cliTreeKeepsPath reports a path of today's under a multi-word identity

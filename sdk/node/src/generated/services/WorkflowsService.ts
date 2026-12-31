@@ -5,6 +5,7 @@
 import type { AdvanceStoredWorkflowLiveSuiteRequest } from '../models/AdvanceStoredWorkflowLiveSuiteRequest.js';
 import type { CheckStoredWorkflowPublicationRequest } from '../models/CheckStoredWorkflowPublicationRequest.js';
 import type { CheckStoredWorkflowPublicationResponse } from '../models/CheckStoredWorkflowPublicationResponse.js';
+import type { ChooseHostedAgentRunWinnerRequest } from '../models/ChooseHostedAgentRunWinnerRequest.js';
 import type { CompleteWorkflowCallbackResponse } from '../models/CompleteWorkflowCallbackResponse.js';
 import type { CreateWorkflowCallbackWebhookBindingRequest } from '../models/CreateWorkflowCallbackWebhookBindingRequest.js';
 import type { HostedAgentApproval } from '../models/HostedAgentApproval.js';
@@ -3653,7 +3654,7 @@ export class WorkflowsService {
     /**
      * Only runs in this state.
      */
-    state?: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
+    state?: 'queued' | 'starting' | 'running' | 'verifying' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
     /**
      * Return runs older than this run ID (the previous page's cursor).
      */
@@ -3746,6 +3747,54 @@ export class WorkflowsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Choose another winner of a run that tried its task several times.
+   * The run takes over the candidate's outputs, and a follow-up run
+   * continues from its files while they are kept: 24 hours for a candidate
+   * that did not win. The run's state does not change and its end is not
+   * announced again. Any candidate that ended `succeeded` can be chosen,
+   * also one that failed the checks or the test. Choosing the first winner
+   * again takes the choice back. Requires hosted agent access and deploy
+   * write scope.
+   *
+   * @returns HostedAgentRun The run with its new winner.
+   * @throws ApiError
+   */
+  public static chooseHostedAgentRunWinner({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+    requestBody: ChooseHostedAgentRunWinnerRequest,
+  }): CancelablePromise<HostedAgentRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agent-runs/{id}/winner',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The run did not fan out, has not ended, was cancelled, or the candidate is being delivered.`,
+        422: `The run ID names no finished candidate, or the agent has no deliveries.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

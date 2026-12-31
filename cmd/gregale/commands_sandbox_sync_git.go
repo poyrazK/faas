@@ -44,6 +44,9 @@ var sandboxSyncCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 type sandboxSyncGit struct {
 	// Fetched is the commit the sandbox fetched from origin.
 	Fetched string `json:"fetched,omitempty"`
+	// Sent is the commit a handoff sent because the sandbox could not
+	// fetch from origin.
+	Sent string `json:"sent,omitempty"`
 	// Head is the commit the sandbox's HEAD was moved to, Branch its branch.
 	Head   string `json:"head,omitempty"`
 	Branch string `json:"branch,omitempty"`
@@ -148,18 +151,21 @@ func sandboxGitExec(ctx context.Context, client *Client, session api.Sandbox, sc
 // checkout included. The marker in .git says the directory was empty when
 // the fetch began, so everything in it is the fetch's own:
 // sandboxGitFetchCleanupScript reads it when the script was killed (its
-// timeout) before it could clean up after itself.
+// timeout) before it could clean up after itself. /workspace of a persistent
+// session is a file system of its own, so it always holds lost+found; Git
+// is told to skip that and what sync keeps there.
 const sandboxGitFetchScript = `set -e
 dir=$1 url=$2 commit=$3
 mkdir -p -- "$dir"
 cd -- "$dir"
-if [ -n "$(ls -A)" ]; then echo "the directory is not empty" >&2; exit 3; fi
+if [ -n "$(find . -mindepth 1 -maxdepth 1 ! -name lost+found)" ]; then echo "the directory is not empty" >&2; exit 3; fi
 command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; exit 4; }
 ok=
-cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; }
+cleanup() { [ -n "$ok" ] || find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} +; }
 trap cleanup EXIT
 git init -q .
 : > .git/gregale-sync-fetch
+printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 if ! { git remote add origin "$url" && GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$commit" &&
        git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD; }; then
   exit 5
@@ -174,7 +180,7 @@ ok=1
 const sandboxGitFetchCleanupScript = `dir=$1
 cd -- "$dir" 2>/dev/null || exit 0
 [ -f .git/gregale-sync-fetch ] || exit 0
-find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+find . -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf -- {} +
 `
 
 // sandboxGitFastPath fetches origin's base commit into the empty sandbox
@@ -204,29 +210,44 @@ func sandboxGitFastPath(ctx context.Context, client *Client, session api.Sandbox
 
 // sandboxGitMoveScript fetches a bundle of local commits (when given) and
 // moves HEAD, as a branch or detached, to the local HEAD without touching
-// the working tree, then resets the index to it. It refuses when the
-// sandbox's HEAD is no longer the one the last sync left: the sandbox has
-// commits of its own.
+// the working tree, then resets the index to it. It refuses when that would
+// drop commits the sandbox made: its HEAD is neither the one the last sync
+// left nor part of the local HEAD's history. Where HEAD is there already it
+// changes nothing, so what an agent has staged stays staged and a branch it
+// made stays checked out. A commit older than the sandbox's shallow history
+// is fetched from origin. It answers the checked-out branch.
 const sandboxGitMoveScript = `set -e
 dir=$1 expect=$2 head=$3 branch=$4 bundle=$5
 cd -- "$dir"
 cleanup() { [ -z "$bundle" ] || rm -f -- "$bundle"; }
 trap cleanup EXIT
-if [ "$(git rev-parse -q --verify HEAD || :)" != "$expect" ]; then
-  echo "the sandbox's HEAD moved since the last sync" >&2; exit 3
+cur=$(git rev-parse -q --verify HEAD || :)
+if [ "$cur" = "$head" ] && { [ -z "$branch" ] || git symbolic-ref -q HEAD >/dev/null; }; then
+  git symbolic-ref -q --short HEAD || :
+  exit 0
 fi
 if [ -n "$bundle" ]; then
   git fetch -q -- "$bundle" HEAD
   [ "$(git rev-parse FETCH_HEAD)" = "$head" ] || { echo "the bundle holds another commit" >&2; exit 4; }
 fi
-git cat-file -e "$head^{commit}"
+if ! git cat-file -e "$head^{commit}" 2>/dev/null && ! GIT_TERMINAL_PROMPT=0 git fetch -q --depth=1 origin "$head" 2>/dev/null; then
+  echo "it does not have commit $head and could not fetch it from origin" >&2; exit 4
+fi
+if [ "$cur" != "$expect" ] && ! git merge-base --is-ancestor "$cur" "$head" 2>/dev/null; then
+  echo "the sandbox's HEAD moved since the last sync" >&2; exit 3
+fi
 if [ -n "$branch" ]; then
+  old=$(git rev-parse -q --verify "refs/heads/$branch" || :)
+  if [ -n "$old" ] && [ "$old" != "$expect" ] && ! git merge-base --is-ancestor "$old" "$head"; then
+    echo "its branch $branch has commits of its own" >&2; exit 3
+  fi
   git update-ref "refs/heads/$branch" "$head"
   git symbolic-ref HEAD "refs/heads/$branch"
 else
   git update-ref --no-deref HEAD "$head"
 fi
 git reset -q
+echo "$branch"
 `
 
 // moveSandboxGitHead brings the sandbox repository's HEAD to the local
@@ -244,7 +265,9 @@ func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox
 		}
 	}
 	bundleArg := ""
-	if head != expect {
+	// After a reset to an older commit there is nothing to send: the sandbox
+	// has that commit, or fetches it when its history starts later.
+	if head != expect && !repo.contains(expect, head) {
 		bundle, err := os.CreateTemp("", "gregale-sync-*.bundle")
 		if err != nil {
 			out.Note = err.Error()
@@ -268,11 +291,12 @@ func moveSandboxGitHead(ctx context.Context, client *Client, session api.Sandbox
 		}
 		bundleArg = name
 	}
-	if _, err := sandboxGitExec(ctx, client, session, sandboxGitMoveScript, sandboxWorkspaceDir(rel), expect, head, branch, bundleArg); err != nil {
+	res, err := sandboxGitExec(ctx, client, session, sandboxGitMoveScript, sandboxWorkspaceDir(rel), expect, head, branch, bundleArg)
+	if err != nil {
 		out.Note = "the sandbox keeps its HEAD: " + gitFirstLine(err.Error())
 		return out
 	}
-	return sandboxSyncGit{Head: head, Branch: branch}
+	return sandboxSyncGit{Head: head, Branch: strings.TrimSpace(res.Stdout)}
 }
 
 func sandboxWorkspaceDir(rel string) string {

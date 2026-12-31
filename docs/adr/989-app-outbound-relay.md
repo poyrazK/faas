@@ -53,10 +53,44 @@ Qualification candidates do not get the relay. Their restore transport binds onl
 - `control_plane_service`'s `faas_outboundd_relay_listen` issues the server leaf and sets outboundd's relay settings in a drop-in (`FAAS_OUTBOUNDD_RELAY_*`, `FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH`), which override `outboundd.toml`.
 - `vmmd_service`'s `faas_vmmd_outbound_relay_tls_managed` has the control plane issue the node's client leaf and installs it.
 
-As with the other feature leaves, each run of either role renews its leaf within 30 days of expiry, and `pki_renew.yml` runs the same tasks.
+As with the other feature leaves, each run of either role renews its leaf within 30 days of expiry, and `pki_renew.yml` runs the same certificate tasks (`outbound_relay_pki.yml`, `outbound_relay_tls.yml`).
 
 ## Deferred
 
 - Per-binding token limits.
 - Exposing the relay to Runs, which keep the ADR-424 broker.
 - Rotating the assertion on long-lived connections.
+
+## Amendment 1 (2026-12-27): relay connections survive a gateway restart
+
+vmmd gave up on the first refused connection. While outboundd restarted after a
+crash, every new AI call failed, although systemd had it back within seconds.
+
+- **vmmd waits.** It looks for a gateway for up to 10 seconds
+  (`relaywire.DialWindow`). It has not sent the preamble yet, so no gateway has
+  seen the request and trying again cannot repeat or charge it twice. An app
+  that gives up meanwhile is noticed, and its request is dropped rather than
+  sent late. A request over 256 KiB (`outboundRelayReadAhead`) hides that.
+- **Waiting is bounded.** At most 32 of an instance's 64 relay streams wait, and
+  256 on a node. The others get the 503 at once. Rehearsal calls never wait.
+- **vmmd can switch.** `FAAS_VMMD_OUTBOUND_RELAY_TARGET` takes several targets,
+  separated by commas, in order of preference. A target that fails is tried last
+  for 10 seconds; then one connection tests it and the others return once it
+  answers. With another target to turn to, an attempt lasts at most 2 seconds.
+  All targets present the `outboundd.faas` leaf.
+- **The app gets an answer.** If no gateway answers, the app gets `503
+  outbound_relay_unavailable` instead of a closed connection.
+- **A bad target closes the relay.** A target that cannot be used, or is listed
+  twice, disables the relay as before, so a typo cannot hide behind a working
+  target. A gateway that fails TLS verification is not waited for.
+
+**Calls already on a lost gateway still break.** They are settled as
+ADR-20261223121730 amendment 2 says.
+
+**Production keeps one target for now.** outboundd needs Postgres, which runs on
+the same control-plane host, so a gateway on another machine would not outlive
+that host. Compute nodes stay ruled out: they would hold the database URL and
+the fleet credential key. A second machine becomes useful with a second
+control-plane node. Until then, a second outboundd process on the control plane
+is the only addition that helps, and only when one process hangs or keeps
+crashing.

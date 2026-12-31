@@ -95,7 +95,7 @@ func (c *LocalCacheBackend) putLocal(ctx context.Context, key string, r io.Reade
 	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
 		return fmt.Errorf("storage: cache: put local %q: sidecar: %w", key, err)
 	}
-	_ = c.enforceBudgetLocked(key)
+	c.budgetInstallLocked(key)
 	return nil
 }
 

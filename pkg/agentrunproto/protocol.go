@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -54,6 +55,11 @@ const (
 	// harness's output and before the result, only when the request asks
 	// for it (ADR-20261223080000).
 	FrameWorkspace uint32 = 7
+	// FrameCheckpoint announces a checkpoint and FrameCheckpointData is one
+	// chunk of its archive, sent while the harness runs, only when the
+	// request asks for them (ADR-20261224211500).
+	FrameCheckpoint     uint32 = 8
+	FrameCheckpointData uint32 = 9
 
 	MaxRunIDBytes = 128
 	// MaxCommandArgBytes fits the rendered prompt, which a preset passes as
@@ -70,14 +76,17 @@ const (
 	// (AgentRunTimeoutMaxSec) plus approval-wait credit (ADR-20261027090016
 	// amendment 3). Admission applies the plan's own, and vmmd holds a run
 	// with credit to its seller deadline.
-	MaxTimeoutSec = 7200
+	MaxTimeoutSec = 28_800 + 3600
 	// MaxResultBytes is the largest plan AgentResultMaxBytes.
 	MaxResultBytes = 1 << 20
 
 	frameHeaderBytes = 8
 	streamChunkBytes = 64 << 10
 	// JSON carries file content as base64; the frame caps leave room for it.
-	maxRequestFrameBytes = api.AgentRunInputFilesMaxBytes*4/3 + 2*MaxCommandTotalBytes + 256<<10
+	maxRequestFrameBytes = (api.AgentRunInputFilesMaxBytes+api.AgentConversationTurnFileBytesMax)*4/3 + 2*MaxCommandTotalBytes + 256<<10
+	// MaxStartMessageBytes bounds the gRPC message that carries a request to
+	// schedd and vmmd. It is over gRPC's default of 4 MiB.
+	MaxStartMessageBytes = maxRequestFrameBytes + 1<<20
 	maxResultFrameBytes  = (api.AgentRunOutputFilesMaxBytes+MaxResultBytes)*4/3 + 256<<10
 )
 
@@ -169,6 +178,11 @@ type Request struct {
 	Restore *Checkout `json:"restore,omitempty"`
 	// KeepWorkspace asks for the run's workspace once the harness exits.
 	KeepWorkspace *KeepWorkspace `json:"keep_workspace,omitempty"`
+	// Checkpoints asks for the workspace before each model call as well.
+	Checkpoints *Checkpoints `json:"checkpoints,omitempty"`
+	// SendCheckpoint is set by Serve when Checkpoints is: a guest handler
+	// calls it for one checkpoint at a time, before it returns.
+	SendCheckpoint func(ctx context.Context, cp Checkpoint, archive io.Reader) error `json:"-"`
 	// PartialOutputs asks for what a run that did not succeed left in
 	// output/ (ADR-20261027090010 amendment 2). Every host component and the
 	// guest must know the field, so agentd sends it behind a switch.
@@ -180,6 +194,17 @@ type Request struct {
 
 // CheckoutDir is where a checkout lands, under the input directory.
 const CheckoutDir = "repo"
+
+// CustomerFilesDir is the folder in it that holds what a platform tenant sent
+// along. A folder of their own keeps a file named like a harness's settings
+// from being read as such.
+const CustomerFilesDir = "files"
+
+// ConversationFilesDir is the folder under /input that holds what users sent
+// in a conversation, each message's in one named after its number. Its files
+// have an allowance of their own, api.AgentConversationTurnFileBytesMax
+// (ADR-20261224213000 amendment 6).
+const ConversationFilesDir = "files"
 
 // Validate applies the guest-boundary checks; both sides call it.
 func (r Request) Validate() error {
@@ -242,6 +267,11 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	if r.Checkpoints != nil {
+		if err := r.Checkpoints.validate(r.KeepWorkspace); err != nil {
+			return err
+		}
+	}
 	if r.Repair != nil {
 		if err := r.Repair.validate(); err != nil {
 			return err
@@ -259,6 +289,9 @@ func (r Request) Validate() error {
 		if err := r.Checkout.Validate(); err != nil {
 			return err
 		}
+		if r.Checkout.Layers != 0 {
+			return fmt.Errorf("%w: a checkout is one archive", ErrInvalidRequest)
+		}
 		for _, f := range r.Files {
 			if f.Path == CheckoutDir || strings.HasPrefix(f.Path, CheckoutDir+"/") {
 				return fmt.Errorf("%w: input %q is inside the checkout", ErrInvalidRequest, f.Path)
@@ -270,7 +303,7 @@ func (r Request) Validate() error {
 
 func validateFiles(files []File) error {
 	seen := make(map[string]bool, len(files))
-	total := 0
+	total, sent := 0, 0
 	for _, f := range files {
 		if err := ValidRelativePath(f.Path); err != nil {
 			return fmt.Errorf("%w: input %q: %w", ErrInvalidRequest, f.Path, err)
@@ -279,7 +312,11 @@ func validateFiles(files []File) error {
 			return fmt.Errorf("%w: input %q listed twice", ErrInvalidRequest, f.Path)
 		}
 		seen[f.Path] = true
-		total += len(f.Content)
+		if strings.HasPrefix(f.Path, ConversationFilesDir+"/") {
+			sent += len(f.Content)
+		} else {
+			total += len(f.Content)
+		}
 	}
 	for p := range seen {
 		// A file may not also be the directory of another input.
@@ -289,10 +326,20 @@ func validateFiles(files []File) error {
 			}
 		}
 	}
+	if sent > api.AgentConversationTurnFileBytesMax {
+		return fmt.Errorf("%w: the conversation's files hold %d bytes; at most %d", ErrInvalidRequest, sent, api.AgentConversationTurnFileBytesMax)
+	}
 	if total > api.AgentRunInputFilesMaxBytes {
 		return fmt.Errorf("%w: inputs hold %d bytes; at most %d", ErrInvalidRequest, total, api.AgentRunInputFilesMaxBytes)
 	}
 	return nil
+}
+
+// PlainFileName reports whether a file someone sent may keep its name: no
+// folders, no control characters and not hidden.
+func PlainFileName(name string, maxBytes int) bool {
+	return name != "" && len(name) <= maxBytes && utf8.ValidString(name) && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`) &&
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // ValidRelativePath accepts a clean, relative, slash-separated path of
@@ -350,8 +397,10 @@ type Result struct {
 	// Workspace reports the archive sent before this result, when the
 	// request asked for one.
 	Workspace *Workspace `json:"workspace,omitempty"`
-	Stdout    []byte     `json:"-"`
-	Stderr    []byte     `json:"-"`
+	// CheckpointsStopped is why the run took no further checkpoints.
+	CheckpointsStopped string `json:"checkpoints_stopped,omitempty"`
+	Stdout             []byte `json:"-"`
+	Stderr             []byte `json:"-"`
 	// SaveWorkspace is set by a guest handler: Serve calls it after the
 	// handler returns, streams the archive it writes, and fills Workspace.
 	SaveWorkspace func(io.Writer) (session bool, err error) `json:"-"`
@@ -377,6 +426,9 @@ func (r Result) Validate(req Request) error {
 		if err := r.Workspace.validate(req.KeepWorkspace); err != nil {
 			return err
 		}
+	}
+	if r.CheckpointsStopped != "" && (req.Checkpoints == nil || !failureCode.MatchString(r.CheckpointsStopped)) {
+		return fmt.Errorf("%w: checkpoints_stopped %q", ErrInvalidResult, safeText(r.CheckpointsStopped))
 	}
 	if len(r.Result) > 0 && !IsJSONObject(r.Result) {
 		return fmt.Errorf("%w: result is not a JSON object", ErrInvalidResult)
@@ -450,6 +502,7 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 	}
 	var stdout, stderr bytes.Buffer
 	logged, saved := 0, int64(0)
+	checkpoints := CheckpointReceiver{Asked: req.Checkpoints}
 	for {
 		frameType, payload, err := readFrame(ctx, conn, maxResultFrameBytes)
 		if err != nil {
@@ -479,6 +532,19 @@ func Run(ctx context.Context, conn net.Conn, req Request, receive OutputReceiver
 			}
 			if receive != nil {
 				if err := receive(ctx, StreamWorkspace, payload); err != nil {
+					return Result{}, err
+				}
+			}
+		case FrameCheckpoint, FrameCheckpointData:
+			stream := StreamCheckpoint
+			if frameType == FrameCheckpointData {
+				stream = StreamCheckpointData
+			}
+			if err := checkpoints.Receive(stream, payload); err != nil {
+				return Result{}, err
+			}
+			if receive != nil {
+				if err := receive(ctx, stream, payload); err != nil {
 					return Result{}, err
 				}
 			}
@@ -532,6 +598,9 @@ func Serve(ctx context.Context, conn net.Conn, handler Handler) error {
 	if err := req.Validate(); err != nil {
 		_ = w.writeError(ctx, "invalid_request", "")
 		return err
+	}
+	if req.Checkpoints != nil {
+		req.SendCheckpoint = checkpointSender(w)
 	}
 	cancelled := make(chan struct{})
 	go watchCancel(ctx, conn, cancelled)

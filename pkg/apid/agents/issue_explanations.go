@@ -239,6 +239,7 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 		have.PromptTemplate == want.PromptTemplate && have.RAMMB == want.RAMMB && have.TimeoutSec == want.TimeoutSec &&
 		reflect.DeepEqual(have.Integrations, want.Integrations) && have.AIBudgetMillicents == want.AIBudgetMillicents &&
 		have.NoModelWaitPause == want.NoModelWaitPause &&
+		reflect.DeepEqual(have.Fanout, want.Fanout) &&
 		// Any of these would keep what an explanation read after its run.
 		!have.RecordContent && !have.KeepWorkspace && have.Memory == nil && len(have.ResultSchema) == 0
 }
@@ -246,7 +247,9 @@ func sameExplainer(have, want agentstore.VersionSpec) bool {
 func explanationAdmission(acct state.Account, issue IssueToExplain, source bool) (agentstore.Admission, error) {
 	input := issue.Input
 	a := agentstore.Admission{AccountID: acct.ID, Trigger: "api", InputUntrusted: true, Limits: agentstore.PlanLimits(acct.Plan),
-		Issue: &agentstore.IssueLink{AppID: issue.AppID, IssueID: input.ID, PerDay: api.IssueExplanationsPerDay[acct.Plan.PlanIndex()]}}
+		// The day's limit and the answer are those of one run.
+		Fanout: &api.AgentFanout{Count: 1},
+		Issue:  &agentstore.IssueLink{AppID: issue.AppID, IssueID: input.ID, PerDay: api.IssueExplanationsPerDay[acct.Plan.PlanIndex()]}}
 	if input.Latest != nil {
 		a.Issue.DeploymentID = input.Latest.DeploymentID
 	}
@@ -284,7 +287,7 @@ func explanationJSON(run agentstore.IssueRun) api.IssueExplanation {
 		}
 		out.Answer = &answer
 	case api.IssueExplanationFailed:
-		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage)
+		out.Failure = explanationFailure(run.State, run.OutcomeCode, run.OutcomeMessage, run.ModelFailed)
 	}
 	return out
 }
@@ -294,7 +297,7 @@ func explanationState(runState string) string {
 	switch runState {
 	case agentstore.StateQueued:
 		return api.IssueExplanationQueued
-	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateDelivering:
+	case agentstore.StateStarting, agentstore.StateRunning, agentstore.StateVerifying, agentstore.StateDelivering:
 		return api.IssueExplanationRunning
 	case agentstore.StateCancelled:
 		return api.IssueExplanationCancelled
@@ -304,7 +307,14 @@ func explanationState(runState string) string {
 	return api.IssueExplanationFailed
 }
 
-func explanationFailure(runState, code, message string) *api.AgentRunOutcome {
+// explanationFailure says why an explanation has no answer. modelFailed: no
+// call to the owner's model integration worked, which its harness reports only
+// in the run's log.
+func explanationFailure(runState, code, message string, modelFailed bool) *api.AgentRunOutcome {
+	if code == "" && modelFailed {
+		return &api.AgentRunOutcome{Code: "model_unavailable",
+			Message: "Every call to the model provider failed. Check that the model integration's key is valid and has credit. The run's log has the provider's error."}
+	}
 	if code == "" {
 		code = runState
 	}

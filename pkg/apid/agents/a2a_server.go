@@ -531,7 +531,7 @@ func (h *Handler) a2aStoreError(err error) *a2aError {
 		return errA2AParams(err.Error())
 	case errors.Is(err, agentstore.ErrListingSkill), errors.Is(err, agentstore.ErrSkillRequired):
 		return errA2AParams(err.Error() + "; name it in metadata.skill")
-	case errors.Is(err, agentstore.ErrA2ANoQuestion):
+	case errors.Is(err, agentstore.ErrA2ANoQuestion), errors.Is(err, agentstore.ErrSoldSkill):
 		return errA2AUnsupported(err.Error())
 	}
 	h.warn("a2a task", "err", err)

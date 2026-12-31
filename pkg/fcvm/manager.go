@@ -822,6 +822,10 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// traffic is the session's traffic log since it was last collected; nil
+	// without one, or until the owner of an adopted session asks
+	// (ADR-20261228185458 §3).
+	traffic *sandboxTrafficLog
 	// sandboxGrantNames are the names each granted address of a sandbox
 	// session's VM was resolved for, so a live policy change revokes only
 	// addresses no allowed name holds (ADR-20261210094342 §4).
@@ -912,6 +916,9 @@ type LiveEgressInstance struct {
 	// leave from (ADR-20261128090000); zero is the node's shared egress
 	// address. It follows the same rule as the host SNAT render.
 	StaticEgressIP netip.Addr
+	// UDP: a sandbox session whose policy lists UDP addresses
+	// (ADR-20261226104500).
+	UDP bool
 }
 
 // SnapshotLiveEgress returns a point-in-time instance → app/netns map. The
@@ -933,7 +940,8 @@ func (m *Manager) SnapshotLiveEgress() map[string]LiveEgressInstance {
 		if live.QualificationOnly {
 			continue
 		}
-		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns}
+		entry := LiveEgressInstance{AppID: live.AppID, AccountID: live.AccountID, Netns: live.Net.Netns,
+			UDP: netns.SandboxRulesOpenUDP(live.Net.SandboxRuleRanges)}
 		if ip, pinned := pins[live.AppID]; pinned && !live.StaticEgressExcluded && !live.Net.Quarantine &&
 			live.Lease.HostIP.IsValid() && live.Lease.HostIP.Is4() {
 			entry.StaticEgressIP = ip
@@ -1003,6 +1011,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
 	executionTemplateCaptureActive  atomic.Int32
+	runDisks                        runDiskReservations
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -1564,6 +1573,10 @@ type Manager struct {
 	// its maps are guarded by mu. Zero keeps sandboxes on the tenant path.
 	agentEgress agentEgressState
 
+	// sandboxPorts reads sessions' traffic counters
+	// (sandbox_traffic_ports.go); tests replace it.
+	sandboxPorts sandboxPortLists
+
 	// Quiet pause (ADR-1151; quiet_pause.go). quietActivity is nil unless
 	// vmmd.toml enables quiet pause. quietMu guards quietStates and is a
 	// leaf lock: it is never held while m.mu or a quietState lock is taken.
@@ -1673,7 +1686,7 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
-	return &Manager{
+	m := &Manager{
 		alloc:                             NewAllocator(),
 		run:                               run,
 		vmm:                               vmm,
@@ -1709,6 +1722,10 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 		conntrackCap:                 api.ConntrackCapProbe(),
 		characterizationWait:         api.CharacterizationHostDeadline,
 	}
+	if jailer, ok := vmm.(*JailerVMM); ok {
+		jailer.countRunDisk(m.reservedRunDisk)
+	}
+	return m
 }
 
 // SetHostRenderer attaches the host renderer seam. The vmmd main
@@ -1920,6 +1937,13 @@ func (m *Manager) RequireSecretBinding(required bool) {
 // its selected source key.
 type RuntimeSecretOpener interface {
 	OpenAppSecrets(ctx context.Context, appID string, entries []SealedEnvEntry) (map[string]string, error)
+}
+
+// BuildSecretOpener is a RuntimeSecretOpener that also opens the secrets a
+// running build declares. A build belongs to no app instance, so the opener
+// authorizes the node by the build it runs.
+type BuildSecretOpener interface {
+	OpenBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (map[string]string, error)
 }
 
 // SetRuntimeSecretOpener routes every app-secret open (wake env, sidecar app
@@ -3932,7 +3956,11 @@ func jsonMarshalEnvelope(e secretbox.Envelope) ([]byte, error) {
 // loopback write.
 func (m *Manager) prepareWakeFiles(ctx context.Context, req WakeRequest) (secretsJSON, apiJSON []byte, err error) {
 	var merged secretbox.Envelope
-	if len(req.SealedEnvEntries) > 0 {
+	if len(req.SealedEnvEntries) > 0 && req.ExportDir != "" && m.runtimeOpener != nil {
+		if merged, err = m.openBuildSecrets(ctx, req.BuildID, req.SealedEnvEntries); err != nil {
+			return nil, nil, err
+		}
+	} else if len(req.SealedEnvEntries) > 0 {
 		merged, err = m.openSealedEnvEntries(ctx, req.AppID, req.SealedEnvEntries, req.AccountID)
 		if err != nil {
 			return nil, nil, err
@@ -4069,10 +4097,35 @@ func (m *Manager) openRemote(ctx context.Context, appID string, entries []Sealed
 	if appID == "" {
 		return nil, errors.New("remote secret open needs the app id")
 	}
+	return m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	})
+}
+
+// openBuildSecrets opens a builder VM's build secrets through the remote
+// opener, which authorizes this node by the build it runs.
+func (m *Manager) openBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (secretbox.Envelope, error) {
+	remote, ok := m.runtimeOpener.(BuildSecretOpener)
+	if !ok {
+		return nil, errors.New("open build secrets: the remote opener does not open build secrets")
+	}
+	if buildID == "" {
+		return nil, errors.New("open build secrets: remote secret open needs the build id")
+	}
+	values, err := m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return remote.OpenBuildSecrets(ctx, buildID, entries)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open build secrets: %w", err)
+	}
+	return secretbox.Envelope(values), nil
+}
+
+func (m *Manager) openRemoteWith(ctx context.Context, entries []SealedEnvEntry, open func() (map[string]string, error)) (map[string]string, error) {
 	if err := m.checkRuntimeSignatures(ctx, entries); err != nil {
 		return nil, err
 	}
-	values, err := m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	values, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -4287,8 +4340,12 @@ type WakeRequest struct {
 	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it), or an agent run's disk
-	// (WakeAgentRun sets it).
+	// (WakeAgentRun sets it), or a code run's (WakeExecution and
+	// CaptureExecutionTemplate set it).
 	sandboxLayerBytes int64
+	// bootGrownLayer marks a code run, whose guest grows its filesystem only
+	// at boot: a snapshot captured with a smaller drive1 cannot serve it.
+	bootGrownLayer bool
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for
 	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
@@ -4316,6 +4373,9 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxTrafficLog starts the session's traffic log with the VM
+	// (ADR-20261228185458 §2).
+	sandboxTrafficLog bool
 	// sandboxEgressProxy is a web session's opened customer proxy URL,
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
@@ -4358,6 +4418,9 @@ type WakeRequest struct {
 	ArtifactSources              []runtimeadmission.ArtifactSource         `json:"artifact_sources,omitempty"`
 	SnapshotRestore              *runtimeadmission.SnapshotRestoreEvidence `json:"snapshot_restore,omitempty"`
 	functionMigrationDestination *runtimeadmission.FunctionMigrationDestinationGrant
+	// executionCPUBoost is set only by WakeExecution; it becomes
+	// Lease.executionCPUBoost.
+	executionCPUBoost bool
 	// ExecutionOnly is an internal vmmd/schedd fence for the disposable
 	// one-shot path. Ordinary app wakes leave it false and can never be used by
 	// ExecuteExecution. It is not accepted from the public app wake proto.
@@ -4660,6 +4723,12 @@ type ExecutionWakeRequest struct {
 	// EgressAllow holds the domain names an allowlist Run may reach
 	// (ADR-20261224160000). Empty boots the guest without a network.
 	EgressAllow []string
+	// StartupCPUBoost gives a Run below one CPU one full CPU while it starts
+	// and shortly after (ADR-171 amendment 14).
+	StartupCPUBoost bool
+	// EphemeralDiskMB is the Run's admitted writable disk (ADR-171 amendment
+	// 15); 0 keeps the runtime layer's own size.
+	EphemeralDiskMB int
 }
 
 // WakeExecution restores or cold-boots one dedicated execution guest,
@@ -4689,6 +4758,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		}
 		network = api.SandboxNetworkWeb
 	}
+	defer m.runDisks.reserve(req.Instance, api.ExecutionDriveBytes(req.EphemeralDiskMB))()
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
 		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,
@@ -4696,6 +4766,8 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount,
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
+		executionCPUBoost: req.StartupCPUBoost,
+		sandboxLayerBytes: api.ExecutionDriveBytes(req.EphemeralDiskMB), bootGrownLayer: true,
 	})
 	if err != nil {
 		return nil, err
@@ -5005,7 +5077,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// per-task secrets.env file before Firecracker starts.
 	var secretsEnvJSON []byte
 	if len(req.SealedEnvEntries) > 0 {
-		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
+		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{AppID: req.SecretsAppID, SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
 		if err != nil {
 			return nil, fmt.Errorf("manager: BootJob %s: prepare sealed env: %w", req.Instance, err)
 		}
@@ -5296,11 +5368,14 @@ type JobBootRequest struct {
 	// SealedEnvEntries are selected ciphertext rows. They are opened only by
 	// vmmd and are never copied into job/run records or the guest manifest.
 	SealedEnvEntries []SealedEnvEntry
-	VcpuCount        int
-	MemSizeMiB       int
-	TaskTimeoutSec   int
-	StartHeld        bool
-	LeaseToken       string
+	// SecretsAppID is the app SealedEnvEntries belong to, which a remote
+	// opener authorizes the node for.
+	SecretsAppID   string
+	VcpuCount      int
+	MemSizeMiB     int
+	TaskTimeoutSec int
+	StartHeld      bool
+	LeaseToken     string
 	// Interactive holds the command until one client attaches (ADR-1330).
 	Interactive *JobInteractive
 	// ImageProcess, ProcessUser and ProcessWorkdir select the image's process
@@ -5525,6 +5600,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	lease.MemoryMaxMiB = wakeGuestMemoryMiB(req)
 	lease.CPUMillicores = req.CPUMillicores
 	lease.DisableStartupCPUBoost = req.DisableStartupCPUBoost
+	lease.executionCPUBoost = req.executionCPUBoost
 	lease.CPUWeight, lease.CPUUncapped = wakeLeaseCPU(req, lease.IsBuilder)
 	lease.AppPort = req.Port
 	m.mu.Lock()
@@ -6206,6 +6282,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		environmentBranch:      req.environmentBranch,
 		webAllow:               slices.Clone(req.sandboxEgressAllow),
 		webDeny:                slices.Clone(req.sandboxEgressDeny),
+		traffic:                sandboxTrafficFromBoot(req),
 		StaticEgressExcluded:   req.StaticEgressExcluded,
 		PrivateNetworkExcluded: req.privateNetworkExcluded,
 		WakeID:                 wakeID, NodeID: fields.NodeID,
@@ -6581,6 +6658,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			SandboxVolume:       req.sandboxVolume,
 			SandboxNamedVolumes: req.sandboxNamedVolumes,
 			SandboxLayerBytes:   req.sandboxLayerBytes,
+			bootGrownLayer:      req.bootGrownLayer && req.sandboxLayerBytes > 0,
 			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {

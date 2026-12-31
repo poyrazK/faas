@@ -521,6 +521,7 @@ func (s *realtimeSession) admit(ctx context.Context, now time.Time) (*realtimeRe
 	}
 	spec := s.spec
 	spec.AIReservedTokens, spec.AIReservedCostMillicents = reserve.tokens, reserve.cost
+	spec.lost = s.spec.lost.reserving(reserve, s.usageModel())
 	admitCtx, cancel := context.WithTimeout(ctx, realtimeAdmissionTimeout)
 	decision, err := s.h.Backend.Admit(admitCtx, spec)
 	cancel()

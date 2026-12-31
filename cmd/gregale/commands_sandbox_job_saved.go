@@ -19,7 +19,7 @@ import (
 // cmdSandboxJobSaved manages the account's saved job definitions. A
 // definition is the file `sandbox job run --file` reads, without a source.
 func cmdSandboxJobSaved(args []string) int {
-	const usage = "usage: gregale sandbox job definition <list|get|set|run|delete>"
+	const usage = "usage: gregale sandbox job definition <list|get|set|import|run|delete>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -31,6 +31,8 @@ func cmdSandboxJobSaved(args []string) int {
 		return cmdSandboxJobSavedGet(args[1:])
 	case "set":
 		return cmdSandboxJobSavedSet(args[1:])
+	case "import":
+		return cmdSandboxJobImport(args[1:])
 	case "run":
 		return cmdSandboxJobSavedRun(args[1:])
 	case "delete":
@@ -227,7 +229,7 @@ func cmdSandboxJobSavedDelete(args []string) int {
 // cmdSandboxJobTrigger manages what starts a saved definition on GitHub
 // events (ADR-20261223224611).
 func cmdSandboxJobTrigger(args []string) int {
-	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
+	const usage = "usage: gregale sandbox job trigger get <definition> | set <definition> --repo OWNER/REPO [--base BRANCH]... [--push BRANCH]... [--schedule CRON --schedule-branch BRANCH [--timezone ZONE]] [--no-pull-requests] [--merge-result] [--no-failure-email] [--allow-secrets] [--paths PATTERN]... [--paths-ignore PATTERN]... [--matrix NAME=VALUE,VALUE]... [--workflow NAME] [--install-id ID] | delete <definition>"
 	if len(args) == 0 || sandboxJobHelp(args) {
 		PrintUsage(os.Stdout, usage, "sandbox-jobs")
 		return 0
@@ -240,13 +242,18 @@ func cmdSandboxJobTrigger(args []string) int {
 	fs := newFlagSet("sandbox job trigger "+action, flag.ContinueOnError)
 	var trigger api.SandboxJobTrigger
 	var schedule api.SandboxJobSchedule
-	var bases, pushes, matrix stringList
+	var bases, pushes, matrix, paths, ignored stringList
 	if action == "set" {
 		fs.StringVar(&trigger.Repository, "repo", "", "connected GitHub repository")
 		fs.Int64Var(&trigger.InstallationID, "install-id", 0, "GitHub App installation ID")
 		fs.Var(&bases, "base", "run only for pull requests into this branch (repeatable; default every branch)")
 		fs.Var(&pushes, "push", "also run on pushes to this branch (repeatable)")
 		fs.BoolVar(&trigger.SkipPullRequests, "no-pull-requests", false, "do not run on pull requests")
+		fs.BoolVar(&trigger.MergeResult, "merge-result", false, "test pull requests as merged into their base branch")
+		fs.BoolVar(&trigger.SkipFailureEmail, "no-failure-email", false, "send no email when a push branch or the schedule starts to fail")
+		fs.BoolVar(&trigger.AllowSecrets, "allow-secrets", false, "give the job's secrets to its runs; needs --no-pull-requests, and whoever can push to the branches can read them")
+		fs.Var(&paths, "paths", "run only when a pull request or push changes a file that matches, such as 'web/**' (repeatable)")
+		fs.Var(&ignored, "paths-ignore", "do not count changes to files that match, such as '**/*.md' (repeatable)")
 		fs.StringVar(&trigger.Workflow, "workflow", "", "run this stored workflow of sandbox stages instead of the definition alone")
 		fs.Var(&matrix, "matrix", "run one job per value of this environment variable, as NAME=VALUE,VALUE (repeatable for every combination)")
 		fs.StringVar(&schedule.Cron, "schedule", "", "also run at these times, as a cron expression")
@@ -258,6 +265,9 @@ func cmdSandboxJobTrigger(args []string) int {
 		return code
 	}
 	trigger.BaseBranches, trigger.PushBranches = bases, pushes
+	if len(paths)+len(ignored) > 0 {
+		trigger.Changes = &api.SandboxChanges{Include: paths, Exclude: ignored}
+	}
 	if schedule != (api.SandboxJobSchedule{}) {
 		trigger.Schedule = &schedule
 	}
@@ -275,6 +285,7 @@ func cmdSandboxJobTrigger(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	var result api.SandboxJobTriggerResult
 	switch action {
 	case "delete":
 		if err := client.DeleteSandboxJobTrigger(ctx, name); err != nil {
@@ -286,27 +297,53 @@ func cmdSandboxJobTrigger(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s no longer runs on its own\n", name)
 		return 0
 	case "set":
-		trigger, err = client.PutSandboxJobTrigger(ctx, name, trigger)
+		result, err = client.PutSandboxJobTrigger(ctx, name, trigger)
 	default:
-		trigger, err = client.GetSandboxJobTrigger(ctx, name)
+		result.SandboxJobTrigger, err = client.GetSandboxJobTrigger(ctx, name)
 	}
 	if err != nil {
 		return printErr("Could not "+action+" the trigger", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(trigger))
+		return jsonOut(writeJSON(result))
 	}
+	trigger = result.SandboxJobTrigger
 	if !trigger.SkipPullRequests {
 		into := "any branch"
 		if len(trigger.BaseBranches) > 0 {
 			into = strings.Join(trigger.BaseBranches, ", ")
 		}
 		_, _ = fmt.Fprintf(osStdout, "%s runs on pull requests in %s into %s\nGitHub Check: Gregale / %s\n", name, trigger.Repository, into, name)
+		if trigger.MergeResult {
+			_, _ = fmt.Fprintln(osStdout, "It tests each pull request as merged into its base branch")
+		}
 	}
 	if len(trigger.PushBranches) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "%s runs on pushes in %s to %s\nGitHub Check: Gregale / %s (push)\n", name, trigger.Repository, strings.Join(trigger.PushBranches, ", "), name)
 	}
+	if c := trigger.Changes; c != nil {
+		files := "any file"
+		if len(c.Include) > 0 {
+			files = strings.Join(c.Include, ", ")
+		}
+		if len(c.Exclude) > 0 {
+			files += " except " + strings.Join(c.Exclude, ", ")
+		}
+		_, _ = fmt.Fprintf(osStdout, "Pull requests and pushes run it only when they change %s; otherwise the Check passes\n", files)
+	}
 	printJobSchedule(name, trigger)
+	if trigger.SkipFailureEmail {
+		_, _ = fmt.Fprintln(osStdout, "It sends no email when it starts to fail")
+	}
+	if trigger.AllowSecrets {
+		_, _ = fmt.Fprintln(osStdout, "Its runs get the definition's secrets. Whoever can push to these branches can read them, so protect the branches in GitHub")
+		if len(result.UnprotectedBranches) > 0 {
+			PrintWarn(osStderr, "GitHub does not protect %s. Everyone who can write to %s can read the secrets.", strings.Join(result.UnprotectedBranches, ", "), trigger.Repository)
+		}
+		if len(result.UncheckedBranches) > 0 {
+			PrintWarn(osStderr, "Could not check whether GitHub protects %s.", strings.Join(result.UncheckedBranches, ", "))
+		}
+	}
 	if trigger.Workflow != "" {
 		_, _ = fmt.Fprintf(osStdout, "Each run starts the pipeline %s, and its Check name adds \"pipeline %s\"\n", trigger.Workflow, trigger.Workflow)
 	}

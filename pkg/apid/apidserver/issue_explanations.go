@@ -120,26 +120,48 @@ func (s *server) issueExplanationInput(ctx context.Context, acct state.Account, 
 	if err != nil {
 		return agents.IssueToExplain{}, err
 	}
-	out := agents.IssueToExplain{AppID: app.ID, Input: issues.ExplanationInput{Evidence: issues.BuildEvidence(detail, first, issues.ExplanationEvidenceLimits)}}
+	out := agents.IssueToExplain{AppID: app.ID, Input: issues.ExplanationInput{Evidence: issues.BuildEvidence(detail, first, issues.ExplanationEvidenceLimits), BrowserReported: issueHasBrowserEvidence(detail)}}
 	if first != nil {
 		out.Input.PreviousRelease = s.issueReleaseBefore(ctx, app.ID, first.DeploymentID)
 	}
 	if out.Input.PreviousRelease == nil {
 		out.Input.Omitted = append(out.Input.Omitted, "previous_release")
 	}
-	if len(detail.Events) == 0 || app.ProjectID == "" {
+	if len(detail.Events) == 0 {
 		return out, nil
 	}
 	failed, err := s.store.DeploymentByID(ctx, detail.Events[0].DeploymentID)
-	if err != nil || failed.AppID != app.ID {
+	if err != nil || failed.AppID != app.ID || failed.CommitSHA == "" {
 		return out, nil //nolint:nilerr // The evidence explains the issue without its source.
 	}
-	project, err := s.store.ProjectByID(ctx, app.ProjectID)
-	if err != nil || project.AccountID != acct.ID {
-		return out, nil //nolint:nilerr // As above.
+	if repo := s.issueRepository(ctx, acct, app); repo.name != "" {
+		out.Repository, out.InstallationID, out.Commit = repo.name, repo.installationID, failed.CommitSHA
 	}
-	out.Repository, out.InstallationID, out.Commit = project.RepoFullName, project.InstallID, failed.CommitSHA
 	return out, nil
+}
+
+// issueSource is a repository and the branch that goes to production, if it
+// is known.
+type issueSource struct {
+	name           string
+	installationID int64
+	branch         string
+}
+
+// issueRepository is the repository the app deploys from: its project's, or
+// the one linked to the app itself. Empty: none the account can read.
+func (s *server) issueRepository(ctx context.Context, acct state.Account, app state.App) issueSource {
+	if app.ProjectID != "" {
+		project, err := s.store.ProjectByID(ctx, app.ProjectID)
+		if err == nil && project.AccountID == acct.ID && project.RepoFullName != "" {
+			return issueSource{project.RepoFullName, project.InstallID, project.ProductionBranch}
+		}
+	}
+	binding, err := s.store.GetGithubInstallBindingForApp(ctx, app.ID, acct.ID)
+	if err != nil {
+		return issueSource{}
+	}
+	return issueSource{binding.RepoFullName, binding.InstallID, binding.ProductionBranch}
 }
 
 func (s *server) issueReleaseBefore(ctx context.Context, appID, deploymentID string) *issues.ExplanationRelease {

@@ -11,8 +11,9 @@ gregale edge rule waf review --app my-api
 gregale edge rule waf review --app my-api --rule <rule-id> --since 24h
 ```
 
-The review groups detections by WAF rule, CRS rule and path, with IDs in
-paths grouped together (`/orders/{id}`). Each group is marked:
+The review groups detections by WAF rule, CRS rule, path and the request field
+that matched, with IDs in paths grouped together (`/orders/{id}`). Each group
+is marked:
 
 | Assessment | Means |
 |---|---|
@@ -28,20 +29,44 @@ a `review` group's example request before excluding anything:
 gregale edge rule events --app my-api --request-id <request-id>
 ```
 
-## Exclude a CRS rule
+## Exclude a CRS rule for one field
+
+Limit an exclusion to the field and path that carry the legitimate content.
+The CRS rule still checks every other field and path:
+
+```sh
+gregale edge rule waf update <rule-id> --add 942100 --field ARGS:json.query --path /api/reports
+gregale edge rule waf update <rule-id> --remove 942100 --field ARGS:json.query --path /api/reports
+```
+
+The review prints this command with the field and path filled in when all of a
+group's detections matched one field. In the dashboard, the Edge rules page
+shows the same review with an Exclude button on `likely_false_positive`
+groups, which excludes the same field and path.
+
+- **Field:** as detections name it. `ARGS:q` is a query or form field,
+  `ARGS:json.body` the `body` field of a JSON request, and
+  `REQUEST_HEADERS:x-note` and `REQUEST_COOKIES:prefs` a header and a cookie.
+  `*` stands for an array index: `ARGS:json.items.*.note`.
+- **Path:** the exact path, without a query string. `{id}` stands for a number,
+  a UUID or another ID: `/orders/{id}`. Leave `--path` out to cover every path
+  the WAF rule covers.
+
+A request that matches the CRS rule in the excluded field and also somewhere
+else still counts. So does a request that spells the path another way, such as
+`/api//reports` or `/x/../api/reports`.
+
+## Exclude a CRS rule everywhere
+
+Without `--field`, the CRS rule is off for every field and path the WAF rule
+covers:
 
 ```sh
 gregale edge rule waf update <rule-id> --add 942100
 gregale edge rule waf update <rule-id> --remove 942100
 ```
 
-This keeps the rest of the WAF rule. In the dashboard, the Edge rules page
-shows the same review with an Exclude button on `likely_false_positive`
-groups.
-
-An exclusion applies to every path the WAF rule covers. To keep a CRS rule on
-most paths, split the WAF rule: one on the affected path with the exclusion,
-and one with a `--match-path` that leaves it out.
+Both forms keep the rest of the WAF rule.
 
 ## Known false positives
 
@@ -49,11 +74,20 @@ These score as attacks at paranoia level 1:
 
 | Traffic | CRS rule IDs |
 |---|---|
-| A GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 |
-| GraphQL request bodies | 932235, 942290 |
+| A GraphQL query in the URL with a field named like a SQL function (`user(id: 5)`) | 942190 |
+| GraphQL request bodies | 932235, 942290; 942190 for a field such as `user(id: 5)` |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 |
+| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932125, 932230, 932235, 932250, 932260 |
 | Methods other than GET, HEAD, POST, OPTIONS, PUT, PATCH and DELETE, such as WebDAV's `PROPFIND` | 911100 |
+
+Exclude the shell command rules only for the field that takes such text:
+excluding them everywhere turns off most command-injection detection. A README
+and a command injection trip the same rules, so the review marks a group
+`likely_false_positive` only when every detection is in one query or body
+field on one path; open an example request before you exclude it. Which of the
+five fire depends on the commands shown, and less common commands can trip
+other 932 rules.
 
 On `/graphql`, `/api/graphql` and paths you list with
 `--waf-graphql-paths`, the WAF can score a query by its string values instead

@@ -74,6 +74,43 @@ Each customer's first three runs cost nothing. They do not use the runs its
 plan includes, and a run that fails does not use one up. To let people try the
 agent before they pay, add it to your free plan too.
 
+### Take files
+
+```sh
+gregale agent offer set contract-review --files required
+```
+
+The customer sends up to 10 files, 25 MB together, with a run. The agent finds
+them in `/input/repo/files`, and Gregale adds their names to the prompt. Use
+`--files optional` when a run can do without them. Files are deleted 24 hours
+after their last use. A scheduled run cannot have files.
+
+### Let customers chat
+
+```sh
+gregale agent offer set contract-review --chat
+```
+
+A customer can then hold a conversation with the agent on its page. **Each
+message is one run**, with the same price, limits and approvals. To charge a
+fixed price once for the whole conversation instead, say how many messages it
+covers:
+
+```sh
+gregale agent offer set contract-review --chat --chat-pricing conversation --chat-messages-max 20
+```
+
+The customer pays with its first answer, and the later messages are free. After
+20 messages it starts another conversation. A free or included run covers a
+whole conversation too. You pay for the models and compute of every message, so
+price for all of them. A conversation that is open keeps its price when you
+change the offer.
+
+Files go with
+the first message and stay for the whole conversation. A conversation ends 30
+days after its last message. Hosted conversations must be enabled for your
+account.
+
 ### Work on the customer's own accounts
 
 If the agent uses [connections](agent-run-tools.md), name the accounts and the
@@ -87,6 +124,44 @@ gregale agent offer link create --tenant "$TENANT_ID" --allow run,connect
 
 Register your OAuth client for each provider first. A customer connects each
 provider once, for all your agents.
+
+### Keep the offer in your repository
+
+If your agent is in [`gregale.yaml`](agents-as-code.md), put its offer there
+too. A deploy checks it. Once the release is live, the offer changes with the
+agent, and a rollback brings the old offer back:
+
+```yaml
+agents:
+  - name: contract-review
+    # harness, prompt, ...
+    offer:
+      title: Contract review
+      price_usd: 2.50
+      customer_start: true
+      trial_runs: 3
+      files: required
+      chat: true
+      chat_pricing: conversation # or message, the default
+      chat_messages_max: 20
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          focus: { type: string, title: What to look for }
+```
+
+For usage pricing, replace `price_usd`:
+
+```yaml
+      usage:
+        compute_usd_per_gb_hour: 0.10
+        ai_markup_percent: 20
+        charge_failed_runs: false
+```
+
+`gregale agent offer set` cannot change such an offer. A release without the
+block withdraws the offer. Plans, limits and the page stay outside the file.
 
 ## 3. Open the customer's page
 
@@ -104,6 +179,89 @@ revoke`.
 
 The [`agent-seller-node` starter](../cmd/gregale/templates/agent-seller-node/README.md)
 is a small site that does this.
+
+The next section has a page that needs no site or backend of your own.
+
+### Let strangers sign up
+
+Open one public page for all your agents. People see what each agent does and
+costs, sign in with a link we email them, and use their free runs at once:
+
+```sh
+gregale agent offer page set --public-name example --signup-plan starter
+```
+
+The command prints the page's address. The page lists every agent of the
+sign-up plan that customers can start; add `#agent=contract-review` to the
+address to open one. The plan must be in USD and have no monthly fee or minimum.
+
+**Free runs come first, then a card.** A new customer starts with the agent's
+free runs (`trial_runs`). Before any other run that can be charged, and before
+runs its plan includes, it saves a card on the page:
+
+- With your live [Stripe account connected](api-monetization.md#send-statements-to-stripe-paddle-or-lago), the card
+  is saved in your Stripe, and the customer's statements can be billed to it.
+- Without Stripe, approve each customer yourself:
+
+```sh
+gregale agent offer signup list --standing trial
+gregale agent offer signup approve <tenant-id>
+gregale agent offer signup hold <tenant-id>     # back to free runs only
+```
+
+A saved card puts the Stripe customer in the tenant's `external_ref`. If you
+gave the tenant a reference of your own, the page offers no card: approve that
+customer instead. If you connect another Stripe account, customers must save
+their card again.
+
+You pay for the models of free runs, so the page takes at most 50 new
+customers a day. Change it with `--signups-per-day`. One mailbox is one
+customer: after `ada@example.com` signed up, `ada+test@example.com` cannot. The
+sign-up plan cannot get a monthly fee while the page uses it. To stop
+sign-ups, use `--public-name none`; customers you have can still sign in.
+
+People can also sign in with your [Gregale Auth](application-auth.md) app:
+
+```sh
+gregale agent offer page set --auth-app shop-auth
+gregale auth config shop-auth --redirect-urls "<the page's address>"
+```
+
+`--redirect-urls` replaces the list, so include the URLs you already have. The
+page accepts only email addresses your Auth app confirmed, and nobody who
+signs in through an organization's SSO. The app must have `--autoconfirm off`.
+If it was ever on, anyone may have registered with someone else's address:
+delete those users first.
+
+### Ratings
+
+> Ratings are off until Gregale turns them on for your account.
+
+After a run finishes, the page asks your customer whether the result was good,
+with room for a comment. Read the answers, or find the runs that disappointed:
+
+```sh
+gregale agent offer rating list contract-review
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` shows the average of each version as `customer_rating`. You
+cannot change or delete a customer's rating.
+
+To show strangers how many customers were happy with each agent, turn it on for
+your public page:
+
+```sh
+gregale agent offer page set --show-ratings
+```
+
+An agent's number appears once 5 customers rated it in the last year. Only
+customers who were charged for that agent count, each with its newest rating.
+Comments are never public.
+
+On a page of your own, send the rating with the customer's token:
+`PUT /v1/platform-tenant-self/agent-runs/{id}/rating` with
+`{"positive": true, "comment": "..."}`.
 
 ### Make the page yours
 
@@ -138,6 +296,18 @@ gregale agent offer schedule delete <schedule-id> --tenant "$TENANT_ID"
 Scheduled runs count toward the customer's limits. A schedule pauses after
 three starts in a row that were refused, or five failed runs in a row.
 
+### Send events to other systems
+
+[Account webhooks](webhooks.md) tell you when a customer's run finishes
+(`agent_run.finished`), when a schedule pauses by itself
+(`agent_schedule.paused`), and when a customer reaches a daily or monthly
+limit (`agent_customer_limit.reached`, once per period).
+
+A customer can set one webhook of its own on the page. It gets the same three
+events about itself, with the result of a run but nothing about your costs. You
+see it with the tenant's other webhooks and can delete it there. It does not
+count toward your webhook limit.
+
 ### Build your own page
 
 To build your own page instead, give the customer a
@@ -146,7 +316,7 @@ To build your own page instead, give the customer a
 | Scope | Allows |
 |---|---|
 | `platform_tenant:agents:read` | See agents, runs, results and charges |
-| `platform_tenant:agents:run` | Start and schedule runs, and cancel the ones it started |
+| `platform_tenant:agents:run` | Start and schedule runs, send files and messages, set its webhook, and cancel the runs it started |
 | `platform_tenant:agents:approve` | Decide the tool calls you left to the customer |
 | `platform_tenant:agents:keys` | Store its own model key |
 
@@ -154,6 +324,13 @@ To build your own page instead, give the customer a
 curl -fsS -X POST https://api.gregale.dev/v1/platform-tenant-self/agents/contract-review/runs \
   -H "Authorization: Bearer $TENANT_TOKEN" -H 'Content-Type: application/json' \
   -d '{"inputs": {"contract": "..."}, "dedupe_key": "contract-42"}'
+```
+
+To send files, upload them first and name the upload in `files_id`:
+
+```sh
+curl -fsS -X POST https://api.gregale.dev/v1/platform-tenant-self/agents/contract-review/files \
+  -H "Authorization: Bearer $TENANT_TOKEN" -F file=@contract.pdf
 ```
 
 Your backend can also start a run for a customer: send `"tenant"` with

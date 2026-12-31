@@ -878,6 +878,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
 		// verifies a candidate.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runVerificationQueryWorker(ctx) })
+		// ADR-20261225110748: read-only SQL checks of finished agent runs.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentOutcomeChecks(ctx, backgroundPool) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeReleaseEmergencyAbort(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runServiceRolloutBindingWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseAutomationWorker(ctx) })
@@ -906,6 +908,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261224150000: the emails to customers that pass queued.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerOutreachSender(ctx) })
 		// ADR-20261222164500 amendment 8: runs customers scheduled, and
 		// their emails.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
@@ -915,6 +919,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			go background.Staggered(ctx, background.StartSpread, func() { orgpurge.Run(ctx, purge, srv.audit, srv.log) })
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.claim.RunExpiry(ctx) })
+		// ADR-20261224104108: lost marketplace calls give their
+		// reservation back.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runMarketSweep(ctx) })
 		// ADR-20261111140000: complimentary accounts return to Free at
 		// their end date.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runComplimentaryExpiry(ctx) })
@@ -980,6 +987,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
 		}
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentTelemetry(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
@@ -1915,10 +1923,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ops.Registry().MustRegister(newCustomMetricExporter(exportStore, time.Now, srv.log))
 		}
 	}
-	srv.devBridgeURL = deps.getenv("FAAS_DEV_BRIDGE_RELAY_URL")
-	if srv.devBridgeURL == "" {
-		srv.devBridgeURL = "http://127.0.0.1:9098"
-	}
+	srv.devBridgeURL = devBridgeRelayURL(deps.getenv)
 	objectRegistry, err := objectstorage.Load(deps.getenv)
 	if err != nil {
 		return fmt.Errorf("apid object storage configuration: %w", err)
@@ -2000,7 +2005,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.agentAPI.LongRuns = strings.TrimSpace(deps.getenv("FAAS_AGENT_LONG_RUNS")) == "1"
+	srv.configureMarket(deps.pool)
+	srv.configureWebAgents(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+	srv.agentAPI.ToolRulesEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_TOOL_RULES")) == "1"
+	srv.agentAPI.CallerToolsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
 	srv.configureTenantConnections(deps.pool)
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
 	if err != nil {
@@ -2692,6 +2702,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
+		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
@@ -2924,7 +2935,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed, srv)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.declaredAgentsAllowed, srv)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -3024,6 +3035,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// every request telemetry listener and flushes them together.
 	// A store without rollups (the in-memory dev store) leaves them off.
 	var rollups *receivers.RequestAnalyticsRollups
+	stopRollups, stopAPIStatus := func() {}, func() {}
+	// For early returns; a shutdown stops them once the side servers have.
+	defer func() { stopRollups(); stopAPIStatus() }()
 	if rollupStore, ok := srv.store.(state.RequestAnalyticsRollupStore); ok {
 		// Amendment 4: a marker in apid's StateDirectory tells the next start that
 		// this apid stopped without writing its pending rollups. apid runs
@@ -3031,7 +3045,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// on prod every start logged "crash marker unavailable" there.
 		marker := envOr("FAAS_ANALYTICS_ROLLUP_CRASH_MARKER", "/var/lib/faas-apid/analytics-rollups.running")
 		rollups = receivers.NewRequestAnalyticsRollups(rollupStore, srv.ops.Registry(), log).WithCrashMarker(marker)
-		go rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval)
+		stopRollups = startFinalFlusher(ctx, func(ctx context.Context) { rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval) })
 	}
 	// ADR-20261209184217: apps' hourly call status from consumer usage
 	// events, on every plan. Off with a store that does not keep it.
@@ -3039,7 +3053,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if statusStore, ok := srv.store.(state.APIStatusStore); ok {
 		agg := apistatus.NewAggregator(api.APIStatusMaxPendingRows)
 		flusher := &apistatus.Flusher{Agg: agg, Store: statusStore, Log: log, Interval: api.APIStatusFlushInterval}
-		go flusher.Run(ctx)
+		stopAPIStatus = startFinalFlusher(ctx, flusher.Run)
 		apiStatus = receivers.NewAPIStatus(agg)
 	}
 	// ADR-20261209184217 §5: breaking tool changes emailed to the consumers
@@ -3281,6 +3295,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go func() {
 			defer close(sideStopped)
 			stopAPIDSideServers(stopping, sideDrain, metricsSrv, advisorySrv, bridgeSrv, appErrSrv, spansWriterSrv)
+			// No more telemetry arrives: write what it left buffered.
+			stopRollups()
+			stopAPIStatus()
 		}()
 		//nolint:contextcheck // shutdown context must outlive request ctx; detached from caller per net/http contract.
 		_ = httpDrain.Shutdown(shutdownCtx, httpSrv)
@@ -3687,7 +3704,7 @@ func runAdvisoryServer(ctx context.Context, drain *wire.StreamDrain, target stri
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool, sandboxJobs bridgeSandboxJobs) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(acct state.Account, orgID string) (agents, teams bool), sandboxJobs bridgeSandboxJobs) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.

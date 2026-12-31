@@ -79,8 +79,10 @@ const (
 // AIUsageRecord is one settled AI call. Caller is the verified app ID, or
 // AIUsageCallerRuns for a stateless Run.
 type AIUsageRecord struct {
-	rollout       *rolloutCharge
-	task          *taskCall
+	rollout *rolloutCharge
+	task    *taskCall
+	// lost marks a call settled from its lease because its host died.
+	lost          bool
 	IntegrationID string
 	Caller        string
 	Outcome       AIUsageOutcome
@@ -971,6 +973,9 @@ type aiUsageObserver struct {
 	// runCapture keeps an agent run's call for its timeline, when its
 	// version records content.
 	runCapture *runModelCapture
+	// runRequest is an agent run's request body, which names the tool
+	// results it sends back.
+	runRequest []byte
 	// draft shows a conversation's turn as it is written.
 	draft *conversationDraft
 	// media is the endpoint's media kind. A JSON response larger than the
