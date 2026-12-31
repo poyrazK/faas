@@ -6115,6 +6115,10 @@ type Querier interface {
 	ListRestartFunctionMigrationDestinations(ctx context.Context, db DBTX, arg ListRestartFunctionMigrationDestinationsParams) ([]FunctionMigrationDestination, error)
 	ListResumableImagePreparations(ctx context.Context, db DBTX, arg ListResumableImagePreparationsParams) ([]ListResumableImagePreparationsRow, error)
 	ListRetainedServiceReleases(ctx context.Context, db DBTX, arg ListRetainedServiceReleasesParams) ([]ListRetainedServiceReleasesRow, error)
+	// Of keys, the layers deleted from shared storage before retired_before. Only
+	// 'deleted' counts: the reference fence never lets such a key gain a consumer
+	// again, while a 'retained' or 'deleting' one may still be read.
+	ListRetiredLayerArtifactKeys(ctx context.Context, db DBTX, arg ListRetiredLayerArtifactKeysParams) ([]string, error)
 	// ADR-625: completed live releases that opted into first-wake 5xx
 	// auto-rollback and have not rolled back. A NULL window means apid has not
 	// observed traffic for the release yet; an open window, plus a grace for
@@ -6290,6 +6294,9 @@ type Querier interface {
 	// Used by GET /v1/triggers/{id}/records (dashboard + apid handler).
 	// Returns records in dispatch-time order with the standard projection.
 	ListTriggerRecordsForTrigger(ctx context.Context, db DBTX, arg ListTriggerRecordsForTriggerParams) ([]ListTriggerRecordsForTriggerRow, error)
+	// GET /v1/triggers/{id}/records?state=: ListTriggerRecordsForTrigger narrowed
+	// to one state (ADR-20261231100000).
+	ListTriggerRecordsInState(ctx context.Context, db DBTX, arg ListTriggerRecordsInStateParams) ([]ListTriggerRecordsInStateRow, error)
 	// Same rationale as TriggerByID — full Trigger projection so
 	// sqlc's generated Row type matches the existing pgstore return
 	// type. (commit 6 of the issue #757 mega-PR.)

@@ -179,3 +179,24 @@ read it:
 Every other consumed capture is swept after the orphan grace as before: older
 bases of a delta chain are only read from the shared store, and nothing
 restores an abandoned pause.
+
+## Amendment 2026-12-31: deleted app layers are swept
+
+The sweep never removed app layers. When imaged deleted a layer from shared
+storage, every node that had cached it kept its copy until the disk ran low.
+On 2026-12-31 the two production compute nodes held about 13 GB and 70 GB of
+them, with 80% and 84% of the disk used.
+
+Decision: the sweep also removes a cached `apps/` or `layers/` entry whose key
+is `deleted` in `layer_artifact_retention`, `api.RetiredLayerCacheGrace` (24 h)
+after the deletion. The reference fence (ADR-531) never lets such a key gain a
+consumer again, so no start can need the copy. The sweep keeps:
+
+- a layer that is `retained`, `deleting` or not in the ledger. A missing
+  deployment row is not proof: jobs, environment clones, rollback protection
+  and shared images can reference a layer too;
+- the layer of a non-stale snapshot, and an entry not uploaded yet;
+- every layer, when the ledger cannot be read.
+
+The removal cannot be undone, because shared storage has no copy.
+`FAAS_NODE_CACHE_SWEEP=off` turns it off with the rest of the sweep.

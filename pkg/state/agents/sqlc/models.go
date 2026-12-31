@@ -1861,6 +1861,13 @@ type AppWebhookDelivery struct {
 	Event         string
 	Payload       []byte
 	SourceEventID pgtype.UUID
+	Status        string
+}
+
+type DeadLetterEvent struct {
+	Source       string
+	SourceID     pgtype.UUID
+	EventPayload []byte
 }
 
 type Deployment struct {
