@@ -98,8 +98,9 @@ SELECTIVE_WEIGHT = 6
 # changed the FastAPI answer, main fell below the eval's floors, and the next
 # Go change to pkg/mcpmanagement found it failing. pkg/gregalemanifest checks
 # the gregale.yaml examples in docs/ and pkg/legal the DPA. pkg/docsindex
-# checks that its shipped index (index.json.gz) matches docs/: a docs change
-# that skipped UPDATE_DOCS_INDEX=1 must fail on its own pull request.
+# checks that every shipped page still reads and that docs/shipped.go lists the
+# right pages: a change to customer-pages.json that skipped UPDATE_DOCS_INDEX=1
+# must fail on its own pull request.
 # pkg/apid/capgate reads the route registrations under pkg/apid and cmd/apid.
 TEXT_CONTRACT_PACKAGES = ("cmd/gregalectl", "pkg/apid/capgate", "pkg/daemonunitspec", "pkg/db",
                           "pkg/docsindex", "pkg/gregalemanifest", "pkg/legal",
@@ -197,13 +198,18 @@ def reads(path, inputs):
 
 def owning_package(path, pkg_dirs):
     """Nearest enclosing package directory for a changed file, if any."""
+    # docs/ is a Go package only to embed the customer pages. A text change
+    # there selects the packages whose tests read it (TEXT_CONTRACT_PACKAGES),
+    # not everything that links the pages.
+    if path.startswith("docs/") and not path.endswith(".go"):
+        return None
     d = os.path.dirname(path)
     while d:
         if d in pkg_dirs:
             return d
         d = os.path.dirname(d)
     # Root-level files belong to the root package only when one exists; files
-    # under non-package trees (docs/, deploy/ templates) select nothing here.
+    # under non-package trees (deploy/ templates) select nothing here.
     return "." if os.path.dirname(path) == "" and "." in pkg_dirs else None
 
 
