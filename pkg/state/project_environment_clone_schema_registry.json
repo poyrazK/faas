@@ -28235,6 +28235,8 @@
     "table": "agent_run_workspaces",
     "columns": [
       "account_id",
+      "checkout_bytes",
+      "checkout_sha256",
       "checkpoints_stopped",
       "conversation_id",
       "created_at",
@@ -28265,6 +28267,8 @@
     "columns": [
       "account_id",
       "attempt",
+      "checkout_bytes",
+      "checkout_sha256",
       "created_at",
       "expires_at",
       "has_session",
