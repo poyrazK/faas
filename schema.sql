@@ -1341,6 +1341,15 @@ CREATE FUNCTION public.app_agent_triggers(p_app uuid) RETURNS TABLE(deployment_i
     CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
     WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
       AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
+    UNION ALL
+    SELECT d.id, t.definition
+    FROM apps a
+    JOIN deployments d ON d.id = app_released_deployment(a.id, 'default')
+    CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agent_teams, '{}'::jsonb)) pin(name, version)
+    JOIN agent_team_versions v ON v.app_id = a.id AND v.name = pin.name AND v.version = pin.version::integer
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+    WHERE a.id = p_app AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+      AND NOT a.maintenance_mode AND NOT a.platform_tenant_required
 $$;
 
 
@@ -39465,7 +39474,8 @@ CREATE FUNCTION public.workflow_event_recipients(target_account uuid, event_sour
  FROM apps a JOIN app_resource_accounts ac ON ac.app_id=a.id
  CROSS JOIN LATERAL app_agent_triggers(a.id) t
  WHERE a.account_id = target_account
-   AND EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+   AND (EXISTS (SELECT 1 FROM agents g WHERE g.account_id = target_account AND g.app_id = a.id AND g.state = 'active')
+     OR EXISTS (SELECT 1 FROM agent_team_versions v WHERE v.app_id = a.id))
    AND ac.status IN ('active', 'past_due') AND ac.abuse_hold_at IS NULL AND ac.plan <> 'free'
    AND t.definition->'workflow'->'trigger'->>'type' = 'event'
    AND event_fanout_pattern_matches(t.definition->'workflow'->'trigger'->>'source', event_source)
@@ -43381,6 +43391,13 @@ CREATE TABLE public.agent_mission_teams (
     inputs jsonb,
     idempotency_key text,
     created_at timestamp with time zone NOT NULL,
+    trigger text,
+    workflow_run_id uuid,
+    triggered_at timestamp with time zone,
+    untrusted boolean DEFAULT false NOT NULL,
+    github_repository text,
+    github_number bigint,
+    checkout_commit text,
     CONSTRAINT agent_mission_teams_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))),
     CONSTRAINT agent_mission_teams_inputs_check CHECK (((inputs IS NULL) OR (jsonb_typeof(inputs) = 'object'::text))),
     CONSTRAINT agent_mission_teams_result_task_check CHECK (((result_task >= 1) AND (result_task <= 4096))),
@@ -45106,7 +45123,7 @@ CREATE TABLE public.agent_runs (
     CONSTRAINT agent_runs_ram_mb_check CHECK (((ram_mb IS NULL) OR (((ram_mb >= 512) AND (ram_mb <= 4096)) AND ((ram_mb % 512) = 0)))),
     CONSTRAINT agent_runs_requested_ai_budget_check CHECK (((requested_ai_budget_millicents IS NULL) OR (requested_ai_budget_millicents > 0))),
     CONSTRAINT agent_runs_signal_check CHECK (((signal IS NULL) OR ((signal >= 0) AND (signal <= 128)))),
-    CONSTRAINT agent_runs_source_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (checkout_repository IS NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
+    CONSTRAINT agent_runs_source_v2_check CHECK ((((source_sha256 IS NULL) AND (source_bytes IS NULL)) OR ((source_sha256 IS NOT NULL) AND (source_bytes IS NOT NULL) AND (source_sha256 ~ '^[0-9a-f]{64}$'::text) AND (source_bytes >= 1)))),
     CONSTRAINT agent_runs_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'verifying'::text, 'delivering'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text]))),
     CONSTRAINT agent_runs_timeout_sec_range CHECK (((timeout_sec >= 1) AND (timeout_sec <= 28800))),
     CONSTRAINT agent_runs_trigger_v2_check CHECK ((trigger = ANY (ARRAY['api'::text, 'stored_workflow'::text, 'workflow'::text, 'trigger'::text, 'dev'::text, 'test'::text]))),
@@ -89730,6 +89747,14 @@ ALTER TABLE ONLY public.agent_mission_teams
 
 
 --
+-- Name: agent_mission_teams agent_mission_teams_trigger_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_mission_teams
+    ADD CONSTRAINT agent_mission_teams_trigger_check CHECK ((((trigger IS NULL) = (workflow_run_id IS NULL)) AND ((trigger IS NULL) = (triggered_at IS NULL)) AND ((github_repository IS NULL) = (github_number IS NULL)) AND ((github_repository IS NULL) = (checkout_commit IS NULL)) AND ((checkout_commit IS NULL) OR (checkout_commit ~ '^[0-9a-f]{40}$'::text)))) NOT VALID;
+
+
+--
 -- Name: agent_mission_threads agent_mission_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110902,6 +110927,20 @@ CREATE INDEX agent_mission_team_notices_due_idx ON public.agent_mission_team_not
 --
 
 CREATE UNIQUE INDEX agent_mission_teams_idempotency_key ON public.agent_mission_teams USING btree (app_id, name, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+
+--
+-- Name: agent_mission_teams_trigger_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_teams_trigger_idx ON public.agent_mission_teams USING btree (app_id, name, triggered_at DESC) WHERE (trigger IS NOT NULL);
+
+
+--
+-- Name: agent_mission_teams_workflow_run; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_teams_workflow_run ON public.agent_mission_teams USING btree (workflow_run_id) WHERE (workflow_run_id IS NOT NULL);
 
 
 --

@@ -85,7 +85,7 @@ func (s *PgStore) admitScheduledWorkflow(ctx context.Context, appID, deploymentI
 		return WorkflowScheduleCursor{}, false, err
 	}
 	if err := queries.PruneWorkflowScheduleCursors(ctx, tx, sqlc.PruneWorkflowScheduleCursorsParams{AppID: mustPgUUID(appID), Workflows: target.Workflows,
-		AgentPrefix: api.AgentTriggerWorkflowPrefix, AgentTriggers: api.IsAgentTriggerWorkflow(name)}); err != nil {
+		GeneratedPrefixes: api.GeneratedWorkflowPrefixes(), AgentTriggers: api.IsAgentTriggerWorkflow(name)}); err != nil {
 		return WorkflowScheduleCursor{}, false, fmt.Errorf("state: prune retired workflow schedules: %w", err)
 	}
 	if definition == nil {

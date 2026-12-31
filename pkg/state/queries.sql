@@ -22391,7 +22391,8 @@ WHERE t.definition->'workflow'->'trigger'->>'source' = sqlc.arg(source)::text LI
 -- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -22508,7 +22509,7 @@ SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 ORDER BY workflow_name
 -- An app's own workflows and its agents' triggers are admitted from different
 -- deployments, so each prunes only its own cursors.
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = sqlc.arg(app_id)
-AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text) = sqlc.arg(agent_triggers)::boolean
+AND (c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])) = sqlc.arg(agent_triggers)::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(sqlc.arg(workflows)::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -22522,7 +22523,7 @@ AND NOT EXISTS (
 -- (ADR-20261225110748).
 DELETE FROM workflow_schedule_cursors c
 USING apps a
-WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
   AND c.last_evaluated_at < sqlc.arg(idle_before)::timestamptz
   AND app_released_deployment(a.id, 'default') IS NOT NULL
   AND NOT EXISTS (
@@ -22531,6 +22532,14 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::t
        AND g.name = split_part(c.workflow_name, '.', 3)
       JOIN agent_versions v ON v.agent_id = g.id AND v.version = (d.agents->>g.name)::integer
       CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
       WHERE d.id = app_released_deployment(a.id, 'default')
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   );
@@ -22544,7 +22553,7 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::t
 -- runs a pass a minute, and half a minute between moves makes that one write.
 UPDATE workflow_schedule_cursors c SET schedule_since = sqlc.arg(now)::timestamptz
 FROM app_resource_accounts ac
-WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text)
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
   AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
   AND c.schedule_since < sqlc.arg(now)::timestamptz - interval '30 seconds';
 
