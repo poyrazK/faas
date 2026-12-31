@@ -4,7 +4,9 @@ package agentd
 // toolset members run as one desktop_steps action, a screenshot or zoom
 // right after them is folded in, and a turn that ends with an action gets
 // the screen after it. Each block still gets its own tool_result. With
-// amendment 5's switch a wait between them is a step too.
+// amendment 5's switch a wait between them is a step too, and with
+// amendment 11's the wait right before the screen is kept ends once the
+// screen is quiet.
 
 import (
 	"context"
@@ -94,6 +96,16 @@ func planDesktopRunGroup(uses []desktoprun.ToolUse, i int, answered map[string]b
 		g.screenAfter = true
 	}
 	return g, len(g.steps) > 1 || g.shot >= 0 || g.screenAfter
+}
+
+// untilQuiet has a wait that is the group's last step, right before its
+// screenshot, end once the screen is quiet (amendment 11). A wait between
+// two steps keeps its whole time: the step after it would act on a screen
+// the model has not seen.
+func (g *desktopRunGroup) untilQuiet() {
+	if last := len(g.steps) - 1; g.steps[last].Kind == api.SandboxDesktopStepWait {
+		g.steps[last].UntilQuiet = true
+	}
 }
 
 func desktopRunStep(kind string, a agentstore.SandboxActionArgs) agentstore.SandboxDesktopStep {
