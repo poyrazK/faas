@@ -105,7 +105,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		t.Fatalf("apply layer reference fence: %v", err)
 	}
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
-		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql", "20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
+		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql",
+		// ADR-20261231160000: a checkout may name a branch.
+		"20261231160000100_agent_checkout_branch.sql", "20261231160000200_agent_checkout_branch_validate.sql", "20261231160000300_agent_checkout_branch_swap.sql",
+		"20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 		"20261030205907043_agent_version_pause_during_model_calls.sql",
 		"20261119124526531_agent_capability_policy.sql",
 		"20261031122245453_agent_run_usage.sql", "20261110153935524_sandbox_sessions.sql",
