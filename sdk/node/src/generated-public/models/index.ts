@@ -1222,6 +1222,7 @@ export type { IssueActionRequest } from './IssueActionRequest.js';
 export type { IssueActivity } from './IssueActivity.js';
 export type { IssueAutomaticCapture } from './IssueAutomaticCapture.js';
 export type { IssueBreadcrumb } from './IssueBreadcrumb.js';
+export type { IssueBrowserContext } from './IssueBrowserContext.js';
 export type { IssueCause } from './IssueCause.js';
 export type { IssueCompoundAlertPolicy } from './IssueCompoundAlertPolicy.js';
 export type { IssueCompoundAlertPreview } from './IssueCompoundAlertPreview.js';

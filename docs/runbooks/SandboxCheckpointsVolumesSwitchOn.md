@@ -164,6 +164,26 @@ Required before any account other than the owner's gets the flags.
   that widens the flags.
 - **After:** copy the logs off, then delete the machine and its disks.
 
+## Volume disk on the nodes
+
+Each compute node promises live sessions at most `sandbox_volume_node_budget_gb`
+of volume disk (default 80, ADR-20261230101742), counted at the volumes' full
+size, and only what stays above `sandbox_node_min_free_disk_gb`. A session that
+does not fit waits and is tried again.
+
+- `vmmd_sandbox_volume_claimed_bytes` against `vmmd_sandbox_volume_budget_bytes`
+  shows how full a node is; `vmmd_sandbox_volume_refusals_total` counts the
+  sessions it turned away (`sandbox: no disk for the session's volumes` in
+  vmmd's log says which check refused).
+- Raise the budget only when the node has the disk: budget plus floor must stay
+  below the free space the node cache keeps (15% of the disk).
+- Copies of volumes no session uses stay on the node until agentd deletes them.
+  They count in the used disk, not in the budget.
+
+Before you raise a plan's limits, compare the largest session
+(`LargestSandboxVolumeSessionGB`) and the expected number of them with the
+budget of all nodes together.
+
 ## Off switch
 
 For one account, or everyone, turn the account flags off: their routes and

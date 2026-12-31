@@ -2018,7 +2018,7 @@ var appBoundCredentialDeniedExact = map[string]bool{
 
 var appBoundCredentialDeniedAreas = map[string]bool{
 	"log-drains": true, "mirrors": true, "webhooks": true,
-	"consumers": true, "ai-access-tokens": true, "issue-ingest-tokens": true,
+	"consumers": true, "ai-access-tokens": true, "issue-ingest-tokens": true, "issue-browser-keys": true,
 	"debug": true, "crash-snapshots": true, "forks": true,
 }
 
