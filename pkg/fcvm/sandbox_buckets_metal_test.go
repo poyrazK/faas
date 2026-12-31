@@ -49,6 +49,7 @@ func TestMetalSandboxBucketFolder(t *testing.T) {
 	bucket.Put("dir/hello.txt", []byte("hello\n"))
 	bucket.Put("dir/empty", nil)
 	bucket.Put("big", big)
+	bucket.Put("versioned", []byte(strings.Repeat("a", 5<<20)))
 	const many = 100_000
 	for i := range many {
 		bucket.Put(fmt.Sprintf("many/%06d", i), []byte("x"))
@@ -157,8 +158,6 @@ for p in $(pidof gregale-bucket-mount || pgrep -f gregale-bucket-mount); do grep
 		t.Logf("MEASURED %d names with sizes: %s", many, strings.ReplaceAll(out, "\n", " "))
 	})
 	t.Run("a replaced object", func(t *testing.T) {
-		expect(t, `cat /data/dir/hello.txt`, "hello")
-		bucket.Put("versioned", []byte(strings.Repeat("a", 5<<20)))
 		expect(t, `head -c 1 /data/versioned`, "a")
 		bucket.Put("versioned", []byte(strings.Repeat("b", 5<<20)))
 		// The name is remembered for up to a minute; opening finds the new
@@ -194,6 +193,6 @@ setsid python3 /tmp/slow.py >/tmp/slow.log 2>&1 < /dev/null & sleep 2; test ! -e
 		expect(t, `for i in $(seq 250); do test -s /tmp/slow.sum && break; sleep .1; done; cat /tmp/slow.log /tmp/slow.sum`, bigSum)
 	})
 	t.Run("the folder comes back when its process dies", func(t *testing.T) {
-		expect(t, `kill -9 $(pgrep -f gregale-bucket-mount); for i in $(seq 100); do sleep .1; out=$(cat /data/dir/hello.txt 2>/dev/null) && break; done; echo "$out"`, "hello")
+		expect(t, `kill -9 $(pgrep -f '[g]regale-bucket-mount'); for i in $(seq 100); do sleep .1; out=$(cat /data/dir/hello.txt 2>/dev/null) && break; done; echo "$out"`, "hello")
 	})
 }

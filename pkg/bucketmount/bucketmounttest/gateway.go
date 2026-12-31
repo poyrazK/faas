@@ -33,6 +33,7 @@ type Gateway struct {
 
 type object struct {
 	body     []byte
+	etag     string
 	modified time.Time
 }
 
@@ -43,7 +44,7 @@ func (g *Gateway) Put(key string, body []byte) {
 	if g.objects == nil {
 		g.objects = map[string]object{}
 	}
-	g.objects[key] = object{body: body, modified: time.Unix(1_700_000_000, 0).UTC()}
+	g.objects[key] = object{body: body, etag: etag(body), modified: time.Unix(1_700_000_000, 0).UTC()}
 }
 
 // Delete removes an object.
@@ -93,7 +94,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		w.Header().Set("ETag", etag(o.body))
+		w.Header().Set("ETag", o.etag)
 		http.ServeContent(w, r, "", o.modified, bytes.NewReader(o.body))
 	default:
 		w.WriteHeader(http.StatusBadRequest)
@@ -150,7 +151,7 @@ func (g *Gateway) list(w http.ResponseWriter, q url.Values) {
 			res.CommonPrefixes = append(res.CommonPrefixes, common{encode(name)})
 		} else {
 			o := g.objects[k]
-			res.Contents = append(res.Contents, listed{encode(k), o.modified.Format(time.RFC3339), etag(o.body), len(o.body)})
+			res.Contents = append(res.Contents, listed{encode(k), o.modified.Format(time.RFC3339), o.etag, len(o.body)})
 		}
 	}
 	body, err := xml.Marshal(res)

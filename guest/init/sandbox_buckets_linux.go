@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ const (
 	bucketMountReady = "ready"
 	// bucketHelperOOMScore makes the kernel prefer any customer process.
 	bucketHelperOOMScore = "-900"
+	// bucketHelperMemory is where the helper collects garbage eagerly; its
+	// memory is the session's.
+	bucketHelperMemory   = 96 << 20
 	bucketRestartWait    = time.Second
 	bucketRestartMaxWait = 30 * time.Second
 )
@@ -170,6 +174,7 @@ func runBucketMountHelper(args []string) int {
 	if err := os.WriteFile("/proc/self/oom_score_adj", []byte(bucketHelperOOMScore), 0); err != nil {
 		slog.Warn("bucket folder: oom score", "err", err)
 	}
+	debug.SetMemoryLimit(bucketHelperMemory)
 	refresh := make(chan os.Signal, 1)
 	signal.Notify(refresh, syscall.SIGHUP)
 	client := bucketmount.NewClient(position, api.SandboxBucketReadsInFlight, func(context.Context) (net.Conn, error) {
