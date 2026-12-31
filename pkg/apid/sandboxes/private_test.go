@@ -143,7 +143,8 @@ func TestSandboxPrivateNetworkingNeedsTheAccountsFlag(t *testing.T) {
 		"apps":             {`{"preset":"codex","private":{"apps":[{"app":"billing"}]}}`, true},
 		"callers":          {`{"preset":"codex","private":{"callers":[{"app":"billing"}]}}`, true},
 		"group":            {`{"preset":"codex","private":{"group":"eval-7","name":"db"}}`, true},
-		"with a connector": {`{"preset":"codex","private":{"apps":[{"app":"billing"}],"connectors":[{"connector":"office"}]}}`, true},
+		"with a connector": {`{"preset":"codex","private":{"apps":[{"app":"billing"}],"connectors":[{"connector":"office","services":["db"]}]}}`, true},
+		"only a connector": {`{"preset":"codex","private":{"connectors":[{"connector":"office","services":["db"]}]}}`, false},
 		"no private":       {`{"preset":"codex"}`, false},
 		"empty":            {`{"preset":"codex","private":{}}`, false},
 	} {
