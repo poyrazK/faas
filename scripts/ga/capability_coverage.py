@@ -222,7 +222,7 @@ RULES = [
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
     # Agents on any site (ADR-20261223163000).
-    (r"^add-agent-to-site$|^sitelearn$", "Gregale Agents"),
+    (r"^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
     (r"agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),

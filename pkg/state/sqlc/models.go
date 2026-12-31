@@ -26067,6 +26067,38 @@ type WarmHint struct {
 	WrittenAt pgtype.Timestamptz
 }
 
+type WebAgent struct {
+	AppID         pgtype.UUID
+	Hosted        bool
+	Revision      int64
+	Settings      []byte
+	PagesRevision int64
+	SiteUrl       string
+	SiteMore      bool
+	SiteReadAt    pgtype.Timestamptz
+	ReadsHour     pgtype.Timestamptz
+	Reads         int32
+	SeenRevision  pgtype.Int8
+	SeenAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type WebAgentPage struct {
+	AppID    pgtype.UUID
+	Position int32
+	Url      string
+	Title    string
+	Text     string
+}
+
+type WebAgentVersion struct {
+	AppID     pgtype.UUID
+	Revision  int64
+	Settings  []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type WebhookDelivery struct {
 	Provider   string
 	DeliveryID string
