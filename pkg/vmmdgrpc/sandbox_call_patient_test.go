@@ -45,6 +45,9 @@ func TestSandboxCallConnectsPatientlyUnlessPassive(t *testing.T) {
 			if _, err := sandboxCall(t, newExecutionClient(t, vmm), sandboxStart(t, "sbx-1", tc.req)); err != nil {
 				t.Fatal(err)
 			}
+			if tc.req.Op == sandboxproto.OpFileWatch {
+				<-watchStarted // Other tests share it.
+			}
 			if vmm.short.Load() != tc.short || vmm.patient.Load() != tc.patient {
 				t.Fatalf("%d short dials and %d patient ones, want %d and %d", vmm.short.Load(), vmm.patient.Load(), tc.short, tc.patient)
 			}
