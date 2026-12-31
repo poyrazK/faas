@@ -156,6 +156,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/incidents/{id}/notes":       true,
 
 	"POST /v1/events":                                                        true, // ADR 20261205221000: ingest-key auth from customer backends and browsers, not the account Bearer Client.
+	"POST /v1/issue-events/browser":                                          true, // ADR-20261230093736: browser-key auth from web pages, not the account Bearer Client.
 	"GET /v1/apps/{slug}/entities/connect":                                   true, // WebSocket frames require the durable-session transport, not Client.do.
 	"GET /v1/apps/{slug}/entities/session-connect":                           true, // Browser grant subprotocol and Origin authentication, not Bearer HTTP.
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
@@ -359,6 +360,17 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261224150000: the internal customer-outreach capability.
+	"GET /v1/account/customer-outreach":                                true,
+	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
+	"PUT /v1/account/customer-outreach/keys/{app}":                     true,
+	"DELETE /v1/account/customer-outreach/keys/{app}":                  true,
+	"GET /v1/account/customer-outreach/messages":                       true,
+	"GET /v1/account/customer-outreach/messages/{message_id}":          true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/approve": true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/dismiss": true,
+	"PUT /v1/account/platform-tenants/{id}/outreach-stop":              true,
+	"DELETE /v1/account/platform-tenants/{id}/outreach-stop":           true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	"GET /v1/agent-offers":                                                   true,
 	"GET /v1/agent-offers/{agent}":                                           true,
@@ -387,6 +399,9 @@ var routeExclude = map[string]bool{
 	"GET /v1/platform-tenant-self/agent-runs/{id}/outputs/files/{name...}":   true,
 	"POST /v1/platform-tenant-self/agents/{agent}/runs":                      true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                        true,
+	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
+	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                 true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}":  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
@@ -509,11 +524,22 @@ var routeExclude = map[string]bool{
 	"GET /v1/browser-run-schedules":                                       true,
 	"GET /v1/browser-run-schedules/{name}":                                true,
 	"DELETE /v1/browser-run-schedules/{name}":                             true,
+	"POST /v1/desktop-run-batches":                                        true, // ADR-20261215080439 amendment 10, dark behind FAAS_SANDBOX_DESKTOP_BATCHES
+	"GET /v1/desktop-run-batches":                                         true,
+	"GET /v1/desktop-run-batches/{id}":                                    true,
+	"POST /v1/desktop-run-batches/{id}/cancel":                            true,
+	"PUT /v1/desktop-run-schedules/{name}":                                true,
+	"GET /v1/desktop-run-schedules":                                       true,
+	"GET /v1/desktop-run-schedules/{name}":                                true,
+	"DELETE /v1/desktop-run-schedules/{name}":                             true,
 	"GET /v1/sandboxes/{id}/runs":                                         true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}":                                true,
 	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":                        true,
 	"GET /v1/sandboxes/{id}/runs/{run_id}/files/{name...}":                true, // amendment 8
 	"GET /v1/sandboxes/{id}/egress":                                       true,
+	"GET /v1/sandboxes/{id}/egress/suggestion":                            true,
+	"GET /v1/sandboxes/{id}/traffic":                                      true,
+	"GET /v1/sandboxes/{id}/traffic/refusals":                             true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
 	"GET /v1/sandbox-preview-policy":                                      true,
@@ -612,6 +638,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs":                                              true,
 	"GET /v1/agent-runs/{id}":                                         true,
 	"DELETE /v1/agent-runs/{id}":                                      true,
+	"POST /v1/agent-runs/{id}/winner":                                 true,
 	"GET /v1/agent-runs/{id}/events":                                  true,
 	"GET /v1/agent-runs/{id}/events/{seq}/content":                    true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":              true,
@@ -1450,6 +1477,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications":                           "CreateOrgProjectEnvironmentQualification",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promote":                                  "PromoteOrgProjectEnvironment",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback":          "RollbackOrgProjectEnvironmentPromotion",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":            "ResumeOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/abort":             "ControlOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover":           "ControlOrgProjectEnvironmentPromotion",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration": "RecoverOrgProjectEnvironmentPromotionMigration",
@@ -1837,6 +1865,9 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/issue-ingest-tokens":                                 "CreateIssueIngestToken",
 	"GET /v1/apps/{slug}/issue-ingest-tokens":                                  "ListIssueIngestTokens",
 	"DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}":                    "RevokeIssueIngestToken",
+	"POST /v1/apps/{slug}/issue-browser-keys":                                  "CreateIssueBrowserKey",
+	"GET /v1/apps/{slug}/issue-browser-keys":                                   "ListIssueBrowserKeys",
+	"DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}":                       "RevokeIssueBrowserKey",
 	"GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}":                    "GetRuntimeConfigRestartStatus",
 	"GET /v1/projects/{slug}/environments/{environment}/gitops":                "GetEnvironmentGitOps",
 	"POST /v1/projects/{slug}/environments/{environment}/gitops/source":        "CreateEnvironmentGitSource",
@@ -2266,6 +2297,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/{id}/plan-mandate":                        "AgentConnectionPlanMandate",
+	"PUT /v1/agent-connections/{id}/plan-mandate":                        "SetAgentConnectionPlanMandate",
+	"DELETE /v1/agent-connections/{id}/plan-mandate":                     "ClearAgentConnectionPlanMandate",
+	"POST /v1/agent-connections/self/plan-upgrade":                       "AgentUpgradePlan",
 	"GET /v1/agent-connections/self/limits":                              "AgentConnectionLimits",
 	"GET /v1/agent-connections/{id}/limits":                              "AgentConnectionLimits",
 	"PUT /v1/agent-connections/{id}/limits":                              "SetAgentConnectionLimits",
@@ -3868,6 +3903,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/safe-deploy":                                                                                                "ApplyProjectPlan",
 	"POST /v1/projects/{slug}/deployment-readiness":                                                                                "CheckProjectDeployment",
 	"POST /v1/projects/{slug}/environments/{environment}/promotion-preview":                                                        "PreviewProjectEnvironmentPromotionSecrets",
+	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":                                            "ResumeProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/abort":                                             "ControlProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover":                                           "ControlProjectEnvironmentPromotion",
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/recover-migration":                                 "RecoverProjectEnvironmentPromotionMigration",

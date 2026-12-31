@@ -34,6 +34,7 @@ type RunStore interface {
 	ActiveSandboxDesktopRun(ctx context.Context, sessionID string) (string, error)
 	SandboxDesktopRunIntegration(ctx context.Context, accountID, integrationID string) (string, bool, error)
 	BrowserSessionThread(ctx context.Context, accountID, id string) (agentstore.SandboxThread, error)
+	RetainSandboxSnapshot(ctx context.Context, accountID, id string, until time.Time) error
 }
 
 // runRequestMaxBytes bounds a run request: the goal and the schema.

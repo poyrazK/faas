@@ -50,6 +50,8 @@ type SandboxDesktopRunJob struct {
 	// FilesMode is where a one-call desktop run leaves files
 	// (ADR-20261215080439 amendment 8), empty when it keeps none.
 	FilesMode string
+	// InputFiles are the files its desktop started with (amendment 9).
+	InputFiles []string
 	// Replay is the steps of a recipe the run repeats (ADR-20261226090000);
 	// ReplayStop is where the repeat ended, nil while it goes on. SkipAnswer
 	// ends the run after the last step without a model call.
@@ -247,7 +249,7 @@ func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopR
 		}
 	}
 	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps,
-		View: job.View, Confirm: job.Confirm, StartURL: job.StartURL, FilesMode: job.FilesMode, Replay: job.ReplayStop}
+		View: job.View, Confirm: job.Confirm, StartURL: job.StartURL, FilesMode: job.FilesMode, InputFiles: job.InputFiles, Replay: job.ReplayStop}
 	build, parse, path := desktoprun.Request, desktoprun.ParseResponse, "/v1/messages"
 	if integration.AIProvider == api.OutboundAIProviderOpenAI {
 		// Amendment 3: OpenAI's computer tool through the Responses API.

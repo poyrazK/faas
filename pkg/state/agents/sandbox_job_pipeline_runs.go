@@ -25,6 +25,10 @@ type SandboxPipelineSource struct {
 	Repository     string `json:"repository"`
 	InstallationID int64  `json:"installation_id"`
 	HeadSHA        string `json:"head_sha"`
+	// Definition and RepositoryID find the trigger. A locked plan leaves them out,
+	// because the trigger may change while the pipeline runs.
+	Definition   string `json:"-"`
+	RepositoryID int64  `json:"-"`
 }
 
 // PullRequestRun returns the parts of the source that scope a concurrency
@@ -52,6 +56,7 @@ func (s *Store) SandboxPipelineSource(ctx context.Context, account, runID string
 	return &SandboxPipelineSource{
 		SandboxJobPullRequestLink: SandboxJobPullRequestLink{RunID: row.ID, Number: row.PullNumber, Branch: row.Branch, Generation: int(row.Generation)},
 		Event:                     row.Event, Repository: row.Repository, InstallationID: row.InstallationID, HeadSHA: row.HeadSha,
+		Definition: row.Definition, RepositoryID: row.RepositoryID,
 	}, nil
 }
 

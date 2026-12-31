@@ -23,6 +23,9 @@ func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string
 // JobCommandEnv exposes jobCommandEnv to sandboxes_test.
 var JobCommandEnv = jobCommandEnv
 
+// StageGitHubEvent exposes stageGitHubEvent to sandboxes_test.
+var StageGitHubEvent = stageGitHubEvent
+
 // RerunGitHubEvent exposes rerunGitHubEvent to sandboxes_test.
 var RerunGitHubEvent = rerunGitHubEvent
 
@@ -54,3 +57,8 @@ func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duratio
 
 // VolumeReadsHeld is how many of apid's volume reads are held.
 func (h *Handler) VolumeReadsHeld() int { return len(h.volumeReads.slots) }
+
+const (
+	ToolSecretNoTools = toolSecretNoTools
+	ToolSecretScript  = toolSecretScript
+)

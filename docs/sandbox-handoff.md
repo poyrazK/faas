@@ -81,12 +81,18 @@ for example, stays there.
 
 ### Commits
 
-Commits come back only if the sandbox could fetch your repository. That needs
-all of these:
+The sandbox starts from your last commit, without the older history. It fetches
+what it can from `origin`. If it cannot, because the repository is private or
+has no `origin`, the command sends that commit from your computer. Your Git
+login is not sent, so Claude cannot push or fetch there.
+
+Commits come back only if all of these hold:
 
 - You handed off the repository's top directory, not a directory inside it.
-- Its `origin` can be fetched without signing in. A private repository cannot.
 - You did not use `--git=false`.
+- If the commit was sent from your computer: it is at most 256 MB packed and
+  holds no file that your ignore files keep out of the sandbox. The command
+  says so when it sends only the files.
 
 Otherwise only the files come back, and closing the sandbox deletes the commits
 made there. Commits on other branches in the sandbox stay there too; the command

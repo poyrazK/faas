@@ -73,14 +73,14 @@ func (s *server) scheduleProviderPlanChange(w http.ResponseWriter, r *http.Reque
 			api.WriteProblem(w, s.endingSubscriptionProblem(r.Context(), acct, billingAcct))
 		case errors.Is(err, billing.ErrPaymentAuthenticationRequired):
 			prob := api.ErrPaymentAuthenticationRequired(plan)
-			prob.BillingPortalURL = s.billingPortalURLForProvider(r.Context(), billingAcct)
+			s.attachBillingPortal(r.Context(), prob, billingAcct)
 			api.WriteProblem(w, prob)
 		case upgrade && errors.Is(err, billing.ErrPaymentDeclined):
 			prob := &api.Problem{
 				Status: http.StatusPaymentRequired, Code: api.CodePayment, Title: "Upgrade not charged",
 				Detail: "the card on file was declined for the upgrade to " + string(plan) + "; nothing was charged and the current plan remains active; update the payment method in the billing portal and try again",
 			}
-			prob.BillingPortalURL = s.billingPortalURLForProvider(r.Context(), billingAcct)
+			s.attachBillingPortal(r.Context(), prob, billingAcct)
 			api.WriteProblem(w, prob)
 		case upgrade:
 			// Polar applies an upgrade only when its prorated charge succeeds.
@@ -88,7 +88,7 @@ func (s *server) scheduleProviderPlanChange(w http.ResponseWriter, r *http.Reque
 				Status: http.StatusPaymentRequired, Code: api.CodePayment, Title: "Upgrade not charged",
 				Detail: "the billing provider could not charge the upgrade to " + string(plan) + "; update the payment method in the billing portal and try again; the current plan remains active",
 			}
-			prob.BillingPortalURL = s.billingPortalURLForProvider(r.Context(), billingAcct)
+			s.attachBillingPortal(r.Context(), prob, billingAcct)
 			api.WriteProblem(w, prob)
 		default:
 			api.WriteProblem(w, api.NewProblem(http.StatusBadGateway,

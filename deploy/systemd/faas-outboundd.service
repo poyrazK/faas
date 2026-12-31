@@ -14,13 +14,14 @@ Restart=on-failure
 RestartSec=2s
 WatchdogSec=60s
 Slice=faas-cp.slice
-MemoryMax=512M
+MemoryMax=768M
 OOMPolicy=continue
 CapabilityBoundingSet=
 AmbientCapabilities=
 EnvironmentFile=-/etc/faas/compute-db.env
 EnvironmentFile=-/etc/faas/secrets/outboundd/outboundd.env
 EnvironmentFile=-/etc/faas/otel.env
+Environment=GOMEMLIMIT=384MiB
 Environment=FAAS_FLEET_AGE_IDENTITY_PATH=%d/faas_fleet_age_identity
 Environment=FAAS_WORKFLOW_OUTBOUND_ENABLED=1
 Environment=FAAS_OUTBOUNDD_CACHE_SNAPSHOT_DIR=/run/faas-outboundd

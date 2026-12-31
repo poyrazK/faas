@@ -66,7 +66,7 @@ func (s *server) afterEnvBatch(r *http.Request, account state.Account, app state
 		current = err == nil && len(rows) == 1 && rows[0].Revision == response.ConfigChange.Revision
 	}
 	for _, key := range response.UpdatedKeys {
-		if current && s.runtimeBool(runtimeConfigDataPlacement, s.dataPlacementEnabled) {
+		if current && s.capturesUpstreams(account, app) {
 			if err := s.runEnvClassifier(r.Context(), account, app, scope, key, request.Values[key]); err != nil {
 				s.log.Warn("env batch classification failed", "app", app.Slug, "key", key)
 			}

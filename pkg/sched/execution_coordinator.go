@@ -153,6 +153,9 @@ type ExecutionCoordinator struct {
 	fairCursor       string
 	fairClassCursors map[api.ExecutionClass]string
 	admitter         ExecutionAdmitter
+	restartNotices   *RestartNotices
+	restartNodeID    string
+	restartNodes     activeNodeLister
 }
 
 // ExecutionClaimRequestResolver supplies the trusted machine envelope for a
@@ -521,7 +524,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 	}
 	defer release()
 	restoreStarted = c.now()
-	session, restoreErr := c.backend.Restore(workCtx, request)
+	session, restoreErr := c.restoreExecution(workCtx, request)
 	c.observeExecutionPhase(claim.Runtime, "restore", restoreStarted)
 	if restoreErr != nil || session == nil {
 		c.recordExecutionFailure(claim.Runtime, "restore")

@@ -89,26 +89,30 @@ type DeliveryResult struct {
 	URL        string
 }
 
+// enterRun moves a run out of running, fenced as its caller holds it.
+type enterRun struct {
+	verifying, delivering func() (int64, error)
+}
+
 // beginDelivering moves a run that succeeded into delivering when its
 // version declares deliveries, writing its outputs and its deliveries. It
-// reports false, changing nothing, when the run has nothing to deliver.
-// enter moves the run to delivering, fenced as its caller holds it.
-func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID string, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter func() (int64, error)) (bool, error) {
+// reports false when the run has nothing to deliver. A run
+// with required outcome checks waits for them first, and reports true.
+func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID string, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter enterRun) (bool, error) {
 	if f.State != StateSucceeded {
 		return false, nil
 	}
-	plan, err := s.q.GetAgentRunDeliveryPlan(ctx, tx, sqlc.GetAgentRunDeliveryPlanParams{RunID: runID, AccountID: accountID})
+	plan, declared, err := s.deliveryPlan(ctx, tx, accountID, runID)
 	if err != nil {
-		return false, fmt.Errorf("read delivery plan: %w", err)
+		return false, err
 	}
-	var declared []Delivery
-	if err := json.Unmarshal(plan.Deliveries, &declared); err != nil {
-		return false, fmt.Errorf("decode deliveries: %w", err)
+	if verifying, err := s.beginVerifying(ctx, tx, accountID, runID, plan, f, outputs, enter.verifying); err != nil || verifying {
+		return verifying, err
 	}
 	if len(declared) == 0 {
 		return false, nil
 	}
-	n, err := enter()
+	n, err := enter.delivering()
 	if err := fenced(n, err, "enter delivering"); err != nil {
 		return false, err
 	}
@@ -118,6 +122,27 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 	if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
 		return false, fmt.Errorf("store outputs: %w", err)
 	}
+	return true, s.insertDeliveries(ctx, tx, accountID, runID, plan, declared, f)
+}
+
+// deliveryPlan reads what a succeeded run does next: its version's checks and
+// deliveries, and the run's own fields they use.
+func (s *Store) deliveryPlan(ctx context.Context, tx pgx.Tx, accountID, runID string) (sqlc.GetAgentRunDeliveryPlanRow, []Delivery, error) {
+	plan, err := s.q.GetAgentRunDeliveryPlan(ctx, tx, sqlc.GetAgentRunDeliveryPlanParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return plan, nil, fmt.Errorf("read delivery plan: %w", err)
+	}
+	var declared []Delivery
+	if err := json.Unmarshal(plan.Deliveries, &declared); err != nil {
+		return plan, nil, fmt.Errorf("decode deliveries: %w", err)
+	}
+	return plan, declared, nil
+}
+
+// insertDeliveries writes a delivering run's deliveries, and ends the run if
+// none of them is left to do. It uses only f's result, files and
+// DeliveriesOff.
+func (s *Store) insertDeliveries(ctx context.Context, tx pgx.Tx, accountID, runID string, plan sqlc.GetAgentRunDeliveryPlanRow, declared []Delivery, f Finish) error {
 	for i, d := range declared {
 		row := deliveryRow(accountID, runID, i, d, plan, f)
 		if f.DeliveriesOff {
@@ -125,10 +150,10 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 			row.OutcomeMessage = optText("this agentd replica does not deliver")
 		}
 		if err := s.q.InsertAgentDelivery(ctx, tx, row); err != nil {
-			return false, fmt.Errorf("insert delivery: %w", err)
+			return fmt.Errorf("insert delivery: %w", err)
 		}
 	}
-	return true, s.settle(ctx, tx, runID)
+	return s.settle(ctx, tx, runID)
 }
 
 // deliveryRow is the pending row of one declared delivery, or a finished

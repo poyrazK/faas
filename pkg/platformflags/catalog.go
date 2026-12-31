@@ -134,6 +134,9 @@ const (
 	// AgentMissionModelStop lets the AI gateway refuse model calls of a
 	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
 	AgentMissionModelStop = "agent_mission_model_stop"
+	// AgentTeams lets a gregale.yaml declare agent teams and start them
+	// (ADR-20261229103500).
+	AgentTeams = "agent_teams"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -248,6 +251,9 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// AgentPlanPurchase releases plan mandates and an agent's own plan
+	// upgrade (ADR-20261225143614).
+	AgentPlanPurchase = "agent_plan_purchase"
 	// MCPServerStatus releases a sold MCP server's status (availability,
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
@@ -823,6 +829,16 @@ var catalog = []Spec{
 		Parent:      "agents",
 	},
 	{
+		Key:         AgentTeams,
+		Label:       "Agent teams",
+		Description: "Let a gregale.yaml declare teams of hosted agents (teams), released and rolled back with the app, and start one with gregale agent team run. Starting a team creates a mission with its workers and tasks; planner tasks add tasks, and a check sends rejected work back for a limited number of rounds before it asks a person. Needs the agents-as-code capability, agent_missions, agent_mission_tasks and agent_mission_workers too. Off, the teams key is refused as unknown and no team starts; missions already started go on.",
+		ADR:         "ADR-20261229103500",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
 		Key:         AgentDirectory,
 		Label:       "Agent directory",
 		Description: "Let hosted agent threads find other agents in their account and organization by the card each declares under agent.card in gregale.yaml (gregale_find_agent, GET /v1/agent-directory), and hand work to one of an agent's skills, with the handoff's context checked against the skill's input schema. Needs the agents capability too. Off, gregale_find_agent answers that the directory is unavailable, handoffs refuse a skill, and the routes do not exist; cards are still stored with deployments.",
@@ -1241,6 +1257,16 @@ var catalog = []Spec{
 		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
 			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
 		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   AgentPlanPurchase,
+		Label: "Agent plan purchase",
+		Description: "Let a person allow one agent to upgrade the account's plan up to a ceiling, and let agents ask to upgrade it. " +
+			"Off, the plan mandate and agent upgrade routes answer 404; stored mandates stay but let nothing through.",
+		ADR:        "ADR-20261225143614",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

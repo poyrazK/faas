@@ -60,7 +60,19 @@ func verifyCloneValuePublicationTx(ctx context.Context, tx pgx.Tx, op ProjectEnv
 	if err != nil {
 		return err
 	}
-	return validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{Postgres: postgres, Objects: objects, Restored: restored, ValueTransforms: transforms})
+	proveBuckets := func() error {
+		published := op
+		published.Resources = resources
+		return proveCloneBucketPublication(op, resources, records,
+			func(views []ProjectEnvironmentCloneBindings, request ProjectEnvironmentCloneObjectCredentialRequest) error {
+				return validateCloneCredentialBucketTx(ctx, tx, published, views, request)
+			},
+			func(sourceID string) (ProjectEnvironmentCloneObjectCredentialPreparation, error) {
+				return cloneObjectCredentialPreparationDB(ctx, tx, published, sourceID)
+			})
+	}
+	return validateCloneValuePublication(op, resources, records, targets, projectCloneManagedValuePreparations{
+		Postgres: postgres, Objects: objects, Restored: restored, ValueTransforms: transforms, ProveBuckets: proveBuckets})
 }
 
 func cloneValueTransformsTx(ctx context.Context, tx pgx.Tx, operationID string) (map[string]string, error) {
