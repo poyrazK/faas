@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.edge_rule_waf_action_mode import EdgeRuleWAFActionMode, check_edge_rule_waf_action_mode
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.edge_waf_field_exclusion import EdgeWAFFieldExclusion
+
 
 T = TypeVar("T", bound="EdgeRuleWAFAction")
 
@@ -35,6 +39,8 @@ class EdgeRuleWAFAction:
     """Inbound anomaly score at which a request counts as a detection (one critical match scores 5)."""
     exclude_rule_ids: list[int] | Unset = UNSET
     """CRS rule IDs left out of scoring on this route, for known false positives."""
+    exclude_fields: list[EdgeWAFFieldExclusion] | Unset = UNSET
+    """CRS rules left out of scoring for one request field, on one path. Narrower than exclude_rule_ids."""
     inspect_body_bytes: int | Unset = 8192
     """Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values
     use more of the app's inspection budget."""
@@ -58,6 +64,13 @@ class EdgeRuleWAFAction:
         if not isinstance(self.exclude_rule_ids, Unset):
             exclude_rule_ids = self.exclude_rule_ids
 
+        exclude_fields: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.exclude_fields, Unset):
+            exclude_fields = []
+            for exclude_fields_item_data in self.exclude_fields:
+                exclude_fields_item = exclude_fields_item_data.to_dict()
+                exclude_fields.append(exclude_fields_item)
+
         inspect_body_bytes = self.inspect_body_bytes
 
         graphql_paths: list[str] | Unset = UNSET
@@ -75,6 +88,8 @@ class EdgeRuleWAFAction:
             field_dict["anomaly_threshold"] = anomaly_threshold
         if exclude_rule_ids is not UNSET:
             field_dict["exclude_rule_ids"] = exclude_rule_ids
+        if exclude_fields is not UNSET:
+            field_dict["exclude_fields"] = exclude_fields
         if inspect_body_bytes is not UNSET:
             field_dict["inspect_body_bytes"] = inspect_body_bytes
         if graphql_paths is not UNSET:
@@ -84,6 +99,8 @@ class EdgeRuleWAFAction:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.edge_waf_field_exclusion import EdgeWAFFieldExclusion
+
         d = dict(src_dict)
         _mode = d.pop("mode", UNSET)
         mode: EdgeRuleWAFActionMode | Unset
@@ -98,6 +115,15 @@ class EdgeRuleWAFAction:
 
         exclude_rule_ids = cast(list[int], d.pop("exclude_rule_ids", UNSET))
 
+        _exclude_fields = d.pop("exclude_fields", UNSET)
+        exclude_fields: list[EdgeWAFFieldExclusion] | Unset = UNSET
+        if _exclude_fields is not UNSET:
+            exclude_fields = []
+            for exclude_fields_item_data in _exclude_fields:
+                exclude_fields_item = EdgeWAFFieldExclusion.from_dict(exclude_fields_item_data)
+
+                exclude_fields.append(exclude_fields_item)
+
         inspect_body_bytes = d.pop("inspect_body_bytes", UNSET)
 
         graphql_paths = cast(list[str], d.pop("graphql_paths", UNSET))
@@ -107,6 +133,7 @@ class EdgeRuleWAFAction:
             paranoia_level=paranoia_level,
             anomaly_threshold=anomaly_threshold,
             exclude_rule_ids=exclude_rule_ids,
+            exclude_fields=exclude_fields,
             inspect_body_bytes=inspect_body_bytes,
             graphql_paths=graphql_paths,
         )

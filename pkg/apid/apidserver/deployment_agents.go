@@ -21,7 +21,11 @@ import (
 )
 
 // bridgeAgentPinner is server.deploymentAgents, as the GitHub bridge calls it.
-type bridgeAgentPinner func(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem)
+type bridgeAgentPinner func(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (agentPins, *api.Problem)
+
+// agentPins are the agents and teams a deployment pins. Nil carries the
+// released ones forward.
+type agentPins struct{ versions, teams json.RawMessage }
 
 // agentsAsCodeCapability is a sub-feature of the agents capability: agents may
 // be released to an account that cannot declare them yet.
@@ -35,27 +39,31 @@ func (s *server) agentSDKAllowed(acct state.Account) bool {
 	return s.capGate == nil || s.capGate.Enabled(agentSDKCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
 }
 
-// declaredAgents reports whether acct may declare agents, and in code.
-func (s *server) declaredAgents(acct state.Account) (declared, code bool) {
-	return s.agentsAsCodeAllowed(acct), s.agentSDKAllowed(acct)
-}
-
 // agentsAsCodeAllowed reports whether acct may declare agents in gregale.yaml.
 func (s *server) agentsAsCodeAllowed(acct state.Account) bool {
 	return s.capGate == nil || s.capGate.Enabled(agentsAsCodeCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
 }
 
-func (s *server) manifestAgents(acct state.Account) manifestAgents {
-	declared, code := s.declaredAgents(acct)
-	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: declared, code: code}
+// declaredAgentsAllowed reports whether acct may declare agents in
+// gregale.yaml, write them in code, and declare teams of them
+// (ADR-20261229103500) in an app of the organization orgID, as the team routes
+// decide it.
+func (s *server) declaredAgentsAllowed(acct state.Account, orgID string) (agents, code, teams bool) {
+	agents = s.agentsAsCodeAllowed(acct)
+	return agents, s.agentSDKAllowed(acct), agents && s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, state.App{OrgID: orgID}))
 }
 
-func (b *githubdBridge) manifestAgents(acct state.Account) manifestAgents {
-	allowed := manifestAgents{steps: b.agentSteps != nil && b.agentSteps(acct)}
-	if b.declaredAgents != nil {
-		allowed.declared, allowed.code = b.declaredAgents(acct)
+func (s *server) manifestAgents(acct state.Account, orgID string) manifestAgents {
+	declared, code, teams := s.declaredAgentsAllowed(acct, orgID)
+	return manifestAgents{steps: s.agentStepsAllowed(acct), declared: declared, code: code, teams: teams}
+}
+
+func (b *githubdBridge) manifestAgents(acct state.Account, orgID string) manifestAgents {
+	out := manifestAgents{steps: b.agentSteps != nil && b.agentSteps(acct)}
+	if b.agentsAsCode != nil {
+		out.declared, out.code, out.teams = b.agentsAsCode(acct, orgID)
 	}
-	return allowed
+	return out
 }
 
 // deploymentAgents returns the agent versions a deployment of m pins
@@ -66,10 +74,10 @@ func (b *githubdBridge) manifestAgents(acct state.Account) manifestAgents {
 // A preview app's agents belong to its production app, so merging the change
 // reuses the version the preview made. The pins stay on the preview app's
 // deployment, where they never become the production app's live version.
-func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
+func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app state.App, scope string, m *gregalemanifest.Manifest) (agentPins, *api.Problem) {
 	target := agentstore.DeployTarget{AppID: app.ID, Scope: scope}
 	if app.PlatformTenantRequired && declaresAgentTriggers(m) {
-		return nil, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
+		return agentPins{}, api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest",
 			agents.TenantTriggersRefused)
 	}
 	if target.Scope == "" {
@@ -79,12 +87,21 @@ func (s *server) deploymentAgents(ctx context.Context, acct state.Account, app s
 		parent, err := s.store.AppBySlug(ctx, app.PreviewOfSlug)
 		if err != nil || parent.AccountID != app.AccountID {
 			s.log.Warn("agents: read the preview's production app", "app_id", app.ID, "err", err)
-			return nil, api.ErrCapacity("could not read the preview's production app")
+			return agentPins{}, api.ErrCapacity("could not read the preview's production app")
 		}
 		target = agentstore.DeployTarget{AppID: parent.ID, Scope: api.DefaultEnvScope, Preview: true}
 	}
-	pins, prob := s.agentAPI.ResolveDeployment(ctx, acct, target, m)
-	if prob != nil || m == nil || len(m.Agents) == 0 {
+	var pins agentPins
+	var prob *api.Problem
+	if pins.versions, prob = s.agentAPI.ResolveDeployment(ctx, acct, target, m); prob != nil {
+		return pins, prob
+	}
+	// A preview's teams stay its own: nothing is managed by name across apps.
+	// It never starts one from a trigger, and has no endpoints to look up.
+	if m != nil && app.PreviewOfSlug != "" {
+		m = m.WithoutTeamTriggers()
+	}
+	if pins.teams, prob = s.agentAPI.ResolveTeams(ctx, acct, app.ID, m); prob != nil || m == nil || len(m.Agents) == 0 {
 		return pins, prob
 	}
 	return pins, s.agentAPI.BuildSourceImages(ctx, acct, m)
@@ -123,7 +140,8 @@ func settleAgentsOnlyApp(ctx context.Context, store any, app state.App, m *grega
 }
 
 func declaresAgentTriggers(m *gregalemanifest.Manifest) bool {
-	return m != nil && slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return len(a.Triggers) > 0 })
+	return m != nil && (slices.ContainsFunc(m.Agents, func(a gregalemanifest.AgentConfig) bool { return len(a.Triggers) > 0 }) ||
+		slices.ContainsFunc(m.Teams, func(t gregalemanifest.TeamConfig) bool { return len(t.Triggers) > 0 }))
 }
 
 // resolveSourceAgents loads the prompts the manifest's agents name from the

@@ -39,6 +39,9 @@ type sandboxDiskFloor struct {
 	// reserved is the disk promised to live code runs, which their sparse
 	// drives do not take from the filesystem until they write (run_disk.go).
 	reserved func() int64
+	// volumes is what live sessions may still write to their volumes
+	// (CountVolumeDisk).
+	volumes func() int64
 }
 
 func (f *sandboxDiskFloor) bytes() int64 {
@@ -48,6 +51,9 @@ func (f *sandboxDiskFloor) bytes() int64 {
 	}
 	if floor > 0 && f.reserved != nil {
 		floor += f.reserved()
+	}
+	if floor > 0 && f.volumes != nil {
+		floor += f.volumes()
 	}
 	return floor
 }

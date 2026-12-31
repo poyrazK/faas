@@ -111,6 +111,9 @@ type ReadEvent struct {
 	// Source names how a run created by this event is keyed; empty is a
 	// caller's header.
 	Source string
+	// Rules are the rules an inject event added for the call's task. Each is
+	// recorded once in a run.
+	Rules []agentcontext.PinnedFile
 }
 
 // RecordRead records a context read, index or search under the run key.
@@ -153,8 +156,33 @@ func (s *Store) RecordRead(ctx context.Context, accountID, runKey string, ev Rea
 				return err
 			}
 		}
-		return s.event(ctx, tx, run.ID, ev.Kind, resID, ev.Package, ev.Version, ev.Path)
+		if err := s.event(ctx, tx, run.ID, ev.Kind, resID, ev.Package, ev.Version, ev.Path); err != nil || len(ev.Rules) == 0 {
+			return err
+		}
+		known, err := s.injectedRules(ctx, tx, run.ID)
+		if err != nil {
+			return err
+		}
+		for _, r := range ev.Rules {
+			if known[pathRef(r.Package, r.Version, r.Path)] {
+				continue
+			}
+			if err := s.event(ctx, tx, run.ID, ev.Kind, resID, r.Package, r.Version, r.Path); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// injectedRules are the rules a run got for its task, by fileRef.
+func (s *Store) injectedRules(ctx context.Context, db sqlc.DBTX, runID pgtype.UUID) (map[string]bool, error) {
+	rows, err := s.q.InjectedRules(ctx, db, runID)
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		out[pathRef(r.Package, int(r.Version), r.Path)] = true
+	}
+	return out, err
 }
 
 // event appends one event, or nothing once the run holds
@@ -493,14 +521,17 @@ func (s *Store) unread(ctx context.Context, accountID string, row sqlc.ListRunsR
 }
 
 // injectedFiles are the files injection sent on the run, by fileRef. An inject
-// event names a resolution, not its files: every pinned one was sent. A run
-// can also inject resolutions other than its own (pinned) that share files with it.
+// event without a path names a resolution, not its files: every pinned one was
+// sent. One with a path names a rule that was added. A run can also inject resolutions other than its own (pinned) that share files with it.
 func (s *Store) injectedFiles(ctx context.Context, accountID string, runID pgtype.UUID, pinned api.AgentContextResolution) (map[string]bool, error) {
 	ids, err := s.q.InjectedResolutions(ctx, s.pool, runID)
 	if err != nil {
 		return nil, err
 	}
-	sent := map[string]bool{}
+	sent, err := s.injectedRules(ctx, s.pool, runID)
+	if err != nil {
+		return nil, err
+	}
 	for _, resID := range ids {
 		res := pinned
 		if key := idString(resID); key != pinned.ID {
@@ -519,8 +550,10 @@ func (s *Store) injectedFiles(ctx context.Context, accountID string, runID pgtyp
 	return sent, nil
 }
 
-func fileRef(f api.AgentContextResolvedFile) string {
-	return fmt.Sprintf("%s@%d/%s", f.Package, f.Version, f.Path)
+func fileRef(f api.AgentContextResolvedFile) string { return pathRef(f.Package, f.Version, f.Path) }
+
+func pathRef(pkg string, version int, path string) string {
+	return fmt.Sprintf("%s@%d/%s", pkg, version, path)
 }
 
 // Turn returns one turn with its segments compared to the turn before.

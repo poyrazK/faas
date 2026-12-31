@@ -443,7 +443,7 @@ func (s *PgStore) FinishAgentScheduleNotice(ctx context.Context, health AgentSch
 // PruneRetiredAgentScheduleCursors runs the sqlc query of the same name.
 func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefore time.Time) (int64, error) {
 	n, err := sqlc.New().PruneRetiredAgentScheduleCursors(ctx, s.pool, sqlc.PruneRetiredAgentScheduleCursorsParams{
-		AgentPrefix: api.AgentTriggerWorkflowPrefix, IdleBefore: pgTimestamptzUTC(idleBefore)})
+		GeneratedPrefixes: api.GeneratedWorkflowPrefixes(), IdleBefore: pgTimestamptzUTC(idleBefore)})
 	if err != nil {
 		return 0, fmt.Errorf("state: prune retired agent schedules: %w", err)
 	}
@@ -453,7 +453,7 @@ func (s *PgStore) PruneRetiredAgentScheduleCursors(ctx context.Context, idleBefo
 // HoldBlockedAgentScheduleCursors runs the sqlc query of the same name.
 func (s *PgStore) HoldBlockedAgentScheduleCursors(ctx context.Context, now time.Time) (int64, error) {
 	n, err := sqlc.New().HoldBlockedAgentScheduleCursors(ctx, s.pool, sqlc.HoldBlockedAgentScheduleCursorsParams{
-		AgentPrefix: api.AgentTriggerWorkflowPrefix, Now: pgTimestamptzUTC(now)})
+		GeneratedPrefixes: api.GeneratedWorkflowPrefixes(), Now: pgTimestamptzUTC(now)})
 	if err != nil {
 		return 0, fmt.Errorf("state: hold blocked agent schedules: %w", err)
 	}

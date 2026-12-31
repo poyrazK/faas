@@ -300,7 +300,7 @@ ON CONFLICT (invocation_id) DO UPDATE SET call_id=excluded.call_id
  AND NOT EXISTS (SELECT 1 FROM market_calls c WHERE c.id=j.call_id AND c.state='reserved');
 
 -- name: CallOfJob :one
-SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
+SELECT c.id::text AS id, c.tool FROM market_call_jobs j JOIN market_calls c ON c.id=j.call_id WHERE j.invocation_id=sqlc.arg(invocation_id)::text::uuid;
 
 -- name: ExtendCall :execrows
 UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sqlc.arg(id)::text::uuid AND state='reserved';
@@ -308,8 +308,13 @@ UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sq
 -- name: SetJobMeters :execrows
 UPDATE market_call_jobs SET meters=sqlc.arg(meters)::jsonb WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
 
+-- name: SetJobRefusal :execrows
+-- The job is still being delivered; failing it afterwards keeps its result.
+UPDATE invocations i SET result=sqlc.arg(refusal)::jsonb WHERE i.id=sqlc.arg(invocation_id)::text::uuid AND i.state='dispatching'
+ AND EXISTS (SELECT 1 FROM market_call_jobs j WHERE j.invocation_id=i.id);
+
 -- name: FinishedJobs :many
-SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+SELECT c.id::text AS id, c.tool, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
  FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
  LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
  WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')

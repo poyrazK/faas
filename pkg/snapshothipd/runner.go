@@ -61,6 +61,9 @@ type Runner struct {
 	// owned lists and re-queues the live snapshots of the apps this node
 	// owns (ADR-20261118160000); nil when the store has no such reads.
 	owned state.NodeOwnedSnapshotStore
+	// retired lists layers deleted from shared storage, whose cached copies
+	// the sweep removes; nil when the store has no such read.
+	retired state.RetiredLayerReader
 
 	// refetched is when each snapshot's evicted replica was last fetched
 	// back (ADR-20261115140000).

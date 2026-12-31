@@ -46,7 +46,11 @@ func pullFixture(t *testing.T, change func(*api.Agent)) (*Client, string) {
 func TestPullAgents(t *testing.T) {
 	rows := 1
 	checks := []api.AgentOutcomeCheck{{Name: "written", Advisory: true, WithinSec: 90, SQL: &api.AgentOutcomeSQLCheck{Database: "main",
-		Query: "SELECT 1 FROM invoices WHERE run_id = $1", Params: []string{"{{run.id}}"}, Expect: api.AgentOutcomeSQLExpect{Rows: &rows}}}}
+		Query: "SELECT 1 FROM invoices WHERE run_id = $1", Params: []string{"{{run.id}}"}, Expect: api.AgentOutcomeSQLExpect{Rows: &rows}}},
+		{Name: "uploaded", WithinSec: 60, Object: &api.AgentOutcomeObjectCheck{Bucket: "exports", Key: "daily/{{inputs.day}}.csv", MinBytes: 1, AnyAge: true}},
+		{Name: "published", WithinSec: 60, HTTP: &api.AgentOutcomeHTTPCheck{Method: "GET", Path: "/reports/{{run.id}}?full=1", Expect: api.AgentOutcomeHTTPExpect{
+			Status: []int{200}, Headers: map[string]string{"Content-Type": "json"}, BodyContains: []string{"total"},
+			JSON: map[string]json.RawMessage{"/state": json.RawMessage(`"published"`), "/error": json.RawMessage(`null`), "/n": json.RawMessage(`[1,2.5]`)}}}}}
 	client, dir := pullFixture(t, func(a *api.Agent) {
 		a.Version.KeepWorkspace, a.Version.Checkpoints, a.Version.OutcomeChecks = true, true, checks
 	})

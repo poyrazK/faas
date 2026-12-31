@@ -82,7 +82,9 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	sched.park(req)
 	rollout, problem := buildDeploymentForInsert(app, req, overrides, limits, acct.Plan)
 	if problem == nil {
-		rollout.AgentVersions, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+		var pins agentPins
+		pins, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+		rollout.AgentVersions, rollout.AgentTeams = pins.versions, pins.teams
 	}
 	return rollout, sched, problem
 }

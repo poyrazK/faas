@@ -15,6 +15,20 @@ type Agent struct {
 	State string
 }
 
+type AgentContextVersion struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	Status          string
+	BuildOwner      string
+	BuildLeaseUntil pgtype.Timestamptz
+}
+
+type AgentImage struct {
+	AccountID pgtype.UUID
+	Digest    string
+	AppID     pgtype.UUID
+}
+
 type AgentRollout struct {
 	AgentID   pgtype.UUID
 	ToVersion int32
@@ -26,8 +40,9 @@ type AgentRun struct {
 	AccountID      pgtype.UUID
 	AgentID        pgtype.UUID
 	AgentVersion   int32
-	Trigger        string
 	State          string
+	NodeID         pgtype.Text
+	Trigger        string
 	LeaseToken     pgtype.Text
 	LeaseExpiresAt pgtype.Timestamptz
 	WorkflowRunID  pgtype.UUID
@@ -39,9 +54,10 @@ type AgentRunFanoutMember struct {
 }
 
 type AgentVersion struct {
-	AgentID pgtype.UUID
-	Version int32
-	Egress  []byte
+	AgentID      pgtype.UUID
+	Version      int32
+	HarnessImage pgtype.Text
+	Egress       []byte
 }
 
 type ApiConsumer struct {
@@ -238,6 +254,11 @@ type ProjectRegistryCredential struct {
 	PasswordEncrypted []byte
 }
 
+type SandboxBrowserProfile struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
 type SandboxCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -273,6 +294,8 @@ type SandboxSession struct {
 	PinnedRegistryRootfsKey pgtype.Text
 	CloseRequestedAt        pgtype.Timestamptz
 	LeaseExpiresAt          pgtype.Timestamptz
+	BrowserProfileID        pgtype.UUID
+	BrowserProfileMode      pgtype.Text
 }
 
 type SandboxTemplate struct {

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -16,6 +19,9 @@ import (
 const eventDeliveriesMaxLimit = 200
 
 const eventDeliveryCursorPrefix = "edc1."
+
+// eventDeliveryStates are the states a delivery can be in.
+var eventDeliveryStates = []string{"pending", "dispatching", "completed", "failed", "dead_letter"}
 
 var (
 	errInvalidEventDeliveryCursor      = errors.New("invalid event delivery cursor")
@@ -54,7 +60,7 @@ func decodeEventDeliveryCursor(raw, appID, eventSource, eventID, deliveryState s
 		if eventSource != "" {
 			return "", errInvalidEventDeliveryCursor
 		}
-		return raw, nil
+		return eventDeliveryCursorID(raw)
 	}
 	if len(raw) > 2048 {
 		return "", errInvalidEventDeliveryCursor
@@ -68,10 +74,19 @@ func decodeEventDeliveryCursor(raw, appID, eventSource, eventID, deliveryState s
 		return "", err
 	}
 	if cursor.Version != 1 || cursor.AppID != appID || cursor.EventSource != eventSource ||
-		cursor.EventID != eventID || cursor.DeliveryState != deliveryState || strings.TrimSpace(cursor.InvocationID) == "" {
+		cursor.EventID != eventID || cursor.DeliveryState != deliveryState {
 		return "", errInvalidEventDeliveryCursor
 	}
-	return cursor.InvocationID, nil
+	return eventDeliveryCursorID(cursor.InvocationID)
+}
+
+// eventDeliveryCursorID refuses an invocation id Postgres would answer with an
+// error.
+func eventDeliveryCursorID(raw string) (string, error) {
+	if len(raw) > 36 || uuid.Validate(raw) != nil { // 36 leaves out the URN form
+		return "", errInvalidEventDeliveryCursor
+	}
+	return raw, nil
 }
 
 type eventFanoutFailureCursor struct {
@@ -166,6 +181,10 @@ func (s *Service) ListEventDeliveries(w http.ResponseWriter, r *http.Request, ac
 	deliveryState := r.URL.Query().Get("state")
 	if eventSource != "" && eventID == "" {
 		api.WriteProblem(w, api.ErrValidation("event_source requires event_id"))
+		return
+	}
+	if deliveryState != "" && !slices.Contains(eventDeliveryStates, deliveryState) {
+		api.WriteProblem(w, api.ErrValidation("state must be one of "+strings.Join(eventDeliveryStates, ", ")))
 		return
 	}
 	before, err := decodeEventDeliveryCursor(r.URL.Query().Get("before"), app.ID, eventSource, eventID, deliveryState)

@@ -153,6 +153,7 @@
         "/v1/account/platform-tenants/{}/agent-charges",
         "/v1/account/platform-tenants/{}/agent-model-keys",
         "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-charge-disputes",
         "/v1/account/agent-customer-settings",
         "/v1/account/platform-tenants/{}/agent-settings",
         "/v1/platform-tenant-self/agents",
@@ -299,7 +300,8 @@
       "parent": "agents",
       "settings": [
         "manifest.agents",
-        "manifest.agents_only"
+        "manifest.agents_only",
+        "manifest.teams"
       ],
       "routes": [
         "/v1/agent-runs/{}/inputs",
@@ -307,7 +309,8 @@
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
         "/v1/agents/{}/dev-sources",
-        "/v1/agents/{}/rollout"
+        "/v1/agents/{}/rollout",
+        "/v1/apps/{}/agent-teams"
       ],
       "cli": [
         "agents adopt",
@@ -319,6 +322,7 @@
         "agents rollout get",
         "agents rollout promote",
         "agents rollout rollback",
+        "agents team",
         "agents test",
         "agents tests",
         "agents validate"
@@ -961,7 +965,8 @@
         "/v1/apps/{}/replay-comparisons/{}/repair",
         "/v1/deployments/{}/check-retries",
         "/v1/deployments/{}/rebuilds",
-        "/v1/releases/rebuild-lookup"
+        "/v1/releases/rebuild-lookup",
+        "/v1/runtime/web-agent"
       ],
       "cli": [
         "app",
@@ -1706,7 +1711,23 @@
       "plans": [],
       "docs_url": "/docs/platform-tenants",
       "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
-      "parent": "customer-360"
+      "parent": "customer-360",
+      "routes": [
+        "/v1/account/customer-outreach",
+        "/v1/account/platform-tenants/{}/outreach-stop"
+      ],
+      "cli": [
+        "platform-tenants outreach",
+        "platform-tenants outreach-set",
+        "platform-tenants outreach-connect",
+        "platform-tenants outreach-disconnect",
+        "platform-tenants outreach-messages",
+        "platform-tenants outreach-message",
+        "platform-tenants outreach-approve",
+        "platform-tenants outreach-dismiss",
+        "platform-tenants outreach-stop",
+        "platform-tenants outreach-allow"
+      ]
     },
     {
       "id": "customer-support",
@@ -3683,6 +3704,24 @@
       ]
     },
     {
+      "id": "issue-browser-errors",
+      "name": "Browser errors",
+      "category": "observability",
+      "description": "Report the errors of a web page to Issues with a public key limited to the site's addresses.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261230093736-browser-issue-capture",
+      "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
+      "parent": "issue-ingest",
+      "routes": [
+        "/v1/apps/{}/issue-browser-keys",
+        "/v1/issue-events/browser"
+      ],
+      "cli": [
+        "issues browser-key"
+      ]
+    },
+    {
       "id": "issue-explanations",
       "name": "Issue explanations",
       "category": "observability",
@@ -4404,6 +4443,30 @@
       "cli": [
         "metrics",
         "analytics"
+      ]
+    },
+    {
+      "id": "migration-check",
+      "name": "Migration check",
+      "category": "delivery",
+      "description": "Show the new SQL migrations of a deploy that can break the serving release or lock its tables, or refuse the deploy.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/migration-check",
+      "acceptance_test": "pkg/apid/apidserver/migration_check_test.go::TestMigrationCheckAPI",
+      "routes": [
+        "/v1/deployments/{}/migration-check"
+      ],
+      "cli": [
+        "deployment migrations"
+      ],
+      "settings": [
+        "app.migration_check"
       ]
     },
     {
@@ -6230,7 +6293,7 @@
       "id": "release-notes",
       "name": "Release notes",
       "category": "delivery",
-      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request.",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request, and send them to Slack, email or a webhook.",
       "maturity": "preview",
       "plans": [
         "free",
@@ -6241,10 +6304,12 @@
       "docs_url": "/docs/release-notes",
       "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
       "routes": [
-        "/v1/deployments/{}/release-notes"
+        "/v1/deployments/{}/release-notes",
+        "/v1/apps/{}/release-notes-delivery"
       ],
       "cli": [
-        "release notes"
+        "deployment notes",
+        "deployment notes-delivery"
       ]
     },
     {
@@ -6265,7 +6330,7 @@
         "/v1/release-report"
       ],
       "cli": [
-        "release report"
+        "deployment report"
       ]
     },
     {
@@ -6778,6 +6843,17 @@
       "cli": [
         "sandbox-checkpoints"
       ]
+    },
+    {
+      "id": "sandbox-code-interpreter",
+      "name": "Sandbox code interpreter",
+      "category": "runtime",
+      "description": "Run Python as notebook cells in a sandbox session: the code-interpreter preset, whose Jupyter kernels keep variables between runs and answer charts and tables. Needs apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261027090013-sandbox-sessions",
+      "acceptance_test": "pkg/apid/sandboxes/code_interpreter_test.go::TestCodeInterpreterNeedsTheAccountsFlag",
+      "parent": "agents"
     },
     {
       "id": "sandbox-handoff",
@@ -7660,6 +7736,23 @@
         "app.warm_snapshot_enabled",
         "app.warm_snapshot_min_ms",
         "app.warm_snapshot_min_requests"
+      ]
+    },
+    {
+      "id": "web-agents",
+      "name": "Web agents without a CLI",
+      "category": "runtime",
+      "description": "Create an AI agent for a website from its address and an Anthropic key, and change what it says and looks like without a deploy.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223163000-agents-on-any-site",
+      "acceptance_test": "pkg/apid/webagents/webagents_test.go::TestCreateFromAnAddressAndAKey",
+      "routes": [
+        "/v1/apps/{}/web-agent",
+        "/v1/web-agents"
+      ],
+      "cli": [
+        "web-agents settings"
       ]
     },
     {

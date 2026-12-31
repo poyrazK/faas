@@ -51,7 +51,7 @@ func (s *server) enqueueHostedTaskRehearsal(ctx context.Context, input taskrehea
 	if problem := scanForStatefulShapeAtRoot(path, false, ""); problem != nil {
 		return zero, problem
 	}
-	manifest, problem := loadSourceRefManifest(path, input.App, input.Account.Plan, s.manifestAgents(input.Account))
+	manifest, problem := loadSourceRefManifest(path, input.App, input.Account.Plan, s.manifestAgents(input.Account, input.App.OrgID))
 	if problem != nil {
 		return zero, problem
 	}

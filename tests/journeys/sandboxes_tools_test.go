@@ -295,6 +295,33 @@ func (j *sandboxToolJourney) mcpPublish(t *testing.T) {
 	if str(out, "output.upper") != "BUILT BY AN AGENT" {
 		t.Errorf("the published tool answered %v", out)
 	}
+	plan := j.mcpResult(ctx, t, session, "gregale_delete_sandbox_tool", map[string]any{"name": tool, "all_versions": true})
+	if plan["deleted"] != false || len(j.mcpResult(ctx, t, session, "gregale_describe_sandbox_tool", map[string]any{"name": tool})) == 0 {
+		t.Errorf("an unconfirmed delete answered %v", plan)
+	}
+	j.mcpDelete(ctx, t, session, tool, str(plan, "confirm"))
+}
+
+// mcpDelete deletes the tool over MCP, or checks that the connection asks a
+// person first, which an agent key's delete does by default.
+func (j *sandboxToolJourney) mcpDelete(ctx context.Context, t *testing.T, session *mcp.ClientSession, tool, confirm string) {
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_delete_sandbox_tool", Arguments: map[string]any{"name": tool, "all_versions": true, "confirm": confirm}})
+	if err != nil {
+		t.Fatalf("gregale_delete_sandbox_tool: %v", err)
+	}
+	if result.IsError {
+		if raw, _ := json.Marshal(result.Content); !strings.Contains(string(raw), "approval_required") {
+			t.Errorf("delete over MCP failed: %s", j.tg.redact(tail(string(raw), 500)))
+		}
+		return
+	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_describe_sandbox_tool", Arguments: map[string]any{"name": tool}})
+	if err != nil {
+		t.Fatalf("gregale_describe_sandbox_tool: %v", err)
+	}
+	if raw, _ := json.Marshal(result.Content); !result.IsError || !strings.Contains(string(raw), "sandbox_tool_not_found") {
+		t.Errorf("describe after the delete answered %s, want sandbox_tool_not_found", j.tg.redact(tail(string(raw), 500)))
+	}
 }
 
 // mcpCall has an agent list the tool under its own name and call it.

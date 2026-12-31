@@ -1208,6 +1208,9 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeMigrationRisks means the app blocks risky SQL migrations and the
+	// source brings one (ADR-20261227090000).
+	CodeMigrationRisks = "migration_risks_found"
 	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
 	// with no earlier release, or whose commits could not be read.
 	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
@@ -3558,6 +3561,22 @@ func ErrPlanLimitBuildMinutes(l Limits, usedMinutes int) *Problem {
 		fmt.Sprintf("%s plan includes %d build minutes a month; this month's builds used %d. Builds resume on the 1st (UTC) or after an upgrade; deploying a prebuilt image still works.", l.Plan, l.BuildMinutesPerMonth, usedMinutes)).
 		WithLimit(int64(l.BuildMinutesPerMonth), int64(usedMinutes)).
 		WithDocs(docsBase + "/plans#builds")
+}
+
+// ErrMigrationRisks refuses a deploy whose app blocks risky migrations.
+func ErrMigrationRisks(risks []MigrationRisk) *Problem {
+	const shown = 5
+	var detail strings.Builder
+	fmt.Fprintf(&detail, "The new SQL migrations can break the release that is serving, or lock its tables (%d found), and this app blocks them:", len(risks))
+	for _, risk := range risks[:min(len(risks), shown)] {
+		fmt.Fprintf(&detail, " %s;", risk.Summary())
+	}
+	if len(risks) > shown {
+		fmt.Fprintf(&detail, " and %d more;", len(risks)-shown)
+	}
+	return NewProblem(http.StatusUnprocessableEntity, CodeMigrationRisks, "Risky migrations", strings.TrimSuffix(detail.String(), ";")+".").
+		WithHint("Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).").
+		WithDocs(docsBase + "/migration-check")
 }
 
 // ErrDeployRateLimited reports an exhausted account deploy window. The

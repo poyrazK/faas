@@ -33,6 +33,7 @@ type LayerArtifactDeletion struct {
 type layerArtifactRetentionRecord struct {
 	LayerArtifactDeletion
 	deleteRequested bool
+	deletedAt       time.Time
 }
 
 type LayerArtifactRetentionStore interface {
@@ -254,6 +255,9 @@ func (m *MemStore) CompleteLayerArtifactDeletion(_ context.Context, claim LayerA
 		return ErrConflict
 	}
 	row.State = LayerArtifactDeleted
+	if row.deletedAt.IsZero() {
+		row.deletedAt = time.Now().UTC()
+	}
 	m.layerArtifactRetention[claim.StorageKey] = row
 	return nil
 }

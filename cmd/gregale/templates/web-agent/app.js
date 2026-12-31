@@ -62,6 +62,9 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
   const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
     `frame-ancestors ${frameAncestors(config.allowed_origins ?? [])}`;
 
+  // The button has the agent's color unless the page's script tag names one.
+  const button = { ...assets["/agent.js"], body: String(assets["/agent.js"].body).replace("#1f6feb", config.color || "#1f6feb") };
+
   // open checks one request to /v1/chat. It returns the conversation, who is
   // asking and what to work on, or answers with the problem and returns null.
   async function open(req, res) {
@@ -203,9 +206,9 @@ export function createApp({ client, secret, userSecret, config, system, tools: o
     if (req.method !== "GET" && req.method !== "HEAD") return problem(res, 404, "not_found", "Not found.");
     if (path === "/healthz") return json(res, 200, { ok: true });
     if (path === "/config.json") return json(res, 200, { name: config.name, greeting: config.greeting, color: config.color, notice: questions.notice, handoff: Boolean(toTeam), links: [...(config.allowed_origins ?? []), ...pageOrigins] });
-    const asset = assets[path];
+    const asset = path === "/agent.js" ? button : assets[path];
     if (!asset) return problem(res, 404, "not_found", "Not found.");
-    res.writeHead(200, { "content-type": asset.type, "cache-control": "public, max-age=300", "content-security-policy": csp,
+    res.writeHead(200, { "content-type": asset.type, "cache-control": path === "/" ? "no-cache" : "public, max-age=300", "content-security-policy": csp,
       "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
     res.end(req.method === "HEAD" ? undefined : asset.body);
   });

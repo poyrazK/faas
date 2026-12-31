@@ -515,7 +515,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
 		}
-		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.State == StateSucceeded, f.Workspace); err != nil {
 			return err
 		}
 		// A member of a fan-out delivers nothing: the winner's outputs are
@@ -611,6 +611,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if _, err := s.q.InsertAgentRunFinishedDeliveries(ctx, tx, sqlc.InsertAgentRunFinishedDeliveriesParams{Payload: body, RunID: runID,
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
+	}
+	if err := s.announceReply(ctx, tx, accountID, runID); err != nil {
+		return err
 	}
 	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
 }

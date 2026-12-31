@@ -41,7 +41,7 @@ const CodeAppManifestInvalid = "app_manifest_invalid"
 
 // manifestAgents is what a manifest may do with agents for one account:
 // workflow steps that run an agent, and agents it declares itself.
-type manifestAgents struct{ steps, declared, code bool }
+type manifestAgents struct{ steps, declared, code, teams bool }
 
 // validateManifest loads + validates a gregale.yaml blob from disk.
 // Returns *Manifest on success and *api.Problem on validation
@@ -124,6 +124,9 @@ func validateManifestAgainstPlan(m *gregalemanifest.Manifest, acctPlan api.Plan,
 	}
 	if len(m.AgentCodeFiles()) > 0 && !allowed.code {
 		return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", `agents: unknown key "code"`)
+	}
+	if len(m.Teams) > 0 && (!allowed.declared || !allowed.teams) {
+		return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid, "Invalid manifest", `unknown key "teams"`)
 	}
 	if prob := validateWorkflowDefinitionsAgainstPlan(m.Workflows, acctPlan, allowed.steps); prob != nil {
 		return prob

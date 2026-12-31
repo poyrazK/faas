@@ -207,7 +207,7 @@ jobs:
 	if len(r.Spec.Steps) != 3 || !hasNote(r, "the job always runs", "needs.x.outputs.y") {
 		t.Errorf("notes %q", r.Notes)
 	}
-	if _, err := actionsimport.Convert([]byte(strings.Replace(jobs, "CONDITION", "false", 1)), ""); err == nil || !strings.Contains(err.Error(), "never runs") {
+	if _, err := actionsimport.Convert([]byte(strings.Replace(jobs, "CONDITION", "false", 1)), "", ""); err == nil || !strings.Contains(err.Error(), "never runs") {
 		t.Errorf("a job that never runs: %v", err)
 	}
 }

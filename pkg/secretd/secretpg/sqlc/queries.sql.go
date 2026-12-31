@@ -548,6 +548,26 @@ func (q *Queries) LogDrainHeaderSealed(ctx context.Context, db DBTX, arg LogDrai
 	return auth_header_sealed, err
 }
 
+const nodeBuildsAgentContextOf = `-- name: NodeBuildsAgentContextOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_context_versions
+     WHERE account_id = $1::uuid AND status = 'building'
+       AND build_owner = $2::text AND build_lease_until > now()
+) AS builds
+`
+
+type NodeBuildsAgentContextOfParams struct {
+	AccountID pgtype.UUID
+	NodeName  string
+}
+
+func (q *Queries) NodeBuildsAgentContextOf(ctx context.Context, db DBTX, arg NodeBuildsAgentContextOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsAgentContextOf, arg.AccountID, arg.NodeName)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
 const nodeBuildsDeployment = `-- name: NodeBuildsDeployment :one
 SELECT EXISTS (
     SELECT 1 FROM builds
@@ -588,6 +608,38 @@ func (q *Queries) NodeBuildsSharedImage(ctx context.Context, db DBTX, arg NodeBu
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err
+}
+
+const nodeHoldsBrowserProfile = `-- name: NodeHoldsBrowserProfile :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_browser_profiles p JOIN sandbox_sessions s ON s.browser_profile_id = p.id
+     WHERE p.id = $1::uuid AND p.account_id = $2::uuid
+       AND (s.node_id = $3::text OR s.placed_node_id = $3::text)
+       AND s.state IN ('starting', 'ready', 'frozen', 'pausing', 'resuming')
+       AND (NOT $4::boolean OR s.browser_profile_mode = 'read_write')
+) AS holds
+`
+
+type NodeHoldsBrowserProfileParams struct {
+	ProfileID pgtype.UUID
+	AccountID pgtype.UUID
+	NodeID    string
+	Write     bool
+}
+
+// A live sandbox session on the node holds the account's profile; to save it,
+// as its writer. The owner may be an organization, so the session's own
+// account is not compared (ADR-20261203195815 §1).
+func (q *Queries) NodeHoldsBrowserProfile(ctx context.Context, db DBTX, arg NodeHoldsBrowserProfileParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeHoldsBrowserProfile,
+		arg.ProfileID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.Write,
+	)
+	var holds bool
+	err := row.Scan(&holds)
+	return holds, err
 }
 
 const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
@@ -643,6 +695,49 @@ func (q *Queries) NodePreparesAppImage(ctx context.Context, db DBTX, arg NodePre
 	var preparing bool
 	err := row.Scan(&preparing)
 	return preparing, err
+}
+
+const nodeRunsAgentImageOf = `-- name: NodeRunsAgentImageOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_images i
+      JOIN agent_runs r ON r.account_id = i.account_id AND r.node_id = $1::text AND r.state = 'running'
+      JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
+     WHERE i.app_id = $2::uuid AND v.harness_image = 'build:sha256:' || i.digest
+) AS runs
+`
+
+type NodeRunsAgentImageOfParams struct {
+	NodeID string
+	AppID  pgtype.UUID
+}
+
+// The node runs an agent run whose version uses the image the app builds.
+func (q *Queries) NodeRunsAgentImageOf(ctx context.Context, db DBTX, arg NodeRunsAgentImageOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsAgentImageOf, arg.NodeID, arg.AppID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
+}
+
+const nodeRunsAgentRunOf = `-- name: NodeRunsAgentRunOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_runs
+     WHERE account_id = $1::uuid AND node_id = $2::text AND state = 'running'
+) AS runs
+`
+
+type NodeRunsAgentRunOfParams struct {
+	AccountID pgtype.UUID
+	NodeID    string
+}
+
+// agentd records the node before the run's VM may boot, so before its drives
+// are read.
+func (q *Queries) NodeRunsAgentRunOf(ctx context.Context, db DBTX, arg NodeRunsAgentRunOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsAgentRunOf, arg.AccountID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
 }
 
 const nodeRunsApp = `-- name: NodeRunsApp :one

@@ -66,6 +66,7 @@ func decodeAppTaskDebugHelperArgs(args []string) (appTaskDebugIdentity, []string
 			if err != nil {
 				return appTaskDebugIdentity{}, nil, fmt.Errorf("debug helper group: %w", err)
 			}
+			// codeql[go/incorrect-integer-conversion] false-positive: guest-init is built for 64-bit targets only, where int holds every uint32; an image may run as an ID above 2^31.
 			id.Groups = append(id.Groups, int(g))
 		}
 	}

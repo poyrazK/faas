@@ -45,6 +45,8 @@ type IssueEvent struct {
 	HTTPStatus            int                       `json:"http_status,omitempty"`
 	SourceKind            string                    `json:"source_kind,omitempty"`
 	Redactions            []string                  `json:"redactions,omitempty"`
+	// Browser is set only on events a page reported with a browser key.
+	Browser *IssueBrowserContext `json:"browser,omitempty"`
 }
 
 // IssueCause describes one linear cause, ordered from immediate to deepest.
@@ -137,6 +139,14 @@ type IssueOwnershipRules struct {
 	Rules []IssueOwnershipRule `json:"rules"`
 }
 
+func validIssueSourceKind(kind string) bool {
+	switch kind {
+	case "exception", "http", "runtime", "worker", IssueSourceBrowser:
+		return true
+	}
+	return false
+}
+
 // NormalizeIssueOwnershipRules validates a replacement routing policy and
 // canonicalizes account UUIDs and surrounding whitespace before persistence.
 func NormalizeIssueOwnershipRules(rules []IssueOwnershipRule) ([]IssueOwnershipRule, error) {
@@ -154,8 +164,8 @@ func NormalizeIssueOwnershipRules(rules []IssueOwnershipRule) ([]IssueOwnershipR
 		if len(rule.ExceptionType) > IssueMaxTypeBytes {
 			return nil, fmt.Errorf("rules[%d].exception_type exceeds %d bytes", i, IssueMaxTypeBytes)
 		}
-		if rule.SourceKind != "" && rule.SourceKind != "exception" && rule.SourceKind != "http" && rule.SourceKind != "runtime" && rule.SourceKind != "worker" {
-			return nil, fmt.Errorf("rules[%d].source_kind must be exception, http, runtime, or worker", i)
+		if rule.SourceKind != "" && !validIssueSourceKind(rule.SourceKind) {
+			return nil, fmt.Errorf("rules[%d].source_kind must be exception, http, runtime, worker, or browser", i)
 		}
 		if rule.RoutePrefix != "" && (len(rule.RoutePrefix) > IssueMaxTypeBytes || !strings.HasPrefix(rule.RoutePrefix, "/") || strings.ContainsAny(rule.RoutePrefix, "?#")) {
 			return nil, fmt.Errorf("rules[%d].route_prefix must be a path prefix starting with / and contain no query or fragment", i)
@@ -378,8 +388,8 @@ func (m IssueSplitMatcher) Validate() error {
 			return fmt.Errorf("split matcher exceeds %d bytes", IssueMaxTypeBytes)
 		}
 	}
-	if m.SourceKind != "" && m.SourceKind != "exception" && m.SourceKind != "http" && m.SourceKind != "runtime" && m.SourceKind != "worker" {
-		return fmt.Errorf("source_kind must be exception, http, runtime, or worker")
+	if m.SourceKind != "" && !validIssueSourceKind(m.SourceKind) {
+		return fmt.Errorf("source_kind must be exception, http, runtime, worker, or browser")
 	}
 	return nil
 }

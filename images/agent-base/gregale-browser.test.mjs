@@ -2925,6 +2925,91 @@ test('act reads points and keys as whole arguments', () => {
   }
 });
 
+test('actions do not wait for a load event that never comes', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gregale-spa-'));
+  const pages = {
+    'https://app.example/': `<h1>one</h1><button id=push onclick="history.pushState({}, '', '/two'); document.querySelector('h1').textContent = 'two'">p</button>
+      <button id=same onclick="const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f)">s</button>
+      <button id=other onclick="const f = document.createElement('iframe'); f.src = 'https://other.example/'; document.body.append(f)">o</button>
+      <button id=gone onclick="const f = document.createElement('iframe'); f.src = 'https://slow.example/'; document.body.append(f); setTimeout(() => f.remove(), 200)">g</button>
+      <button id=pay onclick="const f = document.createElement('iframe'); f.src = 'https://pay.example/'; document.body.append(f)">y</button>
+      <button id=hang onclick="const f = document.createElement('iframe'); f.src = 'https://hang.example/'; document.body.append(f)">h</button>
+      <a id=real href="https://app.example/three">r</a>
+      <a id=tab href="https://app.example/tab" target=_blank>t</a>
+      <script>onpopstate = () => { document.querySelector('h1').textContent = 'one'; }</script>`,
+    'https://app.example/three': '<h1>three</h1><img src="https://app.example/slow.png">',
+    // A frame comes and goes while the opened page still loads.
+    'https://app.example/tab': `<h1>opening</h1><img src="https://app.example/slow.png">
+      <script>setTimeout(() => { const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f); }, 900);
+      onload = () => { document.querySelector('h1').textContent = 'opened'; }</script>`,
+    'https://other.example/': 'other',
+    'https://pay.example/': `<button id=b>wait</button><img src="https://pay.example/slow.png"><script>onload = () => { b.textContent = 'Pay now'; }</script>`,
+    'https://hang.example/': '<img src="https://slow.example/">',
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const ws = new WebSocket((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const browser = capture.cdpSession(ws);
+  browser.on('Fetch.requestPaused', async (p) => {
+    // slow.example never answers; slow.png holds the page's load event.
+    if (p.request.url === 'https://slow.example/') {
+      return;
+    }
+    if (p.request.url.endsWith('slow.png')) {
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+    browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/html' }],
+      body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url] || ''}`).toString('base64') }).catch(() => {});
+  });
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = async (...argv) => {
+    const began = Date.now();
+    const page = await capture.actOn(port, actArgs(argv));
+    return { ...page, ms: Date.now() - began };
+  };
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  const quick = (r, what) => assert.ok(r.ms < 5_000, `${what} took ${r.ms} ms`);
+
+  await act('navigate', '--', 'https://app.example/');
+  const pushed = await act('click', '--selector-b64', b64('#push'));
+  assert.match(pushed.text, /two/);
+  assert.equal(pushed.url, 'https://app.example/two');
+  quick(pushed, 'a view changed with pushState');
+  const back = await act('back');
+  assert.match(back.text, /one/);
+  quick(back, 'back to a view of the same page');
+  quick(await act('navigate', '--', 'https://app.example/#part'), 'a #fragment');
+  quick(await act('click', '--selector-b64', b64('#same')), 'a frame on the page\'s site');
+  quick(await act('click', '--selector-b64', b64('#other')), 'a frame on another site');
+  quick(await act('click', '--selector-b64', b64('#gone')), 'a frame removed while it loads');
+  const pay = await act('click', '--selector-b64', b64('#pay'));
+  assert.match(JSON.stringify(pay), /Pay now/, 'a frame on another site is read once it has loaded');
+  quick(pay, 'a slow frame on another site');
+  const hung = await act('click', '--selector-b64', b64('#hang'));
+  assert.ok(hung.ms < 9_000, `a frame on another site that never loads took ${hung.ms} ms`);
+  // Real loads are still waited for.
+  const real = await act('click', '--selector-b64', b64('#real'));
+  assert.match(real.text, /three/);
+  assert.ok(real.ms >= 1_500, `the page's load was not waited for: ${real.ms} ms`);
+  await act('navigate', '--', 'https://app.example/');
+  const opened = await act('click', '--selector-b64', b64('#tab'));
+  assert.match(opened.text, /opened/, 'the page of a new tab is read once it has loaded');
+  quick(opened, 'a new tab');
+});
+
 test('actions by position act where the screenshot shows', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gregale-at-'));
   const log = 'const log = []; for (const e of ["mousedown", "mouseup", "dblclick", "contextmenu"]) addEventListener(e, (v) => log.push(e + v.button));';
@@ -3027,4 +3112,56 @@ test('actions by position act where the screenshot shows', { skip: !CHROME && 'n
   await act('keys', '--', 'shift+Tab');
   await assert.rejects(act('keys', '--', 'Tab', 'shift+Tab', '4'), /card field/);
   assert.equal(await ev('n.value'), '');
+});
+
+// A Chromium helper that outlives the browser would be in the snapshot, and in
+// every session restored from it.
+test('the prewarm stops the Chromium helpers that outlive it and removes the profile', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-prewarm-'));
+  const profile = join(dir, 'profile');
+  const chromium = join(dir, 'chromium');
+  const pids = join(dir, 'pids');
+  const helper = `const fs = require('fs'), d = process.argv[1]; const end = Date.now() + 30000; let i = 0;
+    fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    (function write() { try { fs.mkdirSync(d + '/Default', { recursive: true }); fs.writeFileSync(d + '/Default/' + i++, 'x'); } catch {}
+      if (Date.now() < end) setImmediate(write); })();`;
+  // One helper in Chromium's session and, where /proc can find it, one that left it.
+  const helpers = existsSync('/proc/self/stat') ? [false, true] : [false];
+  writeFileSync(chromium, `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('Chromium 140.0.0.0'); process.exit(0); }
+const fs = require('fs');
+const arg = (n) => process.argv.find((a) => a.startsWith(n + '=')).slice(n.length + 1);
+for (const detached of ${JSON.stringify(helpers)}) {
+  require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, arg('--user-data-dir')], { stdio: 'ignore', detached });
+}
+const ready = () => { try { return fs.readFileSync(${JSON.stringify(pids)}, 'utf8').trim().split('\\n').length === ${helpers.length}; } catch { return false; } };
+const poll = setInterval(() => { if (ready()) { clearInterval(poll);
+  require('http').createServer((q, r) => r.end('{}')).listen(Number(arg('--remote-debugging-port')), '127.0.0.1'); } }, 20);
+process.on('SIGTERM', () => process.exit(0));
+`, { mode: 0o755 });
+  const started = () => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []);
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return !existsSync('/proc/self/stat') || !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'latin1'));
+    } catch {
+      return false;
+    }
+  };
+  t.after(() => {
+    for (const pid of started().filter(running)) {
+      process.kill(pid, 'SIGKILL');
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const child = spawn(process.execPath, [new URL('./gregale-browser.mjs', import.meta.url).pathname, '--prewarm'],
+    { env: { ...process.env, GREGALE_BROWSER_CHROMIUM: chromium, GREGALE_BROWSER_PROFILE: profile } });
+  let output = '';
+  child.stdout.on('data', (b) => { output += b; });
+  child.stderr.on('data', (b) => { output += b; });
+  const code = await new Promise((r) => child.on('close', r));
+  assert.equal(code, 0, output);
+  assert.equal(started().length, helpers.length, 'the helpers did not start');
+  assert.deepEqual(started().filter(running), [], 'a helper outlived the prewarm');
+  assert.equal(existsSync(profile), false, 'the profile is left behind');
 });

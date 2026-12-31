@@ -108,6 +108,7 @@ func (a *missionAccess) task(r sqlc.AgentMissionTask) MissionTask {
 	if r.FinishedAt.Valid {
 		t.FinishedAt = r.FinishedAt.Time.UTC()
 	}
+	teamFields(&t, r)
 	return t
 }
 
@@ -135,7 +136,11 @@ func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess
 		}
 		out.Claims = append(out.Claims, v)
 	}
-	for _, n := range r.Needs {
+	needed, related, err := s.related(ctx, db, r)
+	if err != nil {
+		return out, err
+	}
+	for _, n := range slices.Concat(r.Needs, needed) {
 		need, err := s.q.AgentMissionTask(ctx, db, sqlc.AgentMissionTaskParams{MissionID: r.MissionID, Number: n})
 		if err != nil {
 			return out, err
@@ -144,7 +149,7 @@ func (s *Store) taskDetail(ctx context.Context, db sqlc.DBTX, acc *missionAccess
 		v.Brief, v.ResultSchema = "", nil
 		out.NeedResults = append(out.NeedResults, v)
 	}
-	out.Files, err = s.missionFiles(ctx, db, r.MissionID, append([]int32{r.Number}, r.Needs...))
+	out.Files, err = s.missionFiles(ctx, db, r.MissionID, slices.Concat([]int32{r.Number}, r.Needs, related))
 	return out, err
 }
 
@@ -189,19 +194,32 @@ func (t *missionTx) setState(ctx context.Context, number int32, c taskChange) (s
 	if c.kind == "" {
 		c.kind = TaskState
 	}
-	if _, err := t.message(ctx, number, c.kind, c.state, c.body, c.by); err != nil || c.state != TaskDone {
+	if _, err := t.message(ctx, number, c.kind, c.state, c.body, c.by); err != nil {
 		return r, err
 	}
-	ready, err := t.s.q.ReadyAgentMissionDependents(ctx, t.tx, sqlc.ReadyAgentMissionDependentsParams{MissionID: t.m.ID, Number: number})
-	if err != nil {
-		return r, err
-	}
-	for _, d := range ready {
-		if _, err := t.setState(ctx, d.Number, taskChange{state: TaskReady, body: fmt.Sprintf("#%d is done", number)}); err != nil {
+	switch c.state {
+	case TaskDone:
+		if err := t.readyDependents(ctx, r); err != nil {
 			return r, err
 		}
+	case TaskCancelled:
+	default:
+		return r, nil
 	}
-	return r, nil
+	return r, t.finishTeam(ctx)
+}
+
+func (t *missionTx) readyDependents(ctx context.Context, r sqlc.AgentMissionTask) error {
+	ready, err := t.s.q.ReadyAgentMissionDependents(ctx, t.tx, sqlc.ReadyAgentMissionDependentsParams{MissionID: t.m.ID, Number: r.Number, AddedByTask: r.AddedByTask.Int32})
+	if err != nil {
+		return err
+	}
+	for _, d := range ready {
+		if _, err := t.setState(ctx, d.Number, taskChange{state: TaskReady, body: fmt.Sprintf("#%d is done", r.Number)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *missionTx) endClaim(ctx context.Context, task sqlc.AgentMissionTask, outcome string, c taskChange) error {
@@ -307,7 +325,7 @@ func (s *Store) CreateMissionTasks(ctx context.Context, id string, a MissionActo
 		}
 		first := t.m.Tasks + 1
 		for i, item := range in {
-			r, err := t.create(ctx, item, first, keys)
+			r, err := t.create(ctx, item, first, keys, teamTask{})
 			if err != nil {
 				return fmt.Errorf("task %d: %w", i+1, err)
 			}
@@ -318,10 +336,13 @@ func (s *Store) CreateMissionTasks(ctx context.Context, id string, a MissionActo
 	return out, err
 }
 
-func (t *missionTx) create(ctx context.Context, in MissionTaskInput, first int32, keys map[string]int) (sqlc.AgentMissionTask, error) {
+func (t *missionTx) create(ctx context.Context, in MissionTaskInput, first int32, keys map[string]int, extra teamTask) (sqlc.AgentMissionTask, error) {
 	p := sqlc.InsertAgentMissionTaskParams{MissionID: t.m.ID, Title: strings.TrimSpace(in.Title), Brief: in.Brief, Labels: nonNil(in.Labels), State: TaskReady,
 		Needs: []int32{}, ResultSchema: in.ResultSchema, OutputFiles: nonNil(in.OutputFiles), CreatedBy: t.acc.self.ID, CreatedByName: t.acc.self.Name, CreatedAt: eventTime(t.now)}
-	planned := false
+	if err := extra.set(&p); err != nil {
+		return sqlc.AgentMissionTask{}, err
+	}
+	planned := len(extra.needsPlans) > 0
 	var existing []int32
 	for _, need := range in.Needs {
 		n, err := strconv.Atoi(strings.TrimPrefix(need, "#"))
@@ -337,7 +358,7 @@ func (t *missionTx) create(ctx context.Context, in MissionTaskInput, first int32
 			p.Needs = append(p.Needs, n)
 		}
 	}
-	unmet, err := t.s.q.AgentMissionUnmetNeeds(ctx, t.tx, sqlc.AgentMissionUnmetNeedsParams{MissionID: t.m.ID, Needs: nonNilInts(existing)})
+	unmet, err := t.s.q.AgentMissionUnmetNeeds(ctx, t.tx, sqlc.AgentMissionUnmetNeedsParams{MissionID: t.m.ID, Needs: nonNilInts(existing), Plans: []int32{}})
 	if err != nil {
 		return sqlc.AgentMissionTask{}, err
 	}
@@ -660,11 +681,13 @@ const (
 	TaskDoAnswer   = "answer"
 	TaskDoReopen   = "reopen"
 	TaskDoCancel   = "cancel"
+	// TaskDoAccept ends a check that used up its rounds, as if it approved.
+	TaskDoAccept = "accept"
 )
 
 // TaskActions lists every change ChangeMissionTask makes. The first five
 // need the claim token.
-var TaskActions = []string{TaskDoRenew, TaskDoComplete, TaskDoFail, TaskDoBlock, TaskDoRelease, TaskDoComment, TaskDoProgress, TaskDoAnswer, TaskDoReopen, TaskDoCancel}
+var TaskActions = []string{TaskDoRenew, TaskDoComplete, TaskDoFail, TaskDoBlock, TaskDoRelease, TaskDoComment, TaskDoProgress, TaskDoAnswer, TaskDoReopen, TaskDoCancel, TaskDoAccept}
 
 // TaskHolderAction reports whether an action needs the claim token.
 func TaskHolderAction(action string) bool { return slices.Contains(TaskActions[:5], action) }
@@ -687,7 +710,7 @@ type TaskChangeRequest struct {
 
 // taskTextPrefix opens the message of a change that takes an optional text.
 // It counts toward the message's length.
-var taskTextPrefix = map[string]string{TaskDoRelease: "released. ", TaskDoReopen: "reopened. ", TaskDoCancel: "cancelled. "}
+var taskTextPrefix = map[string]string{TaskDoRelease: "released. ", TaskDoReopen: "reopened. ", TaskDoCancel: "cancelled. ", TaskDoAccept: "accepted. "}
 
 func (r *TaskChangeRequest) check() error {
 	bad := func(format string, args ...any) error {
@@ -798,6 +821,16 @@ func (t *missionTx) complete(ctx context.Context, r sqlc.AgentMissionTask, in Ta
 	if strings.TrimSpace(body) == "" {
 		body = string(in.Result)
 	}
+	if r.Reviews.Valid {
+		if settled, err := t.settleCheck(ctx, r, in.Result, body); err != nil || settled {
+			return err
+		}
+	}
+	if len(r.Plan) > 0 {
+		if err := t.addPlanned(ctx, r, in.Result); err != nil {
+			return err
+		}
+	}
 	return t.endClaim(ctx, r, "done", taskChange{state: TaskDone, kind: TaskResult, body: body, by: t.acc.self, result: in.Result})
 }
 
@@ -843,13 +876,26 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 				return fmt.Errorf("%w: #%d waits on another question", ErrTaskState, r.Number)
 			}
 		}
+		if awaitsDecision(r) {
+			// Each answer buys another round, so an agent can't give it.
+			if !t.decides() {
+				return ErrMissionPeopleOnly
+			}
+			return t.answerCheck(ctx, r, in.Text)
+		}
 		_, err := t.setState(ctx, r.Number, taskChange{state: TaskReady, kind: TaskAnswer, body: in.Text, by: by})
 		return err
 	case TaskDoReopen:
 		if !r.FinishedAt.Valid {
 			return wrong("done, failed or cancelled")
 		}
-		unmet, err := t.s.q.AgentMissionUnmetNeeds(ctx, t.tx, sqlc.AgentMissionUnmetNeedsParams{MissionID: t.m.ID, Needs: r.Needs})
+		if err := t.reopenable(ctx, r); err != nil {
+			return err
+		}
+		if err := t.recheck(ctx, r); err != nil {
+			return err
+		}
+		unmet, err := t.s.q.AgentMissionUnmetNeeds(ctx, t.tx, sqlc.AgentMissionUnmetNeedsParams{MissionID: t.m.ID, Needs: r.Needs, Plans: r.NeedsPlans})
 		if err != nil {
 			return err
 		}
@@ -860,8 +906,25 @@ func (t *missionTx) changeOpen(ctx context.Context, r sqlc.AgentMissionTask, in 
 		_, err = t.setState(ctx, r.Number, c)
 		return err
 	}
+	if in.Action == TaskDoAccept {
+		if !t.decides() {
+			return ErrMissionPeopleOnly
+		}
+		if !awaitsDecision(r) {
+			return fmt.Errorf("%w: only a check that asks for a decision can be accepted", ErrTaskState)
+		}
+		if _, err := t.checkedWork(ctx, r); err != nil {
+			return err
+		}
+		_, err := t.setState(ctx, r.Number, taskChange{state: TaskDone, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
+		return err
+	}
 	if r.FinishedAt.Valid {
 		return wrong("open")
+	}
+	// Without its check a team would finish with work nobody approved.
+	if r.Reviews.Valid && !t.decides() {
+		return ErrMissionPeopleOnly
 	}
 	return t.endClaim(ctx, r, "cancelled", taskChange{state: TaskCancelled, body: strings.TrimSpace(taskTextPrefix[in.Action] + in.Text), by: by})
 }

@@ -205,7 +205,7 @@ func deployProblem(err error) *api.Problem {
 	switch {
 	case errors.As(err, &bound):
 		return api.NewProblem(http.StatusConflict, api.CodeWebhookWorkflowConflict, "Webhook workflow conflict",
-			fmt.Sprintf("agents.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", bound.Agent, bound.Endpoint, bound.Workflow))
+			fmt.Sprintf("%s.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", manifestSection(bound.Team), bound.Agent, bound.Endpoint, bound.Workflow))
 	case errors.As(err, &managed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentManaged, "Agent managed by an app",
 			fmt.Sprintf("agent %q is managed by the gregale.yaml of app %q; change it there and deploy that app", managed.Agent, managed.App))
@@ -227,6 +227,14 @@ func deployProblem(err error) *api.Problem {
 	return nil
 }
 
+// manifestSection is the gregale.yaml section that declares a trigger.
+func manifestSection(team bool) string {
+	if team {
+		return "teams"
+	}
+	return "agents"
+}
+
 func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	if e.Name == "" {
 		return unnamedIntegrationProblem(e)
@@ -237,7 +245,7 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	}
 	if e.Kind == agentstore.ReferenceEndpoint {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEndpointNotFound, "Inbound endpoint not found",
-			fmt.Sprintf("agents.%s: the app has no inbound webhook endpoint named %q", e.Agent, e.Name))
+			fmt.Sprintf("%s.%s: the app has no inbound webhook endpoint named %q", manifestSection(e.Team), e.Agent, e.Name))
 	}
 	if e.Kind == agentstore.ReferenceSecret {
 		group, _, _ := strings.Cut(e.Name, "/")

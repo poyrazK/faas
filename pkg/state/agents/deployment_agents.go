@@ -43,7 +43,11 @@ const (
 
 // EndpointBoundError is a webhook trigger on an endpoint that a person bound
 // to another workflow. That binding would win, so the trigger would never fire.
-type EndpointBoundError struct{ Agent, Endpoint, Workflow string }
+type EndpointBoundError struct {
+	Agent, Endpoint, Workflow string
+	// Team marks a trigger of the team named Agent.
+	Team bool
+}
 
 func (e *EndpointBoundError) Error() string {
 	return fmt.Sprintf("agents: %s: endpoint %s already starts workflow %s", e.Agent, e.Endpoint, e.Workflow)
@@ -76,6 +80,8 @@ func (e *UnmanagedError) Error() string {
 type ReferenceError struct {
 	Agent, Kind, Name string
 	Ambiguous         bool
+	// Team marks a trigger of the team named Agent.
+	Team bool
 }
 
 func (e *ReferenceError) Error() string {
@@ -274,29 +280,35 @@ func (s *Store) modelIntegrations(ctx context.Context, tx pgx.Tx, accountID, pro
 
 // resolveEndpoints replaces the endpoint each webhook trigger names with the
 // source of that endpoint's events. Endpoints are the deploying app's.
-func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
-	triggers := append([]api.AgentTrigger(nil), d.Spec.Triggers...)
+func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) (err error) {
+	d.Spec.Triggers, err = s.endpointTriggers(ctx, tx, t.AccountID, t.AppID, d.Name, false, d.Spec.Triggers)
+	return err
+}
+
+// endpointTriggers returns the triggers with their endpoints resolved. owner
+// is the agent or team that declares them.
+func (s *Store) endpointTriggers(ctx context.Context, tx pgx.Tx, accountID, appID, owner string, team bool, declared []api.AgentTrigger) ([]api.AgentTrigger, error) {
+	triggers := append([]api.AgentTrigger(nil), declared...)
 	for i := range triggers {
 		name := triggers[i].Endpoint
 		if triggers[i].Kind != api.AgentTriggerWebhook {
 			continue
 		}
-		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: t.AccountID, AppID: t.AppID, Name: name})
+		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: accountID, AppID: appID, Name: name})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return &ReferenceError{Agent: d.Name, Kind: ReferenceEndpoint, Name: name}
+			return nil, &ReferenceError{Agent: owner, Kind: ReferenceEndpoint, Name: name, Team: team}
 		}
 		if err != nil {
-			return fmt.Errorf("find inbound endpoint: %w", err)
+			return nil, fmt.Errorf("find inbound endpoint: %w", err)
 		}
 		if endpoint.BoundWorkflow != "" {
-			return &EndpointBoundError{Agent: d.Name, Endpoint: name, Workflow: endpoint.BoundWorkflow}
+			return nil, &EndpointBoundError{Agent: owner, Endpoint: name, Workflow: endpoint.BoundWorkflow, Team: team}
 		}
 		trigger := *triggers[i].Workflow.Trigger
 		trigger.Source = api.InboundWebhookEventSource(endpoint.Provider, endpoint.ID)
 		triggers[i].Workflow.Trigger = &trigger
 	}
-	d.Spec.Triggers = triggers
-	return nil
+	return triggers, nil
 }
 
 // managingApp is the slug of the app that manages the agent; empty when none

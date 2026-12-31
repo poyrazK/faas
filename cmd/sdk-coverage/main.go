@@ -156,6 +156,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/incidents/{id}/notes":       true,
 
 	"POST /v1/events":                                                        true, // ADR 20261205221000: ingest-key auth from customer backends and browsers, not the account Bearer Client.
+	"POST /v1/issue-events/browser":                                          true, // ADR-20261230093736: browser-key auth from web pages, not the account Bearer Client.
 	"GET /v1/apps/{slug}/entities/connect":                                   true, // WebSocket frames require the durable-session transport, not Client.do.
 	"GET /v1/apps/{slug}/entities/session-connect":                           true, // Browser grant subprotocol and Origin authentication, not Bearer HTTP.
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
@@ -359,6 +360,17 @@ var routeExclude = map[string]bool{
 	// out of the public OpenAPI spec and generated SDKs until launch. Mirror
 	// across this list AND scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 	"POST /v1/agents": true,
+	// ADR-20261224150000: the internal customer-outreach capability.
+	"GET /v1/account/customer-outreach":                                true,
+	"PUT /v1/account/customer-outreach/triggers/{trigger}":             true,
+	"PUT /v1/account/customer-outreach/keys/{app}":                     true,
+	"DELETE /v1/account/customer-outreach/keys/{app}":                  true,
+	"GET /v1/account/customer-outreach/messages":                       true,
+	"GET /v1/account/customer-outreach/messages/{message_id}":          true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/approve": true,
+	"POST /v1/account/customer-outreach/messages/{message_id}/dismiss": true,
+	"PUT /v1/account/platform-tenants/{id}/outreach-stop":              true,
+	"DELETE /v1/account/platform-tenants/{id}/outreach-stop":           true,
 	// ADR-20261222164500 slice 2: the internal agent-offers capability.
 	"GET /v1/agent-offers":                                                   true,
 	"GET /v1/agent-offers/{agent}":                                           true,
@@ -369,6 +381,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":      true,
 	"GET /v1/account/platform-tenants/{id}/agent-charges":                    true,
 	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":    true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute":  true,
+	"GET /v1/account/agent-charge-disputes":                                  true,
 	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                 true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":   true,
 	"GET /v1/platform-tenant-self/agent-model-keys":                          true,
@@ -389,6 +403,7 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}":                        true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"GET /v1/platform-tenant-self/agent-runs/{id}/approvals":                 true,
 	"POST /v1/platform-tenant-self/agent-runs/{id}/approvals/{approval_id}":  true,
@@ -626,6 +641,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs":                                              true,
 	"GET /v1/agent-runs/{id}":                                         true,
 	"DELETE /v1/agent-runs/{id}":                                      true,
+	"POST /v1/agent-runs/{id}/winner":                                 true,
 	"GET /v1/agent-runs/{id}/events":                                  true,
 	"GET /v1/agent-runs/{id}/events/{seq}/content":                    true,
 	"GET /v1/apps/{slug}/issues/{issue_id}/explanations":              true,
@@ -1852,6 +1868,9 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/issue-ingest-tokens":                                 "CreateIssueIngestToken",
 	"GET /v1/apps/{slug}/issue-ingest-tokens":                                  "ListIssueIngestTokens",
 	"DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}":                    "RevokeIssueIngestToken",
+	"POST /v1/apps/{slug}/issue-browser-keys":                                  "CreateIssueBrowserKey",
+	"GET /v1/apps/{slug}/issue-browser-keys":                                   "ListIssueBrowserKeys",
+	"DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}":                       "RevokeIssueBrowserKey",
 	"GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}":                    "GetRuntimeConfigRestartStatus",
 	"GET /v1/projects/{slug}/environments/{environment}/gitops":                "GetEnvironmentGitOps",
 	"POST /v1/projects/{slug}/environments/{environment}/gitops/source":        "CreateEnvironmentGitSource",
@@ -2346,6 +2365,10 @@ var methodRouteMap = map[string]string{
 	"POST /v1/deployments/{id}/release-outcome":                          "RecordReleaseOutcomeCheck",
 	"GET /v1/deployments/{id}/diff":                                      "GetReleaseDiff",
 	"GET /v1/deployments/{id}/diff/activations":                          "ListReleaseDiffActivations",
+	"GET /v1/apps/{slug}/release-notes-delivery":                         "GetReleaseNotesDelivery",
+	"PUT /v1/apps/{slug}/release-notes-delivery":                         "SetReleaseNotesDelivery",
+	"DELETE /v1/apps/{slug}/release-notes-delivery":                      "DeleteReleaseNotesDelivery",
+	"GET /v1/deployments/{id}/migration-check":                           "GetMigrationCheck",
 	"GET /v1/deployments/{id}/release-notes":                             "GetReleaseNotes",
 	"GET /v1/deployments/{id}/release-notes/summary":                     "GetReleaseNotesSummary",
 	"POST /v1/deployments/{id}/release-notes/summary":                    "CreateReleaseNotesSummary",

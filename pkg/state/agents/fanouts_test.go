@@ -424,7 +424,11 @@ func TestFanoutTestCommand(t *testing.T) {
 	if got.State != agents.StateSucceeded || got.Fanout.PickedBy != api.AgentFanoutPickedOnly || got.Fanout.WinnerRunID != second.Continue.FromRunID {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
-	// Of the files kept for the test only the winner's stay.
+	// Of the files kept for the test only the winner's stay longer than a day.
+	if kept := r.kept(); len(kept) != 2 {
+		t.Errorf("kept %v after the decision", kept)
+	}
+	r.exec(`UPDATE agent_run_workspaces SET expires_at = expires_at - interval '25 hours'`)
 	if kept := r.kept(); len(kept) != 1 || !kept[got.Fanout.WinnerRunID] {
 		t.Errorf("kept %v, winner %s", kept, got.Fanout.WinnerRunID)
 	}
@@ -715,8 +719,8 @@ func TestFanoutTestFilesDoNotCount(t *testing.T) {
 		t.Fatalf("ended %+v", got.Fanout)
 	}
 	r.finish(late, 0, `{}`)
-	if kept := r.kept(); kept[late.RunID] || !kept[tested.RunID] {
-		t.Error("after the decision only the winner's files are kept")
+	if d := r.workspaceLasts(late.RunID); d > 24*time.Hour || !r.kept()[tested.RunID] {
+		t.Errorf("the late candidate's files last %v, want at most a day, and the winner's %v", d, r.kept()[tested.RunID])
 	}
 	mine("after the decision", limit-1) // the winner's takes one place, the losers' none
 }
@@ -759,8 +763,13 @@ func TestKeepingAgentKeepsOnlyTheWinner(t *testing.T) {
 	r.finish(judge, 0, `{"winner":1,"reason":"better"}`)
 	r.advance()
 	got := runState(t, r.s, run.ID)
-	if kept := r.kept(); len(kept) != limit+1 || !kept[got.Fanout.WinnerRunID] {
+	// The loser's stay for a day, so that a person may choose it.
+	if kept := r.kept(); len(kept) != limit+2 || !kept[got.Fanout.WinnerRunID] {
 		t.Errorf("%d kept after the decision, the winner's %v", len(kept), kept[got.Fanout.WinnerRunID])
+	}
+	r.exec(`UPDATE agent_run_workspaces SET expires_at = expires_at - interval '25 hours'`)
+	if kept := r.kept(); len(kept) != limit+1 || !kept[got.Fanout.WinnerRunID] {
+		t.Errorf("%d kept a day later, the winner's %v", len(kept), kept[got.Fanout.WinnerRunID])
 	}
 }
 

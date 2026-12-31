@@ -363,24 +363,47 @@ enabled for your account.
           params: ["{{run.started_at}}"]
           expect: { rows: 1 }           # or value: "42", or null: true
         within: 2m                      # how long the row may take; 1m by default
+      - name: report-uploaded
+        object: { bucket: reports, key: "daily/{{inputs.date}}.csv", min_bytes: 1 }
+      - name: report-published
+        http:
+          path: "/api/reports/{{inputs.date}}"
+          expect: { status: 200, json: { /state: published } }
 ```
 
-When the agent has finished, the run is `verifying`: Gregale runs the query
+| Check | Holds when |
+|---|---|
+| `sql` | A read-only query of a database bound to the app returns what `expect` says. |
+| `object` | One of the app's production buckets holds the object, with at least `min_bytes`, written after the run started. `any_age: true` accepts an older one. |
+| `http` | The app's live production deployment answers a GET, or a HEAD with `method: HEAD`, as `expect` says. Without `status`, any 2xx is right. `headers`, `body_contains` and `json` work as in [`gregale.verify.yaml`](verification-contracts.md). |
+
+When the agent has finished, the run is `verifying`: Gregale tries each check
 until it holds or `within` ends. Only then does it send the `deliver` entries.
 
 - If a check does not hold, the run fails with `outcome_check_failed` and nothing
   is delivered. The agent is not started again. In a [gradual
   rollout](#roll-out-a-new-version-gradually) it counts as a failed run.
-- If Gregale cannot reach the database, it tries for 15 more minutes. The run
-  then fails with `outcome_check_unavailable`.
+- If Gregale cannot reach the database, the bucket or the app, it tries for 15
+  more minutes. The run then fails with `outcome_check_unavailable`.
 - With `advisory: true` a check is reported but changes nothing. Start with that
   to try a new check.
-- The query is read-only and may take 5 seconds. Put values of the run in
-  `params`, never in the query: `{{run.id}}`, `{{run.started_at}}`,
-  `{{inputs.KEY}}` and `{{result.KEY}}`.
-- Use `run.started_at` or `run.id`, or yesterday's row passes the check. The agent
-  can read its ID from `GREGALE_RUN_ID`. `gregale agent validate` warns about
-  checks that use neither.
+- Checks can use values of the run: `{{run.id}}`, `{{run.started_at}}`,
+  `{{inputs.KEY}}` and `{{result.KEY}}`. Put them in the `params` of a query, never
+  in the query itself, in the `key` of an object or in the `path` of a request. In
+  a key or path a value cannot contain `/`.
+- Use `run.started_at` or `run.id` in `sql` and `http` checks, or what yesterday's
+  run wrote passes them. The agent can read its ID from `GREGALE_RUN_ID`.
+  `gregale agent validate` warns about checks that use neither.
+- A query may take 5 seconds, and a request 35 seconds, with the time the app
+  needs to wake. The request has no headers or secrets of yours and follows no
+  redirect. It counts as a request.
+- A request passes the app's cache, logins and IP or country rules. JWT, redirect,
+  throttle and firewall rules, maintenance mode and undeclared routes still apply,
+  and Gregale answers `/favicon.ico` and `/robots.txt` itself. A check that gets
+  such an answer does not hold and says so, with the code `answered_by_rule`. Give
+  it a path that these rules leave open.
+- A check cannot look at a file that the run's own `bucket` delivery writes,
+  because that happens after the checks. The delivery has its own receipt.
 
 With `fanout`, only the winning candidate is checked, and `run.id` and
 `run.started_at` are its own. If a check does not hold, no other candidate takes
@@ -391,7 +414,8 @@ run at the same time, so a losing one's row could pass the check or break
 `agent dev`, tests, conversations, requests in pull request comments and versions
 that are not live in production skip the checks. The run then shows `skipped`.
 
-An app with `agents_only` has no database, so it cannot use these checks.
+An app with `agents_only` has no database and no URL, so it can use only `object`
+checks. An app with `visibility: internal` has no URL for an `http` check.
 
 ## Send the result to GitHub
 

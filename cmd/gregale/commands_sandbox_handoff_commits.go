@@ -81,10 +81,11 @@ func returnSandboxHandoffCommits(ctx context.Context, client *Client, record san
 func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sandboxHandoffRecord) (sandboxHandoffCommits, error) {
 	out := sandboxHandoffCommits{Status: sandboxCommitsNone}
 	base := ""
-	repo, isRepo := openLocalGitRepo(record.Local)
+	local, workdir := record.synced()
+	repo, isRepo := openLocalGitRepo(local)
 	if isRepo {
-		rel, _ := sandboxproto.WorkspacePath("/workspace", record.Workdir)
-		_, synced := loadSandboxSyncBase(record.SandboxID, record.Local, rel)
+		rel, _ := sandboxproto.WorkspacePath("/workspace", workdir)
+		_, synced := loadSandboxSyncBase(record.SandboxID, local, rel)
 		base = synced.GitHead
 	}
 	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
@@ -96,7 +97,7 @@ func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sand
 	defer func() {
 		_, _ = sandboxGitExec(context.WithoutCancel(ctx), client, session, `rm -rf -- "$1"`, staging)
 	}()
-	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffBundleScript, staging, record.Workdir, base,
+	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffBundleScript, staging, workdir, base,
 		strconv.Itoa(sandboxSyncBundleMaxBytes), strconv.Itoa(sandboxHandoffPartBytes))
 	if err != nil {
 		return out, err

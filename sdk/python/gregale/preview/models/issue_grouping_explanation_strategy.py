@@ -1,10 +1,11 @@
 from typing import Literal
 
 IssueGroupingExplanationStrategy = Literal[
-    "cause-chain-v1", "failure-site-v1", "http-status-v1", "legacy", "runtime-v1"
+    "browser-v1", "cause-chain-v1", "failure-site-v1", "http-status-v1", "legacy", "runtime-v1"
 ]
 
 ISSUE_GROUPING_EXPLANATION_STRATEGY_VALUES: set[IssueGroupingExplanationStrategy] = {
+    "browser-v1",
     "cause-chain-v1",
     "failure-site-v1",
     "http-status-v1",

@@ -152,6 +152,10 @@ type Semantic struct {
 	Indexing bool
 }
 
+// comparing bounds how many packages' vectors a process holds at once: each can
+// take tens of megabytes, and the gateway that looks up rules has 512 MB.
+var comparing = make(chan struct{}, api.AgentContextComparisonsMax)
+
 // NearestChunks finds the chunks of a resolution nearest to query. It answers
 // ErrNotFound for a package without search by meaning. Missing vectors are
 // asked for: a search waits for its query's until ctx ends, and never for a
@@ -173,14 +177,27 @@ func (s *Store) NearestChunks(ctx context.Context, accountID string, res api.Age
 	if err != nil {
 		return Semantic{}, err
 	}
+	if vector == nil {
+		states, err := s.q.EmbeddingStates(ctx, s.pool, sqlc.EmbeddingStatesParams{IntegrationID: p.IntegrationID, Model: p.Model, Kind: embedFile, Shas: shas})
+		done := 0
+		for _, e := range states {
+			if e.State == embedDone {
+				done++
+			}
+		}
+		return Semantic{Indexing: done < len(shas)}, err
+	}
+	select {
+	case comparing <- struct{}{}:
+		defer func() { <-comparing }()
+	case <-ctx.Done():
+		return Semantic{}, ctx.Err()
+	}
 	rows, err := s.q.FileVectors(ctx, s.pool, sqlc.FileVectorsParams{IntegrationID: p.IntegrationID, Model: p.Model, Shas: shas})
 	if err != nil {
 		return Semantic{}, err
 	}
-	out := Semantic{Ran: vector != nil, Indexing: len(rows) < len(shas)}
-	if vector == nil {
-		return out, nil
-	}
+	out := Semantic{Ran: true, Indexing: len(rows) < len(shas)}
 	vectors := make(map[string]sqlc.FileVectorsRow, len(rows))
 	for _, r := range rows {
 		vectors[r.Sha256] = r

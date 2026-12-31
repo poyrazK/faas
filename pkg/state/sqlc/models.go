@@ -500,6 +500,8 @@ type AgentCodeVersion struct {
 	PendingSince pgtype.Timestamptz
 	BundleDigest pgtype.Text
 	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
 }
 
 // ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
@@ -1673,6 +1675,13 @@ type AgentMissionTask struct {
 	Result        []byte
 	FinishedAt    pgtype.Timestamptz
 	OutputFiles   []string
+	AddedByTask   pgtype.Int4
+	NeedsPlans    []int32
+	Plan          []byte
+	Reviews       pgtype.Int4
+	Approve       []byte
+	MaxRounds     int32
+	Round         int32
 }
 
 type AgentMissionTaskClaim struct {
@@ -1724,6 +1733,42 @@ type AgentMissionTaskSubscription struct {
 	DueState       string
 	NextAttemptAt  pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
+}
+
+type AgentMissionTeam struct {
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
+}
+
+type AgentMissionTeamNotice struct {
+	MissionID          pgtype.UUID
+	Seq                int64
+	Reason             string
+	Number             int32
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	LastError          pgtype.Text
+	ReviewUrl          string
+	CreatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
 }
 
 type AgentMissionThread struct {
@@ -1784,6 +1829,8 @@ type AgentMissionWorker struct {
 	NextAttemptAt pgtype.Timestamptz
 	StoppedReason string
 	CreatedAt     pgtype.Timestamptz
+	AgentVersion  int32
+	AssignedOnly  bool
 }
 
 type AgentObjectImportBatch struct {
@@ -1834,6 +1881,7 @@ type AgentOfferRevision struct {
 	Chat                       bool
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
+	ChargeFailedChecks         pgtype.Bool
 }
 
 type AgentPageSession struct {
@@ -2304,6 +2352,16 @@ type AgentRunCharge struct {
 	ConversationID   pgtype.UUID
 }
 
+type AgentRunChargeDispute struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	State     string
+	Reason    string
+	Reply     string
+	CreatedAt pgtype.Timestamptz
+	DecidedAt pgtype.Timestamptz
+}
+
 type AgentRunChargeQueue struct {
 	RunID          pgtype.UUID
 	MaxMillicents  int64
@@ -2403,6 +2461,8 @@ type AgentRunFanout struct {
 	CreatedAt          pgtype.Timestamptz
 	DecidedAt          pgtype.Timestamptz
 	WorkflowEvent      pgtype.Text
+	ChosenRunID        pgtype.UUID
+	ChosenAt           pgtype.Timestamptz
 }
 
 // ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.
@@ -2490,7 +2550,7 @@ type AgentRunOutcomeCheck struct {
 	Advisory  bool
 	AppID     pgtype.UUID
 	Target    string
-	// ADR-20261225110748: the run's values bound to the check's statement; dropped when the check ends.
+	// ADR-20261225110748: the run's values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.
 	Params         []byte
 	State          string
 	Attempts       int32
@@ -2699,6 +2759,15 @@ type AgentTaskCharge struct {
 	Skill           string
 	PriceCents      int64
 	ChargedAt       pgtype.Timestamptz
+}
+
+type AgentTeamVersion struct {
+	AppID      pgtype.UUID
+	Name       string
+	Version    int32
+	Digest     string
+	Definition []byte
+	CreatedAt  pgtype.Timestamptz
 }
 
 // ADR-20261228150000: one trace of an agent that runs outside Gregale, with the sums of its spans. Kept for the plan's output retention.
@@ -4820,6 +4889,15 @@ type AppReleaseGate struct {
 	MaxFailurePercent pgtype.Int4
 	MaxChangePercent  pgtype.Int4
 	MetricLabels      []byte
+}
+
+type AppReleaseNotesDelivery struct {
+	AppID      pgtype.UUID
+	AccountID  pgtype.UUID
+	ChannelIds []pgtype.UUID
+	UpdatedBy  string
+	EnabledAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type AppResourceAccount struct {
@@ -7905,6 +7983,7 @@ type Deployment struct {
 	ReleaseConfigCapture       bool
 	HistoryInsertXid           pgtype.Uint64
 	Agents                     []byte
+	AgentTeams                 []byte
 }
 
 // ADR-20261223120000 §5: test cases of the agent versions a deployment pins; they gate its activation.
@@ -8149,6 +8228,17 @@ type DeploymentMcpTaskMigrationOverride struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	UsedAt       pgtype.Timestamptz
+}
+
+type DeploymentMigrationCheck struct {
+	DeploymentID pgtype.UUID
+	BaselineID   pgtype.UUID
+	Status       string
+	Policy       string
+	Accepted     bool
+	FileHashes   []string
+	Findings     []byte
+	CreatedAt    pgtype.Timestamptz
 }
 
 type DeploymentOpenapiDoc struct {
@@ -12058,6 +12148,18 @@ type IssueApplicationTriageActivity struct {
 	Reason       string
 }
 
+type IssueBrowserKey struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -12097,12 +12199,14 @@ type IssueEvent struct {
 	HttpTimeBuckets          []byte
 	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
 	VerifiedSubjectDigest []byte
+	Browser               bool
 }
 
 type IssueEventUsage struct {
 	AppID         pgtype.UUID
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 type IssueFrequencyAlertReceipt struct {
@@ -16893,6 +16997,19 @@ type OutboundAiAccessToken struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type OutboundAiAgentAllowanceLease struct {
+	LeaseID   pgtype.UUID
+	AccountID pgtype.UUID
+	UsageDate pgtype.Date
+	ExpiresAt pgtype.Timestamptz
+}
+
+type OutboundAiAgentAllowanceUsage struct {
+	AccountID    pgtype.UUID
+	UsageDate    pgtype.Date
+	RequestCount int64
+}
+
 type OutboundAiAgentTrial struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -21561,6 +21678,16 @@ type ReleaseNoteSummary struct {
 	FinishedAt    pgtype.Timestamptz
 }
 
+type ReleaseNotesSend struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	State         string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type ReleaseOutcomeCheck struct {
 	TaskID       pgtype.UUID
 	AccountID    pgtype.UUID
@@ -26012,6 +26139,38 @@ type WarmHint struct {
 	AppID     pgtype.UUID
 	NodeID    pgtype.UUID
 	WrittenAt pgtype.Timestamptz
+}
+
+type WebAgent struct {
+	AppID         pgtype.UUID
+	Hosted        bool
+	Revision      int64
+	Settings      []byte
+	PagesRevision int64
+	SiteUrl       string
+	SiteMore      bool
+	SiteReadAt    pgtype.Timestamptz
+	ReadsHour     pgtype.Timestamptz
+	Reads         int32
+	SeenRevision  pgtype.Int8
+	SeenAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type WebAgentPage struct {
+	AppID    pgtype.UUID
+	Position int32
+	Url      string
+	Title    string
+	Text     string
+}
+
+type WebAgentVersion struct {
+	AppID     pgtype.UUID
+	Revision  int64
+	Settings  []byte
+	CreatedAt pgtype.Timestamptz
 }
 
 type WebhookDelivery struct {

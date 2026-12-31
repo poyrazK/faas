@@ -166,6 +166,8 @@ type missionTx struct {
 	a   MissionActor
 	acc missionAccess
 	now time.Time
+	// reserved names go to no one freeName names.
+	reserved []string
 }
 
 // lockedMission runs fn under the mission's row lock with the actor's
@@ -240,7 +242,7 @@ func (t *missionTx) freeName(text string) string {
 		base = "member"
 	}
 	name := base
-	for i := 2; t.acc.find(func(p sqlc.AgentMissionParticipant) bool { return p.Name == name }) != nil; i++ {
+	for i := 2; t.acc.find(func(p sqlc.AgentMissionParticipant) bool { return p.Name == name }) != nil || slices.Contains(t.reserved, name); i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
 	return name
@@ -267,6 +269,8 @@ func (t *missionTx) add(ctx context.Context, p sqlc.InsertAgentMissionParticipan
 // RootlessMissionStart starts a mission from an API call.
 type RootlessMissionStart struct {
 	Actor MissionActor
+	// AccountID owns and pays for the mission; empty is the actor's.
+	AccountID string
 	// OrgID is the organization whose people may read the mission.
 	OrgID       string
 	Title       string
@@ -280,47 +284,59 @@ type RootlessMissionStart struct {
 func (s *Store) StartRootlessMission(ctx context.Context, in RootlessMissionStart, now time.Time) (MissionView, error) {
 	var out MissionView
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		a := in.Actor
-		if err := s.q.LockAgentHandoffs(ctx, tx, a.AccountID); err != nil {
-			return err
-		}
-		open, err := s.q.CountOpenAgentMissions(ctx, tx, eventID(a.AccountID))
+		t, err := s.startRootless(ctx, tx, in, nil, now)
 		if err != nil {
-			return err
-		}
-		if open >= api.AgentMissionsOpenPerAccount {
-			return &LimitError{Limit: "AgentMissionsOpenPerAccount", Max: api.AgentMissionsOpenPerAccount, Observed: int(open)}
-		}
-		t := &missionTx{s: s, tx: tx, a: a, now: now}
-		starter := sqlc.InsertAgentMissionParticipantParams{Kind: ParticipantPerson, AccountID: eventID(a.AccountID)}
-		if a.Person {
-			email, err := s.q.AgentMissionAccountEmail(ctx, tx, eventID(a.AccountID))
-			if err != nil {
-				return err
-			}
-			local, _, _ := strings.Cut(email, "@")
-			starter.Name = t.freeName(local)
-		} else {
-			starter.Kind, starter.KeyPrincipal, starter.Name = ParticipantKey, eventID(a.KeyPrincipal), t.freeName(a.KeyName)
-		}
-		l := in.Limits
-		t.m, err = s.q.InsertRootlessAgentMission(ctx, tx, sqlc.InsertRootlessAgentMissionParams{AccountID: eventID(a.AccountID), OrgID: eventID(in.OrgID),
-			Title: in.Title, MaxDepth: int32(l.MaxDepth), MaxThreads: int32(l.MaxThreads), MaxHandoffs: int32(l.MaxHandoffs), MaxJobs: int32(l.MaxJobs),
-			AllowRevisits: l.AllowRevisits, CreatedAt: eventTime(now), DeadlineAt: eventTime(now.Add(in.Lifetime)), BudgetCents: in.BudgetCents,
-			StartedBy: eventID(a.AccountID), StartedKey: starter.KeyPrincipal, StartedName: starter.Name})
-		if err != nil {
-			return err
-		}
-		if _, err := t.add(ctx, starter); err != nil {
-			return err
-		}
-		if err := s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: t.m.ID, At: eventTime(now), Kind: "started"}); err != nil {
 			return err
 		}
 		out, err = s.missionView(ctx, tx, t.m, sqlc.AgentMissionThread{}, now)
 		return err
 	})
 	return out, err
+}
+
+// startRootless inserts the mission with its starter, who takes no reserved
+// name, and returns a write to it as the starter.
+func (s *Store) startRootless(ctx context.Context, tx pgx.Tx, in RootlessMissionStart, reserved []string, now time.Time) (*missionTx, error) {
+	a, owner := in.Actor, in.AccountID
+	if owner == "" {
+		owner = a.AccountID
+	}
+	if err := s.q.LockAgentHandoffs(ctx, tx, owner); err != nil {
+		return nil, err
+	}
+	open, err := s.q.CountOpenAgentMissions(ctx, tx, eventID(owner))
+	if err != nil {
+		return nil, err
+	}
+	if open >= api.AgentMissionsOpenPerAccount {
+		return nil, &LimitError{Limit: "AgentMissionsOpenPerAccount", Max: api.AgentMissionsOpenPerAccount, Observed: int(open)}
+	}
+	t := &missionTx{s: s, tx: tx, a: a, now: now, reserved: reserved}
+	starter := sqlc.InsertAgentMissionParticipantParams{Kind: ParticipantPerson, AccountID: eventID(a.AccountID)}
+	if a.Person {
+		email, err := s.q.AgentMissionAccountEmail(ctx, tx, eventID(a.AccountID))
+		if err != nil {
+			return nil, err
+		}
+		local, _, _ := strings.Cut(email, "@")
+		starter.Name = t.freeName(local)
+	} else {
+		starter.Kind, starter.KeyPrincipal, starter.Name = ParticipantKey, eventID(a.KeyPrincipal), t.freeName(a.KeyName)
+	}
+	l := in.Limits
+	t.m, err = s.q.InsertRootlessAgentMission(ctx, tx, sqlc.InsertRootlessAgentMissionParams{AccountID: eventID(owner), OrgID: eventID(in.OrgID),
+		Title: in.Title, MaxDepth: int32(l.MaxDepth), MaxThreads: int32(l.MaxThreads), MaxHandoffs: int32(l.MaxHandoffs), MaxJobs: int32(l.MaxJobs),
+		AllowRevisits: l.AllowRevisits, CreatedAt: eventTime(now), DeadlineAt: eventTime(now.Add(in.Lifetime)), BudgetCents: in.BudgetCents,
+		StartedBy: eventID(a.AccountID), StartedKey: starter.KeyPrincipal, StartedName: starter.Name})
+	if err != nil {
+		return nil, err
+	}
+	self, err := t.add(ctx, starter)
+	if err != nil {
+		return nil, err
+	}
+	t.acc.self = &self
+	return t, s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: t.m.ID, At: eventTime(now), Kind: "started"})
 }
 
 // MissionOrgForStart is the shared organization a person may start missions

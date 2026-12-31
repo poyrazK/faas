@@ -98,7 +98,7 @@ class SyncWatch:
     def _local_changed(self) -> bool:
         """Whether the local tree differs from what the last sync left."""
         try:
-            matcher = wsync.Matcher(wsync.root_ignore(self._local))
+            matcher = wsync.local_matcher(self._local)
             self._state.hashes.begin()
             dirs: wsync.Dirs = {}
             entries, _ = wsync.scan(self._local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=self._state.hashes, dirs=dirs)

@@ -167,6 +167,18 @@ type AgentMissionTask struct {
 	LeaseUntil   time.Time       `json:"lease_until,omitzero"`
 	Result       json.RawMessage `json:"result,omitempty"`
 	FinishedAt   time.Time       `json:"finished_at,omitzero"`
+	// Tasks of a team (ADR-20261229103500). AddedBy is the planner that added
+	// the task, NeedsPlans the planners whose every task it waits for, and
+	// Plan what it may add itself. Reviews is the task it checks: a result
+	// that doesn't meet Approve sends that task back. Round counts how often
+	// it did; above MaxRounds a person decides.
+	AddedBy    int              `json:"added_by,omitempty"`
+	NeedsPlans []int            `json:"needs_plans,omitempty"`
+	Plan       *AgentTaskPlan   `json:"plan,omitempty"`
+	Reviews    int              `json:"reviews,omitempty"`
+	Approve    *AgentTestExpect `json:"approve,omitempty"`
+	MaxRounds  int              `json:"max_rounds,omitempty"`
+	Round      int              `json:"round,omitempty"`
 }
 
 // AgentMissionTaskMessage is one entry of a task's thread. Its body is text a
@@ -314,7 +326,7 @@ func (c *Client) ClaimAgentMissionTask(ctx context.Context, id string, in ClaimA
 }
 
 // ChangeAgentMissionTask runs one task action: renew, complete, fail,
-// block, release, comment, progress, answer, reopen or cancel.
+// block, release, comment, progress, answer, accept, reopen or cancel.
 func (c *Client) ChangeAgentMissionTask(ctx context.Context, id string, number int, action string, in ChangeAgentMissionTaskRequest) (AgentMissionTask, error) {
 	var out AgentMissionTask
 	return out, c.do(ctx, http.MethodPost, missionPath(id, "tasks", strconv.Itoa(number), action), in, &out)

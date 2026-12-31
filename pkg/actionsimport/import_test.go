@@ -13,7 +13,12 @@ import (
 
 func convert(t *testing.T, workflow, job string) actionsimport.Result {
 	t.Helper()
-	r, err := actionsimport.Convert([]byte(workflow), job)
+	return convertWithSecrets(t, workflow, job, "")
+}
+
+func convertWithSecrets(t *testing.T, workflow, job, secrets string) actionsimport.Result {
+	t.Helper()
+	r, err := actionsimport.Convert([]byte(workflow), job, secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +347,7 @@ func TestConvertRefuses(t *testing.T) {
 		"steps of one kind": {"jobs: {a: {steps: {run: x}}}", "", "read job a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := actionsimport.Convert([]byte(tc.workflow), tc.job); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := actionsimport.Convert([]byte(tc.workflow), tc.job, ""); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error %v, want %q", err, tc.want)
 			}
 		})

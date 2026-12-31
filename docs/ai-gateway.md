@@ -418,7 +418,11 @@ days, the request log, traces and batches 7 days, captured content and replays
 
 **Free** includes the gateway for one agent, as it becomes available to your
 account: one Claude integration on your own Anthropic key, called by your app
-at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. Cost
+at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. The
+day is in UTC. Both limits count for your account, so a new integration does
+not reset them, and a call that never reaches Claude does not count. Further
+calls that day get `429` with `X-Gregale-Outbound-Rejection:
+daily_request_limit` until the next day. Cost
 and token limits, usage, traces and budget alerts work as on paid plans.
 Content guardrails that run inside the gateway work too. Other providers,
 routes, prompts, content capture, moderation checks, access tokens and

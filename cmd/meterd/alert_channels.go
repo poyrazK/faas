@@ -96,31 +96,44 @@ func startAgentApprovalNotifications(ctx context.Context, store any, m mail.Send
 	go n.Run(ctx)
 }
 
-// startMissionBudgetNotifications tells the people who may decide that an
-// agent mission waits for a budget decision (ADR-20261218143724 slice 1d).
-func startMissionBudgetNotifications(ctx context.Context, notices agentapprovalnotify.MissionNotices, store any, m mail.Sender,
+// startMissionNotifications tells the people who may decide that an agent
+// mission waits for a budget decision (ADR-20261218143724 slice 1d), or that
+// a team waits for a person (ADR-20261229103500 §6).
+func startMissionNotifications(ctx context.Context, notices missionNotices, store any, m mail.Sender,
 	channels agentapprovalnotify.ChannelSender, reg prometheus.Registerer, log *slog.Logger) {
 	people, ok := store.(agentapprovalnotify.MissionPeople)
 	if !ok || (m == nil && channels == nil) {
-		log.Info("meterd: mission budget notifications off", "store", ok, "mail", m != nil, "channels", channels != nil)
+		log.Info("meterd: mission notifications off", "store", ok, "mail", m != nil, "channels", channels != nil)
 		return
 	}
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "meterd_agent_mission_budget_notifications_total",
-		Help: "Agent mission budget notices by outcome: sent, skipped (the budget was raised, the mission ended, or no recipient) or failed. ADR-20261218143724.",
-	}, []string{"outcome"})
-	for _, o := range []string{agentapprovalnotify.OutcomeSent, agentapprovalnotify.OutcomeSkipped, agentapprovalnotify.OutcomeFailed} {
-		c.WithLabelValues(o).Add(0)
+	for _, kind := range []struct {
+		n          agentapprovalnotify.MissionNotifier
+		name, help string
+	}{
+		{agentapprovalnotify.MissionNotifier{Notices: notices}, "meterd_agent_mission_budget_notifications_total",
+			"Agent mission budget notices by outcome: sent, skipped (the budget was raised, the mission ended, or no recipient) or failed. ADR-20261218143724."},
+		{agentapprovalnotify.MissionNotifier{Teams: notices}, "meterd_agent_mission_team_notifications_total",
+			"Notices that an agent team waits for a person, by outcome: sent, skipped (it went on, or no recipient) or failed. ADR-20261229103500."},
+	} {
+		c := prometheus.NewCounterVec(prometheus.CounterOpts{Name: kind.name, Help: kind.help}, []string{"outcome"})
+		for _, o := range []string{agentapprovalnotify.OutcomeSent, agentapprovalnotify.OutcomeSkipped, agentapprovalnotify.OutcomeFailed} {
+			c.WithLabelValues(o).Add(0)
+		}
+		if reg != nil {
+			reg.MustRegister(c)
+		}
+		n := kind.n
+		n.People, n.Channels, n.Log, n.Outcome = people, channels, log, func(outcome string) { c.WithLabelValues(outcome).Inc() }
+		if m != nil {
+			n.Mail = meterdChannelMailer{m}
+		}
+		go n.Run(ctx)
 	}
-	if reg != nil {
-		reg.MustRegister(c)
-	}
-	n := &agentapprovalnotify.MissionNotifier{Notices: notices, People: people, Channels: channels, Log: log,
-		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() }}
-	if m != nil {
-		n.Mail = meterdChannelMailer{m}
-	}
-	go n.Run(ctx)
+}
+
+type missionNotices interface {
+	agentapprovalnotify.MissionNotices
+	agentapprovalnotify.TeamNotices
 }
 
 // startAgentRolloutNotifications emails the account when a new version of an

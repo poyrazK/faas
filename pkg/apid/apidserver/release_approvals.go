@@ -664,15 +664,25 @@ func (s *server) supersededRollbackTargetProblem(ctx context.Context, app state.
 }
 
 func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
-	if p := s.darkReleasePauseProblem(d); p != nil {
-		return p
+	dark, err := s.neverServedDark(ctx, app, d)
+	if err != nil {
+		logCustomerFailure(s.log, "read release serving history", err)
+		return api.ErrInternal("Gregale could not check whether this release served before.").WithHint("Retry in a moment.")
+	}
+	// The pause refuses creating releases, but one built before it could
+	// otherwise ship during it through `traffic`, promote or a rollback to it
+	// (ADR-20261022140000 amendment 1).
+	if dark {
+		if p := s.platformReleasePauseProblem(); p != nil {
+			return p
+		}
 	}
 	// A release staged without traffic in a protected environment reaches
 	// traffic only through an approved plan or promotion (ADR-20261019071733
 	// amendment 9), or, with protected environment approvals on, once its
 	// held change is approved or an owner or admin gives it traffic
 	// (ADR-20261205155648).
-	if neverServedDark(d) {
+	if dark {
 		if p := s.heldTrafficProblem(ctx, app, d); p != nil {
 			return p
 		}
@@ -682,8 +692,10 @@ func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d st
 	if p := s.scheduledTrafficProblem(ctx, d); p != nil {
 		return p
 	}
-	if p := s.darkReleaseFreezeProblem(ctx, app, d); p != nil {
-		return p
+	if dark {
+		if p := s.darkReleaseFreezeProblem(ctx, app, d); p != nil {
+			return p
+		}
 	}
 	policy, status, err := s.releaseApprovalState(ctx, app, d)
 	if err != nil {

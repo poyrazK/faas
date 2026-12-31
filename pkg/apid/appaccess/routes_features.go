@@ -210,6 +210,15 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/crash-snapshots/settings":   authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/crash-snapshots/{id}":       authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/crash-snapshots/{id}/fork": authz.OrgActionManageAppSecurity,
+	// web-agent (ADR-20261223163000)
+	"GET /v1/apps/{slug}/web-agent":                              authz.OrgActionReadApp,
+	"PATCH /v1/apps/{slug}/web-agent":                            authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/web-agent/versions":                     authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/web-agent/versions/{revision}/restore": authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/web-agent/site":                        authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/web-agent/site":                      authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/web-agent/site/pages":                   authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/web-agent/update":                      authz.OrgActionDeployApp,
 	// custom-metrics
 	"GET /v1/apps/{slug}/custom-metrics":               authz.OrgActionReadApp,
 	"DELETE /v1/apps/{slug}/custom-metrics/{name}":     authz.OrgActionConfigureApp,

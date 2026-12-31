@@ -96,9 +96,10 @@ func dedicatedEgressCheck(inventory state.SandboxStaticEgressStore, nodeID strin
 
 // withAgentEdge has a node-placed gateway's proxy call the platform's own
 // edge from one address per sandbox (ADR-20261230090000). It needs the
-// gateway's namespace, its proxy and an entry address on this node.
+// gateway's namespace, its proxy and a public entry address.
 func withAgentEdge(cfg *fcvm.AgentEgressConfig, edges []netip.Addr) {
 	client, ok := cfg.Proxy.(*agentproxy.Client)
+	edges = agentproxy.EdgeAddrs(edges)
 	if !ok || cfg.Dedicated == nil || len(edges) == 0 {
 		return
 	}

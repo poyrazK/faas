@@ -46,6 +46,7 @@ import (
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsrollup"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/apid/billingruns"
@@ -482,6 +483,8 @@ var ClientIPFromRequest = clientIPFromRequest
 var CloneCaptureBarrierFixture = cloneCaptureBarrierFixture
 var CloneConfigurationFenceMatches = cloneConfigurationFenceMatches
 var ClosePoolAfterCancel = closePoolAfterCancel
+
+var StartFinalFlusher = startFinalFlusher
 var CompletePromotionProbe = completePromotionProbe
 var CompleteVerificationTask = completeVerificationTask
 var CompletenessWindow = completenessWindow
@@ -809,6 +812,7 @@ var ParseImageDigest = parseImageDigest
 var ParseIssueListFilter = parseIssueListFilter
 var ParseRequestAnalyticsGroupBy = parseRequestAnalyticsGroupBy
 var ParseRequestAnalyticsRouteFilter = parseRequestAnalyticsRouteFilter
+var ParseRequestAnalyticsValueFilter = parseRequestAnalyticsValueFilter
 var ParseRequestAnalyticsWindow = parseRequestAnalyticsWindow
 
 // RequestAnalyticsCompleteness judges the window [from, until) read at asOf.
@@ -919,6 +923,7 @@ var SetupAlerts = setupAlerts
 var SetupChangePlan = setupChangePlan
 var SetupMW = setupMW
 var SetupPGHandler = setupPGHandler
+var IssueHasBrowserEvidence = issueHasBrowserEvidence
 var SetupWithMFA = setupWithMFA
 var SetupWithScopes = setupWithScopes
 var SourceDeltaLimits = sourceDeltaLimits
@@ -2873,6 +2878,17 @@ func RequestAnalyticsResponseForTest(ctx context.Context, store state.Store, app
 	return (&server{store: store}).requestAnalyticsResponse(ctx, app, acct, requestAnalyticsWindow{From: from, Until: until, AsOf: until, Since: until.Sub(from), RequestedSince: "1h"}, "route")
 }
 
+// RequestAnalyticsPreviousForTest reads the previous period of a window that
+// keeps one country and sets the groups' Previous.
+func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string, groups []api.RequestAnalyticsGroup) (*api.RequestAnalyticsPreviousPeriod, error) {
+	filter, err := analyticsrollup.ParseValueFilter(country, "")
+	if err != nil {
+		return nil, err
+	}
+	window := requestAnalyticsWindow{From: from, Until: until, AsOf: until, Value: filter}
+	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, groups)
+}
+
 var KeyApprovalCategories = keyApprovalCategories
 
 // ProjectEnvironmentPlanURLs applies the two-service project fixture, adds a
@@ -3214,6 +3230,15 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools boo
 	return recorder
 }
 
+// CapabilitiesWithCodeInterpreterImage answers GET /v1/capabilities for a
+// Pro account with apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as given.
+func CapabilitiesWithCodeInterpreterImage(image string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{CodeInterpreterImage: image}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
 // account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
 func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
@@ -3295,6 +3320,11 @@ func (s *server) ConfigureTenantConnectionPagesForTest(store tenantconnections.S
 	s.agentAPI = &agents.Handler{ConnectionsEnabled: on}
 }
 
+// ConfigureAgentStoreForTest serves the hosted agent routes from store.
+func (s *server) ConfigureAgentStoreForTest(store agents.Store) {
+	s.agentAPI = &agents.Handler{Store: store, Audit: func(context.Context, string, string, map[string]any) {}}
+}
+
 // RestartSecretSyncTargetForTest restarts what reads a shared sync target.
 func (s *server) RestartSecretSyncTargetForTest(ctx context.Context, owner state.Account, sync state.SecretSync) error {
 	return secretSyncHost{s}.RestartShared(ctx, owner, sync)
@@ -3319,4 +3349,12 @@ func NewPromptRepositoryForTest(bindings interface {
 }, head func(context.Context, string, int64, string, string) (string, bool, error),
 	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
 	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
+}
+
+// WithWebAgentsForTest returns the fixture with agents for websites, over its
+// database. As in production they are set up before the routes, which they call.
+func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
+	e.s.configureWebAgents(e.pool)
+	e.h = e.s.handler()
+	return e
 }

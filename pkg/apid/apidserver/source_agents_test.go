@@ -13,12 +13,27 @@ import (
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 const sourceAgentsYAML = "agents:\n  - name: triage\n    harness: { preset: codex }\n    prompt: agents/triage.md\n"
+
+const sourceTeamsYAML = "teams:\n  - name: sorters\n    budget_usd: 1\n    members: [{ agent: triage }]\n    tasks: [{ key: sort, agent: triage, brief: teams/sort.md }]\n"
+
+// Teams follow a flag rule for the app's organization, as their routes do.
+func TestDeclaredTeamsFollowTheAppsOrganization(t *testing.T) {
+	const org = "0f0e0d0c-0000-4000-8000-000000000001"
+	on, s := true, &server{}
+	s.seedPlatformFlag(platformflags.AgentTeams, platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{{ID: "org", Orgs: []string{org}, Value: &on}}})
+	for id, want := range map[string]bool{org: true, "": false, "0f0e0d0c-0000-4000-8000-000000000002": false} {
+		if m := s.manifestAgents(state.Account{ID: "acct", Plan: api.PlanPro}, id); !m.declared || m.teams != want {
+			t.Errorf("organization %q: %+v, want teams %v", id, m, want)
+		}
+	}
+}
 
 // adr: 20261223120000 §1 — a source deploy reads each prompt from the
 // archive, relative to the manifest, and refuses a missing or linked one.
@@ -127,15 +142,15 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			store := &bridgeStubStore{app: state.App{ID: "app-1", AccountID: "acct-1", Status: state.AppActive},
 				account: state.Account{ID: "acct-1", Plan: api.PlanPro}}
 			bridge := newBridge(t, store, &bridgeStubNotifier{})
-			bridge.declaredAgents = func(state.Account) (bool, bool) { return true, true }
-			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (json.RawMessage, *api.Problem) {
-				if acct.ID != "acct-1" || acct.Plan != api.PlanPro || app.ID != "app-1" || m.Agents[0].PromptText != "Triage" {
+			bridge.agentsAsCode = func(_ state.Account, orgID string) (bool, bool, bool) { return true, true, orgID == "" }
+			bridge.deploymentAgents = func(_ context.Context, acct state.Account, app state.App, _ string, m *gregalemanifest.Manifest) (agentPins, *api.Problem) {
+				if acct.ID != "acct-1" || acct.Plan != api.PlanPro || app.ID != "app-1" || m.Agents[0].PromptText != "Triage" || len(m.Teams) != 1 {
 					t.Errorf("pinned for account %+v, app %s", acct, app.ID)
 				}
-				return json.RawMessage(`{"triage":3}`), tc.problem
+				return agentPins{versions: json.RawMessage(`{"triage":3}`), teams: json.RawMessage(`{"notes":2}`)}, tc.problem
 			}
 			path, _ := stageFixtureFile(t, bridge.stagingRoot, "acct-1/app-1/abc123", []byte("x"))
-			size := writeBridgeSourceArchive(t, path, map[string]string{"index.js": "x", "gregale.yaml": sourceAgentsYAML, "agents/triage.md": "Triage"})
+			size := writeBridgeSourceArchive(t, path, map[string]string{"index.js": "x", "gregale.yaml": sourceAgentsYAML + sourceTeamsYAML, "agents/triage.md": "Triage", "teams/sort.md": "Sort"})
 			req := &githubdpb.EnqueueBuildRequest{AccountId: "acct-1", AppId: "app-1", CommitSha: "abc123", SourcePath: path,
 				SourceUrl: "https://codeload.example.com/repo/tar.gz/abc123", SourceBytes: size, Branch: "main", Pusher: "octocat", EventKind: tc.kind}
 			if tc.kind == githubdpb.EnqueueBuildEventKind_EVENT_KIND_PULL_REQUEST {
@@ -145,8 +160,8 @@ func TestEnqueueBuildPinsAgents(t *testing.T) {
 			if status.Code(err) != tc.want {
 				t.Fatalf("EnqueueBuild: %v, want %s", err, tc.want)
 			}
-			if tc.want == codes.OK && string(store.createDeploymentReturned.AgentVersions) != `{"triage":3}` {
-				t.Fatalf("pins %s", store.createDeploymentReturned.AgentVersions)
+			if tc.want == codes.OK && (string(store.createDeploymentReturned.AgentVersions) != `{"triage":3}` || string(store.createDeploymentReturned.AgentTeams) != `{"notes":2}`) {
+				t.Fatalf("pins %s %s", store.createDeploymentReturned.AgentVersions, store.createDeploymentReturned.AgentTeams)
 			}
 		})
 	}

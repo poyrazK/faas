@@ -28,6 +28,9 @@ func cmdPlatformTenants(args []string) int {
 	if handled, code := cmdPlatformTenantFeatures(verb, args[1:]); handled {
 		return code
 	}
+	if handled, code := cmdPlatformTenantOutreach(verb, args[1:]); handled {
+		return code
+	}
 	if handled, code := cmdPlatformTenantOverview(verb, args[1:]); handled {
 		return code
 	}

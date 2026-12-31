@@ -65,6 +65,12 @@ type sandboxSyncBase struct {
 	// GitHead is the commit the sandbox repository's HEAD was left at by
 	// the git fast path, empty when the sandbox holds no repository of ours.
 	GitHead string `json:"git_head,omitempty"`
+	// LocalID is the local directory's wsync.DirID, to know it again after it
+	// was moved.
+	LocalID string `json:"local_id,omitempty"`
+	// Tracked are the files that synced although an ignore rule names them,
+	// because Git tracks them.
+	Tracked []string `json:"tracked,omitempty"`
 	// SyncedAt is when the record was saved, in Unix milliseconds: a session
 	// forked later holds what the record says.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
@@ -113,6 +119,8 @@ type sandboxSyncReport struct {
 	// Totals counts every entry of a list the JSON report cut to
 	// sandboxSyncMaxListed, keyed by the list's JSON name.
 	Totals map[string]int `json:"totals,omitempty"`
+	// Skipped are local paths the rules keep but a sync cannot carry.
+	Skipped []wsync.Skipped `json:"skipped,omitempty"`
 	// scanned is the local tree the sync planned on, for --watch.
 	scanned wsync.Index
 }
@@ -144,6 +152,10 @@ func capSandboxSyncLists(r *sandboxSyncReport) {
 			h.Paths = h.Paths[:sandboxSyncMaxListed]
 			total("held_deletes_"+h.Side, n)
 		}
+	}
+	if n := len(r.Skipped); n > sandboxSyncMaxListed {
+		r.Skipped = r.Skipped[:sandboxSyncMaxListed]
+		total("skipped", n)
 	}
 	for name, list := range map[string]*[]string{"kept_both": &r.KeptBoth, "merged": &r.Merged, "left_local": &r.LeftLocal, "left_remote": &r.LeftRemote, "left_out": &r.LeftOut} {
 		if n := len(*list); n > sandboxSyncMaxListed {
@@ -236,6 +248,11 @@ func cmdSandboxSessionSync(args []string) int {
 	if err != nil {
 		return printErr("Invalid local directory", err)
 	}
+	if *commits {
+		if err := checkSandboxSyncCommits(localDir); err != nil {
+			return printErr("Invalid sync options", err)
+		}
+	}
 	client, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -270,6 +287,9 @@ type sandboxSyncOptions struct {
 	// Hashes are the local hashes --watch keeps between its syncs; without
 	// them a sync opens and saves the directory's own.
 	Hashes *wsync.FileCache
+	// Told, when set, is what the last sync said it skipped: --watch says it
+	// again only when it changes.
+	Told *string
 	// Git allows the git fast path (--git, on by default). GitSnapshot sends
 	// the local HEAD where the sandbox cannot fetch origin (handoff,
 	// --commits). Commits brings the sandbox's commits to a branch here
@@ -303,13 +323,9 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	lines, err := wsync.RootIgnore(root, ".")
+	matcher, err := wsync.LocalMatcher(ctx, localDir)
 	if err != nil {
 		return printErr("Could not read the ignore files", err)
-	}
-	matcher, err := wsync.NewMatcher(lines)
-	if err != nil {
-		return printErr("Invalid ignore pattern", err)
 	}
 	hashes := o.Hashes
 	if hashes == nil {
@@ -326,9 +342,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		s, err := client.GetSandbox(ctx, id)
 		reading <- sessionRead{s, err}
 	}()
-	hashes.Begin()
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	statePath, kept := loadSandboxSyncBase(id, localDir, rel)
+	scanned, tracked, scanNote, err := scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes, kept)
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
@@ -353,10 +368,31 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err != nil {
 		return printErr("Could not read the sandbox directory", err)
 	}
-	statePath, kept := loadSandboxSyncBase(session.ID, localDir, rel)
-	inherited := ""
+	if session.ID != id {
+		statePath, kept = loadSandboxSyncBase(session.ID, localDir, rel)
+	}
+	localID, sureID := wsync.DirID(root)
+	inherited, movedFrom := "", ""
+	if kept.SandboxID == "" && len(listed.entries) > 0 {
+		kept, movedFrom = movedSandboxSyncBase(session.ID, localDir, localID, sureID, rel, scanned.Entries)
+	}
 	if kept.SandboxID == "" && len(listed.entries) > 0 {
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
+	}
+	firstSync := kept.SandboxID == ""
+	saveBase := func(base sandboxSyncBase) error {
+		base.Version, base.SandboxID, base.Local, base.LocalID, base.Remote, base.Tracked = 1, session.ID, localDir, localID, rel, tracked
+		if err := saveSandboxSyncBase(statePath, base); err != nil {
+			return err
+		}
+		if movedFrom != "" {
+			// Left there, a directory moved back would start from it again.
+			_ = os.Remove(movedFrom)
+		}
+		return nil
+	}
+	if firstSync && scanNote != "" {
+		_, _ = fmt.Fprintf(osStderr, "%s.\n", scanNote)
 	}
 	base, baseDirs, gitHead := wsync.NewIndex(kept.Entries), kept.Dirs, kept.GitHead
 	var repo localGitRepo
@@ -365,6 +401,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		repo, isRepo = openLocalGitRepo(localDir)
 	}
 	var gitReport *sandboxSyncGit
+	if o.Git && !dryRun && o.Only == nil && !isRepo && firstSync {
+		if top := sandboxSyncRepoTop(localDir); top != "" {
+			gitReport = &sandboxSyncGit{Note: "the sandbox has the files but no history, because this folder is only a part of the repository " + top}
+			if o.Brief {
+				_, _ = fmt.Fprintf(osStderr, "Git: %s.\n", gitReport.Note)
+			}
+		}
+	}
 	if isRepo && len(base) == 0 && len(listed.entries) == 0 && direction != wsync.DirectionPull {
 		commit, note, ran := sandboxGitFastPath(ctx, client, session, rel, repo)
 		sent := ""
@@ -402,8 +446,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			// Keep that base now: a sync that stops after this point would
 			// otherwise leave a sandbox full of origin's files and no base,
 			// and the next one would report every local edit as a conflict.
-			if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
-				Entries: listed.entries, GitHead: commit}); err != nil {
+			if err := saveBase(sandboxSyncBase{Entries: listed.entries, GitHead: commit}); err != nil {
 				_, _ = fmt.Fprintf(osStderr, "The sandbox has the repository, but the sync's record could not be saved (%v).\n", err)
 			}
 		case note != "":
@@ -423,6 +466,9 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	local, remote, leftOut := o.Only.Narrow(base, local, remote)
 	agreed, before := base, local // as they are until the merges are written
 	bases := wsync.OpenBases(statePath)
+	if movedFrom != "" {
+		bases.Inherit(movedFrom)
+	}
 	if inherited != "" {
 		if from, err := sandboxSyncStatePath(inherited, localDir, rel); err == nil {
 			bases.Inherit(from)
@@ -439,13 +485,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		plan = plan.HoldDeletes(held)
 	}
 	report := sandboxSyncReport{HeldDeletes: held, SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
-		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, scanned: scanned.Tree()}
+		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, Skipped: scanned.Skipped, scanned: scanned.Tree()}
 	if rel == "." {
 		report.Remote = "/workspace"
 	}
 	if o.Report != nil {
 		defer func() { *o.Report = report }()
 	}
+	o.saySkipped(report.Skipped)
 	for _, c := range plan.Conflicts {
 		report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
 	}
@@ -497,8 +544,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			return
 		}
 		pulledBase := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
-		if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
-			Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead}); err != nil {
+		if err := saveBase(sandboxSyncBase{Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead}); err != nil {
 			_, _ = fmt.Fprintf(osStderr, "The pulled files were written, but the sync's record could not be saved (%v).\n", err)
 		}
 	}
@@ -556,8 +602,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		gitHead, gitReport = moved.Head, &moved
 	}
 	report.Git = gitReport
-	if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
-		Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
+	if err := saveBase(sandboxSyncBase{Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
 	} else if o.Merge && direction == wsync.DirectionBoth {
 		bases.Keep(root, plan.NextBase(base, local, remote))

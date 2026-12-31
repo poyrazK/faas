@@ -47,7 +47,8 @@ VMs' calls are unchanged.
 6. **Domain cap.** `agentproxyd`'s cap of 512 connections to one domain across all
    agents keeps the fleet polite to other people's sites. It does not count calls
    to Gregale's own edge, where every app would share it. The caps per VM and per
-   account and domain still apply.
+   account and domain still apply. A session with a customer proxy keeps the cap
+   everywhere: that proxy connects by name, whatever address the sandbox dialed.
 
 ## Consequences
 
@@ -58,7 +59,8 @@ VMs' calls are unchanged.
   arrives from that address.
 - An `agentproxyd` or vmmd from before this, or a namespace rebuilt since vmmd's
   last renewal (100 s), sends a node's sandboxes from the gateway's one address.
-  They then share the edge's limits for one address until it is repaired.
+  They then share the edge's limits for one address until it is repaired. When
+  only the host lost its route back, each call waits 2 s before it does so.
 - `agentproxyd`'s caps now count these calls: 64 open connections to
   `gregale.app` per account on a node.
 - The connection log names the stand-in as the address of a call to this node.
@@ -69,6 +71,11 @@ VMs' calls are unchanged.
   down, and every sandbox behind one gateway address shares the edge's limits for
   one client. Before moving a fleet to a dedicated gateway, give it a way to choose
   a serving peer and to tell its sandboxes apart.
+- A node without an IPv4 entry address has nothing to send into the tunnel, so its
+  sandboxes cannot reach apps whose names resolve to the node itself. vmmd warns at
+  startup. Every edge that serves clients directly has an entry address.
+- A private entry address, such as one behind 1:1 NAT, is left out of what the
+  proxy is told.
 - With the gateway on another host and no peer, there is no way back to the edge,
   so the call is refused.
 

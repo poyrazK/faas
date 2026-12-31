@@ -30,7 +30,7 @@ const (
 	// mounts drive 2 at /workspace.
 	SandboxVolumeLabel = "gregale-ws"
 	// SandboxVolumeMinGB and SandboxVolumeMaxGB bound a volume's size; the
-	// plan's own cap is api.SandboxVolumeMaxGB.
+	// plan's own caps are api.SandboxVolumeMaxGB and SandboxNamedVolumeMaxGB.
 	SandboxVolumeMinGB = 1
 	SandboxVolumeMaxGB = 1024
 	// DefaultSandboxVolumeRoot is where vmmd keeps volumes: on /srv/fc, the
@@ -58,6 +58,9 @@ type SandboxVolumes struct {
 	// loader restores volumes on demand (EnableLoads); nil restores them
 	// whole.
 	loader *volumeLoader
+
+	// budget is the disk promised to live sessions' volumes (Claim).
+	budget volumeBudget
 
 	// editor opens volumes to write files into (EnableFileWrites).
 	editor func() (*guestdisk.Editor, error)

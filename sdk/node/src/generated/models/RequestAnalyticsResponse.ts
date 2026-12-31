@@ -48,6 +48,18 @@ export type RequestAnalyticsResponse = {
    * The `status` filter of the request (a code or a class); absent when every status is counted.
    */
   status?: string;
+  /**
+   * The `country` filter of the request; absent without one.
+   */
+  country?: string;
+  /**
+   * The `consumer_id` filter of the request; absent without one.
+   */
+  consumer_id?: string;
+  /**
+   * With a country or consumer filter: requests of the window whose country or consumer was not kept, because each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when it is zero.
+   */
+  unlisted_requests?: number;
   previous?: RequestAnalyticsPreviousPeriod;
   groups: Array<RequestAnalyticsGroup>;
   /**

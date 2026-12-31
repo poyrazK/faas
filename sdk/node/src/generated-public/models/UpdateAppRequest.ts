@@ -211,6 +211,10 @@ export type UpdateAppRequest = {
    */
   old_tab_protection?: boolean | null;
   /**
+   * Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change.
+   */
+  migration_check?: 'warn' | 'block';
+  /**
    * Set the default rollout for production releases. Omit for no change.
    */
   release_policy?: 'safe' | 'fast' | 'immediate';
