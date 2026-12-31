@@ -129,6 +129,7 @@ var cliTreeCompoundWords = []string{
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
+	"browser-map",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
 }
 

@@ -16,6 +16,7 @@ import (
 )
 
 func (s *server) registerIssueBrowserRoutes(mux *http.ServeMux) {
+	s.registerIssueBrowserSourceMapRoutes(mux)
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueBrowserKeys))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-browser-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createIssueBrowserKey))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueBrowserKey))))
@@ -42,7 +43,7 @@ func (s *server) ingestIssueBrowserEvents(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrCapacity("issues persistence is unavailable"))
 		return
 	}
-	(&issuebrowser.Ingest{Store: store, Deployments: s.store, Limiter: &s.issueBrowserLimit, Log: s.log, Observe: s.observeIssueEvent,
+	(&issuebrowser.Ingest{Store: store, Deployments: s.store, Limiter: &s.issueBrowserLimit, Maps: &s.issueBrowserMaps, Log: s.log, Observe: s.observeIssueEvent,
 		Owner: func(ctx context.Context, app state.App) (state.Account, error) {
 			return state.AppResourceAccount(ctx, s.store, app)
 		},

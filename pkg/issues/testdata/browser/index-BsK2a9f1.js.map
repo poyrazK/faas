@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/cart.js", "../../src/main.js"],
+  "sourcesContent": ["export function cartTotal(cart) {\n  return cart.items.map((item) => priceOf(item)).join(' ')\n}\n\nfunction priceOf(item) {\n  return item.price.toFixed(2)\n}\n", "import { cartTotal } from './cart.js'\n\nexport function renderCart(cart) {\n  document.title = cartTotal(cart)\n}\n\nglobalThis.renderCart = (cart) => renderCart(cart)\n"],
+  "mappings": "MAAO,SAASA,EAAUC,EAAM,CAC9B,OAAOA,EAAK,MAAM,IAAKC,GAASC,EAAQD,CAAI,CAAC,EAAE,KAAK,GAAG,CACzD,CAEA,SAASC,EAAQD,EAAM,CACrB,OAAOA,EAAK,MAAM,QAAQ,CAAC,CAC7B,CCJO,SAASE,EAAWC,EAAM,CAC/B,SAAS,MAAQC,EAAUD,CAAI,CACjC,CAEA,WAAW,WAAcA,GAASD,EAAWC,CAAI",
+  "names": ["cartTotal", "cart", "item", "priceOf", "renderCart", "cart", "cartTotal"]
+}

@@ -328,3 +328,45 @@ func mapBrowserFrames(frames []api.IssueFrame, gaps []bool, load BrowserMapLoade
 	}
 	return out, result, nil
 }
+
+// BrowserMapFile returns the map file a script names, or its own name with
+// .map added. Both are relative to the build output.
+func BrowserMapFile(script []byte, name string) (string, error) {
+	file, _, err := sourceMapBuildReference(script, name)
+	return file, err
+}
+
+// WithoutSourceText drops the source text and what mapping does not need.
+func WithoutSourceText(raw []byte) ([]byte, error) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return nil, errBrowserMap
+	}
+	out := map[string]json.RawMessage{}
+	for _, key := range []string{"version", "sourceRoot", "sources", "names", "mappings"} {
+		if value, ok := in[key]; ok {
+			out[key] = value
+		}
+	}
+	if in["sections"] == nil {
+		return json.Marshal(out)
+	}
+	var sections []struct {
+		Offset json.RawMessage `json:"offset"`
+		Map    json.RawMessage `json:"map"`
+	}
+	if json.Unmarshal(in["sections"], &sections) != nil {
+		return nil, errBrowserMap
+	}
+	for i := range sections {
+		var err error
+		if sections[i].Map, err = WithoutSourceText(sections[i].Map); err != nil {
+			return nil, err
+		}
+	}
+	packed, err := json.Marshal(sections)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]json.RawMessage{"version": out["version"], "sections": packed})
+}

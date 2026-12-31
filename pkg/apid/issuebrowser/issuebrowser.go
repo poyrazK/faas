@@ -35,6 +35,7 @@ type Store interface {
 	FindIssueBrowserKey(ctx context.Context, key string) (api.IssueBrowserKey, string, error)
 	TouchIssueBrowserKey(ctx context.Context, id string, now time.Time) error
 	RecordIssue(ctx context.Context, in state.RecordIssueParams) (api.IssueEventResponse, error)
+	MapReader
 }
 
 // Deployments finds the release an event belongs to.
@@ -54,6 +55,7 @@ type Ingest struct {
 	Released func(state.Account, state.App) bool
 	Observe  func(api.IssueEventResponse, error)
 	Limiter  *Limiter
+	Maps     *Maps
 	Log      *slog.Logger
 }
 
@@ -141,7 +143,14 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // recorded once.
 func (h *Ingest) record(r *http.Request, target state.IssueCredential, acct state.Account, in api.IssueBrowserEvent, now time.Time, out *api.IssueBrowserEventsResponse) error {
 	limits := acct.Plan.IssueLimits()
-	event, fingerprint, title, err := issues.NormalizeBrowser(in, r.UserAgent(), now, limits)
+	var maps issues.BrowserMapLoader
+	if target.DeploymentID != "" {
+		maps = h.Maps.Loader(r.Context(), h.Store, target.AppID, target.DeploymentID, h.Log)
+	}
+	event, fingerprint, title, err := issues.NormalizeBrowser(in, r.UserAgent(), now, limits, maps)
+	if errors.Is(err, issues.ErrBrowserMapsUnavailable) {
+		return err
+	}
 	if errors.Is(err, issues.ErrBrowserFiltered) {
 		out.Dropped.Filtered++
 		return nil
