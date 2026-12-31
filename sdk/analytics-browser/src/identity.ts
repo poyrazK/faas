@@ -4,7 +4,7 @@
 const STORE = 'gregale_analytics';
 const COOKIE_SECONDS = 365 * 24 * 60 * 60;
 
-interface Saved {
+export interface Saved {
   anonymous: string;
   user?: string;
 }
@@ -13,19 +13,27 @@ export interface Identity {
   /** The identifier events carry: the user when known, else the anonymous one. */
   subject(): string;
   user(): string | undefined;
+  /** What is kept, to carry over to another openIdentity. */
+  saved(): Saved;
   /** Records the user and returns the anonymous identifier to link to them. */
   identify(user: string): string;
   reset(): void;
 }
 
-export function openIdentity(persist: boolean): Identity {
-  let saved = (persist && read()) || { anonymous: newID() };
+// openIdentity reads who the visitor is. from is the identity to go on with
+// when the device holds none, for a page that starts storing it later.
+export function openIdentity(persist: boolean, from?: Saved): Identity {
+  let saved = (persist && !from?.user && read()) || from || { anonymous: newID() };
   const save = () => { if (persist) write(saved); };
+  // Another tab may have signed the user in or out since the last call.
+  const current = () => (saved = (persist && read()) || saved);
   save();
   return {
-    subject: () => saved.user ?? saved.anonymous,
-    user: () => saved.user,
+    subject: () => current().user ?? saved.anonymous,
+    user: () => current().user,
+    saved: () => ({ ...current() }),
     identify(user) {
+      current();
       // Another user on the same device without a reset() in between: an
       // anonymous identifier belongs to one user, so start a new one.
       if (saved.user !== undefined && saved.user !== user) saved = { anonymous: newID() };
@@ -75,6 +83,9 @@ function write(saved: Saved): void {
     localStorage.setItem(STORE, text);
     return;
   } catch { /* storage is blocked or full: use a cookie */ }
+  try {
+    localStorage.removeItem(STORE); // an old value would hide the cookie
+  } catch { /* blocked */ }
   try {
     const secure = location.protocol === 'https:' ? '; Secure' : '';
     document.cookie = `${STORE}=${encodeURIComponent(text)}; Path=/; Max-Age=${COOKIE_SECONDS}; SameSite=Lax${secure}`;

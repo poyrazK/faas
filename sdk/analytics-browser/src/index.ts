@@ -1,7 +1,7 @@
 // Product analytics from a web page (ADR-20261220100138 §8). Nothing here
 // throws into the page: a call the API would refuse is dropped, and `debug`
 // says why on the console.
-import { openIdentity, type Identity } from './identity.js';
+import { openIdentity } from './identity.js';
 
 const DEFAULT_URL = 'https://api.gregale.dev';
 const NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
@@ -11,9 +11,11 @@ const MAX_PROPERTIES = 10;
 const MAX_VALUE_BYTES = 256;
 const MAX_VALUE = 1_000_000_000_000;
 const BATCH = 100;
-// Browsers refuse keepalive requests over 64 KiB in flight, and the API a
-// larger body.
+const MAX_REF_BYTES = 256;
+// The API refuses a larger body, and browsers refuse keepalive requests
+// (the ones that outlive the page) past 64 KiB in flight together.
 const MAX_BODY_BYTES = 60_000;
+const MAX_KEEPALIVE_BYTES = 64 * 1024;
 // Events waiting while the page is offline or the API is busy.
 const MAX_QUEUE = 1000;
 const FLUSH_MS = 1000;
@@ -60,18 +62,31 @@ type Item =
 const inBrowser = () => typeof window !== 'undefined' && typeof document !== 'undefined';
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
-/** Creates the page's analytics client. On a server it does nothing. */
+// One client per key and page, even when two copies of this module load: a
+// second one would record every page view twice.
+const CLIENTS = Symbol.for('gregale.analytics.clients');
+type Clients = Map<string, (options: AnalyticsOptions) => Analytics>;
+
+/**
+ * Creates the page's analytics client. On a server it does nothing. Calling
+ * it again with the same key returns the same client with the new options.
+ */
 export function createAnalytics(options: AnalyticsOptions): Analytics {
   if (!inBrowser()) return inert;
-  const warn = (message: string) => {
-    if (options.debug) console.warn(`[gregale analytics] ${message}`);
-  };
   if (typeof options?.key !== 'string' || !options.key.startsWith('gik_p_')) {
     // Always said: a server key in a page is a leaked secret.
     console.error('[gregale analytics] key must be a browser ingest key (gik_p_…); nothing is sent');
     return inert;
   }
-  return new Client(options, openIdentity(options.persistence !== 'memory'), warn).api();
+  const page = window as unknown as Record<symbol, Clients | undefined>;
+  const clients = (page[CLIENTS] ??= new Map());
+  const id = `${options.key} ${options.apiUrl ?? DEFAULT_URL}`;
+  const existing = clients.get(id);
+  if (existing) return existing(options);
+  const client = new Client(options);
+  const api = client.api();
+  clients.set(id, (next: AnalyticsOptions) => { client.configure(next); return api; });
+  return api;
 }
 
 class Client {
@@ -79,21 +94,43 @@ class Client {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private sending: Promise<void> | undefined;
   private failures = 0;
+  private waiting = false; // the API is busy: a retry is scheduled
+  private keepaliveBytes = 0; // in flight
   private customerRef: string | undefined;
   private path: string | undefined;
+  private watching = false;
   private identified = '';
+  private identifiedUser: string | undefined; // whom this tab last named
+  private identity;
   private readonly url: string;
 
-  constructor(private readonly options: AnalyticsOptions, private readonly identity: Identity, private readonly warn: (m: string) => void) {
+  constructor(private options: AnalyticsOptions) {
+    this.identity = openIdentity(options.persistence !== 'memory');
     this.url = `${(options.apiUrl ?? DEFAULT_URL).replace(/\/+$/, '')}/v1/events`;
-    this.customerRef = options.customerRef || undefined;
+    if (options.customerRef !== undefined) this.setCustomer(options.customerRef);
     addEventListener('pagehide', () => this.sendAllNow());
     document.addEventListener('visibilitychange', () => {
       // Mobile browsers often end a hidden page without a pagehide.
       if (document.visibilityState === 'hidden') this.sendAllNow();
     });
-    addEventListener('online', () => this.schedule(0));
+    addEventListener('online', () => this.reschedule(0));
     if (options.pageviews) this.watchPages();
+  }
+
+  // configure applies the options of a repeated createAnalytics call, such as
+  // storing the identifier once the visitor has agreed to it.
+  configure(options: AnalyticsOptions): void {
+    this.guard(() => {
+      const persist = options.persistence !== 'memory';
+      if (persist !== (this.options.persistence !== 'memory')) this.identity = openIdentity(persist, this.identity.saved());
+      this.options = options;
+      if (options.customerRef !== undefined) this.setCustomer(options.customerRef);
+      if (options.pageviews) this.watchPages();
+    });
+  }
+
+  private warn(message: string): void {
+    if (this.options.debug) console.warn(`[gregale analytics] ${message}`);
   }
 
   api(): Analytics {
@@ -101,8 +138,8 @@ class Client {
       track: (n, p, v) => this.guard(() => this.track(n, p, v)),
       identify: (s, p) => this.guard(() => this.identify(s, p)),
       set: (p) => this.guard(() => this.set(p)),
-      setCustomer: (ref) => this.guard(() => { this.customerRef = ref || undefined; }),
-      reset: () => this.guard(() => { this.identity.reset(); this.customerRef = undefined; this.identified = ''; }),
+      setCustomer: (ref) => this.guard(() => this.setCustomer(ref)),
+      reset: () => this.guard(() => { this.identity.reset(); this.customerRef = undefined; this.identified = ''; this.identifiedUser = undefined; }),
       flush: () => this.flush().catch(() => {}),
     };
   }
@@ -115,6 +152,26 @@ class Client {
     }
   }
 
+  private setCustomer(ref: unknown): void {
+    if (ref === null || ref === undefined || ref === '') {
+      this.customerRef = undefined;
+      return;
+    }
+    // The API takes text; a number would cost the whole batch.
+    const text = typeof ref === 'number' ? String(ref) : ref;
+    if (typeof text !== 'string' || bytes(text) > MAX_REF_BYTES) {
+      this.customerRef = undefined;
+      return this.warn(`customer ignored: the ID must be text of up to ${MAX_REF_BYTES} bytes`);
+    }
+    this.customerRef = text;
+  }
+
+  // signedOutElsewhere reports that another tab signed out, or changed, the
+  // user this tab named.
+  private signedOutElsewhere(): boolean {
+    return this.identifiedUser !== undefined && this.identity.user() !== this.identifiedUser;
+  }
+
   private track(name: string, properties: Properties = {}, value?: number): void {
     if (typeof name !== 'string' || !NAME.test(name)) return this.warn(`event dropped: invalid name ${JSON.stringify(name)}`);
     if (value !== undefined && (!Number.isInteger(value) || Math.abs(value) > MAX_VALUE)) {
@@ -124,7 +181,7 @@ class Client {
       name, subject: this.identity.subject(), properties: this.clean(name, properties), at: new Date().toISOString(),
     };
     if (value !== undefined) event.value = value;
-    if (this.customerRef) event.customer_ref = this.customerRef;
+    if (this.customerRef && !this.signedOutElsewhere()) event.customer_ref = this.customerRef;
     this.push({ kind: 'events', body: event });
   }
 
@@ -132,6 +189,12 @@ class Client {
     // A user that has not loaded yet must not become the user "undefined".
     subject = typeof subject === 'number' ? String(subject) : subject;
     if (typeof subject !== 'string' || !SUBJECT.test(subject)) return this.warn('identify dropped: the user ID must be 1 to 128 visible ASCII characters');
+    // This tab still shows the user another tab signed out. Its next render
+    // must not sign them in again for whoever uses the device next.
+    if (subject === this.identifiedUser && this.signedOutElsewhere()) {
+      return this.warn('identify ignored: another tab signed this user out; call reset() before they sign in again here');
+    }
+    this.identifiedUser = subject;
     const body: Record<string, unknown> = { anonymous_id: this.identity.identify(subject), subject };
     if (properties) body.properties = this.clean('identify', properties);
     // Apps call identify on every render; the same call again says nothing new.
@@ -144,7 +207,7 @@ class Client {
   private set(properties: Record<string, PropertyValue | null>): void {
     const subject = this.identity.user();
     if (!subject) return this.warn('set dropped: call identify first; anonymous visitors have no profile');
-    const unset = Object.keys(properties).filter((k) => properties[k] === null && KEY.test(k));
+    const unset = Object.keys(properties).filter((k) => properties[k] === null && KEY.test(k)).slice(0, MAX_PROPERTIES);
     const values = Object.fromEntries(Object.entries(properties).filter(([, v]) => v !== null)) as Properties;
     this.push({ kind: 'profiles', body: { subject, properties: this.clean('set', values), ...(unset.length ? { unset } : {}) } });
   }
@@ -168,37 +231,60 @@ class Client {
   private push(item: Item): void {
     if (this.queue.length >= MAX_QUEUE) return this.warn('dropped: too many events are waiting');
     this.queue.push(item);
-    if (this.failures === 0) this.schedule(FLUSH_MS);
+    this.schedule(FLUSH_MS);
   }
 
+  // schedule sends the queue after ms, or at the time already set.
   private schedule(ms: number): void {
-    if (ms === 0) clearTimeout(this.timer);
-    else if (this.timer !== undefined) return;
-    this.timer = setTimeout(() => { this.timer = undefined; void this.flush().catch(() => {}); }, ms);
+    if (this.timer !== undefined) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.waiting = false;
+      void this.flush().catch(() => {});
+    }, ms);
   }
 
-  // take removes the next batch from the queue, within the API's limits.
-  private take(): Item[] {
+  private reschedule(ms: number): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.schedule(ms);
+  }
+
+  // take removes the next batch from the queue, within limit bytes and the
+  // API's counts. It returns none when the first item alone is over limit.
+  private take(limit: number): Item[] {
     const counts = { events: 0, identities: 0, profiles: 0 };
-    let size = 64;
+    let size = 128; // the body around the items
     let n = 0;
     for (const item of this.queue) {
       size += bytes(JSON.stringify(item.body)) + 1;
-      if (++counts[item.kind] > BATCH || (n > 0 && size > MAX_BODY_BYTES)) break;
+      if (++counts[item.kind] > BATCH || size > limit) break;
       n++;
     }
     return this.queue.splice(0, n);
   }
 
-  private post(items: Item[]): Promise<Response> {
+  private async post(items: Item[]): Promise<Response> {
     const of = (kind: Item['kind']) => items.filter((i) => i.kind === kind).map((i) => i.body);
     const identities = of('identities');
     const profiles = of('profiles');
-    return fetch(this.url, {
-      method: 'POST', keepalive: true, credentials: 'omit',
-      headers: { Authorization: `Bearer ${this.options.key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events: of('events'), ...(identities.length ? { identities } : {}), ...(profiles.length ? { profiles } : {}) }),
+    const body = JSON.stringify({
+      // The API corrects the events' times by this when the device's clock is wrong.
+      sent_at: new Date().toISOString(),
+      events: of('events'), ...(identities.length ? { identities } : {}), ...(profiles.length ? { profiles } : {}),
     });
+    const size = bytes(body);
+    const keepalive = this.keepaliveBytes + size <= MAX_KEEPALIVE_BYTES;
+    if (keepalive) this.keepaliveBytes += size;
+    try {
+      return await fetch(this.url, {
+        method: 'POST', keepalive, credentials: 'omit',
+        headers: { Authorization: `Bearer ${this.options.key}`, 'Content-Type': 'application/json' },
+        body,
+      });
+    } finally {
+      if (keepalive) this.keepaliveBytes -= size;
+    }
   }
 
   private flush(): Promise<void> {
@@ -208,38 +294,60 @@ class Client {
 
   private async drain(): Promise<void> {
     while (this.queue.length > 0 && navigator.onLine !== false) {
-      const items = this.take();
-      let response: Response;
-      try {
-        response = await this.post(items);
-      } catch {
-        // The request may have arrived, so sending it again could count the
-        // events twice.
-        this.warn(`${items.length} dropped: the request failed; check the key's allowed origins`);
-        continue;
-      }
-      if (response.status === 429 || response.status === 503) {
-        // Refused before anything was counted, so it is safe to send again.
-        const wait = RETRY_MS[this.failures++];
-        if (wait === undefined) {
-          this.failures = 0;
-          this.warn(`${items.length} dropped: the API stayed busy`);
-          continue;
-        }
-        this.queue.unshift(...items);
-        this.schedule(wait);
-        return;
-      }
-      this.failures = 0;
-      if (this.options.debug) await this.explain(response, items.length);
+      const items = this.take(MAX_BODY_BYTES);
+      if (items.length === 0) {
+        this.queue.shift(); // never sendable; waiting for it would stop the rest
+        this.warn('1 dropped: too large');
+      } else if (!await this.deliver(items)) return;
     }
   }
 
-  // sendAllNow sends the queue without waiting for answers, because the page
-  // may be gone before one arrives.
+  // deliver sends one batch. It returns false when the API is busy and the
+  // batch waits for a retry.
+  private async deliver(items: Item[]): Promise<boolean> {
+    let response: Response;
+    try {
+      response = await this.post(items);
+    } catch {
+      // The request may have arrived, so sending it again could count the
+      // events twice.
+      this.warn(`${items.length} dropped: the request failed; check the key's allowed origins`);
+      return true;
+    }
+    // Refused before anything was counted, so it is safe to send again.
+    if (response.status === 429 || response.status === 503) return !this.retry(items);
+    this.failures = 0;
+    if (this.options.debug) await this.explain(response, items.length);
+    return true;
+  }
+
+  // retry puts a refused batch back, unless the API stayed busy too long.
+  private retry(items: Item[]): boolean {
+    if (!this.waiting) {
+      const wait = RETRY_MS[this.failures++];
+      if (wait === undefined) {
+        this.failures = 0;
+        this.warn(`${items.length} dropped: the API stayed busy`);
+        return false;
+      }
+      this.waiting = true;
+      this.reschedule(wait);
+    }
+    this.queue.unshift(...items);
+    return true;
+  }
+
+  // sendAllNow sends what fits in requests that outlive the page, all at
+  // once, because the page may be gone before one is answered. The rest goes
+  // out as usual if the page stays, as when only its tab was hidden.
   private sendAllNow(): void {
     if (navigator.onLine === false) return; // the page may come back
-    while (this.queue.length > 0) this.post(this.take()).catch(() => {});
+    while (this.queue.length > 0) {
+      const items = this.take(Math.min(MAX_BODY_BYTES, MAX_KEEPALIVE_BYTES - this.keepaliveBytes));
+      if (items.length === 0) break;
+      void this.deliver(items).catch(() => {});
+    }
+    if (this.queue.length > 0 && !this.waiting) this.reschedule(0);
   }
 
   private async explain(response: Response, sent: number): Promise<void> {
@@ -259,6 +367,8 @@ class Client {
   }
 
   private watchPages(): void {
+    if (this.watching) return;
+    this.watching = true;
     const view = () => this.guard(() => {
       if (location.pathname === this.path) return;
       this.path = location.pathname;

@@ -169,7 +169,9 @@ registration step remains.
 builds, tests and checks the package, and publishes the version in
 `sdk/analytics-browser/package.json` unless the registry already has it.
 `docs/flags.md` keeps showing the paste-in snippets until the first version is
-published; then point it at the package.
+published; then point it at the package. Publish only once production runs a
+release that accepts `sent_at` on `POST /v1/events`: an older API refuses the
+SDK's batches.
 
 ## Application Auth SDK
 

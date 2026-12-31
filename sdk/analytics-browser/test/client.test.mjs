@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { createAnalytics } from '../dist/index.js';
 
+const CLIENTS = Symbol.for('gregale.analytics.clients');
 let page;
 
 // A page: storage, cookies, history and a fetch that records each batch.
@@ -20,6 +21,7 @@ function openPage({ storage = new Map(), blockStorage = false, statuses = [] } =
   const loc = { pathname: '/', protocol: 'https:' };
   const go = (_s, _t, url) => { loc.pathname = new URL(url, 'https://shop.example').pathname; };
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  delete globalThis[CLIENTS];
   set('window', globalThis);
   set('document', doc);
   set('location', loc);
@@ -29,6 +31,7 @@ function openPage({ storage = new Map(), blockStorage = false, statuses = [] } =
   set('localStorage', {
     getItem: (k) => { if (blockStorage) throw new Error('blocked'); return storage.get(k) ?? null; },
     setItem: (k, v) => { if (blockStorage) throw new Error('blocked'); storage.set(k, v); },
+    removeItem: (k) => { if (blockStorage) throw new Error('blocked'); storage.delete(k); },
   });
   set('fetch', async (url, init) => {
     const next = statuses.shift() ?? 200;
@@ -41,7 +44,11 @@ function openPage({ storage = new Map(), blockStorage = false, statuses = [] } =
   return { target, doc, storage, cookies, batches, warnings, events: () => batches.filter((b) => b.status === 200).flatMap((b) => b.body.events) };
 }
 
-const open = (options = {}) => createAnalytics({ key: 'gik_p_test', debug: true, ...options });
+const again = (options = {}) => createAnalytics({ key: 'gik_p_test', debug: true, ...options });
+// open is a page load, or another tab: a client of its own on shared storage.
+const open = (options = {}) => { delete globalThis[CLIENTS]; return again(options); };
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const hide = () => { page.doc.visibilityState = 'hidden'; page.doc.dispatchEvent(new Event('visibilitychange')); };
 
 beforeEach(() => { page = openPage(); });
 
@@ -202,4 +209,102 @@ test('a server key is refused and a server render does nothing', async () => {
   s.identify('u');
   await s.flush();
   assert.equal(page.batches.length, 0);
+});
+
+test('signing out in one tab holds in the others', async () => {
+  const a = open();
+  a.identify('user_1');
+  const b = open();
+  b.identify('user_1');
+  b.setCustomer('acct_1');
+  a.reset();
+  b.identify('user_1'); // the other tab renders again
+  b.track('from_other_tab');
+  await b.flush();
+  const event = page.events().find((e) => e.name === 'from_other_tab');
+  assert.match(event.subject, /^anon_/);
+  assert.equal('customer_ref' in event, false);
+  assert.equal(JSON.parse(page.storage.get('gregale_analytics')).user, undefined);
+  b.reset();
+  b.identify('user_1'); // a real sign-in in this tab
+  b.track('signed_in');
+  await b.flush();
+  assert.equal(page.events().at(-1).subject, 'user_1');
+});
+
+test('signing in in one tab names the user in the others', async () => {
+  const a = open();
+  const b = open();
+  a.identify('user_1');
+  b.track('x');
+  await b.flush();
+  assert.equal(page.events()[0].subject, 'user_1');
+});
+
+test('hiding the tab while the API is busy neither loses events nor stops sending', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  page = openPage({ statuses: [503, 429] });
+  const a = open();
+  a.track('one');
+  await a.flush();
+  hide();
+  await settle();
+  assert.equal(page.events().length, 0);
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual(page.events().map((e) => e.name), ['one']);
+  a.track('two');
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.deepEqual(page.events().map((e) => e.name), ['one', 'two']);
+});
+
+test('hiding the tab sends at most 64 KiB at once and the rest after', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const a = open();
+  for (let i = 0; i < 60; i++) a.track('big', Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`k${k}`, 'x'.repeat(250)])));
+  hide();
+  assert.ok(page.batches.length > 0);
+  assert.ok(page.batches.reduce((n, b) => n + b.init.body.length, 0) <= 64 * 1024);
+  await settle();
+  t.mock.timers.tick(0);
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(page.events().length, 60);
+});
+
+test('a numeric customer ID is sent as text; one the API would refuse is left out', async () => {
+  const a = open({ customerRef: 42 });
+  a.track('one');
+  a.setCustomer(7);
+  a.track('two');
+  a.setCustomer({ id: 7 });
+  a.track('three');
+  await a.flush();
+  assert.deepEqual(page.events().map((e) => e.customer_ref), ['42', '7', undefined]);
+});
+
+test('creating the client again keeps one client and applies the new options', async () => {
+  const a = open({ pageviews: true, persistence: 'memory' });
+  assert.equal(page.storage.size, 0);
+  const b = again({ pageviews: true, customerRef: 'acct_1' });
+  assert.equal(b, a);
+  history.pushState({}, '', '/pricing');
+  await a.flush();
+  const events = page.events();
+  assert.deepEqual(events.map((e) => e.properties.path), ['/', '/pricing']);
+  assert.equal(events[1].subject, events[0].subject);
+  assert.equal(events[1].customer_ref, 'acct_1');
+  assert.equal(JSON.parse(page.storage.get('gregale_analytics')).anonymous, events[0].subject);
+});
+
+test('each batch says when it was sent, and an oversized set is bounded', async () => {
+  const a = open();
+  a.identify('user_1');
+  a.set(Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`long_property_name_${i}`, null])));
+  a.track('one');
+  await a.flush();
+  const { body } = page.batches[0];
+  assert.ok(Math.abs(Date.parse(body.sent_at) - Date.now()) < 60_000);
+  assert.equal(body.profiles[0].unset.length, 10);
+  assert.equal(body.events.length, 1);
 });

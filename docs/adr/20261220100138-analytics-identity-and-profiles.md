@@ -273,6 +273,12 @@ CLI `gregale insight user show`, and an MCP tool in the diagnose toolset.
   (new anonymous identifier, for sign-out);
 - batches, `keepalive` flush on `pagehide`, never throws, no dependencies,
   published with the other SDKs.
+- sends its clock as `sent_at` with every batch. When that is more than a
+  minute off, `POST /v1/events` moves the events' `at` by the difference
+  before the age and skew limits apply, so a device with a wrong clock keeps
+  its events;
+- reads who the visitor is from storage at every call, so a sign-out in one
+  tab holds in the others, and keeps one client per key and page.
 
 The snippet stays documented for pages that cannot load a package.
 

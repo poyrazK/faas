@@ -1,6 +1,6 @@
 # @gregale/analytics-browser
 
-Sends [product analytics](../../docs/flags.md) events from a web page to
+Sends [product analytics](https://gregale.dev/docs/flags) events from a web page to
 Gregale, for signed-in users and for visitors who have not signed up. It has
 no dependencies and never throws into your page.
 
@@ -42,10 +42,15 @@ is fine.
 
 Call `reset()` when they sign out, so the next person on the device is a new
 visitor. Identifying a different user without it also starts a new visitor.
+Tabs share the identifier: signing out in one tab also ends the user's events
+in the others, and `identify()` with that user is ignored there until the tab
+calls `reset()` or reloads.
 
 Pass `persistence: 'memory'` to store nothing on the device, for example until
 the visitor agrees to it. Each page load then counts as a new visitor until
-they sign in.
+they sign in. When the visitor agrees, call `createAnalytics` again with the
+same key and without `persistence`: the page keeps its client and the visitor's
+identifier, and starts storing it.
 
 ## Before you start
 
@@ -76,7 +81,9 @@ reason.
 ## Delivery
 
 Events go out in batches, a second after the first one, and when the page is
-hidden or closed. They wait while the browser is offline, and are sent again
-when the API answers that it is busy. A request that fails on the way is not
+hidden or closed. A closing page can send about 60 kB; more than that waiting
+at once is lost. Events wait while the browser is offline, and are sent again
+when the API answers that it is busy. When the device's clock is wrong, Gregale
+corrects the events' times. A request that fails on the way is not
 sent again, because it may have arrived and would count twice. On a server
 (during a server render) every call does nothing.
