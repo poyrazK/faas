@@ -15371,6 +15371,10 @@ const (
 	// A frozen or quiet-paused guest is never asked, so never counted.
 	SandboxGuestProbeMisses = 3
 	SandboxGuestDeadSec     = 60
+	// SandboxGuestLastCheckSec is how long vmmd then keeps asking such a
+	// guest before it calls it dead: one that is only overloaded misses the
+	// short readings, but answers within this.
+	SandboxGuestLastCheckSec = 20
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -15951,6 +15955,14 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Migration check (ADR-20261227090000): the SQL migrations one source may
+	// hold, the size of one new file and of all it reads, the new files and
+	// risks it keeps, and how long it may delay a deploy.
+	MigrationCheckMaxFiles      = 2000
+	MigrationCheckMaxFileBytes  = 512 << 10
+	MigrationCheckMaxTotalBytes = 2 << 20
+	MigrationCheckMaxListed     = 50
+	MigrationCheckTimeoutSecs   = 20
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30
