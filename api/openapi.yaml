@@ -2688,6 +2688,34 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServerError' }
 
+  /v1/projects/create:
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create an empty project without a deploy.
+      description: |
+        Creates the project and its protected production environment. The first
+        deploy into the same slug reuses the project. Answers 409 when the slug
+        is taken (project_exists) or the account holds the most projects it may
+        (project_limit).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProjectRequest' }
+      responses:
+        '201':
+          description: The created project, without workloads.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/projects/apply-plan:
     post:
       tags: [projects]
@@ -82642,6 +82670,34 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/projects/{slug}/environments/{environment}/insights/event-names:
+    post:
+      tags: [flags]
+      operationId: registerProjectInsightEventNames
+      summary: Register event names and property keys before their first event.
+      description: "An event of a visitor who has not signed up can only use registered names and keys. An event that names a customer registers its own; this registers them without one. All or nothing: 409 analytics_event_name_limit or analytics_property_key_limit registers none. Registering a known name changes nothing. Requires product analytics on a plan that keeps analytics."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterInsightEventNamesRequest' }
+      responses:
+        '200':
+          description: The registered names and keys, sorted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsightEventNamesRegistered' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/projects/{slug}/environments/{environment}/insights/keys:
     get:
       tags: [flags]
@@ -91228,6 +91284,31 @@ paths:
         '413': { $ref: '#/components/responses/SourceTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/orgs/{organization}/projects/create:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    post:
+      tags: [projects]
+      operationId: createOrgProject
+      summary: Create an empty company project without a deploy.
+      description: "Creates the project and its protected production environment in the organization. Requires the deploy role. Answers 409 when the slug is taken (project_exists) or the organization holds the most projects it may (project_limit)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProjectRequest' }
+      responses:
+        '201':
+          description: The created company project, without workloads.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/orgs/{organization}/projects/apply-plan:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -118976,6 +119057,28 @@ components:
         retention: { $ref: '#/components/schemas/InsightRetention' }
         period_comparison: { $ref: '#/components/schemas/InsightTrendPeriodComparison' }
 
+    RegisterInsightEventNamesRequest:
+      description: Event names and property keys to register; at least one of either.
+      type: object
+      additionalProperties: false
+      properties:
+        events:
+          type: array
+          maxItems: 100
+          description: Event names. Names starting gregale. are reserved.
+          items: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
+        properties:
+          type: array
+          maxItems: 50
+          description: Property keys.
+          items: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+    InsightEventNamesRegistered:
+      description: The registered event names and property keys of a request, sorted.
+      type: object
+      required: [events, properties]
+      properties:
+        events: { type: array, items: { type: string } }
+        properties: { type: array, items: { type: string } }
     CreateAnalyticsIngestKeyRequest:
       description: Creates an analytics ingest key.
       type: object
@@ -158334,6 +158437,12 @@ components:
         gateways_applied_at: { type: string, format: date-time }
         first_success_at: { type: string, format: date-time }
 
+    CreateProjectRequest:
+      description: Names the empty project to create.
+      type: object
+      required: [slug]
+      properties:
+        slug: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$', description: Slug of the new project. }
     AddProjectAppRequest:
       description: Names the standalone app to move into the project.
       type: object

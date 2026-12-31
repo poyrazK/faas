@@ -4041,3 +4041,11 @@ func ParseSandboxRemoteControl(args []string) error {
 	_, err := parseSandboxRemoteControl(args)
 	return err
 }
+
+// SetInsightSetupPoll shortens `insight setup`'s wait between looks for the
+// first event and returns a function that restores it.
+func SetInsightSetupPoll(d time.Duration) func() {
+	old := insightSetupPoll
+	insightSetupPoll = d
+	return func() { insightSetupPoll = old }
+}
