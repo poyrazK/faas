@@ -225,6 +225,13 @@ Slices:
    goes on, as for private calls.
 5. A real-VM test, then a `sandbox_bucket_mount` journey.
 
+Measured on 2026-12-31 (`TestMetalSandboxBucketFolder`: a 2 vCPU, 1 GB session on
+a shared 4 vCPU nested-virtualization machine, against a bucket in the host's
+memory, so without s3-gatewayd's time or the request limits): 104 and 264 MB/s
+sequential, 4.4 and 1.5 ms for a random 4 KiB read, 12.4 and 4.1 s for 100,000 names
+with sizes. The second run had a quieter machine and a larger memory target; its
+helper peaked at 130 MB. A read interrupted by a pause finished with the right bytes.
+
 Metrics: `gateway_sandbox_bucket_requests_total{op,result}`,
 `gateway_sandbox_bucket_bytes_total`, `gateway_sandbox_bucket_request_seconds`
 and `gateway_sandbox_bucket_throttled_total`.

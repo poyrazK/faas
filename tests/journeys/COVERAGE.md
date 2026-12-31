@@ -529,7 +529,11 @@ session (ADR-20261124075005) it checks the screen size, a PNG screenshot and a
 pointer move through `gregale-desktop`, and with previews on, the noVNC page on
 6080 and 6081 each with its own token and the view-only token refused on 6080;
 it skips when desktops are off (`sandbox_unsupported`) or the plan has none
-(`SandboxDesktopEnabled`). Checkpoints and named volumes
+(`SandboxDesktopEnabled`). Bucket folders
+(ADR-20261231182920): a session without a network reads a prefix of an app's
+bucket as files, sees neither the rest of the bucket nor a key, cannot write
+and cannot be checkpointed; skips while the switch is off
+(`sandbox_buckets_disabled`). Checkpoints and named volumes
 (ADR-20261209094558): it checkpoints a running session, deletes the source
 and starts two sessions from the checkpoint that each hold its file outside
 `/workspace` and its background process. A named volume's writer stores a
