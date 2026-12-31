@@ -736,6 +736,7 @@ CREATE TABLE sandbox_named_volumes (
  size_gb integer NOT NULL,
  node_id text,
  writer_session_id uuid,
+ writer_job_run_id uuid,
  version_requested_at timestamptz,
  latest_version_id uuid,
  copy_from_version_id uuid,
@@ -753,6 +754,7 @@ CREATE TABLE sandbox_named_volume_versions (
  volume_id uuid NOT NULL,
  account_id uuid NOT NULL,
  session_id uuid,
+ job_run_id uuid,
  node_id text NOT NULL,
  reason text NOT NULL,
  state text NOT NULL,
@@ -785,6 +787,51 @@ CREATE TABLE sandbox_session_volume_attachments (
  older_version_accepted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id)
+);
+CREATE TABLE app_volume_attachments (
+ app_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (app_id, volume_id)
+);
+CREATE TABLE deployment_volume_attachments (
+ deployment_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (deployment_id, volume_id)
+);
+CREATE TABLE job_volume_attachments (
+ job_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (job_id, volume_id)
+);
+CREATE TABLE job_run_volume_attachments (
+ run_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ publishing_instance_id uuid,
+ output_manifest jsonb,
+ published_version_id uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (run_id, volume_id)
 );
 CREATE TABLE sandbox_storage_hours (
  account_id uuid NOT NULL,
@@ -1207,6 +1254,21 @@ CREATE TABLE jobs (
  image_materialization_status text NOT NULL,
  image_materialization_error text
 );
+CREATE TABLE job_runs (
+ id uuid NOT NULL,
+ job_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ tasks integer NOT NULL,
+ aggregate_status text NOT NULL
+);
+CREATE TABLE job_tasks (
+ run_id uuid NOT NULL,
+ task_index integer NOT NULL,
+ status text NOT NULL,
+ instance_id uuid,
+ lease_token text,
+ lease_expires_at timestamptz
+);
 CREATE TABLE apps (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -1227,6 +1289,7 @@ CREATE TABLE deployments (
  traffic_percent integer NOT NULL DEFAULT 100,
  error text,
  rootfs_key text NOT NULL DEFAULT '',
+ serving_ended_at timestamptz,
  deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  agents jsonb,

@@ -1155,6 +1155,20 @@ var cliCommands = []cliCommand{
 			}}},
 	},
 	{
+		// ADR-20261228093500.
+		Name:    "app-volumes",
+		DocSlug: "app-volumes",
+		Short:   "Named volumes an app reads, and deploys that pick up new data",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the volumes an app reads and the versions it has", Positionals: []string{"<app>"},
+				Examples: []string{"gregale app volume list my-app"}},
+			{Name: "refresh", Short: "Deploy the live source again to read the volumes' newest versions", Positionals: []string{"<app>"}, Flags: []cliFlag{
+				{Name: "force", Short: "deploy again even when the app reads the newest versions", Bool: true},
+				{Name: "no-wait", Short: "return before the deployment is live", Bool: true},
+			}, Examples: []string{"gregale app volume refresh my-app"}},
+		},
+	},
+	{
 		Name:        "bindings",
 		DocSlug:     "bindings",
 		Short:       "Inspect an app's resource bindings and credential rotation",
@@ -3343,6 +3357,16 @@ var cliCommands = []cliCommand{
 				{Name: "attempt", Value: "N", Short: "read retained output for a positive attempt number (explicit task only)"},
 				{Name: "interactive", Bool: true, Short: "choose a Job, run, and task to inspect"},
 				{Name: "max-bytes", Short: "maximum log payload size (1..1048576)", Value: "N"},
+			}},
+			// ADR-20261228093500 §4.
+			{Name: "volume", Short: "Named volumes a job reads, and the one it writes", Subcommands: []cliSub{
+				{Name: "list", Short: "List the volumes a job attaches, or the versions one run had", Positionals: []string{"<job>"},
+					Flags:    []cliFlag{{Name: "run", Short: "the versions this run read and wrote", Value: "RUN_ID"}},
+					Examples: []string{"gregale job volume list nightly", "gregale job volume list nightly --run RUN_ID"}},
+				{Name: "set", Short: "Replace the volumes a job attaches, from its next run on", Positionals: []string{"<job>", "[NAME:/path[:ro[@VERSION]|:rw]...]"},
+					Flags:    []cliFlag{{Name: "none", Short: "remove every volume from the job", Bool: true}},
+					Examples: []string{"gregale job volume set train data:/data models:/models:rw", "gregale job volume set train --none"},
+					Notes:    []string{"A job writes one volume at most, with one task per run. Only a run that succeeds publishes what it wrote."}},
 			}},
 			{Name: "registry", Short: "Manage private registry credentials for one job", Subcommands: []cliSub{
 				{Name: "list", Short: "List registry credentials for the job", Positionals: []string{"<job>"}},
@@ -7106,10 +7130,13 @@ var cliCommands = []cliCommand{
 				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
 			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
 				"gregale sandbox volume file download data /results.csv - | head"}},
-			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+			{Name: "upload", Short: "Upload a file or a folder to a volume no session writes", Positionals: []string{"<name>", "<local-file|folder>", "[path]"}, Flags: []cliFlag{
+				{Name: "delete", Short: "with a folder: also delete the files it does not have", Bool: true},
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
-			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			}, Notes: []string{"A folder goes through a short sandbox that writes the volume, billed as any other. Files already there are skipped, and the volume gets one new version."},
+				Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json",
+					"gregale sandbox volume file upload data ./models /models --delete"}},
 			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
 				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},

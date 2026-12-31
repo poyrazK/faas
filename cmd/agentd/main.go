@@ -274,6 +274,8 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	// Amendment 5: a wait between them no longer ends the group.
 	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
+	// Amendment 11: the one before the screenshot ends once the screen is quiet.
+	scfg.DesktopRunQuietWaits = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS")) == "1"
 	// ADR-20261228185458: sessions' connections by minute and their refusals.
 	scfg.TrafficLog = strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1"
 	// ADR-20261227150000 §2, §3: volumes backed up more often than the
