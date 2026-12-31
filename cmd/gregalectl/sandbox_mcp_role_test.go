@@ -25,4 +25,10 @@ func TestSandboxMCPSwitchIsOneSetting(t *testing.T) {
 	if !strings.Contains(readRepoFile(t, "deploy", "ansible", "roles", "vmmd_service", "templates", "99-faas-adoption.conf.j2"), "\n"+node+"\n") {
 		t.Error("vmmd's drop-in does not set the switch")
 	}
+	// node_join writes a later drop-in of the same settings.
+	copyArgs, _ := nodeJoinTask(t, "Install the vmmd restart adoption switches")["ansible.builtin.copy"].(map[string]any)
+	joined, _ := copyArgs["content"].(string)
+	if !strings.Contains(joined, "Environment=FAAS_SANDBOX_MCP={{ '1' if (vmmd_sandbox_mcp | default(false) | bool) else '0' }}\n") {
+		t.Error("node_join does not set the switch")
+	}
 }

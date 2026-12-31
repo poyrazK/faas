@@ -1417,6 +1417,7 @@
           Environment=FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES={{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_SANDBOX_SESSIONS={{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD={{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}
+          Environment=FAAS_SANDBOX_MCP={{ '1' if (vmmd_sandbox_mcp | default(false) | bool) else '0' }}
           Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
           Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}
 
