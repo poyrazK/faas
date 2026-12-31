@@ -59,6 +59,7 @@ type sidecarPayload struct {
 	RollbackOn5xx            *bool                         `json:"rollback_on_5xx,omitempty"`
 	DisableStartupCPUBoost   *bool                         `json:"disable_startup_cpu_boost,omitempty"`
 	MCPTaskMigrationOverride bool                          `json:"mcp_task_migration_override,omitempty"`
+	AcceptMigrationRisks     bool                          `json:"accept_migration_risks,omitempty"`
 	Healthcheck              *api.DeploymentHealthcheck    `json:"healthcheck,omitempty"`
 	ReadinessProbe           *api.DeploymentReadinessProbe `json:"readiness_probe,omitempty"`
 	NoTriggers               bool                          `json:"no_triggers,omitempty"`
@@ -331,6 +332,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		RollbackOn5xx:            rollout.RollbackOn5xx,
 		DisableStartupCPUBoost:   rollout.DisableStartupCPUBoost,
 		MCPTaskMigrationOverride: rollout.MCPTaskMigrationOverride,
+		AcceptMigrationRisks:     sidecar.AcceptMigrationRisks,
 		CanaryPreset:             rollout.CanaryPreset,
 		CanaryStep:               rollout.CanaryStep,
 		CanaryTotalSteps:         rollout.CanaryTotalSteps,

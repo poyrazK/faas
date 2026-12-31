@@ -12,6 +12,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 
+import { canonicalSegment, findRepo, foldSegment, gitConfig, gitExcludesFile, trimPattern } from './gitignore.js';
+
 export const STAGING_PREFIX = '.gregale-sync-';
 export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store', '.gregale-workspace'];
 export const MAX_PATTERNS = 4096;
@@ -22,7 +24,7 @@ export const MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8;
 export const MAX_PATTERN_LIST_BYTES = 448 << 10;
 export const ABSENT = '-';
 export const CONFLICT_COPY_SUFFIX = '.remote-conflict';
-const ROOT_IGNORE_FILES = ['.gitignore', '.gregaleignore'];
+const IGNORE_FILES = ['.gitignore', '.gregaleignore'];
 
 export type EntryType = 'file' | 'symlink';
 /** One file or link of a tree, as pkg/wsync's Entry. */
@@ -250,7 +252,7 @@ function validGlob(segment: string): boolean {
 type Pattern = { segments: string[]; anchored: boolean; dirOnly: boolean; negate: boolean };
 
 function parsePattern(line: string): Pattern | null {
-  line = line.replace(/[ \t]+$/, '');
+  line = trimPattern(line);
   if (line === '' || line.startsWith('#')) return null;
   const p: Pattern = { segments: [], anchored: false, dirOnly: false, negate: false };
   if (line.startsWith('!')) {
@@ -269,7 +271,7 @@ function parsePattern(line: string): Pattern | null {
   }
   if (line === '') return null;
   if (line.includes('/')) p.anchored = true;
-  p.segments = line.split('/');
+  p.segments = line.split('/').map(canonicalSegment);
   for (const s of p.segments) {
     if (s === '') throw new Error(`ignore pattern ${JSON.stringify(line)} has an empty path segment`);
     if (!validGlob(s)) throw new Error(`ignore pattern ${JSON.stringify(line)}: syntax error in pattern`);
@@ -295,6 +297,8 @@ function globSegments(parts: string[], pat: string[]): boolean {
 export class Matcher {
   #patterns: Pattern[] = [];
   #raw: string[] = [];
+  /** Ignore files the scan finds match in any letter case, as Git's core.ignorecase makes them. */
+  fold = false;
 
   constructor(lines: string[] = []) {
     this.add(lines);
@@ -365,13 +369,64 @@ function rebase(dir: string, p: Pattern): string {
   return body;
 }
 
-/** An ignore file found in dir (root-relative, "." for the root), as root-relative lines. */
-export function parseIgnoreFile(dir: string, data: string): string[] {
-  const out: string[] = [];
-  const lines = data.split('\n');
+/** A pattern of a file that stands above the sync root by the segments of below. */
+type FoundPattern = { pattern: Pattern; below: string[] };
+
+/**
+ * Drops the patterns that ignore the sync root, or a directory between it and
+ * the repository's top, depth segments up: the user named that directory to be
+ * synced. One that a later negated pattern overrules there ignores no such
+ * directory and stays: with "*" and "!*\/", "*" still holds for the files in it.
+ */
+function keepNamed(found: FoundPattern[], depth: number): FoundPattern[] {
+  const drop = new Set<number>();
+  for (let up = 0; up < depth; up++) {
+    for (let i = found.length - 1; i >= 0; i--) {
+      const { pattern: p, below } = found[i]!;
+      if (up >= below.length) continue;
+      const parts = below.slice(0, below.length - up);
+      if (!(p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, parts[parts.length - 1]!))) continue;
+      if (p.negate) break;
+      drop.add(i);
+    }
+  }
+  return found.filter((_, i) => !drop.has(i));
+}
+
+/** The patterns that do in the directory below what p does in the one above it. */
+function beneath(p: Pattern, below: string[]): Pattern[] {
+  if (below.length === 0 || !p.anchored) return [p];
+  return restBeneath(p.segments, below).map((segments) => ({ ...p, segments }));
+}
+
+function restBeneath(pat: string[], dir: string[]): string[][] {
+  if (pat.length === 0) return [];
+  if (dir.length === 0) return [pat];
+  if (pat[0] === '**') return [...restBeneath(pat, dir.slice(1)), ...restBeneath(pat.slice(1), dir)];
+  return pathMatch(pat[0]!, dir[0]!) ? restBeneath(pat.slice(1), dir.slice(1)) : [];
+}
+
+/** What the found patterns do beneath the sync root, depth segments below the repository's top, as lines. */
+function linesBeneath(found: FoundPattern[], depth: number): string[] {
+  return keepNamed(found, depth).flatMap(({ pattern, below }) => beneath(pattern, below).map((q) => rebase('.', q)));
+}
+
+/**
+ * An ignore file found in dir (root-relative, "." for the root), as
+ * root-relative lines; or one above the root by the segments of below.
+ */
+export function parseIgnoreFile(dir: string, data: string, opts: { below?: string[]; fold?: boolean } = {}): string[] {
+  const patterns = readPatterns(dir, data, opts.fold);
+  const { below } = opts;
+  return below ? linesBeneath(patterns.map((pattern) => ({ pattern, below })), below.length) : patterns.map((p) => rebase(dir, p));
+}
+
+function readPatterns(dir: string, data: string, fold = false): Pattern[] {
+  const out: Pattern[] = [];
+  const lines = data.replace(/^\ufeff/, '').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   for (let line of lines) {
-    line = line.replace(/\r$/, '');
+    line = line.replace(/\r+$/, '');
     if (Buffer.byteLength(line) > MAX_PATTERN_BYTES) {
       throw new Error(`${path.posix.join(dir, '.gitignore')}: an ignore line is over ${MAX_PATTERN_BYTES} bytes`);
     }
@@ -381,25 +436,51 @@ export function parseIgnoreFile(dir: string, data: string): string[] {
     } catch {
       continue; // git skips a line it cannot read; so does sync
     }
-    if (p) out.push(rebase(dir, p));
+    if (!p) continue;
+    if (fold) p.segments = p.segments.map(foldSegment);
+    out.push(p);
   }
   return out;
 }
 
-/** The defaults, then the root's .gitignore and .gregaleignore. */
-export async function rootIgnore(root: string): Promise<string[]> {
-  const lines = [...DEFAULT_IGNORE];
-  for (const name of ROOT_IGNORE_FILES) {
-    let data: string;
-    try {
-      data = await fsp.readFile(path.join(root, name), 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw err;
-    }
-    lines.push(...parseIgnoreFile('.', data));
+/** A missing file, or one that is no regular file, adds none; one that cannot be read is an error, for it may name a secret. */
+async function ignoreFilePatterns(file: string | undefined, below: string[], fold: boolean): Promise<FoundPattern[]> {
+  if (file === undefined) return [];
+  try {
+    if (!(await fsp.stat(file)).isFile()) return [];
+    return readPatterns('.', await fsp.readFile(file, 'utf8'), fold).map((pattern) => ({ pattern, below }));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
   }
-  return lines;
+}
+
+/**
+ * What a sync of the local directory root skips before the scan adds the
+ * nested ignore files. In a Git repository that is what Git skips there too:
+ * the user's and the repository's own exclude lists and the ignore files of
+ * every directory above root, up to the repository's top.
+ */
+export async function localMatcher(root: string): Promise<Matcher> {
+  root = await fsp.realpath(root);
+  const found: FoundPattern[] = [];
+  const repo = await findRepo(root);
+  let fold = false;
+  if (repo) {
+    fold = (await gitConfig(root, 'bool', 'core.ignorecase')) === 'true';
+    for (const file of [await gitExcludesFile(root, repo.top), path.join(repo.gitDir, 'info', 'exclude')]) {
+      found.push(...(await ignoreFilePatterns(file, repo.inside, fold)));
+    }
+    for (let i = 0; i < repo.inside.length; i++) {
+      for (const name of IGNORE_FILES) {
+        found.push(...(await ignoreFilePatterns(path.join(repo.top, ...repo.inside.slice(0, i), name), repo.inside.slice(i), fold)));
+      }
+    }
+  }
+  for (const name of IGNORE_FILES) found.push(...(await ignoreFilePatterns(path.join(root, name), [], fold)));
+  const m = new Matcher([...DEFAULT_IGNORE, ...linesBeneath(found, repo?.inside.length ?? 0)]);
+  m.fold = fold;
+  return m;
 }
 
 // ---- Manifests -----------------------------------------------------------
@@ -428,8 +509,8 @@ async function hashFile(file: string): Promise<string> {
 
 /**
  * The manifest of root: every file and link the matcher keeps, links not
- * followed, sorted by path. Each directory's .gitignore joins the matcher
- * as the walk reaches it (the root's own come from rootIgnore). dirs are the
+ * followed, sorted by path. Each directory's ignore files join the matcher
+ * as the walk reaches it (the root's own come from localMatcher). dirs are the
  * directories that hold nothing synced; they count toward maxEntries.
  */
 export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
@@ -461,13 +542,11 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (isDir) {
         dirs.delete(rel);
         dirs.set(r, false);
-        let data: string | undefined;
-        try {
-          data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
-        } catch {
-          data = undefined; // missing or unreadable: skipped, as git does
+        for (const name of IGNORE_FILES) {
+          // Missing or unreadable: skipped, as git does.
+          const data = await fsp.readFile(path.join(full, name), 'utf8').catch(() => undefined);
+          if (data !== undefined) matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
         }
-        if (data !== undefined) matcher.add(parseIgnoreFile(r, data));
         await walk(r);
         continue;
       }
@@ -1047,6 +1126,63 @@ async function linkClimbsThroughLink(root: string, rel: string, target: string, 
   return false;
 }
 
+/**
+ * The name the filesystem holds the existing rel under, which is another one
+ * where letter case or the way an accent is written does not tell names apart
+ * (macOS and Windows by default).
+ */
+async function heldName(root: string, rel: string): Promise<string> {
+  let held = '';
+  for (const part of rel.split('/')) {
+    const name = await heldPart(path.join(root, held), part);
+    held = held ? `${held}/${name}` : name;
+  }
+  return held;
+}
+
+const alike = (name: string) => name.normalize('NFC').toLowerCase();
+
+/** heldName for the entry part of dir. Two entries can be one file (hard links), so the name must be alike too. */
+async function heldPart(dir: string, part: string): Promise<string> {
+  const names = await fsp.readdir(dir);
+  if (names.includes(part)) return part;
+  const want = await fsp.lstat(path.join(dir, part));
+  for (const other of names) {
+    if (alike(other) !== alike(part)) continue;
+    const st = await fsp.lstat(path.join(dir, other)).catch(() => undefined);
+    if (st && st.ino === want.ino && st.dev === want.dev) return other;
+  }
+  return part;
+}
+
+/**
+ * Gives a directory whose files the pull moves to the same name in another
+ * letter case that name. The deletes leave it when it also holds files a sync
+ * skips, and the files would land in it under its old name, which the next
+ * sync would take for a rename back.
+ */
+async function renameHeldDirs(root: string, staging: string, dests: string[], deleted: Set<string>): Promise<void> {
+  const left = new Set<string>();
+  for (const p of deleted) for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) left.add(p.slice(0, i));
+  if (left.size === 0 || !(await caseInsensitive(staging))) return;
+  const was = new Map<string, string>([['', '']]); // the name each directory seen had
+  for (const dest of dests) {
+    let at = '';
+    for (const part of dest.split('/').slice(0, -1)) {
+      const next = at ? `${at}/${part}` : part;
+      if (!was.has(next)) {
+        const full = path.join(root, next);
+        if (!(await fsp.lstat(full).catch(() => undefined))?.isDirectory()) break;
+        const held = await heldPart(path.join(root, at), part);
+        const old = was.get(at) ? `${was.get(at)}/${held}` : held;
+        if (held !== part && left.has(old)) await fsp.rename(path.join(root, at, held), full);
+        was.set(next, old);
+      }
+      at = next;
+    }
+  }
+}
+
 /** Whether the filesystem holding dir opens a name in another letter case as the same file. */
 async function caseInsensitive(dir: string): Promise<boolean> {
   const probe = path.join(dir, 'case-probe');
@@ -1159,7 +1295,16 @@ export async function applyPull(
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
+        const name = await heldName(root, s.dest);
+        if (name !== s.dest && !deleted.has(name)) {
+          throw new Error(`${name} and ${s.dest} have names this filesystem cannot hold apart (letter case or accents); rename one`);
+        }
+        // A rename to another letter case: the file found here is the one
+        // this pull deletes under its old name.
+        if (name !== s.dest) held = undefined;
+      }
       let cur = held === 'dir' ? held : version(held);
       const now = streamOpVersion(s.op);
       if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
@@ -1192,6 +1337,7 @@ export async function applyPull(
     }
     // What is left of a directory a file replaces is empty directories.
     for (const d of emptied) await removeEmptyTree(path.join(root, ...d.split('/')));
+    await renameHeldDirs(root, staging, staged.map((s) => s.dest), deleted);
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });
@@ -1227,7 +1373,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; synced_at_ms?: number };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1249,10 +1395,12 @@ export async function loadBase(file: string, sandboxId: string, local: string, r
   }
 }
 
-export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'synced_at_ms'>): Promise<void> {
+/** Saves the pair's record. local_id, by which the CLI knows a directory that was moved, is kept from the one before. */
+export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'local_id' | 'synced_at_ms'>): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
-  const body: BaseFile = { version: 1, ...b, synced_at_ms: Date.now() };
+  const localId = await fsp.readFile(file, 'utf8').then((s) => (JSON.parse(s) as BaseFile).local_id, () => undefined).catch(() => undefined);
+  const body: BaseFile = { version: 1, ...b, ...(typeof localId === 'string' ? { local_id: localId } : {}), synced_at_ms: Date.now() };
   if (!body.git_head) delete body.git_head;
   if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });

@@ -5343,8 +5343,14 @@ const (
 	// to a deployment that is not failed or cancelled, or that a runtime
 	// upgrade targets.
 	RuntimeReleaseCacheGrace = 24 * time.Hour
+	// RetiredLayerCacheGrace is how long after an app layer was deleted from
+	// shared storage a node keeps its cached copy (ADR-20261114182830
+	// amendment 2026-12-31). A deleted layer's key can never be used again;
+	// the grace only leaves a day to notice a wrong deletion.
+	RetiredLayerCacheGrace = 24 * time.Hour
 	// NodeCacheSweepInterval is how often a compute node removes cached
-	// snapshot captures and runtime release bases nothing needs any more.
+	// snapshot captures, runtime release bases and deleted app layers nothing
+	// needs any more.
 	NodeCacheSweepInterval = 10 * time.Minute
 	// OwnedSnapshotRefetchAfter is how long a node waits before it fetches
 	// again a live snapshot of an app it owns that its cache evicted
@@ -11584,6 +11590,10 @@ const (
 	// MaxEdgeWAFExcludedRules bounds the CRS rule IDs one rule may
 	// exclude from scoring.
 	MaxEdgeWAFExcludedRules = 50
+	// MaxEdgeWAFExcludedFields bounds a kind=waf rule's exclude_fields, and
+	// MaxEdgeWAFExclusionPathBytes each entry's path (ADR-831 amendment 30).
+	MaxEdgeWAFExcludedFields     = 50
+	MaxEdgeWAFExclusionPathBytes = 256
 	// EdgeWAFReviewMaxEvents bounds the detection events one WAF review
 	// reads per outcome, newest first, and EdgeWAFReviewMaxGroups the
 	// groups it returns (ADR-831 amendment 13).
@@ -13618,6 +13628,11 @@ var (
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
+	// AgentTriggersPerTeam caps the triggers of one agent team, which count
+	// toward WorkflowMaxPerApp too. A trigger starts nothing while its team
+	// has AgentTeamMissionsOpenMax open missions (ADR-20261229103500).
+	AgentTriggersPerTeam     = 5
+	AgentTeamMissionsOpenMax = 20
 
 	// AgentTestsPerAgent caps the test cases one agent declares, and
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
@@ -15371,6 +15386,14 @@ const (
 	// A frozen or quiet-paused guest is never asked, so never counted.
 	SandboxGuestProbeMisses = 3
 	SandboxGuestDeadSec     = 60
+	// SandboxGuestLastCheckSec is how long vmmd then keeps asking such a
+	// guest before it calls it dead: one that is only overloaded misses the
+	// short readings, but answers within this.
+	SandboxGuestLastCheckSec = 20
+	// SandboxCallConnectSec is how long a customer's sandbox call keeps
+	// trying to connect to an overloaded guest before it fails. The request
+	// is sent only once connected, so no try can run it twice.
+	SandboxCallConnectSec = 8
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -15748,6 +15771,10 @@ const (
 	AgentMissionFileUploadSeconds    = 600
 	AgentMissionFileSweepBatch       = 100
 	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// With a checkout, a run gets its task's files in its start frame, within
+	// the allowance of a conversation's files (ADR-20261229103500 §4).
+	AgentMissionCheckoutFilesMax      = AgentConversationTurnFilesMax
+	AgentMissionCheckoutFilesMaxBytes = AgentConversationTurnFileBytesMax
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
@@ -15951,6 +15978,31 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Sending the notes (ADR-20261229180000): how often apid looks for
+	// releases, how many it handles per pass, the lease on one, how far back a
+	// release may have taken over, the tries while GitHub is unavailable, and
+	// what a channel message and a webhook payload hold.
+	ReleaseNotesSendIntervalSecs  = 30
+	ReleaseNotesSendBatch         = 20
+	ReleaseNotesSendLeaseSecs     = 600
+	ReleaseNotesSendLookbackHours = 168
+	ReleaseNotesSendAttemptsMax   = 5
+	// Notes that cannot be written for another reason are tried this often,
+	// about 13 hours, and then skipped.
+	ReleaseNotesSendFailuresMax       = 18
+	ReleaseNotesNoticeItemsMax        = 12
+	ReleaseNotesNoticeItemMaxBytes    = 140
+	ReleaseNotesNoticeSummaryMaxBytes = 700
+	ReleaseNotesNoticeChangesMaxBytes = 300
+	ReleaseNotesWebhookCommitsMax     = 100
+	// Migration check (ADR-20261227090000): the SQL migrations one source may
+	// hold, the size of one new file and of all it reads, the new files and
+	// risks it keeps, and how long it may delay a deploy.
+	MigrationCheckMaxFiles      = 2000
+	MigrationCheckMaxFileBytes  = 512 << 10
+	MigrationCheckMaxTotalBytes = 2 << 20
+	MigrationCheckMaxListed     = 50
+	MigrationCheckTimeoutSecs   = 20
 	// Release report (ADR-20261225200000): the days one report covers, the
 	// releases it reads over twice that time, and the query's time limit.
 	ReleaseReportDaysDefault      = 30
@@ -16221,8 +16273,16 @@ const (
 	AgentOutcomeCheckParamMaxBytes = 1024
 	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
 	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
-	AgentOutcomeCheckWorkers           = 8
+	// An HTTP check can wait AgentOutcomeCheckHTTPTimeoutSec for a slow app,
+	// so a few accounts must not hold every worker.
+	AgentOutcomeCheckWorkers           = 16
 	AgentOutcomeCheckWorkersPerAccount = 2
+	// AgentOutcomeCheckHTTPTimeoutSec bounds one request of an HTTP check,
+	// waking the app included.
+	AgentOutcomeCheckHTTPTimeoutSec = 35
+	// AgentOutcomeCheckHTTPSlowSec is how long a running app must have had the
+	// request before no answer counts against the check.
+	AgentOutcomeCheckHTTPSlowSec = 10
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -20734,6 +20794,27 @@ type IssueLimits struct {
 	EventsPerMinute int
 	RetentionDays   int
 	TokensPerApp    int
+}
+
+// Browser errors (ADR-20261230093736). A browser key is public, so its events
+// use at most one part in IssueBrowserShareDivisor of each Issues limit.
+const (
+	IssueBrowserShareDivisor   = 2
+	IssueBrowserKeysPerApp     = 10
+	IssueBrowserOriginsMax     = 10
+	IssueBrowserBatchMax       = 10
+	IssueBrowserUserIDMaxBytes = 128
+	// Batches one key may send to one apid.
+	IssueBrowserKeyRequestsPerSecond = 5
+	IssueBrowserKeyBurst             = 20
+)
+
+// BrowserShare is the part of the limits browser events may use.
+func (l IssueLimits) BrowserShare() IssueLimits {
+	l.IssuesPerApp /= IssueBrowserShareDivisor
+	l.EventsPerApp /= IssueBrowserShareDivisor
+	l.EventsPerMinute /= IssueBrowserShareDivisor
+	return l
 }
 
 // IssueImpactAlertMaxCustomers bounds the configurable customer-impact alert threshold.
@@ -26279,6 +26360,11 @@ const (
 	MarketMaxUnitsPerCall = 1_000_000_000
 	// MarketToolsPerListing bounds the tools an MCP listing sells.
 	MarketToolsPerListing = 64
+	// MarketToolDefinitionsMaxBytes bounds the names, descriptions and input
+	// schemas of the tools an MCP listing sells, and MarketToolListPages how
+	// much of a server's tool list publishing reads for them.
+	MarketToolDefinitionsMaxBytes = 48 << 10
+	MarketToolListPages           = 10
 	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
 	// ($100,000).
 	MarketMaxMonthlyLimitMillicents = 10_000_000_000

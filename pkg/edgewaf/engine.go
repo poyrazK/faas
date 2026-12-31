@@ -179,7 +179,7 @@ func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 	if err := processRequest(tx, s); err != nil {
 		return Result{}, err
 	}
-	res := score(tx.MatchedRules(), s.ExcludeRuleIDs)
+	res := score(tx.MatchedRules(), s.ExcludeRuleIDs, s.ExcludeFields)
 	res.Detected = res.Score >= s.AnomalyThreshold
 	if s.Strict && api.EdgeWAFURIExceedsInspection(s.URI) {
 		// Only the prefix was scored. Report it as warn and block would
@@ -291,7 +291,7 @@ func boundHeaders(h http.Header) http.Header {
 
 // score sums CRS anomaly points for detection rules that are not excluded.
 // Points follow CRS defaults: critical 5, error 4, warning 3, notice 2.
-func score(matched []types.MatchedRule, exclude []int) Result {
+func score(matched []types.MatchedRule, exclude []int, excludeFields []api.EdgeWAFFieldExclusion) Result {
 	var res Result
 	res.CookiesOnly = true
 	for _, m := range matched {
@@ -301,6 +301,9 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 			continue
 		}
 		if _, excluded := slices.BinarySearch(exclude, id); excluded {
+			continue
+		}
+		if len(excludeFields) > 0 && matchedOnlyInExcludedFields(m, excludeFields) {
 			continue
 		}
 		points := severityPoints(rule.Severity())
@@ -323,6 +326,39 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 	res.Locations = sortedLocations(res.Locations)
 	res.CookiesOnly = res.CookiesOnly && res.Score > 0
 	return res
+}
+
+// matchedOnlyInExcludedFields reports whether every part of the request m
+// matched is a field excluded for its rule (ADR-831 amendment 30). A match
+// anywhere else, or in a field the engine cannot name, still scores.
+// Variables a chained rule sets itself (TX, MATCHED_VAR) say nothing about
+// where the match was.
+func matchedOnlyInExcludedFields(m types.MatchedRule, excluded []api.EdgeWAFFieldExclusion) bool {
+	id, inRequest := m.Rule().ID(), false
+	for _, d := range m.MatchedDatas() {
+		loc := matchLocation(d)
+		if loc == "" {
+			if !ruleSetVariable(d.Variable()) {
+				return false
+			}
+			continue
+		}
+		if !api.EdgeWAFFieldExcluded(excluded, id, loc) {
+			return false
+		}
+		inRequest = true
+	}
+	return inRequest
+}
+
+// ruleSetVariable reports whether v is a variable rules set rather than a
+// part of the request.
+func ruleSetVariable(v variables.RuleVariable) bool {
+	switch v {
+	case variables.TX, variables.MatchedVar, variables.MatchedVarName, variables.MatchedVars, variables.MatchedVarsNames:
+		return true
+	}
+	return false
 }
 
 // matchedOnlyInCookies reports whether every variable m matched was a

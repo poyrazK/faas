@@ -198,6 +198,20 @@
     "kind": "operational"
   },
   {
+    "table": "deployment_migration_checks",
+    "columns": [
+      "accepted",
+      "baseline_id",
+      "created_at",
+      "deployment_id",
+      "file_hashes",
+      "findings",
+      "policy",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_note_summaries",
     "columns": [
       "account_id",
@@ -213,6 +227,31 @@
       "model",
       "status",
       "summary"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "app_release_notes_delivery",
+    "columns": [
+      "account_id",
+      "app_id",
+      "channel_ids",
+      "enabled_at",
+      "updated_at",
+      "updated_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_notes_sends",
+    "columns": [
+      "app_id",
+      "attempts",
+      "created_at",
+      "deployment_id",
+      "finished_at",
+      "next_attempt_at",
+      "state"
     ],
     "kind": "operational"
   },
@@ -11090,6 +11129,32 @@
     "kind": "operational"
   },
   {
+    "table": "issue_browser_keys",
+    "columns": [
+      "allowed_origins",
+      "app_id",
+      "created_at",
+      "environment",
+      "id",
+      "last_used_at",
+      "name",
+      "public_key",
+      "revoked_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only",
+      "live": [
+        {
+          "column": "revoked_at",
+          "null": true
+        }
+      ]
+    }
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",
@@ -11104,6 +11169,7 @@
     "table": "issue_event_usage",
     "columns": [
       "app_id",
+      "browser_count",
       "initialized",
       "retained_count"
     ],
@@ -11115,6 +11181,7 @@
       "app_id",
       "attribution_checked_at",
       "attribution_version",
+      "browser",
       "deployment_id",
       "event_id",
       "http_time_buckets",
@@ -32747,13 +32814,20 @@
       "account_id",
       "app",
       "app_id",
+      "checkout_commit",
       "created_at",
+      "github_number",
+      "github_repository",
       "idempotency_key",
       "inputs",
       "mission_id",
       "name",
       "result_task",
-      "version"
+      "trigger",
+      "triggered_at",
+      "untrusted",
+      "version",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },

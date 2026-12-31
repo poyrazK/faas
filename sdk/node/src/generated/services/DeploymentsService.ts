@@ -93,6 +93,7 @@ import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditR
 import type { ListReleaseApprovalsResponse } from '../models/ListReleaseApprovalsResponse.js';
 import type { ListReleaseFreezesResponse } from '../models/ListReleaseFreezesResponse.js';
 import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesResponse.js';
+import type { MigrationCheck } from '../models/MigrationCheck.js';
 import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
 import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
 import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
@@ -150,6 +151,7 @@ import type { ReleaseFreeze } from '../models/ReleaseFreeze.js';
 import type { ReleaseFreezeStatus } from '../models/ReleaseFreezeStatus.js';
 import type { ReleaseGate } from '../models/ReleaseGate.js';
 import type { ReleaseNotes } from '../models/ReleaseNotes.js';
+import type { ReleaseNotesDelivery } from '../models/ReleaseNotesDelivery.js';
 import type { ReleaseNotesSummary } from '../models/ReleaseNotesSummary.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
 import type { ReleaseRebuildLookup } from '../models/ReleaseRebuildLookup.js';
@@ -175,6 +177,7 @@ import type { SetDeploymentAliasRequest } from '../models/SetDeploymentAliasRequ
 import type { SetDeploymentCheckPolicyRequest } from '../models/SetDeploymentCheckPolicyRequest.js';
 import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprovalPolicyRequest.js';
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
+import type { SetReleaseNotesDeliveryRequest } from '../models/SetReleaseNotesDeliveryRequest.js';
 import type { SetVisualCheckRequest } from '../models/SetVisualCheckRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
@@ -5623,6 +5626,145 @@ export class DeploymentsService {
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Show where an app's release notes are sent.
+   * enabled is false when they are not sent. last is the newest release announced and how its channels took it.
+   * @returns ReleaseNotesDelivery The app's release notes delivery.
+   * @throws ApiError
+   */
+  public static getReleaseNotesDelivery({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ReleaseNotesDelivery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Send an app's release notes when a release takes over.
+   * Turns delivery on or replaces its channels. Each production release that takes over from then on is announced once. Webhooks get the notes when their event filter names release.notes.ready; without notify_channels at least one such webhook must exist. Needs the admin scope (a signed-in session or an admin key).
+   * @returns ReleaseNotesDelivery The saved delivery.
+   * @throws ApiError
+   */
+  public static setReleaseNotesDelivery({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetReleaseNotesDeliveryRequest,
+  }): CancelablePromise<ReleaseNotesDelivery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop sending an app's release notes.
+   * Succeeds when they were not sent. Needs the admin scope (a signed-in session or an admin key).
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteReleaseNotesDelivery({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a release's new SQL migrations can break.
+   * Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments.
+   * @returns MigrationCheck The migration check.
+   * @throws ApiError
+   */
+  public static getMigrationCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<MigrationCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/migration-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

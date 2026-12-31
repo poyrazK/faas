@@ -88,7 +88,10 @@ type sandboxSyncWatch struct {
 	// the fsnotify goroutine reads it while the loop replaces it.
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
-	hashes      *wsync.FileCache
+	// unreadable are the paths the last scan could not read. macOS says
+	// nothing when a directory can be read again, so they are tried on a timer.
+	unreadable atomic.Pointer[[]string]
+	hashes     *wsync.FileCache
 	// seen is the local tree as the last sync left it: what it planned on,
 	// with what it pulled. An edit saved while it ran is not in it.
 	seen wsync.Index
@@ -115,19 +118,15 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	lines, err := wsync.RootIgnore(root, ".")
+	matcher, err := wsync.LocalMatcher(ctx, opts.Local)
 	if err != nil {
 		return printErr("Could not read the ignore files", err)
-	}
-	matcher, err := wsync.NewMatcher(lines)
-	if err != nil {
-		return printErr("Invalid ignore pattern", err)
 	}
 	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
 		hashes: openSandboxSyncHashes(opts.Local), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), opened: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
 	w.matcher.Store(matcher)
-	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes = true, true, w.hashes
+	w.opts.Resume, w.opts.HoldDeletes, w.opts.Hashes, w.opts.Told = true, true, w.hashes, new(string)
 	defer saveSandboxSyncHashes(opts.Local, w.hashes)
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
@@ -322,14 +321,43 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 	return s.CloseRequestedAt != nil
 }
 
+func (w *sandboxSyncWatch) noteUnreadable(skipped []wsync.Skipped) {
+	var paths []string
+	for _, s := range skipped {
+		if s.Reason == wsync.SkippedUnreadable {
+			paths = append(paths, s.Path)
+		}
+	}
+	w.unreadable.Store(&paths)
+}
+
+// readableAgain takes the paths that can be read now off the unreadable ones.
+func (w *sandboxSyncWatch) readableAgain() []string {
+	was := w.unreadable.Load()
+	if was == nil || len(*was) == 0 {
+		return nil
+	}
+	var now, still []string
+	for _, p := range *was {
+		//nolint:forbidigo // confined to the synced directory by os.Root
+		if f, err := w.root.Open(filepath.FromSlash(p)); err == nil {
+			_ = f.Close()
+			now = append(now, p)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			still = append(still, p)
+		}
+	}
+	w.unreadable.CompareAndSwap(was, &still)
+	return now
+}
+
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	w.hashes.Begin()
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.hashes, Dirs: true,
-		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	res, _, _, err := scanSandboxSyncLocal(ctx, w.root, w.opts.Local, w.rootMatcher, w.hashes, sandboxSyncBase{})
 	if err != nil {
 		return nil, err
 	}
-	w.matcher.Store(res.Matcher)
+	w.noteUnreadable(res.Skipped)
+	w.matcher.Store(res.Rules) // not Matcher: a file made readable is a change
 	return res.Tree(), nil
 }
 
@@ -423,10 +451,20 @@ func (w *sandboxSyncWatch) watchLocal(ctx context.Context) (poll bool) {
 	}
 	go func() {
 		defer func() { _ = fw.Close() }()
+		retry := time.NewTicker(sandboxSyncPollEvery)
+		defer retry.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-retry.C:
+				for _, rel := range w.readableAgain() {
+					_ = add(rel) // a file adds nothing
+					select {
+					case w.local <- rel:
+					default:
+					}
+				}
 			case ev, ok := <-fw.Events:
 				if !ok {
 					return

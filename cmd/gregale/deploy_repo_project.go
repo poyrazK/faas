@@ -64,7 +64,7 @@ func validateRepoProjectFlags(explicit map[string]bool, sourceBranch string) err
 	var unsupported []string
 	for _, name := range []string{
 		"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "safe", "rollback-on-5xx",
-		"disable-startup-cpu-boost", "mcp-task-migration-override", "reason", "tag", "deployed-by", "pr-number",
+		"disable-startup-cpu-boost", "mcp-task-migration-override", "accept-migration-risks", "reason", "tag", "deployed-by", "pr-number",
 		"idempotency-key", "app-protocol", "persist-exclude", "atomic", "verify", "config-file",
 	} {
 		if explicit[name] {

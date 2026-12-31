@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -223,4 +224,64 @@ func TestPgStoreNodeCacheRetentionSandboxSessionCaptures(t *testing.T) {
 			t.Errorf("%s: use %v, want left to the sweep", why, use)
 		}
 	}
+}
+
+// TestRetiredLayerArtifactKeys: both stores return only layers whose deletion
+// completed before the given time. The sweep removes the last copy of what
+// this returns, so a retained, half-deleted or unknown layer must never be in
+// it.
+func TestRetiredLayerArtifactKeys(t *testing.T) {
+	type store interface {
+		state.RetiredLayerReader
+		state.LayerArtifactRetentionStore
+	}
+	const (
+		deleted  = "apps/web/dep-deleted.ext4"
+		deleting = "apps/web/dep-deleting.ext4"
+		unknown  = "apps/web/dep-unknown.ext4"
+		unasked  = "apps/web/dep-unasked.ext4"
+	)
+	check := func(t *testing.T, s store, extra ...string) {
+		ctx := context.Background()
+		for _, key := range []string{deleted, deleting, unasked} {
+			claim, eligible, err := s.ClaimLayerArtifactDeletion(ctx, key)
+			if err != nil || !eligible {
+				t.Fatalf("claim %s: %t %v", key, eligible, err)
+			}
+			if key == deleting {
+				continue
+			}
+			if err := s.CompleteLayerArtifactDeletion(ctx, claim); err != nil {
+				t.Fatalf("complete %s: %v", key, err)
+			}
+		}
+		keys := append([]string{unknown, deleting, deleted}, extra...)
+		for _, tc := range []struct {
+			name   string
+			keys   []string
+			before time.Time
+			want   string
+		}{
+			{"past the grace", keys, time.Now().Add(time.Hour), deleted},
+			{"inside the grace", keys, time.Now().Add(-time.Hour), ""},
+			{"no keys", nil, time.Now().Add(time.Hour), ""},
+		} {
+			got, err := s.RetiredLayerArtifactKeys(ctx, tc.keys, tc.before)
+			if err != nil || strings.Join(got, ",") != tc.want {
+				t.Errorf("%s: retired = %v %v, want [%s]", tc.name, got, err, tc.want)
+			}
+		}
+	}
+	t.Run("MemStore", func(t *testing.T) { check(t, state.NewMemStore()) })
+	t.Run("PgStore", func(t *testing.T) {
+		pool := pgtest.OpenMigrated(t)
+		if err := db.MigrateUp(context.Background(), pool); err != nil {
+			t.Fatal(err)
+		}
+		const retained = "apps/web/dep-retained.ext4"
+		if _, err := pool.Exec(context.Background(), `INSERT INTO layer_artifact_retention (storage_key) VALUES ($1)`, retained); err != nil {
+			t.Fatal(err)
+		}
+		check(t, state.NewPgStore(pool), retained)
+	})
 }

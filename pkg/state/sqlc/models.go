@@ -1716,16 +1716,23 @@ type AgentMissionTaskSubscription struct {
 }
 
 type AgentMissionTeam struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 type AgentMissionTeamNotice struct {
@@ -2512,7 +2519,7 @@ type AgentRunOutcomeCheck struct {
 	Advisory  bool
 	AppID     pgtype.UUID
 	Target    string
-	// ADR-20261225110748: the run's values bound to the check's statement; dropped when the check ends.
+	// ADR-20261225110748: the run's values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.
 	Params         []byte
 	State          string
 	Attempts       int32
@@ -4850,6 +4857,15 @@ type AppReleaseGate struct {
 	MaxFailurePercent pgtype.Int4
 	MaxChangePercent  pgtype.Int4
 	MetricLabels      []byte
+}
+
+type AppReleaseNotesDelivery struct {
+	AppID      pgtype.UUID
+	AccountID  pgtype.UUID
+	ChannelIds []pgtype.UUID
+	UpdatedBy  string
+	EnabledAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type AppResourceAccount struct {
@@ -8192,6 +8208,17 @@ type DeploymentMcpTaskMigrationOverride struct {
 	DeploymentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	UsedAt       pgtype.Timestamptz
+}
+
+type DeploymentMigrationCheck struct {
+	DeploymentID pgtype.UUID
+	BaselineID   pgtype.UUID
+	Status       string
+	Policy       string
+	Accepted     bool
+	FileHashes   []string
+	Findings     []byte
+	CreatedAt    pgtype.Timestamptz
 }
 
 type DeploymentOpenapiDoc struct {
@@ -12101,6 +12128,18 @@ type IssueApplicationTriageActivity struct {
 	Reason       string
 }
 
+type IssueBrowserKey struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -12140,12 +12179,14 @@ type IssueEvent struct {
 	HttpTimeBuckets          []byte
 	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
 	VerifiedSubjectDigest []byte
+	Browser               bool
 }
 
 type IssueEventUsage struct {
 	AppID         pgtype.UUID
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 type IssueFrequencyAlertReceipt struct {
@@ -21613,6 +21654,16 @@ type ReleaseNoteSummary struct {
 	Summary       string
 	ErrorCode     string
 	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type ReleaseNotesSend struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	State         string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	FinishedAt    pgtype.Timestamptz
 }

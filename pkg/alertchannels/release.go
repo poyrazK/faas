@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
 // Release approval events a channel can receive (ADR-20261020085706).
@@ -26,6 +28,9 @@ const (
 	EventEnvironmentChangeApproved  = "environment_change_approved"
 	EventEnvironmentChangeRejected  = "environment_change_rejected"
 	EventEnvironmentChangeExpired   = "environment_change_expired"
+
+	// A release that took over production, with its notes (ADR-20261229180000).
+	EventReleaseNotes = "release_notes"
 )
 
 // ReleaseNotice is the snapshot apid records for one approval event; meterd
@@ -61,6 +66,22 @@ type ReleaseNotice struct {
 	// Project and Environment name where a held change waits.
 	Project     string `json:"project,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	// Notes are what the release brought.
+	Notes *ReleaseNoticeNotes `json:"notes,omitempty"`
+}
+
+// ReleaseNoticeNotes is a bounded form of api.ReleaseNotes.
+type ReleaseNoticeNotes struct {
+	// Items are pull requests and direct commits, one line each; More counts
+	// the ones left out.
+	Items   []string `json:"items,omitempty"`
+	More    int      `json:"more,omitempty"`
+	Removed int      `json:"removed,omitempty"`
+	// Unknown says why the commits are missing.
+	Unknown string `json:"unknown,omitempty"`
+	// Summary was written by an AI model.
+	Summary    string `json:"summary,omitempty"`
+	CompareURL string `json:"compare_url,omitempty"`
 }
 
 // ErrReleaseNoticeKind refuses a channel kind that does not receive release
@@ -96,6 +117,8 @@ func releaseHeadline(n ReleaseNotice) string {
 		return fmt.Sprintf("Production cache refresh failed for %s", n.App)
 	case EventCanaryCacheHeld:
 		return fmt.Sprintf("Cache preparation held %s of %s", release, n.App)
+	case EventReleaseNotes:
+		return fmt.Sprintf("Released: %s of %s", strings.TrimPrefix(release, "release "), n.App)
 	case EventScheduleBlocked:
 		return fmt.Sprintf("Did not start: scheduled %s of %s", release, n.App)
 	}
@@ -157,6 +180,8 @@ func releaseLines(n ReleaseNotice) []string {
 			n.Detail,
 			"Open the rollout to retry cache preparation or choose regular refresh for this release.",
 		}
+	case EventReleaseNotes:
+		return releaseNotesLines(n)
 	case EventScheduleBlocked:
 		lines = append(lines, fmt.Sprintf("It was scheduled for %s and did not start: %s.", n.ReleaseAt, n.Detail),
 			"It stays built without traffic. Schedule it again, or promote it by hand.")
@@ -181,6 +206,37 @@ func releaseLines(n ReleaseNotice) []string {
 	}
 	if n.Reason != "" {
 		lines = append(lines, "Reason: "+n.Reason)
+	}
+	return lines
+}
+
+func releaseNotesLines(n ReleaseNotice) []string {
+	var lines []string
+	if notes := n.Notes; notes != nil {
+		if notes.Summary != "" {
+			lines = append(lines, notes.Summary+" (written by AI from the commit messages)")
+		}
+		for _, item := range notes.Items {
+			lines = append(lines, "• "+item)
+		}
+		if notes.More > 0 {
+			lines = append(lines, fmt.Sprintf("and %d more", notes.More))
+		}
+		if notes.Removed > 0 {
+			lines = append(lines, fmt.Sprintf("%d commit(s) of the earlier release are no longer included.", notes.Removed))
+		}
+		if notes.Unknown != "" {
+			lines = append(lines, "Commits: "+notes.Unknown+".")
+		}
+	}
+	if n.Changes != "" {
+		lines = append(lines, "What changed: "+n.Changes)
+	}
+	if n.DeployedBy != "" {
+		lines = append(lines, "Deployed by "+n.DeployedBy)
+	}
+	if n.Notes != nil && n.Notes.CompareURL != "" {
+		lines = append(lines, "Compare: "+n.Notes.CompareURL)
 	}
 	return lines
 }
@@ -228,19 +284,22 @@ func reviewLink(review, intent string) string {
 	return u.String()
 }
 
+// slackSectionMaxBytes keeps a section under Slack's 3,000 characters.
+const slackSectionMaxBytes = 2900
+
 func releaseSlackPayload(n ReleaseNotice) map[string]any {
 	icon := map[string]string{EventApprovalRequested: ":hourglass_flowing_sand:", EventApprovalApproved: ":white_check_mark:",
-		EventApprovalRejected: ":no_entry:", EventApprovalExpired: ":alarm_clock:", EventScheduleStarted: ":rocket:",
+		EventApprovalRejected: ":no_entry:", EventApprovalExpired: ":alarm_clock:", EventScheduleStarted: ":rocket:", EventReleaseNotes: ":package:",
 		EventScheduleBlocked: ":warning:", EventCacheRefreshFailed: ":warning:", EventCanaryCacheHeld: ":warning:",
 		EventEnvironmentChangeRequested: ":hourglass_flowing_sand:", EventEnvironmentChangeApproved: ":white_check_mark:",
 		EventEnvironmentChangeRejected: ":no_entry:", EventEnvironmentChangeExpired: ":alarm_clock:"}[n.Event]
-	lines := releaseLines(n)
-	escaped := make([]string, 0, len(lines))
-	for _, line := range lines {
-		escaped = append(escaped, slackEscape(line))
-	}
 	headline := releaseHeadline(n)
-	text := fmt.Sprintf("%s *%s*\n%s", icon, slackEscape(headline), strings.Join(escaped, "\n"))
+	text := fmt.Sprintf("%s *%s*\n", icon, slackEscape(headline))
+	if n.Event == EventReleaseNotes {
+		text += slackReleaseNotes(n, slackSectionMaxBytes-len(text))
+	} else {
+		text += slackLines(releaseLines(n))
+	}
 	blocks := []map[string]any{{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}}}
 	if review := reviewLink(n.ReviewURL, ""); review != "" {
 		var buttons []map[string]any
@@ -253,6 +312,40 @@ func releaseSlackPayload(n ReleaseNotice) map[string]any {
 		blocks = append(blocks, map[string]any{"type": "actions", "elements": buttons})
 	}
 	return map[string]any{"text": headline, "blocks": blocks}
+}
+
+func slackLines(lines []string) string {
+	escaped := make([]string, 0, len(lines))
+	for _, line := range lines {
+		escaped = append(escaped, slackEscape(line))
+	}
+	return strings.Join(escaped, "\n")
+}
+
+// slackReleaseNotes fits the notes in limit bytes. Items are left out first and
+// counted, then the summary, so the changes and the compare link stay.
+func slackReleaseNotes(n ReleaseNotice, limit int) string {
+	text := slackLines(releaseNotesLines(n))
+	if n.Notes != nil {
+		notes := *n.Notes
+		n.Notes = &notes
+		for len(text) > limit && len(notes.Items) > 0 {
+			notes.Items, notes.More = notes.Items[:len(notes.Items)-1], notes.More+1
+			text = slackLines(releaseNotesLines(n))
+		}
+		if len(text) > limit {
+			notes.Summary = ""
+			text = slackLines(releaseNotesLines(n))
+		}
+	}
+	if len(text) <= limit {
+		return text
+	}
+	text = safetext.Truncate(text, limit)
+	if at := strings.LastIndexByte(text, '&'); at >= 0 && !strings.Contains(text[at:], ";") {
+		text = text[:at] // Half of an escaped character.
+	}
+	return text
 }
 
 func slackButton(label, link, actionID, style string) map[string]any {
@@ -281,6 +374,8 @@ func releaseEmailContent(n ReleaseNotice) (subject, body string) {
 		b.WriteString("\nYou receive this because this app's production cache refresh plan notifies this address.\n")
 	case EventScheduleStarted, EventScheduleBlocked:
 		b.WriteString("\nYou receive this because this scheduled release notifies this address.\n")
+	case EventReleaseNotes:
+		fmt.Fprintf(&b, "\nYou receive this because the release notes of %s are sent to this address. Change it with `gregale release notes-delivery --app %s`.\n", n.App, n.App)
 	case EventEnvironmentChangeRequested, EventEnvironmentChangeApproved, EventEnvironmentChangeRejected, EventEnvironmentChangeExpired:
 		fmt.Fprintf(&b, "\nYou receive this because the %s environment of project %s notifies this address. An owner or admin changes its channels with `gregale environment protect %s %s --notify CHANNEL,...` while it is protected.\n",
 			n.Environment, n.Project, n.Project, n.Environment)

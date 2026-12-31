@@ -156,6 +156,7 @@ var routeExclude = map[string]bool{
 	"POST /dashboard/incidents/{id}/notes":       true,
 
 	"POST /v1/events":                                                        true, // ADR 20261205221000: ingest-key auth from customer backends and browsers, not the account Bearer Client.
+	"POST /v1/issue-events/browser":                                          true, // ADR-20261230093736: browser-key auth from web pages, not the account Bearer Client.
 	"GET /v1/apps/{slug}/entities/connect":                                   true, // WebSocket frames require the durable-session transport, not Client.do.
 	"GET /v1/apps/{slug}/entities/session-connect":                           true, // Browser grant subprotocol and Origin authentication, not Bearer HTTP.
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
@@ -1864,6 +1865,9 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/issue-ingest-tokens":                                 "CreateIssueIngestToken",
 	"GET /v1/apps/{slug}/issue-ingest-tokens":                                  "ListIssueIngestTokens",
 	"DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}":                    "RevokeIssueIngestToken",
+	"POST /v1/apps/{slug}/issue-browser-keys":                                  "CreateIssueBrowserKey",
+	"GET /v1/apps/{slug}/issue-browser-keys":                                   "ListIssueBrowserKeys",
+	"DELETE /v1/apps/{slug}/issue-browser-keys/{key_id}":                       "RevokeIssueBrowserKey",
 	"GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}":                    "GetRuntimeConfigRestartStatus",
 	"GET /v1/projects/{slug}/environments/{environment}/gitops":                "GetEnvironmentGitOps",
 	"POST /v1/projects/{slug}/environments/{environment}/gitops/source":        "CreateEnvironmentGitSource",
@@ -2358,6 +2362,10 @@ var methodRouteMap = map[string]string{
 	"POST /v1/deployments/{id}/release-outcome":                          "RecordReleaseOutcomeCheck",
 	"GET /v1/deployments/{id}/diff":                                      "GetReleaseDiff",
 	"GET /v1/deployments/{id}/diff/activations":                          "ListReleaseDiffActivations",
+	"GET /v1/apps/{slug}/release-notes-delivery":                         "GetReleaseNotesDelivery",
+	"PUT /v1/apps/{slug}/release-notes-delivery":                         "SetReleaseNotesDelivery",
+	"DELETE /v1/apps/{slug}/release-notes-delivery":                      "DeleteReleaseNotesDelivery",
+	"GET /v1/deployments/{id}/migration-check":                           "GetMigrationCheck",
 	"GET /v1/deployments/{id}/release-notes":                             "GetReleaseNotes",
 	"GET /v1/apps/{slug}/visual-check":                                   "GetVisualCheckSettings",
 	"PUT /v1/apps/{slug}/visual-check":                                   "SetVisualCheckSettings",

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -444,5 +445,113 @@ func TestUnreadMarketCallCountsForTheMission(t *testing.T) {
 	}
 	if text := f.call(t, "root", "market_call", "one", args); !strings.Contains(text, `"state":"succeeded"`) || len(f.jobs) != 1 {
 		t.Fatalf("%d jobs: %s", len(f.jobs), text)
+	}
+}
+
+// A tool is described with its schema and price, and called by name.
+func TestMarketToolOfAnMCPService(t *testing.T) {
+	f := newShop(t, 0)
+	p, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: "docs", Kind: market.KindMCP,
+		Content: []byte(`{"title":"Docs","summary":"Reads.","path":"/mcp","tools":["read","long"],"data_statement":"None.","mcp_version":"` + api.MCPProtocolVersion + `",
+			"tool_definitions":[{"name":"read","description":"Reads one","inputSchema":{"type":"object","required":["url"]}},
+			{"name":"long","inputSchema":{"description":"` + strings.Repeat("b", 9000) + `"}}]}`),
+		Price: market.Price{Model: market.PerCall, Millicents: 2 * pagePrice, Tools: map[string]int64{"read": pagePrice}}}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Subscribe(t.Context(), p.ListingID, callbackAccount, f.org, "", 5*pagePrice); err != nil {
+		t.Fatal(err)
+	}
+	for tool, want := range map[string]string{"": `"tools":["read","long"]`, "read": `"most_per_call_millicents":100000,"enabled":true,"left_this_month_millicents":500000,"input_schema":{"type":"object","required":["url"]}`,
+		"none": "no description of such a tool"} {
+		if text := f.call(t, "worker", "market_search", "look-"+tool, map[string]any{"service": "partner-co/docs", "tool": tool}); !strings.Contains(text, want) {
+			t.Fatalf("no %s in %s", want, text)
+		}
+	}
+	// A long schema comes in parts that add up to it.
+	var schema strings.Builder
+	for i, offset := 0, 0; ; i++ {
+		var part struct {
+			Part string `json:"input_schema_part"`
+			Next int    `json:"next_offset"`
+		}
+		text := f.call(t, "worker", "market_search", fmt.Sprintf("part-%d", i), map[string]any{"service": "partner-co/docs", "tool": "long", "offset": offset})
+		if err := json.Unmarshal([]byte(text), &part); err != nil || part.Part == "" || i > 20 {
+			t.Fatalf("part %d: %s", i, text)
+		}
+		schema.WriteString(part.Part)
+		if offset = part.Next; offset == 0 {
+			break
+		}
+	}
+	if want := `{"description": "` + strings.Repeat("b", 9000) + `"}`; schema.String() != want && schema.String() != strings.Replace(want, ": ", ":", 1) {
+		t.Fatalf("read a schema of %d bytes", schema.Len())
+	}
+	if text := f.call(t, "worker", "market_call", "unnamed", map[string]any{"service": "partner-co/docs"}); !strings.Contains(text, "as tool") {
+		t.Fatal(text)
+	}
+	// The gateway has to report that it found the tool's result.
+	plain := f.answer
+	if got := f.reply(t, "market_call", "unread", map[string]any{"service": "partner-co/docs", "tool": "read"}); got.State != "failed" || got.Charged != 0 {
+		t.Fatalf("charged for an answer no gateway read: %+v", got)
+	}
+	f.jobs = nil
+	f.answer = func(id string) {
+		if err := f.s.ReportJob(t.Context(), id, nil, true); err != nil {
+			t.Error(err)
+		}
+		plain(id)
+	}
+	got := f.reply(t, "market_call", "one", map[string]any{"service": "partner-co/docs", "tool": "read", "input": map[string]any{"url": "u"}})
+	if got.State != "succeeded" || got.Charged != pagePrice || len(f.jobs) != 1 || !strings.Contains(string(f.jobs[0].Payload), `"name":"read"`) {
+		t.Fatalf("%+v, %d jobs", got, len(f.jobs))
+	}
+}
+
+// Tools whose names do not fit one answer come in pages that lose none, and a
+// name counts by characters, as it does when it is published.
+func TestMarketToolNamesPage(t *testing.T) {
+	f := newShop(t, 0)
+	content := api.MarketServiceContent{Title: "Tools", Summary: "Many tools.", Path: "/mcp", DataStatement: strings.Repeat("d", 1900), MCPVersion: api.MCPProtocolVersion}
+	for i := range 64 {
+		content.Tools = append(content.Tools, fmt.Sprintf("%s_%02d", strings.Repeat("検", 60), i))
+	}
+	last := content.Tools[63]
+	content.ToolDefinitions = []api.MarketTool{{Name: last, InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.s.Publish(t.Context(), marketstore.Publication{AccountID: partnerAccount, App: "partner", Name: "tools", Kind: market.KindMCP,
+		Content: raw, Price: market.Price{Model: market.PerCall, Millicents: pagePrice}}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	for i, offset := 0, 0; ; i++ {
+		var page struct {
+			Tools []string `json:"tools"`
+			Next  int      `json:"next_offset"`
+		}
+		text := f.call(t, "worker", "market_search", fmt.Sprintf("names-%d", i), map[string]any{"service": "partner-co/tools", "offset": offset})
+		if err := json.Unmarshal([]byte(text), &page); err != nil || len(page.Tools) == 0 {
+			t.Fatalf("page %d: %s", i, text)
+		}
+		seen = append(seen, page.Tools...)
+		if offset = page.Next; offset == 0 {
+			break
+		}
+	}
+	if !slices.Equal(seen, content.Tools) {
+		t.Fatalf("saw %d of 64 tools", len(seen))
+	}
+	if _, err := f.s.Subscribe(t.Context(), p.ListingID, callbackAccount, f.org, "", 5*pagePrice); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.call(t, "worker", "market_search", "name", map[string]any{"service": "partner-co/tools", "tool": last}); !strings.Contains(text, `"input_schema":{"type"`) {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "worker", "market_call", "name-call", map[string]any{"service": "partner-co/tools", "tool": last}); len(f.jobs) != 1 {
+		t.Fatal(text)
 	}
 }

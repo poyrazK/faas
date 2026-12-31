@@ -36,7 +36,8 @@ func startContextBuilds(ctx context.Context, getenv func(string) string, pool *p
 	if err != nil {
 		return nil, err
 	}
-	builds := &agentd.ContextBuilds{Store: agentcontexts.New(pool), GitHub: github, BaseImage: base, Owner: owner, Log: log,
+	contexts := agentcontexts.New(pool)
+	builds := &agentd.ContextBuilds{Store: contexts, Images: contexts, GitHub: github, BaseImage: base, Owner: owner, Log: log,
 		Archives: &agentd.ContextArchives{Source: github, Storage: backend}}
 	go builds.Run(ctx)
 	log.Info("agentd: resolving agent context builds", "owner", owner, "base", base)

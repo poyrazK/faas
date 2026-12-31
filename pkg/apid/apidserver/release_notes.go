@@ -51,17 +51,23 @@ func (s *server) getReleaseNotes(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	notes := s.releaseNotes(r.Context(), acct, pair)
-	if store, ok := optional.As[state.ReleaseNotesStore](s.store); ok && pair.From != nil {
-		summary, err := store.LatestReleaseNoteSummary(r.Context(), pair.To.ID, pair.From.ID, true)
-		switch {
-		case err == nil:
-			notes.Summary = &summary.ReleaseNotesSummary
-		case !errors.Is(err, state.ErrNotFound):
-			logCustomerFailure(s.log, "read release notes summary", err)
-		}
+	writeJSON(w, http.StatusOK, s.withReleaseNotesSummary(r.Context(), pair, s.releaseNotes(r.Context(), acct, pair)))
+}
+
+// withReleaseNotesSummary adds the AI summary someone asked for, if any.
+func (s *server) withReleaseNotesSummary(ctx context.Context, pair releaseNotesPair, notes api.ReleaseNotes) api.ReleaseNotes {
+	store, ok := optional.As[state.ReleaseNotesStore](s.store)
+	if !ok || pair.From == nil {
+		return notes
 	}
-	writeJSON(w, http.StatusOK, notes)
+	summary, err := store.LatestReleaseNoteSummary(ctx, pair.To.ID, pair.From.ID, true)
+	switch {
+	case err == nil:
+		notes.Summary = &summary.ReleaseNotesSummary
+	case !errors.Is(err, state.ErrNotFound):
+		logCustomerFailure(s.log, "read release notes summary", err)
+	}
+	return notes
 }
 
 // releaseNotes gathers the facts. Commits that cannot be read leave a note.
@@ -87,7 +93,7 @@ func (s *server) releaseNotes(ctx context.Context, acct state.Account, pair rele
 		return notes
 	}
 	if err := s.fillReleaseCommits(ctx, acct, pair, repository, installation, &notes); err != nil {
-		notes.CommitsNote = "GitHub could not be read; try again in a moment"
+		notes.CommitsNote = releasenotes.GitHubUnavailable
 		if errors.Is(err, githubd.ErrCommitsNotFound) {
 			notes.CommitsNote = "GitHub no longer has one of these commits, or the Gregale GitHub App cannot read the repository"
 		} else {
