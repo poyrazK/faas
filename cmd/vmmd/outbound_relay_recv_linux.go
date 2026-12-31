@@ -189,7 +189,11 @@ func (r *OutboundRelayReceiver) relayPreamble(instance string) (relaywire.Preamb
 		}
 		return relaywire.Preamble{Assertion: token.BearerValue()}, nil
 	}
-	if accountID, sandboxID, err := r.mgr.SandboxRelayIdentity(instance); err == nil {
+	accountID, sandboxID, err := r.mgr.SandboxRelayIdentity(instance)
+	if errors.Is(err, fcvm.ErrSandboxRelayLimited) {
+		return relaywire.Preamble{}, err
+	}
+	if err == nil {
 		// ADR-20261231093237: a session's relay reaches its MCP gateway alone;
 		// outboundd reads what it may call on every request.
 		token, mintErr := r.signer.MintSandboxRelay(r.now(), accountID, sandboxID, instance)

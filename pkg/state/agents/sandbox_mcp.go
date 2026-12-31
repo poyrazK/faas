@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound/routepolicy"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -38,16 +39,13 @@ func (s *Store) insertSandboxMCP(ctx context.Context, tx pgx.Tx, a SandboxAdmiss
 	if a.MCP == nil {
 		return nil
 	}
-	ids := make([]string, 0, len(a.MCP.Servers))
 	for _, server := range a.MCP.Servers {
-		ids = append(ids, server.Integration)
-	}
-	usable, err := s.q.SandboxMCPIntegrations(ctx, tx, sqlc.SandboxMCPIntegrationsParams{AccountID: a.AccountID, Ids: ids})
-	if err != nil {
-		return fmt.Errorf("check sandbox mcp integrations: %w", err)
-	}
-	for _, server := range a.MCP.Servers {
-		if !slices.Contains(usable, server.Integration) {
+		row, err := s.q.AgentConnectionIntegration(ctx, tx, sqlc.AgentConnectionIntegrationParams{ID: server.Integration, AccountID: a.AccountID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("check sandbox mcp integration: %w", err)
+		}
+		route := routepolicy.Policy{AllowedMethods: row.AllowedMethods, AllowedPathPrefixes: row.AllowedPathPrefixes}
+		if err != nil || !route.AllowsRequest(http.MethodPost, server.Path) {
 			return &SandboxMCPIntegrationError{Server: server.Name, Integration: server.Integration}
 		}
 	}

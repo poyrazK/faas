@@ -14859,6 +14859,13 @@ var (
 	// session names are bounded as an agent version's are.
 	SandboxMCPCallsPerDayMax = [4]int{0, 1_000, 5_000, 20_000}
 
+	// A session opens at most SandboxMCPDialsPerSecond connections to its MCP
+	// gateway after a burst, on every plan: each one makes vmmd sign an
+	// assertion and dial outboundd, which apps and agent runs share. An MCP
+	// client keeps its connection open between calls.
+	SandboxMCPDialsPerSecond = 5
+	SandboxMCPDialBurst      = 32
+
 	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
 	// default capability policy (ADR-20261027090016 amendment 4 rollout
 	// step 7): a run whose seller set no policy calls its read-only tools

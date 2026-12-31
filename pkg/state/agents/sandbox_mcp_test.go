@@ -22,7 +22,9 @@ func TestSandboxMCP(t *testing.T) {
 		}
 	}
 	const usable = "12345678-4444-4444-4444-444444444444"
-	exec(`ALTER TABLE outbound_integrations ADD COLUMN IF NOT EXISTS provider_auth_mode text, ADD COLUMN IF NOT EXISTS credential_source text`)
+	exec(`ALTER TABLE outbound_integrations ADD COLUMN IF NOT EXISTS provider_auth_mode text, ADD COLUMN IF NOT EXISTS credential_source text,
+		ADD COLUMN IF NOT EXISTS allowed_methods text[], ADD COLUMN IF NOT EXISTS allowed_path_prefixes text[]`)
+	exec(`CREATE TABLE IF NOT EXISTS outbound_integration_credentials (integration_id uuid, account_id uuid)`)
 	exec(`INSERT INTO outbound_integrations (id, account_id, enabled, owner_kind, ai_provider, provider_auth_mode, credential_source) VALUES
 		($1, $2, true, 'customer', NULL, 'managed', 'customer_sealed'),
 		('12345678-4444-4444-4444-000000000001', $2, false, 'customer', NULL, 'managed', 'customer_sealed'),
@@ -30,7 +32,15 @@ func TestSandboxMCP(t *testing.T) {
 		('12345678-4444-4444-4444-000000000003', $2, true, 'customer', 'openai', 'managed', 'customer_sealed'),
 		('12345678-4444-4444-4444-000000000004', $2, true, 'customer', NULL, 'app', 'customer_sealed'),
 		('12345678-4444-4444-4444-000000000005', $2, true, 'customer', NULL, 'managed', 'environment'),
-		('12345678-4444-4444-4444-000000000006', $3, true, 'customer', NULL, 'managed', 'customer_sealed')`, usable, account, other)
+		('12345678-4444-4444-4444-000000000006', $3, true, 'customer', NULL, 'managed', 'customer_sealed'),
+		('12345678-4444-4444-4444-000000000007', $2, true, 'customer', NULL, 'managed', 'customer_sealed'),
+		('12345678-4444-4444-4444-000000000008', $2, true, 'customer', NULL, 'managed', 'customer_sealed'),
+		('12345678-4444-4444-4444-000000000009', $2, true, 'customer', NULL, 'managed', 'customer_sealed')`, usable, account, other)
+	exec(`UPDATE outbound_integrations SET allowed_methods='{POST}', allowed_path_prefixes='{/mcp}'`)
+	// 7 has no credential, 8 allows another path and 9 another method.
+	exec(`INSERT INTO outbound_integration_credentials (integration_id, account_id) SELECT id, account_id FROM outbound_integrations WHERE id<>'12345678-4444-4444-4444-000000000007'`)
+	exec(`UPDATE outbound_integrations SET allowed_path_prefixes='{/v1}' WHERE id='12345678-4444-4444-4444-000000000008'`)
+	exec(`UPDATE outbound_integrations SET allowed_methods='{GET}' WHERE id='12345678-4444-4444-4444-000000000009'`)
 	exec(`UPDATE api_keys SET scopes=ARRAY['apps:read','deploy:write'] WHERE id=$1`, privateKeyID)
 
 	servers := func(integration string) *api.SandboxMCP {
@@ -40,7 +50,7 @@ func TestSandboxMCP(t *testing.T) {
 		a.AppReadAllowed, a.CLIAppIssuerKeyID = true, privateKeyID
 		return s.CreateSandbox(ctx, sandboxAdmission(a))
 	}
-	for i := '1'; i <= '6'; i++ {
+	for i := '1'; i <= '9'; i++ {
 		id := "12345678-4444-4444-4444-00000000000" + string(i)
 		var refused *agents.SandboxMCPIntegrationError
 		if _, err := admit(agents.SandboxAdmission{MCP: servers(id)}); !errors.As(err, &refused) || refused.Integration != id || refused.Server != "billing" {
@@ -116,4 +126,6 @@ func TestSandboxMCP(t *testing.T) {
 	if got := live("tenant", agents.SandboxMCPCaller{AccountID: account, SandboxID: tenantSession.ID, InstanceID: "vm2"}, true); got.TenantID != tenant {
 		t.Errorf("tenant = %q", got.TenantID)
 	}
+	exec(`UPDATE platform_tenants SET status='suspended' WHERE id=$1`, tenant)
+	live("suspended tenant", agents.SandboxMCPCaller{AccountID: account, SandboxID: tenantSession.ID, InstanceID: "vm2"}, false)
 }

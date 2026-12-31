@@ -1893,7 +1893,8 @@ type AgentConnectionIntegrationRow struct {
 }
 
 // An integration that can serve a version's connection to the seller's own
-// MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+// MCP server (ADR-20261027090017 amendment 1), or a sandbox session's
+// (ADR-20261231093237): enabled, the account's own,
 // not an AI one, and with a sealed credential.
 func (q *Queries) AgentConnectionIntegration(ctx context.Context, db DBTX, arg AgentConnectionIntegrationParams) (AgentConnectionIntegrationRow, error) {
 	row := db.QueryRow(ctx, agentConnectionIntegration, arg.ID, arg.AccountID)
@@ -34420,6 +34421,8 @@ SELECT g.servers, g.calls_per_day, owner.plan, coalesce(sb.tenant_id::text, ''):
  WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
    AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
    AND (g.issued_by_account_session OR EXISTS (
        SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
         WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
@@ -44594,40 +44597,6 @@ func (q *Queries) SandboxMCPGrant(ctx context.Context, db DBTX, sessionID string
 	var i SandboxMCPGrantRow
 	err := row.Scan(&i.Servers, &i.CallsPerDay)
 	return i, err
-}
-
-const sandboxMCPIntegrations = `-- name: SandboxMCPIntegrations :many
-SELECT id::text AS id FROM outbound_integrations
- WHERE account_id=$1::text::uuid AND id::text=ANY($2::text[])
-   AND enabled AND owner_kind='customer' AND provider_auth_mode='managed'
-   AND credential_source='customer_sealed' AND ai_provider IS NULL
-`
-
-type SandboxMCPIntegrationsParams struct {
-	AccountID string
-	Ids       []string
-}
-
-// ADR-20261231093237: which of these integrations a session's gateway can call.
-// Keep in sync with AgentConnections.integration in pkg/outbound.
-func (q *Queries) SandboxMCPIntegrations(ctx context.Context, db DBTX, arg SandboxMCPIntegrationsParams) ([]string, error) {
-	rows, err := db.Query(ctx, sandboxMCPIntegrations, arg.AccountID, arg.Ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const sandboxNamedVolumeUploading = `-- name: SandboxNamedVolumeUploading :one

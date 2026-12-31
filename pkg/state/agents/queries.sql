@@ -415,7 +415,8 @@ SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
 
 -- name: AgentConnectionIntegration :one
 -- An integration that can serve a version's connection to the seller's own
--- MCP server (ADR-20261027090017 amendment 1): enabled, the account's own,
+-- MCP server (ADR-20261027090017 amendment 1), or a sandbox session's
+-- (ADR-20261231093237): enabled, the account's own,
 -- not an AI one, and with a sealed credential.
 SELECT i.allowed_methods, i.allowed_path_prefixes
  FROM outbound_integrations i
@@ -5971,14 +5972,6 @@ SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sb.id, g.service, now() + make_inte
    AND sb.close_requested_at IS NULL
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();
 
--- name: SandboxMCPIntegrations :many
--- ADR-20261231093237: which of these integrations a session's gateway can call.
--- Keep in sync with AgentConnections.integration in pkg/outbound.
-SELECT id::text AS id FROM outbound_integrations
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND id::text=ANY(sqlc.arg(ids)::text[])
-   AND enabled AND owner_kind='customer' AND provider_auth_mode='managed'
-   AND credential_source='customer_sealed' AND ai_provider IS NULL;
-
 -- name: InsertSandboxMCPGrant :exec
 INSERT INTO sandbox_mcp_grants (sandbox_id, servers, calls_per_day, issuer_key_id, issued_by_account_session, calls_day)
 VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(servers)::jsonb, sqlc.arg(calls_per_day)::integer,
@@ -6000,6 +5993,8 @@ SELECT g.servers, g.calls_per_day, owner.plan, coalesce(sb.tenant_id::text, ''):
  WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
    AND sb.requires_app_read
+   AND (sb.tenant_id IS NULL OR EXISTS (
+       SELECT 1 FROM platform_tenants t WHERE t.id=sb.tenant_id AND t.account_id=sb.account_id AND t.status='active'))
    AND (g.issued_by_account_session OR EXISTS (
        SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
         WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id

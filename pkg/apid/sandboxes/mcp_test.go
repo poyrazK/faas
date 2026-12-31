@@ -3,11 +3,14 @@
 package sandboxes_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -79,5 +82,37 @@ func TestSandboxMCPAdmission(t *testing.T) {
 	f.store.err = &agentstore.SandboxMCPIntegrationError{Server: "billing", Integration: mcpIntegration}
 	if status, problem, _ := f.createAs(full, mcpBody(good)); status != http.StatusNotFound || problem.Code != api.CodeSandboxMCPIntegrationNotFound {
 		t.Errorf("an unusable integration: %d %+v", status, problem)
+	}
+}
+
+// A key that GET by ID refuses reads nothing of the session's grants from the
+// list by name either.
+func TestSandboxListByNameHidesGrants(t *testing.T) {
+	f := newFixture(t)
+	f.h.MCP = true
+	server := `{"name":"billing","integration":"` + mcpIntegration + `","path":"/mcp","tools":["lookup"]}`
+	full := &state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: []string{api.ScopeAppsRead, api.ScopeDeployWrite}}
+	if status, problem, _ := f.createAs(full, strings.Replace(mcpBody(server), "{", `{"name":"reviewer",`, 1)); status != http.StatusCreated {
+		t.Fatalf("create: %d %+v", status, problem)
+	}
+	f.store.sessions[0].RequiresAppRead = true
+	f.store.sessions[0].MCP = &api.SandboxMCP{Servers: []api.SandboxMCPServer{{Name: "billing", Integration: mcpIntegration, Path: "/mcp", Tools: []string{"lookup"}}}}
+	f.store.sessions[0].Private = &api.SandboxPrivate{Apps: []api.SandboxPrivateApp{{App: "billing", Environment: "default"}}}
+	list := func(key *state.APIKey) api.Sandbox {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes?name=reviewer", nil)
+		w := httptest.NewRecorder()
+		f.h.List(w, r.WithContext(middleware.WithPrincipal(r.Context(), pro(), key, nil)), pro())
+		var out api.SandboxList
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Items) != 1 {
+			t.Fatalf("list: %d %s", w.Code, w.Body)
+		}
+		return out.Items[0]
+	}
+	if got := list(full); got.MCP == nil || got.Private == nil {
+		t.Errorf("a key that may read apps sees mcp %+v, private %+v", got.MCP, got.Private)
+	}
+	if got := list(&state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: []string{api.ScopeSandboxesRead}}); got.MCP != nil || got.Private != nil {
+		t.Errorf("a sandboxes key sees mcp %+v, private %+v", got.MCP, got.Private)
 	}
 }

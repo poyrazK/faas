@@ -45,7 +45,7 @@ func mcpStoreProblem(err error) *api.Problem {
 		return nil
 	}
 	return api.NewProblem(http.StatusNotFound, api.CodeSandboxMCPIntegrationNotFound, "Integration not found",
-		"mcp server "+integration.Server+" names integration "+integration.Integration+", which is not an enabled outbound integration of your account with a stored credential; AI provider integrations are not MCP servers")
+		"mcp server "+integration.Server+" names integration "+integration.Integration+", which is not an enabled outbound integration of your account with a stored credential that allows POST to the path; AI provider integrations are not MCP servers")
 }
 
 // mcpView adds the address to use inside the session.

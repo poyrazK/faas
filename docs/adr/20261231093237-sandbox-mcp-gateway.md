@@ -58,9 +58,13 @@ creating an agent on the same servers needs: the personal account, `apps:read`
 and `deploy:write`. A key for sandboxes alone is refused. The session is
 protected like one with private access: entering it needs `apps:read`.
 
+Each server's integration must be one an agent version could name: enabled, the
+account's own, with a stored credential, and allowing POST to the path. Create
+refuses it otherwise, because a session's servers cannot be changed.
+
 The key that created the session is recorded and read again on every request.
 Revoking it, letting it expire or taking away `deploy:write` ends the access at
-once, as do an abuse hold, a suspended account and the session's end. A fork
+once, as do an abuse hold, a suspended account or tenant and the session's end. A fork
 and a session started from a checkpoint have no servers.
 
 ### 3. Identity
@@ -74,7 +78,9 @@ verifier accepts it, and the token a session mints for its own OIDC identity
 outboundd gives a session's connection the gateway and nothing else. Every
 other path answers 404, so a session reaches no integration, model or route of
 the account through the relay. It checks that the session is live on the
-instance that connected.
+instance that connected. vmmd does not know which sessions have servers, so it
+takes at most `SandboxMCPDialsPerSecond` new connections from each, after a
+burst: untrusted code cannot crowd apps and runs out of outboundd.
 
 The gateway is a second instance of the capability gateway with a store of its
 own. That store has no approvals, limits, memory or timeline, so those parts
