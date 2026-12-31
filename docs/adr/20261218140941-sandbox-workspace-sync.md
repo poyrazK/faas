@@ -751,7 +751,7 @@ repository reads the same files as before.
   moved back does not start from it. The SDKs do not look for a moved
   directory, but keep `local_id` in the record.
 - **Unreadable files** are left out on both sides and named, instead of failing
-  the sync (`skipped` in `--json`; CLI only). Files whose name holds a line
+  the sync (`skipped` in `--json`; the SDKs since amendment 27). Files whose name holds a line
   break or is not UTF-8 were already left out; they are named now too. A watch
   syncs an unreadable file or directory once it can be read.
 
@@ -768,6 +768,44 @@ script also writes the index entries of files Git calls modified again, with the
 same content: Git takes a file for changed when its size is not the one in the
 index, without reading it. What is staged there stays staged. A setting that
 is not set here is left alone there. No file is converted by the sync itself.
+
+### Unreadable files in the SDKs (amendment 27, 2026-12-31)
+
+One file or directory the user may not read made every SDK sync fail. The three
+SDKs now leave it out on both sides and name it in `skipped` / `Skipped`, as the
+CLI does since amendment 25, and also name files left out for their name. A
+watch finds a path made readable by its next scan.
+
+For the CLI and the SDKs alike:
+
+- An ignore file below the synced directory that cannot be read stops the
+  sync, as the root's does. It may name a secret, and skipping the file, as
+  amendment 25 first did, would send it. Where the directory cannot be
+  entered either, nothing in it can be sent, and the directory is left out.
+- The sync record keeps an unreadable path as both sides last agreed on it. An
+  edit or delete made on either side meanwhile is synced once the path can be
+  read, instead of being a conflict or coming back.
+- Over 4,096 unreadable paths stop the sync with an error that names some. A
+  reviewed version of an unreadable path is refused for that reason.
+
+### The SDKs on Windows (amendment 28, 2026-12-31)
+
+`sandbox-sync-macos.yml` runs the sync's Go tests on macOS, and
+`sandbox-sync-sdks.yml` those of the TypeScript and Python SDKs on macOS and
+Windows; the CLI is not built for Windows. Those two SDKs differ there:
+
+- **Executable bit.** Windows has none, so a pulled script looked changed and
+  the next push took its bit away in the sandbox. As Git does with
+  `core.fileMode=false`, a sync remembers the bit: the one both sides last
+  agreed on, or that of the sandbox's file at a path never synced. A file
+  renamed here, or brought back by an undo, keeps its own. One renamed and
+  edited between two syncs has none.
+- **Links.** Windows stores targets with backslashes, and whether each is a
+  directory. A pull writes both, and reads targets back with slashes. Making a
+  link takes Developer Mode or an administrator: without them a sync leaves
+  each new link out, names it in `skipped`, and syncs the rest.
+
+The Go SDK does neither yet.
 
 ### Tool surfaces (slice 5b)
 

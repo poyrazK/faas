@@ -135,6 +135,7 @@ func cmdAlertAdd(args []string) int {
 	jobName := fs.String("job", "", "with --metric job_failures: count only this job's failed runs")
 	cronID := fs.String("cron", "", "with --metric cron_missed_runs, or failed_invocations --failure-source cron: watch only this cron (cron id)")
 	agentName := fs.String("agent", "", "with an agent_* --metric: watch only this agent")
+	scoreName := fs.String("score", "", "with --metric agent_run_score_avg: average only this score")
 	var metricLabels multiFlag
 	fs.Var(&metricLabels, "metric-label", "with --custom-metric: watch the series with this label, key=value (repeatable)")
 	sloID := fs.String("slo", "", "SLO id or name — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
@@ -221,6 +222,7 @@ func cmdAlertAdd(args []string) int {
 		JobName:                         *jobName,
 		CronID:                          *cronID,
 		AgentName:                       *agentName,
+		AgentScoreName:                  *scoreName,
 		ChannelIDs:                      channels,
 		CustomMetricName:                *customMetric,
 		CustomMetricLabels:              labels,
@@ -391,6 +393,9 @@ func cmdAlertInfo(args []string) int {
 	if resp.AgentName != "" {
 		_, _ = fmt.Fprintf(osStdout, "agent:        %s\n", resp.AgentName)
 	}
+	if resp.AgentScoreName != "" {
+		_, _ = fmt.Fprintf(osStdout, "score:        %s\n", resp.AgentScoreName)
+	}
 	if len(resp.ChannelIDs) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "channels:     %s\n", strings.Join(resp.ChannelIDs, ", "))
 	}
@@ -554,6 +559,7 @@ func cmdAlertUpdate(args []string) int {
 	jobName := fs.String("job", "", "job_failures: count only this job's failed runs (--job= clears)")
 	cronID := fs.String("cron", "", "cron_missed_runs, or failed_invocations with failure source cron: watch only this cron (--cron= clears)")
 	agentName := fs.String("agent", "", "agent_* rule: watch only this agent (--agent= clears)")
+	scoreName := fs.String("score", "", "agent_run_score_avg rule: average only this score (--score= clears)")
 	// `alerts info|deliveries|rm <id> --app X` take the id first; update
 	// stopped parsing at it and never saw --app (production-us hunt #4).
 	if err := parseInterspersed(fs, args); err != nil {
@@ -581,7 +587,7 @@ func cmdAlertUpdate(args []string) int {
 
 	fillLinkedApp(slug)
 	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale alert update [--app <slug>] [--name <text>] [--enabled=false] [--metric <v>] [--comparison <op>] [--threshold <num>] [--window-spec <w>] [--action <webhook|rollback|demote|promote>] [--webhook-url <url>] [--webhook-secret-stdin|--webhook-secret <s>] [--cooldown-minutes N] [--job <name>] [--cron <id>] [--agent <name>] <alert-id>", "alerts")
+		PrintUsage(os.Stderr, "usage: gregale alert update [--app <slug>] [--name <text>] [--enabled=false] [--metric <v>] [--comparison <op>] [--threshold <num>] [--window-spec <w>] [--action <webhook|rollback|demote|promote>] [--webhook-url <url>] [--webhook-secret-stdin|--webhook-secret <s>] [--cooldown-minutes N] [--job <name>] [--cron <id>] [--agent <name>] [--score <name>] <alert-id>", "alerts")
 		return 1
 	}
 	if *webhookSecretStdin || *webhookSecret != "" {
@@ -605,7 +611,7 @@ func cmdAlertUpdate(args []string) int {
 	cooldownSet := false
 	postWindowSet := false
 	notifyResolvedSet := false
-	jobSet, cronSet, agentSet := false, false, false
+	jobSet, cronSet, agentSet, scoreSet := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case flagNameEnabled:
@@ -622,6 +628,8 @@ func cmdAlertUpdate(args []string) int {
 			cronSet = true
 		case "agent":
 			agentSet = true
+		case "score":
+			scoreSet = true
 		}
 	})
 	req := api.UpdateAlertRuleRequest{
@@ -642,6 +650,9 @@ func cmdAlertUpdate(args []string) int {
 	}
 	if agentSet {
 		req.AgentName = agentName
+	}
+	if scoreSet {
+		req.AgentScoreName = scoreName
 	}
 	if postWindowSet {
 		seconds, err := alertRollbackWindowSeconds(*postWindow)
