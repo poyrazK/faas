@@ -25,7 +25,7 @@ func idleFixture(ctx context.Context, t *testing.T, ids ...string) (*SandboxVolu
 		t.Fatal(err)
 	}
 	v := NewSandboxVolumes(t.TempDir())
-	v.run = (&volumeRuns{}).run
+	v.run = (&volumeRuns{fs: 1 << 30}).run
 	// Test filesystems share no blocks between clones: compare the bytes.
 	v.changedRanges = func(prev, cur string) ([]storage.Range, error) {
 		a, errA := os.ReadFile(prev)
