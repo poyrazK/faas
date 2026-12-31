@@ -277,7 +277,7 @@ func (j *webAgentJourney) tests(t *testing.T) {
 	r := j.tg.run(t, 5*time.Minute, "agent", "tests", "run", "--greeting", "Never published", "--publish", "--path", j.dir)
 	run := object(t, r.stdout)
 	results, _ := field(run, "results").([]any)
-	if r.code != 1 || str(run, "state") != "error" || len(results) != 2 {
+	if r.exit != 1 || str(run, "state") != "error" || len(results) != 2 {
 		t.Fatalf("a run without a working key: %s", r)
 	}
 	for _, result := range results {
