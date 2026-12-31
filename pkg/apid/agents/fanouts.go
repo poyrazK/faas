@@ -85,14 +85,14 @@ func winnerProblem(err error) *api.Problem {
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFanout, "Run did not fan out", "the run tried its task once, so there is no other candidate to choose")
 	case errors.Is(err, agentstore.ErrFanoutOpen):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
-			"a winner can be chosen once the run has ended, and not when it was cancelled")
+			"a winner can be chosen once the run has ended, and not when it was cancelled").WithHeader("Retry-After", "10")
 	case errors.Is(err, agentstore.ErrNotCandidate):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunCandidateInvalid, "Not a candidate to choose",
 			"run_id must be one of the run's fanout.candidates with state succeeded")
 	case errors.Is(err, agentstore.ErrNoDeliveries):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunNoDeliveries, "Nothing to deliver", "the run's agent version has no deliveries; leave out deliver")
 	case errors.Is(err, agentstore.ErrDelivering):
-		return api.NewProblem(http.StatusConflict, api.CodeAgentRunDelivering, "Already delivering", "a candidate's result is being delivered; wait for that to end")
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunDelivering, "Already delivering", "a candidate's result is being delivered; wait for that to end").WithHeader("Retry-After", "10")
 	}
 	return nil
 }

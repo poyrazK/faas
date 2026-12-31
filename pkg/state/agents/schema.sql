@@ -104,7 +104,15 @@ CREATE TABLE app_webhook_deliveries (
  account_id uuid NOT NULL,
  event text NOT NULL,
  payload jsonb NOT NULL,
- source_event_id uuid
+ source_event_id uuid,
+ status text NOT NULL DEFAULT 'pending'
+);
+
+-- Dead webhook deliveries leave a copy here (faas_capture_app_webhook_dead_letter_event).
+CREATE TABLE dead_letter_events (
+    source text NOT NULL,
+    source_id uuid NOT NULL,
+    event_payload jsonb NOT NULL
 );
 CREATE TABLE github_installations (
  account_id uuid NOT NULL,
