@@ -554,6 +554,9 @@ The same happens with a preset when the earlier run ended before it called a mod
 - Files left in `output/` are returned and delivered again.
 - Anything outside those directories is lost: installed system packages,
   running processes and caches. So are files whose names are not valid UTF-8.
+- When the run started from a commit, only what it changed counts toward the size
+  limit, not the repository. The commit itself, compressed, and the changes together can
+  be at most 256 MiB.
 - Removing the GitHub App afterwards does not delete kept files, and the run can
   still be continued until they expire.
 
@@ -732,6 +735,8 @@ includes what the agent did with commands inside its own machine.
 - Each model call waits while its changes are copied, usually about a tenth of a
   second.
 - The turns of a [conversation](agent-conversations.md) take none.
+- When the run started from a commit, its checkpoints hold only what changed since. A
+  large repository does not use up your plan's size.
 - A run stops taking checkpoints when they reach your plan's size, after 500
   steps, or when a copy takes longer than 2 seconds. The run goes on, the earlier
   steps stay usable, and `checkpoints.stopped` says why.

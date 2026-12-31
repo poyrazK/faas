@@ -249,7 +249,41 @@ Measured on production (rc.425, Claude Code):
   at the next one too, and the checkout is written right before the first scan. guest-init
   now waits those 20 ms first.
 - A repository of 83,797 files, 125 MiB compressed, passes the cap at checkpoint 0: such a
-  run has no steps, and keeps no workspace to continue from either. Not solved here.
+  run has no steps, and keeps no workspace to continue from either (amendment 3).
+
+## Amendment 3 (2026-12-31): only what changed since the commit
+
+**A run that starts from a commit saves only what changed since**, in checkpoint 0 and
+in the workspace it leaves. The size of the repository no longer counts toward
+`AgentRunCheckpointsMaxBytes` and `AgentRunWorkspaceMaxBytes`, only the run's changes do.
+
+- **guest-init** scans the checkout right after unpacking it. Checkpoint 0 and the final
+  workspace are what differs from that scan, with files the run deleted recorded as
+  removed. Unpacked files get the times in the commit's archive, so a restore gives them
+  the same ones and build tools do not see every source file as new.
+- **The commit's archive is already stored**, as the input image the run got
+  (`agents/inputs/images/<account>/<sha256>.img`). agentd writes it in front of the
+  changes when it makes the next run's input image, and `checkout_bytes` in the request
+  says how long it is. The next guest unpacks it, scans it, then applies the changes. So a
+  rewound or continued run saves only its changes too, for as long a chain as wanted.
+- **Archive and changes share the input drive's 256 MiB.** agentd lowers both caps when a
+  commit leaves less room than that: a 200 MiB commit leaves 56 MiB for changes.
+- **When the image is made.** A step's when a run first goes back there, as before. A
+  workspace's when the run ends, so that continuing it, and each turn of a conversation,
+  starts as fast as before. A kept workspace therefore still takes the repository's
+  size in the store: at most 256 MiB, up from 128 MiB, for repositories that kept none before.
+- **Nothing deletes a commit's archive today.** A retention sweep for them, when it comes,
+  must spare those named by `agent_run_checkpoints.checkout_sha256` and by
+  `agent_run_workspaces.checkout_sha256`. Without the archive the new run fails with
+  `workspace_unavailable` before it boots.
+- **Runs on uploaded files** (a dev run's or a customer's) save everything as before:
+  those files expire on their own terms, or are deleted when their owner asks.
+- **Old and new components.** agentd asks through the environment variable
+  `GREGALE_SAVE_SINCE_CHECKOUT`, not a request field, so an older guest is not broken by it:
+  it saves everything and does not say `from_checkout`. An older vmmd or schedd would refuse
+  that field, which is why the guest goes out last, as always. The first entry of such
+  an archive is one that an older guest refuses, so after a rollback a rewind fails
+  instead of starting with files missing.
 
 ## Rejected
 
@@ -263,6 +297,10 @@ Measured on production (rc.425, Claude Code):
   the VM, so holding it needs a round trip per step.
 - **Replaying the recorded timeline.** It does not restore files, and content is
   recorded only on opt-in, redacted.
+- **A cap above 128 MiB.** It would store a full copy of the repository for every run, and
+  the largest checkouts would still not fit beside the run's changes.
+- **Fetching the commit from GitHub again** for a rewind. It fails once the GitHub App is
+  removed, and the archive's bytes are not guaranteed to be the same.
 - **New full copies along the way**, to keep restores short. The input drive bounds
   a run's checkpoints already, and small archives restore quickly.
 - **Keeping only the last N steps.** The wrong turn is often early.

@@ -56,6 +56,9 @@ because they need persistent disks, reattach and longer caps.
 | `AgentRunWorkspaceSaveSec` | 20 |
 | `AgentRunWorkspaceRestoreSec` | 60 |
 
+The size counts only what changed since the run's commit (ADR-20261224211500
+amendment 3).
+
 ## Rollout
 
 Deploy every agentd, schedd, vmmd and agent guest first, then set
