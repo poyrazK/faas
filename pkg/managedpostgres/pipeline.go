@@ -30,17 +30,7 @@ func (s *Service) ValidatePipelineTarget(ctx context.Context, account, id string
 	return err
 }
 func (s *Service) pipelineTarget(ctx context.Context, account, id string) (Database, PipelineSQLProvider, error) {
-	if s == nil || s.registry == nil {
-		return Database{}, nil, ErrUnavailable
-	}
-	d, err := customerDatabase(ctx, s.store, account, id)
-	if err != nil {
-		return Database{}, nil, err
-	}
-	if d.State != StateReady || d.DesiredGeneration != d.ObservedGeneration || d.ProviderResourceID == "" || d.DataResourceID == "" {
-		return Database{}, nil, ErrConflict
-	}
-	b, err := s.registry.Resolve(d.BackendID, d.BackendFingerprint)
+	d, b, err := s.readyDataset(ctx, account, id)
 	if err != nil {
 		return Database{}, nil, err
 	}
@@ -56,6 +46,23 @@ func (s *Service) pipelineTarget(ctx context.Context, account, id string) (Datab
 	}
 	return d, provider, nil
 }
+
+// readyDataset resolves the account's settled, ready database and its backend.
+func (s *Service) readyDataset(ctx context.Context, account, id string) (Database, Backend, error) {
+	if s == nil || s.registry == nil {
+		return Database{}, Backend{}, ErrUnavailable
+	}
+	d, err := customerDatabase(ctx, s.store, account, id)
+	if err != nil {
+		return Database{}, Backend{}, err
+	}
+	if d.State != StateReady || d.DesiredGeneration != d.ObservedGeneration || d.ProviderResourceID == "" || d.DataResourceID == "" {
+		return Database{}, Backend{}, ErrConflict
+	}
+	b, err := s.registry.Resolve(d.BackendID, d.BackendFingerprint)
+	return d, b, err
+}
+
 func (s *Service) WithPipelineSQL(ctx context.Context, account, id string, run func(*pgx.Conn, string) error) error {
 	d, p, err := s.pipelineTarget(ctx, account, id)
 	if err != nil {

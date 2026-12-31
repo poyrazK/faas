@@ -7,6 +7,7 @@ package vmmdgrpc
 import (
 	"context"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"net"
 	"os"
 	"path/filepath"
@@ -65,10 +66,6 @@ func TestMetalDatabaseRPCLifecycle(t *testing.T) {
 	if workdir == "" || base == "" {
 		t.Skip("set FAAS_DBVM_WORKDIR and FAAS_DBVM_BASE to run the database RPC metal test")
 	}
-	kernel := os.Getenv("FAAS_DBVM_KERNEL")
-	if kernel == "" {
-		kernel = "/srv/fc/kernel/1.7.0"
-	}
 	parent := "dbvm-rpc-metal-test"
 	if err := os.MkdirAll(filepath.Join("/sys/fs/cgroup", parent), 0o755); err != nil {
 		t.Fatal(err)
@@ -76,8 +73,8 @@ func TestMetalDatabaseRPCLifecycle(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(filepath.Join("/sys/fs/cgroup", parent)) })
 	rt, err := dbvm.NewRuntime(dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, "rpcjail"), VolumeRoot: filepath.Join(workdir, "rpcvolumes"),
-		KernelPath: kernel, Bases: map[int]string{17: base}, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: &topRangeLeaser{},
+		KernelPath: dbvmtest.KernelPath(), Bases: map[int]string{17: base}, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: &topRangeLeaser{},
 	})
 	if err != nil {
 		t.Fatal(err)

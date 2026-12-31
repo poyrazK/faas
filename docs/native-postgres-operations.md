@@ -497,6 +497,10 @@ time on a source or node. `gregale postgres status orders` shows the latest
 attempt alongside the last verified restore, with target, elapsed time, and
 failure reason where available.
 
+To check your own rows in the restored copy, or to run drills on a schedule,
+use [`gregale postgres drill`](postgres-restore-drills.md), which also works
+on native databases.
+
 ## Recover in another region
 
 For a native database with a configured recovery destination, opt in and

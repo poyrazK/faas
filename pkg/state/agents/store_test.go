@@ -383,7 +383,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
-	"20261227122333100_agent_run_checkpoints.sql", "20261231150149100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261227122333100_agent_run_checkpoints.sql", "20261231202840100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
 	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 	"20261230100526100_agent_run_fanout_chosen.sql",
 	// ADR-20261227160000.

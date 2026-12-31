@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,6 +117,52 @@ func TestRequireSession_BillingSuspendedCallerReachesAppAddressedRoutes(t *testi
 			}
 			if !tc.want && rec.Code != http.StatusPaymentRequired {
 				t.Fatalf("refusal status = %d, want 402", rec.Code)
+			}
+		})
+	}
+}
+
+// quotaStoppedAuthn is a fake store that also answers QuotaSuspended.
+type quotaStoppedAuthn struct {
+	*fakeAuthn
+	quota bool
+}
+
+func (a quotaStoppedAuthn) QuotaSuspended(context.Context, string) (bool, error) {
+	return a.quota, nil
+}
+
+// A Free account stopped by its monthly allowance was told to "resolve
+// billing", though nothing is owed (prod test 2026-12-31). The refusal names
+// the allowance; a payment suspension keeps the billing wording.
+func TestSuspendedRefusalNamesTheQuotaStop(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		quota     bool
+		wantTitle string
+		wantText  string
+	}{
+		{"quota stop", true, "Plan allowance used up", "starts again next month"},
+		{"payment suspension", false, "Account suspended", "resolve billing to continue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newFakeAuthn()
+			base.authKey[string(api.HashAPIKey(validBearerKey))] = authResult{
+				acct: state.Account{ID: "acct-1", Email: "x@y", Status: state.AccountSuspended},
+				key:  mkKey("key-1"),
+			}
+			mw := newMWWith(t, quotaStoppedAuthn{fakeAuthn: base, quota: tc.quota}, nil, nil)
+			h := mw.RequireSession(func(http.ResponseWriter, *http.Request, state.Account) {
+				t.Fatal("a suspended account reached the handler")
+			})
+			rec := httptest.NewRecorder()
+			h(rec, mkRequest("POST", "/v1/sandboxes", map[string]string{"Authorization": "Bearer " + validBearerKey}, nil))
+			body := rec.Body.String()
+			if rec.Code != http.StatusPaymentRequired || !strings.Contains(body, api.CodeBillingPastDue) {
+				t.Fatalf("status %d body %s, want 402 %s", rec.Code, body, api.CodeBillingPastDue)
+			}
+			if !strings.Contains(body, tc.wantTitle) || !strings.Contains(body, tc.wantText) {
+				t.Fatalf("body %s, want title %q and text %q", body, tc.wantTitle, tc.wantText)
 			}
 		})
 	}

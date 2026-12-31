@@ -7788,6 +7788,7 @@ type DatabaseVm struct {
 	RecoveryRegion          string
 	RestoreFromRecovery     bool
 	RestoreTimeline         int64
+	IdleTimeoutSeconds      pgtype.Int4
 }
 
 type DeadLetterEvent struct {
