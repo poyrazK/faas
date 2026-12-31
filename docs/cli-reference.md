@@ -6815,7 +6815,7 @@ gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 gregale sandbox session sync $SANDBOX_ID . --commits
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and what Git ignores are skipped, with the .gitignore files above the directory in the same repository; .gregaleignore files work the same way. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
@@ -7164,13 +7164,14 @@ gregale sandbox job definition set ci --file sandbox-job.json
 
 Turn a GitHub Actions job into a job file, and list what does not carry over
 
-`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--out <PATH>]`
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--file <PATH>` | GitHub Actions workflow file | required |
 | `--job <ID>` | job to convert (default the only one) |  |
 | `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
+| `--secrets <PROJECT/ENVIRONMENT>` | keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT |  |
 | `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
 
 Examples:

@@ -289,6 +289,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
 		// ADR-20261229103500 §4: a checkout and files on one run.
 		"20261230215024480_agent_run_checkout_with_files.sql",
+		"20261231090000100_agent_outcome_check_kinds.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

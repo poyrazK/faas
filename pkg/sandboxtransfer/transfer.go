@@ -390,14 +390,14 @@ func readSource(ctx context.Context, client *api.Client, from End, most int) (tr
 	}
 	var nested []string
 	for p, e := range t.files {
-		if e.Type == wsync.TypeFile && strings.Contains(p, "/") && path.Base(p) == ".gitignore" {
+		if e.Type == wsync.TypeFile && strings.Contains(p, "/") && slices.Contains(wsync.RootIgnoreFiles, path.Base(p)) {
 			nested = append(nested, p)
 		}
 	}
 	if len(nested) == 0 {
 		return t, matcher, nil
 	}
-	slices.SortFunc(nested, func(a, b string) int { // a deeper file's patterns win
+	slices.SortFunc(nested, func(a, b string) int { // a deeper file's patterns win, and .gregaleignore over .gitignore
 		if d := strings.Count(a, "/") - strings.Count(b, "/"); d != 0 {
 			return d
 		}
