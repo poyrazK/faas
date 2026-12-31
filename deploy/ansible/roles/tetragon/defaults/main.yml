@@ -1,8 +1,10 @@
 ---
 # tetragon — eBPF runtime detection on compute nodes (ADR-20261110183000).
 # Observe only: the policies in files/policies report, they never block or
-# kill. Alloy ships the events to Loki and counts the high-signal ones as
-# faas_security_events_total{event}. Off until an environment turns it on.
+# kill. faas-tetragon-events counts the high-signal ones as
+# faas_security_events_total{event} through node_exporter, which the
+# faas_host_security alerts read; with the log pipeline on, Alloy also ships
+# them to Loki. Off until an environment turns it on.
 faas_tetragon_enabled: false
 
 # Pinned release; the checksum is the cilium/tetragon release's .sha256sum
@@ -29,3 +31,10 @@ tetragon_export_rate_limit: 600
 # Tetragon yields CPU to tenants and stays inside a bounded memory budget.
 tetragon_cpu_weight: 20
 tetragon_memory_max: 768M
+
+# The local reader (amendment 2): it needs no log pipeline.
+tetragon_events_textfile: /var/lib/node_exporter/textfile_collector/faas_tetragon_events.prom
+tetragon_events_host_label: "{{ faas_node_name | default(inventory_hostname) }}"
+# Programs that open /etc/faas/secrets as part of normal operation; see
+# alloy_security_tetragon_secret_reader_exes, which must be equal.
+tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/proc/self/fd/[0-9]+|/opt/faas/.*|/usr/local/bin/gregalectl|/var/lib/faas/bootstrap/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/lsattr|/usr/bin/file|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'

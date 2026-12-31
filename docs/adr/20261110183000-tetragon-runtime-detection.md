@@ -82,3 +82,31 @@ The check runs on the host it checks, so root there can stop or fake it. The
 evidence it leaves off the host (stale alert, Loki lines, the other hosts'
 digests) is what it adds; remote attestation (TPM, IMA) is not covered.
 Runbook: [FaasReleaseIntegrity](../runbooks/FaasReleaseIntegrity.md).
+
+## Amendment 2 (2026-12-31): alerts without the log pipeline
+
+Decision 4 left counting to Alloy, which runs only with the log pipeline
+(`faas_obs_logs_enabled`). On the first production node that pipeline was off,
+so Tetragon recorded events that no alert could see.
+
+- `faas-tetragon-events`, a small unprivileged service of the `tetragon` role,
+  follows the export and writes the same
+  `faas_security_events_total{event}` to node_exporter's textfile collector.
+  The `faas_host_security` alerts work unchanged. Alloy may run beside it: an
+  event counted twice still alerts once.
+- Six days of that node's events held none from a jailer uid, so the page
+  events stay quiet in normal operation. The longest gap between any two
+  events was 31 seconds, because systemd drops to a service's user through
+  `setresuid`. `FaasTetragonBlind` uses that as a heartbeat: 15 minutes of
+  silence warns. The policies are therefore not narrowed.
+- The secret-reader list gains systemd's executor (`/proc/self/fd/<n>`, which
+  loads credentials), the `lsattr` and `file` Ansible's modules run, and the
+  bootstrap `gregalectl`. A jailer uid is judged before the list, so a guest
+  cannot use those names.
+- A jailer uid is matched on the uid at exec and on the credentials at the
+  event.
+- Tetragon's health server, which listens on every address by default, is off.
+
+Limits: the count leaves the host with Prometheus' next scrape (15 seconds),
+and the event itself stays on the host until the log pipeline is on. Root on
+the node can stop the reader; that raises `FaasTetragonBlind`, not a page.

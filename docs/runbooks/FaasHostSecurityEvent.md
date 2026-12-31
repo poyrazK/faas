@@ -1,6 +1,7 @@
 # FaasHostSecurityEvent / FaasHostSecurityCritical
 
-A host logged a security event that Alloy counted in
+A host logged a security event that Alloy, or for the `tetragon_*` events
+`faas-tetragon-events` on the host itself, counted in
 `faas_security_events_total{event}`
 ([ADR-20261107203000](../adr/20261107203000-host-security-evidence-off-host.md)).
 Alloy ships the host's logins, privilege use, account changes, kernel
@@ -122,7 +123,25 @@ page is a guest escape until shown otherwise: drain the node and follow
 [compute-node-compromise](compute-node-compromise.md).
 
 A `tetragon_secret_open` by a program that does belong (a new platform tool,
-say) is noise: add its path to `alloy_security_tetragon_secret_reader_exes`.
+say) is noise: add its path to `alloy_security_tetragon_secret_reader_exes`
+and `tetragon_secret_reader_exes`, which must be equal.
+
+**Without the log pipeline** (`faas_obs_logs_enabled` off) nothing is in Loki.
+The alert carries `source="tetragon"`'s count only; the details are on the host,
+where an intruder with root can change them:
+
+```bash
+journalctl -u faas-tetragon-events --since -1h   # one JSON line per counted event
+```
+
+Each line names the program, uid, pid, parent and file.
+`/var/log/tetragon/tetragon.log` has the full event. For a `tetragon_jailed_*`
+page, cut the node off first (compute-node-compromise) and read them after.
+
+`FaasTetragonBlind` fires when no event of any kind arrived for 15 minutes or
+`faas-tetragon-events.service` is not running. systemd's own `setresuid` calls
+make several events a minute, so silence means detection is broken: a policy
+did not load, the export file cannot be written, or someone stopped it.
 
 `FaasTetragonDown` fires when `tetragon.service` is installed but not active
 for 10 minutes: nothing reports these events on that host until it runs

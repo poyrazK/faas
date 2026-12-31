@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Count Tetragon's guest-escape signals for node_exporter's textfile collector.
+
+ADR-20261110183000, amendment 2. Alloy counts these events while it ships them
+to Loki; a host without the log pipeline had nothing that read them, so no
+faas_host_security alert could fire. This reader follows Tetragon's export and
+writes the same faas_security_events_total{event}, by the same rules as
+roles/alloy/templates/config.alloy.j2.
+
+A series appears with its first event, as Alloy's does: the alerts read a new
+series as an event. For the same reason the counts start empty on every start
+and the file goes away on stop, so an old count never looks new after an
+outage. Only the read position is kept.
+
+Each counted event is also one JSON line in the journal: what, who and which
+file, never the program's arguments.
+
+Configuration (environment, from the unit):
+  FAAS_TETRAGON_EXPORT       Tetragon's export file
+  FAAS_TETRAGON_TEXTFILE     output path
+  FAAS_TETRAGON_HOST         the alerts' host label
+  FAAS_TETRAGON_READER_EXES  regular expression, anchored at both ends, of the
+                             programs that may open /etc/faas/secrets
+  STATE_DIRECTORY            set by systemd, holds the read position
+"""
+
+import collections
+import json
+import os
+import re
+import signal
+import socket
+import sys
+import time
+
+POLL_SECONDS = 1
+WRITE_SECONDS = 15
+MAX_LINE_BYTES = 1 << 20
+
+# pkg/fcvm gives each VM its own uid in this range.
+JAILER_UID_MIN, JAILER_UID_MAX = 20000, 29999
+
+
+def _is_jailed(process):
+    # process.uid is the uid at exec. The credentials are the ones at the
+    # event, so a process that changed uid without an exec counts too.
+    cred = process.get("process_credentials") or {}
+    uids = (process.get("uid"), cred.get("uid"), cred.get("euid"))
+    return any(isinstance(u, int) and JAILER_UID_MIN <= u <= JAILER_UID_MAX for u in uids)
+
+
+def classify(event, reader_exes):
+    """The faas_security_events_total event for one export line, or None."""
+    probe = event.get("process_kprobe") or {}
+    process = probe.get("process") or {}
+    policy = probe.get("policy_name")
+    if policy == "faas-secret-open":
+        if _is_jailed(process):
+            return "tetragon_jailed_secret_open"
+        if not reader_exes.fullmatch(process.get("binary") or ""):
+            return "tetragon_secret_open"
+    elif policy == "faas-setuid-root":
+        if _is_jailed(process):
+            return "tetragon_jailed_setuid_root"
+    elif policy == "faas-module-load":
+        return "tetragon_module_load"
+    elif policy == "faas-ptrace":
+        return "tetragon_ptrace"
+    return None
+
+
+def evidence(name, event):
+    probe = event.get("process_kprobe") or {}
+    process = probe.get("process") or {}
+    parent = probe.get("parent") or {}
+    path = ""
+    for arg in probe.get("args") or []:
+        path = path or (arg.get("file_arg") or {}).get("path", "")
+    return json.dumps({
+        "event": name,
+        "time": event.get("time"),
+        "function": probe.get("function_name"),
+        "binary": process.get("binary"),
+        "uid": process.get("uid"),
+        "auid": process.get("auid"),
+        "pid": process.get("pid"),
+        "file": path,
+        "parent_binary": parent.get("binary"),
+        "parent_pid": parent.get("pid"),
+    }, sort_keys=True)
+
+
+class Follower:
+    """Yields the export's complete lines across rotation and restart."""
+
+    def __init__(self, path, state_path):
+        self.path = path
+        self.state_path = state_path
+        self.handle = None
+        self.saved = None
+        self.first = True
+
+    def _state(self):
+        try:
+            with open(self.state_path, encoding="ascii") as f:
+                inode, offset = f.read().split()
+            return int(inode), int(offset)
+        except (OSError, ValueError):
+            return None
+
+    def _open(self):
+        try:
+            handle = open(self.path, "rb")
+        except FileNotFoundError:
+            self.first = False  # whatever appears later is all new
+            return False
+        except OSError:
+            return False
+        if self.first:
+            stat = os.fstat(handle.fileno())
+            state = self._state()
+            if state is None:
+                # First run on this host: its history is not news.
+                handle.seek(0, os.SEEK_END)
+            elif state[0] == stat.st_ino and state[1] <= stat.st_size:
+                handle.seek(state[1])
+        self.first = False
+        self.handle = handle
+        return True
+
+    def _rotated(self):
+        try:
+            return os.stat(self.path).st_ino != os.fstat(self.handle.fileno()).st_ino
+        except OSError:
+            return False
+
+    def _drain(self):
+        while True:
+            start = self.handle.tell()
+            line = self.handle.readline(MAX_LINE_BYTES)
+            if not line:
+                return
+            if not line.endswith(b"\n") and len(line) < MAX_LINE_BYTES:
+                self.handle.seek(start)  # still being written
+                return
+            yield line
+
+    def lines(self):
+        while self.handle is not None or self._open():
+            # Rotation renames first, so what the old file still holds is
+            # complete once the path names another file.
+            rotated = self._rotated()
+            yield from self._drain()
+            if not rotated:
+                return
+            self.handle.close()
+            self.handle = None
+
+    def save(self):
+        if self.handle is None:
+            return
+        state = (os.fstat(self.handle.fileno()).st_ino, self.handle.tell())
+        if state != self.saved:
+            _write(self.state_path, "%d %d\n" % state)
+            self.saved = state
+
+
+def _write(path, body):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def _label(value):
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def render(counts, host, last_event):
+    out = []
+    if counts:
+        out.append("# HELP faas_security_events_total Host security events Tetragon reported, by event.")
+        out.append("# TYPE faas_security_events_total counter")
+        for event in sorted(counts):
+            out.append('faas_security_events_total{event="%s",host="%s",source="tetragon"} %d' % (event, _label(host), counts[event]))
+    out.append("# HELP faas_tetragon_last_event_timestamp_seconds Unix time of the last event read from Tetragon, or of the reader's start.")
+    out.append("# TYPE faas_tetragon_last_event_timestamp_seconds gauge")
+    out.append("faas_tetragon_last_event_timestamp_seconds %d" % last_event)
+    return "\n".join(out) + "\n"
+
+
+class Reader:
+    def __init__(self, export, textfile, host, reader_exes, state_path, log=print):
+        self.follower = Follower(export, state_path)
+        self.textfile = textfile
+        self.host = host
+        self.reader_exes = re.compile(reader_exes)
+        self.counts = collections.Counter()
+        self.last_event = int(time.time())
+        self.written = None
+        self.log = log
+
+    def step(self, now):
+        counted = False
+        for line in self.follower.lines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or "process_kprobe" not in event:
+                continue
+            self.last_event = int(now)
+            name = classify(event, self.reader_exes)
+            if name:
+                self.counts[name] += 1
+                counted = True
+                self.log(evidence(name, event))
+        if counted or self.written is None or now - self.written >= WRITE_SECONDS:
+            _write(self.textfile, render(self.counts, self.host, self.last_event))
+            self.follower.save()
+            self.written = now
+
+    def close(self):
+        self.follower.save()
+        try:
+            os.unlink(self.textfile)
+        except FileNotFoundError:
+            pass
+
+
+def _notify_ready():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.connect("\0" + address[1:] if address.startswith("@") else address)
+        s.sendall(b"READY=1")
+
+
+def main():
+    env = os.environ
+    reader = Reader(
+        env["FAAS_TETRAGON_EXPORT"],
+        env["FAAS_TETRAGON_TEXTFILE"],
+        env["FAAS_TETRAGON_HOST"],
+        env["FAAS_TETRAGON_READER_EXES"],
+        os.path.join(env["STATE_DIRECTORY"], "position"),
+        log=lambda line: print(line, flush=True),
+    )
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        reader.step(time.time())
+        _notify_ready()
+        while True:
+            time.sleep(POLL_SECONDS)
+            reader.step(time.time())
+    finally:
+        reader.close()
+
+
+if __name__ == "__main__":
+    main()
