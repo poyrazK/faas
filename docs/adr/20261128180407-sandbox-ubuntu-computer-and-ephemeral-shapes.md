@@ -185,5 +185,6 @@ The cost is a second VM of the session's size on the node while the capture runs
 Naming the image, or turning the base on, opened `ubuntu` to every account with sandbox sessions. It now also needs the account's `sandbox-ubuntu` flag (internal, under `agents`, off by default), so the owner account can try it first, as `code-interpreter` does (ADR-20261027090013 step 14). The first use is VS Code and Cursor over SSH, which do not support Alpine (ADR-20261230150000).
 
 - Without the flag, create answers the same 422 `sandbox_unsupported`. `GET /v1/capabilities` hides `sandbox-ubuntu` while the flag is off or neither switch is on.
+- An agent's `gregale_sandbox` opens `ubuntu` under the same switches and flag, for a thread and for a run. It has no request, so only a rule on the account or plan matches there, not one on the organization.
 - Hosted repair starts its Ubuntu sandboxes itself, for every paid account, and has its own switch (`FAAS_SANDBOX_REPAIR`), so it does not ask for the flag.
 - An apid without this change opens the preset to every account. Turn `faas_sandbox_ubuntu` on only from the release that has the flag.
