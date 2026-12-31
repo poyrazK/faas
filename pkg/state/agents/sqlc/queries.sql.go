@@ -18031,7 +18031,7 @@ func (q *Queries) GetAgentCustomerStanding(ctx context.Context, db DBTX, arg Get
 
 const getAgentOffer = `-- name: GetAgentOffer :one
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=coalesce($1::integer, o.latest_revision)
  WHERE o.agent_id=$2::text::uuid AND o.account_id=$3::text::uuid
 `
@@ -18055,6 +18055,7 @@ type GetAgentOfferRow struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -18087,6 +18088,7 @@ func (q *Queries) GetAgentOffer(ctx context.Context, db DBTX, arg GetAgentOfferP
 		&i.AiMarkupBasisPoints,
 		&i.ComputeMillicentsPerGbHour,
 		&i.ChargeFailedRuns,
+		&i.ChargeFailedChecks,
 		&i.ModelKey,
 		&i.InputSchema,
 		&i.CustomerStart,
@@ -19203,6 +19205,8 @@ const getCustomerAgentRun = `-- name: GetCustomerAgentRun :one
 SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
   r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
   EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived,
+  coalesce(d.state, '')::text AS dispute_state, coalesce(d.reason, '')::text AS dispute_reason, coalesce(d.reply, '')::text AS dispute_reply,
+  d.created_at AS disputed_at, d.decided_at AS dispute_decided_at, coalesce(checks.status, '')::text AS check_status,
   coalesce((SELECT c2.id::text FROM agent_conversation_messages m JOIN agent_conversations c2 ON c2.id=m.conversation_id
     WHERE m.run_id=r.id AND m.role='user' AND c2.customer_started AND c2.deleted_at IS NULL AND c2.expires_at>now()), '')::text AS conversation_id,
   f.files
@@ -19210,6 +19214,10 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
   LEFT JOIN agent_customer_files f ON f.account_id=r.account_id AND f.tenant_id=r.tenant_id AND f.sha256=r.source_sha256
   JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
   LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_disputes d ON d.run_id=r.id
+  LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(k.state='failed') THEN 'failed' WHEN bool_or(k.state='unavailable') THEN 'unavailable'
+     WHEN bool_and(k.state='passed') THEN 'passed' ELSE '' END AS status
+    FROM agent_run_outcome_checks k WHERE k.run_id=r.id AND NOT k.advisory) checks ON true
  WHERE r.id=$1::text::uuid AND r.tenant_id=$2::text::uuid AND r.account_id=$3::text::uuid
 `
 
@@ -19235,6 +19243,12 @@ type GetCustomerAgentRunRow struct {
 	ChargeReason      pgtype.Text
 	ChargeMillicents  pgtype.Int8
 	ChargeWaived      bool
+	DisputeState      string
+	DisputeReason     string
+	DisputeReply      string
+	DisputedAt        pgtype.Timestamptz
+	DisputeDecidedAt  pgtype.Timestamptz
+	CheckStatus       string
 	ConversationID    string
 	Files             []byte
 }
@@ -19260,6 +19274,12 @@ func (q *Queries) GetCustomerAgentRun(ctx context.Context, db DBTX, arg GetCusto
 		&i.ChargeReason,
 		&i.ChargeMillicents,
 		&i.ChargeWaived,
+		&i.DisputeState,
+		&i.DisputeReason,
+		&i.DisputeReply,
+		&i.DisputedAt,
+		&i.DisputeDecidedAt,
+		&i.CheckStatus,
 		&i.ConversationID,
 		&i.Files,
 	)
@@ -23463,12 +23483,12 @@ func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg Inser
 
 const insertAgentOfferRevision = `-- name: InsertAgentOfferRevision :exec
 INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
-  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
  VALUES ($1::text::uuid,$2::integer,$3::text,$4::text,
   $5::integer,$6::text,$7::bigint,
-  $8::integer,$9::bigint,$10::boolean,$11::text,
-  $12::json,$13::boolean,$14::integer,$15::json,$16::text,$17::boolean,
-  $18::text,$19::integer)
+  $8::integer,$9::bigint,$10::boolean,$11::boolean,$12::text,
+  $13::json,$14::boolean,$15::integer,$16::json,$17::text,$18::boolean,
+  $19::text,$20::integer)
 `
 
 type InsertAgentOfferRevisionParams struct {
@@ -23482,6 +23502,7 @@ type InsertAgentOfferRevisionParams struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -23505,6 +23526,7 @@ func (q *Queries) InsertAgentOfferRevision(ctx context.Context, db DBTX, arg Ins
 		arg.AiMarkupBasisPoints,
 		arg.ComputeMillicentsPerGbHour,
 		arg.ChargeFailedRuns,
+		arg.ChargeFailedChecks,
 		arg.ModelKey,
 		arg.InputSchema,
 		arg.CustomerStart,
@@ -27666,7 +27688,7 @@ func (q *Queries) ListAgentModelIntegrations(ctx context.Context, db DBTX, arg L
 
 const listAgentOffers = `-- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=$1::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name
@@ -27685,6 +27707,7 @@ type ListAgentOffersRow struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -27721,6 +27744,7 @@ func (q *Queries) ListAgentOffers(ctx context.Context, db DBTX, accountID string
 			&i.AiMarkupBasisPoints,
 			&i.ComputeMillicentsPerGbHour,
 			&i.ChargeFailedRuns,
+			&i.ChargeFailedChecks,
 			&i.ModelKey,
 			&i.InputSchema,
 			&i.CustomerStart,
@@ -29339,6 +29363,8 @@ const listCustomerAgentRuns = `-- name: ListCustomerAgentRuns :many
 SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
   r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
   EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived,
+  coalesce(d.state, '')::text AS dispute_state, coalesce(d.reason, '')::text AS dispute_reason, coalesce(d.reply, '')::text AS dispute_reply,
+  d.created_at AS disputed_at, d.decided_at AS dispute_decided_at, coalesce(checks.status, '')::text AS check_status,
   coalesce((SELECT c2.id::text FROM agent_conversation_messages m JOIN agent_conversations c2 ON c2.id=m.conversation_id
     WHERE m.run_id=r.id AND m.role='user' AND c2.customer_started AND c2.deleted_at IS NULL AND c2.expires_at>now()), '')::text AS conversation_id,
   f.files
@@ -29346,6 +29372,10 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
   LEFT JOIN agent_customer_files f ON f.account_id=r.account_id AND f.tenant_id=r.tenant_id AND f.sha256=r.source_sha256
   JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
   LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_disputes d ON d.run_id=r.id
+  LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(k.state='failed') THEN 'failed' WHEN bool_or(k.state='unavailable') THEN 'unavailable'
+     WHEN bool_and(k.state='passed') THEN 'passed' ELSE '' END AS status
+    FROM agent_run_outcome_checks k WHERE k.run_id=r.id AND NOT k.advisory) checks ON true
  WHERE r.tenant_id=$1::text::uuid AND r.account_id=$2::text::uuid AND r.offer_revision IS NOT NULL
   AND ($3::text IS NULL OR a.name=$3::text)
   AND ($4::text IS NULL OR (r.queued_at, r.id)<(SELECT b.queued_at, b.id FROM agent_runs b
@@ -29377,6 +29407,12 @@ type ListCustomerAgentRunsRow struct {
 	ChargeReason      pgtype.Text
 	ChargeMillicents  pgtype.Int8
 	ChargeWaived      bool
+	DisputeState      string
+	DisputeReason     string
+	DisputeReply      string
+	DisputedAt        pgtype.Timestamptz
+	DisputeDecidedAt  pgtype.Timestamptz
+	CheckStatus       string
 	ConversationID    string
 	Files             []byte
 }
@@ -29413,6 +29449,12 @@ func (q *Queries) ListCustomerAgentRuns(ctx context.Context, db DBTX, arg ListCu
 			&i.ChargeReason,
 			&i.ChargeMillicents,
 			&i.ChargeWaived,
+			&i.DisputeState,
+			&i.DisputeReason,
+			&i.DisputeReply,
+			&i.DisputedAt,
+			&i.DisputeDecidedAt,
+			&i.CheckStatus,
 			&i.ConversationID,
 			&i.Files,
 		); err != nil {
@@ -29428,7 +29470,7 @@ func (q *Queries) ListCustomerAgentRuns(ctx context.Context, db DBTX, arg ListCu
 
 const listCustomerAgents = `-- name: ListCustomerAgents :many
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
   r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
   p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
   (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=$1::text::uuid AND c.agent_id=a.id AND c.reason='included'
@@ -29459,6 +29501,7 @@ type ListCustomerAgentsRow struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -29496,6 +29539,7 @@ func (q *Queries) ListCustomerAgents(ctx context.Context, db DBTX, arg ListCusto
 			&i.AiMarkupBasisPoints,
 			&i.ComputeMillicentsPerGbHour,
 			&i.ChargeFailedRuns,
+			&i.ChargeFailedChecks,
 			&i.ModelKey,
 			&i.InputSchema,
 			&i.CustomerStart,
@@ -30560,7 +30604,7 @@ func (q *Queries) ListPromptFixes(ctx context.Context, db DBTX, arg ListPromptFi
 
 const listPublicAgents = `-- name: ListPublicAgents :many
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
   r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
@@ -30584,6 +30628,7 @@ type ListPublicAgentsRow struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	TrialRuns                  int32
 	Connections                []byte
@@ -30614,6 +30659,7 @@ func (q *Queries) ListPublicAgents(ctx context.Context, db DBTX, arg ListPublicA
 			&i.AiMarkupBasisPoints,
 			&i.ComputeMillicentsPerGbHour,
 			&i.ChargeFailedRuns,
+			&i.ChargeFailedChecks,
 			&i.ModelKey,
 			&i.TrialRuns,
 			&i.Connections,
