@@ -105,6 +105,15 @@ func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
 		t.Fatalf("browser ingest = %d %s %v", res.Code, res.Body.String(), res.Header())
 	}
 
+	// A device whose clock is two hours fast keeps its events.
+	fast := now.Add(2 * time.Hour)
+	res = e.Do(t, http.MethodPost, "/v1/events", api.IngestEventsRequest{SentAt: fast, Events: []api.IngestEvent{
+		{FlagEvent: api.FlagEvent{Name: "order_completed", CustomerID: customer, At: fast}},
+	}}, bearer(server.Key))
+	if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil || got.Accepted != 1 {
+		t.Fatalf("ingest from a fast clock = %d %s; want 1 accepted", res.Code, res.Body.String())
+	}
+
 	if res := e.Do(t, http.MethodDelete, analyticsSourcesBase+"/keys/"+server.ID, nil, nil); res.Code != http.StatusNoContent {
 		t.Fatalf("revoke = %d %s", res.Code, res.Body.String())
 	}
