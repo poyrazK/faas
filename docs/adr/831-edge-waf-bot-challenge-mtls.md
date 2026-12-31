@@ -1959,3 +1959,25 @@ of a long body. Zstandard bodies are still scored
 as sent only. Tests: `TestApplyEdgeRuleWAFInlineBody`,
 `TestSampledWAFBodyDecodes`, `TestDecodeWAFMultipart` (pkg/gateway),
 `TestSampledCheckDecodesBody`, `TestRestrictedHeaders` (pkg/edgewaf).
+
+## Amendment 29 (2026-12-29): shell commands in text are a known false positive
+
+A block rule refused two kinds of legitimate request in a live test with 23
+kinds: a GraphQL body with a `user(id: $id)` field (942190), and a JSON field
+with Markdown that shows shell commands. It refused every attack sent.
+
+- 932125, 932230, 932250 and 932260 join the false-positive catalog
+  (amendment 6) as their own kind, "shell". A code block with everyday
+  commands trips two to five of these and 932235, depending on the commands.
+  932235 was in the catalog for GraphQL bodies; it now counts as either kind,
+  and a client's other rules tell which. Less common commands trip further
+  932 rules, which stay outside the catalog.
+- The review never calls shell commands a likely false positive, whatever the
+  spread (amendment 25), so it shows no Exclude button. A README and a command
+  injection sent from several networks trip the same rules, and excluding them
+  turns off most command-injection detection. The group stays `review`; its
+  reason names the known cause and the exclude command.
+- The catalog said 942190 fires on GraphQL in URLs. It fires on a field named
+  like a SQL function followed by a parenthesis (`user(`), in a URL or a body.
+  Value scoring (amendment 26) covers both.
+- The benign corpus pins these requests.

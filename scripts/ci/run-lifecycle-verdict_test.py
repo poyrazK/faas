@@ -55,6 +55,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_network_journey_requires_all_cases(self):
         tests = ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in gate.NETWORK_CASES]
+        tests += ["TestSourceNetworkDefaultShapesMetal"] + ["TestSourceNetworkDefaultShapesMetal/" + name for name in gate.NETWORK_SHAPE_CASES]
         exits = {"network": 0, "leakcheck_before": 0, "leakcheck_after": 0}
         self.write("network", gate.SOURCE, tests)
         self.assertTrue(gate.network_verdict(self.host, self.root, exits)["functional_pass"])

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|rollback|file|resize|rm> [args]"
+	sandboxVolumesUsage       = "usage: gregale sandbox volume <create|list|get|versions|publish|rollback|diff|file|resize|rm> [args]"
 	sandboxVolumePublishUsage = "usage: gregale sandbox volume publish <name> [--no-wait] [--wait-timeout D]"
 	sandboxVolumeCreateUsage  = "usage: gregale sandbox volume create <name> (--size-gb N | --from-version VERSION [--size-gb N]) [--label K=V]..."
 	sandboxVolumeGrowUsage    = "usage: gregale sandbox volume resize <name> --size-gb N"
@@ -50,6 +50,14 @@ func cmdSandboxVolumes(args []string) int {
 		return cmdSandboxVolumeDownload(args[1:])
 	case "upload":
 		return cmdSandboxVolumeUpload(args[1:])
+	case "delete-file":
+		return cmdSandboxVolumeDeleteFile(args[1:])
+	case "move-file":
+		return cmdSandboxVolumeMoveFile(args[1:])
+	case "mkdir":
+		return cmdSandboxVolumeMkdir(args[1:])
+	case "diff":
+		return cmdSandboxVolumeDiff(args[1:])
 	case subRm:
 		return cmdSandboxVolumeRm(args[1:])
 	}
@@ -60,7 +68,7 @@ func cmdSandboxVolumes(args []string) int {
 func cmdSandboxVolumeCreate(args []string) int {
 	flags, positional := splitArgsForFlags(args, "no-wait")
 	fs := newFlagSet("sandbox volume create", flag.ContinueOnError)
-	sizeGB := fs.Int("size-gb", 0, "the volume's size in GB, within the plan's SandboxVolumeMaxGB; with --from-version, at least the source's")
+	sizeGB := fs.Int("size-gb", 0, "the volume's size in GB, within the plan's SandboxNamedVolumeMaxGB; with --from-version, at least the source's")
 	fromVersion := fs.String("from-version", "", "create it from a stored version of another volume (gregale sandbox volume version list)")
 	noWait := fs.Bool("no-wait", false, "with --from-version, return before the copy is stored")
 	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait for the copy")

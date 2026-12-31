@@ -185,7 +185,7 @@ func (s *Server) handOffSandbox(adopter sandboxAdopter, instance string, act *sa
 		unfence()
 		return false
 	}
-	if act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
+	if act.askedToLeave.Load() || act.gone.Load() || act.closing.Load() || act.handedOff.Load() || act.forking.Load() || act.volumeBackingUp.Load() {
 		unfence()
 		return false
 	}
@@ -275,9 +275,11 @@ func (s *Server) adoptSandbox(vmm SandboxVMMAPI, a fcvm.AdoptedSandbox) error {
 		act.runAction = func(ctx context.Context, ra *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, ra) }
 	}
 	act.adopt = st
+	act.releaseNamed = s.claimAdoptedVolumes(wake)
 	s.watchSandboxVM(wake.Instance, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	if !s.detachSandbox(wake, act, vmm, vmmdpb.WakeMethod(st.Method)) {
+		act.releaseNamedVolumes()
 		s.endSandboxActivity(wake.Instance, act)
 		s.forgetSandboxActivity(wake.Instance, act.owner)
 		return errors.New("vmmd is stopping or the VM ended")

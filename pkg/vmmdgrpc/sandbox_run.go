@@ -90,6 +90,9 @@ type sandboxActivity struct {
 	// node is above the watermark.
 	compressPassesLeft atomic.Int32
 	brokerLive         atomic.Bool
+	// askedToLeave is set once a stopping vmmd asked the owner to move the
+	// session; it is not handed off then.
+	askedToLeave atomic.Bool
 
 	mu       sync.Mutex
 	inFlight int
@@ -97,6 +100,9 @@ type sandboxActivity struct {
 	// ADR-20261214155209 §2): they fence a pause like a call but are not
 	// the session's activity.
 	holds int
+	// lastCheck runs the last check of a guest that stopped answering
+	// (sandbox_stats.go).
+	lastCheck sync.WaitGroup
 	// awakeCancel is set while a keep_awake command holds the session awake
 	// (sandbox_awake.go): activity, but no fence for a pause. hasAwake: the
 	// guest runs such a command, counting now or not.
@@ -316,6 +322,19 @@ func (a *sandboxActivity) tryHold() bool {
 	return true
 }
 
+// leaving reports whether the VM is gone or going: its session ended, or is
+// being closed, paused or handed off.
+func (a *sandboxActivity) leaving() bool {
+	select {
+	case <-a.done:
+		return true
+	default:
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gone.Load() || a.closing.Load() || a.pausing || a.handingOff || a.handedOff.Load()
+}
+
 func (a *sandboxActivity) release() {
 	a.mu.Lock()
 	a.holds--
@@ -528,6 +547,24 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// destroyed before a new one prepares its volume or takes its name; its
 	// grace timer would otherwise destroy the new one.
 	s.dropDetachedSandbox(ctx, wake.Instance)
+	// The node promises the volumes' full size before any of them is restored
+	// (ADR-20261230101742), and takes it back once no VM has them open.
+	releaseClaims, err := s.claimVolumes(wake.AccountID, wake.SandboxID, volumeGB, namedVolumes)
+	if err != nil {
+		opErr = err
+		return grpcerr.ToStatus(toProblem(err))
+	}
+	releaseNamed := releaseClaims
+	// vmKept: the VM was kept for a reattach, which releases the volumes
+	// when it destroys the VM.
+	vmKept := false
+	// Deferred before the VM's destroy, so it runs after it: a reader's
+	// version is removed only once no VM has it open.
+	defer func() {
+		if !vmKept {
+			releaseNamed()
+		}
+	}()
 	if volumeGB > 0 {
 		if err := s.prepareSandboxVolume(ctx, &wake, volumeGB, volumeBackupID, first.GetStart().GetVolumeSourceSandboxId()); err != nil {
 			opErr = err
@@ -535,24 +572,16 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}
 	var namedWriters []namedVolumeWriter
-	releaseNamed := func() {}
-	// vmKept: the VM was kept for a reattach, which releases the versions
-	// when it destroys the VM.
-	vmKept := false
 	if len(namedVolumes) > 0 {
 		writers, release, err := s.prepareNamedVolumes(ctx, &wake, namedVolumes)
 		if err != nil {
 			opErr = err
 			return err
 		}
-		releaseNamed = sync.OnceFunc(release)
-		// Deferred before the VM's destroy, so it runs after it: a reader's
-		// version is removed only once no VM has it open.
-		defer func() {
-			if !vmKept {
-				releaseNamed()
-			}
-		}()
+		releaseNamed = sync.OnceFunc(func() {
+			release()
+			releaseClaims()
+		})
 		namedWriters = writers
 	}
 	// The boot and the desktop's or browser's start commands, which fcvm
