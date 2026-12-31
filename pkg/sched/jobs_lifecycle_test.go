@@ -244,7 +244,7 @@ func seedGitOpsBoundScheduledJobRun(t *testing.T, store *state.MemStore) (state.
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	image := "registry.example/daily-report@" + digest
-	job, err := store.JobCreate(ctx, account.ID, "daily-report", "batch", image, nil, 256, 60, 1, 0, json.RawMessage(`{}`))
+	job, err := store.JobCreate(ctx, account.ID, "daily-report", "batch", image, []string{"/app/report"}, 256, 60, 1, 0, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
