@@ -87761,6 +87761,64 @@ CREATE TABLE public.warm_hint (
 
 
 --
+-- Name: web_agent_pages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agent_pages (
+    app_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    url text NOT NULL,
+    title text NOT NULL,
+    text text NOT NULL,
+    CONSTRAINT web_agent_pages_position_check CHECK (("position" >= 0)),
+    CONSTRAINT web_agent_pages_text_check CHECK (((octet_length(text) >= 1) AND (octet_length(text) <= 100000))),
+    CONSTRAINT web_agent_pages_title_check CHECK ((octet_length(title) <= 4096)),
+    CONSTRAINT web_agent_pages_url_check CHECK (((octet_length(url) >= 1) AND (octet_length(url) <= 2048)))
+);
+
+
+--
+-- Name: web_agent_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agent_versions (
+    app_id uuid NOT NULL,
+    revision bigint NOT NULL,
+    settings jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT web_agent_versions_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT web_agent_versions_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 400000)))
+);
+
+
+--
+-- Name: web_agents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agents (
+    app_id uuid NOT NULL,
+    hosted boolean DEFAULT false NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    settings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    pages_revision bigint DEFAULT 0 NOT NULL,
+    site_url text DEFAULT ''::text NOT NULL,
+    site_more boolean DEFAULT false NOT NULL,
+    site_read_at timestamp with time zone,
+    reads_hour timestamp with time zone,
+    reads integer DEFAULT 0 NOT NULL,
+    seen_revision bigint,
+    seen_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT web_agents_pages_revision_check CHECK ((pages_revision >= 0)),
+    CONSTRAINT web_agents_reads_check CHECK ((reads >= 0)),
+    CONSTRAINT web_agents_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT web_agents_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 400000))),
+    CONSTRAINT web_agents_site_url_check CHECK ((octet_length(site_url) <= 2048))
+);
+
+
+--
 -- Name: webhook_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -109234,6 +109292,30 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.warm_hint
     ADD CONSTRAINT warm_hint_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: web_agent_pages web_agent_pages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_pages
+    ADD CONSTRAINT web_agent_pages_pkey PRIMARY KEY (app_id, "position");
+
+
+--
+-- Name: web_agent_versions web_agent_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_versions
+    ADD CONSTRAINT web_agent_versions_pkey PRIMARY KEY (app_id, revision);
+
+
+--
+-- Name: web_agents web_agents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agents
+    ADD CONSTRAINT web_agents_pkey PRIMARY KEY (app_id);
 
 
 --
@@ -161318,6 +161400,30 @@ ALTER TABLE ONLY public.usage_minutes
 
 ALTER TABLE ONLY public.usage_statement_invoice_exports
     ADD CONSTRAINT usage_statement_invoice_exports_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agent_pages web_agent_pages_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_pages
+    ADD CONSTRAINT web_agent_pages_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agent_versions web_agent_versions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_versions
+    ADD CONSTRAINT web_agent_versions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agents web_agents_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agents
+    ADD CONSTRAINT web_agents_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

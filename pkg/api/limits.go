@@ -14389,6 +14389,14 @@ var (
 	// for small dev and test hosts.
 	SandboxNodeMinFreeDiskGBDefault = 20
 	SandboxNodeMinFreeDiskGBMax     = 10_000
+	// SandboxVolumeNodeBudgetGBDefault is the volume disk, in GB, one compute
+	// node promises to live sessions: each counts its workspace volume and
+	// named volumes at full size, whatever they hold yet (ADR-20261230101742).
+	// The operator's sandbox_volume_node_budget_gb changes it without a
+	// restart, 0 lifts it, and any other value leaves room for the largest
+	// session a plan allows (LargestSandboxVolumeSessionGB).
+	SandboxVolumeNodeBudgetGBDefault = 80
+	SandboxVolumeNodeBudgetGBMax     = 10_000
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
@@ -14581,11 +14589,14 @@ var (
 	SandboxCaptureCopySec      = 300
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
-	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
-	// SandboxVolumeMaxGB. Versions younger than SandboxVolumeVersionKeepHours
-	// are kept beside the newest one and those a session or checkpoint names.
-	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
-	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
+	// (ADR-20261209094558 §2.6). SandboxNamedVolumeMaxGB bounds a named
+	// volume's size. All three are sized to the compute nodes' disk
+	// (ADR-20261230101742). Versions younger than
+	// SandboxVolumeVersionKeepHours are kept beside the newest one and those
+	// a session or checkpoint names.
+	SandboxNamedVolumesMax        = [4]int{0, 2, 3, 5}
+	SandboxVolumeAttachMax        = [4]int{0, 2, 3, 4}
+	SandboxNamedVolumeMaxGB       = [4]int{0, 1, 5, 10}
 	SandboxVolumeVersionKeepHours = 24
 	// A volume's files without a session (ADR-20261228053000). A listing
 	// returns SandboxVolumeListMax entries at most, a comparison of two
@@ -14640,8 +14651,8 @@ var (
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
-	SandboxVolumeMaxGB     = [4]int{0, 10, 50, 200}
-	SandboxVolumeDefaultGB = 10
+	SandboxVolumeMaxGB     = [4]int{0, 5, 10, 20}
+	SandboxVolumeDefaultGB = 5
 	SandboxVolumeBackupSec = 600
 	// SandboxVolumeBackupMinSec is the shortest interval an operator may set
 	// instead (FAAS_SANDBOX_VOLUME_BACKUP_SEC, ADR-20261227150000 §2).
@@ -26383,4 +26394,34 @@ const (
 	SandboxTelemetryRetentionSec = 3600
 	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
 	SandboxTelemetryErrorMaxBytes = 512
+)
+
+// Web agents whose settings and site Gregale keeps (ADR-20261223163000
+// decisions 14 and 15). They are the same on every plan: the AI gateway's
+// caps bound what an agent spends.
+const (
+	WebAgentNameMaxChars     = 60
+	WebAgentGreetingMaxChars = 500
+	// WebAgentInstructionsMaxBytes and WebAgentAnswersMaxBytes together stay
+	// well under the 200,000 bytes the starter allows its whole prompt.
+	WebAgentInstructionsMaxBytes = 50_000
+	WebAgentAnswersMax           = 200
+	WebAgentAnswersMaxBytes      = 80_000
+	WebAgentOriginsMax           = 50
+	// WebAgentVersionsKept is how many earlier settings can be restored.
+	WebAgentVersionsKept = 50
+	// WebAgentPagesMax and WebAgentPagesMaxBytes bound what is kept of a
+	// site; the agent holds all of it in memory.
+	WebAgentPagesMax      = 100
+	WebAgentPagesMaxBytes = 2 << 20
+	// WebAgentSiteReadsPerHour is per account, WebAgentSiteReadsActive for
+	// this control-plane process.
+	WebAgentSiteReadsPerHour = 20
+	WebAgentSiteReadsActive  = 4
+	// WebAgentSiteReadTimeout leaves room for the rest of the request below
+	// the public edge's timeout.
+	WebAgentSiteReadTimeout = 25 * time.Second
+	// The caps of a new agent's AI integration unless the request names others.
+	WebAgentDailyCostDefaultMillicents = 500_000 // $5
+	WebAgentVisitorDailyTokensDefault  = 200_000
 )

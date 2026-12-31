@@ -1,4 +1,4 @@
--- filename: 20261230223734100_release_notes_delivery.sql
+-- filename: 20261231001318100_release_notes_delivery.sql
 -- migration-compat: expand
 
 -- ADR-20261229180000: send a release's notes to the app's channels and to
