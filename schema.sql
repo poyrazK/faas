@@ -54906,6 +54906,27 @@ CREATE TABLE public.deployment_mcp_task_migration_overrides (
 
 
 --
+-- Name: deployment_migration_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_migration_checks (
+    deployment_id uuid NOT NULL,
+    baseline_id uuid,
+    status text NOT NULL,
+    policy text NOT NULL,
+    accepted boolean DEFAULT false NOT NULL,
+    file_hashes text[] DEFAULT '{}'::text[] NOT NULL,
+    findings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_migration_checks_check CHECK (((status <> 'risky'::text) OR (findings ? 'risks'::text))),
+    CONSTRAINT deployment_migration_checks_file_hashes_check CHECK ((cardinality(file_hashes) <= 2000)),
+    CONSTRAINT deployment_migration_checks_findings_check CHECK (((jsonb_typeof(findings) = 'object'::text) AND (pg_column_size(findings) <= 262144))),
+    CONSTRAINT deployment_migration_checks_policy_check CHECK ((policy = ANY (ARRAY['warn'::text, 'block'::text]))),
+    CONSTRAINT deployment_migration_checks_status_check CHECK ((status = ANY (ARRAY['clear'::text, 'risky'::text, 'first_release'::text, 'no_baseline'::text, 'no_migrations'::text, 'unavailable'::text])))
+);
+
+
+--
 -- Name: deployment_openapi_docs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -94921,6 +94942,14 @@ ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
 
 
 --
+-- Name: deployment_migration_checks deployment_migration_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: deployment_openapi_docs deployment_openapi_docs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -115613,6 +115642,13 @@ CREATE INDEX deployment_mcp_readiness_overrides_target ON public.deployment_mcp_
 --
 
 CREATE INDEX deployment_mcp_task_holds_due_idx ON public.deployment_mcp_task_holds USING btree (next_attempt_at) WHERE (recovery_payload IS NOT NULL);
+
+
+--
+-- Name: deployment_migration_checks_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_migration_checks_baseline_idx ON public.deployment_migration_checks USING btree (baseline_id) WHERE (baseline_id IS NOT NULL);
 
 
 --
@@ -145018,6 +145054,22 @@ ALTER TABLE ONLY public.deployment_mcp_task_holds
 
 ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
     ADD CONSTRAINT deployment_mcp_task_migration_overrides_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

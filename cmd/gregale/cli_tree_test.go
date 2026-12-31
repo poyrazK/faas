@@ -116,6 +116,11 @@ var cliTreeReadNouns = []string{
 	"participants", "feed",
 	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
 	"questions",
+	// `release notes` lists what a release brought (ADR-20261225190000).
+	"notes",
+	// `release migrations` shows what a release's SQL migrations can break
+	// (ADR-20261227090000).
+	"migrations",
 }
 
 // Rule 6: hyphens only inside these compound words.
@@ -128,7 +133,7 @@ var cliTreeCompoundWords = []string{
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
-	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
+	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
 }
 
