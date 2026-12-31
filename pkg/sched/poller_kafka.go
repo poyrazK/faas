@@ -334,6 +334,11 @@ func newKafkaPoller(t sqlc.Trigger) (triggerSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newKafkaPollerWithDialer(cfg, dialer), nil
+}
+
+// newKafkaPollerWithDialer joins the consumer group through dialer.
+func newKafkaPollerWithDialer(cfg kafkaConfig, dialer *kafka.Dialer) *kafkaPoller {
 	group := newKafkaGroupHealth()
 	reader := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:        cfg.Brokers,
@@ -361,7 +366,7 @@ func newKafkaPoller(t sqlc.Trigger) (triggerSource, error) {
 		inFlight: map[string]kafka.Message{},
 		open:     map[int]map[int64]bool{},
 		settled:  map[int][]kafka.Message{},
-	}, nil
+	}
 }
 
 // Kind returns the trigger kind this poller handles.

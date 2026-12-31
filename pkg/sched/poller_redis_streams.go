@@ -117,7 +117,12 @@ func newRedisPoller(t sqlc.Trigger) (triggerSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := redis.NewClient(redisTriggerOptions(cfg))
+	return newRedisPollerWithClient(redis.NewClient(redisTriggerOptions(cfg)), t, cfg)
+}
+
+// newRedisPollerWithClient checks client's connection, creates the consumer
+// group when it is missing, and takes ownership of client.
+func newRedisPollerWithClient(client *redis.Client, t sqlc.Trigger, cfg redisConfig) (triggerSource, error) {
 	// Verify the connection up-front — a misconfigured addr is a
 	// startup failure, not a per-tick surprise.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
