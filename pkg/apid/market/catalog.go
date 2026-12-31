@@ -66,6 +66,8 @@ func (h *Handler) search(ctx context.Context, q marketstore.Search) ([]foundServ
 		if err != nil {
 			return nil, 0, err
 		}
+		// A page of services would be megabytes with them.
+		service.Content.ToolDefinitions = nil
 		out = append(out, foundService{MarketService: service, at: q.Offset + i})
 	}
 	return out, len(entries), nil

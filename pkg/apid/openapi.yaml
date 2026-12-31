@@ -33098,6 +33098,16 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default), status or status_class. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: country
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[A-Za-z]{2}|__unknown__)$' }
+          description: "Keep only requests from this two-letter country code (`US`), or `__unknown__` for requests without one. Totals and the one returned group then count only those requests, and `group_by` defaults to country. Cannot be combined with `consumer_id`, `status` or another `group_by`. Sampled measures are left out. A window the analytics rollups do not cover is rejected."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+          description: "Keep only requests of this API consumer (its UUID), or `__anonymous__` for requests without one. It works as `country` does, with `group_by` defaulting to consumer_id."
         - name: compare
           in: query
           required: false
@@ -33657,6 +33667,16 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: country
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[A-Za-z]{2}|__unknown__)$' }
+          description: "Series of one two-letter country code (`US`), or `__unknown__`. The answer has `points` and `window_totals`. Cannot be combined with `consumer_id`, `route`, `method`, `status` or another `group_by`. A window the analytics rollups do not cover is rejected."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+          description: "Series of one API consumer (its UUID), or `__anonymous__`, with the same limits as `country`."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -60875,9 +60895,9 @@ paths:
     post:
       tags: [edge_rules]
       operationId: updateEdgeWAFExclusions
-      summary: Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+      summary: Add or remove a kind=waf rule's exclusions.
       description: |
-        Changes exclude_rule_ids and keeps the rest of
+        Changes exclude_rule_ids and exclude_fields and keeps the rest of
         the rule's action and its penalty, so silencing a false positive does
         not mean restating the whole action. Recorded as a new rule-set
         version like any PATCH.
@@ -82788,7 +82808,7 @@ paths:
       tags: [flags]
       operationId: postAnalyticsEvents
       summary: Send analytics events with an ingest key.
-      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments or cohorts. Each key sends at most 20 batches a second."
       security:
         - analyticsIngestKey: []
       requestBody:
@@ -82798,7 +82818,7 @@ paths:
             schema: { $ref: '#/components/schemas/IngestEventsRequest' }
       responses:
         '200':
-          description: What happened to each ingested event, and this month's event usage.
+          description: What happened to each ingested event, and this month's event usage unless a browser key sent them.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FlagEventsResponse' }
@@ -82831,7 +82851,7 @@ paths:
       tags: [flags]
       operationId: createProjectInsightCohort
       summary: Save a cohort.
-      description: "Members are computed within a minute, then hourly. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000)."
+      description: "Members are computed within a minute, then hourly. Events sent with a browser key do not count. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000)."
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
@@ -100058,7 +100078,7 @@ paths:
       tags: [flags]
       operationId: orgCreateProjectInsightCohort
       summary: "Save a cohort in a company project."
-      description: "Members are computed within a minute, then hourly. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000) (POST /cohorts in a company project)."
+      description: "Members are computed within a minute, then hourly. Events sent with a browser key do not count. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000) (POST /cohorts in a company project)."
       parameters:
         - $ref: '#/components/parameters/OrgProjectOrganization'
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
@@ -119136,9 +119156,9 @@ components:
         subject: { type: string, pattern: '^[!-~]{1,128}$' }
         at: { type: string, format: date-time }
     FlagEventsResponse:
-      description: Accepted and dropped events of a batch, with the month's event usage.
+      description: Accepted and dropped events of a batch, and the month's event usage except to a browser key.
       type: object
-      required: [accepted, dropped, month]
+      required: [accepted, dropped]
       properties:
         accepted: { type: integer }
         exposures: { type: integer, description: "Exposures that matched a running subject experiment of an active customer." }
@@ -161631,7 +161651,7 @@ components:
           items: { $ref: '#/components/schemas/EdgeWAFReviewGroup' }
 
     EdgeWAFReviewGroup:
-      description: One edge rule's detections by one CRS rule on one path.
+      description: One edge rule's detections by one CRS rule in one field on one path.
       type: object
       required: [rule_id, crs_rule_id, category, path, events, detected, warned, blocked, clients, top_client_percent, scanner_percent, networks, other_signature_clients, first_seen, last_seen, request_ids, excluded, assessment, reason]
       properties:
@@ -161641,6 +161661,11 @@ components:
         crs_rule_id: { type: integer }
         category: { type: string, description: 'CRS attack category of the rule (sqli, xss, rce, lfi, rfi, php, java, generic, protocol, multipart, scanner, session_fixation, other).' }
         path: { type: string, description: 'Request path with id-like segments (numbers, UUIDs, long hex or tokens) read as {id}.' }
+        field: { type: string, description: 'The one request field every detection of the group matched, for example ARGS:json.body. Omitted when a detection matched several fields or none is named.' }
+        suggested_exclusion:
+          allOf:
+            - $ref: '#/components/schemas/EdgeWAFFieldExclusion'
+          description: The exclusion limited to this group's field and path; send it in add_fields. Omitted when either is not known.
         events: { type: integer, minimum: 0 }
         detected: { type: integer, minimum: 0, description: Detections in sampled requests. }
         warned: { type: integer, minimum: 0 }
@@ -161649,7 +161674,7 @@ components:
         top_client_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from its busiest client. }
         scanner_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from clients flagged on 5 or more paths in the window. }
         networks: { type: integer, minimum: 0, description: Distinct /24 (IPv6 /48) networks of the group's clients. }
-        other_signature_clients: { type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL)." }
+        other_signature_clients: { type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL, shell commands)." }
         first_seen: { type: string, format: date-time }
         last_seen: { type: string, format: date-time }
         request_ids:
@@ -161662,8 +161687,23 @@ components:
         assessment: { type: string, enum: [likely_false_positive, likely_attack, review, excluded] }
         reason: { type: string, description: Why the group got its assessment. }
 
+    EdgeWAFFieldExclusion:
+      description: Leaves one CRS rule out of scoring when all it matched in a request is one field. The rule still scores every other field and path.
+      type: object
+      required: [rule_id, field]
+      properties:
+        rule_id: { type: integer, minimum: 900000, maximum: 999999 }
+        field:
+          type: string
+          maxLength: 96
+          description: The field as detections name it in waf_locations, such as ARGS:json.body, REQUEST_HEADERS:x-api-version or REQUEST_COOKIES:prefs. ARGS covers query and body arguments. A * segment stands for an array index.
+        path:
+          type: string
+          maxLength: 256
+          description: Exact decoded request path, or omitted for every path the rule covers. An {id} segment stands for a number, UUID or other id. A trailing slash is ignored.
+
     EdgeWAFExclusionsRequest:
-      description: CRS rule IDs to add to and remove from a kind=waf rule's exclude_rule_ids.
+      description: CRS rule IDs and field exclusions to add to and remove from a kind=waf rule's exclude_rule_ids and exclude_fields.
       type: object
       properties:
         add:
@@ -161674,6 +161714,14 @@ components:
           type: array
           maxItems: 50
           items: { type: integer, minimum: 900000, maximum: 999999 }
+        add_fields:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
+        remove_fields:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
 
     EdgeRuleStatsResponse:
       description: Per-rule match counts over a window.
@@ -163388,6 +163436,11 @@ components:
           maxItems: 50
           description: CRS rule IDs left out of scoring on this route, for known false positives.
           items: { type: integer, minimum: 900000, maximum: 999999 }
+        exclude_fields:
+          type: array
+          maxItems: 50
+          description: CRS rules left out of scoring for one request field, on one path. Narrower than exclude_rule_ids.
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
         inspect_body_bytes:
           type: integer
           minimum: 1
@@ -170256,6 +170309,7 @@ components:
         p50_ms: { type: integer, minimum: 0 }
         p95_ms: { type: integer, minimum: 0 }
         p99_ms: { type: integer, minimum: 0 }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "With a country or consumer filter: requests of the previous window whose country or consumer was not kept; its counts can be short by up to this many. Absent when none." }
 
     RouteCustomerObservation:
       type: object
@@ -170892,6 +170946,9 @@ components:
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        country: { type: string, description: "The `country` filter of the request; absent without one." }
+        consumer_id: { type: string, description: "The `consumer_id` filter of the request; absent without one." }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "With a country or consumer filter: requests of the window whose country or consumer was not kept, because each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when it is zero." }
         previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
           type: array
@@ -171292,10 +171349,13 @@ components:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesPoint' }
         window_totals:
-          description: Included for an ungrouped series filtered to an exact route and method.
+          description: Included for an ungrouped series with a filter.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
+        country: { type: string, description: "The `country` filter the series was read with, if any." }
+        consumer_id: { type: string, description: "The `consumer_id` filter the series was read with, if any." }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "Requests of the series window whose country or consumer was not kept; the filtered series can be short by up to this many. Absent when it is zero." }
         series:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesSeries' }

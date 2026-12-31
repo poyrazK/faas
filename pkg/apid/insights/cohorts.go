@@ -97,13 +97,15 @@ func CohortMembers(ctx context.Context, store Store, cohorts state.AnalyticsCoho
 }
 
 // funnelCompleters lists customers that sent the funnel's first step since
-// since and completed every step within the window of it.
+// since and completed every step within the window of it. Like the other
+// kinds it leaves out browser events: anyone with a page's publishable key
+// can send them, and cohorts decide flag rules (ADR-20261205221000 §1).
 func funnelCompleters(ctx context.Context, store Store, c state.AnalyticsCohort, since, now time.Time) ([]string, error) {
 	d := c.Definition
 	window := flags.MetricDefinition{Window: d.Window}.WindowDuration()
 	first := d.Steps[0]
 	entries, err := store.AnalyticsEntries(ctx, state.AnalyticsMatch{EnvironmentID: c.EnvironmentID, Name: first.Event, Properties: first.Where,
-		From: since, Until: now}, state.AnalyticsUnitCustomer, api.AnalyticsQueryMaxUnits)
+		From: since, Until: now}, state.AnalyticsUnitExposureCustomer, api.AnalyticsQueryMaxUnits)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +124,7 @@ func funnelCompleters(ctx context.Context, store Store, c state.AnalyticsCohort,
 			steps = append(steps, state.AnalyticsStep{Unit: state.AnalyticsUnitRef{CustomerID: id}, After: after, Deadline: deadline[id]})
 		}
 		if reached, err = store.AnalyticsNextSteps(ctx, state.AnalyticsMatch{EnvironmentID: c.EnvironmentID, Name: s.Event, Properties: s.Where},
-			state.AnalyticsUnitCustomer, steps); err != nil {
+			state.AnalyticsUnitExposureCustomer, steps); err != nil {
 			return nil, err
 		}
 	}

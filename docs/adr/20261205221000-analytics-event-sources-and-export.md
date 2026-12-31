@@ -59,9 +59,13 @@ out browser events too (fixed 2026-12-24; until then they were counted).
 Conversions and pre-period values already recorded are kept, so an experiment
 that was running then can mix both rules; restart it for a clean result.
 
-Cohorts still count browser events, because they are analytics queries. A flag
-rule that targets a cohort, and an experiment's split by cohort, can therefore
-be influenced by them; docs/flags.md says so.
+Cohorts leave out browser events too (owner decision 2026-12-25; until then
+they were counted). A cohort's members decide flag rules, split experiment
+results and start workflows, so a publishable key must not be able to add or
+remove one. This holds for every kind and every use: `did` and `funnel` do not
+match browser events, and for `did_not` they are neither activity nor the
+event. A cohort built only on page events is therefore empty. Production had
+no cohorts when this changed.
 
 ### 2. Public ingest endpoint
 

@@ -237,3 +237,56 @@ func TestDashboardEdgeWAFSwitchToBlock(t *testing.T) {
 		t.Fatalf("log-mode rule after refused switch = %+v, %v", got.Action.WAF, err)
 	}
 }
+
+// adr: 831 — amendment 30 on the dashboard: when every detection matched one
+// field, the button excludes the CRS rule for that field and path only.
+func TestDashboardEdgeWAFExcludeField(t *testing.T) {
+	ctx := context.Background()
+	h, cookie, store, sessions := apidserver.NewAuthedDashboardServerFull(t)
+	acct, err := store.AccountByEmail(ctx, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "edge-waf-field", Type: state.AppTypeApp, Runtime: "node22", Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := store.CreateEdgeRule(ctx, wafReviewRuleParams(acct.ID, app.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := graphqlDetections(rule.ID, app.ID)
+	for i := range events {
+		events[i].WAFLocations = []string{"ARGS:query"}
+	}
+	if err := store.RecordEdgeRuleEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	page := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/dashboard/apps/edge-waf-field/edge-rules", nil)
+	req.AddCookie(cookie)
+	h.ServeHTTP(page, req)
+	for _, want := range []string{"Exclude 942190 for this field", `name="field" value="ARGS:query"`, `name="path" value="/graphql"`} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	token, err := middleware.IssueForAuthenticatedNamed(sessions, apidserver.DashboardEdgeRulesAction, acct.ID, apidserver.DashboardEdgeRulesCSRFCookie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := apidserver.DashboardPOST(t, h, cookie, "/dashboard/apps/edge-waf-field/edge-rules/"+rule.ID+"/waf-exclusions",
+		map[string]string{middleware.FormFieldName: token, "crs_rule_id": "942190", "field": "ARGS:query", "path": "/graphql"},
+		&http.Cookie{Name: apidserver.DashboardEdgeRulesCSRFCookie, Value: token})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("exclude = %d\n%s", rec.Code, rec.Body.String())
+	}
+	updated, err := store.GetEdgeRuleByID(ctx, rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []api.EdgeWAFFieldExclusion{{RuleID: 942190, Field: "ARGS:query", Path: "/graphql"}}
+	if waf := updated.Action.WAF; !slices.Equal(waf.ExcludeFields, want) || slices.Contains(waf.ExcludeRuleIDs, 942190) {
+		t.Fatalf("rule after exclude = %+v", waf)
+	}
+}

@@ -13,7 +13,7 @@ import { sseEvents } from './filesystem.js';
 import { SYNC_MAX_ENTRIES, syncWorkspace, type SyncOpts, type SyncResult, type SyncState } from './sync.js';
 import { HashFile, defaultStateDir } from './synckeep.js';
 import { treeOf } from './syncdirs.js';
-import { Matcher, newIndex, rootIgnore, scan, workspaceRel } from './wsync.js';
+import { Matcher, newIndex, localMatcher, scan, workspaceRel } from './wsync.js';
 
 /** How long a burst of changes gets to settle. */
 const SETTLE_MS = 300;
@@ -113,7 +113,7 @@ export async function watchWorkspace(from: Connection, localDir: string, opts: S
   const localChanged = async (): Promise<boolean> => {
     const started = Date.now();
     try {
-      const matcher = new Matcher(await rootIgnore(local));
+      const matcher = await localMatcher(local);
       state.hashes.begin();
       const { entries, dirs } = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES, cache: state.hashes });
       const now = treeOf(newIndex(entries), dirs);
