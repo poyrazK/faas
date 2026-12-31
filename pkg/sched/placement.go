@@ -183,6 +183,7 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		refusedRAM, refusedVCPU, refusedCPU bool
 		refusedStaticEgress                 bool
 		refusedPendingLayer                 bool
+		refusedVolumes                      bool
 	)
 	for i := range nodes {
 		n := nodes[i]
@@ -217,6 +218,10 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		// layer exists only in one node's cache.
 		if r.PendingLayerNodeID != "" && n.ID != r.PendingLayerNodeID {
 			refusedPendingLayer = true
+			continue
+		}
+		if len(r.VolumeNodeIDs) > 0 && !containsNodeID(r.VolumeNodeIDs, n.ID) {
+			refusedVolumes = true
 			continue
 		}
 		if n.AdmissionCeilingMB <= 0 {
@@ -357,6 +362,9 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		}
 		if refusedPendingLayer {
 			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "pending_layer_node"})
+		}
+		if refusedVolumes {
+			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "volume_node"})
 		}
 		if len(blockers) == 0 {
 			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "no_admitting_nodes"})

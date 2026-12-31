@@ -841,16 +841,23 @@ type AgentMissionTaskSubscription struct {
 }
 
 type AgentMissionTeam struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 type AgentMissionTeamNotice struct {
@@ -969,6 +976,7 @@ type AgentOfferRevision struct {
 	AiMarkupBasisPoints        int32
 	ComputeMillicentsPerGbHour int64
 	ChargeFailedRuns           bool
+	ChargeFailedChecks         pgtype.Bool
 	ModelKey                   string
 	InputSchema                []byte
 	CustomerStart              bool
@@ -1325,6 +1333,15 @@ type AgentRunCharge struct {
 	Reason           string
 	ConversationID   pgtype.UUID
 	FinishedAt       pgtype.Timestamptz
+}
+
+type AgentRunChargeDispute struct {
+	RunID     pgtype.UUID
+	State     string
+	Reason    string
+	Reply     string
+	CreatedAt pgtype.Timestamptz
+	DecidedAt pgtype.Timestamptz
 }
 
 type AgentRunChargeQueue struct {
@@ -1834,6 +1851,16 @@ type App struct {
 	DeletedAt           pgtype.Timestamptz
 }
 
+type AppVolumeAttachment struct {
+	AppID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWebhook struct {
 	ID               pgtype.UUID
 	AccountID        pgtype.UUID
@@ -1868,6 +1895,7 @@ type Deployment struct {
 	TrafficPercent int32
 	Error          pgtype.Text
 	RootfsKey      string
+	ServingEndedAt pgtype.Timestamptz
 	DeletedAt      pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	Agents         []byte
@@ -1890,6 +1918,16 @@ type DeploymentAgentTest struct {
 	NextCheckAt  pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	FinishedAt   pgtype.Timestamptz
+}
+
+type DeploymentVolumeAttachment struct {
+	DeploymentID pgtype.UUID
+	VolumeID     pgtype.UUID
+	AccountID    pgtype.UUID
+	VersionID    pgtype.UUID
+	MountPath    string
+	Position     int16
+	CreatedAt    pgtype.Timestamptz
 }
 
 type Execution struct {
@@ -1938,6 +1976,48 @@ type Job struct {
 	ImageStorageKey            pgtype.Text
 	ImageMaterializationStatus string
 	ImageMaterializationError  pgtype.Text
+}
+
+type JobRun struct {
+	ID              pgtype.UUID
+	JobID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Tasks           int32
+	AggregateStatus string
+}
+
+type JobRunVolumeAttachment struct {
+	RunID                pgtype.UUID
+	VolumeID             pgtype.UUID
+	AccountID            pgtype.UUID
+	Mode                 string
+	VersionID            pgtype.UUID
+	MountPath            string
+	Position             int16
+	PublishingInstanceID pgtype.UUID
+	OutputManifest       []byte
+	PublishedVersionID   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+}
+
+type JobTask struct {
+	RunID          pgtype.UUID
+	TaskIndex      int32
+	Status         string
+	InstanceID     pgtype.UUID
+	LeaseToken     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+}
+
+type JobVolumeAttachment struct {
+	JobID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type LayerArtifactRetention struct {
@@ -2633,6 +2713,7 @@ type SandboxNamedVolume struct {
 	SizeGb             int32
 	NodeID             pgtype.Text
 	WriterSessionID    pgtype.UUID
+	WriterJobRunID     pgtype.UUID
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
@@ -2650,6 +2731,7 @@ type SandboxNamedVolumeVersion struct {
 	VolumeID      pgtype.UUID
 	AccountID     pgtype.UUID
 	SessionID     pgtype.UUID
+	JobRunID      pgtype.UUID
 	NodeID        string
 	Reason        string
 	State         string
