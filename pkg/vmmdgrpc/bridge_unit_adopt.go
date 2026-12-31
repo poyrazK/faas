@@ -13,7 +13,11 @@ package vmmdgrpc
 //   - that pid is the recorded process (boot, start ticks), runs the
 //     recorded executable inode as the recorded bridge uid, sits in the
 //     unit's cgroup and in the instance's network namespace;
-//   - its socket is the expected path and answers as the bridge uid.
+//   - its socket is the expected path and answers as the bridge uid;
+//   - it still serves: an older vmmd gave each bridge a deadline 24 h after
+//     its start, past which the bridge fails every request. A unit adopted
+//     before its deadline is replaced once that passes
+//     (streamBridgeEntry.expired).
 //
 // It stops every other faas-ibridge unit. The ADR's quarantine is not used
 // for a unit that fails the proof: only vmmd (root) creates faas-ibridge
@@ -27,8 +31,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,6 +255,14 @@ func (s *Server) adoptBridgeUnit(ctx context.Context, unit, instance string) (*s
 		proc.close()
 		return nil, err
 	}
+	expires, err := m.unitDeadline(u.MainPID)
+	if err == nil && !expires.IsZero() && !m.now().Before(expires) {
+		err = fmt.Errorf("its deadline %s has passed", expires.Format(time.RFC3339))
+	}
+	if err != nil {
+		proc.close()
+		return nil, err
+	}
 	ready := make(chan struct{})
 	close(ready)
 	entry := &streamBridgeEntry{
@@ -261,6 +275,7 @@ func (s *Server) adoptBridgeUnit(ctx context.Context, unit, instance string) (*s
 		socket:   rec.Socket,
 		unit:     &bridgeUnit{name: unit, unit: u, proc: proc, appProtocol: rec.AppProtocol, recorded: true},
 		ready:    ready,
+		expires:  expires,
 		lastUsed: m.now(),
 	}
 	if err := m.connectEntry(entry); err != nil {
@@ -269,6 +284,32 @@ func (s *Server) adoptBridgeUnit(ctx context.Context, unit, instance string) (*s
 	}
 	m.connectControl(ctx, entry)
 	return entry, nil
+}
+
+// bridgeUnitDeadline reads the time limit a running bridge was started with
+// from its command line. A duration limits each request on its own, so the
+// bridge has no deadline (zero time). A timestamp, from an older vmmd, is the
+// moment the bridge starts to fail every request.
+func bridgeUnitDeadline(pid int) (time.Time, error) {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("bridge command line: %w", err)
+	}
+	return bridgeArgsDeadline(strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00"))
+}
+
+func bridgeArgsDeadline(args []string) (time.Time, error) {
+	if len(args) != 5 {
+		return time.Time{}, fmt.Errorf("bridge command line has %d arguments, want 5", len(args))
+	}
+	if _, err := time.ParseDuration(args[4]); err == nil {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, args[4])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("bridge time limit: %w", err)
+	}
+	return t, nil
 }
 
 // probeSocket checks the bridge answers on socket as its bridge uid.
