@@ -80,8 +80,9 @@ func (h *Handler) capabilityOn(acct state.Account, capability string) bool {
 
 // Product capabilities a create asks for (pkg/productcap).
 const (
-	checkpointsCapability  = "sandbox-checkpoints"
-	namedVolumesCapability = "sandbox-named-volumes"
+	checkpointsCapability     = "sandbox-checkpoints"
+	namedVolumesCapability    = "sandbox-named-volumes"
+	codeInterpreterCapability = "sandbox-code-interpreter"
 )
 
 func namedVolumesUnsupported() *api.Problem {

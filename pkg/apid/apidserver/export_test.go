@@ -3215,6 +3215,15 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools boo
 	return recorder
 }
 
+// CapabilitiesWithCodeInterpreterImage answers GET /v1/capabilities for a
+// Pro account with apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as given.
+func CapabilitiesWithCodeInterpreterImage(image string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{CodeInterpreterImage: image}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
+}
+
 // CapabilitiesWithDesktopRuns answers GET /v1/capabilities for a Pro
 // account with apid's FAAS_SANDBOX_DESKTOP_RUNS switch as given.
 func CapabilitiesWithDesktopRuns(on bool) *httptest.ResponseRecorder {
