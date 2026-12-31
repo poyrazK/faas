@@ -4434,6 +4434,8 @@ func (q *Queries) AgentMissionTaskMessages(ctx context.Context, db DBTX, arg Age
 
 const agentMissionTaskTaint = `-- name: AgentMissionTaskTaint :one
 SELECT (EXISTS (
+  SELECT 1 FROM agent_mission_teams g WHERE g.mission_id = $1 AND g.untrusted)
+ OR EXISTS (
   SELECT 1 FROM agent_mission_tasks t JOIN agent_mission_participants p ON p.id = t.created_by
    WHERE t.mission_id = $1 AND (t.number = $2 OR t.number = ANY($3::integer[]))
    AND p.kind IN ('profile', 'key', 'app'))
@@ -4460,7 +4462,7 @@ type AgentMissionTaskTaintParams struct {
 
 // Whether a run that reads the task reads text Gregale can't vouch for: a
 // brief, message, file or needed result by anyone but a person or a hosted
-// run that read nothing untrusted.
+// run that read nothing untrusted, or inputs of a team that an event started.
 func (q *Queries) AgentMissionTaskTaint(ctx context.Context, db DBTX, arg AgentMissionTaskTaintParams) (bool, error) {
 	row := db.QueryRow(ctx, agentMissionTaskTaint, arg.MissionID, arg.Number, arg.Needs)
 	var tainted bool
@@ -4596,7 +4598,7 @@ func (q *Queries) AgentMissionTasksClaimedBy(ctx context.Context, db DBTX, arg A
 }
 
 const agentMissionTeam = `-- name: AgentMissionTeam :one
-SELECT mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at FROM agent_mission_teams WHERE mission_id = $1
+SELECT mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at, trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit FROM agent_mission_teams WHERE mission_id = $1
 `
 
 func (q *Queries) AgentMissionTeam(ctx context.Context, db DBTX, missionID pgtype.UUID) (AgentMissionTeam, error) {
@@ -4613,12 +4615,19 @@ func (q *Queries) AgentMissionTeam(ctx context.Context, db DBTX, missionID pgtyp
 		&i.Inputs,
 		&i.IdempotencyKey,
 		&i.CreatedAt,
+		&i.Trigger,
+		&i.WorkflowRunID,
+		&i.TriggeredAt,
+		&i.Untrusted,
+		&i.GithubRepository,
+		&i.GithubNumber,
+		&i.CheckoutCommit,
 	)
 	return i, err
 }
 
 const agentMissionTeamByKey = `-- name: AgentMissionTeamByKey :one
-SELECT mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at FROM agent_mission_teams WHERE app_id = $1 AND name = $2 AND idempotency_key = $3::text
+SELECT mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at, trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit FROM agent_mission_teams WHERE app_id = $1 AND name = $2 AND idempotency_key = $3::text
 `
 
 type AgentMissionTeamByKeyParams struct {
@@ -4641,8 +4650,26 @@ func (q *Queries) AgentMissionTeamByKey(ctx context.Context, db DBTX, arg AgentM
 		&i.Inputs,
 		&i.IdempotencyKey,
 		&i.CreatedAt,
+		&i.Trigger,
+		&i.WorkflowRunID,
+		&i.TriggeredAt,
+		&i.Untrusted,
+		&i.GithubRepository,
+		&i.GithubNumber,
+		&i.CheckoutCommit,
 	)
 	return i, err
+}
+
+const agentMissionTeamByWorkflowRun = `-- name: AgentMissionTeamByWorkflowRun :one
+SELECT mission_id FROM agent_mission_teams WHERE workflow_run_id = $1::uuid
+`
+
+func (q *Queries) AgentMissionTeamByWorkflowRun(ctx context.Context, db DBTX, workflowRunID pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, agentMissionTeamByWorkflowRun, workflowRunID)
+	var mission_id pgtype.UUID
+	err := row.Scan(&mission_id)
+	return mission_id, err
 }
 
 const agentMissionTeamDeclares = `-- name: AgentMissionTeamDeclares :one
@@ -4676,6 +4703,34 @@ func (q *Queries) AgentMissionTeamFinished(ctx context.Context, db DBTX, mission
 	var finished bool
 	err := row.Scan(&finished)
 	return finished, err
+}
+
+const agentMissionTeamStartedAfter = `-- name: AgentMissionTeamStartedAfter :one
+SELECT EXISTS (SELECT 1 FROM agent_mission_teams WHERE app_id = $1 AND name = $2 AND trigger IS NOT NULL
+ AND triggered_at > $3::timestamptz
+ AND github_repository = $4::text AND github_number = $5::bigint)::boolean
+`
+
+type AgentMissionTeamStartedAfterParams struct {
+	AppID       pgtype.UUID
+	Name        string
+	TriggeredAt pgtype.Timestamptz
+	Repository  string
+	Number      int64
+}
+
+// Whether a later event of the same pull request already started the team.
+func (q *Queries) AgentMissionTeamStartedAfter(ctx context.Context, db DBTX, arg AgentMissionTeamStartedAfterParams) (bool, error) {
+	row := db.QueryRow(ctx, agentMissionTeamStartedAfter,
+		arg.AppID,
+		arg.Name,
+		arg.TriggeredAt,
+		arg.Repository,
+		arg.Number,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const agentMissionThread = `-- name: AgentMissionThread :one
@@ -23234,22 +23289,31 @@ func (q *Queries) InsertAgentMissionTaskMessage(ctx context.Context, db DBTX, ar
 }
 
 const insertAgentMissionTeam = `-- name: InsertAgentMissionTeam :exec
-INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at)
+INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at,
+ trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
- $8::jsonb, $9, $10)
+ $8::jsonb, $9, $10,
+ $11, $12, $13, $14, $15, $16, $17)
 `
 
 type InsertAgentMissionTeamParams struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 func (q *Queries) InsertAgentMissionTeam(ctx context.Context, db DBTX, arg InsertAgentMissionTeamParams) error {
@@ -23264,6 +23328,13 @@ func (q *Queries) InsertAgentMissionTeam(ctx context.Context, db DBTX, arg Inser
 		arg.Inputs,
 		arg.IdempotencyKey,
 		arg.CreatedAt,
+		arg.Trigger,
+		arg.WorkflowRunID,
+		arg.TriggeredAt,
+		arg.Untrusted,
+		arg.GithubRepository,
+		arg.GithubNumber,
+		arg.CheckoutCommit,
 	)
 	return err
 }
@@ -26539,6 +26610,7 @@ SELECT r.id::text AS id
  AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
    WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_task_claims c WHERE c.run_id=r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 `
 
@@ -26555,7 +26627,8 @@ type LastAgentRunToFollowUpParams struct {
 // The newest finished run about the same GitHub target and commit that a
 // follow-up can continue (ADR-20261225190000). Kept workspaces are few per
 // account, so the search starts from them. Of a fan-out's runs only the
-// winner counts.
+// winner counts. A mission task's run is no answer to a comment: it did
+// another task, and a team's leaves no changes to deliver.
 func (q *Queries) LastAgentRunToFollowUp(ctx context.Context, db DBTX, arg LastAgentRunToFollowUpParams) (string, error) {
 	row := db.QueryRow(ctx, lastAgentRunToFollowUp,
 		arg.AccountID,
@@ -36843,6 +36916,59 @@ func (q *Queries) OpenAgentMissionTasks(ctx context.Context, db DBTX, missionID 
 			&i.Approve,
 			&i.MaxRounds,
 			&i.Round,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openAgentMissionTeams = `-- name: OpenAgentMissionTeams :many
+SELECT g.mission_id, g.trigger, g.github_repository, g.github_number FROM agent_missions m JOIN agent_mission_teams g ON g.mission_id = m.id
+ WHERE m.account_id = $1 AND m.state = 'open' AND m.deadline_at > $2
+ AND g.app_id = $3 AND g.name = $4
+ ORDER BY g.created_at DESC, g.mission_id
+`
+
+type OpenAgentMissionTeamsParams struct {
+	AccountID pgtype.UUID
+	AsOf      pgtype.Timestamptz
+	AppID     pgtype.UUID
+	Name      string
+}
+
+type OpenAgentMissionTeamsRow struct {
+	MissionID        pgtype.UUID
+	Trigger          pgtype.Text
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+}
+
+// The open missions of a team, newest first. One past its deadline is over,
+// though the sweep has not closed it yet.
+func (q *Queries) OpenAgentMissionTeams(ctx context.Context, db DBTX, arg OpenAgentMissionTeamsParams) ([]OpenAgentMissionTeamsRow, error) {
+	rows, err := db.Query(ctx, openAgentMissionTeams,
+		arg.AccountID,
+		arg.AsOf,
+		arg.AppID,
+		arg.Name,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OpenAgentMissionTeamsRow{}
+	for rows.Next() {
+		var i OpenAgentMissionTeamsRow
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.Trigger,
+			&i.GithubRepository,
+			&i.GithubNumber,
 		); err != nil {
 			return nil, err
 		}

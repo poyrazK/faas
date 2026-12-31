@@ -33,7 +33,7 @@ func TestContinuedRunFiles(t *testing.T) {
 		if got := changedSince(task, files); got != tc.changed {
 			t.Errorf("%s: changed %v", tc.name, got)
 		}
-		if got := promptFiles(files, 3)[0].Path; got != tc.path {
+		if got := promptFiles(files, 3, false)[0].Path; got != tc.path {
 			t.Errorf("%s: path %q", tc.name, got)
 		}
 	}

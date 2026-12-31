@@ -2548,7 +2548,7 @@ var previewFieldExclude = map[string]map[string]bool{
 	// stages are previews behind the agents capability. Sandbox pipelines
 	// additionally require an opt-in on apid and schedd.
 	"WorkflowSpec":         {"budget": true, "supersession": true, "regression_gate": true, "usage_policy": true},
-	"WorkflowStepSpec":     {"agent": true, "sandbox": true, "changes": true, "reuse": true},
+	"WorkflowStepSpec":     {"agent": true, "team": true, "sandbox": true, "changes": true, "reuse": true},
 	"CreateTriggerRequest": {"agent": true},
 	"Trigger":              {"agent": true},
 	// ADR-20261031100025: labels on apps, databases, crons and jobs, behind the

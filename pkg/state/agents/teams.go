@@ -45,7 +45,7 @@ func noRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
 // ResolveTeams returns the version of each declared team for a deployment of
 // the app. An unchanged team keeps its version. shared names each team's
 // members that another app, or the API, releases.
-func (s *Store) ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]json.RawMessage, shared map[string][]string, now time.Time) (map[string]int, error) {
+func (s *Store) ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]api.AgentTeamDefinition, shared map[string][]string, now time.Time) (map[string]int, error) {
 	pins := make(map[string]int, len(teams))
 	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		for _, name := range slices.Sorted(maps.Keys(teams)) {
@@ -56,12 +56,21 @@ func (s *Store) ResolveTeams(ctx context.Context, accountID, appID string, teams
 					return err
 				}
 			}
-			sum := sha256.Sum256(append([]byte("gregale-agent-team-v1\n"), teams[name]...))
+			def := teams[name]
+			var err error
+			if def.Triggers, err = s.endpointTriggers(ctx, tx, accountID, appID, name, true, def.Triggers); err != nil {
+				return err
+			}
+			raw, err := json.Marshal(def)
+			if err != nil {
+				return fmt.Errorf("encode team %s: %w", name, err)
+			}
+			sum := sha256.Sum256(append([]byte("gregale-agent-team-v1\n"), raw...))
 			digest := hex.EncodeToString(sum[:])
 			version, err := s.q.AgentTeamVersionByDigest(ctx, tx, sqlc.AgentTeamVersionByDigestParams{AppID: eventID(appID), Name: name, Digest: digest})
 			if noRows(err) {
 				version, err = s.q.InsertAgentTeamVersion(ctx, tx, sqlc.InsertAgentTeamVersionParams{AppID: eventID(appID), Name: name, Digest: digest,
-					Definition: teams[name], CreatedAt: eventTime(now)})
+					Definition: raw, CreatedAt: eventTime(now)})
 			}
 			if err != nil {
 				return fmt.Errorf("version of team %s: %w", name, err)
@@ -121,16 +130,30 @@ type TeamStart struct {
 	Inputs         json.RawMessage
 	IdempotencyKey string
 	Limits         MissionLimits
+	// trigger is what started the team, if not a person or program.
+	trigger *TeamTrigger
+}
+
+// check normalizes the inputs, which must be a JSON object or nothing.
+func (in *TeamStart) check() error {
+	limit := api.AgentTeamInputsMaxBytes
+	if in.trigger != nil { // a webhook's inputs hold its whole event, as an agent's do
+		limit = api.AgentRunInputsMaxBytes
+	}
+	if in.Inputs = omitNull(in.Inputs); in.Inputs != nil {
+		if len(in.Inputs) > limit || !strings.HasPrefix(strings.TrimSpace(string(in.Inputs)), "{") || !json.Valid(in.Inputs) ||
+			!plainText(string(in.Inputs)) || strings.Contains(string(in.Inputs), `\u0000`) {
+			return fmt.Errorf("%w: inputs must be a JSON object of at most %d bytes", ErrMissionInput, limit)
+		}
+	}
+	return nil
 }
 
 // StartTeam makes the team's mission. The same idempotency key answers the
 // mission it made, with existing set.
 func (s *Store) StartTeam(ctx context.Context, in TeamStart, now time.Time) (out MissionView, team *api.AgentMissionTeam, existing bool, err error) {
-	if in.Inputs = omitNull(in.Inputs); in.Inputs != nil {
-		if len(in.Inputs) > api.AgentTeamInputsMaxBytes || !strings.HasPrefix(strings.TrimSpace(string(in.Inputs)), "{") || !json.Valid(in.Inputs) ||
-			!plainText(string(in.Inputs)) || strings.Contains(string(in.Inputs), `\u0000`) {
-			return out, nil, false, fmt.Errorf("%w: inputs must be a JSON object of at most %d bytes", ErrMissionInput, api.AgentTeamInputsMaxBytes)
-		}
+	if err := in.check(); err != nil {
+		return out, nil, false, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// The lock keeps two starts under one key apart.
@@ -233,8 +256,12 @@ func (s *Store) startTeam(ctx context.Context, tx pgx.Tx, in TeamStart, now time
 	if err != nil {
 		return nil, fmt.Errorf("tasks of team %s: %w", in.Name, err)
 	}
-	return t, s.q.InsertAgentMissionTeam(ctx, tx, sqlc.InsertAgentMissionTeamParams{MissionID: t.m.ID, AccountID: t.m.AccountID, AppID: eventID(in.AppID),
-		App: in.App, Name: in.Name, Version: int32(team.Version), ResultTask: result, Inputs: in.Inputs, IdempotencyKey: optText(in.IdempotencyKey), CreatedAt: eventTime(now)})
+	row := sqlc.InsertAgentMissionTeamParams{MissionID: t.m.ID, AccountID: t.m.AccountID, AppID: eventID(in.AppID),
+		App: in.App, Name: in.Name, Version: int32(team.Version), ResultTask: result, Inputs: in.Inputs, IdempotencyKey: optText(in.IdempotencyKey), CreatedAt: eventTime(now)}
+	if in.trigger != nil {
+		in.trigger.record(&row)
+	}
+	return t, s.q.InsertAgentMissionTeam(ctx, tx, row)
 }
 
 // memberVersion fixes the version a member runs for the whole mission: the

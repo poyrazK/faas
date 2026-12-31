@@ -1,6 +1,6 @@
 # ADR-20261229103500 · Agent teams in gregale.yaml
 
-- **Status:** accepted; slices 1 and 2 built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
+- **Status:** accepted; slices 1 to 3 built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
 - **Related:** [ADR-20261225073835](20261225073835-mission-tasks-for-any-agent.md)
   (mission tasks), [ADR-20261223120000](20261223120000-agents-as-code.md)
   (agents as code), [ADR-20261224190100](20261224190100-agent-run-results.md)
@@ -211,7 +211,7 @@ it admits agent runs today. New tables are left out of environment clones.
 
 ### As built in slices 1 and 2
 
-- `outside`, `triggers` and `deliver` are still unknown keys, so a file that
+- `outside` and `deliver` are still unknown keys, so a file that
   uses them is refused instead of half understood.
 - A team with several last tasks needs `result`. When the one last task is a
   check, the team's result is the work it checks.
@@ -242,6 +242,42 @@ it admits agent runs today. New tables are left out of environment clones.
 - Starting needs the organization role that may deploy the app. Reading the
   app's teams needs the role that may read it.
 
+### As built in slice 3
+
+- **No new guest input.** §4 expected one. A run's start frame can already
+  carry files for `/input/files`, which conversations use. A pull request
+  run's task files travel that way next to the checkout: 40 files and 10 MiB
+  at most. Files that don't fit are named in the prompt as left out, as before.
+  apid still stores them as an input image, and agentd unpacks it.
+- `agent_runs_source_v2_check` allows a checkout and source files on one run.
+- **Comments start no team.** `github` can only be `pull_request`.
+- **Overlap for a pull request** looks at every open mission of that pull
+  request that a trigger of the team started; for a schedule or webhook, at
+  those of the same trigger. `replace` works only for pull requests. Workflow
+  runs can start out of order, so an event older than one that already started
+  the team for its pull request starts nothing. GitHub's `updated_at` orders
+  them, which `pull_request` events now carry, because an event can arrive late
+  or be replayed.
+- A team has at most 20 open missions through triggers, counting those people
+  started. Then the workflow run fails and says so. A start by hand has no such
+  limit.
+- A workflow run starts one mission at most, however often its step is tried.
+- **Large events:** a trigger's inputs can have 256 KiB, as an agent's can.
+  Above the 16 KiB of a start by hand they are not in the prompt: runs get them
+  as `team-inputs.json`, next to their tasks' files.
+- A comment request (`@gregale <agent>`) never goes on from a mission task's
+  run. It did other work, and leaves no changes to deliver.
+- One endpoint starts one trigger, across the agents and teams of a file. Each
+  trigger counts as a workflow of the app. A schedule's `inputs` have the
+  16 KiB limit of a start by hand.
+- Previews release their teams without triggers.
+- While `agent_teams`, or a flag missions with hosted agents need, is off for
+  the account, a trigger's workflow run ends
+  without a mission and says why.
+- The mission's actor is the app's account. What the trigger read stays
+  untrusted, which `agent_mission_teams.untrusted` records.
+- A missed schedule of a team doesn't raise the alert that an agent's does.
+
 ## Consequences
 
 - A team is reviewed, released and rolled back like code.
@@ -250,8 +286,8 @@ it admits agent runs today. New tables are left out of environment clones.
   today. More workers at once make that larger.
 - Rework and planning make cost depend on the agents. The budget is the only
   hard stop, which is why it is required.
-- Slice 3 needs a new guest and host input, so it needs metal tests and a
-  rollout order. Slices 1 and 2 are control plane only.
+- Slices 1 to 3 change only the control plane. Slice 3 found that the run's
+  start frame already carries files, so guests and hosts stay as they are.
 
 ## Rejected alternatives
 
