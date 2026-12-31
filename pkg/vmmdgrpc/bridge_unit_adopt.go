@@ -17,7 +17,8 @@ package vmmdgrpc
 //   - it still serves: an older vmmd gave each bridge a deadline 24 h after
 //     its start, past which the bridge fails every request. A unit adopted
 //     before its deadline is replaced once that passes
-//     (streamBridgeEntry.expired).
+//     (streamBridgeEntry.expired), and keeps the sessions open on it until
+//     they end (drainLocked).
 //
 // It stops every other faas-ibridge unit. The ADR's quarantine is not used
 // for a unit that fails the proof: only vmmd (root) creates faas-ibridge
@@ -165,7 +166,8 @@ func (m *streamBridgeManager) reconcileUnits(ctx context.Context, adopt bridgeAd
 		if adopt != nil {
 			entry, err := adopt(ctx, name, instance)
 			if err == nil && m.install(entry) {
-				owned[instance] = true
+				// Not owned: a crash can leave a draining bridge of the same
+				// instance beside this one, and nothing else would stop it.
 				adopted++
 				m.log.Info("vmmd: adopted instance bridge unit", "unit", name, "instance", instance)
 				continue

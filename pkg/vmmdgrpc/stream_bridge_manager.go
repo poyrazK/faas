@@ -55,6 +55,10 @@ type streamBridgeEntry struct {
 	// adopted unit whose vmmd passed it a point in time instead of a
 	// duration (bridgeUnitDeadline). Zero means never.
 	expires time.Time
+	// draining is set on an expired bridge that still carries leases, such as
+	// open sessions, when a new bridge takes the instance's new work
+	// (drainLocked). Guarded by the manager's mu.
+	draining bool
 	// control is the bridge unit's control connection (bridge_control.go);
 	// nil without FAAS_INSTANCE_BRIDGE_CONTROL. Guarded by the manager's mu.
 	control *instancebridge.ControlClient
@@ -260,6 +264,19 @@ func (m *streamBridgeManager) unitsEnabled() bool {
 	return m.unitsOn != nil && m.unitsOn()
 }
 
+// drainLocked makes room for a new bridge beside entry, an expired one whose
+// leases are still open: the deadline ends HTTP requests, never sessions, so
+// stopping the bridge would cut connections that still work. entry stays in
+// m.entries under a key of its own, so activity reads, gates and the
+// instance's teardown still reach it, and reapIdle stops it once its last
+// lease is released. The caller holds m.mu.
+func (m *streamBridgeManager) drainLocked(entry *streamBridgeEntry) {
+	delete(m.entries, entry.mapKey())
+	entry.draining = true
+	entry.key = entry.instance + "#draining " + entry.socket
+	m.entries[entry.key] = entry
+}
+
 // alive reports whether the entry's bridge still runs.
 func (e *streamBridgeEntry) alive() bool {
 	if e.unit != nil {
@@ -360,7 +377,16 @@ func (m *streamBridgeManager) acquire(ctx context.Context, req *vmmdpb.ForwardHT
 			m.closeEntry(context.WithoutCancel(ctx), entry)
 			continue
 		}
-		if !entry.alive() || entry.expired(m.now()) {
+		expired := entry.expired(m.now())
+		if expired && entry.active != 0 && entry.alive() {
+			m.drainLocked(entry)
+			m.mu.Unlock()
+			m.unpublish(entry)
+			m.log.Info("vmmd: instance bridge passed its deadline; a new one takes new work while its open streams end",
+				"instance", entry.instance)
+			continue
+		}
+		if expired || !entry.alive() {
 			delete(m.entries, entry.mapKey())
 			entry.closed = true
 			m.mu.Unlock()
@@ -920,7 +946,8 @@ func (m *streamBridgeManager) close(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if m.keepUnits && entry.unit != nil {
+			// A successor adopts one bridge per instance, never a draining one.
+			if m.keepUnits && entry.unit != nil && !entry.draining {
 				m.releaseForHandoff(entry)
 				return
 			}

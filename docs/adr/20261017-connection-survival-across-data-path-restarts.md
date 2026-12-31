@@ -697,7 +697,10 @@ its own.
       bridge's start, so an app awake for longer answered 502 to every
       request until its VM was replaced. vmmd now passes the duration. A
       unit adopted with a point in time serves until then and is replaced
-      by the next request, session or idle reap.
+      by the next request, session or idle reap. Sessions never had the
+      ceiling, so streams open on it at that moment stay there while the
+      new unit takes new work; it stops when they end, or with the
+      instance or vmmd.
     - The persistent bridge of a namespace instance with a bridge uid (1a)
       is `faas-ibridge-<instance>-<gen>.service`, created with
       `StartTransientUnit` (`Type=exec`) and the unit properties above.
