@@ -82,7 +82,9 @@ func linkAgentPreset(root string) error {
 func linkMusl(root string) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	libraries := agentPresetBaseDir + "/lib\n" + agentPresetBaseDir + "/usr/lib\n"
-	if _, err := os.Stat(at(muslLoader)); err == nil {
+	linked, _ := os.Readlink(at(muslLoader))
+	lent := linked == agentPresetBaseDir+muslLoader // by an earlier call
+	if _, err := os.Stat(at(muslLoader)); err == nil && !lent {
 		//nolint:forbidigo // guest-init reads the image it runs in.
 		own, err := os.ReadFile(at(muslPath))
 		switch {
@@ -92,7 +94,7 @@ func linkMusl(root string) error {
 			return fmt.Errorf("read %s: %w", muslPath, err)
 		}
 		libraries = strings.TrimRight(string(own), "\n") + "\n" + libraries
-	} else {
+	} else if !lent {
 		if err := os.MkdirAll(at("/lib"), 0o755); err != nil {
 			return fmt.Errorf("create /lib: %w", err)
 		}

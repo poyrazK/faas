@@ -118,9 +118,10 @@ rebuilding customer images.
     `codex` command is a Node script, and the image need not have Node.
   - The check refuses `claude-code` in an image without `bash` or `zsh`, and
     says so.
-- **Still to prove, in a real VM:** Codex's own sandbox (the test box's AppArmor
-  setting refused it, also in the present agent image), a Codex run with a model,
-  and guest-init's mounts.
+- **Proven in real VMs on 2026-12-31** (`TestMetalAgentRunPresetInItsOwnImage`): all
+  three harnesses, Codex with its `workspace-write` sandbox included, call the
+  fake model and run a command in a Debian 12 image. The base and the image are
+  unchanged afterwards, and leakcheck is clean. No real model was used.
 
 ### 3. Named toolchains
 
