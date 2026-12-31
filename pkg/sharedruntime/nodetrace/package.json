@@ -11,7 +11,7 @@
   },
   "overrides": {
     "glob": "15.0.14",
-    "tar": "8.2.1",
-    "minimatch": "11.0.25"
+    "tar": "8.2.3",
+    "minimatch": "11.0.31"
   }
 }

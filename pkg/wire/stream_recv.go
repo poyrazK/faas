@@ -13,7 +13,7 @@ import "context"
 // then finishes the stream and the blocked RecvMsg returns an error, whose
 // result is dropped. grpc-go documents only that Send and Recv may run on
 // different goroutines, so TestRecvUntilDoneOnAnIdleGRPCStream proves this
-// teardown against a real server under -race (google.golang.org/grpc v1.84).
+// teardown against a real server under -race (google.golang.org/grpc v1.85).
 func RecvUntilDone[T any](ctx context.Context, recv func() (T, error)) (T, error) {
 	type result struct {
 		msg T
