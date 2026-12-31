@@ -61,9 +61,10 @@ type job struct {
 	Strategy        struct {
 		Matrix yaml.Node `yaml:"matrix"`
 	} `yaml:"strategy"`
-	Services  yaml.Node `yaml:"services"`
-	Container yaml.Node `yaml:"container"`
-	Steps     []step    `yaml:"steps"`
+	Environment yaml.Node `yaml:"environment"`
+	Services    yaml.Node `yaml:"services"`
+	Container   yaml.Node `yaml:"container"`
+	Steps       []step    `yaml:"steps"`
 }
 
 type step struct {
@@ -234,6 +235,9 @@ func (c *converter) convertRunner(j *job) error {
 	}
 	if len(j.Needs) > 0 {
 		c.note("The job needs %s first. A saved job runs on its own. To keep the order, run the saved jobs as a pipeline", strings.Join(j.Needs, ", "))
+	}
+	if !j.Environment.IsZero() {
+		c.note("The job's GitHub environment is not converted. Its approvals, wait time and branch rules do not apply to the saved job, which starts without them")
 	}
 	if !j.Services.IsZero() {
 		c.note("Service containers are not converted. Set \"docker\": true in the file and start them in a step")

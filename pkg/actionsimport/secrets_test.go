@@ -88,3 +88,13 @@ func TestConvertRefusesSecretsItCannotPlace(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertNotesWhatADeployJobLoses(t *testing.T) {
+	const deploy = "on: push\njobs: {a: {environment: ENV, steps: [{run: 'deploy ${{ secrets.A }}'}]}}"
+	for _, environment := range []string{"production", "{name: production, url: https://example.com}"} {
+		r := convertWithSecrets(t, strings.Replace(deploy, "ENV", environment, 1), "", "shop/ci")
+		if r.Trigger != nil || !hasNote(r, "GitHub environment", "approvals") || !hasNote(r, "--no-pull-requests", "--allow-secrets") {
+			t.Errorf("trigger %+v, notes %q", r.Trigger, r.Notes)
+		}
+	}
+}

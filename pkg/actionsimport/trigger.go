@@ -76,6 +76,9 @@ func (c *converter) convertTrigger(on *yaml.Node, matrix api.SandboxJobMatrix) {
 		if len(matrix) > 0 {
 			c.note("Only a trigger sets the matrix values, and this job has none. Add them to \"trigger set\": %s", matrixFlags(matrix))
 		}
+		if trigger.AllowSecrets {
+			c.note("A trigger for this job needs its branches, and also --no-pull-requests and --allow-secrets")
+		}
 		return
 	}
 	c.Trigger = &trigger
