@@ -100,6 +100,9 @@ type sandboxActivity struct {
 	// ADR-20261214155209 §2): they fence a pause like a call but are not
 	// the session's activity.
 	holds int
+	// lastCheck runs the last check of a guest that stopped answering
+	// (sandbox_stats.go).
+	lastCheck sync.WaitGroup
 	// awakeCancel is set while a keep_awake command holds the session awake
 	// (sandbox_awake.go): activity, but no fence for a pause. hasAwake: the
 	// guest runs such a command, counting now or not.
@@ -317,6 +320,19 @@ func (a *sandboxActivity) tryHold() bool {
 	}
 	a.holds++
 	return true
+}
+
+// leaving reports whether the VM is gone or going: its session ended, or is
+// being closed, paused or handed off.
+func (a *sandboxActivity) leaving() bool {
+	select {
+	case <-a.done:
+		return true
+	default:
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gone.Load() || a.closing.Load() || a.pausing || a.handingOff || a.handedOff.Load()
 }
 
 func (a *sandboxActivity) release() {
