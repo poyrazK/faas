@@ -3,7 +3,6 @@ package sched_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -19,10 +18,7 @@ import (
 
 func TestBrokerReliabilityNATSConsumerSurvivesIdleSchedulingGap(t *testing.T) {
 	ctx := context.Background()
-	serverURL := os.Getenv("NATS_TEST_URL")
-	if serverURL == "" {
-		t.Skip("set NATS_TEST_URL to a local JetStream test server")
-	}
+	serverURL := natsE2EURL(t)
 	connection, err := nats.Connect(serverURL)
 	if err != nil {
 		t.Fatal(err)
