@@ -28,8 +28,10 @@ type sandboxRouter struct {
 	// volumeFull nodes say a session's volumes do not fit; roomAsked are the
 	// ones asked.
 	volumeFull []string
-	roomMu     sync.Mutex
-	roomAsked  []string
+	// volumeOnlyHere: a full node's copy may hold what no backup does.
+	volumeOnlyHere bool
+	roomMu         sync.Mutex
+	roomAsked      []string
 	// copyAnswers are what the nodes asked to copy a capture answer.
 	copyMu      sync.Mutex
 	copyAsked   []string

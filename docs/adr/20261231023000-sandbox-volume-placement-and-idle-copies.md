@@ -34,7 +34,11 @@ session past those that say no.
   full one refuses it and counts the refusal, so
   `FaasSandboxVolumeDiskRefused` still sees a pool without disk.
 - A session bound to one node is not moved: a capture only that node holds, or
-  a volume whose newest backup is still uploading from there.
+  a volume whose newest backup is still uploading from there. Nor is one whose
+  own node cannot vouch that the newest stored backup holds everything in its
+  copy (`volume_stored`, checked as in §3): the session would go on elsewhere
+  without its latest files, and the copy would be deleted as stale. It waits
+  for its node, as before.
 
 ### 2. Idle copies use what live sessions leave
 
@@ -55,8 +59,9 @@ A copy is removed only if all of this holds:
 - The node has the clone its last uploaded backup was read from, and a new clone
   of the volume shares every block with it: anything written or grown since
   keeps the copy. (The volume itself never does: XFS leaves allocated but
-  unwritten blocks out of a clone.) Without reflinks no copy goes.
-- No backup of it is waiting to upload, and none was given up.
+  unwritten blocks out of a clone.) A failed
+  reflink proves nothing, and the volume is never copied instead.
+- No backup of it is waiting to upload, and no pause's was given up.
 - It is not loading on demand.
 - The store still has that backup.
 

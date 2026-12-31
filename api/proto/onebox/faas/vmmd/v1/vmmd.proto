@@ -4399,11 +4399,17 @@ message SandboxVolumeRoomRequest {
   // volume_gb is its workspace volume; 0 is none.
   int32 volume_gb = 3;
   repeated RunSandboxNamedVolume named_volumes = 4;
+  // volume_backup_id is the workspace volume's newest stored backup.
+  string volume_backup_id = 5;
 }
 
 message SandboxVolumeRoomResponse {
   // fits: the volumes are within the node's budget and its free disk.
   bool fits = 1;
+  // volume_stored, when they do not fit: the node holds nothing of the
+  // workspace volume that volume_backup_id lacks, so the session may go on
+  // from that backup elsewhere.
+  bool volume_stored = 2;
 }
 
 message CopySandboxCaptureRequest {

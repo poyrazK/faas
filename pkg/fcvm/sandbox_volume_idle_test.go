@@ -27,9 +27,9 @@ func idleFixture(ctx context.Context, t *testing.T, ids ...string) (*SandboxVolu
 	v := NewSandboxVolumes(t.TempDir())
 	v.run = (&volumeRuns{fs: 1 << 30}).run
 	// Test filesystems share no blocks between clones: compare the bytes.
-	v.clone = func(dst, src string) (bool, error) {
+	v.reflink = func(dst, src string) error {
 		_, err := storage.CloneFile(dst, src)
-		return true, err
+		return err
 	}
 	v.changedRanges = func(prev, cur string) ([]storage.Range, error) {
 		a, errA := os.ReadFile(prev)
@@ -203,26 +203,139 @@ func TestIdleVolumesWithUnstoredDataStay(t *testing.T) {
 	}
 }
 
-// Without reflinks nothing is proven, and the volume is copied to find that
-// out only once.
+// Without a reflink nothing is proven and nothing is copied; the next reclaim
+// tries again.
 func TestIdleVolumesStayWithoutReflinks(t *testing.T) {
 	ctx := context.Background()
 	v, store, pathOf := idleFixture(ctx, t, idleA)
 	defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
-	copied := 0
-	v.clone = func(dst, src string) (bool, error) {
-		copied++
-		_, err := storage.CloneFile(dst, src)
-		return false, err
-	}
+	reflink := v.reflink
+	v.reflink = func(string, string) error { return errors.New("no space left on device") }
 	for range 2 {
 		if got, err := v.ReclaimIdle(ctx, store); err != nil || got.Evicted != 0 || got.Kept != 1 {
 			t.Fatalf("reclaim = %+v, %v", got, err)
 		}
 	}
-	if copied != 1 || !fileThere(pathOf(idleA)) || fileThere(pathOf(idleA)+volumeCheckSuffix) {
-		t.Fatalf("copied %d times, or a file is missing or left over", copied)
+	if !fileThere(pathOf(idleA)) || fileThere(pathOf(idleA)+volumeCheckSuffix) {
+		t.Fatal("a file is missing or left over")
 	}
+	v.reflink = reflink
+	if got, err := v.ReclaimIdle(ctx, store); err != nil || got.Evicted != 1 {
+		t.Fatalf("reclaim after one failed reflink = %+v, %v", got, err)
+	}
+}
+
+// A backup that stored nothing new, or that belongs to a fork, leaves the copy
+// as stored as it was.
+func TestIdleVolumesGoAfterABackupNobodyAsksFor(t *testing.T) {
+	ctx := context.Background()
+	for name, backUp := range map[string]func(*SandboxVolumes, storage.StorageBackend) error{
+		"abandoned": func(v *SandboxVolumes, _ storage.StorageBackend) error {
+			p, err := v.PrepareBackup(backupAccount, idleA, "b2")
+			if err == nil {
+				p.Discard()
+				p.unmark()
+			}
+			return err
+		},
+		"a failed upload": func(v *SandboxVolumes, _ storage.StorageBackend) error {
+			if _, err := v.Backup(ctx, nil, backupAccount, idleA, "b2"); err == nil {
+				return errors.New("a backup without a store succeeded")
+			}
+			return nil
+		},
+		"a fork's": func(v *SandboxVolumes, store storage.StorageBackend) error {
+			p, err := v.PrepareBackup(backupAccount, idleA, "fork")
+			if err != nil {
+				return err
+			}
+			p.Aside = true
+			_, err = p.Upload(ctx, store)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, store, _ := idleFixture(ctx, t, idleA)
+			defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
+			if err := backUp(v, store); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := v.ReclaimIdle(ctx, store); err != nil || got.Evicted != 1 {
+				t.Fatalf("reclaim = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// An abandoned backup leaves a later one's mark alone.
+func TestUnmarkKeepsALaterBackupsMark(t *testing.T) {
+	v, _, _ := idleFixture(context.Background(), t, idleA)
+	first, err := v.PrepareBackup(backupAccount, idleA, "periodic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.PrepareBackup(backupAccount, idleA, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	first.Discard()
+	first.unmark()
+	if !v.TookBackup(backupAccount, idleA, "pause") {
+		t.Fatal("the pause's mark went")
+	}
+}
+
+// A finished load keeps the volume's file open; eviction ends that, or the
+// disk would not come back.
+func TestIdleVolumeEvictionClosesItsLoad(t *testing.T) {
+	ctx := context.Background()
+	v, held, _, path := loadingFixture(t)
+	fresh, _, _ := idleFixture(ctx, t)
+	v.reflink, v.changedRanges = fresh.reflink, fresh.changedRanges
+	held.let()
+	waitLoaded(t, v, backupSandbox)
+	if _, err := v.Backup(ctx, held, backupAccount, backupSandbox, "b2"); err != nil {
+		t.Fatal(err)
+	}
+	load := v.loader.at(path)
+	if load == nil {
+		t.Fatal("the finished load is gone: this test proves nothing")
+	}
+	if err := v.SetNodeBudgetGB(api.LargestSandboxVolumeSessionGB()); err != nil {
+		t.Fatal(err)
+	}
+	defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
+	if got, err := v.ReclaimIdle(ctx, held); err != nil || got.Evicted != 1 {
+		t.Fatalf("reclaim = %+v, %v", got, err)
+	}
+	if _, err := load.file.Stat(); !errors.Is(err, os.ErrClosed) || v.loader.at(path) != nil {
+		t.Fatalf("the evicted volume's file is still open: %v", err)
+	}
+}
+
+func TestHoldsOnly(t *testing.T) {
+	ctx := context.Background()
+	v, store, pathOf := idleFixture(ctx, t, idleA, idleB)
+	if err := os.WriteFile(pathOf(idleB), []byte("written since"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id, backup string, want bool) {
+		t.Helper()
+		if got := v.HoldsOnly(backupAccount, id, backup); got != want {
+			t.Errorf("HoldsOnly(%s, %q) = %v, want %v", id, backup, got, want)
+		}
+	}
+	check(idleA, "backup-"+idleA, false)
+	check(idleA, "an-older-one", true)
+	check(idleA, "", true)
+	check(idleB, "backup-"+idleB, true)
+	check(idleC, "", false) // no copy here
+	// Evicted: its backup may be newer than the one on record.
+	defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
+	if got, err := v.ReclaimIdle(ctx, store); err != nil || got.Evicted != 1 {
+		t.Fatalf("reclaim = %+v, %v", got, err)
+	}
+	check(idleA, "backup-"+idleA, false)
+	check(idleA, "an-older-one", true)
 }
 
 func TestVolumeFitsPromisesNothing(t *testing.T) {

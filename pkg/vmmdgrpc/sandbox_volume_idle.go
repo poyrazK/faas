@@ -32,11 +32,18 @@ func (s *Server) SandboxVolumeRoom(_ context.Context, req *vmmdpb.SandboxVolumeR
 		req.GetVolumeGb() > fcvm.SandboxVolumeMaxGB || len(req.GetNamedVolumes()) > fcvm.SandboxNamedVolumesMax {
 		return nil, status.Error(codes.InvalidArgument, "not a session's volumes")
 	}
+	if id := req.GetVolumeBackupId(); id != "" && uuid.Validate(id) != nil {
+		return nil, status.Error(codes.InvalidArgument, "volume_backup_id must be a UUID")
+	}
 	err := s.sandboxVolumes.Fits(sessionVolumeClaims(req.GetAccountId(), req.GetSandboxId(), int(req.GetVolumeGb()), req.GetNamedVolumes()))
 	if err != nil && !errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) {
 		return nil, status.Error(codes.Unavailable, "the node's volume disk could not be read")
 	}
-	return &vmmdpb.SandboxVolumeRoomResponse{Fits: err == nil}, nil
+	if err == nil {
+		return &vmmdpb.SandboxVolumeRoomResponse{Fits: true}, nil
+	}
+	return &vmmdpb.SandboxVolumeRoomResponse{VolumeStored: req.GetVolumeGb() == 0 ||
+		!s.sandboxVolumes.HoldsOnly(req.GetAccountId(), req.GetSandboxId(), req.GetVolumeBackupId())}, nil
 }
 
 // restoreEvicted brings an evicted copy back when it was newer than backupID,

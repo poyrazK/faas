@@ -21,11 +21,11 @@ import (
 const sandboxVolumeRoomWait = time.Second
 
 type sandboxVolumeRoomRouter interface {
-	SandboxVolumeRoom(ctx context.Context, nodeID string, req *vmmdpb.SandboxVolumeRoomRequest) (bool, error)
+	SandboxVolumeRoom(ctx context.Context, nodeID string, req *vmmdpb.SandboxVolumeRoomRequest) (*vmmdpb.SandboxVolumeRoomResponse, error)
 }
 
 type sandboxVolumeRoomClient interface {
-	SandboxVolumeRoom(ctx context.Context, req *vmmdpb.SandboxVolumeRoomRequest) (bool, error)
+	SandboxVolumeRoom(ctx context.Context, req *vmmdpb.SandboxVolumeRoomRequest) (*vmmdpb.SandboxVolumeRoomResponse, error)
 }
 
 // admitWithVolumes is admit on a node with the disk for a's volumes. When no
@@ -68,7 +68,8 @@ func (r *AgentRunner) nodesWithoutVolumeRoom(ctx context.Context, a SandboxAdmis
 	ctx, cancel := context.WithTimeout(ctx, sandboxVolumeRoomWait)
 	defer cancel()
 	ask := &vmmdpb.SandboxVolumeRoomRequest{AccountId: a.AccountID, SandboxId: a.SandboxID,
-		VolumeGb: int32(a.Volume.GB), NamedVolumes: namedVolumesToVMMProto(a.NamedVolumes)} //nolint:gosec // G115: bounded volume size.
+		VolumeBackupId: a.Volume.StoredBackupID,
+		VolumeGb:       int32(a.Volume.GB), NamedVolumes: namedVolumesToVMMProto(a.NamedVolumes)} //nolint:gosec // G115: bounded volume size.
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -81,8 +82,12 @@ func (r *AgentRunner) nodesWithoutVolumeRoom(ctx context.Context, a SandboxAdmis
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if fits, err := router.SandboxVolumeRoom(ctx, n.ID, ask); err != nil || fits {
+			room, err := router.SandboxVolumeRoom(ctx, n.ID, ask)
+			if err != nil || room.GetFits() {
 				return
+			}
+			if n.ID == a.Volume.NodeID && !room.GetVolumeStored() {
+				return // Its copy may hold files no recorded backup does.
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -93,28 +98,29 @@ func (r *AgentRunner) nodesWithoutVolumeRoom(ctx context.Context, a SandboxAdmis
 	return full
 }
 
-// SandboxVolumeRoom asks nodeID's vmmd whether a session's volumes fit.
-func (r *VMMRouter) SandboxVolumeRoom(ctx context.Context, nodeID string, req *vmmdpb.SandboxVolumeRoomRequest) (bool, error) {
+// SandboxVolumeRoom asks nodeID's vmmd whether a session's volumes fit, and
+// if not, whether the session can do without the node's copy.
+func (r *VMMRouter) SandboxVolumeRoom(ctx context.Context, nodeID string, req *vmmdpb.SandboxVolumeRoomRequest) (*vmmdpb.SandboxVolumeRoomResponse, error) {
 	cli, err := r.resolveFor(ctx, nodeID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	volumes, ok := cli.(sandboxVolumeRoomClient)
 	if !ok {
-		return false, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "vmmd client does not support sandbox volumes")
+		return nil, api.NewProblem(501, api.CodeNotImplemented, "Sandbox volumes unavailable", "vmmd client does not support sandbox volumes")
 	}
 	return volumes.SandboxVolumeRoom(ctx, req)
 }
 
 // SandboxVolumeRoom asks this vmmd whether a session's volumes fit its node.
-func (c *VMMClient) SandboxVolumeRoom(ctx context.Context, req *vmmdpb.SandboxVolumeRoomRequest) (bool, error) {
+func (c *VMMClient) SandboxVolumeRoom(ctx context.Context, req *vmmdpb.SandboxVolumeRoomRequest) (*vmmdpb.SandboxVolumeRoomResponse, error) {
 	if c == nil || c.cli == nil {
-		return false, errors.New("sched: nil vmmd sandbox client")
+		return nil, errors.New("sched: nil vmmd sandbox client")
 	}
 	fields, _ := wire.FromContext(ctx)
 	resp, err := c.cli.SandboxVolumeRoom(wire.WithCorrelationOutgoing(ctx, fields), req)
 	if err != nil {
-		return false, liftErr(err)
+		return nil, liftErr(err)
 	}
-	return resp.GetFits(), nil
+	return resp, nil
 }

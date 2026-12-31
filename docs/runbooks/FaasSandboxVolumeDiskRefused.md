@@ -19,7 +19,8 @@ The alert is `info`: it holds no rollout, and running sessions are not touched.
    `vmmd_sandbox_volume_budget_bytes` on every node. The scheduler passes over
    full nodes (ADR-20261231023000), so refusals mean that no node with room
    could take the session: the others lack volume disk, memory or a shape it
-   needs, or it is bound to this node.
+   needs, or it is bound to this node: its volume's copy here may hold files
+   that no stored backup does.
 3. For the floor, see what holds the disk: `df -h /srv/fc` and
    `du -sh /srv/fc/sandbox-volumes /srv/fc/cache`.
 4. `vmmd_sandbox_volume_idle_bytes` is what copies of volumes no session uses

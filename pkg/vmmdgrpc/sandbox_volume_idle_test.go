@@ -103,7 +103,7 @@ func TestEvictedVolumeComesBackAsItWas(t *testing.T) {
 
 func TestSandboxVolumeRoom(t *testing.T) {
 	ctx := context.Background()
-	s, _, _ := idleServer(t)
+	s, _, path := idleServer(t)
 	budget := api.LargestSandboxVolumeSessionGB()
 	if err := s.sandboxVolumes.SetNodeBudgetGB(budget); err != nil {
 		t.Fatal(err)
@@ -118,8 +118,18 @@ func TestSandboxVolumeRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if resp, err := s.SandboxVolumeRoom(ctx, ask); err != nil || resp.GetFits() {
+	if resp, err := s.SandboxVolumeRoom(ctx, ask); err != nil || resp.GetFits() || !resp.GetVolumeStored() {
 		t.Fatalf("a node with 9 GB left for 10: %v, %v", resp, err)
+	}
+	// A copy without a stored backup is the only one: the session stays.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("files"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := s.SandboxVolumeRoom(ctx, ask); err != nil || resp.GetFits() || resp.GetVolumeStored() {
+		t.Fatalf("a full node with the only copy: %v, %v", resp, err)
 	}
 	if n := s.sandboxVolumes.RefusedClaims(); n != 0 {
 		t.Fatalf("a question counted as %d refusals", n)

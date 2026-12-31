@@ -19357,10 +19357,12 @@ type SandboxVolumeRoomRequest struct {
 	AccountId string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	SandboxId string                 `protobuf:"bytes,2,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	// volume_gb is its workspace volume; 0 is none.
-	VolumeGb      int32                    `protobuf:"varint,3,opt,name=volume_gb,json=volumeGb,proto3" json:"volume_gb,omitempty"`
-	NamedVolumes  []*RunSandboxNamedVolume `protobuf:"bytes,4,rep,name=named_volumes,json=namedVolumes,proto3" json:"named_volumes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	VolumeGb     int32                    `protobuf:"varint,3,opt,name=volume_gb,json=volumeGb,proto3" json:"volume_gb,omitempty"`
+	NamedVolumes []*RunSandboxNamedVolume `protobuf:"bytes,4,rep,name=named_volumes,json=namedVolumes,proto3" json:"named_volumes,omitempty"`
+	// volume_backup_id is the workspace volume's newest stored backup.
+	VolumeBackupId string `protobuf:"bytes,5,opt,name=volume_backup_id,json=volumeBackupId,proto3" json:"volume_backup_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SandboxVolumeRoomRequest) Reset() {
@@ -19421,10 +19423,21 @@ func (x *SandboxVolumeRoomRequest) GetNamedVolumes() []*RunSandboxNamedVolume {
 	return nil
 }
 
+func (x *SandboxVolumeRoomRequest) GetVolumeBackupId() string {
+	if x != nil {
+		return x.VolumeBackupId
+	}
+	return ""
+}
+
 type SandboxVolumeRoomResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// fits: the volumes are within the node's budget and its free disk.
-	Fits          bool `protobuf:"varint,1,opt,name=fits,proto3" json:"fits,omitempty"`
+	Fits bool `protobuf:"varint,1,opt,name=fits,proto3" json:"fits,omitempty"`
+	// volume_stored, when they do not fit: the node holds nothing of the
+	// workspace volume that volume_backup_id lacks, so the session may go on
+	// from that backup elsewhere.
+	VolumeStored  bool `protobuf:"varint,2,opt,name=volume_stored,json=volumeStored,proto3" json:"volume_stored,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19462,6 +19475,13 @@ func (*SandboxVolumeRoomResponse) Descriptor() ([]byte, []int) {
 func (x *SandboxVolumeRoomResponse) GetFits() bool {
 	if x != nil {
 		return x.Fits
+	}
+	return false
+}
+
+func (x *SandboxVolumeRoomResponse) GetVolumeStored() bool {
+	if x != nil {
+		return x.VolumeStored
 	}
 	return false
 }
@@ -31319,16 +31339,18 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\"7\n" +
 	"\x1bDeleteSandboxVolumeResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xc6\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xf0\x01\n" +
 	"\x18SandboxVolumeRoomRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x02 \x01(\tR\tsandboxId\x12\x1b\n" +
 	"\tvolume_gb\x18\x03 \x01(\x05R\bvolumeGb\x12O\n" +
-	"\rnamed_volumes\x18\x04 \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\"/\n" +
+	"\rnamed_volumes\x18\x04 \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxNamedVolumeR\fnamedVolumes\x12(\n" +
+	"\x10volume_backup_id\x18\x05 \x01(\tR\x0evolumeBackupId\"T\n" +
 	"\x19SandboxVolumeRoomResponse\x12\x12\n" +
-	"\x04fits\x18\x01 \x01(\bR\x04fits\"[\n" +
+	"\x04fits\x18\x01 \x01(\bR\x04fits\x12#\n" +
+	"\rvolume_stored\x18\x02 \x01(\bR\fvolumeStored\"[\n" +
 	"\x19CopySandboxCaptureRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1f\n" +

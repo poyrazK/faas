@@ -171,6 +171,8 @@ func (v *SandboxVolumes) evict(ctx context.Context, store storage.StorageBackend
 	if err := writeFileSync(c.path+volumeEvictedSuffix, raw); err != nil {
 		return false, fmt.Errorf("fcvm: note idle volume %s's backup: %w", c.id, err)
 	}
+	// A finished load still has the file open, which would keep its blocks.
+	v.loader.stop(c.path)
 	if err := os.Remove(c.path); err != nil {
 		return false, fmt.Errorf("fcvm: remove idle volume: %w", err)
 	}
@@ -214,6 +216,22 @@ func (v *SandboxVolumes) backedUpWhole(path string) (volbackup.Manifest, bool) {
 	return m, v.sharesBackup(path, m)
 }
 
+// HoldsOnly reports whether this node may hold data of the volume that its
+// backup backupID, the newest on record, lacks: a session placed elsewhere
+// would go on without it. A copy it cannot vouch for counts.
+func (v *SandboxVolumes) HoldsOnly(accountID, id, backupID string) bool {
+	path, err := v.Path(accountID, id)
+	if err != nil {
+		return true
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		last, evicted := v.Evicted(accountID, id)
+		return evicted && last.ID != backupID
+	}
+	m, ok := v.backedUpWhole(path)
+	return !ok || m.ID != backupID
+}
+
 // volumeCheckSuffix names the clone sharesBackup compares.
 const volumeCheckSuffix = ".backup-check"
 
@@ -222,25 +240,18 @@ const volumeCheckSuffix = ".backup-check"
 // blocks that are allocated but unwritten out of a clone, so the volume itself
 // differs from any clone of it.
 func (v *SandboxVolumes) sharesBackup(path string, m volbackup.Manifest) bool {
-	if v.copies.Load() {
-		return false
-	}
 	base := path + volumeBackupBaseInfix + m.ID
 	a, errA := os.Stat(base)
 	b, errB := os.Stat(path)
 	if errA != nil || errB != nil || a.Size() != b.Size() || b.Size() != m.SizeBytes {
 		return false
 	}
+	v.checking.Lock()
+	defer v.checking.Unlock()
 	check := path + volumeCheckSuffix
-	_ = os.Remove(check)
 	defer func() { _ = os.Remove(check) }()
-	cloned, err := v.clone(check, path)
-	if err != nil {
-		return false
-	}
-	if !cloned {
-		// Copied: this filesystem shares no blocks, so do not copy again.
-		v.copies.Store(true)
+	// Never a copy: it would take the disk that is short.
+	if err := v.reflink(check, path); err != nil {
 		return false
 	}
 	changed, err := v.changedRanges(base, check)
