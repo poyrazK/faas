@@ -13,9 +13,25 @@ import (
 
 const agentRunEgress = `-- name: AgentRunEgress :one
 SELECT r.account_id, v.egress::jsonb AS egress,
-  (r.trigger NOT IN ('dev','test') AND g.state = 'active' AND EXISTS (SELECT 1 FROM agent_rollouts o
-     WHERE o.agent_id = r.agent_id AND o.state IN ('running','completed')
-       AND agent_version_content(o.agent_id, o.to_version) = agent_version_content(r.agent_id, r.agent_version)))::boolean AS live
+  (r.trigger NOT IN ('dev','test') AND g.state = 'active'
+   AND EXISTS (SELECT 1 FROM agent_runs s
+      LEFT JOIN workflow_runs w ON w.id = s.workflow_run_id
+      LEFT JOIN apps a ON a.id = w.app_id
+      LEFT JOIN deployments d ON d.id = w.deployment_id
+     WHERE s.id = coalesce((SELECT m.fanout_run_id FROM agent_run_fanout_members m WHERE m.run_id = r.id), r.id)
+       AND CASE WHEN s.workflow_run_id IS NULL THEN s.trigger <> 'workflow'
+                ELSE a.id IS NOT NULL AND coalesce(a.preview_of_slug, '') = ''
+                 AND (w.deployment_id IS NULL OR d.scope IN ('default','production')) END)
+   AND (EXISTS (SELECT 1 FROM agent_rollouts o
+          WHERE o.agent_id = r.agent_id AND o.state IN ('running','completed','superseded')
+            AND agent_version_content(o.agent_id, o.to_version) = agent_version_content(r.agent_id, r.agent_version))
+     OR (EXISTS (SELECT 1 FROM deployments p
+          WHERE p.app_id = g.app_id AND p.scope IN ('default','production')
+            AND (p.status = 'live' OR p.serving_ended_at IS NOT NULL)
+            AND (p.agents->>g.name)::integer = r.agent_version)
+      AND NOT EXISTS (SELECT 1 FROM agent_rollouts o
+          WHERE o.agent_id = r.agent_id AND o.state = 'reverted'
+            AND agent_version_content(o.agent_id, o.to_version) = agent_version_content(r.agent_id, r.agent_version)))))::boolean AS live
   FROM agent_runs r
   JOIN agents g ON g.id = r.agent_id
   JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
@@ -35,8 +51,13 @@ type AgentRunEgressRow struct {
 }
 
 // What a run that agentd holds may reach (ADR-20261226200000 §6). live is
-// whether it serves customers: not a dev run, a test or a replay, and of a
-// version that was released and did not go back.
+// whether it serves customers. All of these must hold:
+//   - It is not a dev run, a test or a replay.
+//   - No workflow of a preview or another environment started it. Fan-out
+//     members have no workflow of their own, so the run that fans out is asked.
+//   - Its version was released: it rolled out, or a production deployment that
+//     serves or served pins it, as a canary does. A version that went back is
+//     not released, except by a rollout of its own that did not go back.
 func (q *Queries) AgentRunEgress(ctx context.Context, db DBTX, arg AgentRunEgressParams) (AgentRunEgressRow, error) {
 	row := db.QueryRow(ctx, agentRunEgress, arg.RunID, arg.LeaseToken)
 	var i AgentRunEgressRow

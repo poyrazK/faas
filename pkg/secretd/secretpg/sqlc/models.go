@@ -10,6 +10,8 @@ import (
 
 type Agent struct {
 	ID    pgtype.UUID
+	AppID pgtype.UUID
+	Name  string
 	State string
 }
 
@@ -28,6 +30,12 @@ type AgentRun struct {
 	State          string
 	LeaseToken     pgtype.Text
 	LeaseExpiresAt pgtype.Timestamptz
+	WorkflowRunID  pgtype.UUID
+}
+
+type AgentRunFanoutMember struct {
+	RunID       pgtype.UUID
+	FanoutRunID pgtype.UUID
 }
 
 type AgentVersion struct {
@@ -45,10 +53,11 @@ type ApiConsumer struct {
 }
 
 type App struct {
-	ID        pgtype.UUID
-	AccountID pgtype.UUID
-	ProjectID pgtype.UUID
-	Manifest  []byte
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+	Manifest      []byte
+	PreviewOfSlug pgtype.Text
 }
 
 type AppLogDrain struct {
@@ -106,6 +115,8 @@ type Deployment struct {
 	InferredProfile    []byte
 	Status             string
 	Scope              string
+	Agents             []byte
+	ServingEndedAt     pgtype.Timestamptz
 }
 
 type DeploymentImagePreparation struct {
@@ -366,4 +377,10 @@ type Trigger struct {
 	AppID  pgtype.UUID
 	Kind   string
 	Config []byte
+}
+
+type WorkflowRun struct {
+	ID           pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
 }

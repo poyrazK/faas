@@ -51,12 +51,17 @@ func (s *Store) codeVersion(ctx context.Context, tx pgx.Tx, t DeployTarget, agen
 	}
 	if version > agent.LatestVersion {
 		err = s.q.InsertAgentCodeVersion(ctx, tx, sqlc.InsertAgentCodeVersionParams{AgentID: agent.ID, Version: int32(version), AccountID: t.AccountID,
-			AppID: code.AppID, Scope: code.Scope, File: code.File})
+			AppID: code.AppID, Scope: code.Scope, File: code.File, Preview: t.Preview})
 	} else {
 		err = s.q.RetryAgentCodeVersion(ctx, tx, sqlc.RetryAgentCodeVersionParams{AgentID: agent.ID, Version: int32(version)})
 	}
 	if err != nil {
 		return 0, fmt.Errorf("record version in code: %w", err)
+	}
+	if !t.Preview {
+		if err := s.q.ReleaseAgentCodeVersion(ctx, tx, sqlc.ReleaseAgentCodeVersionParams{AgentID: agent.ID, Version: int32(version)}); err != nil {
+			return 0, fmt.Errorf("describe agent in code: %w", err)
+		}
 	}
 	return version, nil
 }
@@ -93,12 +98,13 @@ func (s *Store) CodeVersionsToDefine(ctx context.Context, limit int) ([]CodeVers
 // changes after that. Doing it again, or from two replicas, changes nothing.
 func (s *Store) DefineCodeVersion(ctx context.Context, v CodeVersion, d DeployedAgent) error {
 	return s.locked(ctx, v.AccountID, func(tx pgx.Tx) error {
-		n, err := s.q.DefineAgentCodeVersion(ctx, tx, sqlc.DefineAgentCodeVersionParams{AgentID: v.AgentID, Version: int32(v.Version), BundleDigest: v.BundleDigest})
+		preview, err := s.q.DefineAgentCodeVersion(ctx, tx, sqlc.DefineAgentCodeVersionParams{AgentID: v.AgentID, Version: int32(v.Version),
+			BundleDigest: v.BundleDigest, Description: d.Description})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("define version in code: %w", err)
-		}
-		if n == 0 {
-			return nil
 		}
 		if err := s.resolveNames(ctx, tx, DeployTarget{AccountID: v.AccountID, AppID: v.Code.AppID, Scope: v.Code.Scope}, &d); err != nil {
 			return err
@@ -113,6 +119,9 @@ func (s *Store) DefineCodeVersion(ctx context.Context, v CodeVersion, d Deployed
 			PauseDuringModelCalls: p.PauseDuringModelCalls, CapabilityPolicy: p.CapabilityPolicy, RecordContent: p.RecordContent, KeepWorkspace: p.KeepWorkspace,
 			Checkpoints: p.Checkpoints, LoopLimit: p.LoopLimit, Memory: p.Memory, Fanout: p.Fanout, OutcomeChecks: p.OutcomeChecks, Egress: p.Egress, Triggers: p.Triggers, Tests: p.Tests, ResultSchema: p.ResultSchema, Rollout: p.Rollout}); err != nil {
 			return fmt.Errorf("write version settings: %w", err)
+		}
+		if preview {
+			return nil
 		}
 		if err := s.q.SetAgentDescription(ctx, tx, sqlc.SetAgentDescriptionParams{AgentID: v.AgentID, AccountID: v.AccountID, Description: d.Description}); err != nil {
 			return fmt.Errorf("write agent description: %w", err)

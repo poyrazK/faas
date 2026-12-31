@@ -141,7 +141,9 @@ CREATE TABLE deployments (
     build_registry_scope text[],
     inferred_profile     jsonb,
     status               text NOT NULL,
-    scope                text NOT NULL
+    scope                text NOT NULL,
+    agents               jsonb,
+    serving_ended_at     timestamptz
 );
 
 -- Projections of job_registry_credentials and jobs: a job's registry
@@ -282,10 +284,11 @@ CREATE TABLE mcp_listings (
 -- project, whether that project's environment is protected, and secretd's
 -- record of every developer open.
 CREATE TABLE apps (
-    id         uuid  NOT NULL PRIMARY KEY,
-    account_id uuid,
-    project_id uuid,
-    manifest   jsonb NOT NULL
+    id              uuid  NOT NULL PRIMARY KEY,
+    account_id      uuid,
+    project_id      uuid,
+    manifest        jsonb NOT NULL,
+    preview_of_slug text
 );
 
 CREATE TABLE project_environments (
@@ -361,8 +364,10 @@ CREATE TABLE secret_group_links (
 );
 
 CREATE TABLE agents (
-    id    uuid NOT NULL,
-    state text NOT NULL
+    id     uuid NOT NULL,
+    app_id uuid,
+    name   text NOT NULL,
+    state  text NOT NULL
 );
 
 CREATE TABLE agent_versions (
@@ -379,7 +384,19 @@ CREATE TABLE agent_runs (
     trigger          text    NOT NULL,
     state            text    NOT NULL,
     lease_token      text,
-    lease_expires_at timestamptz
+    lease_expires_at timestamptz,
+    workflow_run_id  uuid
+);
+
+CREATE TABLE agent_run_fanout_members (
+    run_id        uuid NOT NULL PRIMARY KEY,
+    fanout_run_id uuid NOT NULL
+);
+
+CREATE TABLE workflow_runs (
+    id            uuid NOT NULL PRIMARY KEY,
+    app_id        uuid NOT NULL,
+    deployment_id uuid
 );
 
 CREATE TABLE agent_rollouts (

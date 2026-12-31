@@ -3071,6 +3071,8 @@ CREATE TABLE agent_code_versions (
  pending_since timestamptz NOT NULL DEFAULT now(),
  bundle_digest text,
  same_as integer,
+ preview boolean NOT NULL DEFAULT false,
+ description text NOT NULL DEFAULT '',
  PRIMARY KEY (agent_id, version)
 );
 CREATE TABLE agent_run_failure_explanations (

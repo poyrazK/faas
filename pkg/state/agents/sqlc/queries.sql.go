@@ -12659,27 +12659,33 @@ func (q *Queries) DeferAgentTraceExports(ctx context.Context, db DBTX, arg Defer
 	return err
 }
 
-const defineAgentCodeVersion = `-- name: DefineAgentCodeVersion :execrows
-UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=$1::text,
+const defineAgentCodeVersion = `-- name: DefineAgentCodeVersion :one
+UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=$1::text,description=$2::text,
   same_as=(SELECT min(o.version) FROM agent_code_versions o WHERE o.agent_id=c.agent_id AND o.state='ready'
    AND o.bundle_digest=$1::text AND o.app_id=c.app_id AND o.scope=c.scope AND o.version<c.version)
- WHERE c.agent_id=$2::text::uuid AND c.version=$3::integer AND c.state='pending'
+ WHERE c.agent_id=$3::text::uuid AND c.version=$4::integer AND c.state='pending'
+ RETURNING c.preview
 `
 
 type DefineAgentCodeVersionParams struct {
 	BundleDigest string
+	Description  string
 	AgentID      string
 	Version      int32
 }
 
 // Records that the settings of a version are known. same_as is the first
 // version of the agent with the same program and settings.
-func (q *Queries) DefineAgentCodeVersion(ctx context.Context, db DBTX, arg DefineAgentCodeVersionParams) (int64, error) {
-	result, err := db.Exec(ctx, defineAgentCodeVersion, arg.BundleDigest, arg.AgentID, arg.Version)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) DefineAgentCodeVersion(ctx context.Context, db DBTX, arg DefineAgentCodeVersionParams) (bool, error) {
+	row := db.QueryRow(ctx, defineAgentCodeVersion,
+		arg.BundleDigest,
+		arg.Description,
+		arg.AgentID,
+		arg.Version,
+	)
+	var preview bool
+	err := row.Scan(&preview)
+	return preview, err
 }
 
 const delayBrowserRunSchedule = `-- name: DelayBrowserRunSchedule :exec
@@ -21756,9 +21762,9 @@ func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertAgentCodeVersion = `-- name: InsertAgentCodeVersion :exec
-INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file)
+INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file,preview)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,$4::text::uuid,
-  $5::text,$6::text)
+  $5::text,$6::text,$7::boolean)
 `
 
 type InsertAgentCodeVersionParams struct {
@@ -21768,6 +21774,7 @@ type InsertAgentCodeVersionParams struct {
 	AppID     string
 	Scope     string
 	File      string
+	Preview   bool
 }
 
 func (q *Queries) InsertAgentCodeVersion(ctx context.Context, db DBTX, arg InsertAgentCodeVersionParams) error {
@@ -21778,6 +21785,7 @@ func (q *Queries) InsertAgentCodeVersion(ctx context.Context, db DBTX, arg Inser
 		arg.AppID,
 		arg.Scope,
 		arg.File,
+		arg.Preview,
 	)
 	return err
 }
@@ -26205,6 +26213,25 @@ func (q *Queries) LatestAgentRollout(ctx context.Context, db DBTX, agentID strin
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const latestReadyAgentVersion = `-- name: LatestReadyAgentVersion :one
+SELECT coalesce(max(v.version),0)::integer AS version FROM agent_versions v
+ WHERE v.agent_id=$1::text::uuid AND v.account_id=$2::text::uuid
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready')
+`
+
+type LatestReadyAgentVersionParams struct {
+	AgentID   string
+	AccountID string
+}
+
+// The newest version whose settings are known; 0 when there is none.
+func (q *Queries) LatestReadyAgentVersion(ctx context.Context, db DBTX, arg LatestReadyAgentVersionParams) (int32, error) {
+	row := db.QueryRow(ctx, latestReadyAgentVersion, arg.AgentID, arg.AccountID)
+	var version int32
+	err := row.Scan(&version)
+	return version, err
 }
 
 const leaveVerifyingAgentRun = `-- name: LeaveVerifyingAgentRun :execrows
@@ -39902,6 +39929,27 @@ func (q *Queries) RegisterSandboxPipelineDispatch(ctx context.Context, db DBTX, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseAgentCodeVersion = `-- name: ReleaseAgentCodeVersion :exec
+WITH pinned AS (
+ UPDATE agent_code_versions SET preview=false
+  WHERE agent_id=$1::text::uuid AND version=$2::integer
+  RETURNING agent_id,account_id,state,description)
+UPDATE agents g SET description=p.description,updated_at=now() FROM pinned p
+ WHERE g.id=p.agent_id AND g.account_id=p.account_id AND p.state='ready' AND g.description<>p.description
+`
+
+type ReleaseAgentCodeVersionParams struct {
+	AgentID string
+	Version int32
+}
+
+// A deploy that is not a preview pins a version: the agent gets the version's
+// description, now or once it is known.
+func (q *Queries) ReleaseAgentCodeVersion(ctx context.Context, db DBTX, arg ReleaseAgentCodeVersionParams) error {
+	_, err := db.Exec(ctx, releaseAgentCodeVersion, arg.AgentID, arg.Version)
+	return err
 }
 
 const releaseAgentHandoffHold = `-- name: ReleaseAgentHandoffHold :one

@@ -150,10 +150,26 @@ SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_te
  WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid AND v.version=sqlc.arg(version)::integer
   AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
 
+-- name: LatestReadyAgentVersion :one
+-- The newest version whose settings are known; 0 when there is none.
+SELECT coalesce(max(v.version),0)::integer AS version FROM agent_versions v
+ WHERE v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
+  AND NOT EXISTS (SELECT 1 FROM agent_code_versions c WHERE c.agent_id=v.agent_id AND c.version=v.version AND c.state<>'ready');
+
 -- name: InsertAgentCodeVersion :exec
-INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file)
+INSERT INTO agent_code_versions (agent_id,version,account_id,app_id,scope,file,preview)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(version)::integer,sqlc.arg(account_id)::text::uuid,sqlc.arg(app_id)::text::uuid,
-  sqlc.arg(scope)::text,sqlc.arg(file)::text);
+  sqlc.arg(scope)::text,sqlc.arg(file)::text,sqlc.arg(preview)::boolean);
+
+-- name: ReleaseAgentCodeVersion :exec
+-- A deploy that is not a preview pins a version: the agent gets the version's
+-- description, now or once it is known.
+WITH pinned AS (
+ UPDATE agent_code_versions SET preview=false
+  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND version=sqlc.arg(version)::integer
+  RETURNING agent_id,account_id,state,description)
+UPDATE agents g SET description=p.description,updated_at=now() FROM pinned p
+ WHERE g.id=p.agent_id AND g.account_id=p.account_id AND p.state='ready' AND g.description<>p.description;
 
 -- name: RetryAgentCodeVersion :exec
 -- A deploy that pins a version whose settings were refused, or are awaited.
@@ -174,13 +190,14 @@ SELECT c.agent_id::text AS agent_id,c.version,c.account_id::text AS account_id,c
  JOIN agent_images i ON i.account_id=c.account_id AND v.harness_image='build:sha256:'||i.digest AND i.definition IS NOT NULL
  WHERE c.state='pending' ORDER BY c.pending_since DESC LIMIT sqlc.arg(max_rows)::integer;
 
--- name: DefineAgentCodeVersion :execrows
+-- name: DefineAgentCodeVersion :one
 -- Records that the settings of a version are known. same_as is the first
 -- version of the agent with the same program and settings.
-UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=sqlc.arg(bundle_digest)::text,
+UPDATE agent_code_versions c SET state='ready',error=NULL,bundle_digest=sqlc.arg(bundle_digest)::text,description=sqlc.arg(description)::text,
   same_as=(SELECT min(o.version) FROM agent_code_versions o WHERE o.agent_id=c.agent_id AND o.state='ready'
    AND o.bundle_digest=sqlc.arg(bundle_digest)::text AND o.app_id=c.app_id AND o.scope=c.scope AND o.version<c.version)
- WHERE c.agent_id=sqlc.arg(agent_id)::text::uuid AND c.version=sqlc.arg(version)::integer AND c.state='pending';
+ WHERE c.agent_id=sqlc.arg(agent_id)::text::uuid AND c.version=sqlc.arg(version)::integer AND c.state='pending'
+ RETURNING c.preview;
 
 -- name: UpdateAgentVersionSettings :exec
 -- The settings of a version made before they were known.

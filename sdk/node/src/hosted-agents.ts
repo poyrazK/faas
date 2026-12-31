@@ -186,7 +186,10 @@ export function defineAgent<Inputs = Record<string, unknown>, Output = unknown>(
     if (secret.exposed && (secret.hosts || secret.headers || secret.query)) throw new Error(`secrets.${name} is exposed, so hosts, headers and query cannot limit it; remove them`);
   }
   (options.network?.allow ?? []).forEach(networkRule);
-  if (options.output !== undefined) toJSONSchema(options.output, 'output');
+  if (options.output !== undefined) {
+    toJSONSchema(options.output, 'output'); // what the model is asked for
+    toJSONSchema(options.output, 'output', 'output'); // what the run returns
+  }
   platformPolicy(options.platformTools);
   // The loop's own checks of tool names, limits and duplicates.
   defineLoop({ name: 'agent', model: options.model, tools: options.tools, maxTurns: options.maxTurns });
@@ -233,7 +236,7 @@ export function agentDefinition(agent: HostedAgent): Record<string, unknown> {
     taint_mode: o.taintMode,
     network: o.network && { allow: o.network.allow.map(networkRule) },
     secrets: o.secrets && Object.fromEntries(Object.entries(o.secrets).map(([name, { testFrom, ...secret }]) => [name, { ...secret, test_from: testFrom }])),
-    result_schema: o.output && toJSONSchema(o.output, 'output'),
+    result_schema: o.output && toJSONSchema(o.output, 'output', 'output'),
     ram_mb: o.ramMb,
     timeout: o.timeout,
     budget_usd: o.budgetUsd,

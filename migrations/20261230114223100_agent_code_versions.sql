@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS agent_code_versions (
     -- The first version of the agent with the same program and settings. Its
     -- test results count for this one, and no rollout starts between the two.
     same_as       integer,
+    -- Only previews have pinned the version, so the agent keeps the
+    -- description of what is live.
+    preview       boolean NOT NULL DEFAULT false,
+    description   text NOT NULL DEFAULT '',
     PRIMARY KEY (agent_id, version),
     CONSTRAINT agent_code_versions_version_fkey FOREIGN KEY (agent_id, version)
         REFERENCES agent_versions (agent_id, version) ON DELETE CASCADE,

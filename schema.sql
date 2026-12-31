@@ -40505,6 +40505,8 @@ CREATE TABLE public.agent_code_versions (
     pending_since timestamp with time zone DEFAULT now() NOT NULL,
     bundle_digest text,
     same_as integer,
+    preview boolean DEFAULT false NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_code_versions_bundle_check CHECK (((state = 'ready'::text) = (bundle_digest IS NOT NULL))),
     CONSTRAINT agent_code_versions_error_check CHECK (((state = 'failed'::text) = (error IS NOT NULL))),
     CONSTRAINT agent_code_versions_same_check CHECK ((same_as < version)),

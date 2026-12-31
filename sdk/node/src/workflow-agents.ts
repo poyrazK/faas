@@ -167,6 +167,13 @@ export async function checkToolInput(tool: Tool, input: unknown): Promise<void> 
   await inputChecks.get(tool)?.(input);
 }
 
+/** Gives `copy`, which wraps `tool`, the input check of `tool`. */
+export function keepInputCheck<I>(tool: Tool<I>, copy: Tool<I>): Tool<I> {
+  const check = inputChecks.get(tool);
+  if (check) inputChecks.set(copy, check);
+  return copy;
+}
+
 export function defineTool<I>(tool: SchemaTool<I>): Tool<I>;
 export function defineTool<I = any>(tool: Tool<I>): Tool<I>;
 export function defineTool<I>(tool: Tool<I> | SchemaTool<I>): Tool<I> {

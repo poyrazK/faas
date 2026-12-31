@@ -30,13 +30,19 @@ func newCodeFixture(t *testing.T) codeFixture {
 // deploy pins the agent whose package has the content digest names.
 func (f codeFixture) deploy(digest string) (version int, deploymentID string) {
 	f.t.Helper()
+	version = f.pin(digest, false)
+	return version, deployment(f.t, f.pool, `{"triage":`+string(rune('0'+version))+`}`, "snapshotting", "pending", 0)
+}
+
+func (f codeFixture) pin(digest string, preview bool) int {
+	f.t.Helper()
 	d := agents.DeployedAgent{Name: "triage", Spec: agents.VersionSpec{PromptTemplate: agentcode.PromptTemplate, TimeoutSec: 60,
 		Harness: agents.Harness{Image: "build:sha256:" + digest, Run: agentcode.RunCommand()}, Code: &agents.AgentCode{File: "agent.ts"}}}
-	pins, err := f.s.ResolveDeployment(context.Background(), agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, []agents.DeployedAgent{d}, 10)
+	pins, err := f.s.ResolveDeployment(context.Background(), agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default", Preview: preview}, []agents.DeployedAgent{d}, 10)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return pins["triage"], deployment(f.t, f.pool, `{"triage":`+string(rune('0'+pins["triage"]))+`}`, "snapshotting", "pending", 0)
+	return pins["triage"]
 }
 
 // build finishes the image's build, whose program and settings are bundle.
@@ -65,13 +71,17 @@ func (f codeFixture) waiting() []agents.CodeVersion {
 }
 
 func (f codeFixture) define(v agents.CodeVersion, change func(*agents.VersionSpec)) error {
+	return f.describe(v, "Answers", change)
+}
+
+func (f codeFixture) describe(v agents.CodeVersion, description string, change func(*agents.VersionSpec)) error {
 	spec := agents.VersionSpec{PromptTemplate: agentcode.PromptTemplate, TimeoutSec: 120, RAMMB: 512,
 		Harness: agents.Harness{Image: v.Image, Run: agentcode.RunCommand(), Models: map[string]string{"anthropic": "ANTHROPIC_BASE_URL"}},
 		Tests:   []api.AgentTest{{Name: "refund"}}, Rollout: &api.AgentRolloutSettings{Share: 20, Runs: 10}}
 	if change != nil {
 		change(&spec)
 	}
-	return f.s.DefineCodeVersion(context.Background(), v, agents.DeployedAgent{Name: v.Agent, Description: "Answers", Spec: spec})
+	return f.s.DefineCodeVersion(context.Background(), v, agents.DeployedAgent{Name: v.Agent, Description: description, Spec: spec})
 }
 
 func (f codeFixture) waits(deploymentID string) bool {
@@ -198,6 +208,83 @@ func TestSameBundleNeedsNoTestsAndNoRollout(t *testing.T) {
 	if _, err := f.s.Rollout(ctx, account, "triage"); err != nil {
 		t.Fatalf("a changed program: %v", err)
 	}
+}
+
+// A newer version that is awaited or was refused does not hide the agent.
+func TestAgentShowsItsLatestReadyVersion(t *testing.T) {
+	f, ctx := newCodeFixture(t), context.Background()
+	shows := func(want int) {
+		t.Helper()
+		agent, version, err := f.s.Agent(ctx, account, "triage")
+		if want == 0 && errors.Is(err, agents.ErrNotFound) {
+			return
+		}
+		if err != nil || agent.Name != "triage" || version.Version != want {
+			t.Fatalf("agent %+v version %d, %v; want version %d", agent, version.Version, err, want)
+		}
+	}
+	first, _ := f.deploy(imageDigest)
+	shows(0)
+	f.build(imageDigest, "bundle-1")
+	if err := f.define(f.waiting()[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	shows(first)
+	next := strings.Repeat("b", 64)
+	second, _ := f.deploy(next)
+	shows(first)
+	f.build(next, "bundle-2")
+	if err := f.s.RefuseCodeVersion(ctx, f.waiting()[0], "agents.triage: no integration"); err != nil {
+		t.Fatal(err)
+	}
+	shows(first)
+	f.deploy(next)
+	if err := f.define(f.waiting()[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	shows(second)
+}
+
+// A preview leaves the description of the live agent, and the deploy that
+// pins the preview's version brings its own.
+func TestPreviewKeepsTheDescription(t *testing.T) {
+	f, ctx := newCodeFixture(t), context.Background()
+	described := func(want string) {
+		t.Helper()
+		if agent, _, err := f.s.Agent(ctx, account, "triage"); err != nil || agent.Description != want {
+			t.Fatalf("description %q %v, want %q", agent.Description, err, want)
+		}
+	}
+	f.deploy(imageDigest)
+	f.build(imageDigest, "bundle-1")
+	if err := f.describe(f.waiting()[0], "live", nil); err != nil {
+		t.Fatal(err)
+	}
+	described("live")
+	// Merged after its settings are known.
+	known := strings.Repeat("b", 64)
+	version := f.pin(known, true)
+	f.build(known, "bundle-2")
+	if err := f.describe(f.waiting()[0], "known", nil); err != nil {
+		t.Fatal(err)
+	}
+	described("live")
+	if again := f.pin(known, true); again != version {
+		t.Fatalf("version %d, want %d", again, version)
+	}
+	described("live")
+	f.pin(known, false)
+	described("known")
+	// Merged while they are awaited.
+	awaited := strings.Repeat("c", 64)
+	f.pin(awaited, true)
+	f.build(awaited, "bundle-3")
+	f.pin(awaited, false)
+	described("known")
+	if err := f.describe(f.waiting()[0], "awaited", nil); err != nil {
+		t.Fatal(err)
+	}
+	described("awaited")
 }
 
 func TestEvictImage(t *testing.T) {

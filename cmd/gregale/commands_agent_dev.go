@@ -122,7 +122,7 @@ func agentDevRequest(ctx context.Context, o agentDevOptions) (api.CreateAgentDev
 	req := api.CreateAgentDevRunRequest{App: o.app, Deliver: o.deliver, AllowTools: o.allowTools}
 	_, inCode := localCodeAgent(o)
 	if !inCode {
-		if _, err := validateAgentSource(ctx, o.dir, api.PlanScale); err != nil {
+		if _, err := validateAgentSource(ctx, o.dir, api.PlanScale, o.name); err != nil {
 			return req, err
 		}
 	}

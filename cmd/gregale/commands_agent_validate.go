@@ -55,7 +55,7 @@ func cmdAgentValidate(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	report, err := validateAgentSource(ctx, *dir, api.Plan(*plan))
+	report, err := validateAgentSource(ctx, *dir, api.Plan(*plan), "")
 	if err != nil {
 		return printErr("Agents are not valid", err)
 	}
@@ -104,7 +104,9 @@ func resolveLocalAgents(dir string, manifest *gregalemanifest.Manifest) error {
 	})
 }
 
-func validateAgentSource(ctx context.Context, dir string, plan api.Plan) (agentValidation, error) {
+// validateAgentSource checks the agents section. Code agents are built for
+// their settings; with only set, no agent but that one is.
+func validateAgentSource(ctx context.Context, dir string, plan api.Plan, only string) (agentValidation, error) {
 	if _, ok := api.LimitsFor(plan); !ok {
 		return agentValidation{}, errors.New("--plan must be free, hobby, pro or scale")
 	}
@@ -130,6 +132,9 @@ func validateAgentSource(ctx context.Context, dir string, plan api.Plan) (agentV
 	for i := range manifest.Agents {
 		a := &manifest.Agents[i]
 		code := a.Code
+		if code != "" && only != "" && a.Name != only {
+			continue
+		}
 		if code != "" {
 			resolved, _, err := localAgentCode(ctx, dir, *a, plan)
 			if err != nil {

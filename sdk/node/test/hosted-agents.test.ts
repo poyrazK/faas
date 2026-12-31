@@ -299,4 +299,24 @@ test('input the tool would refuse asks nobody', async () => {
     assert.match(last(seen[1]!), /invalid input: id: expected text/);
     assert.equal(calls.length, 0);
   });
+  await withGateway(() => ({ text: '{"call_id":"c1"}' }), async (env, calls) => {
+    const { model, seen } = scripted({ toolCalls: [call('1', 'lookup', { id: 7 })] }, { text: 'end' });
+    const lookup = defineTool({ name: 'lookup', description: '', inputSchema: idSchema(), run: () => assert.fail('the tool ran') });
+    const agent = defineAgent({ model, tools: [lookup], secrets: { KEY: { from: 'p/KEY', exposed: true } } });
+    await runHosted(agent, (await guest('', {})).paths, { ...env, KEY: 'long enough' });
+    assert.match(last(seen[1]!), /invalid input: id: expected text/);
+    assert.equal(calls.length, 0, 'also with an exposed secret');
+  });
+});
+
+test('the result schema describes what the output schema returns', () => {
+  const object = (type: string) => ({ type: 'object', properties: { total: { type } } });
+  const output = (jsonSchema: object) => ({ '~standard': { version: 1, vendor: 'test', jsonSchema, validate: (value: unknown) => ({ value }) } }) as StandardSchema;
+  const model = anthropic({ model: 'claude-sonnet-5-5' });
+  const both = defineAgent({ model, output: output({ input: () => object('string'), output: () => ({ $schema: 'x', ...object('number') }) }) });
+  assert.deepEqual(agentDefinition(both).result_schema, object('number'));
+  const one = defineAgent({ model, output: output({ input: () => object('string') }) });
+  assert.deepEqual(agentDefinition(one).result_schema, object('string'));
+  const unknown = output({ input: () => object('string'), output: () => { throw new Error('Transforms cannot be represented'); } });
+  assert.throws(() => defineAgent({ model, output: unknown }), /output: .*Transforms cannot.*\.pipe\(/);
 });

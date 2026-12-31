@@ -34,7 +34,7 @@ func TestAgentRunCredentialStoreOnPostgres(t *testing.T) {
 	// Version 2 has the content of version 1; version 3 is another one.
 	exec(`CREATE OR REPLACE FUNCTION agent_version_content(p_agent uuid, p_version integer) RETURNS integer LANGUAGE sql AS $$ SELECT CASE p_version WHEN 2 THEN 1 ELSE p_version END $$`)
 	account, agent, run, app, project, group := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	exec(`INSERT INTO agents(id,state) VALUES($1,'active')`, agent)
+	exec(`INSERT INTO agents(id,app_id,name,state) VALUES($1,$2,'triage','active')`, agent, app)
 	exec(`INSERT INTO agent_versions(agent_id,version,egress) SELECT $1,v,jsonb_build_object('app_id',$2::text,'allow',jsonb_build_array('a.example.com')) FROM generate_series(1,3) v`, agent, app)
 	exec(`INSERT INTO agent_versions(agent_id,version) VALUES($1,4)`, agent)
 	exec(`INSERT INTO agent_rollouts(agent_id,to_version,state) VALUES($1,1,'completed'),($1,3,'reverted')`, agent)
@@ -57,7 +57,71 @@ func TestAgentRunCredentialStoreOnPostgres(t *testing.T) {
 			t.Fatalf("%s: %+v %v, want live %t", tc.set, got, err, tc.live)
 		}
 	}
+	// What a workflow started counts by its app and its deployment's scope.
 	exec(`UPDATE agent_runs SET agent_version=1`)
+	live := func(name string, want bool) {
+		t.Helper()
+		if got, err := store.AgentRunEgress(ctx, run, "lease"); err != nil || got.Live != want {
+			t.Fatalf("%s: live %t %v, want %t", name, got.Live, err, want)
+		}
+	}
+	root := uuid.NewString()
+	for _, tc := range []struct {
+		name, previewOf, scope string
+		live                   bool
+	}{
+		{"production", "", "default", true},
+		{"production's name", "", "production", true},
+		{"no deployment", "", "", true},
+		{"another environment", "", "staging", false},
+		{"preview", "shop", "default", false},
+		{"preview without a deployment", "shop", "", false},
+	} {
+		from, dep, flow := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		exec(`INSERT INTO apps(id,manifest,preview_of_slug) VALUES($1,'{}',nullif($2,''))`, from, tc.previewOf)
+		exec(`INSERT INTO deployments(id,app_id,status,scope) VALUES($1,$2,'live',$3)`, dep, from, tc.scope)
+		exec(`INSERT INTO workflow_runs(id,app_id,deployment_id) VALUES($1,$2,CASE WHEN $4='' THEN NULL ELSE $3::uuid END)`, flow, from, dep, tc.scope)
+		exec(`UPDATE agent_runs SET trigger='workflow',workflow_run_id=$2 WHERE id=$1`, run, flow)
+		live("a workflow of "+tc.name, tc.live)
+		// A member of a fan-out has no workflow; the run that fans out has.
+		exec(`DELETE FROM agent_runs WHERE id=$1`, root)
+		exec(`INSERT INTO agent_runs(id,account_id,agent_id,agent_version,trigger,state,workflow_run_id) VALUES($1,$2,$3,1,'workflow','starting',$4)`, root, account, agent, flow)
+		exec(`UPDATE agent_runs SET workflow_run_id=NULL WHERE id=$1`, run)
+		live("no workflow", false)
+		exec(`INSERT INTO agent_run_fanout_members(run_id,fanout_run_id) VALUES($1,$2)`, run, root)
+		live("a member of a fan-out of "+tc.name, tc.live)
+		exec(`DELETE FROM agent_run_fanout_members`)
+	}
+	exec(`UPDATE agent_runs SET trigger='api' WHERE id=$1`, run)
+
+	// A version without a rollout is live while a production deployment that
+	// serves or served pins it, unless it went back.
+	pinned := uuid.NewString()
+	exec(`DELETE FROM agent_rollouts`)
+	exec(`INSERT INTO deployments(id,app_id,status,scope,agents) VALUES($1,$2,'snapshotting','default','{"triage":1}')`, pinned, app)
+	for _, tc := range []struct {
+		set  string
+		live bool
+	}{
+		{`status='snapshotting'`, false},
+		{`status='superseded'`, false},
+		{`status='live'`, true},
+		{`agents='{"triage":2}'`, false},
+		{`agents='{"other":1}'`, false},
+		{`agents='{"triage":1}',scope='staging'`, false},
+		{`scope='production'`, true},
+		{`status='superseded',serving_ended_at=now()`, true},
+		{`app_id=gen_random_uuid()`, false},
+	} {
+		exec(`UPDATE deployments SET `+tc.set+` WHERE id=$1`, pinned)
+		live("a deployment with "+tc.set, tc.live)
+	}
+	exec(`UPDATE deployments SET app_id=$2 WHERE id=$1`, pinned, app)
+	exec(`INSERT INTO agent_rollouts(agent_id,to_version,state) VALUES($1,1,'reverted')`, agent)
+	live("a pinned version that went back", false)
+	exec(`UPDATE agent_rollouts SET state='superseded'`)
+	exec(`DELETE FROM deployments`)
+	live("a rollout that a newer one ended", true)
 	exec(`UPDATE agents SET state='paused'`)
 	if got, err := store.AgentRunEgress(ctx, run, "lease"); err != nil || got.Live {
 		t.Fatalf("an inactive agent: %+v %v", got, err)

@@ -128,7 +128,9 @@ agents:
   calls, repeat, until the model stops or a limit is reached. The journal
   behind it becomes an interface with two implementations, workflow and run.
 - `output` becomes the version's `result_schema`. The model must answer through
-  a tool of that shape, which the runner adds. Without `output`, the result is
+  a tool of that shape, which the runner adds. When the schema changes the
+  value, the tool has the shape that goes in and `result_schema` the one that
+  comes out; a transform must say what it returns. Without `output`, the result is
   `{ "reply": <text> }`, which conversations already read.
 - The runner saves the messages in the workspace after each turn. A
   conversation's next turn, or `continue_from`, goes on from them. When no
@@ -155,6 +157,9 @@ agents:
   When the image is ready, one transaction fills in the definition, once. A
   version without one is `pending`: it takes no run and is in no list. A deploy
   that carries pins forward, a rollback and a preview work as they do now.
+  `gregale agent get` shows the newest version that is ready. A version that
+  only previews pinned leaves the agent's description as it is; the first other
+  deploy that pins it brings its own.
 - Names of integrations, buckets and endpoints, and the plan's limits, are
   checked at that moment and not when the deploy is created. A mistake fails
   the release with `agent_definition_invalid`, naming the setting. The live
@@ -242,9 +247,17 @@ have:
 - **secretd decides live or test**, not agentd. agentd sends only the run and
   its lease. secretd reads the run, picks the value, makes the placeholders and
   the run's certificate authority, writes the audit row, and seals all of it so
-  that only vmmd can open it. A run gets the live value only if its trigger is
-  not dev or test, the agent is active, and a running or completed rollout
-  released the content of its version.
+  that only vmmd can open it. A run gets the live value only if the agent is
+  active and all of these hold:
+  - Its trigger is not dev or test.
+  - No workflow of a preview or of another environment started it. A member of
+    a fan-out counts as the run that fans out.
+  - Its version was released: a rollout released its content, or a production
+    deployment that serves or served pins it, as a canary does. A version that
+    a rollout took back is not released.
+
+  A run that a caller starts with an account key counts as a customer's run,
+  whatever the caller is, because the key does not say.
 - The definition is stored with the version (`agent_versions.egress`), so a
   rollback also brings back the old hosts and secrets.
 - A component that is older than this fails closed: the run ends when vmmd does

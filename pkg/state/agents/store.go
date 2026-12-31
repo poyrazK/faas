@@ -740,13 +740,18 @@ func (s *Store) checkIntegrations(ctx context.Context, tx pgx.Tx, accountID stri
 	return nil
 }
 
-// Agent reads an active agent and its latest version.
+// Agent reads an active agent and its latest version whose settings are
+// known. A newer one that is awaited or was refused can take no run.
 func (s *Store) Agent(ctx context.Context, accountID, name string) (Agent, Version, error) {
 	agent, err := s.activeAgent(ctx, s.pool, accountID, name)
 	if err != nil {
 		return Agent{}, Version{}, err
 	}
-	version, err := s.version(ctx, s.pool, accountID, agent.ID, agent.LatestVersion)
+	latest, err := s.q.LatestReadyAgentVersion(ctx, s.pool, sqlc.LatestReadyAgentVersionParams{AgentID: agent.ID, AccountID: accountID})
+	if err != nil {
+		return Agent{}, Version{}, fmt.Errorf("find latest agent version: %w", err)
+	}
+	version, err := s.version(ctx, s.pool, accountID, agent.ID, int(latest))
 	return agent, version, err
 }
 

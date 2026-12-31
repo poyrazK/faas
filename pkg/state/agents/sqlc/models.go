@@ -181,6 +181,8 @@ type AgentCodeVersion struct {
 	PendingSince pgtype.Timestamptz
 	BundleDigest pgtype.Text
 	SameAs       pgtype.Int4
+	Preview      bool
+	Description  string
 }
 
 type AgentContext struct {

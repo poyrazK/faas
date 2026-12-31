@@ -14,6 +14,7 @@ import { request } from 'node:http';
 import path from 'node:path';
 import { guardTool, runAgentLocally, runAgentLoop, type ToolGate } from './hosted-agent-run.js';
 import { agentDefinition, isHostedAgent, platformPolicy, type HostedAgent } from './hosted-agents.js';
+import { keepInputCheck } from './workflow-agents.js';
 import { NonRetryableError, type Tool } from './workflows.js';
 
 const TOOLS_URL_ENV = 'GREGALE_CAPABILITY_MCP_URL';
@@ -75,7 +76,7 @@ function maskExposed(agent: HostedAgent, env: NodeJS.ProcessEnv): HostedAgent {
     if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([key, item]) => [mask(key), deep(item)]));
     return value;
   };
-  const wrap = (tool: Tool<any>): Tool<any> => ({ ...tool, async run(input, context) {
+  const wrap = (tool: Tool<any>): Tool<any> => keepInputCheck(tool, { ...tool, async run(input, context) {
     let result: unknown;
     try {
       result = await tool.run(input, context);
