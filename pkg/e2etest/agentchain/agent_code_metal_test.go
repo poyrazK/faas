@@ -123,7 +123,7 @@ export default defineAgent({
   system: 'You answer questions about prices.', tools: [lookup],
   output: z.object({ answer: z.string() }), budgetUsd: '0.50',
   secrets: { PRICE_KEY: { from: 'payments/PRICE_KEY', testFrom: 'payments/PRICE_KEY_TEST', hosts: ['` + codeAPIHost + `'] } },
-  tests: [{ name: 'finds a price', inputs: { id: 'x1' }, allowTools: ['lookup_price'], expect: [{ pointer: '/answer', contains: '12 USD' }] }],
+  tests: [{ name: 'finds-a-price', inputs: { id: 'x1' }, allowTools: ['lookup_price'], expect: [{ pointer: '/answer', contains: '12 USD' }] }],
 });
 `
 
