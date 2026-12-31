@@ -44,7 +44,8 @@ func TestSandboxJobPipelineRuns(t *testing.T) {
 		t.Fatalf("a manual run has source %+v %v", source, err)
 	}
 	source, err := f.SandboxPipelineSource(ctx, account, id)
-	if err != nil || source == nil || source.HeadSHA != a || source.Number != 5 || source.RunID != run.RunID || source.InstallationID != 7 || source.Repository != "acme/api" {
+	if err != nil || source == nil || source.HeadSHA != a || source.Number != 5 || source.RunID != run.RunID || source.InstallationID != 7 || source.Repository != "acme/api" ||
+		source.Definition != "ci" || source.RepositoryID != triggerRepositoryID {
 		t.Fatalf("source %+v %v", source, err)
 	}
 	if found, err := f.FindSandboxJobPullRequestWorkflow(ctx, run); err != nil || found != id {

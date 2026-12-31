@@ -212,10 +212,7 @@ func (s *Server) prepareNamedVolumes(ctx context.Context, wake *fcvm.SandboxWake
 // materialise makes a reader's version a file on this node, once, and takes
 // a reference on it.
 func (s *Server) materialise(ctx context.Context, accountID string, v *vmmdpb.RunSandboxNamedVolume) (key, path string, err error) {
-	key = namedVolumeReadPrefix + v.GetVersionId()
-	if v.GetVersionId() == "" {
-		key = namedVolumeReadPrefix + "empty-" + v.GetVolumeId()
-	}
+	key = namedVolumeReadKey(v)
 	m := &s.namedVolumeReads
 	k := m.key(accountID, key)
 	defer m.lock(k)()

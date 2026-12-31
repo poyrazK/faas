@@ -170,6 +170,10 @@ service Vmmd {
   // stored version and stores the result as a new one (ADR-20261228053000
   // §3). It works on a copy of its own: no session's volume changes.
   rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
+  // CopySandboxCapture fetches a session capture from the shared store into
+  // this node's cache, starting no VM, so a later start from it reads local
+  // files (ADR-20261218142233 §8). It waits while the node copies others.
+  rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
 
   // PersistSandboxWorkspace archives a session's workspace to the artifact
   // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
@@ -3952,6 +3956,10 @@ message RunSandboxStart {
   // GREGALE_BROWSER_SIGNED_REQUESTS=1 in gregale-browser's start command and
   // signs what the session asks for.
   bool browser_signed_requests = 52;
+  // traffic_log asks for the session's traffic (traffic frames,
+  // ADR-20261228185458 §4). A sender sets it only when it reads them, since
+  // an older reader ends a session on a frame it does not know.
+  bool traffic_log = 53;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4274,7 +4282,45 @@ message RunSandboxEvent {
     // network_applied answers network (ADR-20261210094342 §3). Sent only in
     // answer to network, so an older reader never sees one.
     RunSandboxNetworkApplied network_applied = 18;
+    // traffic is sent each SandboxTrafficReportSec and before the stream
+    // ends, only to a start with traffic_log.
+    RunSandboxTraffic traffic = 19;
   }
+}
+
+// RunSandboxTraffic is a session's traffic since the last such frame
+// (ADR-20261228185458): groups by minute, and each refusal.
+message RunSandboxTraffic {
+  repeated RunSandboxTrafficGroup groups = 1;
+  repeated RunSandboxTrafficRefusal refusals = 2;
+  // refusals_dropped counts refusals left out of refusals.
+  int64 refusals_dropped = 3;
+}
+
+message RunSandboxTrafficGroup {
+  int64 minute_unix = 1;
+  // host is empty for the hosts past SandboxTrafficHostsPerMinute.
+  string host = 2;
+  int32 port = 3;
+  // protocol is "tcp" or "udp".
+  string protocol = 4;
+  // result is "allowed", or "failed" when the destination was not reached.
+  string result = 5;
+  int64 connections = 6;
+  int64 bytes_up = 7;
+  int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
+}
+
+message RunSandboxTrafficRefusal {
+  int64 at_unix_ms = 1;
+  string host = 2;
+  // port is 0 for a refused lookup.
+  int32 port = 3;
+  string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message RunSandboxEvacuate {
@@ -4341,6 +4387,19 @@ message DeleteSandboxVolumeResponse {
   bool deleted = 1;
 }
 
+message CopySandboxCaptureRequest {
+  string account_id = 1;
+  // storage_key is the capture's memory key, in the account's session
+  // snapshot namespace; its other objects' keys follow from it.
+  string storage_key = 2;
+}
+
+message CopySandboxCaptureResponse {
+  // fetched is how many of the capture's objects the node had to fetch; 0
+  // when it held them all.
+  int32 fetched = 1;
+}
+
 message WriteSandboxVolumeFilesRequest {
   string account_id = 1;
   string volume_id = 2;
@@ -4354,13 +4413,20 @@ message WriteSandboxVolumeFilesRequest {
 }
 
 // SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
-// under its upload ID.
+// under its upload ID, or another change to the volume's files.
 message SandboxVolumeFile {
   string upload_id = 1;
   string path = 2;
   uint32 mode = 3;
   int64 size_bytes = 4;
   string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
 }
 
 message WriteSandboxVolumeFilesResponse {

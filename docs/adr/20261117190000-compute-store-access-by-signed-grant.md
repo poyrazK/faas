@@ -1,6 +1,6 @@
 # ADR-20261117190000: Compute reaches the shared store only through per-object signed grants
 
-- Status: Accepted (slices 1–4 implemented, off by default; amendment 1, 2026-11-21)
+- Status: Accepted (slices 1–4 implemented, off by default; amendment 4, 2026-12-31)
 - Date: 2026-11-17
 - Amends: ADR-054 (compute nodes read and write the shared artifact store
   with bucket-wide credentials)
@@ -200,6 +200,76 @@ Build outputs stay create-only, and every grant is still recorded in
 under the build's app. A node preparing no image of the account gets
 nothing, so a compromised node still reads only SBOMs of tenants it was
 asked to serve.
+
+## Amendment 3 (2026-12-29): sandbox volumes
+
+Named volumes, attached disks and checkpoints store their data under keys the
+resolver did not know, so a granted node could neither attach nor back up a
+volume. Now:
+
+| key | subject | a node may |
+|---|---|---|
+| a volume's chunks and manifests | sandbox account | read and create, never replace |
+| uploaded files waiting for a node, the volume GC fence | sandbox account | read |
+| a named session's captures | sandbox account | as other captures |
+
+- **Never replaced.** Chunks are named by their content and manifests by their
+  version. A node that finds one there uses it, so a compromised node cannot
+  change a version that is stored.
+- **Placement.** The node runs a session of the account, also one that is
+  pausing, resuming or was paused less than 24 hours ago, because its backup may
+  still be on its way. Or it is one of the nodes schedd named for the account's
+  claimed uploads (`sandbox_volume_uploads.writer_node_ids`); a new claim clears
+  them.
+- Grants are audited as `sandbox_account` and count once per account against the
+  node's budget.
+
+**Still refused on a granted node:** browser profiles and recordings, workspace
+archives, and agent artifacts and contexts (amendment 4 grants them). A
+volume's chunks are granted one key at a time; batching them
+is a follow-up if attach times show it.
+
+## Amendment 4 (2026-12-31): profiles, recordings, workspaces and agent files
+
+The files amendment 3 left refused, and two it did not name: the input drives
+of hosted agent runs, and the images built from an agent's folder.
+
+| key | a node may | when it |
+|---|---|---|
+| `agents/workspaces/<account>/…`, `agent-artifacts/<account>/…` | read and create, never replace | runs a sandbox session of the account |
+| `agents/browser-recordings/<account>/<session>/<n>.seg` | read, create, replace | runs a sandbox session of the account |
+| `agents/browser-profiles/<account>/<profile>/…` | read; create, never replace | runs a session that holds the profile; to save, as its writer |
+| `agents/inputs/{images,workspaces,rewinds}/<account>/…` | read | runs an agent run of the account |
+| `agent-contexts/<account>/images/…` | read; create, replace | runs an agent run of the account; leases an image build of one of its contexts |
+| `agent-contexts/<account>/archives/…` | read | leases such a build |
+| `apps/…` layer an agent's folder built | read | runs an agent run on that image |
+
+- **Profiles are checked one by one.** An organization's profile is stored under
+  the organization, not the session's account, so the node must hold that
+  profile. It gets none of the owner's other files.
+- **Recording segments and context images may be replaced.** A segment's retry
+  reuses its key, and so does a context build whose lease lapsed after it stored
+  an image.
+- **An agent run's node** is `agent_runs.node_id`, which agentd records before
+  the VM may boot, so before its drives are read.
+- **builderd opened a second store for context images** that neither deferred its
+  deletes nor used grants, so it needed the key. It now does both.
+- **agentd sweeps context images.** The object GC deletes only classes it knows,
+  so a deferred image delete would have dropped the row and left the object.
+  builderd skips its sweep on nodes that defer deletes.
+- **agentd deletes a failed archive.** A node reports a workspace, profile save
+  or segment it gave up on after writing it, and its own delete is deferred and
+  then refused by the object GC. agentd deletes the object before it drops the
+  reservation, and keeps the reservation for the sweep if it cannot.
+- Profile saves and encrypted segments are stored under the key plus `.age`
+  (`pkg/crashcrypt`), which resolves like the key.
+- Other `agents/` keys (checkpoints, outputs, conversation files, checkout
+  references) are written and read on the control plane, and stay refused.
+- Grants are audited as `sandbox_account`, under the owning account, and count
+  once per account against the node's budget.
+
+**Still refused on a granted node:** execution dispatch (its runtime snapshots,
+`execution-files/` and Run environments). Keep it off there.
 
 ## Slices
 

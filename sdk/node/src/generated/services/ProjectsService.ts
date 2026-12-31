@@ -6746,6 +6746,68 @@ export class ProjectsService {
     });
   }
   /**
+   * Finish a project environment promotion that stopped part way.
+   * Continues a failed promotion, or a running one without progress for
+   * two minutes, from its stored record: no promotion token is needed.
+   * Services that already serve the promoted build are left as they are.
+   * The releases and configuration it was started with must be unchanged.
+   * A rolled back promotion, and one with health checks, is refused. A
+   * promotion that already succeeded is returned as it is.
+   *
+   * @returns ProjectEnvironmentPromotionResponse Promotion result with its per-workload status.
+   * @throws ApiError
+   */
+  public static resumeProjectEnvironmentPromotion({
+    slug,
+    environment,
+    promotion,
+    idempotencyKey,
+  }: {
+    /**
+     * Project slug owning the promotion to resume.
+     */
+    slug: string,
+    /**
+     * Target environment of the promotion to resume.
+     */
+    environment: string,
+    /**
+     * Durable promotion operation identifier to resume.
+     */
+    promotion: string,
+    /**
+     * Stable key that makes this resume replayable without repeating cutover.
+     */
+    idempotencyKey: string,
+  }): CancelablePromise<ProjectEnvironmentPromotionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Preview the workloads and related state affected by project deletion.
    * @returns ProjectDeletePreviewResponse Deletion impact. Workloads and their related resources remain live after detachment.
    * @throws ApiError
@@ -11531,6 +11593,68 @@ export class ProjectsService {
         'Idempotency-Key': idempotencyKey,
         'Environment-Rollback-Attempt-ID': environmentRollbackAttemptId,
         'Environment-Rollback-Request-Hash': environmentRollbackRequestHash,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Finish a company promotion that stopped part way.
+   * Continues an interrupted company promotion from its stored record, with the same rules as the personal resume route. Requires deployment permission in the organization.
+   * @returns ProjectEnvironmentPromotionResponse Company promotion result with its per-workload status.
+   * @throws ApiError
+   */
+  public static resumeOrgProjectEnvironmentPromotion({
+    organization,
+    slug,
+    environment,
+    promotion,
+    idempotencyKey,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Durable promotion identifier in the company environment history.
+     */
+    promotion: string,
+    /**
+     * Company operation replay key, partitioned by the authenticated actor and credential.
+     */
+    idempotencyKey: string,
+  }): CancelablePromise<ProjectEnvironmentPromotionResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}/resume',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'promotion': promotion,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

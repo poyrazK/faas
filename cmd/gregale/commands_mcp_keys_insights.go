@@ -79,6 +79,9 @@ func renderMCPInsights(w io.Writer, r api.MCPToolInsightsResponse) {
 
 // formatMillicentsUSD prints integer millicents (1/100,000 USD) as dollars.
 func formatMillicentsUSD(m int64) string {
+	if m < 0 {
+		return "-" + formatMillicentsUSD(-m)
+	}
 	return fmt.Sprintf("$%d.%05d", m/100_000, m%100_000)
 }
 

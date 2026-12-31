@@ -224,7 +224,7 @@ const (
 // silently drop valid inputs like `--ram 0` or `--idle -1`.
 func cmdApp(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--old-tab-protection[=true|false]] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app <slug> [--env SLUG] [--visibility public|internal] [--size micro|small|medium|large|xlarge] [--ram N] [--cpu-millicores 250|500|1000] [--max-concurrency N] [--spare-instances N] [--concurrency-overflow queue|drop] [--max-queue-depth N] [--max-queue-wait DURATION|--max-queue-wait-ms N] [--wake-max-queue-depth N] [--wake-max-queue-wait-seconds N] [--idle SEC] [--request-timeout SEC] [--function-concurrency N] [--revision-pin-ttl DURATION] [--old-tab-protection[=true|false]] [--migration-check warn|block] [--min N] [--warm-pool-size N] [--autoscale-target-rps N] [--autoscale-target-cpu-pct N] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests N] [--warm-snapshot-min-ms N] [--concurrency] [--require-authn] [--no-require-authn] [--maintenance] [--no-maintenance] [--streaming-enabled] [--no-streaming-enabled] [--websocket-enabled] [--no-websocket] [--route-metrics] [--no-route-metrics] [--consumer-auth-mode optional|required] [--platform-tenant-required|--no-platform-tenant-required] [--head-wakes[=true|false]] [--crawler-policy wake|cached|block] [--release-policy safe|fast|immediate] [--release-probe-paths PATH,PATH] [--pre-auth off|observe|enforce] [--pre-auth-rps N] [--pre-auth-burst N] [--health-path PATH] [--health-path-wakes] [--no-health-path-wakes] [--public-auth open|bearer|basic|ip_allowlist|internal_only] [--ip-allowlist CIDR (repeatable)] [--basic-user USER --basic-pass PASS] [--app-protocol http1|http2|grpc]", "apps")
 		return 1
 	}
 	slug := args[0]
@@ -251,6 +251,7 @@ func cmdApp(args []string) int {
 	spareInstances := fs.Int("spare-instances", 0, "ready instances to keep above current demand while the app is serving; billed as running (Pro and Scale)")
 	idle := fs.Int("idle", 0, "update idle timeout (seconds)")
 	revisionPinTTL := fs.Duration("revision-pin-ttl", 0, "revision pin lifetime (0 disables; whole seconds, maximum 168h)")
+	migrationCheck := fs.String("migration-check", "", "preview: what a deploy does about SQL migrations that break the serving release: warn or block")
 	oldTabProtection := fs.Bool("old-tab-protection", false, "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl")
 	requestTimeout := fs.Int("request-timeout", 0, "per-app request timeout in seconds (0 = plan default, max 30)")
 	functionConcurrency := fs.Int("function-concurrency", 0, "requests one Node/Python function worker serves at once (0 = one; applies from the next deploy)")
@@ -474,6 +475,12 @@ func cmdApp(args []string) int {
 	var req api.UpdateAppRequest
 	if explicit["revision-pin-ttl"] {
 		req.RevisionPinTTLSeconds = &revisionPinSeconds
+	}
+	if explicit["migration-check"] {
+		if *migrationCheck == "" || !api.ValidMigrationCheckPolicy(*migrationCheck) {
+			return printErr("Invalid --migration-check", fmt.Errorf("must be warn or block; got %q", *migrationCheck))
+		}
+		req.MigrationCheck = migrationCheck
 	}
 	if explicit["old-tab-protection"] {
 		req.OldTabProtection = oldTabProtection
@@ -1365,7 +1372,7 @@ func validateRepoDeployFlags(explicit map[string]bool) error {
 func validateSourceRefPreviewFlags(explicit map[string]bool, sourceBranch string) error {
 	var unsupported []string
 	for _, name := range []string{
-		"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "safe", "rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override",
+		"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "safe", "rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override", "accept-migration-risks",
 		"reason", "tag", "deployed-by", "pr-number", "idempotency-key",
 		"wait", "no-wait", "timeout", "app-protocol",
 	} {
@@ -2013,7 +2020,7 @@ func validateSingleAppManifestTargets(cwd, slug string) error {
 			return fmt.Errorf("trigger %d targets app %q, but this single-app deploy targets %q; fix the app name or use --project", i+1, trigger.App, slug)
 		}
 		if trigger.Kind != gregalemanifest.TriggerKindCron && trigger.Kind != gregalemanifest.TriggerKindRealtime {
-			return fmt.Errorf("trigger %d uses kind %q; deploy reconciles cron and realtime manifest triggers only; pass --no-triggers and create it with `gregale trigger add` after deployment", i+1, trigger.Kind)
+			return fmt.Errorf("trigger %d uses kind %q; deploy reconciles cron and realtime manifest triggers only; pass --no-triggers and create it with `gregale trigger create` after deployment", i+1, trigger.Kind)
 		}
 	}
 	for i, route := range m.AsyncRoutes {
@@ -2321,6 +2328,10 @@ type deployExecution struct {
 	// overrideEnv carries non-secret values that belong only to the new
 	// deployment revision. MCP hosting uses it to pin a candidate catalog.
 	overrideEnv map[string]string
+	// replaces is the serving deployment a zero-traffic candidate is meant to
+	// replace. It is part of the derived retry key, so repeating a deploy that
+	// was promoted builds a new candidate instead of replaying the live one.
+	replaces string
 	// livenessProbe replaces the plan-default /healthz liveness probe on a
 	// tarball deploy. The Data API sends /livez: its /healthz reports SQL
 	// readiness, which a busy pool or a database blip fails without the
@@ -2523,6 +2534,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	noTraffic := fs.Bool("no-traffic", false, "stage the deployment with 0% production traffic and print its preview URL")
 	var queueCanaryBindings stringListFlag
 	fs.Var(&queueCanaryBindings, "queue-canary-binding", "declare safe handler-completion support for a manifest push HTTP binding (repeatable; this deployment only)")
+	acceptMigrationRisks := fs.Bool("accept-migration-risks", false, "preview: deploy although the app blocks risky SQL migrations")
 	mcpTaskMigrationOverride := fs.Bool("mcp-task-migration-override", false, "allow this deployment to replace incompatible MCP task workers once")
 	overrideFreeze := fs.String("override-freeze", "", "release to production during a deploy freeze; the reason is audited (ADR-20261019071733)")
 	releaseAtFlag := fs.String("at", "", "build now and start the production rollout at this time; freezes are checked then")
@@ -2929,6 +2941,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if *mcpTaskMigrationOverride && (*diff || *simplePlan || *githubSnippet) {
 		return printErr("Invalid flags", errors.New("--mcp-task-migration-override requires a single-app deployment and cannot be used with preview, --plan, or --github"))
 	}
+	if *acceptMigrationRisks && (*diff || *simplePlan || *githubSnippet || *image != "") {
+		return printErr("Invalid flags", errors.New("--accept-migration-risks needs a source deploy of one app; it cannot be used with preview, --plan, --github, or --image"))
+	}
 	// Resolve one environment for preview and deployment. The single-app
 	// diff engine cannot compare named environments, so refuse that target
 	// instead of silently comparing the default scope.
@@ -3040,7 +3055,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			mode := strings.TrimSpace(*executionMode)
 			return printErr("Invalid flags", fmt.Errorf("%s previews request-mode apps; preview --execution-mode %s with `gregale deploy --dry-run --execution-mode %s`", planFlag, mode, mode))
 		}
-		for _, name := range []string{"runtime", "handler", "restart-policy", "startup-deadline-s", "max-retries", "vcpu", "rollout", "safe", "traffic-percent", "no-traffic", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override", "require-authn", "no-require-authn", "platform-tenant-required", "no-platform-tenant-required", "app-protocol"} {
+		for _, name := range []string{"runtime", "handler", "restart-policy", "startup-deadline-s", "max-retries", "vcpu", "rollout", "safe", "traffic-percent", "no-traffic", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override", "accept-migration-risks", "require-authn", "no-require-authn", "platform-tenant-required", "no-platform-tenant-required", "app-protocol"} {
 			if explicit[name] {
 				return printErr("Invalid flags", fmt.Errorf("%s cannot be combined with --%s", planFlag, name))
 			}
@@ -3198,7 +3213,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		var unsupported []string
 		for _, name := range []string{
 			"traffic-percent", "no-traffic", "rollout", "canary-preset", "canary-stages", "canary-audience", "canary-audience-for", "safe",
-			"rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override",
+			"rollback-on-5xx", "disable-startup-cpu-boost", "mcp-task-migration-override", "accept-migration-risks",
 			"reason", "tag", "deployed-by", "pr-number",
 			// Project plans currently infer each workload's execution
 			// configuration from the scanned source. Reject single-app
@@ -3471,7 +3486,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			DeployedBy: resolveDeployedBy(*deployedBy), PRNumber: *prNumber,
 			TrafficPercent: *trafficPercent, CanaryPreset: *canaryPreset,
 			CanaryStages: *canaryStages, CanaryAudience: audienceFlags.who, CanaryAudienceFor: audienceFlags.duration, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck, NoTriggers: *noTriggers, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, OverrideFreeze: *overrideFreeze,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, OverrideFreeze: *overrideFreeze,
 			ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
 		}
 		refKey, keyErr := deployIdempotencyKey(*idempotencyKey, refIntent)
@@ -3504,9 +3519,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			PRNumber:                 *prNumber,
 			TrafficPercent:           optTrafficPercent(*trafficPercent),
 			Canary:                   canarySpec,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride,
-			RollbackOn5xx:            rollbackOn5xxPtr,
-			DisableStartupCPUBoost:   disableStartupCPUBoostPtr, Healthcheck: healthcheck,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks,
+			RollbackOn5xx:          rollbackOn5xxPtr,
+			DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck,
 			OverrideFreeze: *overrideFreeze, ReleaseAt: releaseAt, ReleaseNotify: releaseNotify,
 		}, waitForDeploy, jsonWait, refKey, time.Duration(*waitTimeoutSeconds)*time.Second, *noTriggers, *safeDeploy, parkedDeploy,
 			sourceRefAppPolicy{PlatformTenantRequired: platformTenantRequiredPtr, RequireAuthn: requireAuthnPtr, PublicAuth: publicAuthPtr, AppProtocol: appProtocolPtr})
@@ -4434,8 +4449,8 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		appProtocolIntent = *appProtocolPtr
 	}
 	deployIntent := deployIdempotencyIntent{
-		OverrideEnv: execution.overrideEnv,
-		Slug:        slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
+		OverrideEnv: execution.overrideEnv, Replaces: execution.replaces,
+		Slug: slug, Shape: resolvedShape, Runtime: deployRuntime, Handler: deployHandler, HasSecrets: len(deploySecrets) > 0,
 		Image: localImageIntent(*image, localImage), SourceSHA256: sourceSHA256, SourceRoot: sourceRoot,
 		Profile: *profile, Dockerfile: *dockerfile, RequireAuthn: requireAuthnPtr, PlatformTenantRequired: platformTenantRequiredPtr, PublicAuth: publicAuthPtr,
 		AppProtocol: appProtocolIntent, ExecutionMode: *executionMode, RestartPolicy: *restartPolicy,
@@ -4443,7 +4458,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		DeployedBy: resolveDeployedBy(*deployedBy), PRNumber: *prNumber,
 		TrafficPercent: *trafficPercent, CanaryPreset: *canaryPreset,
 		CanaryStages: *canaryStages, CanaryAudience: audienceFlags.who, CanaryAudienceFor: audienceFlags.duration, Environment: *environment, RollbackOn5xx: rollbackOn5xxPtr, DisableStartupCPUBoost: disableStartupCPUBoostPtr,
-		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
+		MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks, Healthcheck: healthcheck, ReadinessProbe: readiness, NoTriggers: *noTriggers,
 		ProjectSlug: *projectSlug, DeployOnly: *deployOnly, DeployExclude: *deployExclude, OverrideFreeze: *overrideFreeze,
 		ReleaseAt: releaseAt, ReleaseNotify: releaseNotify, LocalImages: *localImages,
 	}
@@ -5196,13 +5211,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			DisableStartupCPUBoost: disableStartupCPUBoostPtr, Healthcheck: healthcheck,
 			NoTriggers:               *noTriggers,
 			Companions:               sidecarDefs,
-			MCPTaskMigrationOverride: *mcpTaskMigrationOverride,
-			OverrideEnv:              execution.overrideEnv,
-			LivenessProbe:            execution.livenessProbe,
-			ReadinessProbe:           readiness,
-			OverrideFreeze:           *overrideFreeze,
-			ReleaseAt:                releaseAt,
-			ReleaseNotify:            releaseNotify,
+			MCPTaskMigrationOverride: *mcpTaskMigrationOverride, AcceptMigrationRisks: *acceptMigrationRisks,
+			OverrideEnv:    execution.overrideEnv,
+			LivenessProbe:  execution.livenessProbe,
+			ReadinessProbe: readiness,
+			OverrideFreeze: *overrideFreeze,
+			ReleaseAt:      releaseAt,
+			ReleaseNotify:  releaseNotify,
 		}
 		var (
 			dep           api.DeploymentResponse
@@ -5296,6 +5311,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		if issueMaps != nil && !jsonOutput {
 			PrintOK(osStdout, "Source maps ready: %d map(s) for deployment %s (%s)", issueMaps.MapCount, issueMaps.DeploymentID, issueMaps.ManifestSHA256)
+		}
+		if developerSync == nil {
+			warnMigrationRisks(ctx, client, dep.ID)
 		}
 		if execution.untilDevPatched != nil && dep.DevPatch != nil && dep.DevPatch.BuildDeferredUntil != nil {
 			if code, handled := execution.untilDevPatched(ctx, dep); handled {

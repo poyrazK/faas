@@ -49,7 +49,7 @@ func (h *Handler) nextJobCommand(job *agentstore.SandboxJob, timeout int) ([]str
 	result := &p.Steps[index]
 	result.Attempts++
 	result.State = api.SandboxJobStarting
-	result.ExitCode, result.Signal = nil, 0
+	result.ExitCode, result.Signal, result.TimedOut = nil, 0, false
 	result.TimeoutSeconds = int((remaining + time.Second - 1) / time.Second)
 	result.AttemptHistory = append(result.AttemptHistory, api.SandboxJobStepAttempt{
 		Attempt: result.Attempts, State: api.SandboxJobStarting, StartedAt: now, TimeoutMS: int(remaining.Milliseconds()),
@@ -123,7 +123,7 @@ func advancePastJobStep(job *agentstore.SandboxJob) bool {
 		return true
 	}
 	if failed != nil {
-		p.ExitCode, p.Signal = failed.ExitCode, failed.Signal
+		p.ExitCode, p.Signal, p.TimedOut = failed.ExitCode, failed.Signal, failed.TimedOut
 		p.ExitCodeObserved = failed.ExitCode != nil && *failed.ExitCode != 0
 	}
 	return false
@@ -155,7 +155,7 @@ func finishJobStep(job *agentstore.SandboxJob, state string, now time.Time) {
 	}
 	step.State, step.FinishedAt = state, &finished
 	finishJobAttempt(step, &job.Progress, state, finished)
-	step.ExitCode, step.Signal = job.Progress.ExitCode, job.Progress.Signal
+	step.ExitCode, step.Signal, step.TimedOut = job.Progress.ExitCode, job.Progress.Signal, job.Progress.TimedOut
 }
 
 func jobArchivePaths(job *agentstore.SandboxJob) []string {

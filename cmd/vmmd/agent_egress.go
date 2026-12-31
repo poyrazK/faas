@@ -93,3 +93,16 @@ func dedicatedEgressCheck(inventory state.SandboxStaticEgressStore, nodeID strin
 		return fmt.Errorf("%s is not this account's dedicated egress address on this node", ip)
 	}
 }
+
+// withAgentEdge has a node-placed gateway's proxy call the platform's own
+// edge from one address per sandbox (ADR-20261230090000). It needs the
+// gateway's namespace, its proxy and a public entry address.
+func withAgentEdge(cfg *fcvm.AgentEgressConfig, edges []netip.Addr) {
+	client, ok := cfg.Proxy.(*agentproxy.Client)
+	edges = agentproxy.EdgeAddrs(edges)
+	if !ok || cfg.Dedicated == nil || len(edges) == 0 {
+		return
+	}
+	client.EdgeAddrs = edges
+	cfg.Dedicated.EdgeSources = agentproxy.EdgeSources
+}

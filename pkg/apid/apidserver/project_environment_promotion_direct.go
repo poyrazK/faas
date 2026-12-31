@@ -57,19 +57,58 @@ func (s *server) buildDirectPromotionResumePlan(ctx context.Context, acct state.
 	return plan, nil
 }
 
+// storedPromotionResumePlan rebuilds a promotion's plan from its record alone.
+// The returned identity is the stored one: every live input must still produce
+// the hash that was admitted.
+func (s *server) storedPromotionResumePlan(ctx context.Context, acct state.Account, promotion state.ProjectEnvironmentPromotion, workloads []state.ProjectEnvironmentPromotionWorkload) (projectEnvironmentPromotionPlan, projectEnvironmentPromotionTokenWire, *api.Problem) {
+	wire := projectEnvironmentPromotionTokenWire{
+		ProjectID: promotion.ProjectID, SyncConfig: promotion.SyncConfig,
+		FromReleaseSetID: promotion.SourceReleaseSetID, ToReleaseSetID: promotion.PreviousTargetReleaseSetID,
+		SourceQualificationID: promotion.SourceQualificationID, PromotionHash: promotion.PromotionHash,
+	}
+	var plan projectEnvironmentPromotionPlan
+	var problem *api.Problem
+	if promotion.ReleaseGraphMode {
+		plan, problem = s.buildProjectEnvironmentPromotionResumePlan(ctx, acct, promotion, workloads)
+	} else {
+		plan, problem = s.buildDirectPromotionResumePlan(ctx, acct, wire, promotion, workloads)
+	}
+	if problem != nil {
+		return plan, wire, problem
+	}
+	wire.BackupPolicyRevision = plan.TargetEnvironment.PromotionBackupPolicyRevision
+	// The promotion hash covers both configuration hashes.
+	wire.FromConfigHash, wire.ToConfigHash = plan.Preview.ConfigDiff.FromHash, plan.Preview.ConfigDiff.ToHash
+	if promotion.SyncConfig {
+		wire.FromConfigHash, wire.ToConfigHash = promotion.SourceConfigHash, promotion.PreviousTargetConfigHash
+	}
+	return plan, wire, nil
+}
+
 // promotionInterrupted reports a running promotion that nothing will finish.
 // Verified promotions are reconciled by the health worker and never are.
 func (s *server) promotionInterrupted(ctx context.Context, acct state.Account, promotion state.ProjectEnvironmentPromotion) (bool, error) {
 	if !promotionapi.Interrupted(promotion, time.Now()) {
 		return false, nil
 	}
+	verified, err := s.promotionHasHealthPolicy(ctx, acct, promotion)
+	return err == nil && !verified, err
+}
+
+// promotionHasHealthPolicy reports a promotion the health worker finishes.
+func (s *server) promotionHasHealthPolicy(ctx context.Context, acct state.Account, promotion state.ProjectEnvironmentPromotion) (bool, error) {
 	store, ok := s.store.(state.ProjectPromotionHealthStore)
 	if !ok {
-		return true, nil
+		return false, nil
 	}
 	health, err := store.ProjectEnvironmentPromotionHealth(ctx, acct.ID, promotion.ID)
+	return health != nil, err
+}
+
+func (s *server) promotionIsVerified(ctx context.Context, acct state.Account, promotion state.ProjectEnvironmentPromotion) (bool, *api.Problem) {
+	verified, err := s.promotionHasHealthPolicy(ctx, acct, promotion)
 	if err != nil {
-		return false, err
+		return false, api.ErrCapacity("could not inspect environment promotion")
 	}
-	return health == nil, nil
+	return verified, nil
 }

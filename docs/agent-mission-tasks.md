@@ -238,6 +238,90 @@ If your run queue or daily limit is full, the task is given back and tried
 again 5 minutes later. If the agent can't start for another reason, the worker
 stops and `participants` shows why. Fix the agent and create the worker again.
 
+## Start a team from `gregale.yaml`
+
+A team is a mission you can start again and again. Its agents and tasks are in
+the app's `gregale.yaml`, and a deployment releases them. Agent teams are off
+until they are released for your account; until then `teams` is an unknown key.
+
+```yaml
+agents:
+  - { name: lead, prompt: agents/lead.md, harness: { preset: codex }, models: { openai: main } }
+  - { name: writer, prompt: agents/writer.md, harness: { preset: codex }, models: { openai: main } }
+
+teams:
+  - name: release-notes
+    budget_usd: 5
+    deadline: 24h
+    members:
+      - agent: lead
+      - { agent: writer, max: 3 }              # up to 3 runs at once
+      - { agent: editor, shared: true }        # an agent this file doesn't declare
+    tasks:
+      - key: plan
+        agent: lead
+        brief: teams/plan.md
+        plan: { agents: [writer], max_tasks: 5 }
+      - key: combine
+        agent: writer
+        brief: teams/combine.md
+        needs: [plan.tasks]                    # every task the plan adds
+      - key: check
+        agent: editor
+        brief: teams/check.md
+        reviews: combine
+        approve: { pointer: /approved, equals: true }
+        rounds: 3
+```
+
+```sh
+gregale agent validate                                       # check the file offline
+gregale agent team list --app docs
+gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
+```
+
+- **Budget:** `budget_usd` is required. `--budget` can only lower it.
+- **Versions:** the mission keeps the agent versions it started with. A later
+  deployment or rollback doesn't change it.
+- **Planner:** a task with `plan` can add up to `max_tasks` tasks for the named
+  agents. A plan that breaks the rules is tried again with the reason.
+- **Checks:** a task with `reviews` passes when its result meets `approve`.
+  Otherwise the work goes back with the check's result, up to `rounds` times (3
+  by default, 10 at most). Then the check asks a person:
+
+  ```sh
+  gregale agent mission task answer <mission-id> <check> --message "add a summary"   # one more round
+  gregale agent mission task accept <mission-id> <check>                   # take the work as it is
+  ```
+
+- **Triggers:** `triggers` on the team starts it from a schedule, a pull
+  request or a webhook of the app. They have the fields of an agent's triggers:
+
+  ```yaml
+      triggers:
+        - {schedule: "0 6 * * 1", timezone: Europe/Berlin, inputs: {tag: latest}}
+        - {github: pull_request, repository: acme/app, actions: [opened, synchronize]}
+        - {webhook: crm, events: [deal.won]}
+  ```
+
+  `overlap` says what happens while an earlier mission is open: `skip` starts
+  nothing (default for a schedule), `replace` cancels the mission of the same
+  pull request first (default for a pull request), and `allow` starts another
+  (default for a webhook). A comment can't start a team. Previews of the app
+  start no teams.
+- **Pull requests:** every hosted run gets the repository at the pull request's
+  commit in `/input/repo`, and its task's files in `/input/files`: 40 files and
+  10 MiB at most. Changes to the repository stay in that run, so an agent hands
+  them over as a patch file.
+- **Large events:** a webhook event over 16 KiB is not in the agents' prompts.
+  They get it as a file, `team-inputs.json`.
+- **End:** the mission finishes when no task is left. Its result is the last
+  task's, or that of the work its last check approved. Name another with
+  `result` on the team.
+- **Deliveries:** the agents' own `deliver` settings don't apply in a team.
+- **Notices:** the organization's owners and admins, and its alert channels,
+  are told when the team waits for a person.
+
 ## Use tasks from a hosted agent app
 
 A hosted agent app gets `gregale_mission_task_create`, `list`, `get`, `claim`,

@@ -126,6 +126,7 @@ func stampRestoreReseedEnv(env []string, assetDir, socketPath string, commands .
 	env = setEnvValue(env, "NODE_OPTIONS", nodeOptions)
 	env = setEnvValue(env, "PYTHONPATH", pythonPath)
 	if java := javaWithoutInstrument(restoreReseedImageRoot, env, commands); java != "" {
+		// codeql[go/clear-text-logging] false-positive: java is the path of the JVM binary in the image, not a credential.
 		slog.Warn("restore reseed: java agent left out; this JVM has no java.instrument module and would not start with it",
 			"java", java, "adr", "ADR-20261110150000")
 	} else {

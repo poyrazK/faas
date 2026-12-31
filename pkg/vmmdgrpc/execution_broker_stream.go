@@ -106,6 +106,7 @@ func (b *executionBrokerBridge) output(ctx context.Context, outputStream string,
 // client frame starts the execution; all later client frames must answer an
 // outbound call previously emitted by vmmd.
 func (s *Server) ExecuteExecutionBrokerStream(stream vmmdpb.Vmmd_ExecuteExecutionBrokerStreamServer) error {
+	defer s.executions.begin()()
 	const op = "ExecuteExecutionBrokerStream"
 	started := time.Now()
 	var callErr error
@@ -123,6 +124,7 @@ func (s *Server) serveExecutionBrokerStream(stream vmmdpb.Vmmd_ExecuteExecutionB
 	if start == nil {
 		return status.Error(codes.InvalidArgument, "first execution broker frame must start an execution")
 	}
+	s.executions.settled(start.GetInstance())
 	executionVMM, ok := s.vmm.(ExecutionBrokerVMMAPI)
 	if !ok || s.identitySigner == nil {
 		return status.Error(codes.Unimplemented, "Runs outbound broker is not configured")

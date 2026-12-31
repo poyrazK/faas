@@ -262,3 +262,27 @@ func TestMCPBrowserPromotionApprovalExecutesNativePromotion(t *testing.T) {
 		t.Fatal("native promotion did not consume approval")
 	}
 }
+
+func TestPromotionReviewLinkExpiry(t *testing.T) {
+	f := newBrowserPromotionFixture(t)
+	for _, tt := range []struct {
+		seconds int
+		want    time.Duration
+	}{{0, api.PromotionReviewTTLDefault}, {3600, time.Hour}, {86400, api.PromotionReviewTTLMax}, {59, 0}, {86401, 0}, {-1, 0}} {
+		w := f.apiCall(t, "approval-requests", api.BrowserPromotionApprovalRequest{PromotionToken: f.preview.PromotionToken, Reason: "CI", ExpiresInSeconds: tt.seconds})
+		if tt.want == 0 {
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%d seconds answered %d", tt.seconds, w.Code)
+			}
+			continue
+		}
+		var request api.BrowserPromotionApprovalResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &request); err != nil || w.Code != http.StatusCreated {
+			t.Fatalf("%d seconds answered %d %s", tt.seconds, w.Code, w.Body)
+		}
+		expires, err := time.Parse(time.RFC3339Nano, request.ExpiresAt)
+		if left := time.Until(expires); err != nil || left > tt.want || left < tt.want-time.Minute {
+			t.Errorf("%d seconds: link works for %s, want %s (%v)", tt.seconds, left, tt.want, err)
+		}
+	}
+}

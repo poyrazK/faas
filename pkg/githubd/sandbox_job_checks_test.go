@@ -347,6 +347,7 @@ func TestSandboxPipelineCheckVerdict(t *testing.T) {
 		{"run", agentstore.SandboxJobPullRequestCancelled, agentstore.SandboxJobPullRequestSuperseded, "Replaced by a newer commit"},
 		{"", agentstore.SandboxJobPullRequestFailure, "workflow_definition_not_found", "Did not start"},
 		{"", agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestFork, "Forks do not run"},
+		{"run", agentstore.SandboxJobPullRequestActionRequired, agentstore.SandboxJobPullRequestDefinitionSecrets, "The definition uses secrets"},
 	} {
 		check.WorkflowRunID, check.Result, check.Reason = tc.run, tc.result, tc.reason
 		payload, ok := sandboxJobCheckPayload(check, nil, &agentstore.SandboxPipelineProgress{})

@@ -35,9 +35,9 @@ type SandboxJobTrigger struct {
 	// SkipFailureEmail turns off the email about a push branch or a schedule that
 	// starts to fail, and the one when it passes again.
 	SkipFailureEmail bool `json:"skip_failure_email,omitempty" jsonschema:"Do not email the account when the job starts to fail on a push branch or on its schedule, or when it passes again. Pull requests never send an email."`
-	// AllowSecrets gives the definition's secrets to its runs. Whoever can change
+	// AllowSecrets gives the secrets of the definition, or of the workflow's stages, to its runs. Whoever can change
 	// a named branch can read them, so pull requests must be off.
-	AllowSecrets bool `json:"allow_secrets,omitempty" jsonschema:"Give the definition's secrets to its runs on push_branches and the schedule. Whoever can push to those branches can read them, so protect the branches in GitHub. Needs skip_pull_requests and a credential with secrets:read. Not with workflow."`
+	AllowSecrets bool `json:"allow_secrets,omitempty" jsonschema:"Give the definition's secrets, or those of the workflow's stages, to the runs on push_branches and the schedule. Whoever can push to those branches can read them, so protect the branches in GitHub. Needs skip_pull_requests and a credential with secrets:read."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
 }
@@ -77,8 +77,8 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	if t.SkipFailureEmail && len(t.PushBranches) == 0 && t.Schedule == nil {
 		return ErrValidation("skip_failure_email needs push_branches or a schedule: pull requests send no email")
 	}
-	if t.AllowSecrets && (!t.SkipPullRequests || t.Workflow != "") {
-		return ErrValidation("allow_secrets needs skip_pull_requests and does not go with a workflow: save the job for pull requests as a second definition without secrets")
+	if t.AllowSecrets && !t.SkipPullRequests {
+		return ErrValidation("allow_secrets needs skip_pull_requests: save the job for pull requests as a second definition without secrets")
 	}
 	if t.Changes != nil {
 		if t.Workflow != "" {

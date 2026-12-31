@@ -34,3 +34,29 @@ func TestResourceLinksRtnetlinkParser(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceLinksLookupAsksForOneLink(t *testing.T) {
+	lo, err := resourceNetworkLinkAt("lo", 0)
+	if err != nil || lo == nil || lo.Name != "lo" || lo.Index <= 0 {
+		t.Fatalf("by name: %+v %v", lo, err)
+	}
+	for name, tc := range map[string]struct {
+		name  string
+		index int
+		want  *resourceLinkIdentity
+	}{
+		"by index":                     {"", lo.Index, lo},
+		"renamed, index still there":   {"gr-absent", lo.Index, lo},
+		"the name wins":                {"lo", 1<<31 - 1, lo},
+		"neither":                      {"gr-absent", 1<<31 - 1, nil},
+		"absent name without an index": {"gr-absent", 0, nil},
+	} {
+		got, err := resourceNetworkLinkAt(tc.name, tc.index)
+		if err != nil || (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("%s: %+v %v, want %+v", name, got, err, tc.want)
+		}
+	}
+	if _, err := resourceNetworkLinkAt("a-name-that-is-too-long", 0); err == nil {
+		t.Error("a name no link can have was looked up")
+	}
+}

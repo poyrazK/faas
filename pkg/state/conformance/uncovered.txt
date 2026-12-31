@@ -237,6 +237,7 @@ IncrementAppError
 InsertAppErrorRequest
 InsertDataUpstream
 InsertDataUpstreamProbe
+InsertDataUpstreamWithinLimit
 InsertMirrorResult
 InsertOIDCExchangedToken
 InsertRequestTelemetry

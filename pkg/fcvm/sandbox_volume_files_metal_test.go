@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -79,7 +80,25 @@ func TestMetalVolumeFilesOverALoadingVolume(t *testing.T) {
 	if string(versionFile(t, fs, "/new/c")) != "c" || string(versionFile(t, fs, "/a")) != "a" || !bytes.Equal(versionFile(t, fs, "/big"), big) {
 		t.Fatal("the new version is wrong")
 	}
-	last, err := NewSandboxVolumes(t.TempDir()).RestoreBackup(ctx, store, backupAccount, backupSandbox, "v3")
+	// The edits run in the same sandbox: each is one debugfs script.
+	if _, refused, err := first.WriteFiles(ctx, store, volumeWrite("v3", "v4",
+		SandboxVolumeFile{UploadID: "d", Operation: api.SandboxVolumeMakeDirectory, Path: "/deep/er"},
+		SandboxVolumeFile{UploadID: "e", Operation: api.SandboxVolumeMoveFile, Path: "/a", ToPath: "/deep/er/a"},
+		SandboxVolumeFile{UploadID: "f", Operation: api.SandboxVolumeDeleteFile, Path: "/new", Recursive: true},
+	)); err != nil || len(refused) != 0 {
+		t.Fatalf("the edits: %v, %v", refused, err)
+	}
+	noEditLeft(t, first)
+	fs = readVersion(t, store, "v4")
+	if string(versionFile(t, fs, "/deep/er/a")) != "a" || !bytes.Equal(versionFile(t, fs, "/big"), big) {
+		t.Fatal("the edited version is wrong")
+	}
+	for _, gone := range []string{"/a", "/new"} {
+		if _, err := fs.Stat(ctx, gone); err == nil {
+			t.Fatalf("%s is still there", gone)
+		}
+	}
+	last, err := NewSandboxVolumes(t.TempDir()).RestoreBackup(ctx, store, backupAccount, backupSandbox, "v4")
 	if err != nil {
 		t.Fatal(err)
 	}

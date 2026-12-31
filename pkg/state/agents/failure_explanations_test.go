@@ -89,6 +89,21 @@ func TestFailureExplanations(t *testing.T) {
 		t.Fatalf("another account read %+v", got)
 	}
 
+	// Only a run whose every model call failed is the model's fault.
+	modelCall := func(seq int, outcome string, want bool) {
+		t.Helper()
+		exec(`INSERT INTO agent_run_events (run_id, seq, type, data) VALUES ($1, $2, 'model_call', jsonb_build_object('outcome', $3::text))`, first.ID, seq, outcome)
+		if got, err := s.FailureExplanations(ctx, id, "triage", group); err != nil || got[0].ModelFailed != want {
+			t.Fatalf("after a call that ended as %s: %+v %v", outcome, got, err)
+		}
+	}
+	if got[0].ModelFailed {
+		t.Fatal("a run without model calls blames the model")
+	}
+	modelCall(2001, "error", true)
+	modelCall(2002, "error", true)
+	modelCall(2003, "known", false)
+
 	inputs := func() (raw string) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT inputs::text FROM agent_runs WHERE id = $1`, first.ID).Scan(&raw); err != nil {

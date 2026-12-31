@@ -52,8 +52,10 @@ type IssueRun struct {
 	CheckoutCommit                     string
 	Inputs, Result                     json.RawMessage
 	ModelSpendMillicents               int64
-	QueuedAt                           time.Time
-	RunningAt, FinishedAt              *time.Time
+	// ModelFailed: the run called a model and every call failed.
+	ModelFailed           bool
+	QueuedAt              time.Time
+	RunningAt, FinishedAt *time.Time
 	// The rest is what a fix's diff and pull request need.
 	ExplanationRunID   string
 	CheckoutRepository string
@@ -152,7 +154,7 @@ func (s *Store) issueRuns(ctx context.Context, accountID, appID string, issueIDs
 		}
 		out = append(out, IssueRun{RunID: r.RunID, IssueID: r.IssueID, DeploymentID: r.DeploymentID, State: r.State,
 			OutcomeCode: r.OutcomeCode.String, OutcomeMessage: r.OutcomeMessage.String, CheckoutCommit: r.CheckoutCommit.String,
-			Inputs: r.Inputs, Result: r.Result, ModelSpendMillicents: r.SpendMillicents, QueuedAt: r.QueuedAt.Time,
+			Inputs: r.Inputs, Result: r.Result, ModelSpendMillicents: r.SpendMillicents, ModelFailed: r.ModelFailed, QueuedAt: r.QueuedAt.Time,
 			RunningAt: optTime(r.RunningAt), FinishedAt: optTime(r.FinishedAt),
 			ExplanationRunID: r.ExplanationRunID, CheckoutRepository: r.CheckoutRepository.String, InstallationID: r.CheckoutInstallationID.Int64,
 			Files: files, PullRequestNumber: r.PullRequestNumber.Int64, PullRequestURL: r.PullRequestUrl.String})

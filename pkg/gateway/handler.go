@@ -6879,6 +6879,7 @@ haveApp:
 	}
 	if deploymentSmoke {
 		r = r.WithContext(withDeploymentSmokeCheck(r.Context()))
+		expectRuleAnswer(w.Header(), smokeDeploymentID, strings.TrimSpace(r.Header.Get(apihostingreceipt.PlatformSmokeTokenHeader)))
 	}
 	if !deploymentSmoke && h.metrics != nil {
 		r = r.WithContext(withRequestEnvironment(r.Context(), app))
@@ -7494,6 +7495,7 @@ haveApp:
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
+	endRuleAnswer(w.Header())
 	// A keyed cache entry may only contain a response from the deployment
 	// selected by that key. The picker can temporarily serve a warm sibling
 	// while the selected cold bucket is waking; never cache that fallback in
@@ -10180,6 +10182,7 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 	}
 	if s.deploymentSmoke || s.servingProbe {
 		s.Header().Set("Cache-Control", "no-store")
+		keepRuleAnswer(s.Header(), code)
 	}
 	if s.previewBrowserTraffic {
 		setPreviewBrowserHeaders(s.Header())

@@ -83,7 +83,7 @@ func BenchmarkBridgeExchange(b *testing.B) {
 		b.Fatal(err)
 	}
 	var vmmdReads, vmmdWrites, bridgeReads, bridgeWrites atomic.Int64
-	srv, _ := buildServerWithGuestPool(guestHost, uint16(port), time.Now().Add(time.Hour))
+	srv, _ := buildServerWithGuestPool(guestHost, uint16(port), time.Hour)
 	go func() { _ = srv.Serve(countingListener{ln, &bridgeReads, &bridgeWrites}) }()
 	defer func() { _ = srv.Close() }()
 	client := &http.Client{Transport: &http2.Transport{

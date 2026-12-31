@@ -391,7 +391,7 @@ func (s *Store) PublicAgents(ctx context.Context, accountID, planID string) ([]O
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, ModelKey: r.ModelKey, CustomerStart: true,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks), ModelKey: r.ModelKey, CustomerStart: true,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat, ChatPricing: r.ChatPricing,
 			ChatMessagesMax: int(r.ChatMessagesMax)}})
 	}

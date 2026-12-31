@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeSandboxRunner places, boots, reports one call, then serves control
@@ -41,6 +42,13 @@ type fakeSandboxRunner struct {
 	volumeDeletes []string
 	volumeWrite   sched.SandboxVolumeWrite
 	volumeAnswer  *vmmdpb.WriteSandboxVolumeFilesResponse
+	captureCopy   sched.SandboxCaptureCopy
+}
+
+// CopySandboxCapture answers one node of each outcome.
+func (f *fakeSandboxRunner) CopySandboxCapture(_ context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error) {
+	f.captureCopy = c
+	return sched.SandboxCaptureCopied{Copied: 1, Held: 2, Failed: 3}, f.err
 }
 
 // WriteSandboxVolumeFiles answers volumeAnswer from agents-1.
@@ -50,6 +58,11 @@ func (f *fakeSandboxRunner) WriteSandboxVolumeFiles(_ context.Context, w sched.S
 		return "", nil, f.err
 	}
 	return "agents-1", f.volumeAnswer, nil
+}
+
+// PlaceSandboxVolumeWrite picks the preferred node, then agents-1.
+func (f *fakeSandboxRunner) PlaceSandboxVolumeWrite(_ context.Context, preferred string) ([]string, error) {
+	return []string{preferred, "agents-1"}, f.err
 }
 
 func (f *fakeSandboxRunner) DeleteSandboxVolume(_ context.Context, nodeID, accountID, sandboxID string) (bool, error) {
@@ -83,6 +96,10 @@ func (f *fakeSandboxRunner) RunSandbox(ctx context.Context, a sched.SandboxAdmis
 				// vmmd's last domain log and final usage record go up
 				// before the stream ends.
 				_ = hooks.WebDomains(ctx, []sched.SandboxWebDomain{{Domain: "example.com", Refused: "budget", At: time.UnixMilli(9)}})
+				_ = hooks.Traffic(ctx, &vmmdpb.RunSandboxTraffic{RefusalsDropped: 2,
+					Groups: []*vmmdpb.RunSandboxTrafficGroup{{MinuteUnix: 60, Addresses: []string{"8.8.8.8"}, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
+						Connections: 3, BytesUp: 4, BytesDown: 5}},
+					Refusals: []*vmmdpb.RunSandboxTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Protocol: "udp", Reason: "policy"}}})
 				_ = hooks.Usage(ctx, sched.AgentRunUsage{Method: 1, Samples: 3, ExpectedSamples: 3, MeasuredMillis: 3000,
 					PausedMillis: 1500, FrozenMillis: 1000, BillableMBMillis: 396_000, Final: true})
 				return nil
@@ -133,7 +150,7 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := sandboxRunStart()
-	start.GetStart().WebDomainLog = true
+	start.GetStart().WebDomainLog, start.GetStart().TrafficLog = true, true
 	start.GetStart().Resume = &scheddpb.SandboxRunResume{StorageKey: "mem", Fork: true, ForkedFrom: "src", DiskOnly: true}
 	if err := stream.Send(start); err != nil {
 		t.Fatal(err)
@@ -179,13 +196,21 @@ func TestRunSandboxWaitsForProceedAndRelays(t *testing.T) {
 		t.Fatalf("after close: %v, %v; want the domain log", ev, err)
 	}
 	ev, err = stream.Recv()
+	traffic := &scheddpb.SandboxRunTraffic{RefusalsDropped: 2,
+		Groups: []*scheddpb.SandboxRunTrafficGroup{{MinuteUnix: 60, Addresses: []string{"8.8.8.8"}, Host: "example.com", Port: 443, Protocol: "tcp", Result: "allowed",
+			Connections: 3, BytesUp: 4, BytesDown: 5}},
+		Refusals: []*scheddpb.SandboxRunTrafficRefusal{{AtUnixMs: 7, Host: "evil.example", Port: 80, Protocol: "udp", Reason: "policy"}}}
+	if err != nil || !proto.Equal(ev.GetTraffic(), traffic) {
+		t.Fatalf("after close: %v, %v; want the traffic", ev, err)
+	}
+	ev, err = stream.Recv()
 	if u := ev.GetUsage(); err != nil || !u.GetFinal() || u.GetMeasuredMs() != 3000 || u.GetFrozenMs() != 1000 || u.GetBillableMbMs() != 396_000 {
 		t.Fatalf("after close: %v, %v; want the final usage", ev, err)
 	}
 	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
 		t.Fatalf("close ended with %v, want a clean end", err)
 	}
-	if runner.admission.RAMMB != 1024 || runner.admission.Plan != api.PlanPro || !runner.admission.WebDomainLog {
+	if runner.admission.RAMMB != 1024 || runner.admission.Plan != api.PlanPro || !runner.admission.WebDomainLog || !runner.admission.TrafficLog {
 		t.Fatalf("admission = %+v", runner.admission)
 	}
 	if r := runner.admission.Resume; r == nil || !r.Fork || r.ForkedFrom != "src" || !r.DiskOnly {

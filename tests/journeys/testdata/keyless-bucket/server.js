@@ -8,6 +8,8 @@
 //   GET /            {keyless, stored_key, bucket}: what the binding delivered
 //   GET /roundtrip?key=K&body=B
 //                    puts B at K, reads it back: {body, access_key_prefix}
+//   GET /object?key=K
+//                    reads K without writing: {found, body}
 //
 // stored_key reports whether any GREGALE_S3_*_ACCESS_KEY_ID or
 // *_SECRET_ACCESS_KEY variable is set, so the journey can check that a
@@ -55,12 +57,31 @@ async function roundtrip(key, body) {
   }
 }
 
+async function readObject(key) {
+  const { bucket } = binding();
+  if (!bucket) return [409, { error: "no keyless bucket binding" }];
+  const client = new S3Client({ forcePathStyle: true });
+  try {
+    const got = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return [200, { found: true, body: await got.Body.transformToString() }];
+  } catch (err) {
+    if (err.name === "NoSuchKey") return [200, { found: false, body: "" }];
+    return [502, { error: err.name || "Error", status: err.$metadata?.httpStatusCode || 0 }];
+  } finally {
+    client.destroy();
+  }
+}
+
 http
   .createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/") return send(res, 200, binding());
     if (url.pathname === "/roundtrip") {
       const [status, doc] = await roundtrip(url.searchParams.get("key") || "e2e/keyless.txt", url.searchParams.get("body") || "");
+      return send(res, status, doc);
+    }
+    if (url.pathname === "/object") {
+      const [status, doc] = await readObject(url.searchParams.get("key") || "");
       return send(res, status, doc);
     }
     send(res, 404, { error: "not found" });

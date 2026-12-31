@@ -291,6 +291,7 @@ def python_data_verdict(host, root, exits):
 
 
 NETWORK_CASES = ("named_host_and_nothing_else", "another_runs_names_do_not_carry_over", "a_run_without_names_has_no_network", "payload_erasure_and_single_usage_entry")
+NETWORK_SHAPE_CASES = ("node22", "node24", "python312", "python313", "payload_erasure_and_single_usage_entry")
 
 
 def network_verdict(host, root, exits):
@@ -298,11 +299,12 @@ def network_verdict(host, root, exits):
     if any(exits.get(name) != 0 for name in ("network", "leakcheck_before", "leakcheck_after")):
         raise ValueError("network journey and both leakchecks must exit zero")
     tests = coverage(root / "network.jsonl", SOURCE,
-        ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in NETWORK_CASES])
+        ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in NETWORK_CASES] +
+        ["TestSourceNetworkDefaultShapesMetal"] + ["TestSourceNetworkDefaultShapesMetal/" + name for name in NETWORK_SHAPE_CASES])
     return {"schema": "gregale.run-network-functional/v1", "cohort": "network", "functional_pass": True,
             "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
             "host": host, "tests": tests,
-            "limitations": ["node24 on the node's own egress address; the agent gateway route is covered by sandbox evidence",
+            "limitations": ["the node's own egress address; the agent gateway route is covered by sandbox evidence",
                             "public example domains; the blocklist, connection rates and abuse hold are covered by sandbox evidence",
                             "fixture scan is not runtime provenance or vulnerability evidence"]}
 

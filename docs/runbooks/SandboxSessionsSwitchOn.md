@@ -148,6 +148,9 @@ policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
 on; only after every vmmd runs a release with ADR-20261226104500 and the
 sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
+`FAAS_SANDBOX_TRAFFIC_LOG` (sessions' traffic logs, on agentd and apid; only
+after agentproxyd, vmmd, schedd and agentd run a release with
+ADR-20261228185458) from `faas_sandbox_traffic_log`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
@@ -739,8 +742,9 @@ token.
 **Secrets on named branches** (amendment 12) have their own switch,
 `faas_sandbox_job_trigger_secrets` (`FAAS_SANDBOX_JOB_TRIGGER_SECRETS` on apid). It
 needs `faas_sandbox_job_secrets`. Turn it on once every apid runs a release that
-has it. With it off, no trigger can allow secrets, and a run that needs them ends
-its Check as "The definition uses secrets".
+has it. With it off, no trigger can allow secrets, no definition with a workflow
+binding can be saved with them, and a run that needs them ends its Check as "The
+definition uses secrets".
 
 Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
 finish, and open Checks still get their result.
@@ -788,7 +792,13 @@ to refuse new placements.
   one on, converge the control plane, then create a session with
   `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
-  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  node pulls the image. The code interpreter also needs the account flag
+  `sandbox_code_interpreter` (off for every account by default); release it to
+  the owner account first with `gregalectl flags allow --key
+  sandbox_code_interpreter --account-id <owner-account-id> --reason
+  "code interpreter trial" --yes`, run the `TestSandboxes` journey there
+  (`code_interpreter` logs the time to a ready session and to the first
+  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,

@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -51,4 +56,38 @@ func inheritSandboxSyncBase(ctx context.Context, client *Client, session api.San
 		base.Dirs, base.GitHead = wsync.InheritDirs(base.Dirs, listed.dirs), ""
 	}
 	return base, from
+}
+
+// movedSandboxSyncBase answers the record of localDir from before it was
+// moved or renamed, and that record's path: one of the same session and
+// sandbox directory whose own directory is gone and was this one.
+func movedSandboxSyncBase(sandboxID, localDir, localID string, sureID bool, rel string, local []wsync.Entry) (sandboxSyncBase, string) {
+	dir, err := sandboxSyncStateDir()
+	if err != nil || localID == "" {
+		return sandboxSyncBase{}, ""
+	}
+	records, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	var found sandboxSyncBase
+	var at string
+	for _, record := range records {
+		//nolint:forbidigo // the CLI's own state file under the user cache directory
+		data, err := os.ReadFile(record)
+		if err != nil {
+			continue
+		}
+		var base sandboxSyncBase
+		if json.Unmarshal(data, &base) != nil || base.Version != 1 || base.SandboxID != sandboxID || base.Remote != rel || base.LocalID != localID || base.SyncedAt < found.SyncedAt {
+			continue
+		}
+		if _, err := os.Lstat(base.Local); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		found, at = base, record
+	}
+	entries, ok := wsync.MovedBase(wsync.NewIndex(found.Entries), wsync.NewIndex(local), sureID)
+	if !ok {
+		return sandboxSyncBase{}, ""
+	}
+	found.Local, found.Entries = localDir, sortedEntries(entries)
+	return found, at
 }

@@ -27,7 +27,7 @@ import (
 
 const (
 	missionTasksUsage = "usage: gregale agent mission start --title TEXT --budget USD | finish <mission-id> | participants <mission-id> | join <mission-id> --as NAME | invite <mission-id> --key KEY-ID|--app SLUG | worker create <mission-id> --agent NAME [--label KEY=VALUE] [--max N] | revoke <mission-id> <name> | watch <mission-id> | feed <mission-id> [--after CURSOR] [--wait SECONDS] | task <verb>"
-	missionTaskUsage  = "usage: gregale agent mission task create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|attach|download|detach|redact|run <mission-id> [<number>] [flags]"
+	missionTaskUsage  = "usage: gregale agent mission task create|list|get|claim|renew|comment|block|answer|complete|fail|release|reopen|cancel|accept|attach|download|detach|redact|run <mission-id> [<number>] [flags]"
 	// `task run` gives these to its command, so the command's own `task`
 	// calls need no arguments.
 	envMissionID   = "GREGALE_MISSION_ID"
@@ -258,6 +258,7 @@ var missionTaskVerbs = map[string]string{ // verb → flags it takes
 	"release":  "as token message cost-usd",
 	"reopen":   "as message",
 	"cancel":   "as message",
+	"accept":   "as message",
 	"attach":   "as",
 	"download": "dir",
 	"detach":   "as",
@@ -562,6 +563,7 @@ func printMissionTaskDetail(t api.AgentMissionTaskDetail) {
 	if len(t.ResultSchema) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  Result must match: %s\n", terminalSafe(string(t.ResultSchema)))
 	}
+	printTeamTask(t.AgentMissionTask)
 	if len(t.OutputFiles) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  Needs these files to complete: %s\n", terminalSafe(strings.Join(t.OutputFiles, ", ")))
 	}

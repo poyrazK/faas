@@ -4,6 +4,7 @@ package sandboxes
 // session. Listing and downloading read a stored version's chunks with a Go
 // ext4 reader: nothing is mounted, and no node is asked. An upload's bytes
 // are stored and recorded; agentd has a node write them into a new version.
+// Deletes, moves, new directories and comparisons are in volume_edits.go.
 
 import (
 	"context"
@@ -40,6 +41,7 @@ type VolumeFileStore interface {
 	AbandonSandboxVolumeUpload(ctx context.Context, id string) (bool, error)
 	DropSandboxVolumeUpload(ctx context.Context, id string) error
 	SandboxVolumeUpload(ctx context.Context, accountID, volumeID, id string) (agentstore.SandboxVolumeUpload, error)
+	EditSandboxVolumeFiles(ctx context.Context, accountID, ref string, e agentstore.SandboxVolumeEdit) (agentstore.SandboxVolumeUpload, error)
 }
 
 const (
@@ -179,24 +181,40 @@ func (h *Handler) RollbackVolume(w http.ResponseWriter, r *http.Request, acct st
 	httpkit.WriteJSON(w, http.StatusAccepted, volumeView(v))
 }
 
+// openVersion is a stored version opened to be read; fs is nil for a volume
+// without one.
+type openVersion struct {
+	id string
+	fs *ext4read.FS
+}
+
 // withVolume runs fn, which reads and does not write to the client, on the
 // version a request names, or the newest. fs is nil for a volume without a
 // version. What fn opened may be read, under a read of the use returned,
 // until the func returned is called.
 func (h *Handler) withVolume(ctx context.Context, store VolumeFileStore, accountID, ref, version string,
 	fn func(ctx context.Context, fs *ext4read.FS, at string) error) (*volumeUse, func(), error) {
+	return h.withVersions(ctx, store, accountID, ref, []string{version}, func(ctx context.Context, open []openVersion) error {
+		return fn(ctx, open[0].fs, open[0].id)
+	})
+}
+
+// withVersions is withVolume for several versions, which one read opens and
+// reads: a second one taken for each could wait for the first forever.
+func (h *Handler) withVersions(ctx context.Context, store VolumeFileStore, accountID, ref string, versions []string,
+	fn func(ctx context.Context, open []openVersion) error) (*volumeUse, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, volumeOpenTimeout)
 	defer cancel()
 	use, leave, err := h.volumeReads.opens.enter(accountID, api.SandboxVolumeOpensMax, api.SandboxVolumeOpensPerAccount, "listings and downloads")
 	if err != nil {
 		return nil, nil, err
 	}
-	fs, at, done, err := h.openVolume(ctx, store, use, accountID, ref, version)
+	open, done, err := h.openVersions(ctx, store, use, accountID, ref, versions)
 	if err != nil {
 		leave()
 		return nil, nil, err
 	}
-	err = fn(ctx, fs, at)
+	err = fn(ctx, open)
 	done.read()
 	end := func() { done.close(); leave() }
 	if err != nil {
@@ -206,46 +224,72 @@ func (h *Handler) withVolume(ctx context.Context, store VolumeFileStore, account
 	return use, end, nil
 }
 
-// volumeDone gives back an open volume's read, then the volume.
+// volumeDone gives back the read of open versions, then the versions.
 type volumeDone struct{ read, close func() }
 
-func (h *Handler) openVolume(ctx context.Context, store VolumeFileStore, use *volumeUse, accountID, ref, version string) (fs *ext4read.FS, at string, done volumeDone, err error) {
-	none := volumeDone{read: func() {}, close: func() {}}
+func (h *Handler) openVersions(ctx context.Context, store VolumeFileStore, use *volumeUse, accountID, ref string, versions []string) (open []openVersion, done volumeDone, err error) {
+	done = volumeDone{read: func() {}, close: func() {}}
 	v, err := store.SandboxNamedVolume(ctx, accountID, ref)
 	if err != nil {
-		return nil, "", none, err
+		return nil, done, err
 	}
-	switch {
-	case version == "" && v.LatestVersion == nil:
-		return nil, "", none, nil
-	case version == "":
-		version = v.LatestVersion.ID
-	default:
-		ok, err := store.StoredSandboxNamedVolumeVersion(ctx, v.ID, version)
-		if err != nil {
-			return nil, "", none, err
+	stored := false
+	for _, version := range versions {
+		if version, err = storedVersion(ctx, store, v, version); err != nil {
+			return nil, done, err
 		}
-		if !ok {
-			return nil, "", none, agentstore.ErrNamedVolumeVersionNotFound
-		}
+		open = append(open, openVersion{id: version})
+		stored = stored || version != ""
+	}
+	if !stored {
+		return open, done, nil
 	}
 	wait, cancel := context.WithTimeout(ctx, volumeReadWait)
 	defer cancel()
-	release, err := h.volumeReads.take(wait, use)
+	if done.read, err = h.volumeReads.take(wait, use); err != nil {
+		return nil, done, api.ErrCapacity("too many volume files are being read; retry in a few seconds")
+	}
+	var vols []*volbackup.Volume
+	done.close = func() {
+		for _, vol := range vols {
+			vol.Close()
+		}
+	}
+	for i := range open {
+		if open[i].id == "" {
+			continue
+		}
+		vol, err := volbackup.OpenVolume(ctx, h.Files, h.volumeReads.cache, accountID, v.ID, open[i].id)
+		if err == nil {
+			vols = append(vols, vol)
+			open[i].fs, err = ext4read.Open(ctx, vol)
+		}
+		if err != nil {
+			done.close()
+			done.read()
+			return nil, done, err
+		}
+	}
+	return open, done, nil
+}
+
+// storedVersion is the version a request names, the newest when it names
+// none, or "" for a volume without one.
+func storedVersion(ctx context.Context, store VolumeFileStore, v agentstore.SandboxNamedVolume, version string) (string, error) {
+	if version == "" {
+		if v.LatestVersion == nil {
+			return "", nil
+		}
+		return v.LatestVersion.ID, nil
+	}
+	ok, err := store.StoredSandboxNamedVolumeVersion(ctx, v.ID, version)
 	if err != nil {
-		return nil, "", none, api.ErrCapacity("too many volume files are being read; retry in a few seconds")
+		return "", err
 	}
-	vol, err := volbackup.OpenVolume(ctx, h.Files, h.volumeReads.cache, accountID, v.ID, version)
-	if err != nil {
-		release()
-		return nil, "", none, err
+	if !ok {
+		return "", agentstore.ErrNamedVolumeVersionNotFound
 	}
-	if fs, err = ext4read.Open(ctx, vol); err != nil {
-		vol.Close()
-		release()
-		return nil, "", none, err
-	}
-	return fs, version, volumeDone{read: release, close: vol.Close}, nil
+	return version, nil
 }
 
 // volumeFileProblem maps what reading a volume's files may meet.
@@ -337,10 +381,13 @@ func listDir(ctx context.Context, fs *ext4read.FS, dir, after string, limit int,
 		if err != nil {
 			return err
 		}
-		out.Items = append(out.Items, api.SandboxVolumeFile{Name: i.Name, Type: i.Type, Mode: fmt.Sprintf("%04o", i.Mode),
-			SizeBytes: i.Size, ModifiedAt: i.ModTime, Target: i.Target})
+		out.Items = append(out.Items, volumeFileView(i))
 	}
 	return nil
+}
+
+func volumeFileView(i ext4read.Info) api.SandboxVolumeFile {
+	return api.SandboxVolumeFile{Name: i.Name, Type: i.Type, Mode: fmt.Sprintf("%04o", i.Mode), SizeBytes: i.Size, ModifiedAt: i.ModTime, Target: i.Target}
 }
 
 // DownloadVolumeFile handles GET /v1/sandbox-volumes/{id}/files: one file of
@@ -538,7 +585,7 @@ func (h *Handler) volumeUploadProblem(acct state.Account, ref string, err error)
 	case errors.As(err, &tooLarge):
 		return volumeUploadTooLarge()
 	case errors.As(err, &limit):
-		return api.ErrCapacity(fmt.Sprintf("the volume has %d uploads waiting to be written; retry in a few seconds", limit.Max))
+		return api.ErrCapacity(fmt.Sprintf("the volume has %d changes waiting to be written; retry in a few seconds", limit.Max))
 	case errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return api.ErrCapacity("the upload timed out")
 	case errors.Is(err, io.ErrUnexpectedEOF):
@@ -613,6 +660,10 @@ func (h *Handler) GetVolumeUpload(w http.ResponseWriter, r *http.Request, acct s
 }
 
 func uploadView(u agentstore.SandboxVolumeUpload) api.SandboxVolumeUpload {
-	return api.SandboxVolumeUpload{ID: u.ID, VolumeID: u.VolumeID, Path: u.Path, SizeBytes: u.SizeBytes, SHA256: u.SHA256,
-		State: u.State, Version: u.VersionID, Error: u.Error, CreatedAt: u.CreatedAt}
+	out := api.SandboxVolumeUpload{ID: u.ID, VolumeID: u.VolumeID, Operation: u.Operation, Path: u.Path, ToPath: u.ToPath, Recursive: u.Recursive,
+		SizeBytes: u.SizeBytes, State: u.State, Version: u.VersionID, Error: u.Error, CreatedAt: u.CreatedAt}
+	if u.Operation == api.SandboxVolumeUploadFile {
+		out.SHA256 = u.SHA256
+	}
+	return out
 }

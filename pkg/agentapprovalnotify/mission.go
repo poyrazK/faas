@@ -33,9 +33,22 @@ type MissionPeople interface {
 	NotificationChannelsForAgentApproval(ctx context.Context, accountID, orgID string) ([]state.NotificationChannel, error)
 }
 
-// MissionNotifier delivers mission budget notices.
+// missionNotice is a notice of either kind, ready to deliver.
+type missionNotice struct {
+	missionID, accountID, orgID string
+	// key names the notice in every message about it; channelKey is the
+	// one its channels dedupe on.
+	key, channelKey, rule, subject, body, url string
+	waiting, channelsNotified                 bool
+	mark                                      func(ctx context.Context, now time.Time) error
+	finish                                    func(ctx context.Context, state, lastError string, now time.Time) error
+	retry                                     func(ctx context.Context, cause string, next time.Time) error
+}
+
+// MissionNotifier delivers mission budget notices, team notices, or both.
 type MissionNotifier struct {
 	Notices  MissionNotices
+	Teams    TeamNotices
 	People   MissionPeople
 	Mail     Mailer
 	Channels ChannelSender
@@ -50,7 +63,7 @@ func (n *MissionNotifier) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := n.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			n.log().Warn("mission budget notices: tick failed", "err", err)
+			n.log().Warn("mission notices: tick failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -62,9 +75,25 @@ func (n *MissionNotifier) Run(ctx context.Context) {
 
 // RunOnce delivers the notices due now.
 func (n *MissionNotifier) RunOnce(ctx context.Context) error {
-	due, err := n.Notices.ClaimMissionBudgetNotices(ctx, batchSize, lease, n.now())
-	if err != nil {
-		return fmt.Errorf("claim mission budget notices: %w", err)
+	var due []missionNotice
+	var failures []error
+	if n.Notices != nil {
+		items, err := n.Notices.ClaimMissionBudgetNotices(ctx, batchSize, lease, n.now())
+		if err != nil {
+			failures = append(failures, fmt.Errorf("claim mission notices: %w", err))
+		}
+		for _, item := range items {
+			due = append(due, n.budgetNotice(item))
+		}
+	}
+	if n.Teams != nil {
+		items, err := n.Teams.ClaimMissionTeamNotices(ctx, batchSize, lease, n.now())
+		if err != nil {
+			failures = append(failures, fmt.Errorf("claim mission team notices: %w", err))
+		}
+		for _, item := range items {
+			due = append(due, n.teamNotice(item))
+		}
 	}
 	for _, item := range due {
 		outcome := n.deliver(ctx, item)
@@ -72,29 +101,43 @@ func (n *MissionNotifier) RunOnce(ctx context.Context) error {
 			n.Outcome(outcome)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
-func (n *MissionNotifier) deliver(ctx context.Context, item agentstore.MissionBudgetNotice) string {
+func (n *MissionNotifier) budgetNotice(item agentstore.MissionBudgetNotice) missionNotice {
+	subject, body := missionMessage(item)
+	return missionNotice{missionID: item.MissionID, accountID: item.AccountID, orgID: item.OrgID, url: item.ReviewURL,
+		key: fmt.Sprintf("mission-budget-%s-%d", item.MissionID, item.BudgetCents), channelKey: fmt.Sprintf("mission-budget-channel-%s-%d", item.MissionID, item.BudgetCents),
+		rule: "Mission " + item.Title + " needs a budget decision", subject: subject, body: body, waiting: item.Waiting, channelsNotified: item.ChannelsNotified,
+		mark: func(ctx context.Context, now time.Time) error {
+			return n.Notices.MarkMissionBudgetNoticeChannels(ctx, item, now)
+		},
+		finish: func(ctx context.Context, state, lastError string, now time.Time) error {
+			return n.Notices.FinishMissionBudgetNotice(ctx, item, state, lastError, now)
+		},
+		retry: func(ctx context.Context, cause string, next time.Time) error {
+			return n.Notices.RetryMissionBudgetNotice(ctx, item, cause, next, maxAttempts)
+		}}
+}
+
+func (n *MissionNotifier) deliver(ctx context.Context, item missionNotice) string {
 	now := n.now()
-	if !item.Waiting {
-		// Raised, cancelled or ended: there is nothing left to decide.
+	if !item.waiting {
+		// Decided, or the mission ended: there is nothing left to do.
 		return n.finish(ctx, item, agentstore.MissionNoticeSkipped, "")
 	}
-	subject, body := missionMessage(item)
-	if n.Channels != nil && !item.ChannelsNotified {
-		if chans, err := n.People.NotificationChannelsForAgentApproval(ctx, item.AccountID, item.OrgID); err != nil {
-			n.log().Warn("mission budget notices: list channels", "mission_id", item.MissionID, "err", err)
+	if n.Channels != nil && !item.channelsNotified {
+		if chans, err := n.People.NotificationChannelsForAgentApproval(ctx, item.accountID, item.orgID); err != nil {
+			n.log().Warn("mission notices: list channels", "mission_id", item.missionID, "err", err)
 		} else {
 			if len(chans) > 0 {
 				n.Channels.SendToChannels(ctx, chans, alertchannels.Message{Event: alertchannels.EventFire,
-					RuleName: "Mission " + item.Title + " needs a budget decision", Summary: body, DashboardURL: item.ReviewURL, OccurredAt: now,
-					DedupKey:       fmt.Sprintf("mission-budget-%s-%d", item.MissionID, item.BudgetCents),
-					IdempotencyKey: fmt.Sprintf("mission-budget-channel-%s-%d", item.MissionID, item.BudgetCents), Severity: "warning",
+					RuleName: item.rule, Summary: item.body, DashboardURL: item.url, OccurredAt: now,
+					DedupKey: item.key, IdempotencyKey: item.channelKey, Severity: "warning",
 					Footer: "You receive this because this channel gets approval requests from agents in a Gregale account. Change it with `gregale mcp approval-channels`."}, now)
 			}
-			if err := n.Notices.MarkMissionBudgetNoticeChannels(ctx, item, now); err != nil {
-				n.log().Warn("mission budget notices: mark channels", "mission_id", item.MissionID, "err", err)
+			if err := item.mark(ctx, now); err != nil {
+				n.log().Warn("mission notices: mark channels", "mission_id", item.missionID, "err", err)
 			}
 		}
 	}
@@ -109,8 +152,7 @@ func (n *MissionNotifier) deliver(ctx context.Context, item agentstore.MissionBu
 		return n.finish(ctx, item, agentstore.MissionNoticeSkipped, "no recipient with a verified email")
 	}
 	for _, r := range recipients {
-		key := fmt.Sprintf("mission-budget-%s-%d-%s", item.MissionID, item.BudgetCents, r.ID)
-		if err := n.Mail.SendEmail(ctx, r.Email, subject, body, key); err != nil {
+		if err := n.Mail.SendEmail(ctx, r.Email, item.subject, item.body, item.key+"-"+r.ID); err != nil {
 			return n.retry(ctx, item, err)
 		}
 	}
@@ -119,10 +161,10 @@ func (n *MissionNotifier) deliver(ctx context.Context, item agentstore.MissionBu
 
 // recipients are the owners and admins of the mission's organization, or
 // the account without one, with a verified email.
-func (n *MissionNotifier) recipients(ctx context.Context, item agentstore.MissionBudgetNotice) ([]state.Account, error) {
-	ids := []string{item.AccountID}
-	if item.OrgID != "" {
-		members, err := n.People.ListOrgMembers(ctx, item.OrgID)
+func (n *MissionNotifier) recipients(ctx context.Context, item missionNotice) ([]state.Account, error) {
+	ids := []string{item.accountID}
+	if item.orgID != "" {
+		members, err := n.People.ListOrgMembers(ctx, item.orgID)
 		if err != nil {
 			return nil, err
 		}
@@ -161,18 +203,18 @@ func missionMessage(item agentstore.MissionBudgetNotice) (string, string) {
 	return subject, body
 }
 
-func (n *MissionNotifier) finish(ctx context.Context, item agentstore.MissionBudgetNotice, outcome, reason string) string {
-	if err := n.Notices.FinishMissionBudgetNotice(ctx, item, outcome, reason, n.now()); err != nil {
-		n.log().Warn("mission budget notices: finish", "mission_id", item.MissionID, "err", err)
+func (n *MissionNotifier) finish(ctx context.Context, item missionNotice, outcome, reason string) string {
+	if err := item.finish(ctx, outcome, reason, n.now()); err != nil {
+		n.log().Warn("mission notices: finish", "mission_id", item.missionID, "err", err)
 		return OutcomeFailed
 	}
 	return outcome
 }
 
-func (n *MissionNotifier) retry(ctx context.Context, item agentstore.MissionBudgetNotice, cause error) string {
-	n.log().Warn("mission budget notices: deliver", "mission_id", item.MissionID, "err", cause)
-	if err := n.Notices.RetryMissionBudgetNotice(ctx, item, cause.Error(), n.now().Add(retryDelay), maxAttempts); err != nil {
-		n.log().Warn("mission budget notices: retry", "mission_id", item.MissionID, "err", err)
+func (n *MissionNotifier) retry(ctx context.Context, item missionNotice, cause error) string {
+	n.log().Warn("mission notices: deliver", "mission_id", item.missionID, "err", cause)
+	if err := item.retry(ctx, cause.Error(), n.now().Add(retryDelay)); err != nil {
+		n.log().Warn("mission notices: retry", "mission_id", item.missionID, "err", err)
 	}
 	return OutcomeFailed
 }

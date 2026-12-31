@@ -661,6 +661,35 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	if sb.failNextPush.Load() {
 		t.Fatal("the push never failed: the test did not test a retry")
 	}
+	// What could not be read syncs once it can be.
+	if os.Geteuid() != 0 {
+		writeFiles(t, local, map[string]string{"locked.txt": "l"})
+		waitFor("the file to lock", hasFile(filepath.Join(remote, "app/locked.txt"), "l"))
+		locked, shut := filepath.Join(local, "locked2.txt"), filepath.Join(local, "shut")
+		for p, mk := range map[string]func(string) error{
+			locked: func(p string) error { return os.WriteFile(p, []byte("l"), 0) },
+			shut:   func(p string) error { return os.Mkdir(p, 0) },
+		} {
+			if err := mk(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeFiles(t, local, map[string]string{"f.txt": "beside locked ones"})
+		waitFor("the edit beside locked files", hasFile(filepath.Join(remote, "app/f.txt"), "beside locked ones"))
+		if err := os.Chmod(locked, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		waitFor("the unlocked file", hasFile(filepath.Join(remote, "app/locked2.txt"), "l"))
+		if err := os.Chmod(shut, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		waitFor("the opened directory", func() bool {
+			info, err := os.Stat(filepath.Join(remote, "app/shut"))
+			return err == nil && info.IsDir()
+		})
+		writeFiles(t, shut, map[string]string{"in.txt": "in"})
+		waitFor("a file saved in the opened directory", hasFile(filepath.Join(remote, "app/shut/in.txt"), "in"))
+	}
 	// Deleting many files is held, while other changes keep syncing; a
 	// one-time sync with --allow-deletes then makes the deletes.
 	writeFiles(t, local, bulkFiles("bulk", 30))

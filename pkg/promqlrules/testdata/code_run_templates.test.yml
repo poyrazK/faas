@@ -32,6 +32,38 @@ tests:
               description: "schedd's template capture loop has not held a ready node24 template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
               runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
 
+  - name: a networked template that never becomes ready warns by itself
+    interval: 1m
+    input_series:
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="node24"}
+        values: 1x40
+      - series: schedd_execution_networked_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="node24"}
+        values: 0x40
+      - series: schedd_execution_networked_template_ready{job="schedd-compute",instance="bhs-3:9102",runtime="node24"}
+        values: 0 0 0 1x37
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: FaasExecutionTemplateNotReady
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FaasExecutionNetworkedTemplateNotReady
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: FaasExecutionNetworkedTemplateNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: schedd
+              family: code_run_templates
+              public_status: internal
+              job: schedd-compute
+              instance: "bhs-2:9102"
+              runtime: node24
+            exp_annotations:
+              summary: "No ready networked code-run template for node24 on bhs-2:9102"
+              description: "schedd's template capture loop has not held a ready networked node24 template on this node for 30 minutes, so runs that name hosts cold boot. Check schedd's journal for execution template publication failed with networked=true."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutionnetworkedtemplatenotready"
+
   # ADR-171 amendments 5 and 6: a ready template that no run restores from.
   - name: a ready template with only cold boots warns; one that serves restores, a busy shape mix below the floor, and a template not ready do not
     interval: 1m

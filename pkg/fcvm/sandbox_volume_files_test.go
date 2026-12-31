@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/ext4read"
 	"github.com/onebox-faas/faas/pkg/guestdisk"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -183,6 +186,20 @@ func TestWriteVolumeFilesThatFail(t *testing.T) {
 	}
 }
 
+// smallVolumes gives new volumes a filesystem of 16 MiB: full soon.
+func smallVolumes(v *SandboxVolumes) {
+	run := v.run
+	v.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if strings.Contains(name, "mkfs") || strings.Contains(name, "mke2fs") {
+			args = append(slices.Clone(args), "16M")
+		}
+		if strings.Contains(name, "resize2fs") {
+			return nil, nil
+		}
+		return run(ctx, name, args...)
+	}
+}
+
 // A file that does not fit is left out; those that fit are in the version.
 func TestWriteFilesToAFullVolume(t *testing.T) {
 	ctx := context.Background()
@@ -191,17 +208,7 @@ func TestWriteFilesToAFullVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := v.run
-	v.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if strings.Contains(name, "mkfs") || strings.Contains(name, "mke2fs") {
-			// A filesystem of 16 MiB in the volume's file: full soon.
-			args = append(slices.Clone(args), "16M")
-		}
-		if strings.Contains(name, "resize2fs") {
-			return nil, nil
-		}
-		return run(ctx, name, args...)
-	}
+	smallVolumes(v)
 	big := bytes.Repeat([]byte{7}, 7<<20)
 	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/a", []byte("fits")), upload("b", "/big1", big),
 		upload("c", "/big2", big), upload("d", "/d", []byte("fits too"))))
@@ -217,6 +224,35 @@ func TestWriteFilesToAFullVolume(t *testing.T) {
 	}
 	if _, err := fs.Stat(ctx, "/big2"); !errors.Is(err, ext4read.ErrNotFound) {
 		t.Fatalf("the refused file is there: %v", err)
+	}
+	noEditLeft(t, v)
+}
+
+// A delete is made on a volume that took no more uploads, and one after it
+// has its room.
+func TestDeleteOnAFullVolume(t *testing.T) {
+	ctx := context.Background()
+	v := fileVolumes(t)
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	smallVolumes(v)
+	big := bytes.Repeat([]byte{7}, 7<<20)
+	if _, _, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/old", big))); err != nil {
+		t.Fatal(err)
+	}
+	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("v1", "v2", upload("b", "/b", append(big, big...)), upload("c", "/c", append(big, big...)), upload("d", "/d", big[:1]),
+		SandboxVolumeFile{UploadID: "e", Operation: api.SandboxVolumeDeleteFile, Path: "/old"}, upload("f", "/f", big)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"b": volumeFileFull, "c": volumeFileFull, "d": volumeFileFull}; !maps.Equal(refused, want) {
+		t.Fatalf("refused = %v", refused)
+	}
+	fs := readVersion(t, store, "v2")
+	if _, err := fs.Stat(ctx, "/old"); !errors.Is(err, ext4read.ErrNotFound) || !bytes.Equal(versionFile(t, fs, "/f"), big) {
+		t.Fatalf("after the delete: %v", err)
 	}
 	noEditLeft(t, v)
 }
@@ -313,5 +349,67 @@ func TestWriteFilesToAnUnreadablePath(t *testing.T) {
 		if err := v.Remove(w.AccountID, scratch); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// adr: 20261228053000 amendment 1 — uploads, moves, deletes and directories of
+// one version happen in order; one that cannot be made fails alone and says
+// why.
+func TestChangeVolumeFiles(t *testing.T) {
+	ctx := context.Background()
+	v := fileVolumes(t)
+	store, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, refused, err := v.WriteFiles(ctx, store, volumeWrite("", "v1", upload("a", "/a", []byte("a")), upload("x", "/dir/sub/x", []byte("x")),
+		upload("y", "/old/y", []byte("y")), upload("s", "/same", []byte("1")))); err != nil || len(refused) != 0 {
+		t.Fatal(refused, err)
+	}
+	remove := func(id, p string, recursive bool) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeDeleteFile, Path: p, Recursive: recursive}
+	}
+	move := func(id, from, to string) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeMoveFile, Path: from, ToPath: to}
+	}
+	mkdir := func(id, p string) SandboxVolumeFile {
+		return SandboxVolumeFile{UploadID: id, Operation: api.SandboxVolumeMakeDirectory, Path: p}
+	}
+	_, refused, err := v.WriteFiles(ctx, store, volumeWrite("v1", "v2",
+		move("1", "/a", "/new/b"), upload("2", "/a", []byte("a2")), // the name is free again
+		remove("3", "/old", false), remove("4", "/old", true), mkdir("5", "/old"),
+		move("6", "/dir/sub", "/dir/renamed"), move("7", "/dir/renamed", "/top"), move("8", "/none", "/n"), move("9", "/a", "/new/b"),
+		remove("10", "/none", true), mkdir("11", "/a/b"), upload("12", "/same", []byte("2"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"3": volumeFileNotEmpty, "7": volumeFileMoveDir, "8": volumeFileMissing, "9": volumeFileExists, "10": volumeFileMissing, "11": volumeFileParent}
+	if !maps.Equal(refused, want) {
+		t.Fatalf("refused = %v, want %v", refused, want)
+	}
+	noEditLeft(t, v)
+	fs := readVersion(t, store, "v2")
+	for p, data := range map[string]string{"/new/b": "a", "/a": "a2", "/dir/renamed/x": "x"} {
+		if got := versionFile(t, fs, p); string(got) != data {
+			t.Errorf("%s = %q, want %q", p, got, data)
+		}
+	}
+	if left, _, err := fs.Entries(ctx, "/old", "", 10); err != nil || len(left) != 0 {
+		t.Errorf("/old = %v, %v", left, err)
+	}
+	// What a comparison of the two says, one byte rewritten in place among it.
+	var changes []string
+	whole, err := ext4read.Diff(ctx, readVersion(t, store, "v1"), fs, "/", 1000, time.Now().Add(time.Minute), func(c ext4read.Change) bool {
+		changes = append(changes, c.Path)
+		return true
+	})
+	if want := []string{"/a", "/dir/renamed", "/dir/sub", "/new", "/old/y", "/same"}; err != nil || !whole || !slices.Equal(changes, want) {
+		t.Errorf("changes = %v, %v, %v; want %v", changes, whole, err, want)
+	}
+
+	// All refused: no version.
+	b, refused, err := v.WriteFiles(ctx, store, volumeWrite("v2", "v3", remove("1", "/none", false)))
+	if err != nil || len(refused) != 1 || b.Manifest.ID != "" {
+		t.Fatalf("nothing to change = %+v, %v, %v", b, refused, err)
 	}
 }

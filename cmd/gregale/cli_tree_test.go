@@ -17,7 +17,7 @@ var cliTreeVerbs = []string{
 	"pause", "resume", "cancel", "retry", "wait", "watch", "logs", "diff", "doctor", "status",
 	"promote", "rollback", "purge", "rotate", "approve", "reject", "join", "leave", "explain",
 	"replay", "recover", "scale", "park", "wake", "wake-ahead", "restart", "rename", "restore",
-	"exec", "cp", "port-forward", "run", "publish", "send", "deliver", "receive", "peek", "ack",
+	"exec", "cp", "port-forward", "ssh", "run", "publish", "send", "deliver", "receive", "peek", "ack",
 	"apply", "check", "verify", "setup", "sync", "connect", "disconnect", "link", "advance",
 	"simulate", "hide", "prune", "reorder", "serve", "call", "complete", "read", "render", "respond",
 	"resolve", "audit", "accept", "deploy", "suppress",
@@ -67,6 +67,8 @@ var cliTreeVerbs = []string{
 	"deny",
 	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
 	"rewind",
+	// choose: make another candidate of a fan-out its winner (ADR-20261224162000).
+	"choose",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
@@ -89,8 +91,8 @@ var cliTreeReadNouns = []string{
 	// `agent trace settings` shows where agents send their traces and what is
 	// left of the month (ADR-20261228150000).
 	"settings",
-	// `market calls`, `listings`, `earnings` and `publisher` (ADR-20261224104108).
-	"calls", "listings", "earnings", "publisher",
+	// `market calls`, `listings`, `earnings`, `profit` and `publisher` (ADR-20261224104108).
+	"calls", "listings", "earnings", "profit", "publisher",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
@@ -114,20 +116,28 @@ var cliTreeReadNouns = []string{
 	"participants", "feed",
 	// `agent questions` lists what a site's agent was asked (ADR-20261223163000).
 	"questions",
+	// `release notes` lists what a release brought (ADR-20261225190000).
+	"notes",
+	// `release notes-delivery` shows where notes go (ADR-20261229180000).
+	"notes-delivery",
+	// `release migrations` shows what a release's SQL migrations can break
+	// (ADR-20261227090000).
+	"migrations",
 }
 
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
 	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
-	"open-pr", "port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
+	"open-pr", "port-forward", "remote-control", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
-	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
+	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
+	"notes-delivery",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's

@@ -29,7 +29,7 @@ A rule can match on:
 | Field | Matches |
 |---|---|
 | `exception_type` | the exact exception type |
-| `source_kind` | `exception`, `http`, `runtime` or `worker` |
+| `source_kind` | `exception`, `http`, `runtime`, `worker` or `browser` |
 | `route_prefix` | a route and the paths under it: `/exports` matches `/exports/42`, not `/export-service` |
 | `source_path_prefix` | any application frame under a source directory, using mapped paths when [source maps](issues-source-maps.md) are on |
 | `tag` | an exact reported tag, such as `component=payments` |

@@ -126,6 +126,8 @@ type Handler struct {
 	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
 	AgentContextPins AgentContextPinner
 	contextRenders   contextRenders
+	nearestRules     nearestRules
+	storedRuns       runMemory[storedRun]
 	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
@@ -790,6 +792,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
+	// ADR 20261027132936: a billable call the provider received settles
+	// even when its answer never comes back.
+	var requestSent atomic.Bool
 	var unsettled atomic.Bool
 	defer func() {
 		h.Metrics.DecInFlight(metricIntegrationID)
@@ -797,7 +802,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Its settlement failed; the lost call sweep settles it.
 			return
 		}
-		h.releaseLease(ctx, integration.ID, decision.LeaseID)
+		// A call answered from the cache or refused here costs the account none
+		// of its agent allowance.
+		h.releaseLease(ctx, integration.ID, decision.LeaseID, integration.AIAgentAllowance && !requestSent.Load())
 	}()
 	if isAgentRun {
 		if !h.checkAgentRunLoop(ctx, w, agentRun, agentRunGrant, aiReq, metricIntegrationID) {
@@ -868,9 +875,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	dependencyCtx, dependencySpan := trace.StartSpan(ctx, dependencySpanName(integration), dependencySpanAttributes(integration, appID)...)
 	defer dependencySpan.End()
-	// ADR 20261027132936: a billable call the provider received settles
-	// even when its answer never comes back.
-	var requestSent atomic.Bool
 	if aiCall != nil {
 		dependencyCtx = httptrace.WithClientTrace(dependencyCtx, &httptrace.ClientTrace{
 			WroteRequest: func(info httptrace.WroteRequestInfo) {

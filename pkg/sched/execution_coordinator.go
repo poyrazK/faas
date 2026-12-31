@@ -153,6 +153,9 @@ type ExecutionCoordinator struct {
 	fairCursor       string
 	fairClassCursors map[api.ExecutionClass]string
 	admitter         ExecutionAdmitter
+	restartNotices   *RestartNotices
+	restartNodeID    string
+	restartNodes     activeNodeLister
 }
 
 // ExecutionClaimRequestResolver supplies the trusted machine envelope for a

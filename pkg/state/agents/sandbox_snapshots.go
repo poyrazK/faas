@@ -38,6 +38,12 @@ func SandboxSnapshotKey(accountID, snapshotID string) string {
 	return sandboxSnapshotPrefix(accountID, snapshotID) + ".tar.gz"
 }
 
+// SandboxSnapshotReservationKey names the archive one reservation of a
+// snapshot writes, so an earlier reservation's late write changes nothing.
+func SandboxSnapshotReservationKey(accountID, snapshotID, reservationID string) string {
+	return sandboxSnapshotPrefix(accountID, snapshotID) + "/" + reservationID + ".tar.gz"
+}
+
 func sandboxSnapshotPrefix(accountID, snapshotID string) string {
 	return "agents/workspaces/" + accountID + "/" + snapshotID
 }
@@ -111,7 +117,7 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	// Retrying an attempt can reuse its snapshot ID after cleanup, but
 	// storage operations already started by a former reservation must have
 	// a different object key.
-	key := sandboxSnapshotPrefix(r.AccountID, r.SnapshotID) + "/" + uuid.NewString() + ".tar.gz"
+	key := SandboxSnapshotReservationKey(r.AccountID, r.SnapshotID, uuid.NewString())
 	var reserved int64
 	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
 		cancelled, err := s.q.SandboxWorkspaceCanceled(ctx, tx, sqlc.SandboxWorkspaceCanceledParams{

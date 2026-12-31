@@ -941,7 +941,7 @@ const (
 	AgentContextUsageUnused = "unused"
 	// AgentContextUsagePin: most runs read the file themselves.
 	AgentContextUsagePin = "pin"
-	// AgentContextUsageLarge: a large file sent with every injected call.
+	// AgentContextUsageLarge: a large file that calls get injected.
 	AgentContextUsageLarge = "large"
 )
 
@@ -977,7 +977,8 @@ type AgentContextFileUsage struct {
 	Runs          int64 `json:"runs"`
 	RunsInjected  int64 `json:"runs_injected"`
 	CallsInjected int64 `json:"calls_injected"`
-	// TokensSent is Tokens times CallsInjected, cached or not.
+	// TokensSent is Tokens times CallsInjected, cached or not. For a rule that
+	// joined a run, the calls after that count too.
 	TokensSent int64 `json:"tokens_sent"`
 	RunsRead   int64 `json:"runs_read"`
 	// SuccessRateUsed and SuccessRateUnused compare the runs that read the

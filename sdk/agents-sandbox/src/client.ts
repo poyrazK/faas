@@ -34,6 +34,7 @@ import {
   type VolumeVersionView,
   type VolumeView,
 } from './storage.js';
+import { VolumeFiles } from './volume-files.js';
 import {
   GregaleSandboxSession,
   requestRulesWire,
@@ -611,6 +612,36 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       v = volume(await this.#api.control<VolumeView>('GET', path));
     }
     return v;
+  }
+
+  /**
+   * Makes a named volume no session writes one of its stored versions again,
+   * and resolves once it is. The state before stays a stored version for a
+   * day, so rolling back to that undoes it.
+   */
+  async rollbackVolume(nameOrId: string, version: string, options: { wait?: boolean; timeoutMs?: number } = {}): Promise<GregaleVolume> {
+    const path = `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`;
+    const first = volume(await this.#api.control<VolumeView>('POST', `${path}/rollback`, { json: { version } }));
+    if (options.wait === false || !first.copyFromVersion) return first;
+    const timeout = options.timeoutMs ?? 300_000;
+    const deadline = Date.now() + timeout;
+    let v = first;
+    for (let delay = 250; v.copyFromVersion; delay = Math.min(delay * 2, 2_000)) {
+      if (Date.now() >= deadline) {
+        throw new SandboxLifecycleError(`volume ${nameOrId} was not rolled back within ${timeout} ms`, { volume: nameOrId });
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      v = volume(await this.#api.control<VolumeView>('GET', path));
+    }
+    if (v.latestVersion?.id === first.latestVersion?.id) {
+      throw new SandboxLifecycleError(`version ${version} of volume ${nameOrId} could not be read; the volume is unchanged`, { volume: nameOrId });
+    }
+    return v;
+  }
+
+  /** A named volume's files, without a session. */
+  volumeFiles(nameOrId: string): VolumeFiles {
+    return new VolumeFiles(this.#api, nameOrId);
   }
 
   /** Grows a named volume while no session writes it; it never shrinks. */

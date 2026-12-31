@@ -128,10 +128,12 @@ func runAppTaskDebugHelper(args []string) int {
 		fmt.Fprintln(os.Stderr, "gregale debug: groups:", err)
 		return 126
 	}
+	// codeql[go/incorrect-integer-conversion] false-positive: guest-init is built for 64-bit targets only, where int holds every uint32.
 	if err := syscall.Setgid(int(id.GID)); err != nil {
 		fmt.Fprintln(os.Stderr, "gregale debug: gid:", err)
 		return 126
 	}
+	// codeql[go/incorrect-integer-conversion] false-positive: see Setgid above.
 	if err := syscall.Setuid(int(id.UID)); err != nil {
 		fmt.Fprintln(os.Stderr, "gregale debug: uid:", err)
 		return 126

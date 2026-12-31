@@ -2755,6 +2755,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
 						orchestrator.WithAgents(agentstore.New(pool).WithRunFanout(runFanoutSwitch(capabilityFlags)))
+						orchestrator.WithTeams(agentstore.New(pool), teamsSwitch(capabilityFlags))
 						log.Info("schedd workflow agent steps enabled — FAAS_SCHEDD_AGENT_STEPS=1")
 					}
 					loop.WithWorkflowsDispatched(true).
@@ -2872,7 +2873,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			MaxConcurrent:      executionDispatchConcurrency,
 			ExtendedConcurrent: api.ExecutionExtendedDispatchWorkers,
 			Metrics:            ops,
-		}, log).WithClaimResolver(resolver).WithAdmission(engine)
+		}, log).WithClaimResolver(resolver).WithAdmission(engine).WithRestartNotices(engine.RestartNotices(), executionNodeID, store)
 		log.Info("schedd: execution dispatch enabled", "node_id", executionNodeID, "snapshot_verifier", "storage-digest-pair")
 	}
 	var appTaskCoordinator *sched.AppTaskCoordinator

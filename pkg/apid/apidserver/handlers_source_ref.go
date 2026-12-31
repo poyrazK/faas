@@ -324,7 +324,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
-	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.manifestAgents(acct))
+	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.manifestAgents(acct, app.OrgID))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -362,7 +362,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if req.ExpectedSource != nil || reviewedFirstGit != nil {
-		rollout.AgentVersions = nil // the reviewed source's manifest was not read
+		rollout.AgentVersions, rollout.AgentTeams = nil, nil // the reviewed source's manifest was not read
 	}
 	if production != nil && (!rollout.TrafficPercentExplicit || rollout.TrafficPercent != 0 || rollout.CanaryTotalSteps != 0) {
 		api.WriteProblem(w, api.ErrSourceRefStale("production staging requires explicit zero traffic"))
@@ -534,6 +534,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		RollbackOn5xx:            rollout.RollbackOn5xx,
 		DisableStartupCPUBoost:   rollout.DisableStartupCPUBoost,
 		MCPTaskMigrationOverride: rollout.MCPTaskMigrationOverride,
+		AcceptMigrationRisks:     req.AcceptMigrationRisks,
 		CanaryPreset:             rollout.CanaryPreset,
 		CanaryStep:               rollout.CanaryStep,
 		CanaryTotalSteps:         rollout.CanaryTotalSteps,
@@ -543,6 +544,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		ReleaseCommandShell:      releaseCommand.shell,
 		Workflows:                append(json.RawMessage(nil), rollout.Workflows...),
 		AgentVersions:            rollout.AgentVersions,
+		AgentTeams:               rollout.AgentTeams,
 		Sidecars:                 append(json.RawMessage(nil), rollout.Sidecars...),
 		OverrideHealthcheck:      append(json.RawMessage(nil), rollout.OverrideHealthcheck...),
 		OverrideReadinessProbe:   append(json.RawMessage(nil), rollout.OverrideReadinessProbe...),

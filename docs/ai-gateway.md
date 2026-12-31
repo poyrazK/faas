@@ -377,7 +377,7 @@ refusals into a clear error.
 | `403 outbound_stage_not_allowed` | The caller is a preview or staging environment. The gateway serves production deployments; previews inherit the SDK settings `gregale add ai` writes, so give a stage its own provider key (a scoped secret) instead. |
 | `403 outbound_ai_model_not_allowed` | The app's guardrails do not allow this model. |
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
-| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
+| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. Under a cost cap, a larger body must name its `model` in the first 64 KiB, so put `model` before the messages. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
 | `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
 | `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
@@ -418,7 +418,11 @@ days, the request log, traces and batches 7 days, captured content and replays
 
 **Free** includes the gateway for one agent, as it becomes available to your
 account: one Claude integration on your own Anthropic key, called by your app
-at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. Cost
+at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. The
+day is in UTC. Both limits count for your account, so a new integration does
+not reset them, and a call that never reaches Claude does not count. Further
+calls that day get `429` with `X-Gregale-Outbound-Rejection:
+daily_request_limit` until the next day. Cost
 and token limits, usage, traces and budget alerts work as on paid plans.
 Content guardrails that run inside the gateway work too. Other providers,
 routes, prompts, content capture, moderation checks, access tokens and
@@ -443,7 +447,8 @@ cost more than five-minute ones. Estimates include both: `gregale ai catalog`
 shows each model's long-context tier and one-hour cache-write price, and
 your own price list can set them per model, for example
 `--price model=claude,input=3,output=15,cache-write-1h=6,long-context=200000:200:150`
-(above 200,000 input tokens, input costs 2x and output 1.5x).
+(above 200,000 input tokens, input costs 2x and output 1.5x). Claude Haiku 5.5
+costs 5x for prompts above 100,000 tokens.
 
 ## Beta notes
 

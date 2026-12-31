@@ -19,6 +19,7 @@ func TestSandboxNetworkRequest(t *testing.T) {
 		name       string
 		allow      []string
 		deny       []string
+		reportOnly bool
 		clearRules bool
 		creds      []api.SandboxCredential
 		clearCreds bool
@@ -30,11 +31,14 @@ func TestSandboxNetworkRequest(t *testing.T) {
 		{name: "clear rules", clearRules: true, want: `{"network":{"mode":""}}`},
 		{name: "credentials only", creds: cred, want: `{"credentials":[{"env":"T","hosts":["github.com"],"value":"v"}]}`},
 		{name: "clear credentials", clearCreds: true, want: `{"credentials":[]}`},
+		{name: "report only", allow: []string{"github.com"}, reportOnly: true,
+			want: `{"network":{"mode":"","allow":["github.com"],"enforcement":"report"}}`},
+		{name: "report without rules", reportOnly: true, refused: true},
 		{name: "nothing", refused: true},
 		{name: "clear and allow", allow: []string{"a.example"}, clearRules: true, refused: true},
 		{name: "clear and credential", creds: cred, clearCreds: true, refused: true},
 	} {
-		req, problem := main.SandboxNetworkRequest(tc.allow, tc.deny, tc.clearRules, tc.creds, tc.clearCreds)
+		req, problem := main.SandboxNetworkRequest(tc.allow, tc.deny, tc.reportOnly, tc.clearRules, tc.creds, tc.clearCreds)
 		if tc.refused {
 			if problem == "" {
 				t.Errorf("%s: accepted %+v", tc.name, req)

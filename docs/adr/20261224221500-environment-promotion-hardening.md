@@ -65,3 +65,18 @@ weakest one:
   atomic path.
 - The tiers do not change here. Beta needs a release, a production journey and
   an owner decision.
+
+## Amendment 1 (2026-12-29): resume from the record
+
+Decision 2 let only the caller that still held the `promotion_token` and the
+idempotency key resume. The CLI derives its key from the token and keeps
+neither, so an interrupted CLI promotion could only be rolled back.
+
+`POST .../promotions/{promotion}/resume` (`gregale environment resume`)
+finishes a promotion from its stored record. It rebuilds the plan and requires
+the promotion hash that was admitted, so a changed release, configuration or
+backup policy refuses it. A target that needs an approval had it consumed at
+admission, for the same identity, so a resume asks for none. It is refused
+while the promotion may still be running (two minutes without a checkpoint),
+after a rollback, and for a promotion with a health policy, which the health
+worker finishes. Resuming a succeeded promotion returns it.

@@ -595,11 +595,22 @@ A deploy stage after a build is the main use, but a definition with a `workflow`
 no secrets, because any start of the workflow would then get them. That changes to:
 
 - Such a definition may have `secrets`. Only a run that a trigger with `allow_secrets` started
-  may start it, with the three checks above made when that stage starts.
+  may start it. The trigger is read before the first stage, and the three checks above are made
+  when the stage with secrets starts, because earlier stages take time. A newer commit then
+  cancels the run, and its own pipeline deploys instead.
 - Any other start of the workflow (by hand, an event, a webhook, its own schedule) fails before
   its first stage, so no half of a pipeline runs.
-- A stage with secrets must work on the event's commit, or files made from it (amendment 11).
+- **A stage with secrets checks out the event's commit itself.** It takes no artifact, snapshot
+  or outputs of another stage. The first version of this amendment allowed files made from the
+  commit. That is not safe: saving a definition without secrets, or the workflow, takes no
+  `secrets:read`, so a credential without it could change the build stage and put its own script
+  into the files that the deploy stage runs. A deploy stage therefore builds what it deploys, or
+  fetches a build by commit from a registry. Passing files on would need the trigger to pin
+  the whole pipeline.
+- **No stage can use the files of a stage with secrets.** Its logs would show them to readers
+  without `secrets:read`.
 - It cannot set `reuse`, which already refuses secrets.
+- Checking a workflow with such a stage needs `secrets:read`.
 
 ### Delivery
 
@@ -607,8 +618,12 @@ Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
 
 1. `allow_secrets` for single jobs: column, API, CLI, checks, audit event, guide.
 2. Secrets in pipeline stages.
-3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. Until
-   then it leaves such steps out.
+3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. The
+   workflow does not say where they are stored, so the person names the place with
+   `--secrets PROJECT/ENVIRONMENT`. Without it the import leaves such steps out. In the job a
+   secret is the variable `JOB_SECRET_NAME`, so one named `PATH` replaces nothing. The printed
+   trigger has `--no-pull-requests --allow-secrets`. A step with GitHub's own `GITHUB_TOKEN` stays
+   out, as only GitHub's runners get that token.
 
 The column has a default, so an older release ignores it. The older one still refuses a
 definition with secrets, so a mixed deployment fails closed.

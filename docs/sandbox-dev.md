@@ -66,8 +66,16 @@ your directory as it makes them, and yours reach the agent.
 
 ## What is not synced
 
-`.git`, `node_modules/`, `.venv/` and everything your `.gitignore` and
-`.gregaleignore` files match stay on their side. So install dependencies
+`.git`, `node_modules/`, `.venv/` and everything Git ignores stay on their
+side. That includes the `.gitignore` files in the folders above, up to the top
+of the repository, `.git/info/exclude` and your global ignore file. To skip
+files Git keeps, list them in a `.gregaleignore` file, in any folder. If you
+name a folder that is itself ignored, it is synced.
+
+A file Git tracks is synced even when an ignore file names it (you added it with
+`git add -f`), unless `.gregaleignore` names it too.
+
+So install dependencies
 inside the sandbox, as the examples do. Those files are gone when the session
 closes. To keep them between runs, keep the session:
 
@@ -80,6 +88,37 @@ The first command prints the ID to use in the second. A session you pass with
 `--session` is never closed for you. Close it with
 `gregale sandbox session delete <id>`.
 
+## Commits
+
+`.git` itself is not synced. When the sandbox can fetch your repository from
+its `origin`, it starts from your commit and follows yours after each sync.
+Commits made in the sandbox stay there, unless you add `--commits`:
+
+```sh
+gregale sandbox dev . --commits --preset claude-code --network web
+gregale sandbox session sync $SANDBOX_ID . --commits
+```
+
+- Commits on the branch checked out in the sandbox come to a branch here,
+  `gregale/SANDBOX_ID`. Your own branch, index and remotes do not change.
+- When the sandbox cannot fetch `origin`, as with a private repository, your
+  last commit is sent from this computer, without the older history. Your Git
+  login is not sent. If that commit holds a file your ignore files keep out of
+  the sandbox, or is over 256 MB packed, only the files go and the command says
+  so.
+
+The changes are usually in your files already, as uncommitted edits. If the
+branch continues yours, the command prints the `git reset` that takes the
+commits over and keeps your files as they are. After that the next sync moves
+the sandbox on with you. If you rebase or cherry-pick the commits instead, the
+sandbox keeps its own.
+
+`--commits` needs the top directory of the repository: in a folder inside it,
+the command stops and names the directory to sync. Pass `--commits` from the first
+sync on: a sandbox that already has your files without Git does not get it
+later. `sandbox dev` does not close a sandbox that holds commits it could not
+bring, for example on another branch.
+
 ## When both sides change a file
 
 Changes to different files need nothing from you. When a text file under
@@ -91,6 +130,9 @@ Choose a rule up front with `--on-conflict local`, `remote` or `keep-both`.
 
 If the last sync cannot finish, because of a conflict or a lost connection,
 the session is left running and the command prints how to sync and close it.
+
+A file that cannot be synced does not stop the others: one you may not read, or
+one with a line break in its name. The command names it.
 
 A delete of many files on one side is held until you confirm it, so an emptied
 directory does not empty the other one.
@@ -137,8 +179,11 @@ A transfer writes or deletes only files the fork changed. A small text file edit
 in both sessions is merged when the edits are on different lines. Any other
 file both changed stops the transfer, and nothing changes until you pick a
 side with `--on-conflict from` or `--on-conflict to`. Files that merge are still
-merged then, unless you add `--merge=false`. The files pass through
-your computer and are not kept on it.
+merged then, unless you add `--merge=false`.
+
+Gregale copies the files from one sandbox to the other directly. A transfer of
+more than 50,000 files or 256 MiB of changes, or one that takes too long, passes
+through your computer instead and is not kept on it.
 
 ## Options
 
@@ -152,6 +197,7 @@ your computer and are not kept on it.
 | `--lifetime 2h` | Ends the session after this long. |
 | `--to DIR` | Syncs with a directory below `/workspace`. |
 | `--sync-only` | Runs no program, not even the one `gregale.yaml` names. |
+| `--commits` | Brings commits made in the sandbox here. See [Commits](#commits). |
 | `--git=false` | Sends the whole tree instead of letting the sandbox fetch your repository's commit from its origin. |
 
 A program runs for at most your plan's longest command time; `sandbox dev`

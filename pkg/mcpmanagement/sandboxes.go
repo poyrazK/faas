@@ -86,7 +86,7 @@ var sandboxTools = []string{
 	"gregale_create_sandbox_volume", "gregale_list_sandbox_volumes", "gregale_get_sandbox_volume",
 	"gregale_list_sandbox_volume_versions", "gregale_publish_sandbox_volume", "gregale_delete_sandbox_volume",
 	"gregale_rollback_sandbox_volume", "gregale_list_sandbox_volume_files", "gregale_read_sandbox_volume_file",
-	"gregale_write_sandbox_volume_file", "gregale_get_sandbox_volume_upload",
+	"gregale_write_sandbox_volume_file", "gregale_get_sandbox_volume_upload", "gregale_edit_sandbox_volume_files", "gregale_diff_sandbox_volume",
 	"gregale_run_sandbox_command", "gregale_list_sandbox_commands", "gregale_get_sandbox_command", "gregale_kill_sandbox_command",
 	sandboxCommandStatsTool, listSandboxEventsTool,
 	startSandboxStackTool, getSandboxStackTool, stopSandboxStackTool, waitSandboxStackTool, retrySandboxStackTool,

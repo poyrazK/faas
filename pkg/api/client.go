@@ -3013,6 +3013,15 @@ func (c *Client) RollbackProjectEnvironmentPromotion(ctx context.Context, projec
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, nil, &out, environmentRollbackHeaders(ctx))
 }
 
+// ResumeProjectEnvironmentPromotion finishes a promotion that stopped part way,
+// from its stored record. A promotion that already succeeded is returned.
+func (c *Client) ResumeProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionResponse, error) {
+	var out ProjectEnvironmentPromotionResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/resume"
+	c, ctx = c.longOperation(ctx)
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
+}
+
 // PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback is the
 // route-shaped SDK alias used by SDK coverage.
 func (c *Client) PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionStatusResponse, error) {
@@ -6197,6 +6206,11 @@ type AppRequestAnalyticsOptions struct {
 	GroupBy string
 	Status  string
 	Compare string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6220,6 +6234,12 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.Compare != "" {
 		q.Set("compare", opts.Compare)
 	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6241,6 +6261,11 @@ type AppRequestAnalyticsTimeseriesOptions struct {
 	// Bucket is 1h (the default) or 5m; the server answers 5m only for an
 	// ungrouped window of at most six recent hours, else 1h.
 	Bucket string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
 // GetAppRequestAnalyticsTimeseries returns the zero-filled request
@@ -6270,6 +6295,12 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.Bucket != "" {
 		q.Set("bucket", opts.Bucket)
+	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

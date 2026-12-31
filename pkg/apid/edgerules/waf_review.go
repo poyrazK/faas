@@ -257,9 +257,10 @@ func wafReviewEventsLeft(ctx context.Context, store state.EdgeRuleEventStore, qu
 }
 
 type wafReviewKey struct {
-	rule string
-	crs  int
-	path string
+	rule  string
+	crs   int
+	path  string
+	field string
 }
 
 type wafReviewAcc struct {
@@ -267,10 +268,11 @@ type wafReviewAcc struct {
 	clients  map[string]int
 	networks map[string]bool
 	outside  map[string]bool
+	shell    map[string]bool
 	scanner  int
 }
 
-// WAFReview groups detections by edge rule, CRS rule and review path,
+// WAFReview groups detections by edge rule, CRS rule, review path and field,
 // assesses each group and keeps the EdgeWAFReviewMaxGroups largest. It
 // sorts events newest first, in place.
 func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.EdgeRule, truncated bool) api.EdgeWAFReviewResponse {
@@ -292,19 +294,19 @@ func wafReviewAllGroups(since time.Time, events []state.EdgeRuleEvent, rules []s
 		byID[rule.ID] = rule
 	}
 	breadth := clientPathBreadth(events)
-	outside := clientsOutsideCatalog(events)
+	kinds := clientContentKinds(events)
 	groups := map[wafReviewKey]*wafReviewAcc{}
 	for _, e := range events {
-		path := reviewPath(e.Path)
+		path, field := api.EdgeWAFReviewPath(e.Path), eventField(e)
 		scanner := e.ClientIP != "" && breadth[e.ClientIP] >= api.EdgeWAFReviewScannerPaths
 		for _, crs := range slices.Compact(slices.Sorted(slices.Values(e.WAFRuleIDs))) {
-			k := wafReviewKey{rule: e.RuleID, crs: crs, path: path}
+			k := wafReviewKey{rule: e.RuleID, crs: crs, path: path, field: field}
 			acc := groups[k]
 			if acc == nil {
 				acc = newWAFReviewAcc(k, eventRule(byID, e.RuleID))
 				groups[k] = acc
 			}
-			acc.add(e, scanner, outside[e.ClientIP])
+			acc.add(e, scanner, kinds[e.ClientIP])
 		}
 	}
 	out := api.EdgeWAFReviewResponse{Since: since, Scanned: len(events), Truncated: truncated, Groups: make([]api.EdgeWAFReviewGroup, 0, len(groups))}
@@ -313,9 +315,38 @@ func wafReviewAllGroups(since time.Time, events []state.EdgeRuleEvent, rules []s
 	}
 	slices.SortFunc(out.Groups, func(a, b api.EdgeWAFReviewGroup) int {
 		return cmp.Or(cmp.Compare(b.Events, a.Events), strings.Compare(a.RuleID, b.RuleID),
-			cmp.Compare(a.CRSRuleID, b.CRSRuleID), strings.Compare(a.Path, b.Path))
+			cmp.Compare(a.CRSRuleID, b.CRSRuleID), strings.Compare(a.Path, b.Path), strings.Compare(a.Field, b.Field))
 	})
 	return out
+}
+
+// eventField is the one request field a detection matched, or "" when it
+// matched several or none is named: a detection lists where all its CRS
+// rules matched, so with two fields it does not say which rule matched
+// which.
+func eventField(e state.EdgeRuleEvent) string {
+	field := ""
+	for _, loc := range e.WAFLocations {
+		f, ok := api.EdgeWAFExclusionField(loc)
+		if !ok || (field != "" && f != field) {
+			return ""
+		}
+		field = f
+	}
+	return field
+}
+
+// suggestedExclusion limits a group's exclusion to its field and path, or
+// nil when either is not known.
+func suggestedExclusion(k wafReviewKey) *api.EdgeWAFFieldExclusion {
+	if k.field == "" {
+		return nil
+	}
+	path, ok := api.EdgeWAFExclusionPath(k.path)
+	if !ok {
+		return nil
+	}
+	return &api.EdgeWAFFieldExclusion{RuleID: k.crs, Field: k.field, Path: path}
 }
 
 // clientPathBreadth counts the distinct review paths each client was
@@ -331,7 +362,7 @@ func clientPathBreadth(events []state.EdgeRuleEvent) map[string]int {
 		if paths[e.ClientIP] == nil {
 			paths[e.ClientIP] = map[string]bool{}
 		}
-		paths[e.ClientIP][reviewPath(e.Path)] = true
+		paths[e.ClientIP][api.EdgeWAFReviewPath(e.Path)] = true
 	}
 	out := make(map[string]int, len(paths))
 	for ip, set := range paths {
@@ -340,44 +371,58 @@ func clientPathBreadth(events []state.EdgeRuleEvent) map[string]int {
 	return out
 }
 
-// clientsOutsideCatalog marks the clients that tripped what real users do
-// not in the window (ADR-831 amendment 25): a CRS rule outside the
-// false-positive catalog, or catalog rules of more than one family. Real
-// users send one kind of legitimate content (GraphQL, SQL text or HTML); an
-// attacker probing an endpoint usually trips other rules, or mixes SQL
-// injection (942100) with XSS (941160), both in the catalog.
-func clientsOutsideCatalog(events []state.EdgeRuleEvent) map[string]bool {
-	out := map[string]bool{}
-	families := map[string]string{}
+// contentKind is a set of kinds of legitimate content.
+type contentKind uint8
+
+const (
+	contentGraphQL contentKind = 1 << iota
+	contentSQL
+	contentHTML
+	contentShell
+)
+
+// clientContentKinds reads, for each client, the kinds of legitimate
+// content that explain every CRS rule it tripped in the window. None marks
+// a client that did what real users do not (ADR-831 amendment 25): it
+// tripped a rule outside the false-positive catalog, or rules no one kind
+// explains. Real users send one kind of legitimate content; an attacker
+// probing an endpoint usually trips other rules, or mixes SQL injection
+// (942100) with XSS (941160), both in the catalog.
+func clientContentKinds(events []state.EdgeRuleEvent) map[string]contentKind {
+	out := map[string]contentKind{}
 	for _, e := range events {
-		if e.ClientIP == "" || out[e.ClientIP] {
+		if e.ClientIP == "" {
 			continue
 		}
 		for _, crs := range e.WAFRuleIDs {
-			family := falsePositiveFamily(crs)
-			if seen, ok := families[e.ClientIP]; family == "" || (ok && seen != family) {
-				out[e.ClientIP] = true
-				break
+			kinds := falsePositiveKinds(crs)
+			if seen, ok := out[e.ClientIP]; ok {
+				kinds &= seen
 			}
-			families[e.ClientIP] = family
+			out[e.ClientIP] = kinds
 		}
 	}
 	return out
 }
 
-// falsePositiveFamily is the kind of legitimate content a catalog CRS rule
-// flags, or "" for a rule outside the catalog. One GraphQL client trips
-// 942190 in URLs and 932235 and 942290 in bodies; that is one family.
-func falsePositiveFamily(crs int) string {
+// falsePositiveKinds are the kinds of legitimate content a catalog CRS rule
+// flags, or none for a rule outside the catalog. One GraphQL client trips
+// 942190 in URLs and 932235 and 942290 in bodies; that is one kind. 932235
+// also flags shell commands, so the client's other rules tell which it is.
+func falsePositiveKinds(crs int) contentKind {
 	switch {
 	case api.EdgeWAFKnownFalsePositive(crs) == "":
-		return ""
-	case crs == 942190 || crs == 932235 || crs == 942290:
-		return "graphql"
+		return 0
+	case crs == 932235:
+		return contentGraphQL | contentShell
+	case crs == 942190 || crs == 942290:
+		return contentGraphQL
 	case crs == 941160:
-		return "html"
+		return contentHTML
+	case api.EdgeWAFRuleCategory(crs) == "rce":
+		return contentShell
 	}
-	return "sql"
+	return contentSQL
 }
 
 // reviewNetwork is the /24 (IPv6 /48) a client address belongs to, or the
@@ -401,20 +446,23 @@ func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 	g := api.EdgeWAFReviewGroup{
 		RuleID: k.rule, RuleName: rule.Name, CRSRuleID: k.crs, Path: k.path,
 		Category: api.EdgeWAFRuleCategory(k.crs), KnownFalsePositive: api.EdgeWAFKnownFalsePositive(k.crs),
+		Field: k.field, SuggestedExclusion: suggestedExclusion(k),
 		RequestIDs: []string{},
 	}
 	if _, ok := api.EdgeWAFEmergencyRuleIDForUUID(k.rule); ok {
-		g.Category, g.KnownFalsePositive = api.EdgeWAFEmergencyCategory, ""
+		// An emergency rule has no CRS exclusion to suggest.
+		g.Category, g.KnownFalsePositive, g.SuggestedExclusion = api.EdgeWAFEmergencyCategory, "", nil
 	}
 	if waf := rule.Action.WAF; waf != nil {
 		g.RuleMode = waf.Mode
-		g.Excluded = slices.Contains(waf.ExcludeRuleIDs, k.crs)
+		g.Excluded = slices.Contains(waf.ExcludeRuleIDs, k.crs) || (g.SuggestedExclusion != nil &&
+			slices.ContainsFunc(waf.ExcludeFields, func(x api.EdgeWAFFieldExclusion) bool { return x.Covers(*g.SuggestedExclusion) }))
 	}
-	return &wafReviewAcc{group: g, clients: map[string]int{}, networks: map[string]bool{}, outside: map[string]bool{}}
+	return &wafReviewAcc{group: g, clients: map[string]int{}, networks: map[string]bool{}, outside: map[string]bool{}, shell: map[string]bool{}}
 }
 
 // add counts one detection; events arrive newest first.
-func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner, outsideCatalog bool) {
+func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool, kinds contentKind) {
 	g := &a.group
 	g.Events++
 	switch e.Outcome {
@@ -435,8 +483,11 @@ func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner, outsideCatalog bool) 
 	if e.ClientIP != "" {
 		a.clients[e.ClientIP]++
 		a.networks[reviewNetwork(e.ClientIP)] = true
-		if outsideCatalog {
+		switch kinds {
+		case 0:
 			a.outside[e.ClientIP] = true
+		case contentShell:
+			a.shell[e.ClientIP] = true
 		}
 	}
 	if scanner {
@@ -455,7 +506,7 @@ func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 	}
 	g.TopClientPercent = top * 100 / g.Events
 	g.ScannerPercent = a.scanner * 100 / g.Events
-	g.Assessment, g.Reason = assessWAFReviewGroup(g)
+	g.Assessment, g.Reason = assessWAFReviewGroup(g, len(a.shell))
 	return g
 }
 
@@ -466,7 +517,7 @@ func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 // one endpoint look the same, and the review must not steer a customer into
 // excluding a signature an attacker is hitting (ADR-831 amendment 21). A
 // spread group stays for review, and its reason says it is spread.
-func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
+func assessWAFReviewGroup(g api.EdgeWAFReviewGroup, shellClients int) (string, string) {
 	if id, ok := api.EdgeWAFEmergencyRuleIDForUUID(g.RuleID); ok {
 		return assessWAFEmergencyGroup(g, id)
 	}
@@ -477,17 +528,17 @@ func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
 		return api.EdgeWAFReviewLikelyAttack, fmt.Sprintf("%d%% of these detections came from clients flagged on %d or more paths, as scanners are",
 			g.ScannerPercent, api.EdgeWAFReviewScannerPaths)
 	case g.KnownFalsePositive != "":
-		if missing := falsePositiveEvidenceMissing(g); missing != "" {
+		if missing := falsePositiveEvidenceMissing(g, shellClients); missing != "" {
 			return api.EdgeWAFReviewUndecided, fmt.Sprintf("CRS %d is a documented false positive (%s), but %s; "+
 				"an attacker probing one endpoint looks the same, so open the example requests, then exclude it with %s if they are legitimate",
-				g.CRSRuleID, g.KnownFalsePositive, missing, excludeCommand(g))
+				g.CRSRuleID, g.KnownFalsePositive, missing, "`"+g.ExcludeCommand()+"`")
 		}
 		return api.EdgeWAFReviewLikelyFalsePositive, fmt.Sprintf("a documented false positive (%s), from %d clients on %d networks over %s",
 			g.KnownFalsePositive, g.Clients, g.Networks, g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute))
 	case g.Clients >= api.EdgeWAFReviewMinClients && g.TopClientPercent <= 50:
 		return api.EdgeWAFReviewUndecided, fmt.Sprintf("%d clients were flagged on this path and none sent most of the detections, "+
 			"as with a false positive, but a few addresses probing one endpoint look the same; "+
-			"open the example requests, then exclude it with %s if they are legitimate", g.Clients, excludeCommand(g))
+			"open the example requests, then exclude it with %s if they are legitimate", g.Clients, "`"+g.ExcludeCommand()+"`")
 	}
 	return api.EdgeWAFReviewUndecided, "too few clients to tell; open the example requests"
 }
@@ -511,20 +562,17 @@ func assessWAFEmergencyGroup(g api.EdgeWAFReviewGroup, id string) (string, strin
 		api.EdgeWAFEmergencyRuleLabel(id), id)
 }
 
-// excludeCommand is the CLI command that excludes g's CRS rule: the review
-// offers an Exclude button only on likely false positives, so a review
-// group's reason says how to exclude it by hand.
-func excludeCommand(g api.EdgeWAFReviewGroup) string {
-	return fmt.Sprintf("`gregale edge rule waf update %s --add %d`", g.RuleID, g.CRSRuleID)
-}
-
 // falsePositiveEvidenceMissing says what a documented false positive lacks
 // before the review calls it likely and offers to exclude it, or "" (ADR-831
 // amendment 25). The catalog says which signatures real traffic trips; it
 // cannot say that this traffic is real. That takes clients spread over
 // networks and time, none of them dominant, most of them tripping nothing
-// outside the catalog.
-func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup) string {
+// outside the catalog. Shell commands also need one body or query field on
+// one path (amendments 29 and 30): text that shows them and a command
+// injection trip the same rules, and an exclusion for the whole WAF rule
+// would turn off most command-injection detection. Real text is not in a
+// header or cookie; Shellshock probes are.
+func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup, shellClients int) string {
 	switch {
 	case g.Clients < api.EdgeWAFReviewMinClients:
 		return fmt.Sprintf("only %d client(s) sent it", g.Clients)
@@ -536,58 +584,10 @@ func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup) string {
 		return fmt.Sprintf("it all arrived within %s, under %s", g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute), api.EdgeWAFReviewMinSpan)
 	case g.OtherSignatureClients*2 >= g.Clients:
 		return fmt.Sprintf("%d of its %d clients also tripped signatures outside the catalog or of another kind", g.OtherSignatureClients, g.Clients)
+	case shellClients*2 >= g.Clients && (g.SuggestedExclusion == nil || !strings.HasPrefix(g.Field, "ARGS:")):
+		return fmt.Sprintf("%d of its %d clients sent shell commands, which trip the same rules in text and in a command injection, and not in one known body or query field", shellClients, g.Clients)
 	}
 	return ""
-}
-
-// reviewPath reads id-like path segments as {id} so one endpoint's
-// detections group together.
-func reviewPath(path string) string {
-	segs := strings.Split(path, "/")
-	for i, seg := range segs {
-		if idLikeSegment(seg) {
-			segs[i] = "{id}"
-		}
-	}
-	return strings.Join(segs, "/")
-}
-
-// idLikeSegment reports a number, a UUID, hex of 16 or more characters with
-// a digit, or a token of 20 or more letters and digits that has both.
-// Segments with other characters, such as file names, are kept.
-func idLikeSegment(seg string) bool {
-	if seg == "" {
-		return false
-	}
-	if len(seg) == 36 {
-		if _, err := uuid.Parse(seg); err == nil {
-			return true
-		}
-	}
-	digits, letters, hex := 0, 0, true
-	for _, c := range seg {
-		switch {
-		case c >= '0' && c <= '9':
-			digits++
-		case c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
-			letters++
-		case c >= 'g' && c <= 'z', c >= 'G' && c <= 'Z':
-			letters++
-			hex = false
-		case c == '-' || c == '_':
-			hex = false
-		default:
-			return false
-		}
-	}
-	switch {
-	case digits == len(seg):
-		return true
-	case hex && len(seg) >= 16 && digits > 0:
-		return true
-	default:
-		return len(seg) >= 20 && digits > 0 && letters > 0
-	}
 }
 
 // POST /v1/edge-rules/{id}/waf-exclusions
@@ -632,8 +632,15 @@ func (s *Service) UpdateWAFExclusions(ctx context.Context, acct state.Account, r
 	return s.RuleResponse(acct, m.row), nil
 }
 
+// appendFieldExclusions applies req's field exclusions to cur.
+func appendFieldExclusions(cur []api.EdgeWAFFieldExclusion, req api.EdgeWAFExclusionsRequest) []api.EdgeWAFFieldExclusion {
+	return slices.DeleteFunc(slices.Concat(cur, req.AddFields), func(x api.EdgeWAFFieldExclusion) bool {
+		return slices.Contains(req.RemoveFields, x)
+	})
+}
+
 // WAFExclusionsUpdate is the update that applies req to a kind=waf rule's
-// exclude_rule_ids, keeping the rest of its action (the penalty is kept by
+// exclude_rule_ids and exclude_fields, keeping the rest of its action (the penalty is kept by
 // the update path).
 func WAFExclusionsUpdate(row state.EdgeRule, req api.EdgeWAFExclusionsRequest) (api.UpdateEdgeRuleRequest, *api.Problem) {
 	cur := row.Action.WAF
@@ -643,7 +650,7 @@ func WAFExclusionsUpdate(row state.EdgeRule, req api.EdgeWAFExclusionsRequest) (
 	if prob := req.Validate(); prob != nil {
 		return api.UpdateEdgeRuleRequest{}, prob
 	}
-	a := api.EdgeRuleWAFAction{Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes,
+	a := api.EdgeRuleWAFAction{ExcludeFields: appendFieldExclusions(cur.ExcludeFields, req), Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes,
 		GraphQLPaths: slices.Clone(cur.GraphQLPaths)}
 	for _, id := range slices.Concat(cur.ExcludeRuleIDs, req.Add) {
 		if !slices.Contains(req.Remove, id) {

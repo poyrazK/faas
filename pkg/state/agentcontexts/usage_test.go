@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
@@ -154,7 +155,57 @@ func TestUsageCountsEachFileOverTheVersionsRuns(t *testing.T) {
 			t.Errorf("%s@%d err = %v", name, version, err)
 		}
 	}
+	usageCountsRules(t, s)
 	if _, err := s.Usage(ctx, other, "frontend", 0, since); !errors.Is(err, agentcontexts.ErrNotFound) {
 		t.Errorf("another account err = %v", err)
+	}
+}
+
+// A rule counts in the runs that got it, from the call it joined.
+func usageCountsRules(t *testing.T, s *agentcontexts.Store) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "ruled", map[string]string{"instructions/a.md": "Be brief.\n",
+		"rules/sql.md": "---\npaths: ['*.sql']\n---\nUpper case.\n", "rules/never.md": "---\nwords: [mango]\n---\nNo.\n"}), "", true); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Resolve(ctx, acct, "ruled", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := []agentcontext.PinnedFile{{Package: "ruled", Version: 1, Path: "rules/sql.md"}}
+	// Run a gets the rule on its second of four calls, run b never.
+	for run, calls := range map[string][][]agentcontext.PinnedFile{"rule-a": {nil, rule, rule, rule}, "rule-b": {nil, nil}} {
+		for _, rules := range calls {
+			if err := s.RecordRead(ctx, acct, run, agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: res,
+				Package: "ruled", Version: 1, Rules: rules}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result := map[bool]string{true: api.AgentContextOutcomeSuccess, false: api.AgentContextOutcomeFailure}[run == "rule-a"]
+		if _, err := s.SetOutcome(ctx, acct, run, api.AgentContextOutcomeRequest{Result: result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err := s.Usage(ctx, acct, "ruled", 1, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]int64{"instructions/a.md": {2, 6}, "rules/sql.md": {1, 3}, "rules/never.md": {0, 0}}
+	for _, f := range u.Files {
+		w, ok := want[f.Path]
+		if !ok {
+			continue
+		}
+		delete(want, f.Path)
+		if f.Runs != 2 || f.RunsInjected != w[0] || f.CallsInjected != w[1] || f.TokensSent != w[1]*int64(f.Tokens) {
+			t.Errorf("%s = %+v, want injected %v", f.Path, f, w)
+		}
+		if f.Path == "rules/sql.md" && (f.SuccessRateUsed == nil || *f.SuccessRateUsed != 1 || f.SuccessRateUnused == nil || *f.SuccessRateUnused != 0) {
+			t.Errorf("success with and without the rule = %+v", f)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("not reported: %v", want)
 	}
 }

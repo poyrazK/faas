@@ -133,7 +133,7 @@
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { accessSync, appendFileSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -302,8 +302,9 @@ export function egressTrustArgs(path = EGRESS_CA_SPKI) {
   return /^[A-Za-z0-9+/]{43}=$/.test(hash) ? [`--ignore-certificate-errors-spki-list=${hash}`] : [];
 }
 
-// launch starts Chromium with CDP on CDP_PORT.
-function launch(profile, extra, settings = localeSettings()) {
+// launch starts Chromium with CDP on CDP_PORT, detached in a session of its own
+// when asked.
+function launch(profile, extra, settings = localeSettings(), { detached = false, env: more = {} } = {}) {
   mkdirSync(profile, { recursive: true });
   // --no-sandbox: the microVM is the sandbox, and the guest has no user
   // namespaces for Chromium's own. The background flags keep Chromium from
@@ -313,8 +314,8 @@ function launch(profile, extra, settings = localeSettings()) {
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
     ...localeArgs(settings), ...egressTrustArgs(), ...extra, 'about:blank'];
-  const env = { ...process.env, ...localeEnv(settings) };
-  return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env });
+  const env = { ...process.env, ...localeEnv(settings), ...more };
+  return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env, detached });
 }
 
 // localeSettings reads the session's locale, timezone and location from
@@ -709,18 +710,70 @@ function withinMs(p, ms) {
   return Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 }
 
+// prewarmLeftovers lists the live processes of the prewarm's Chromium, whose
+// session leader was leader: those in its session, and those that left it but
+// carry the prewarm's mark in their environment. A zombie holds no memory, so
+// it does not count. Without /proc (a developer's Mac) it knows only the group.
+function prewarmLeftovers(leader, mark) {
+  if (!existsSync('/proc/self/stat')) {
+    try {
+      process.kill(-leader, 0);
+      return [-leader];
+    } catch {
+      return [];
+    }
+  }
+  return readdirSync('/proc').filter((n) => /^\d+$/.test(n)).map(Number).filter((pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'latin1');
+      const [state, , , session] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      return !'ZX'.includes(state) && (Number(session) === leader || readFileSync(`/proc/${pid}/environ`, 'latin1').includes(mark));
+    } catch {
+      return false; // it ended meanwhile, or is another user's
+    }
+  });
+}
+
+// stopPrewarmLeftovers kills what outlived the prewarm's Chromium and fails
+// when something still runs after 5 s.
+async function stopPrewarmLeftovers(leader, mark) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const left = prewarmLeftovers(leader, mark);
+    if (left.length === 0) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`gregale-browser: processes outlived the prewarm: ${left.join(' ')}`);
+    }
+    for (const pid of left) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // It ended meanwhile.
+      }
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 // prewarm runs Chromium once and stops it, leaving its files in the page
 // cache and nothing running or written: a snapshot captured afterwards has
 // no Chromium state two restores could share (CLAUDE.md invariant 5).
+// Chromium's helpers can outlive it, so they are stopped before the profile
+// they write to is removed.
 async function prewarm() {
   const profile = profileDir();
-  const chromium = launch(profile, []);
+  const mark = `GREGALE_BROWSER_PREWARM=${randomUUID()}`;
+  const [name, value] = mark.split('=');
+  const chromium = launch(profile, [], localeSettings(), { detached: true, env: { [name]: value } });
   const exited = new Promise((r) => chromium.on('exit', r));
   const ok = await waitFor(CDP_PORT, 60);
   chromium.kill('SIGTERM');
   const killer = setTimeout(() => chromium.kill('SIGKILL'), 10_000);
   await exited;
   clearTimeout(killer);
+  await stopPrewarmLeftovers(chromium.pid, mark);
   rmSync(profile, { recursive: true, force: true });
   if (!ok) {
     console.error('gregale-browser: Chromium did not answer on its DevTools port within 60 s');
@@ -2105,6 +2158,10 @@ const FRAME_IN_VIEW = `function (page) {
   });
 }`;
 
+// SWAPPED_FRAME_MS is how long an action waits for a frame from another site
+// to load once it is in its own process.
+const SWAPPED_FRAME_MS = 5_000;
+
 // frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
 // frames a page script's contentDocument walk cannot enter. An in-process
 // one is reached through an isolated world in its frame; an out-of-process
@@ -2152,6 +2209,13 @@ export function frameIndex(cdp) {
     }
   };
   return {
+    // loaded says whether an out-of-process frame's document has loaded.
+    async loaded(frameId) {
+      await attach();
+      const r = remotes.get(frameId);
+      return !!r && cdp.send('Runtime.evaluate', { expression: "document.readyState === 'complete'", returnByValue: true }, r.session)
+        .then((v) => v.result.value === true, () => false);
+    },
     // list answers the tab's cross-origin roots, at most CROSS_FRAMES_MAX
     // and FRAME_DEPTH deep: in each session (the tab's, then each
     // out-of-process frame's), its in-process frames whose origin is not
@@ -2728,6 +2792,8 @@ export async function actOn(port, args, dialogs = null) {
     let loading = false;
     let loaded;
     let load = new Promise((r) => (loaded = r));
+    // frameLoads are the ids of the active tab's frames that are loading.
+    let frameLoads;
     // net is the tab's requests in flight since the action began, for a
     // network_idle wait (ADR-20261211201414 §5).
     const net = { inflight: new Set(), last: Date.now() };
@@ -2742,13 +2808,43 @@ export async function actOn(port, args, dialogs = null) {
           net.last = Date.now();
         });
       }
-      c.on('Page.frameStartedLoading', () => {
-        loading = true;
-      });
-      c.on('Page.loadEventFired', () => {
+      const ended = () => {
         loading = false;
         loaded();
         load = new Promise((r) => (loaded = r));
+      };
+      // A view a page changes without a reload (history.pushState) and a
+      // frame it adds start loading too, and fire no load event for the
+      // page: they end when the last loading frame stops or is removed.
+      const mine = new Set();
+      frameLoads = mine;
+      const index = frames;
+      const stopped = (id) => {
+        if (mine.delete(id) && mine.size === 0) {
+          ended();
+        }
+      };
+      c.on('Page.frameStartedLoading', (p) => {
+        mine.add(p.frameId);
+        loading = true;
+      });
+      c.on('Page.frameStoppedLoading', (p) => stopped(p.frameId));
+      c.on('Page.frameDetached', async (p) => {
+        // A frame from another site moves to its own process while it loads,
+        // and this session hears no more of it: its document is asked.
+        if (p.reason === 'swap' && mine.has(p.frameId)) {
+          for (const until = Date.now() + SWAPPED_FRAME_MS; Date.now() < until && mine.has(p.frameId);) {
+            if (await index.loaded(p.frameId)) {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        }
+        stopped(p.frameId);
+      });
+      c.on('Page.loadEventFired', () => {
+        mine.clear();
+        ended();
       });
       c.on('Network.responseReceived', (p) => {
         if (p.type === 'Document') {
@@ -2796,7 +2892,9 @@ export async function actOn(port, args, dialogs = null) {
     const settle = async (waitStart) => {
       await new Promise((r) => setTimeout(r, Math.min(waitStart, left())));
       if (loading) {
-        await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
+        let timer;
+        await Promise.race([load, new Promise((r) => (timer = setTimeout(r, left())))]);
+        clearTimeout(timer);
       }
     };
     const evaluate = (expression) => evalIn(cdp, frame, expression);
@@ -2978,7 +3076,10 @@ export async function actOn(port, args, dialogs = null) {
           if (nav.errorText) {
             throw new Error(`could not load ${args.value}: ${nav.errorText}`);
           }
-          loading = true;
+          // No loader: the URL differs only in its #fragment, so nothing loads.
+          if (nav.loaderId) {
+            loading = true;
+          }
           await settle(0);
           break;
         }
@@ -3273,6 +3374,10 @@ export async function actOn(port, args, dialogs = null) {
         listen(cdp);
         await enable(cdp);
         if ((await evaluate('document.readyState')) !== 'complete') {
+          // The page began loading before this session listened. Its main
+          // frame has the tab's id; without it a frame of the page that
+          // stops would end the wait.
+          frameLoads.add(target.id);
           loading = true;
           await settle(0);
         }

@@ -51,13 +51,52 @@ func validate(c api.AgentOutcomeCheck) error {
 	if c.WithinSec < 1 || c.WithinSec > api.AgentOutcomeCheckWithinMaxSec {
 		return fmt.Errorf("within must be from 1s to %s", api.AgentOutcomeCheckWithinMaxSec*time.Second)
 	}
-	if c.SQL == nil {
-		return errors.New("sql is required")
+	set := 0
+	for _, given := range []bool{c.SQL != nil, c.Object != nil, c.HTTP != nil} {
+		if given {
+			set++
+		}
 	}
-	if err := validateSQL(*c.SQL); err != nil {
-		return fmt.Errorf("sql: %w", err)
+	if set != 1 {
+		return errors.New("set exactly one of sql, object and http")
+	}
+	var err error
+	switch {
+	case c.SQL != nil:
+		err = validateSQL(*c.SQL)
+	case c.Object != nil:
+		err = validateObject(*c.Object)
+	case c.HTTP != nil:
+		err = validateHTTP(*c.HTTP)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.Kind(), err)
 	}
 	return nil
+}
+
+// checkReferences refuses anything in double braces that names no value of a
+// run.
+func checkReferences(text string) error {
+	for _, found := range placeholder.FindAllString(text, -1) {
+		if !reference.MatchString(found) {
+			return fmt.Errorf("%s is not one of %s", found, referenceHelp)
+		}
+	}
+	return nil
+}
+
+// sample is a key or path with every value of a run replaced by x, which is
+// what its fixed part must allow. A {{ left over is a mistyped value.
+func sample(text string) (string, error) {
+	if err := checkReferences(text); err != nil {
+		return "", err
+	}
+	out := placeholder.ReplaceAllString(text, "x")
+	if strings.Contains(out, "{{") {
+		return "", fmt.Errorf("{{ without }}: write %s", referenceHelp)
+	}
+	return out, nil
 }
 
 func validateSQL(c api.AgentOutcomeSQLCheck) error {
@@ -77,10 +116,8 @@ func validateSQL(c api.AgentOutcomeSQLCheck) error {
 		if len(p) > api.AgentOutcomeCheckParamMaxBytes || !utf8.ValidString(p) || strings.ContainsRune(p, 0) {
 			return fmt.Errorf("params[%d] must be text of at most %d bytes without NUL", i, api.AgentOutcomeCheckParamMaxBytes)
 		}
-		for _, found := range placeholder.FindAllString(p, -1) {
-			if !reference.MatchString(found) {
-				return fmt.Errorf("params[%d]: %s is not one of %s", i, found, referenceHelp)
-			}
+		if err := checkReferences(p); err != nil {
+			return fmt.Errorf("params[%d]: %w", i, err)
 		}
 	}
 	return validateParameters(c.Query, len(c.Params))
@@ -105,13 +142,23 @@ func validateParameters(query string, params int) error {
 
 // Warnings says how a check could hold without the run having done the work.
 func Warnings(c api.AgentOutcomeCheck) []string {
+	var texts []string
+	add := "add {{run.started_at}} or {{run.id}}"
+	switch {
+	case c.SQL != nil:
+		texts = c.SQL.Params
+	case c.Object != nil && !c.Object.AnyAge:
+		return nil // it must have been written after the run started
+	case c.Object != nil:
+		texts, add = []string{c.Object.Key}, "add {{run.id}} to the key, or remove any_age"
+	case c.HTTP != nil:
+		texts, add = []string{c.HTTP.Path}, "add {{run.id}} or {{run.started_at}} to the path"
+	}
 	var run, result bool
-	if c.SQL != nil {
-		for _, p := range c.SQL.Params {
-			for _, found := range placeholder.FindAllString(p, -1) {
-				if m := reference.FindStringSubmatch(found); m != nil {
-					run, result = run || m[1] != "", result || m[2] == "result"
-				}
+	for _, text := range texts {
+		for _, found := range placeholder.FindAllString(text, -1) {
+			if m := reference.FindStringSubmatch(found); m != nil {
+				run, result = run || m[1] != "", result || m[2] == "result"
 			}
 		}
 	}
@@ -119,9 +166,9 @@ func Warnings(c api.AgentOutcomeCheck) []string {
 	case run:
 		return nil
 	case result:
-		return []string{"only values of result.json tie this check to the run, and the agent chooses those; add {{run.started_at}} or {{run.id}}"}
+		return []string{"only values of result.json tie this check to the run, and the agent chooses those; " + add}
 	}
-	return []string{"this check uses no value of the run, so what an earlier run wrote could pass it; add {{run.started_at}} or {{run.id}}"}
+	return []string{"this check uses no value of the run, so what an earlier run wrote could pass it; " + add}
 }
 
 // Values are what a run offers its checks.
@@ -133,36 +180,29 @@ type Values struct {
 	Result json.RawMessage
 }
 
-// Params are the check's params with the run's values in place. The error is
-// a sentence for the owner that holds no value.
+// Params are the run's values as the check uses them: the params of a
+// statement; the key of an object and, unless its age does not matter, the
+// time the run started; or the path of a request. The error is a sentence
+// for the owner that holds no value.
 func Params(c api.AgentOutcomeCheck, v Values) ([]string, error) {
-	if c.SQL == nil {
-		return nil, nil
+	r := run{v: v, fields: map[string]map[string]json.RawMessage{"inputs": object(v.Inputs), "result": object(v.Result)}}
+	switch {
+	case c.SQL != nil:
+		return sqlParams(*c.SQL, r)
+	case c.Object != nil:
+		return objectParams(*c.Object, r)
+	case c.HTTP != nil:
+		return httpParams(*c.HTTP, r)
 	}
-	objects := map[string]map[string]json.RawMessage{"inputs": object(v.Inputs), "result": object(v.Result)}
-	out := make([]string, len(c.SQL.Params))
-	for i, p := range c.SQL.Params {
-		var failed error
-		out[i] = placeholder.ReplaceAllStringFunc(p, func(found string) string {
-			m := reference.FindStringSubmatch(found)
-			switch {
-			case m == nil:
-				failed = fmt.Errorf("params[%d]: %s names no value of a run", i, found)
-			case m[1] == "id":
-				return v.RunID
-			case m[1] == "started_at":
-				return v.StartedAt.UTC().Format(time.RFC3339Nano)
-			default:
-				text, err := scalar(objects[m[2]][m[3]])
-				if err != nil {
-					failed = fmt.Errorf("%s.%s %w", m[2], m[3], err)
-				}
-				return text
-			}
-			return ""
-		})
-		if failed != nil {
-			return nil, failed
+	return nil, nil
+}
+
+func sqlParams(c api.AgentOutcomeSQLCheck, r run) ([]string, error) {
+	out := make([]string, len(c.Params))
+	for i, p := range c.Params {
+		var err error
+		if out[i], err = r.fill(p, func(value string) (string, error) { return value, nil }); err != nil {
+			return nil, err
 		}
 		if len(out[i]) > api.AgentOutcomeCheckParamMaxBytes {
 			return nil, fmt.Errorf("params[%d] is longer than %d bytes with the run's values", i, api.AgentOutcomeCheckParamMaxBytes)
@@ -170,6 +210,49 @@ func Params(c api.AgentOutcomeCheck, v Values) ([]string, error) {
 	}
 	return out, nil
 }
+
+// run is Values with the inputs and the result decoded.
+type run struct {
+	v      Values
+	fields map[string]map[string]json.RawMessage
+}
+
+// fill puts the run's values into text. place turns each value into what
+// stands in the text, or says why the value cannot. A value is never read as
+// a placeholder itself.
+func (r run) fill(text string, place func(value string) (string, error)) (string, error) {
+	var failed error
+	out := placeholder.ReplaceAllStringFunc(text, func(found string) string {
+		m := reference.FindStringSubmatch(found)
+		if m == nil {
+			failed = fmt.Errorf("%s names no value of a run", found)
+			return ""
+		}
+		name, value, err := "run."+m[1], "", error(nil)
+		switch m[1] {
+		case "id":
+			value = r.v.RunID
+		case "started_at":
+			value = startedAt(r.v)
+		default:
+			name = m[2] + "." + m[3]
+			value, err = scalar(r.fields[m[2]][m[3]])
+		}
+		if err == nil {
+			value, err = place(value)
+		}
+		if err != nil {
+			failed = fmt.Errorf("%s %w", name, err)
+		}
+		return value
+	})
+	if failed != nil {
+		return "", failed
+	}
+	return out, nil
+}
+
+func startedAt(v Values) string { return v.StartedAt.UTC().Format(time.RFC3339Nano) }
 
 func object(raw json.RawMessage) map[string]json.RawMessage {
 	var fields map[string]json.RawMessage
@@ -197,7 +280,7 @@ func scalar(raw json.RawMessage) (string, error) {
 	return text, nil
 }
 
-// Evaluate returns why a result does not hold; nil when it does. It quotes
+// Evaluate returns why the result of an SQL check does not hold; nil when it does. It quotes
 // row counts, numbers and booleans, never another value.
 func Evaluate(c api.AgentOutcomeSQLCheck, rowCount int, hasFirst bool, first *string) []string {
 	return verifycontract.EvaluateSQL(verifycontract.SQLExpect(c.Expect), rowCount, hasFirst, first)

@@ -291,7 +291,9 @@ func (s *Session) List(ctx context.Context, dirs []string, maxEntries int) (map[
 	}
 	end := s.marker("end")
 	fmt.Fprintf(&script, "%s\n", end)
-	res, err := s.run(ctx, s.ed.debugfs, []string{"-f", "-", s.toolImage()}, script.Bytes(), runLimits{output: 64<<10 + maxEntries*600})
+	res, err := s.run(ctx, s.ed.debugfs, []string{"-f", "-", s.toolImage()}, script.Bytes(), runLimits{
+		// Each command is echoed, and each directory names itself and its parent.
+		output: 64<<10 + maxEntries*600 + script.Len() + len(dirs)*256})
 	if errors.Is(err, errOutputCap) {
 		return nil, fmt.Errorf("%w: more than %d entries", errListTooLong, maxEntries)
 	}
@@ -351,7 +353,9 @@ func parseList(body []byte) ([]DirEntry, error) {
 		if sep != "\n" && sep != "\n\n" {
 			return nil, errors.New("unrecognised listing record end")
 		}
-		if name == "." || name == ".." {
+		// A removed entry keeps its name with inode 0, or, in a directory's
+		// spare blocks, has none.
+		if name == "." || name == ".." || strings.Trim(ino, "0") == "" {
 			continue
 		}
 		kind := Other

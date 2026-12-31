@@ -229,7 +229,10 @@ SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = @run_
 
 -- name: InjectedResolutions :many
 SELECT DISTINCT resolution_id FROM agent_context_run_events
- WHERE run_id = @run_id AND kind = 'inject' AND resolution_id IS NOT NULL;
+ WHERE run_id = @run_id AND kind = 'inject' AND path = '' AND resolution_id IS NOT NULL;
+
+-- name: InjectedRules :many
+SELECT DISTINCT package, version, path FROM agent_context_run_events WHERE run_id = @run_id AND kind = 'inject' AND path <> '';
 
 -- name: UpsertOutcome :one
 INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES (@run_id, @result, @score, @note)
@@ -1179,7 +1182,9 @@ GROUP BY res.id;
 
 -- name: UsageFiles :many
 -- What the runs UsageRuns counts read and got injected, by pinned resolution
--- and file. An inject event names a resolution: it sent every pinned file.
+-- and file. An inject event without a path names a resolution: it sent every
+-- pinned file. One with a path is a rule that joined the run, which later
+-- calls get too.
 WITH picked AS MATERIALIZED (
   SELECT r.id, r.resolution_id
   FROM agent_context_resolutions res JOIN agent_context_runs r ON r.resolution_id = res.id
@@ -1191,6 +1196,13 @@ events AS MATERIALIZED (
   FROM picked p JOIN agent_context_run_events e ON e.run_id = p.id
   WHERE e.kind IN ('read', 'inject')
   GROUP BY e.run_id, e.kind, e.resolution_id, e.package, e.version, e.path),
+rules AS (
+  SELECT * FROM (
+    SELECT e.run_id, e.package, e.version, e.path, e.created_at AS last_at,
+      count(*) FILTER (WHERE e.path = '') OVER (PARTITION BY e.run_id, e.resolution_id ORDER BY e.seq DESC) AS later
+    FROM agent_context_run_events e
+    WHERE e.kind = 'inject' AND e.run_id IN (SELECT run_id FROM events WHERE kind = 'inject' AND path <> '')) j
+  WHERE j.path <> ''),
 used AS (
   SELECT e.run_id, e.package, e.version, e.path, 0::bigint AS injected, e.n AS reads, e.last_at
   FROM events e WHERE e.kind = 'read'
@@ -1199,7 +1211,9 @@ used AS (
   FROM events e
   JOIN agent_context_resolutions res ON res.id = e.resolution_id
   CROSS JOIN LATERAL jsonb_array_elements(res.body->'files') f
-  WHERE e.kind = 'inject' AND (f.value->>'pinned')::boolean),
+  WHERE e.kind = 'inject' AND e.path = '' AND (f.value->>'pinned')::boolean
+  UNION ALL
+  SELECT r.run_id, r.package, r.version, r.path, 1 + r.later, 0::bigint, r.last_at FROM rules r),
 per_run AS (
   SELECT run_id, package, version, path, sum(injected) AS injected, sum(reads) AS reads, max(last_at) AS last_at
   FROM used GROUP BY run_id, package, version, path)

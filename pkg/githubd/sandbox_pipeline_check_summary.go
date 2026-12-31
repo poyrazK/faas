@@ -27,7 +27,7 @@ func sandboxPipelineCheckVerdict(check agentstore.SandboxJobPullRequestCheck, p 
 		}
 		return title, text
 	}
-	if p == nil || check.Result == agentstore.SandboxJobPullRequestCancelled {
+	if p == nil || check.Result == agentstore.SandboxJobPullRequestCancelled || check.Result == agentstore.SandboxJobPullRequestActionRequired {
 		return title, text
 	}
 	failed := p.Failed()

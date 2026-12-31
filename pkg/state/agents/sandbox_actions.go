@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -945,7 +946,9 @@ type SandboxActionResult struct {
 
 // SandboxActionResult reads the account's session id's action seq.
 func (s *Store) SandboxActionResult(ctx context.Context, accountID, id string, seq int) (SandboxActionResult, error) {
-	if !isUUID(id) || seq < 1 {
+	// seq is an int32 column: a larger number names no action, and must not
+	// wrap to one that exists.
+	if !isUUID(id) || seq < 1 || seq > math.MaxInt32 {
 		return SandboxActionResult{}, ErrNotFound
 	}
 	row, err := s.q.GetSandboxAction(ctx, s.pool, sqlc.GetSandboxActionParams{SessionID: id, AccountID: accountID, Seq: int32(seq)})

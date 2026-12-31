@@ -153,6 +153,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		rollbackOn5xx            *bool
 		disableStartupCPUBoost   *bool
 		mcpTaskMigrationOverride bool
+		acceptMigrationRisks     bool
 		overrideFreeze           string
 		releaseAt                string
 		releaseNotify            []string
@@ -325,6 +326,14 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			mcpTaskMigrationOverride = value
+		case "accept_migration_risks":
+			b, readErr := io.ReadAll(io.LimitReader(part, 16))
+			value, parseErr := strconv.ParseBool(strings.TrimSpace(string(b)))
+			if readErr != nil || parseErr != nil {
+				api.WriteProblem(w, api.ErrValidation("accept_migration_risks must be a boolean"))
+				return
+			}
+			acceptMigrationRisks = value
 		case "override_freeze":
 			b, readErr := io.ReadAll(io.LimitReader(part, 4*api.ReleaseFreezeReasonMax+1))
 			if readErr != nil || len(b) > 4*api.ReleaseFreezeReasonMax {
@@ -529,7 +538,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	manifestApp := app
 	manifestApp.RootDir = sourceRoot
-	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct))
+	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.manifestAgents(acct, app.OrgID))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -645,6 +654,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			ActorFromIP:               middleware.ClientIP(r),
 			Workflows:                 append(json.RawMessage(nil), rollout.Workflows...),
 			AgentVersions:             rollout.AgentVersions,
+			AgentTeams:                rollout.AgentTeams,
 			Sidecars:                  append(json.RawMessage(nil), rollout.Sidecars...),
 			Reason:                    ann.Reason,
 			Tag:                       ann.Tag,
@@ -660,6 +670,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			OverrideEnv:               append(json.RawMessage(nil), rollout.OverrideEnv...),
 			OverrideMainDependsOn:     append(json.RawMessage(nil), rollout.OverrideMainDependsOn...),
 			MCPTaskMigrationOverride:  rollout.MCPTaskMigrationOverride,
+			AcceptMigrationRisks:      acceptMigrationRisks,
 			CanaryPreset:              rollout.CanaryPreset,
 			CanaryStep:                rollout.CanaryStep,
 			CanaryTotalSteps:          rollout.CanaryTotalSteps,

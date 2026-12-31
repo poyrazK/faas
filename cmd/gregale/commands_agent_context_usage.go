@@ -61,7 +61,7 @@ func printAgentContextUsage(u api.AgentContextUsage) {
 	_, _ = fmt.Fprintln(tw, "FILE\tTOKENS\tRUNS\tINJECTED\tREAD\tTOKENS SENT\tSUCCESS WITH\tWITHOUT\tFINDING")
 	for _, f := range u.Files {
 		_, _ = fmt.Fprintf(tw, "%s@%d/%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", f.Package, f.Version, f.Path, f.Tokens, f.Runs, f.RunsInjected, f.RunsRead,
-			f.TokensSent, usageRate(f.SuccessRateUsed), usageRate(f.SuccessRateUnused), usageFinding(f.Finding))
+			f.TokensSent, usageRate(f.SuccessRateUsed), usageRate(f.SuccessRateUnused), usageFinding(f))
 	}
 	_ = tw.Flush()
 	if len(u.Unanswered) > 0 {
@@ -79,14 +79,17 @@ func usageRate(r *float64) string {
 	return fmt.Sprintf("%.0f%%", *r*100)
 }
 
-func usageFinding(f string) string {
-	switch f {
+func usageFinding(f api.AgentContextFileUsage) string {
+	switch f.Finding {
 	case api.AgentContextUsageUnused:
 		return "no run used it"
 	case api.AgentContextUsagePin:
 		return "most runs read it: consider pinning it"
 	case api.AgentContextUsageLarge:
+		if !f.Pinned {
+			return "large, and sent with every call it joins"
+		}
 		return "large, and sent with every call"
 	}
-	return f
+	return f.Finding
 }

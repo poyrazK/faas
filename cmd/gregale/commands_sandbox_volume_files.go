@@ -245,7 +245,7 @@ func waitSandboxVolumeUpload(ctx context.Context, client *Client, ref string, u 
 	for u.State == api.SandboxVolumeUploadPending {
 		select {
 		case <-ctx.Done():
-			return u, fmt.Errorf("it is sent but not in the volume yet; see gregale sandbox volume get %s", ref)
+			return u, fmt.Errorf("it is not in the volume yet; see gregale sandbox volume get %s", ref)
 		case <-time.After(sandboxVolumePoll):
 		}
 		var err error

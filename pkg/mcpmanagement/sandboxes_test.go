@@ -84,7 +84,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if op != "" {
 		op = "/" + op
 	}
-	if f.syncRoutes != nil && slices.Contains([]string{"/files:manifest", "/files:fetch", "/files:sync"}, op) {
+	if f.syncRoutes != nil && slices.Contains([]string{"/files:manifest", "/files:fetch", "/files:sync", "/files:transfer"}, op) {
 		if r.Header.Get("Authorization") != "Bearer "+testSessionToken {
 			http.NotFound(w, r)
 			return

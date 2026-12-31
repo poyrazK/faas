@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -209,6 +210,11 @@ func (s *server) requestBrowserPromotionApproval(w http.ResponseWriter, r *http.
 		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid review", "provide an exact promotion token and a reason of at most 280 characters"))
 		return
 	}
+	if _, ok := promotionReviewTTL(input.ExpiresInSeconds); !ok {
+		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid review", fmt.Sprintf("expires_in_seconds must be from %d to %d",
+			int(api.PromotionReviewTTLMin.Seconds()), int(api.PromotionReviewTTLMax.Seconds()))))
+		return
+	}
 	plan, problem := s.validateProjectEnvironmentPromotionApproval(r.Context(), acct, r.PathValue("slug"), r.PathValue("environment"), input.PromotionToken)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -234,6 +240,18 @@ func (s *server) requestBrowserPromotionApproval(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusCreated, result)
 }
 
+// promotionReviewTTL is how long a review link works, and whether the
+// requested number of seconds is allowed.
+func promotionReviewTTL(seconds int) (time.Duration, bool) {
+	if seconds == 0 {
+		return api.PromotionReviewTTLDefault, true
+	}
+	if seconds < int(api.PromotionReviewTTLMin.Seconds()) || seconds > int(api.PromotionReviewTTLMax.Seconds()) {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
+}
+
 func (s *server) mintBrowserApproval(ctx context.Context, acct state.Account, plan projectEnvironmentPromotionPlan, input api.BrowserPromotionApprovalRequest) (api.BrowserPromotionApprovalResponse, error) {
 	var result api.BrowserPromotionApprovalResponse
 	source, err := s.store.ProjectEnvironmentBySlug(ctx, acct.ID, plan.ProjectID, plan.Preview.FromEnvironment)
@@ -248,9 +266,13 @@ func (s *server) mintBrowserApproval(ctx context.Context, acct state.Account, pl
 	if _, err := rand.Read(entropy); err != nil {
 		return result, err
 	}
+	ttl, ok := promotionReviewTTL(input.ExpiresInSeconds)
+	if !ok {
+		return result, state.ErrInvalidArgument
+	}
 	code := base64.RawURLEncoding.EncodeToString(entropy)
 	hash := browserApprovalCodeHash(code)
-	ticket := browserApprovalTicket{Purpose: browserApprovalPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, Project: plan.Preview.ProjectSlug, ProjectID: plan.ProjectID, FromID: source.ID, Environment: target.Slug, EnvironmentID: target.ID, PromotionToken: input.PromotionToken, Reason: input.Reason, ExpiresAt: time.Now().UTC().Add(cliAuthCodeTTL)}
+	ticket := browserApprovalTicket{Purpose: browserApprovalPurpose, ExchangeHash: hex.EncodeToString(hash), AccountID: acct.ID, Project: plan.Preview.ProjectSlug, ProjectID: plan.ProjectID, FromID: source.ID, Environment: target.Slug, EnvironmentID: target.ID, PromotionToken: input.PromotionToken, Reason: input.Reason, ExpiresAt: time.Now().UTC().Add(ttl)}
 	if grant, shared := projectaccess.From(ctx); shared {
 		ticket.OrgID, ticket.RequesterID = grant.Org.ID, grant.Actor.ID
 	}
