@@ -167,7 +167,7 @@ func TestOutreachMessagesAPIPG(t *testing.T) {
 	}
 	e.trial(e.ends)
 	var approved api.CustomerOutreachMessage
-	if e.call("POST", id+"/approve", "", http.StatusOK, &approved); approved.Status != state.CustomerOutreachStatusQueued {
+	if e.call("POST", id+"/approve", "", http.StatusOK, &approved); approved.Status != state.CustomerOutreachStatusQueued || approved.Customer == "" {
 		t.Fatalf("approved = %+v", approved)
 	}
 	e.call("POST", id+"/approve", "", http.StatusConflict, nil)

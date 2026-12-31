@@ -129,17 +129,20 @@ WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id) AND status = 'draf
 RETURNING *;
 
 -- name: GetCustomerOutreachMessage :one
-SELECT * FROM customer_outreach_messages WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id);
+SELECT sqlc.embed(m), t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.id = sqlc.arg(id) AND m.account_id = sqlc.arg(account_id);
 
 -- name: ListCustomerOutreachMessages :many
 -- Newest first, of one tenant or status when given, after the cursor.
-SELECT * FROM customer_outreach_messages
-WHERE account_id = sqlc.arg(account_id)
-  AND (sqlc.narg(tenant_id)::uuid IS NULL OR tenant_id = sqlc.narg(tenant_id)::uuid)
-  AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
+SELECT sqlc.embed(m), t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.account_id = sqlc.arg(account_id)
+  AND (sqlc.narg(tenant_id)::uuid IS NULL OR m.tenant_id = sqlc.narg(tenant_id)::uuid)
+  AND (sqlc.narg(status)::text IS NULL OR m.status = sqlc.narg(status)::text)
   AND (sqlc.narg(before_at)::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (m.created_at, m.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: ListCustomerOutreachDueAccounts :many

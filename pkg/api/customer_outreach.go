@@ -59,7 +59,7 @@ type CustomerOutreachKeyRequest struct {
 type CustomerOutreachMessage struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenant_id"`
-	// Customer is the customer's name, empty when it is no longer linked.
+	// Customer is the customer's name.
 	Customer string `json:"customer,omitempty"`
 	Trigger  string `json:"trigger"`
 	Status   string `json:"status"`

@@ -225,15 +225,8 @@ func (s *Service) ListMessages(w http.ResponseWriter, r *http.Request, acct stat
 		messages = messages[:limit]
 		out.NextBefore = messages[limit-1].ID
 	}
-	names := map[string]state.CustomerOutreachTarget{}
-	if len(messages) > 0 {
-		if names, err = store.CustomerOutreachTargets(r.Context(), acct.ID, filter.TenantID, ""); err != nil {
-			s.fail(w, r, err, "")
-			return
-		}
-	}
 	for _, m := range messages {
-		out.Messages = append(out.Messages, customers.OutreachMessage(m, names[m.TenantID].CustomerName))
+		out.Messages = append(out.Messages, customers.OutreachMessage(m))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -294,7 +287,7 @@ func (s *Service) GetMessage(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	target, linked := targets[msg.TenantID]
-	out := api.CustomerOutreachMessageDetail{CustomerOutreachMessage: customers.OutreachMessage(msg, target.CustomerName)}
+	out := api.CustomerOutreachMessageDetail{CustomerOutreachMessage: customers.OutreachMessage(msg)}
 	waiting := msg.Status == state.CustomerOutreachStatusDraft || msg.Status == state.CustomerOutreachStatusQueued
 	if waiting && msg.Attempts == 0 {
 		if out.Blocked = customers.OutreachBlocked(target, linked); out.Blocked == "" {
@@ -351,9 +344,11 @@ func (s *Service) Dismiss(w http.ResponseWriter, r *http.Request, acct state.Acc
 
 func (s *Service) decide(w http.ResponseWriter, r *http.Request, acct state.Account, store state.CustomerOutreachStore, event string,
 	do func(context.Context, string, string, time.Time) (state.CustomerOutreachMessage, error)) {
-	msg, err := message(r.Context(), store, acct, r.PathValue("message_id"))
+	found, err := message(r.Context(), store, acct, r.PathValue("message_id"))
+	var msg state.CustomerOutreachMessage
 	if err == nil {
-		msg, err = do(r.Context(), acct.ID, msg.ID, time.Now())
+		msg, err = do(r.Context(), acct.ID, found.ID, time.Now())
+		msg.CustomerName = found.CustomerName
 	}
 	if errors.Is(err, state.ErrConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Not a draft", "the message is no longer an open draft"))
@@ -364,7 +359,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	s.Host.Audit(r.Context(), event, acct.ID, map[string]any{"message_id": msg.ID, "tenant_id": msg.TenantID, "trigger": msg.Trigger})
-	httpkit.WriteJSON(w, http.StatusOK, customers.OutreachMessage(msg, ""))
+	httpkit.WriteJSON(w, http.StatusOK, customers.OutreachMessage(msg))
 }
 
 // PutStop and DeleteStop handle PUT and DELETE

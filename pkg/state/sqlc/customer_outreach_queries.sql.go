@@ -381,7 +381,9 @@ func (q *Queries) GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg Ge
 }
 
 const getCustomerOutreachMessage = `-- name: GetCustomerOutreachMessage :one
-SELECT id, account_id, tenant_id, trigger, status, reason, plan_id, cause_at, created_at, expires_at, next_attempt_at, attempts, lease_id, lease_until, claimed_at, contacted_at, finished_at, app_id, org_id, payload_sealed, stop_token_hash FROM customer_outreach_messages WHERE id = $1 AND account_id = $2
+SELECT m.id, m.account_id, m.tenant_id, m.trigger, m.status, m.reason, m.plan_id, m.cause_at, m.created_at, m.expires_at, m.next_attempt_at, m.attempts, m.lease_id, m.lease_until, m.claimed_at, m.contacted_at, m.finished_at, m.app_id, m.org_id, m.payload_sealed, m.stop_token_hash, t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.id = $1 AND m.account_id = $2
 `
 
 type GetCustomerOutreachMessageParams struct {
@@ -389,31 +391,37 @@ type GetCustomerOutreachMessageParams struct {
 	AccountID pgtype.UUID
 }
 
-func (q *Queries) GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (CustomerOutreachMessage, error) {
+type GetCustomerOutreachMessageRow struct {
+	CustomerOutreachMessage CustomerOutreachMessage
+	TenantName              string
+}
+
+func (q *Queries) GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (GetCustomerOutreachMessageRow, error) {
 	row := db.QueryRow(ctx, getCustomerOutreachMessage, arg.ID, arg.AccountID)
-	var i CustomerOutreachMessage
+	var i GetCustomerOutreachMessageRow
 	err := row.Scan(
-		&i.ID,
-		&i.AccountID,
-		&i.TenantID,
-		&i.Trigger,
-		&i.Status,
-		&i.Reason,
-		&i.PlanID,
-		&i.CauseAt,
-		&i.CreatedAt,
-		&i.ExpiresAt,
-		&i.NextAttemptAt,
-		&i.Attempts,
-		&i.LeaseID,
-		&i.LeaseUntil,
-		&i.ClaimedAt,
-		&i.ContactedAt,
-		&i.FinishedAt,
-		&i.AppID,
-		&i.OrgID,
-		&i.PayloadSealed,
-		&i.StopTokenHash,
+		&i.CustomerOutreachMessage.ID,
+		&i.CustomerOutreachMessage.AccountID,
+		&i.CustomerOutreachMessage.TenantID,
+		&i.CustomerOutreachMessage.Trigger,
+		&i.CustomerOutreachMessage.Status,
+		&i.CustomerOutreachMessage.Reason,
+		&i.CustomerOutreachMessage.PlanID,
+		&i.CustomerOutreachMessage.CauseAt,
+		&i.CustomerOutreachMessage.CreatedAt,
+		&i.CustomerOutreachMessage.ExpiresAt,
+		&i.CustomerOutreachMessage.NextAttemptAt,
+		&i.CustomerOutreachMessage.Attempts,
+		&i.CustomerOutreachMessage.LeaseID,
+		&i.CustomerOutreachMessage.LeaseUntil,
+		&i.CustomerOutreachMessage.ClaimedAt,
+		&i.CustomerOutreachMessage.ContactedAt,
+		&i.CustomerOutreachMessage.FinishedAt,
+		&i.CustomerOutreachMessage.AppID,
+		&i.CustomerOutreachMessage.OrgID,
+		&i.CustomerOutreachMessage.PayloadSealed,
+		&i.CustomerOutreachMessage.StopTokenHash,
+		&i.TenantName,
 	)
 	return i, err
 }
@@ -619,13 +627,14 @@ func (q *Queries) ListCustomerOutreachKeys(ctx context.Context, db DBTX, account
 }
 
 const listCustomerOutreachMessages = `-- name: ListCustomerOutreachMessages :many
-SELECT id, account_id, tenant_id, trigger, status, reason, plan_id, cause_at, created_at, expires_at, next_attempt_at, attempts, lease_id, lease_until, claimed_at, contacted_at, finished_at, app_id, org_id, payload_sealed, stop_token_hash FROM customer_outreach_messages
-WHERE account_id = $1
-  AND ($2::uuid IS NULL OR tenant_id = $2::uuid)
-  AND ($3::text IS NULL OR status = $3::text)
+SELECT m.id, m.account_id, m.tenant_id, m.trigger, m.status, m.reason, m.plan_id, m.cause_at, m.created_at, m.expires_at, m.next_attempt_at, m.attempts, m.lease_id, m.lease_until, m.claimed_at, m.contacted_at, m.finished_at, m.app_id, m.org_id, m.payload_sealed, m.stop_token_hash, t.name AS tenant_name FROM customer_outreach_messages m
+JOIN platform_tenants t ON t.id = m.tenant_id
+WHERE m.account_id = $1
+  AND ($2::uuid IS NULL OR m.tenant_id = $2::uuid)
+  AND ($3::text IS NULL OR m.status = $3::text)
   AND ($4::timestamptz IS NULL
-       OR (created_at, id) < ($4::timestamptz, $5::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (m.created_at, m.id) < ($4::timestamptz, $5::uuid))
+ORDER BY m.created_at DESC, m.id DESC
 LIMIT $6
 `
 
@@ -638,8 +647,13 @@ type ListCustomerOutreachMessagesParams struct {
 	RowLimit  int32
 }
 
+type ListCustomerOutreachMessagesRow struct {
+	CustomerOutreachMessage CustomerOutreachMessage
+	TenantName              string
+}
+
 // Newest first, of one tenant or status when given, after the cursor.
-func (q *Queries) ListCustomerOutreachMessages(ctx context.Context, db DBTX, arg ListCustomerOutreachMessagesParams) ([]CustomerOutreachMessage, error) {
+func (q *Queries) ListCustomerOutreachMessages(ctx context.Context, db DBTX, arg ListCustomerOutreachMessagesParams) ([]ListCustomerOutreachMessagesRow, error) {
 	rows, err := db.Query(ctx, listCustomerOutreachMessages,
 		arg.AccountID,
 		arg.TenantID,
@@ -652,31 +666,32 @@ func (q *Queries) ListCustomerOutreachMessages(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	defer rows.Close()
-	items := []CustomerOutreachMessage{}
+	items := []ListCustomerOutreachMessagesRow{}
 	for rows.Next() {
-		var i CustomerOutreachMessage
+		var i ListCustomerOutreachMessagesRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.AccountID,
-			&i.TenantID,
-			&i.Trigger,
-			&i.Status,
-			&i.Reason,
-			&i.PlanID,
-			&i.CauseAt,
-			&i.CreatedAt,
-			&i.ExpiresAt,
-			&i.NextAttemptAt,
-			&i.Attempts,
-			&i.LeaseID,
-			&i.LeaseUntil,
-			&i.ClaimedAt,
-			&i.ContactedAt,
-			&i.FinishedAt,
-			&i.AppID,
-			&i.OrgID,
-			&i.PayloadSealed,
-			&i.StopTokenHash,
+			&i.CustomerOutreachMessage.ID,
+			&i.CustomerOutreachMessage.AccountID,
+			&i.CustomerOutreachMessage.TenantID,
+			&i.CustomerOutreachMessage.Trigger,
+			&i.CustomerOutreachMessage.Status,
+			&i.CustomerOutreachMessage.Reason,
+			&i.CustomerOutreachMessage.PlanID,
+			&i.CustomerOutreachMessage.CauseAt,
+			&i.CustomerOutreachMessage.CreatedAt,
+			&i.CustomerOutreachMessage.ExpiresAt,
+			&i.CustomerOutreachMessage.NextAttemptAt,
+			&i.CustomerOutreachMessage.Attempts,
+			&i.CustomerOutreachMessage.LeaseID,
+			&i.CustomerOutreachMessage.LeaseUntil,
+			&i.CustomerOutreachMessage.ClaimedAt,
+			&i.CustomerOutreachMessage.ContactedAt,
+			&i.CustomerOutreachMessage.FinishedAt,
+			&i.CustomerOutreachMessage.AppID,
+			&i.CustomerOutreachMessage.OrgID,
+			&i.CustomerOutreachMessage.PayloadSealed,
+			&i.CustomerOutreachMessage.StopTokenHash,
+			&i.TenantName,
 		); err != nil {
 			return nil, err
 		}
