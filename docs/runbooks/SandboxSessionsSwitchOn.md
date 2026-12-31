@@ -484,7 +484,8 @@ steps include `desktop_wait`.
 `faas_sandbox_desktop_run_quiet_waits: true` (ADR-20261215080439 amendment 11)
 renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS=1` while waits are steps.
 A `wait` that ends a group then ends once the screen has held still, after
-0.8 s at least. It is safe to switch at any time: an older schedd, vmmd or
+0.8 s at least. It is safe to switch at any time: a turn already
+recorded runs as it was recorded, and an older schedd, vmmd or
 desktop image waits the whole time. It takes effect on a node once schedd,
 the node's vmmd and its desktop image have the release, and only on desktops
 started from that image. Check that a run's last `desktop_wait` step has

@@ -211,7 +211,10 @@ func pauseDesktopStepsUntilQuiet(ctx context.Context, runner sandboxTaskRunner, 
 	}
 	end := time.Now().Add(d)
 	argv := []string{sandboxDesktopCmd, "wait-quiet", "--max-ms", strconv.FormatInt(d.Milliseconds(), 10)}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, d, 1024)
+	// Its own connect time: a guest too busy to accept must not use up what
+	// the action's screenshot needs.
+	quietCtx := fcvm.WithSandboxConnectWithin(ctx, desktopQuietWaitMin)
+	res, err := runner.RunSandboxTask(quietCtx, wake.Instance, wake.SandboxID, argv, d, 1024)
 	if err == nil && !res.TimedOut && res.ExitCode == 0 {
 		return ""
 	}
