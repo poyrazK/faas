@@ -546,6 +546,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
 	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
 	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute": true,
+	"GET /v1/account/agent-charge-disputes":                                 true,
 	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
 	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
@@ -570,6 +572,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
 	"DELETE /v1/account/platform-tenants/{id}/agents-link":                   true,
 	"GET /v1/platform-tenant-self/agent-schedules":                           true,
@@ -2323,6 +2326,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
+		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "migration_check.go"),         // ADR-20261227090000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -3131,6 +3135,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
 		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "release_notes_delivery.go"),
 		filepath.Join(root, "pkg", "api", "migration_check.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
@@ -3583,6 +3588,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
+		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)

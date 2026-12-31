@@ -986,6 +986,9 @@ type Querier interface {
 	ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingRetryBatchItemParams) (ClaimReleaseEventRoutingRetryBatchItemRow, error)
 	ClaimReleaseEventRoutingRetryBatchNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchNoticeRow, error)
 	ClaimReleaseEventRoutingRetryHandlerNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryHandlerNoticeRow, error)
+	// Moving next_attempt_at forward is the lease; attempts tells a late worker
+	// that another one took over.
+	ClaimReleaseNotesSends(ctx context.Context, db DBTX, arg ClaimReleaseNotesSendsParams) ([]ReleaseNotesSend, error)
 	// ADR-20261103113952 amendment 5: record a gateway rollup batch in the
 	// transaction that applies it; 0 rows means the batch was applied before.
 	ClaimRequestAnalyticsRollupBatch(ctx context.Context, db DBTX, arg ClaimRequestAnalyticsRollupBatchParams) (int64, error)
@@ -1490,6 +1493,7 @@ type Querier interface {
 	CountReleaseEventRoutingHandlerRetryProtectedItems(ctx context.Context, db DBTX, arg CountReleaseEventRoutingHandlerRetryProtectedItemsParams) (int32, error)
 	// A summary no worker started cost nothing and does not count.
 	CountReleaseNoteSummariesSince(ctx context.Context, db DBTX, arg CountReleaseNoteSummariesSinceParams) (int64, error)
+	CountReleaseNotesWebhooks(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountReservedAPIConsumerCreditGrants(ctx context.Context, db DBTX, buyerID pgtype.UUID) (int64, error)
 	CountSavedRetentionFollowUpReturns(ctx context.Context, db DBTX, arg CountSavedRetentionFollowUpReturnsParams) (CountSavedRetentionFollowUpReturnsRow, error)
 	// A link to a deleted app reaches nothing: it neither blocks deleting the
@@ -1788,6 +1792,7 @@ type Querier interface {
 	// a denial may carry a note for the agent (ADR-20261107140000 §6). It returns
 	// the decided request for its webhook event (§4).
 	DecideAgentApproval(ctx context.Context, db DBTX, arg DecideAgentApprovalParams) (AgentApprovalRequest, error)
+	DecideAgentRunChargeDispute(ctx context.Context, db DBTX, arg DecideAgentRunChargeDisputeParams) (int64, error)
 	// Records an outcome for the request that was checked; a newer request for
 	// the key (a later requested_at) stays requested.
 	DecideStorageObjectDeletion(ctx context.Context, db DBTX, arg DecideStorageObjectDeletionParams) (int64, error)
@@ -2042,6 +2047,7 @@ type Querier interface {
 	// traffic stays quiet-paused for days, and its node sends the pause once.
 	DeleteQuietPausesBefore(ctx context.Context, db DBTX, arg DeleteQuietPausesBeforeParams) (int64, error)
 	DeleteReadinessSubscription(ctx context.Context, db DBTX, arg DeleteReadinessSubscriptionParams) (int64, error)
+	DeleteReleaseNotesDelivery(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	DeleteRoutePriorities(ctx context.Context, db DBTX, arg DeleteRoutePrioritiesParams) error
 	// Members, closeouts, captures and queued notifications cascade.
 	DeleteSavedAccountCohort(ctx context.Context, db DBTX, arg DeleteSavedAccountCohortParams) (int64, error)
@@ -3236,6 +3242,9 @@ type Querier interface {
 	FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingHandlerRetrySelectionItemParams) error
 	FinishReleaseEventRoutingReceiptWatch(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingReceiptWatchParams) (ReleaseEventRoutingReceiptWatch, error)
 	FinishReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingRetryBatchItemParams) error
+	// One statement, so a release's notes are queued once for every destination
+	// or not at all. A setting turned off meanwhile queues nothing.
+	FinishReleaseNotesSend(ctx context.Context, db DBTX, arg FinishReleaseNotesSendParams) (FinishReleaseNotesSendRow, error)
 	FinishSafeProjectSubmission(ctx context.Context, db DBTX, arg FinishSafeProjectSubmissionParams) error
 	FinishScenarioRecorderRequest(ctx context.Context, db DBTX, arg FinishScenarioRecorderRequestParams) (int64, error)
 	FinishScenarioSimulationAttempt(ctx context.Context, db DBTX, arg FinishScenarioSimulationAttemptParams) (int64, error)
@@ -3680,6 +3689,7 @@ type Querier interface {
 	GetRegressionObservation(ctx context.Context, db DBTX, arg GetRegressionObservationParams) (DebugRegressionObservation, error)
 	GetReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg GetReleaseDatabaseSwitchParams) (ReleaseDatabaseSwitch, error)
 	GetReleaseDatabaseSwitchForApp(ctx context.Context, db DBTX, arg GetReleaseDatabaseSwitchForAppParams) (ReleaseDatabaseSwitch, error)
+	GetReleaseNotesDelivery(ctx context.Context, db DBTX, appID pgtype.UUID) (AppReleaseNotesDelivery, error)
 	GetRequestAnalyticsRollupCoverage(ctx context.Context, db DBTX, appID pgtype.UUID) (GetRequestAnalyticsRollupCoverageRow, error)
 	// Exact app/account-scoped lookup, latest first when callers reuse an ID.
 	// expires_at is checked as well as received_at so plan downgrades do not
@@ -5101,6 +5111,8 @@ type Querier interface {
 	// With prefer_ready, a finished summary comes before a newer one that is
 	// still being written or that failed.
 	LatestReleaseNoteSummary(ctx context.Context, db DBTX, arg LatestReleaseNoteSummaryParams) (ReleaseNoteSummary, error)
+	// The app's newest announced release and how its channels took it.
+	LatestReleaseNotesSend(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestReleaseNotesSendRow, error)
 	// Most recently serving first (serving_ended_at, migration
 	// 20261004234807528); rows superseded before it fall back to created_at.
 	// A live 0% deployment that served before (a release demoted by `traffic
@@ -5222,6 +5234,9 @@ type Querier interface {
 	// The hosts the edge gives to the agents page. An app's other domains, and a
 	// domain its owner lost, are not in it.
 	ListAgentPageDomains(ctx context.Context, db DBTX, host pgtype.Text) ([]ListAgentPageDomainsRow, error)
+	// An account's disputes in one state, newest first, keyset-paged on
+	// (created_at, run_id).
+	ListAgentRunChargeDisputes(ctx context.Context, db DBTX, arg ListAgentRunChargeDisputesParams) ([]ListAgentRunChargeDisputesRow, error)
 	// The newest failed runs a firing agent_run_failures rule counted, for the
 	// notification.
 	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
@@ -5405,10 +5420,11 @@ type Querier interface {
 	ListBuildsAwaitingImage(ctx context.Context, db DBTX, arg ListBuildsAwaitingImageParams) ([]ListBuildsAwaitingImageRow, error)
 	// Finished runs admitted under an offer without a charge, oldest finish
 	// first. A run whose delivery failed did its work and kept its result, so it
-	// is charged like a succeeded one. A usage-priced run waits until none of its
+	// is charged like a succeeded one. A run charged for what it used waits until none of its
 	// model calls can still settle, a lost gateway host's from its lease included
 	// (ADR-20261223121730 amendment 2); one on the customer's own model key costs the
-	// seller nothing.
+	// seller nothing. A per-run price charges usage only when the outcome checks
+	// failed and the offer charges that (ADR-20261230092924).
 	ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error)
 	// Original dispatch ownership survives source lease and catalog cleanup.
 	ListCloneCheckpointMigrationAdoptionsForRetirement(ctx context.Context, db DBTX, arg ListCloneCheckpointMigrationAdoptionsForRetirementParams) ([]ProjectEnvironmentCloneMigrationAdoption, error)
@@ -7872,6 +7888,7 @@ type Querier interface {
 	OldestAnalyticsEventBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	OpenAPISandboxPartnerRun(ctx context.Context, db DBTX, arg OpenAPISandboxPartnerRunParams) (int64, error)
+	OpenAgentRunChargeDispute(ctx context.Context, db DBTX, arg OpenAgentRunChargeDisputeParams) (int64, error)
 	OpenAppConfigGuardWindow(ctx context.Context, db DBTX, arg OpenAppConfigGuardWindowParams) (int64, error)
 	// Starts a rate interval unless one is open for the meter.
 	OpenDatabaseUsage(ctx context.Context, db DBTX, arg OpenDatabaseUsageParams) error
@@ -8154,8 +8171,8 @@ type Querier interface {
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	// The tenant's charges in the period that no finalized statement bills,
-	// waived ones left out, per agent, offer revision and price. Usage-priced
-	// runs have no unit price: theirs is 0.
+	// waived ones left out, per agent, offer revision and price. Runs charged for
+	// what they used have no unit price: theirs is 0.
 	PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg PlanTenantAgentRunChargesParams) ([]PlanTenantAgentRunChargesRow, error)
 	// What a customer has at the given time (§3): the features of its plan in
 	// effect (restricted is false without a plan, or with one whose features are
@@ -8632,6 +8649,9 @@ type Querier interface {
 	PutRuntimeSecretSignature(ctx context.Context, db DBTX, arg PutRuntimeSecretSignatureParams) error
 	PutSpendCapHoldWithNotice(ctx context.Context, db DBTX, arg PutSpendCapHoldWithNoticeParams) error
 	PutTCPListenerTLSObservation(ctx context.Context, db DBTX, arg PutTCPListenerTLSObservationParams) (int64, error)
+	// One pending delivery per enabled receiver that names the event: the
+	// account's own ones, or with a tenant that tenant's.
+	QueueAgentChargeWebhooks(ctx context.Context, db DBTX, arg QueueAgentChargeWebhooksParams) error
 	// A rule whose episode ends without it recovering owes each bound channel a
 	// recovery notice (ADR-20261104142830): the channels of its open episode,
 	// and those whose recovery notice is still being retried, which move here.
@@ -9897,6 +9917,13 @@ type Querier interface {
 	RecordReleaseEventRoutingRetryBatchCancellation(ctx context.Context, db DBTX, arg RecordReleaseEventRoutingRetryBatchCancellationParams) error
 	// Adds one round's probe counts for a gate and revision.
 	RecordReleaseGateProbeResult(ctx context.Context, db DBTX, arg RecordReleaseGateProbeResultParams) error
+	// A release is announced once it took over production: a rollout that
+	// completed and got all traffic, or an activated project release that is not a
+	// rollback. One that a newer release replaced since is announced too; its
+	// commits are in no other notes. A canary takes over when it completes and a
+	// manual split when it reaches 100%, however long after their first traffic. A
+	// rollback also sets promoted_at, but a newer release has served by then.
+	RecordReleaseNotesSends(ctx context.Context, db DBTX, arg RecordReleaseNotesSendsParams) (int64, error)
 	RecordReleaseTaskPostgresBindings(ctx context.Context, db DBTX, arg RecordReleaseTaskPostgresBindingsParams) error
 	RecordRepositoryPreviewVerification(ctx context.Context, db DBTX, arg RecordRepositoryPreviewVerificationParams) (int64, error)
 	RecordRequestAnalyticsCoverage(ctx context.Context, db DBTX, arg RecordRequestAnalyticsCoverageParams) error
@@ -10579,6 +10606,7 @@ type Querier interface {
 	// settled again, and the code reported the old expiry on a later success.
 	RetryQueueDeadLetterInvocation(ctx context.Context, db DBTX, arg RetryQueueDeadLetterInvocationParams) (Invocation, error)
 	RetryQueueLeaseInvocation(ctx context.Context, db DBTX, arg RetryQueueLeaseInvocationParams) (int64, error)
+	RetryReleaseNotesSend(ctx context.Context, db DBTX, arg RetryReleaseNotesSendParams) (int64, error)
 	RetryStorageObjectDeletion(ctx context.Context, db DBTX, arg RetryStorageObjectDeletionParams) (int64, error)
 	ReverseAccountInvoiceCreditConsumption(ctx context.Context, db DBTX, arg ReverseAccountInvoiceCreditConsumptionParams) (int64, error)
 	// Operator revert of the last confirmed email change (ADR 20261110100000).
@@ -11211,6 +11239,9 @@ type Querier interface {
 	SetProjectReleaseAdditionDormant(ctx context.Context, db DBTX, arg SetProjectReleaseAdditionDormantParams) error
 	SetPromotionWorkerSetPublicationGuard(ctx context.Context, db DBTX, token string) error
 	SetReleaseEventRoutingHandlerFollowupTarget(ctx context.Context, db DBTX, arg SetReleaseEventRoutingHandlerFollowupTargetParams) error
+	// Release notes delivery (ADR-20261229180000).
+	// Changing the channels keeps enabled_at, so nothing is skipped or repeated.
+	SetReleaseNotesDelivery(ctx context.Context, db DBTX, arg SetReleaseNotesDeliveryParams) (AppReleaseNotesDelivery, error)
 	SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error)
 	SetRoutePriorities(ctx context.Context, db DBTX, arg SetRoutePrioritiesParams) (SetRoutePrioritiesRow, error)
 	// Routing retry workers bound every lock wait, so a wait that would outlast the
@@ -11274,6 +11305,7 @@ type Querier interface {
 	SkipCancelledCustomerOperationWorkflowSteps(ctx context.Context, db DBTX, runID pgtype.UUID) error
 	SkipPendingWorkflowStep(ctx context.Context, db DBTX, arg SkipPendingWorkflowStepParams) error
 	SkipPostgresPromotionQueryAlert(ctx context.Context, db DBTX, arg SkipPostgresPromotionQueryAlertParams) error
+	SkipReleaseNotesSend(ctx context.Context, db DBTX, arg SkipReleaseNotesSendParams) (int64, error)
 	SkipWorkflowForEachRemaining(ctx context.Context, db DBTX, arg SkipWorkflowForEachRemainingParams) error
 	SnapshotLocalityNodes(ctx context.Context, db DBTX, dollar_1 pgtype.UUID) ([]SnapshotLocalityNodesRow, error)
 	// Every instance whose archived logs go with the account: the instances and

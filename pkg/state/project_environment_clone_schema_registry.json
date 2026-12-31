@@ -182,6 +182,31 @@
     "kind": "operational"
   },
   {
+    "table": "app_release_notes_delivery",
+    "columns": [
+      "account_id",
+      "app_id",
+      "channel_ids",
+      "enabled_at",
+      "updated_at",
+      "updated_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_notes_sends",
+    "columns": [
+      "app_id",
+      "attempts",
+      "created_at",
+      "deployment_id",
+      "finished_at",
+      "next_attempt_at",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_check_grants",
     "columns": [
       "digest",
@@ -26706,6 +26731,7 @@
       "agent_id",
       "agent_version",
       "ai_markup_basis_points",
+      "charge_failed_checks",
       "charge_failed_runs",
       "chat",
       "chat_messages_max",
@@ -26960,6 +26986,19 @@
       "reason",
       "run_id",
       "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_charge_disputes",
+    "columns": [
+      "account_id",
+      "created_at",
+      "decided_at",
+      "reason",
+      "reply",
+      "run_id",
+      "state"
     ],
     "kind": "operational"
   },
