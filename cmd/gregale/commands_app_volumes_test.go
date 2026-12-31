@@ -105,3 +105,28 @@ func TestAppVolumeCommands(t *testing.T) {
 		t.Fatalf("forced refresh: %q", out)
 	}
 }
+
+func TestAppVolumesListJSON(t *testing.T) {
+	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{
+			{Name: "models", MountPath: "/models"}, {Name: "words", MountPath: "/words", Version: "v7"}}})
+	})
+	prior := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = prior })
+	if code := main.CmdAppVolumes([]string{"list", "api"}); code != 0 {
+		t.Fatalf("exit = %d: %s", code, stdout)
+	}
+	var names []string
+	for dec := json.NewDecoder(stdout); dec.More(); {
+		var v api.AppVolume
+		if err := dec.Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, v.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"models", "words"}) {
+		t.Fatalf("volumes = %v", names)
+	}
+}
