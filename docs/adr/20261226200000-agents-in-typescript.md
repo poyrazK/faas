@@ -265,7 +265,8 @@ have:
   the model, and the guide says so.
 - **Previews, `agent dev`, test cases and replays never get the live value.** A
   secret group holds one value per key, so the definition names a second one:
-  `testFrom: 'payments-test/STRIPE_KEY'`. Without it, such a run has no value
+  `testFrom: 'payments/STRIPE_KEY_TEST'`. The key's name differs because two
+  groups that are linked to one app cannot both have a key of the same name. Without it, such a run has no value
   for that secret, and its host answers as it does to a wrong key.
 - **Cost:** a VM with a network device cannot be paused while it waits for the
   model, as pausing is built for runs without one, and it always cold boots.

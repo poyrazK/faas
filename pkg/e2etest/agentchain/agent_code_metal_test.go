@@ -122,7 +122,7 @@ export default defineAgent({
   model: anthropic({ model: 'claude-sonnet-5-6', maxTokens: 1024 }),
   system: 'You answer questions about prices.', tools: [lookup],
   output: z.object({ answer: z.string() }), budgetUsd: '0.50',
-  secrets: { PRICE_KEY: { from: 'payments/PRICE_KEY', testFrom: 'payments-test/PRICE_KEY', hosts: ['` + codeAPIHost + `'] } },
+  secrets: { PRICE_KEY: { from: 'payments/PRICE_KEY', testFrom: 'payments/PRICE_KEY_TEST', hosts: ['` + codeAPIHost + `'] } },
   tests: [{ name: 'finds a price', inputs: { id: 'x1' }, allowTools: ['lookup_price'], expect: [{ pointer: '/answer', contains: '12 USD' }] }],
 });
 `
@@ -340,9 +340,9 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 
 	const app = "price-agents"
 	client.do(http.MethodPost, "/v1/apps", api.CreateAppRequest{Slug: app, Type: "app"}, nil)
-	for group, value := range map[string]string{"payments": codeLiveValue, "payments-test": codeTestValue} {
-		client.do(http.MethodPost, "/v1/secret-groups", api.CreateSecretGroupRequest{Name: group}, nil)
-		client.do(http.MethodPut, "/v1/secret-groups/"+group+"/values/PRICE_KEY", api.SetSecretGroupValueRequest{Value: value}, nil)
+	client.do(http.MethodPost, "/v1/secret-groups", api.CreateSecretGroupRequest{Name: "payments"}, nil)
+	for key, value := range map[string]string{"PRICE_KEY": codeLiveValue, "PRICE_KEY_TEST": codeTestValue} {
+		client.do(http.MethodPut, "/v1/secret-groups/payments/values/"+key, api.SetSecretGroupValueRequest{Value: value}, nil)
 	}
 
 	dir := filepath.Join(t.TempDir(), "repo")
@@ -369,14 +369,12 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 		return string(out), err
 	}
 
-	// The code names groups that nobody linked to the app.
-	if out, err := deploy("groups are not linked"); err == nil || !strings.Contains(out, api.CodeAgentSecretNotLinked) && !strings.Contains(out, "not linked") {
+	// The code names a group that nobody linked to the app.
+	if out, err := deploy("the group is not linked"); err == nil || !strings.Contains(out, api.CodeAgentSecretNotLinked) && !strings.Contains(out, "not linked") {
 		t.Fatalf("a deploy whose secrets are not linked: %v\n%s", err, out)
 	}
-	for _, group := range []string{"payments", "payments-test"} {
-		client.do(http.MethodPost, "/v1/secret-groups/"+group+"/links", api.CreateSecretGroupLinkRequest{App: app, Scope: api.DefaultEnvScope}, nil)
-	}
-	if out, err := deploy("groups are linked"); err != nil {
+	client.do(http.MethodPost, "/v1/secret-groups/payments/links", api.CreateSecretGroupLinkRequest{App: app, Scope: api.DefaultEnvScope}, nil)
+	if out, err := deploy("the group is linked"); err != nil {
 		t.Fatalf("deploy: %v\n%s", err, out)
 	}
 
