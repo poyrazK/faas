@@ -1155,6 +1155,7 @@ type AgentRollout struct {
 	RunsWanted       pgtype.Int4
 	MaxSpendIncrease pgtype.Int4
 	MaxScoreDrop     pgtype.Int4
+	SettlingSince    pgtype.Timestamptz
 	RunsAdmitted     int64
 	RunsNew          int64
 	Evidence         []byte
@@ -1438,6 +1439,8 @@ type AgentRunGrading struct {
 	Reason        pgtype.Text
 	Attempts      int32
 	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	FinishedAt    pgtype.Timestamptz
 }

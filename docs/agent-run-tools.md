@@ -491,7 +491,8 @@ reason as its comment. The scores count in `gregale agent stats` and
 
 - **What the model reads:** the agent's instructions, the run's prompt and
   inputs, and its result or reply. It reads the steps in between only when the
-  agent has `record_content`. Long texts are shortened.
+  agent has `record_content`. Long texts are shortened. Deleting a conversation
+  deletes the model's reasons for its runs too.
 - **What it costs:** the calls run on your own model integration, so its caps and
   guardrails apply. Grading stops for the month at the agent's budget; the call
   that reaches it can go slightly over. The model needs a known price.

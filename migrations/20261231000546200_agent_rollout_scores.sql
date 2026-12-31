@@ -9,6 +9,9 @@
 -- +goose Up
 SET lock_timeout = '5s';
 ALTER TABLE agent_rollouts ADD COLUMN IF NOT EXISTS max_score_drop integer;
+ALTER TABLE agent_rollouts ADD COLUMN IF NOT EXISTS settling_since timestamptz;
+COMMENT ON COLUMN agent_rollouts.settling_since IS
+    'ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.';
 COMMENT ON COLUMN agent_rollouts.max_score_drop IS
     'ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version''s; null compares no scores.';
 -- +goose StatementBegin
@@ -38,4 +41,5 @@ RESET lock_timeout;
 
 -- +goose Down
 -- The wider CHECKs stay: rows that use them may exist.
+ALTER TABLE agent_rollouts DROP COLUMN IF EXISTS settling_since;
 ALTER TABLE agent_rollouts DROP COLUMN IF EXISTS max_score_drop;

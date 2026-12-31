@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -22,9 +23,11 @@ import (
 
 // AgentScoringJob is one claimed run to grade.
 type AgentScoringJob struct {
-	RunID         string
-	AccountID     string
-	AgentID       string
+	RunID     string
+	AccountID string
+	AgentID   string
+	// Attempt is which attempt this claim is.
+	Attempt       int
 	Plan          api.Plan
 	IntegrationID string
 	Scoring       api.AgentScoring
@@ -81,8 +84,18 @@ func NewAgentScoringRuns(reg prometheus.Registerer) (*prometheus.CounterVec, err
 	return c, nil
 }
 
-// Run processes jobs until ctx ends, polling when none is waiting.
+// Run grades api.AgentScoringWorkers runs at once until ctx ends. An account
+// has one of them at a time, so none can keep the others waiting.
 func (w *AgentScoringWorker) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	for range api.AgentScoringWorkers {
+		wg.Go(func() { w.loop(ctx) })
+	}
+	wg.Wait()
+}
+
+// loop processes jobs until ctx ends, polling when none is waiting.
+func (w *AgentScoringWorker) loop(ctx context.Context) {
 	interval := w.Interval
 	if interval <= 0 {
 		interval = 5 * time.Second
@@ -104,7 +117,7 @@ func (w *AgentScoringWorker) Run(ctx context.Context) {
 }
 
 // ProcessOne grades at most one run. A failed model call leaves the run for
-// another attempt when its lease ends.
+// another attempt after api.AgentScoringRetrySec.
 func (w *AgentScoringWorker) ProcessOne(ctx context.Context) (bool, error) {
 	job, ok, err := w.Store.ClaimAgentScoringJob(ctx)
 	if err != nil || !ok {
@@ -158,7 +171,7 @@ func (w *AgentScoringWorker) grade(ctx context.Context, job AgentScoringJob) Age
 	if !call.succeeded() {
 		return AgentScoringResult{CostMillicents: cost}
 	}
-	scores := agentGrades(extractOutputText(call.body, call.contentType), job.Scoring.Criteria)
+	scores := agentGrades(outputTextUpTo(call.body, call.contentType, api.AgentScoringAnswerMaxBytes), job.Scoring.Criteria)
 	if len(scores) == 0 {
 		return AgentScoringResult{State: api.AgentGradingFailed, Reason: api.AgentGradingBadAnswer, CostMillicents: cost, Graded: true}
 	}

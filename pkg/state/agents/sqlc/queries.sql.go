@@ -12088,27 +12088,21 @@ func (q *Queries) CountOtherAgentRunScores(ctx context.Context, db DBTX, arg Cou
 }
 
 const countPendingAgentGradings = `-- name: CountPendingAgentGradings :one
-SELECT count(*)::integer AS n FROM agent_run_gradings
- WHERE agent_id=$1::text::uuid AND rubric_version=$2::integer AND state='pending'
-  AND created_at>=$3::timestamptz AND created_at>now()-make_interval(secs=>$4::integer)
+SELECT count(*)::integer AS n FROM agent_rollouts o JOIN agent_run_gradings g ON g.agent_id=o.agent_id AND g.rubric_version=o.to_version
+ WHERE o.id=$1::text::uuid AND g.state='pending' AND g.created_at>=o.started_at AND g.created_at<=o.settling_since
+  AND o.settling_since>now()-make_interval(secs=>$2::integer)
 `
 
 type CountPendingAgentGradingsParams struct {
-	AgentID    string
-	ToVersion  int32
-	Since      pgtype.Timestamptz
+	ID         string
 	MaxSeconds int32
 }
 
-// Runs of a rollout still to be graded. One waiting longer than max_seconds
-// holds nothing up.
+// Grades a settling rollout still waits for: those of runs that ended before
+// it settled, for at most max_seconds. Runs keep ending meanwhile, and waiting
+// for theirs would never end.
 func (q *Queries) CountPendingAgentGradings(ctx context.Context, db DBTX, arg CountPendingAgentGradingsParams) (int32, error) {
-	row := db.QueryRow(ctx, countPendingAgentGradings,
-		arg.AgentID,
-		arg.ToVersion,
-		arg.Since,
-		arg.MaxSeconds,
-	)
+	row := db.QueryRow(ctx, countPendingAgentGradings, arg.ID, arg.MaxSeconds)
 	var n int32
 	err := row.Scan(&n)
 	return n, err
@@ -14291,6 +14285,17 @@ func (q *Queries) DeploymentIsProduction(ctx context.Context, db DBTX, arg Deplo
 	return production, err
 }
 
+const dropAgentConversationGradings = `-- name: DropAgentConversationGradings :exec
+DELETE FROM agent_run_gradings g USING agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND g.run_id=m.run_id AND g.state='pending'
+`
+
+// A grading that is running finds no row to end, so it keeps no grades.
+func (q *Queries) DropAgentConversationGradings(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, dropAgentConversationGradings, conversationID)
+	return err
+}
+
 const dropAgentConversationMemoryJobs = `-- name: DropAgentConversationMemoryJobs :exec
 DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=$1::text::uuid AND c.deleted_at IS NOT NULL
@@ -15257,6 +15262,17 @@ DELETE FROM agent_conversation_drafts d USING agent_conversation_messages m
 
 func (q *Queries) EraseAgentConversationDrafts(ctx context.Context, db DBTX, conversationID string) error {
 	_, err := db.Exec(ctx, eraseAgentConversationDrafts, conversationID)
+	return err
+}
+
+const eraseAgentConversationGradeReasons = `-- name: EraseAgentConversationGradeReasons :exec
+UPDATE agent_run_scores s SET comment='' FROM agent_conversation_messages m
+ WHERE m.conversation_id=$1::text::uuid AND m.role='user' AND s.run_id=m.run_id AND s.source='auto' AND s.comment<>''
+`
+
+// A model's reasons may quote what was said. The grades stay.
+func (q *Queries) EraseAgentConversationGradeReasons(ctx context.Context, db DBTX, conversationID string) error {
+	_, err := db.Exec(ctx, eraseAgentConversationGradeReasons, conversationID)
 	return err
 }
 
@@ -46945,6 +46961,16 @@ func (q *Queries) SetSandboxToolVersionProgress(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const settleAgentRollout = `-- name: SettleAgentRollout :exec
+UPDATE agent_rollouts SET settling_since=coalesce(settling_since,now()) WHERE id=$1::text::uuid
+`
+
+// Only grades are left to wait for. The first time counts.
+func (q *Queries) SettleAgentRollout(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, settleAgentRollout, id)
+	return err
 }
 
 const settleAgentTraceDestination = `-- name: SettleAgentTraceDestination :execrows

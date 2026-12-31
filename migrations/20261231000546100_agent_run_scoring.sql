@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS agent_run_gradings (
     reason         text CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 64),
     attempts       integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     claimed_until  timestamptz,
+    -- When the run was last taken: accounts take turns by it.
+    claimed_at     timestamptz,
+    -- After a failed call, when to try again. The account's other runs go on.
+    next_attempt_at timestamptz,
     created_at     timestamptz NOT NULL DEFAULT now(),
     finished_at    timestamptz,
     CONSTRAINT agent_run_gradings_finished_check CHECK ((finished_at IS NULL) = (state = 'pending')),
@@ -31,6 +35,7 @@ CREATE TABLE IF NOT EXISTS agent_run_gradings (
 CREATE INDEX IF NOT EXISTS agent_run_gradings_pending_idx ON agent_run_gradings (created_at) WHERE state = 'pending';
 CREATE INDEX IF NOT EXISTS agent_run_gradings_agent_idx ON agent_run_gradings (agent_id, rubric_version, created_at DESC);
 CREATE INDEX IF NOT EXISTS agent_run_gradings_leased_idx ON agent_run_gradings (account_id) WHERE state = 'pending' AND claimed_until IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_run_gradings_turn_idx ON agent_run_gradings (account_id, claimed_at DESC) WHERE claimed_at IS NOT NULL;
 COMMENT ON TABLE agent_run_gradings IS
     'ADR-20261222121500 amendment 8: runs a model grades. The grades are agent_run_scores rows with source auto.';
 

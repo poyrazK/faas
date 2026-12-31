@@ -121,6 +121,7 @@ func TestEditedExplainerIsNotReused(t *testing.T) {
 	}{
 		"unchanged": {func(*agentstore.VersionSpec) {}, true},
 		"memory":    {func(s *agentstore.VersionSpec) { s.Memory = &api.AgentMemory{Model: "m"} }, false},
+		"scoring":   {func(s *agentstore.VersionSpec) { s.Scoring = &api.AgentScoring{Model: "m"} }, false},
 		"content":   {func(s *agentstore.VersionSpec) { s.RecordContent = true }, false},
 		"workspace": {func(s *agentstore.VersionSpec) { s.KeepWorkspace = true }, false},
 		"schema":    {func(s *agentstore.VersionSpec) { s.ResultSchema = json.RawMessage(`{}`) }, false},

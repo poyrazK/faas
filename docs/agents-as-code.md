@@ -321,7 +321,8 @@ version's criteria, whatever `sample` says. The agent goes back when the average
 of any criterion falls by more than that: with 10, from 0.80 to below 0.70. Both
 versions need 5 graded runs since the rollout started. If the old version gets
 too few of them, for example with a large `share`, or grading stops at its
-budget or daily limit, scores do not decide.
+budget or daily limit, scores do not decide. The model reads the steps between
+only when both versions have `record_content`, so that it compares like with like.
 
 ```sh
 gregale agent rollout get pr-triage        # compare both versions

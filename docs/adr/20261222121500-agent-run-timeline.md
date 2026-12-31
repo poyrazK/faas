@@ -346,13 +346,18 @@ grades: an alert, and a gradual rollout that goes back.
    up among the customer's runs, for a task that needs one model call.
 3. **What the model reads** (owner decision): the version's instructions, the
    run's prompt and inputs, and its result or reply; the steps between only when
-   the version records content.
+   the version records content. In a rollout both versions must record it, or the
+   grades would compare different evidence. Of a fan-out these are the winner's
+   steps. Deleting a conversation erases the reasons given for its runs.
 4. **A grade is a score with source `auto`**, so statistics, `score_below` and
    alerts use it without a second system. A key or a visitor cannot write that
    source.
 5. **Two limits.** `AgentScoringRunsPerDay` (0/50/500/5 000 per account) bounds
    our work, and the monthly budget bounds the customer's bill. An account has
-   one run leased at a time, so the budget is exceeded by about one call. A model
+   one run leased at a time, held by an advisory lock while it is claimed, so the
+   budget is exceeded by about one call. Accounts take turns, `AgentScoringWorkers`
+   at once in each outboundd, and a run whose call failed waits
+   `AgentScoringRetrySec` without holding up the others. A model
    without a price is refused, because no budget could hold it.
    `agent_scoring_days` counts both apart from the runs. `GET
    /v1/agents/{agent}/scoring` shows them, and why runs were not graded.
@@ -361,7 +366,8 @@ grades: an alert, and a gradual rollout that goes back.
    rubric on the same days is the only fair comparison. The version goes back when
    the average of any criterion fell by more than the drop, with at least
    `AgentRolloutScoreRunsMin` graded runs on each side. The version does not take
-   all runs while grades are due, for at most `AgentScoringSettleSec`. Without
+   all runs while grades of the runs that decided it are due, for at most
+   `AgentScoringSettleSec`; runs that end later extend nothing. Without
    enough grades, scores decide nothing: a missing grade must not block a release.
 7. **Alert `agent_run_score_avg`**: the average of the runs scored in the window,
    of every source, `lt` or `lte`, silent below `AgentRunScoreAlertRunsMin` runs.

@@ -305,8 +305,10 @@ func (s *Store) judgeRollout(ctx context.Context, tx pgx.Tx, d sqlc.ClaimDueAgen
 	}
 	if r.State == api.AgentRolloutCompleted && r.Settings.MaxScoreDrop > 0 {
 		// The last runs' grades may still send it back.
-		pending, err := s.q.CountPendingAgentGradings(ctx, tx, sqlc.CountPendingAgentGradingsParams{AgentID: d.AgentID, ToVersion: int32(r.New.Version),
-			Since: pgtype.Timestamptz{Time: r.StartedAt, Valid: true}, MaxSeconds: api.AgentScoringSettleSec})
+		if err := s.q.SettleAgentRollout(ctx, tx, id); err != nil {
+			return nil, fmt.Errorf("settle rollout: %w", err)
+		}
+		pending, err := s.q.CountPendingAgentGradings(ctx, tx, sqlc.CountPendingAgentGradingsParams{ID: id, MaxSeconds: api.AgentScoringSettleSec})
 		if err != nil {
 			return nil, fmt.Errorf("count pending gradings: %w", err)
 		}

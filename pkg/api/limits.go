@@ -15168,8 +15168,14 @@ const (
 	// AgentScoringAttemptsMax times in all; the call may take
 	// AgentScoringCallTimeoutSec. A reasoning model's thinking counts as
 	// output.
-	AgentScoringLeaseSec           = 180
-	AgentScoringAttemptsMax        = 3
+	AgentScoringLeaseSec    = 180
+	AgentScoringAttemptsMax = 3
+	// A failed call is tried again after AgentScoringRetrySec. An outboundd
+	// grades AgentScoringWorkers runs at once, each of another account, and
+	// reads up to AgentScoringAnswerMaxBytes of the model's answer.
+	AgentScoringRetrySec           = 180
+	AgentScoringWorkers            = 4
+	AgentScoringAnswerMaxBytes     = 64 << 10
 	AgentScoringCallTimeoutSec     = 90
 	AgentScoringOutputMaxTokens    = 1_500
 	AgentScoringReasoningMaxTokens = 8_000

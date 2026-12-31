@@ -2893,6 +2893,8 @@ CREATE TABLE agent_run_gradings (
  reason text,
  attempts integer NOT NULL DEFAULT 0,
  claimed_until timestamptz,
+ claimed_at timestamptz,
+ next_attempt_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
@@ -3190,6 +3192,7 @@ CREATE TABLE agent_rollouts (
  runs_wanted integer,
  max_spend_increase integer,
  max_score_drop integer,
+ settling_since timestamptz,
  runs_admitted bigint NOT NULL DEFAULT 0,
  runs_new bigint NOT NULL DEFAULT 0,
  evidence jsonb,

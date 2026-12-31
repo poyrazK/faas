@@ -320,12 +320,17 @@ SELECT r.agent_version AS version, s.name, count(*)::integer AS runs, avg(s.valu
   AND r.agent_version IN (sqlc.arg(from_version)::integer,sqlc.arg(to_version)::integer)
  GROUP BY r.agent_version, s.name ORDER BY r.agent_version, s.name;
 
+-- name: SettleAgentRollout :exec
+-- Only grades are left to wait for. The first time counts.
+UPDATE agent_rollouts SET settling_since=coalesce(settling_since,now()) WHERE id=sqlc.arg(id)::text::uuid;
+
 -- name: CountPendingAgentGradings :one
--- Runs of a rollout still to be graded. One waiting longer than max_seconds
--- holds nothing up.
-SELECT count(*)::integer AS n FROM agent_run_gradings
- WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND rubric_version=sqlc.arg(to_version)::integer AND state='pending'
-  AND created_at>=sqlc.arg(since)::timestamptz AND created_at>now()-make_interval(secs=>sqlc.arg(max_seconds)::integer);
+-- Grades a settling rollout still waits for: those of runs that ended before
+-- it settled, for at most max_seconds. Runs keep ending meanwhile, and waiting
+-- for theirs would never end.
+SELECT count(*)::integer AS n FROM agent_rollouts o JOIN agent_run_gradings g ON g.agent_id=o.agent_id AND g.rubric_version=o.to_version
+ WHERE o.id=sqlc.arg(id)::text::uuid AND g.state='pending' AND g.created_at>=o.started_at AND g.created_at<=o.settling_since
+  AND o.settling_since>now()-make_interval(secs=>sqlc.arg(max_seconds)::integer);
 
 -- name: ClaimDueAgentRollouts :many
 UPDATE agent_rollouts d SET next_check_at=now()+sqlc.arg(wait_seconds)::integer*interval '1 second'
@@ -12146,6 +12151,16 @@ DELETE FROM agent_run_memory_jobs j USING agent_conversations c, agent_conversat
 DELETE FROM agent_run_memories f USING agent_conversations c, agent_conversation_messages m
  WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NOT NULL
  AND m.conversation_id=c.id AND m.role='user' AND f.agent_id=c.agent_id AND f.source_run_id=m.run_id;
+
+-- name: DropAgentConversationGradings :exec
+-- A grading that is running finds no row to end, so it keeps no grades.
+DELETE FROM agent_run_gradings g USING agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND g.run_id=m.run_id AND g.state='pending';
+
+-- name: EraseAgentConversationGradeReasons :exec
+-- A model's reasons may quote what was said. The grades stay.
+UPDATE agent_run_scores s SET comment='' FROM agent_conversation_messages m
+ WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND s.run_id=m.run_id AND s.source='auto' AND s.comment<>'';
 
 -- name: EraseAgentConversationRuns :exec
 -- The runs stay, without what was said in them: bills refer to them.

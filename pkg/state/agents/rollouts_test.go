@@ -601,3 +601,37 @@ func TestRolloutScores(t *testing.T) {
 		t.Fatalf("notices %+v %v", notices, err)
 	}
 }
+
+// Runs that end while the last grades are due do not hold the rollout up, and
+// neither does a grade that never comes.
+func TestRolloutWaitsOnlyForTheGradesItNeeds(t *testing.T) {
+	for name, settled := range map[string]string{"graded": `UPDATE agent_run_gradings SET state='done', finished_at=now()`,
+		"never graded": `UPDATE agent_rollouts SET settling_since=settling_since-interval '2 hours'`} {
+		t.Run(name, func(t *testing.T) {
+			r := newRollout(t)
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := r.pool.Exec(context.Background(), sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const queue = `INSERT INTO agent_run_gradings (run_id,account_id,agent_id,rubric_version) SELECT id,account_id,agent_id,2 FROM agent_runs ON CONFLICT DO NOTHING`
+			r.release("two", &api.AgentRolloutSettings{Share: 50, Runs: 5, MaxScoreDrop: 10})
+			r.runs(10, 2)
+			r.finish(1, agents.StateSucceeded, "", 0)
+			r.finish(2, agents.StateSucceeded, "", 0)
+			exec(queue)
+			if decided := r.judge(); len(decided) != 0 {
+				t.Fatalf("decided before the grades: %+v", decided)
+			}
+			exec(settled)
+			r.runs(4, 2)
+			r.finish(1, agents.StateSucceeded, "", 0)
+			r.finish(2, agents.StateSucceeded, "", 0)
+			exec(queue)
+			if decided := r.judge(); len(decided) != 1 || decided[0].State != api.AgentRolloutCompleted {
+				t.Fatalf("later runs hold the rollout up: %+v", decided)
+			}
+		})
+	}
+}
