@@ -1133,6 +1133,7 @@ from .checked_project_release_response import CheckedProjectReleaseResponse
 from .checked_project_release_response_bindings_checks import CheckedProjectReleaseResponseBindingsChecks
 from .checkout_referral_status_response_200 import CheckoutReferralStatusResponse200
 from .checkout_referral_status_response_200_reason import CheckoutReferralStatusResponse200Reason
+from .choose_hosted_agent_run_winner_request import ChooseHostedAgentRunWinnerRequest
 from .claim_api_consumer_usage_statement_request import ClaimAPIConsumerUsageStatementRequest
 from .claim_link_response import ClaimLinkResponse
 from .clear_obsolete_deployments_body import ClearObsoleteDeploymentsBody
@@ -10715,6 +10716,7 @@ __all__ = (
     "CheckRouteRequirementsRequest",
     "CheckStoredWorkflowPublicationRequest",
     "CheckStoredWorkflowPublicationResponse",
+    "ChooseHostedAgentRunWinnerRequest",
     "ClaimAPIConsumerUsageStatementRequest",
     "ClaimLinkResponse",
     "ClearObsoleteDeploymentsBody",

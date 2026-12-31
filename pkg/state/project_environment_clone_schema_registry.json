@@ -26811,6 +26811,8 @@
     "columns": [
       "account_id",
       "ai_budget_millicents",
+      "chosen_at",
+      "chosen_run_id",
       "created_at",
       "decided_at",
       "picked_by",

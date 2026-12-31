@@ -67,6 +67,8 @@ var cliTreeVerbs = []string{
 	"deny",
 	// rewind: start a new run from a step of a finished one (ADR-20261224211500).
 	"rewind",
+	// choose: make another candidate of a fan-out its winner (ADR-20261224162000).
+	"choose",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
 	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
