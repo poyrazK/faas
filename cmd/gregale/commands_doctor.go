@@ -534,6 +534,9 @@ func platformProvidedEnvVar(name string) bool {
 // missing only from the local files is a warning, because values set with
 // `env set` or `secrets set` never appear there (CLI audit 2026-10-31).
 func doctorCheckEnvRequiredForApp(path string, app *doctorAppEnv) doctorCheck {
+	if m, ok, err := gregalemanifest.Load(path); err == nil && ok && m.AgentsOnly {
+		return doctorCheck{Name: "env-required", Status: "skipped", Reason: "agents do not read the app's env; an agent names the secrets that it uses"}
+	}
 	refs := scanEnvRefs(path, envVarRefRegex)
 	if len(refs) == 0 {
 		return doctorCheck{Name: "env-required", Status: "ok"}

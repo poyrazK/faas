@@ -62,6 +62,11 @@ func FunctionDockerfileProblem(runtime string, hasDockerfile bool) *Problem {
 // Empty stored fields are tolerated for legacy/test responses that predate
 // those read fields; current apid responses always populate them.
 func ValidateExistingAppShape(existingType, existingRuntime, requestedType, requestedRuntime string) (string, *Problem) {
+	if existingType == "agents" && requestedType == "app" {
+		// A request cannot say that a source holds only agents. apid reads
+		// that from the manifest and refuses a source of the other kind.
+		return "", nil
+	}
 	if existingType != "" && requestedType != "" && existingType != requestedType {
 		return "app.class", NewProblem(http.StatusConflict, CodeValidation,
 			"App class is immutable", fmt.Sprintf("existing app has class %q; deploy requested %q", existingType, requestedType))

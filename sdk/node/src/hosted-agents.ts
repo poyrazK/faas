@@ -79,7 +79,7 @@ export type AgentDelivery =
 export interface AgentSecret {
   /** `group/KEY`. The group must be linked to the agent's app. */
   from: string;
-  /** What previews, dev runs, tests and replays get. Without it they have no value. */
+  /** What previews, dev runs, tests and replays get, such as `group/KEY_TEST`. Without it they have no value. */
   testFrom?: string;
   /** The only hosts the value may go to, over HTTPS. The agent may reach them. */
   hosts: string[];
