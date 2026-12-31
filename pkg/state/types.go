@@ -9652,7 +9652,9 @@ type EdgeRuleWAFAction struct {
 	ParanoiaLevel    int    `json:"paranoia_level,omitempty"`
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
-	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// ExcludeFields (ADR-831 amendment 30).
+	ExcludeFields    []api.EdgeWAFFieldExclusion `json:"exclude_fields,omitempty"`
+	InspectBodyBytes int                         `json:"inspect_body_bytes,omitempty"`
 	// GraphQLPaths (ADR-831 amendment 26).
 	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }
