@@ -547,7 +547,18 @@ func postgresSQLError(err error, opts postgresSQLOptions) error {
 	if errors.Is(err, errPostgresSQLTimeout) {
 		return fmt.Errorf("%w; raise --timeout (now %s) if the script is expected to run longer", err, opts.timeout)
 	}
+	if opts.write && pgErr == nil && postgresConnectionLost(err) {
+		// The driver's own text is only "conn closed" (prod hunt r157).
+		return fmt.Errorf("the database connection closed before the script finished, so some of its statements may have run; check the data before running it again: %w", err)
+	}
 	return err
+}
+
+// postgresConnectionLost reports a connection that ended without an answer
+// from Postgres.
+func postgresConnectionLost(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		strings.Contains(err.Error(), "conn closed") || strings.Contains(err.Error(), "connection reset")
 }
 
 // redactPostgresConnectError keeps pgx connect errors from echoing the

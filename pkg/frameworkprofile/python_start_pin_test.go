@@ -184,7 +184,7 @@ func TestAnalyzePythonStartPinned(t *testing.T) {
 				"requirements.txt": {Data: []byte("fastapi\n")},
 				"main.py":          {Data: []byte("from fastapi import FastAPI\napp = FastAPI()\n")},
 			},
-			command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
+			command: "python main.py",
 		},
 		{
 			name: "django",

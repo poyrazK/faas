@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -269,5 +271,20 @@ func TestBucketReadsFallBackWithoutChecksums(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(destination, key)); err != nil || string(got) != body {
 		t.Fatalf("restored %q, %v", got, err)
+	}
+}
+
+// r157: a script cut off by a lost connection said only "conn closed".
+func TestPostgresScriptLostConnectionSaysWhatMayHaveRun(t *testing.T) {
+	lost := errors.New("conn closed")
+	if err := postgresSQLError(lost, postgresSQLOptions{write: true}); !errors.Is(err, lost) || !strings.Contains(err.Error(), "may have run") {
+		t.Errorf("write = %v", err)
+	}
+	if err := postgresSQLError(lost, postgresSQLOptions{}); strings.Contains(err.Error(), "may have run") {
+		t.Errorf("a read-only query cannot have changed anything: %v", err)
+	}
+	refused := &pgconn.PgError{Code: "23505", Message: "duplicate key"}
+	if err := postgresSQLError(refused, postgresSQLOptions{write: true}); strings.Contains(err.Error(), "may have run") {
+		t.Errorf("a refused statement is not a lost connection: %v", err)
 	}
 }
