@@ -247,13 +247,9 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		return Result{}, fmt.Errorf("open the local directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	lines, err := wsync.RootIgnore(root, ".")
+	matcher, err := wsync.LocalMatcher(ctx, local)
 	if err != nil {
 		return Result{}, fmt.Errorf("read the ignore files: %w", err)
-	}
-	matcher, err := wsync.NewMatcher(lines)
-	if err != nil {
-		return Result{}, err
 	}
 	stateDir, err := stateDirOr(o.StateDir)
 	if err != nil {

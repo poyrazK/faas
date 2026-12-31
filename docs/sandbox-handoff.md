@@ -118,8 +118,8 @@ read, and your own `CLAUDE.md` and memory. Any of these can contain secrets.
 Send it only if you would put all of it in the sandbox. Closing the sandbox
 deletes it there; a checkpoint you took of the sandbox keeps a copy.
 
-`.git` and files that `.gitignore` or `.gregaleignore` match are not sent as
-files. See [Develop in a sandbox](sandbox-dev.md#what-is-not-synced).
+`.git`, files Git ignores and files that `.gregaleignore` matches are not sent
+as files. See [Develop in a sandbox](sandbox-dev.md#what-is-not-synced).
 
 ## Limits
 

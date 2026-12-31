@@ -66,8 +66,13 @@ your directory as it makes them, and yours reach the agent.
 
 ## What is not synced
 
-`.git`, `node_modules/`, `.venv/` and everything your `.gitignore` and
-`.gregaleignore` files match stay on their side. So install dependencies
+`.git`, `node_modules/`, `.venv/` and everything Git ignores stay on their
+side. That includes the `.gitignore` files in the folders above, up to the top
+of the repository, `.git/info/exclude` and your global ignore file. To skip
+files Git keeps, list them in a `.gregaleignore` file, in any folder. If you
+name a folder that is itself ignored, it is synced.
+
+So install dependencies
 inside the sandbox, as the examples do. Those files are gone when the session
 closes. To keep them between runs, keep the session:
 
