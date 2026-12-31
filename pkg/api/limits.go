@@ -13590,6 +13590,10 @@ const (
 	// AgentRatingWindowDays.
 	AgentRatingPublicMinCustomers = 5
 	AgentRatingWindowDays         = 365
+
+	// ADR-20261230092924: a customer may dispute a run's charge for this many
+	// days after the run finished.
+	AgentChargeDisputeDays = 30
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers

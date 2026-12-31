@@ -32,6 +32,6 @@ func computeNodeName(store computeNodeReader) func(context.Context, string) (str
 // node (ADR-20261108124106).
 func dialBoundVMMD(vmmdTLS *tls.Config) func(context.Context, string, string) (*grpc.ClientConn, error) {
 	return func(ctx context.Context, target, name string) (*grpc.ClientConn, error) {
-		return overlay.Dial(ctx, overlay.New(target), wire.ExpectPeerCN(vmmdTLS, name))
+		return overlay.DialNode(ctx, overlay.New(target), wire.ExpectPeerCN(vmmdTLS, name))
 	}
 }

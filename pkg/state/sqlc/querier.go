@@ -1792,6 +1792,7 @@ type Querier interface {
 	// a denial may carry a note for the agent (ADR-20261107140000 §6). It returns
 	// the decided request for its webhook event (§4).
 	DecideAgentApproval(ctx context.Context, db DBTX, arg DecideAgentApprovalParams) (AgentApprovalRequest, error)
+	DecideAgentRunChargeDispute(ctx context.Context, db DBTX, arg DecideAgentRunChargeDisputeParams) (int64, error)
 	// Records an outcome for the request that was checked; a newer request for
 	// the key (a later requested_at) stays requested.
 	DecideStorageObjectDeletion(ctx context.Context, db DBTX, arg DecideStorageObjectDeletionParams) (int64, error)
@@ -5233,6 +5234,9 @@ type Querier interface {
 	// The hosts the edge gives to the agents page. An app's other domains, and a
 	// domain its owner lost, are not in it.
 	ListAgentPageDomains(ctx context.Context, db DBTX, host pgtype.Text) ([]ListAgentPageDomainsRow, error)
+	// An account's disputes in one state, newest first, keyset-paged on
+	// (created_at, run_id).
+	ListAgentRunChargeDisputes(ctx context.Context, db DBTX, arg ListAgentRunChargeDisputesParams) ([]ListAgentRunChargeDisputesRow, error)
 	// The newest failed runs a firing agent_run_failures rule counted, for the
 	// notification.
 	ListAgentRunFailures(ctx context.Context, db DBTX, arg ListAgentRunFailuresParams) ([]ListAgentRunFailuresRow, error)
@@ -5416,10 +5420,11 @@ type Querier interface {
 	ListBuildsAwaitingImage(ctx context.Context, db DBTX, arg ListBuildsAwaitingImageParams) ([]ListBuildsAwaitingImageRow, error)
 	// Finished runs admitted under an offer without a charge, oldest finish
 	// first. A run whose delivery failed did its work and kept its result, so it
-	// is charged like a succeeded one. A usage-priced run waits until none of its
+	// is charged like a succeeded one. A run charged for what it used waits until none of its
 	// model calls can still settle, a lost gateway host's from its lease included
 	// (ADR-20261223121730 amendment 2); one on the customer's own model key costs the
-	// seller nothing.
+	// seller nothing. A per-run price charges usage only when the outcome checks
+	// failed and the offer charges that (ADR-20261230092924).
 	ListChargeableAgentRuns(ctx context.Context, db DBTX, maxRows int32) ([]ListChargeableAgentRunsRow, error)
 	// Original dispatch ownership survives source lease and catalog cleanup.
 	ListCloneCheckpointMigrationAdoptionsForRetirement(ctx context.Context, db DBTX, arg ListCloneCheckpointMigrationAdoptionsForRetirementParams) ([]ProjectEnvironmentCloneMigrationAdoption, error)
@@ -7883,6 +7888,7 @@ type Querier interface {
 	OldestAnalyticsEventBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	OpenAPISandboxPartnerRun(ctx context.Context, db DBTX, arg OpenAPISandboxPartnerRunParams) (int64, error)
+	OpenAgentRunChargeDispute(ctx context.Context, db DBTX, arg OpenAgentRunChargeDisputeParams) (int64, error)
 	OpenAppConfigGuardWindow(ctx context.Context, db DBTX, arg OpenAppConfigGuardWindowParams) (int64, error)
 	// Starts a rate interval unless one is open for the meter.
 	OpenDatabaseUsage(ctx context.Context, db DBTX, arg OpenDatabaseUsageParams) error
@@ -8165,8 +8171,8 @@ type Querier interface {
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	// The tenant's charges in the period that no finalized statement bills,
-	// waived ones left out, per agent, offer revision and price. Usage-priced
-	// runs have no unit price: theirs is 0.
+	// waived ones left out, per agent, offer revision and price. Runs charged for
+	// what they used have no unit price: theirs is 0.
 	PlanTenantAgentRunCharges(ctx context.Context, db DBTX, arg PlanTenantAgentRunChargesParams) ([]PlanTenantAgentRunChargesRow, error)
 	// What a customer has at the given time (§3): the features of its plan in
 	// effect (restricted is false without a plan, or with one whose features are
@@ -8643,6 +8649,9 @@ type Querier interface {
 	PutRuntimeSecretSignature(ctx context.Context, db DBTX, arg PutRuntimeSecretSignatureParams) error
 	PutSpendCapHoldWithNotice(ctx context.Context, db DBTX, arg PutSpendCapHoldWithNoticeParams) error
 	PutTCPListenerTLSObservation(ctx context.Context, db DBTX, arg PutTCPListenerTLSObservationParams) (int64, error)
+	// One pending delivery per enabled receiver that names the event: the
+	// account's own ones, or with a tenant that tenant's.
+	QueueAgentChargeWebhooks(ctx context.Context, db DBTX, arg QueueAgentChargeWebhooksParams) error
 	// A rule whose episode ends without it recovering owes each bound channel a
 	// recovery notice (ADR-20261104142830): the channels of its open episode,
 	// and those whose recovery notice is still being retried, which move here.
