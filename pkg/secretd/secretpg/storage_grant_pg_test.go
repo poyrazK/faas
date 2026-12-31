@@ -335,7 +335,7 @@ func agentFileGrants(t *testing.T, pool *pgxpool.Pool, store *secretpg.Store, ac
 	check("an image the run does not use", false)(store.NodeRunsAgentImageOf(ctx, app, node.ID))
 
 	agentContext, version := uuid.NewString(), uuid.NewString()
-	exec(`insert into agent_contexts (id, account_id, name) values ($1, $2, 'repo')`, agentContext, account)
+	exec(`insert into agent_contexts (id, account_id, name, sources) values ($1, $2, 'repo', '[]')`, agentContext, account)
 	exec(`insert into agent_context_versions (id, context_id, account_id, version, digest, base_image, revisions, build_owner, build_lease_until)
 		values ($1, $2, $3, 1, $4, 'base', '[]', $5, now() + interval '1 minute')`, version, agentContext, account, digest, node.Name)
 	check("leased context build", true)(store.NodeBuildsAgentContextOf(ctx, account, node.Name))
