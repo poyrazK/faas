@@ -243,7 +243,7 @@ files, median.
 Measured on production (rc.425, Claude Code):
 
 - A checkpoint holds a model call for about 0.1 s in a mid-size repository (16 MB
-  compressed, 35 steps), and for 0.27 s with 102,000 files in the workspace. Later steps
+  compressed, 35 steps), and up to 0.28 s with 102,000 files in the workspace. Later steps
   take 50-120 KB each.
 - **The start was stored twice.** A file changed within 20 ms of a scan counts as changed
   at the next one too, and the checkout is written right before the first scan. guest-init
