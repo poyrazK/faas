@@ -4,6 +4,7 @@
 import gzip
 import importlib.machinery
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,19 +37,22 @@ def scalar(path, key):
 READERS = scalar(ROLES / "tetragon/defaults/main.yml", "tetragon_secret_reader_exes")
 
 
-def event(policy, binary="/usr/bin/x", uid=0, cred_uid=None, parent=None, **process):
+NANOS = itertools.count()
+
+
+def event(policy, binary="/usr/bin/x", uid=0, now_uid=None, parent=None, **process):
     process.update(binary=binary, uid=uid, pid=7)
-    if cred_uid is not None:
-        process["process_credentials"] = {"uid": cred_uid, "euid": cred_uid}
+    now_uid = uid if now_uid is None else now_uid
     return {
         "process_kprobe": {
             "process": process,
             "parent": parent or {"binary": "/usr/lib/systemd/systemd", "pid": 1},
             "policy_name": policy,
             "function_name": "f",
+            "data": [{"uint_arg": now_uid, "label": "uid"}, {"uint_arg": now_uid, "label": "euid"}],
             "args": [{"file_arg": {"path": "/etc/faas/secrets/runtime.age"}}],
         },
-        "time": "2026-12-31T00:00:00Z",
+        "time": "2026-12-31T00:00:00.%09dZ" % next(NANOS),
     }
 
 
@@ -62,7 +67,18 @@ class Classify(unittest.TestCase):
             self.check("tetragon_jailed_secret_open", "faas-secret-open", "/proc/self/fd/9", uid=uid)
 
     def test_jailer_uid_taken_after_exec_counts(self):
-        self.check("tetragon_jailed_setuid_root", "faas-setuid-root", uid=0, cred_uid=20001)
+        # Tetragon's process record still says 0 then, its credentials too.
+        old = {"uid": 0, "euid": 0}
+        self.check("tetragon_jailed_setuid_root", "faas-setuid-root", now_uid=20001, process_credentials=old)
+        self.check("tetragon_jailed_secret_open", "faas-secret-open", "/usr/bin/python3", now_uid=20001, process_credentials=old)
+
+    def test_process_tetragon_does_not_know(self):
+        def classify(policy, data):
+            body = {"process_kprobe": {"process": {"pid": 7}, "policy_name": policy, "data": data}}
+            return MODULE.classify(body, re.compile(READERS))
+        self.assertEqual("tetragon_jailed_setuid_root", classify("faas-setuid-root", [{"uint_arg": 20001, "label": "uid"}]))
+        self.assertIsNone(classify("faas-setuid-root", [{"uint_arg": 0, "label": "uid"}]))
+        self.assertEqual("tetragon_events_dropped", classify("faas-setuid-root", None))
 
     def test_other_uids_asking_for_root_are_normal(self):
         for uid in (0, 988, 19999, 40000):
@@ -150,10 +166,10 @@ class Follow(unittest.TestCase):
         reader = self.reader()
         self.step(reader)
         self.append(self.jailed())
-        os.rename(self.export, self.dir / "tetragon-old.log")
+        self.rotate()
         self.append(self.jailed(), self.jailed())
         self.step(reader)
-        self.assertEqual(3, reader.counts["tetragon_jailed_setuid_root"])
+        self.assertEqual({"tetragon_jailed_setuid_root": 3}, dict(reader.counts))
 
     def test_half_written_and_broken_lines(self):
         self.append()
@@ -161,13 +177,23 @@ class Follow(unittest.TestCase):
         self.step(reader)
         text = json.dumps(self.jailed())
         with open(self.export, "a") as f:
-            f.write("not json\n[]\n" + text[:40])
+            f.write("not json\n[]\n\n" + text[:40])
         self.step(reader)
-        self.assertEqual(0, sum(reader.counts.values()))
+        self.assertEqual({"tetragon_events_dropped": 2}, dict(reader.counts))
         with open(self.export, "a") as f:
             f.write(text[40:] + "\n")
         self.step(reader)
         self.assertEqual(1, reader.counts["tetragon_jailed_setuid_root"])
+
+    def test_event_after_a_write_cut_short_counts(self):
+        self.append()
+        reader = self.reader()
+        self.step(reader)
+        with open(self.export, "a") as f:
+            f.write(json.dumps(event("faas-ptrace"))[:90])
+        self.append(self.jailed())
+        self.step(reader)
+        self.assertEqual({"tetragon_events_dropped": 1, "tetragon_jailed_setuid_root": 1}, dict(reader.counts))
 
     def stop(self, reader):
         reader.save(self.now)
@@ -175,6 +201,7 @@ class Follow(unittest.TestCase):
 
     def rotate(self, compress=True):
         # Tetragon's own name for a rotated export.
+        time.sleep(0.003)
         at = time.time()
         stamp = time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime(at)) + ".%03d" % (at % 1 * 1000)
         backup = self.dir / ("tetragon-%s.log" % stamp)
@@ -248,6 +275,88 @@ class Follow(unittest.TestCase):
                 self.step(reader)
                 self.assertEqual(1, reader.counts["tetragon_ptrace"])
 
+    def test_more_rotations_than_backups_while_down(self):
+        self.append(*[event("faas-setuid-root")] * 9)
+        reader = self.reader()
+        self.step(reader)
+        self.stop(reader)
+        for _ in range(4):
+            self.rotate()
+            self.append(self.jailed(), event("faas-setuid-root"))
+        min(self.dir.glob("tetragon-*")).unlink()  # the one the position is in
+        reader = self.reader()
+        self.step(reader)
+        self.assertEqual({"tetragon_jailed_setuid_root": 4, "tetragon_events_dropped": 1}, dict(reader.counts))
+
+    def test_rotated_export_is_finished_without_a_live_one(self):
+        self.append(event("faas-setuid-root"))
+        reader = self.reader()
+        self.step(reader)
+        for _ in range(2):
+            self.append(self.jailed())
+            self.rotate()
+        self.step(reader)
+        self.assertEqual({"tetragon_jailed_setuid_root": 2}, dict(reader.counts))
+
+    def test_position_in_an_empty_export_that_is_gone(self):
+        self.append(event("faas-setuid-root"))
+        self.rotate()
+        self.append()
+        reader = self.reader()
+        self.step(reader)
+        self.stop(reader)
+        for _ in range(4):
+            self.append(self.jailed())
+            self.rotate()
+        for backup in sorted(self.dir.glob("tetragon-*"))[:2]:
+            backup.unlink()
+        reader = self.reader()
+        self.step(reader)
+        self.assertEqual({"tetragon_jailed_setuid_root": 3, "tetragon_events_dropped": 1}, dict(reader.counts))
+
+    def test_rotation_and_compression_during_catch_up(self):
+        self.append(event("faas-setuid-root"))
+        reader = self.reader()
+        self.step(reader)
+        self.stop(reader)
+        for _ in range(2):
+            self.append(self.jailed())
+            self.rotate(compress=False)
+        self.append(self.jailed())
+        reader = self.reader()
+        with unittest.mock.patch.object(MODULE, "STEP_SECONDS", 0):
+            self.now += 1
+            self.assertTrue(reader.step(self.now))  # one line, then a write
+            self.assertIn("} 1\n", self.prom.read_text())
+            for backup in list(self.dir.glob("tetragon-*.log")):
+                with gzip.open(str(backup) + ".gz", "wb") as f:
+                    f.write(backup.read_bytes())
+                backup.unlink()
+            self.rotate()
+            self.append(self.jailed())
+            for _ in range(9):
+                self.step(reader)
+        self.assertEqual({"tetragon_jailed_setuid_root": 4}, dict(reader.counts))
+
+    def test_backlog_in_parts_survives_a_stop(self):
+        self.append(event("faas-setuid-root"))
+        reader = self.reader()
+        self.step(reader)
+        self.stop(reader)
+        self.append(*[event("faas-setuid-root") for _ in range(5)], self.jailed())
+        with unittest.mock.patch.object(MODULE, "STEP_SECONDS", 0):
+            reader = self.reader()
+            for _ in range(3):
+                self.step(reader)
+            self.stop(reader)
+            before = reader.follower.saved
+            reader = self.reader()
+            self.step(reader)
+            self.assertGreater(reader.follower.position()[1], before[1])
+            for _ in range(5):
+                self.step(reader)
+        self.assertEqual({"tetragon_jailed_setuid_root": 1}, dict(reader.counts))
+
     def test_older_backups_are_not_read_again(self):
         self.append(self.jailed())
         self.rotate()
@@ -267,24 +376,48 @@ class Follow(unittest.TestCase):
         os.truncate(self.export, 0)
         self.append(self.jailed())
         self.step(reader)
-        self.assertEqual({"tetragon_jailed_setuid_root": 1, "tetragon_events_dropped": 1}, dict(reader.counts))
+        want = {"tetragon_jailed_setuid_root": 1, "tetragon_events_dropped": 1}
+        self.assertEqual(want, dict(reader.counts))
+        # Stopped before a scrape, the next start reports both again.
+        self.stop(reader)
+        reader = self.reader()
+        self.step(reader)
+        self.assertEqual(want, dict(reader.counts))
+        self.scraped()
+        self.stop(reader)
+        reader = self.reader()
+        self.step(reader)
+        self.assertEqual({}, dict(reader.counts))
 
     def test_broken_position_or_backup_is_reported(self):
-        self.append()
-        (self.dir / "position").write_text("nonsense")
-        reader = self.reader()
-        self.step(reader)
-        self.assertEqual({"tetragon_events_dropped": 1}, dict(reader.counts))
-        self.stop(reader)
-        (self.dir / "position").write_text("0 1.0\n")
-        self.rotate(compress=False)
-        backup = next(self.dir.glob("tetragon-*.log"))
-        backup.rename(str(backup) + ".gz")
-        Path(str(backup) + ".gz").write_bytes(b"not gzip")
-        self.append(self.jailed())
-        reader = self.reader()
-        self.step(reader)
-        self.assertEqual({"tetragon_jailed_setuid_root": 1, "tetragon_events_dropped": 1}, dict(reader.counts))
+        for broken in ("", "nonsense", "[1]"):
+            with self.subTest(broken=broken):
+                self.setUp()
+                self.append(self.jailed())
+                (self.dir / "position").write_text(broken)
+                for _ in range(2):  # reported again until it was scraped
+                    reader = self.reader()
+                    self.step(reader)
+                    self.assertEqual({"tetragon_jailed_setuid_root": 1, "tetragon_events_dropped": 1}, dict(reader.counts))
+                    self.stop(reader)
+        self.scraped()
+        self.stop(self.settled(reader))
+        self.rotate()
+        backup = next(self.dir.glob("tetragon-*.log.gz"))
+        whole = backup.read_bytes()
+        for damaged in (b"not gzip", whole[:-20], whole[:20] + b"\xff" * 40 + whole[60:]):
+            with self.subTest(damaged=damaged[:9]):
+                backup.write_bytes(damaged)
+                self.export.write_text("")
+                self.append(self.jailed())
+                reader = self.reader()
+                self.step(reader)
+                self.assertEqual({"tetragon_jailed_setuid_root": 1, "tetragon_events_dropped": 1}, dict(reader.counts))
+
+    def settled(self, reader):
+        reader.follower.handle = open(self.export, "rb")
+        reader.follower.handle.seek(0, os.SEEK_END)
+        return reader
 
     def test_missing_export_goes_silent_not_fresh(self):
         reader = self.reader()

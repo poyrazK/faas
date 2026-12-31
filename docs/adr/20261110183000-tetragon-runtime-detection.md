@@ -103,9 +103,14 @@ so Tetragon recorded events that no alert could see.
   (label `start`), so a count that repeats an earlier one is still new; the
   saved position waits 60 seconds behind a counted event, so one counted just
   before a stop is counted again; rotated exports are finished after a
-  restart. An alert may repeat for one event; it may not be lost.
+  restart, and the position names its export by a hash of the first line, so
+  it is never applied to another file. A backlog is read in parts of 5 seconds
+  with a count written after each. An alert may repeat for one event; it may
+  not be lost.
 - `tetragon_events_dropped` (warn) counts gaps: Tetragon's own rate-limit
-  records, a truncated export, an unreadable rotated part. That node had
+  records, a truncated or deleted export, an unreadable part or line, a saved
+  position that is unreadable, a request for root whose caller has no known
+  uid. A gap is held back for the scrape like an event. That node had
   dropped 112 events in one minute of a deploy unnoticed, so the limit is 3000
   a minute instead of 600.
 - systemd's executor (`/proc/self/fd/<n>`, which loads credentials) and the
@@ -114,8 +119,12 @@ so Tetragon recorded events that no alert could see.
   file. Alloy sees only the path, so its list is wider; it labels lines, the
   reader raises the alert.
 - The jailed range covers each VM's bridge too (30000-39999, one per jailer
-  uid). It is matched on the uid at exec and on the credentials at the event,
-  before any list.
+  uid), before any list. Tetragon's process record, credentials included, is
+  the one from exec: a process that changed uid since still shows the old one,
+  and one whose exec was missed shows none. The `faas-setuid-root` and
+  `faas-secret-open` policies therefore also export the caller's uid and
+  effective uid at the call, and either may match. Alloy still matches the uid
+  at exec only.
 - `FaasTetragonBlind` also covers a reader that is stopped, disabled, removed
   or never installed while Tetragon runs.
 - Tetragon's health server, which listens on every address by default, is off.

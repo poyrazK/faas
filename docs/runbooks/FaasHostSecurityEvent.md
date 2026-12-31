@@ -32,7 +32,7 @@ legitimate but must be explained.
 | `tetragon_secret_open` | warn | A program not in `alloy_security_tetragon_secret_reader_exes` opened a file under `/etc/faas/secrets`, in or outside a login session. |
 | `tetragon_module_load` | warn | A kernel module was loaded after boot (`init_module` or `finit_module`). |
 | `tetragon_ptrace` | warn | A process attached to another (`PTRACE_ATTACH`, `PTRACE_SEIZE`) or wrote its memory (`process_vm_writev`). |
-| `tetragon_events_dropped` | warn | Events were lost: Tetragon went over its export rate limit, or the export was truncated or a rotated part could not be read. What was in the gap is unknown. A flood can be a cover: look at which program filled `/var/log/tetragon/tetragon.log` in that minute. |
+| `tetragon_events_dropped` | warn | Events were lost: Tetragon went over its export rate limit, or the export was truncated or deleted, a part or a line of it could not be read, or nobody could say who asked for root. The reader's journal gives the reason (`why`). What was in the gap is unknown. A flood can be a cover: look at which program filled `/var/log/tetragon/tetragon.log` in that minute. |
 | `host_config_write_unattended` | warn | A program outside any login session changed sudoers, systemd units or `/etc/nftables.conf`, and it was not systemd, a package upgrade, nft or a platform binary under `/opt/faas`. |
 
 `ssh_login` (a key login) is counted but never alerts: every deploy logs in.
