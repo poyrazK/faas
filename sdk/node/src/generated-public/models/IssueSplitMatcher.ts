@@ -9,6 +9,6 @@ export type IssueSplitMatcher = {
   exception_type?: string;
   error_code?: string;
   route?: string;
-  source_kind?: '' | 'exception' | 'http' | 'runtime' | 'worker';
+  source_kind?: '' | 'exception' | 'http' | 'runtime' | 'worker' | 'browser';
 };
 

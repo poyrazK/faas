@@ -12096,6 +12096,18 @@ type IssueApplicationTriageActivity struct {
 	Reason       string
 }
 
+type IssueBrowserKey struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -12135,12 +12147,14 @@ type IssueEvent struct {
 	HttpTimeBuckets          []byte
 	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
 	VerifiedSubjectDigest []byte
+	Browser               bool
 }
 
 type IssueEventUsage struct {
 	AppID         pgtype.UUID
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 type IssueFrequencyAlertReceipt struct {

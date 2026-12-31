@@ -1,9 +1,10 @@
 from typing import Literal
 
-IssueSplitMatcherSourceKind = Literal["", "exception", "http", "runtime", "worker"]
+IssueSplitMatcherSourceKind = Literal["", "browser", "exception", "http", "runtime", "worker"]
 
 ISSUE_SPLIT_MATCHER_SOURCE_KIND_VALUES: set[IssueSplitMatcherSourceKind] = {
     "",
+    "browser",
     "exception",
     "http",
     "runtime",
