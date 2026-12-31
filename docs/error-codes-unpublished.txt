@@ -114,6 +114,7 @@ issue_ticket_pending
 # ADR-20261209135431 am. 1, and outbound integration codes with the
 # integrations page.
 outbound_agent_run_*
+outbound_sandbox_not_authorized
 
 # Postgres change workers, preview databases and production forks (preview;
 # docs unpublished).
