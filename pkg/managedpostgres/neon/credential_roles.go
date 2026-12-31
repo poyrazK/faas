@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/readonlyrole"
 	"github.com/onebox-faas/faas/pkg/pipelineread"
 )
 
@@ -273,7 +274,7 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 				"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT SELECT ON TABLES TO " + name,
 				"ALTER DEFAULT PRIVILEGES FOR ROLE " + owner + " IN SCHEMA public GRANT SELECT ON SEQUENCES TO " + name,
 			}
-			if err := verifyReadOnlyRole(ctx, tx, role.name); err != nil {
+			if err := readonlyrole.Verify(ctx, tx, role.name); err != nil {
 				return err
 			}
 		}
@@ -319,36 +320,6 @@ func (m *sqlCredentialRoles) Ensure(ctx context.Context, material managedpostgre
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-// Read-only is a privilege contract, not a client-overridable transaction setting.
-// Reject observed direct, column, PUBLIC, function, and future-object write grants.
-// These statements run against the external customer database, not Gregale's catalog.
-// The one exception is an ADR-1190 authorization helper (authHelperSQL).
-func verifyReadOnlyRole(ctx context.Context, tx pgx.Tx, name string) error {
-	var unsafe bool
-	err := tx.QueryRow(ctx, `SELECT
- EXISTS (SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
- AND has_schema_privilege($1,n.oid,'CREATE'))
- OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND
- ((c.relkind IN ('r','p','v','m','f') AND (has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
- OR has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))
- OR (c.relkind='S' AND has_sequence_privilege($1,c.oid,'USAGE,UPDATE'))))
- OR EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
- WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND p.prosecdef AND has_function_privilege($1,p.oid,'EXECUTE')
- AND NOT (`+authHelperSQL+` OR `+pipelineread.TrustedReaderSQL+`))
- OR EXISTS (SELECT 1 FROM pg_default_acl d, LATERAL aclexplode(d.defaclacl) a
- WHERE a.grantee IN (0,(SELECT oid FROM pg_roles WHERE rolname=$1))
- AND ((d.defaclobjtype='r' AND a.privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'))
- OR (d.defaclobjtype='S' AND a.privilege_type IN ('USAGE','UPDATE'))))`, name, pipelineread.ReaderBodySHA256).Scan(&unsafe)
-	if err != nil {
-		return err
-	}
-	if unsafe {
-		return managedpostgres.ErrConflict
-	}
-	return nil
 }
 
 type sqlRoleInfo struct {

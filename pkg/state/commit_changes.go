@@ -63,6 +63,7 @@ type CommitChangesStore interface {
 	CompleteCommitChangesInstall(ctx context.Context, account, source, captureID string, blob []byte) error
 	UninstallCommitChangesSource(ctx context.Context, account, app string, remove CommitChangesRemove) error
 	ReconcileMissingCommitChanges(ctx context.Context, account, app, deployment string, remove CommitChangesRemove) error
+	CommitChangesQueueBound(ctx context.Context, account, app, queue string) (bool, error)
 }
 
 // CommitChangesInstall installs the managed database configuration and returns
@@ -654,6 +655,17 @@ func (s *PgStore) AcceptCommitChange(ctx context.Context, account, source, event
 		return CommitReceipt{}, err
 	}
 	return receipt, tx.Commit(ctx)
+}
+
+// CommitChangesQueueBound reports whether the app has the consumer a changes
+// source needs: the enabled app-wide binding AcceptCommitChange looks for.
+// Without it every change waits in the customer's database.
+func (s *PgStore) CommitChangesQueueBound(ctx context.Context, account, app, queue string) (bool, error) {
+	var bound bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM queue_bindings
+ WHERE account_id = $1::uuid AND app_id = $2::uuid AND queue_name = $3
+   AND deployment_scope = '' AND enabled AND retired_at IS NULL)`, account, app, queue).Scan(&bound)
+	return bound, mapErr(err)
 }
 
 // CommitChangeWork orders a captured change under an app work policy: a

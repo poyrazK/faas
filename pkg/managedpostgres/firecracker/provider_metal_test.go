@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"math/big"
 	"net"
 	"net/netip"
@@ -269,6 +270,8 @@ func TestMetalDriverEndToEnd(t *testing.T) {
 		t.Errorf("usage counted beyond the %d s the database existed: %v", lived, used)
 	}
 
+	checkSuspendTimeoutAndActivity(ctx, t, st, id)
+
 	if res, err := p.Delete(ctx, managedpostgres.DeleteRequest{ResourceID: id, ProviderResourceID: id}); err != nil || !res.Done {
 		t.Fatalf("delete = %+v, %v", res, err)
 	}
@@ -285,6 +288,47 @@ func TestMetalDriverEndToEnd(t *testing.T) {
 	}
 	t.Logf("provision %v; issue credential %v; parked -> first query through the app route %v",
 		provisioned.Round(time.Millisecond), issued.Round(time.Millisecond), coldConnect.Round(time.Millisecond))
+}
+
+// checkSuspendTimeoutAndActivity gives the running database a shorter suspend
+// timeout and reads the VM's starts and stops back: 90 idle seconds are inside
+// the default timeout and past the database's own.
+func checkSuspendTimeoutAndActivity(ctx context.Context, t *testing.T, st *metalStack, id string) {
+	t.Helper()
+	park := func() int {
+		t.Helper()
+		if err := st.store.Touch(ctx, id, time.Now().Add(-90*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		n, err := st.sched.ParkIdle(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := park(); n != 0 {
+		t.Fatalf("parked %d databases inside the default timeout", n)
+	}
+	if got, err := st.p.ConvergeSuspendTimeout(ctx, id, 60); err != nil || got != managedpostgres.SuspendTimeoutChanged {
+		t.Fatalf("suspend timeout of a running database = %v, %v; want changed", got, err)
+	}
+	if n := park(); n != 1 {
+		t.Fatalf("parked %d databases past their own timeout, want 1", n)
+	}
+	window := managedpostgres.UsageWindow{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Minute)}
+	tail, events, err := st.p.IdleTail(ctx, id, window, 4)
+	if err != nil {
+		t.Fatalf("idle tail: %v", err)
+	}
+	count := map[managedpostgres.ComputeEventKind]int{}
+	for _, event := range events {
+		count[event.Kind]++
+	}
+	starts, suspends := count[managedpostgres.ComputeEventStart], count[managedpostgres.ComputeEventSuspend]
+	if starts < 2 || starts != suspends {
+		t.Fatalf("%d starts and %d suspends of a parked database that ran at least twice", starts, suspends)
+	}
+	t.Logf("activity: %d starts, %d suspends, idle tail %+v", starts, suspends, tail)
 }
 
 // metalStack is the native backend end to end: a jailed database runtime
@@ -359,8 +403,8 @@ func newMetalStackWith(t *testing.T, workdir string, bases map[int]string, confi
 	}()
 	runtime := dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, "djail"), VolumeRoot: filepath.Join(workdir, "drivervolumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: bases, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: &driverLeaser{},
+		KernelPath: dbvmtest.KernelPath(), Bases: bases, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: &driverLeaser{},
 		ArchiveSocket: archiveSock,
 	}
 	for _, option := range configure {

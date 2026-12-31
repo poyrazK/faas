@@ -2,8 +2,10 @@ package firecracker
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -80,11 +82,11 @@ func newFromBackend(pool *pgxpool.Pool, backend managedpostgres.BackendConfig, g
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"
 	}
-	tlsCfg, err := wire.LoadClientTLSConfigWithPrefix("schedd_client", s[settingScheddClientCert], s[settingScheddClientKey], s[settingScheddClientCA])
+	tlsCfg, err := scheddTLS(s[settingScheddClientCert], s[settingScheddClientKey], s[settingScheddClientCA])
 	if err != nil {
 		return nil, err
 	}
-	conn, err := overlay.Dial(context.Background(), overlay.New(target), tlsCfg)
+	conn, err := overlay.Dial(context.Background(), overlay.New(target), tlsCfg, wire.FastReconnect())
 	if err != nil {
 		return nil, fmt.Errorf("firecracker: dial schedd: %w", err)
 	}
@@ -93,6 +95,29 @@ func newFromBackend(pool *pgxpool.Pool, backend managedpostgres.BackendConfig, g
 		return nil, err
 	}
 	return New(cfg, scheddpb.NewScheddClient(conn), store)
+}
+
+// scheddTLS loads apid's client certificate and reads it again for every new
+// connection: the internal-PKI renewal replaces the file and only signals
+// apid, which keeps running. An unreadable certificate keeps the last good
+// one in use. The CA is read once; replacing it needs a restart (ADR-052).
+func scheddTLS(certPath, keyPath, caPath string) (*tls.Config, error) {
+	load := func() (*tls.Config, error) {
+		return wire.LoadClientTLSConfigWithPrefix("schedd_client", certPath, keyPath, caPath)
+	}
+	boot, err := load()
+	if err != nil || boot == nil {
+		return nil, err
+	}
+	current := wire.NewTLSRotator(boot)
+	return wire.LoadClientTLSConfigWithReload("schedd_client", certPath, keyPath, caPath, func() (*tls.Config, error) {
+		next, err := load()
+		if err != nil {
+			slog.Warn("firecracker: could not read the renewed schedd client certificate; using the previous one", "err", err)
+		}
+		current.Set(next)
+		return current.Get(), nil
+	})
 }
 
 // DescribeFactory builds the provider from its backend configuration alone,
@@ -133,6 +158,10 @@ func (unavailableScheduler) DeleteDatabase(context.Context, *scheddpb.DatabaseRe
 func (unavailableScheduler) SetDatabaseAlwaysOn(context.Context, *scheddpb.SetDatabaseAlwaysOnRequest, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
 	return nil, errDescribeOnly
 }
+func (unavailableScheduler) WakeDatabase(context.Context, *scheddpb.DatabaseRef, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	return nil, errDescribeOnly
+}
+
 func (unavailableScheduler) ParkDatabase(context.Context, *scheddpb.DatabaseRef, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
 	return nil, errDescribeOnly
 }
@@ -171,6 +200,14 @@ func (unavailableScheduler) HoldDatabase(context.Context, *scheddpb.HoldDatabase
 }
 
 func (unavailableScheduler) SetDatabaseComputeQuota(context.Context, *scheddpb.SetDatabaseComputeQuotaRequest, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	return nil, errDescribeOnly
+}
+
+func (unavailableScheduler) SetDatabaseIdleTimeout(context.Context, *scheddpb.SetDatabaseIdleTimeoutRequest, ...grpc.CallOption) (*scheddpb.DatabaseRuntime, error) {
+	return nil, errDescribeOnly
+}
+
+func (unavailableScheduler) DatabaseComputeRuns(context.Context, *scheddpb.DatabaseUsageRequest, ...grpc.CallOption) (*scheddpb.DatabaseComputeRunsResponse, error) {
 	return nil, errDescribeOnly
 }
 
