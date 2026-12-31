@@ -270,7 +270,7 @@ in the workspace it leaves. The size of the repository no longer counts toward
 - **Archive and changes share the input drive's 256 MiB.** agentd lowers both caps when a
   commit leaves less room than that: a 200 MiB commit leaves 56 MiB for changes.
 - **When the image is made.** A step's when a run first goes back there, as before. A
-  workspace's when a run first continues it: `agents/workspaces/<account>/<run>.tar.gz` holds
+  workspace's when a run first continues it: `agents/checkpoints/<account>/<run>/workspace.tar.gz` holds
   the changes, `image_*` in its row names the image. Copying a whole commit at the end of
   every run would hold up its result, and lose the workspace when the store is slow. So a run
   that continues one, and each turn of a conversation, waits for that copy instead.

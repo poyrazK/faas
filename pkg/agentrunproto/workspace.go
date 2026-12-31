@@ -597,10 +597,11 @@ func WorkspaceImageKey(accountID, runID string) string {
 }
 
 // WorkspaceChangesKey is the storage key of a kept workspace that holds only
-// what changed since the run's commit. Like a checkpoint it is not under
-// InputKeyPrefix: the image made from it, at WorkspaceImageKey, is.
+// what changed since the run's commit. It is next to the run's checkpoints, and
+// like them not under InputKeyPrefix: the image made from it, at
+// WorkspaceImageKey, is.
 func WorkspaceChangesKey(accountID, runID string) string {
-	return "agents/workspaces/" + accountID + "/" + runID + ".tar.gz"
+	return "agents/checkpoints/" + accountID + "/" + runID + "/workspace.tar.gz"
 }
 
 // ValidWorkspaceKey reports whether key names one of the account's kept

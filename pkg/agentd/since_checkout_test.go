@@ -141,7 +141,7 @@ type slowStore struct {
 }
 
 func (s *slowStore) Put(ctx context.Context, key string, r io.Reader) error {
-	if !strings.HasPrefix(key, "agents/workspaces/") {
+	if !strings.HasSuffix(key, "/workspace.tar.gz") {
 		return s.StorageBackend.Put(ctx, key, r)
 	}
 	close(s.began)
