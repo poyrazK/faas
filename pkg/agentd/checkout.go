@@ -83,15 +83,18 @@ func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string
 		return inputImageKey(claim.AccountID, src.SHA256), limits, nil
 	}
 	refKey := checkoutRefKey(claim.AccountID, co)
-	if ref, ok, err := c.readRef(ctx, refKey); err != nil {
+	ref, ok, err := c.readRef(ctx, refKey)
+	if err == nil && ok {
+		ok, err = c.stillStored(ctx, claim.AccountID, ref.SHA256)
+	}
+	if err != nil {
 		return "", agentrunproto.Checkout{}, err
-	} else if ok, err = ok && c.stillStored(ctx, claim.AccountID, ref.SHA256); err != nil {
-		return "", agentrunproto.Checkout{}, err
-	} else if ok {
+	}
+	if ok {
 		limits.SHA256, limits.Bytes = ref.SHA256, ref.Bytes
 		return inputImageKey(claim.AccountID, ref.SHA256), limits, nil
 	}
-	ref, err := c.fetch(ctx, claim.AccountID, co, api.AgentCheckoutArchiveMaxBytes[idx])
+	ref, err = c.fetch(ctx, claim.AccountID, co, api.AgentCheckoutArchiveMaxBytes[idx])
 	if err != nil {
 		return "", agentrunproto.Checkout{}, err
 	}

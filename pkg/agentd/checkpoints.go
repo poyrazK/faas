@@ -289,22 +289,24 @@ func (a *Agentd) continuedImage(ctx context.Context, claim agentstore.Claim) (ag
 // stored.
 var errCheckpointDamaged = errors.New("a stored archive is missing or damaged")
 
+// fetchCheckpoint copies a stored archive, a checkpoint or a workspace's
+// changes, to w.
 func (a *Agentd) fetchCheckpoint(ctx context.Context, w io.Writer, cp agentstore.SavedCheckpoint) error {
 	object, err := a.workspaces.Storage.Get(ctx, cp.Key)
 	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("step %d: %w", cp.Step, errCheckpointDamaged)
+		return errCheckpointDamaged
 	}
 	if err != nil {
-		return fmt.Errorf("read step %d: %w", cp.Step, err)
+		return fmt.Errorf("read %s: %w", cp.Key, err)
 	}
 	defer func() { _ = object.Close() }()
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(w, sum), io.LimitReader(object, cp.Bytes+1))
 	if err != nil {
-		return fmt.Errorf("read step %d: %w", cp.Step, err)
+		return fmt.Errorf("read %s: %w", cp.Key, err)
 	}
 	if n != cp.Bytes || hex.EncodeToString(sum.Sum(nil)) != cp.SHA256 {
-		return fmt.Errorf("step %d: %w", cp.Step, errCheckpointDamaged)
+		return errCheckpointDamaged
 	}
 	return nil
 }
