@@ -292,6 +292,13 @@ func TestFanoutEscalates(t *testing.T) {
 // fan-out keeps that from it, and starts tainted when one of them was.
 func TestEscalationPassesOnWhatFailed(t *testing.T) {
 	r := newFanoutRig(t)
+	startsTainted := func(runID string) (tainted bool) {
+		t.Helper()
+		if err := r.pool.QueryRow(context.Background(), `SELECT input_untrusted FROM agent_runs WHERE id=$1`, runID).Scan(&tainted); err != nil {
+			t.Fatal(err)
+		}
+		return tainted
+	}
 	fanout := api.AgentFanout{Count: 3, Pick: "escalate", Test: "npm test"}
 	admit(t, r.s, agents.Admission{Fanout: &fanout})
 	first := r.claim()
@@ -312,7 +319,7 @@ func TestEscalationPassesOnWhatFailed(t *testing.T) {
 	if len(second.EarlierTries) != 1 || !reflect.DeepEqual(second.EarlierTries[0], want) {
 		t.Fatalf("the second candidate hears of %+v, want %+v", second.EarlierTries, want)
 	}
-	if got := runState(t, r.s, second.RunID); got.InputUntrusted {
+	if startsTainted(second.RunID) {
 		t.Error("the second candidate starts tainted after a clean one")
 	}
 	r.exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web')`, second.RunID, account)
@@ -322,7 +329,7 @@ func TestEscalationPassesOnWhatFailed(t *testing.T) {
 	if len(third.EarlierTries) != 2 || third.EarlierTries[1].RunOutput != "log of "+second.RunID || third.EarlierTries[1].TestCommand != "" {
 		t.Fatalf("the third candidate hears of %+v", third.EarlierTries)
 	}
-	if got := runState(t, r.s, third.RunID); !got.InputUntrusted {
+	if !startsTainted(third.RunID) {
 		t.Error("the third candidate reads what a tainted one wrote, and does not start tainted")
 	}
 	r.finish(third, 0, "")

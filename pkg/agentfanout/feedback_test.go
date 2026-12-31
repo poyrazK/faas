@@ -29,7 +29,7 @@ func TestFeedbackIsForEscalations(t *testing.T) {
 }
 
 func TestFeedbackFiles(t *testing.T) {
-	const most = api.AgentFanoutFeedbackFileMaxBytes
+	most := api.AgentFanoutFeedbackFileMaxBytes
 	files := map[string]string{}
 	for _, f := range agentfanout.FeedbackFiles([]agentfanout.EarlierTry{
 		{Ordinal: 1, Reason: "the test command exited with code 1", Result: json.RawMessage(`{"ok":true}`), TestCommand: "npm test",
