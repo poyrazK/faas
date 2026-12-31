@@ -75,6 +75,10 @@ class SyncResult:
     left_remote: List[str] = field(default_factory=list)
     #: Paths only did not pick that differ.
     left_out: List[str] = field(default_factory=list)
+    #: Local paths no rule skips that a sync cannot carry: ones this user may
+    #: not read, or with a line break in the name. They stay as they are on
+    #: both sides.
+    skipped: List[wsync.Skipped] = field(default_factory=list)
     #: Deletes over the limit: without ``allow_deletes`` they stop the sync
     #: before it changes anything.
     held_deletes: List[wsync.BulkDelete] = field(default_factory=list)
@@ -268,7 +272,8 @@ def sync_workspace(
     hashes = state.hashes if state else HashFile(state_dir, local)
     hashes.begin()
     local_dirs: wsync.Dirs = {}
-    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs)
+    skipped: List[wsync.Skipped] = []
+    scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES, cache=hashes, dirs=local_dirs, skipped=skipped)
     hashes.save()
     remote_entries, remote_dirs = _remote_manifest(conn, rel, matcher, bool(local_dirs))
     state_file = wsync.base_path(state_dir, conn.sandbox_id, local, rel)
@@ -321,6 +326,7 @@ def sync_workspace(
         left_local=plan.left_local,
         left_remote=plan.left_remote,
         left_out=left_out,
+        skipped=skipped,
         held_deletes=[] if allow_deletes else wsync.bulk_deletes(plan, base),
         merged=list(merged),
         inherited_from=inherited,

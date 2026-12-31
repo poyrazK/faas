@@ -49,6 +49,7 @@ import {
   version,
   workspaceRel,
   writeStream,
+  type Skipped,
 } from './wsync.js';
 
 /** The most files one sync reads, as the CLI (SandboxArchiveEntriesMax). */
@@ -127,6 +128,8 @@ export type SyncResult = {
   leftRemote: string[];
   /** Paths only did not pick that differ. */
   leftOut: string[];
+  /** Local paths no rule skips that a sync cannot carry: ones this user may not read, or with a line break in the name. They stay as they are on both sides. */
+  skipped: Skipped[];
   /** The session whose record this first sync of a fork compared with. */
   inheritedFrom?: string;
   /** Deletes over the limit: without allowDeletes they stop the sync before it changes anything. */
@@ -338,6 +341,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     leftLocal: plan.leftLocal,
     leftRemote: plan.leftRemote,
     leftOut,
+    skipped: scanned.skipped,
     ...(inherited ? { inheritedFrom: inherited.from } : {}),
     heldDeletes: opts.allowDeletes ? [] : bulkDeletes(plan, base),
   };

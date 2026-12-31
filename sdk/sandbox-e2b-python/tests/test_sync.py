@@ -767,6 +767,28 @@ class SandboxSyncTest(unittest.TestCase):
         r = sb.sync(self.local, state_dir=self.state)
         self.assertEqual((r.applied, r.left_out, read(self.local, "c"), read(self.remote, "d")), (True, [], "changed since", "mine"))
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a user whose permissions count")
+    def test_leaves_out_what_it_cannot_read_and_names_it(self) -> None:
+        locked = ["locked [1] ", "shut"]
+
+        def modes(file: int, folder: int) -> None:
+            os.chmod(os.path.join(self.local, locked[0]), file)
+            os.chmod(os.path.join(self.local, locked[1]), folder)
+
+        for p in (locked[0], "shut/a", "b"):
+            put(self.local, p, "one")
+        self.assertEqual(self.sync().skipped, [])
+        modes(0, 0)
+        self.addCleanup(lambda: os.path.exists(self.local) and modes(0o644, 0o755))
+        put(self.local, "b", "two")
+        r = self.sync()
+        modes(0o644, 0o755)
+        self.assertEqual((r.applied, r.skipped), (True, [w.Skipped(p, w.SKIPPED_UNREADABLE) for p in locked]))
+        self.assertEqual([(o.side, o.op, o.path) for o in r.planned], [("push", "put", "b")])
+        self.assertEqual([read(self.remote, p) for p in (locked[0], "shut/a", "b")], ["one", "one", "two"])
+        r = self.sync()
+        self.assertEqual((r.applied, r.skipped, r.planned), (True, [], []))
+
     def test_two_way_sync_conflicts_and_keep_both(self) -> None:
         put(self.local, "src/a.py", "a1")
         put(self.local, "node_modules/x/i.js", "skip")

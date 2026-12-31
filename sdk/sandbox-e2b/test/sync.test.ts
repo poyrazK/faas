@@ -454,6 +454,34 @@ async function put(root: string, rel: string, content: string) {
 
 const read = (root: string, rel: string) => fsp.readFile(path.join(root, rel), 'utf8');
 
+test('Sandbox.sync leaves out what it cannot read, on both sides, and names it', async (t) => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  const locked = ['locked [1] ', 'shut'];
+  const modes = (file: number, dir: number) => Promise.all([fsp.chmod(path.join(local, locked[0]!), file), fsp.chmod(path.join(local, locked[1]!), dir)]);
+  try {
+    if (process.platform === 'win32') return t.skip('no permission bits here');
+    for (const p of [locked[0]!, 'shut/a', 'b']) await put(local, p, 'one');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    assert.deepEqual((await sb.sync(local, { stateDir: state })).skipped, []);
+
+    await modes(0, 0);
+    if (await fsp.readdir(path.join(local, 'shut')).then(() => true, () => false)) return t.skip('this user reads every file');
+    await put(local, 'b', 'two');
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.deepEqual(r.skipped, locked.map((p) => ({ path: p, reason: w.SKIPPED_UNREADABLE })));
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['push put b']);
+    assert.deepEqual([await read(remote, locked[0]!), await read(remote, 'shut/a'), await read(remote, 'b')], ['one', 'one', 'two']);
+
+    await modes(0o644, 0o755);
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.skipped, r.planned], [true, [], []]);
+  } finally {
+    await modes(0o644, 0o755).catch(() => {});
+    await Promise.all([local, remote, state].map((d) => fsp.rm(d, { recursive: true, force: true })));
+  }
+});
+
 test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();

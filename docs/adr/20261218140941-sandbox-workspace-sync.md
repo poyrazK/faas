@@ -751,7 +751,7 @@ repository reads the same files as before.
   moved back does not start from it. The SDKs do not look for a moved
   directory, but keep `local_id` in the record.
 - **Unreadable files** are left out on both sides and named, instead of failing
-  the sync (`skipped` in `--json`; CLI only). Files whose name holds a line
+  the sync (`skipped` in `--json`; the SDKs since amendment 27). Files whose name holds a line
   break or is not UTF-8 were already left out; they are named now too. A watch
   syncs an unreadable file or directory once it can be read.
 
@@ -768,6 +768,13 @@ script also writes the index entries of files Git calls modified again, with the
 same content: Git takes a file for changed when its size is not the one in the
 index, without reading it. What is staged there stays staged. A setting that
 is not set here is left alone there. No file is converted by the sync itself.
+
+### Unreadable files in the SDKs (amendment 27, 2026-12-31)
+
+One file or directory the user may not read made every SDK sync fail. The three
+SDKs now leave it out on both sides and name it in `skipped` / `Skipped`, as the
+CLI does since amendment 25, and also name files left out for their name. A
+watch finds a path made readable by its next scan.
 
 ### Tool surfaces (slice 5b)
 

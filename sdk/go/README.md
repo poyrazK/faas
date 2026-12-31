@@ -584,7 +584,9 @@ u, err := sandboxsync.Undo(ctx, "./repo", sandboxsync.UndoOptions{From: res.Kept
 `Kept` lists those syncs. It skips `.git`, `node_modules/` and the like, and
 what Git ignores there: `.gitignore` files, those of the directories above in
 the same repository included, `.git/info/exclude` and your global ignore file.
-`.gregaleignore` files work the same way. Empty directories are made and removed
+`.gregaleignore` files work the same way.
+A file or directory you may not read is left out on both sides and listed in
+`Skipped`. Empty directories are made and removed
 too, with a session started since the sandbox image learned of them. A file of 256 KiB or more travels as
 chunks, so an edit sends only what is around it and a sync cut short resumes
 (`Pushed.Chunks`, `Pulled.Chunks`); the CLI adds the git fast path.
