@@ -103,7 +103,6 @@ func TestMetalSandboxNamedVolumeIdleWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("the closed copy shares every block with its version: %v", fcvm.SharesBackupForTest(w.volumes, w.account, w.volumeID))
 	got, err := w.volumes.ReclaimIdle(ctx, store)
 	release()
 	if err != nil || got.Evicted != 1 || got.Kept != 0 || w.volumes.Exists(w.account, w.volumeID) {

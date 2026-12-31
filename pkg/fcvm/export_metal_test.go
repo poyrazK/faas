@@ -57,14 +57,3 @@ func SandboxRootExecForTest(t *testing.T, m *Manager, instance, sandboxID, scrip
 
 // MetalSandboxMemMiBForTest is the session memory the sandbox metal tests boot with.
 func MetalSandboxMemMiBForTest(t *testing.T) int { return metalSandboxMemMiB(t) }
-
-// SharesBackupForTest reports whether an idle volume's copy would go without
-// the mark of a clean close (ADR-20261231023000).
-func SharesBackupForTest(v *SandboxVolumes, accountID, id string) bool {
-	path, err := v.Path(accountID, id)
-	if err != nil {
-		return false
-	}
-	m, ok := v.LastBackup(accountID, id)
-	return ok && v.sharesBackup(path, m)
-}

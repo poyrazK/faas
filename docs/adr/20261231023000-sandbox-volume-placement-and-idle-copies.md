@@ -52,20 +52,13 @@ counts it.
 A copy is removed only if all of this holds:
 
 - No session has claimed it and no process has it open.
-- Its last uploaded backup holds everything it has to keep. Either a session
-  closed it at that backup, or the node has the clone that backup was read from
-  and a new clone of the volume shares every block with it: anything written or
-  grown since keeps the copy. Without reflinks no copy can be proven this way.
+- The node has the clone its last uploaded backup was read from, and a new clone
+  of the volume shares every block with it: anything written or grown since
+  keeps the copy. (The volume itself never does: XFS leaves allocated but
+  unwritten blocks out of a clone.) Without reflinks no copy goes.
 - No backup of it is waiting to upload, and none was given up.
 - It is not loading on demand.
 - The store still has that backup.
-
-A close stores the final version while the VM still runs, so the guest's
-filesystem may write a few blocks while it uploads, and the two may not match. The final
-version is the session's result on every other node, so vmmd marks the copy
-closed at it once the VM is gone. The mark is not made for a VM that was lost
-or kept for a reattach, and the volume's next session removes it before it
-boots.
 
 A copy that fails one of these stays, and `vmmd_sandbox_volume_idle_kept`
 counts it.
@@ -84,8 +77,7 @@ deletes the note.
   its volume again: a slower start instead of a wait in the queue.
 - Asking costs a round trip to each pool node per session with volumes. With
   many more nodes, they should report their room instead.
-- What a guest writes between its final version and the end of its VM is lost
-  with the copy, as it already is on every other node.
-- A paused session whose volume was still loading on demand at its last backup
-  shares too little with that backup's clone to be proven stored. Its copy
-  stays until its next backup.
+- A close stores the final version while the VM still runs. If the guest writes
+  after it, the copy differs and stays until the volume's next session; so does
+  one whose last backup was taken while it was still loading on demand.
+  `vmmd_sandbox_volume_idle_kept` shows how often that happens.

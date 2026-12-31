@@ -115,10 +115,6 @@ func (v *SandboxVolumes) Ensure(ctx context.Context, accountID, sandboxID string
 	if err != nil {
 		return "", false, err
 	}
-	// Whoever asks writes to it next.
-	if err := os.Remove(path + volumeClosedSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", false, fmt.Errorf("fcvm: reopen sandbox volume: %w", err)
-	}
 	size := int64(sizeGB) << 30
 	info, statErr := os.Stat(path)
 	switch {

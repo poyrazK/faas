@@ -29,25 +29,6 @@ import (
 // the session ended stored it all the same.
 const volumeEvictedSuffix = ".evicted.json"
 
-// volumeClosedSuffix names the backup a session closed the volume at. That
-// backup is taken while the VM still runs, so the guest's filesystem may write
-// a few blocks after it; the session's result is the backup, not those.
-const volumeClosedSuffix = ".backup-closed"
-
-// MarkClosed records that a session ended cleanly with backup id as the
-// volume's final version. Call it once the session's VM is gone and before its
-// claim is released. The volume's next user takes the mark away (Ensure).
-func (v *SandboxVolumes) MarkClosed(accountID, id, backupID string) error {
-	path, err := v.Path(accountID, id)
-	if err != nil {
-		return err
-	}
-	if err := writeFileSync(path+volumeClosedSuffix, []byte(backupID)); err != nil {
-		return fmt.Errorf("fcvm: mark sandbox volume closed: %w", err)
-	}
-	return nil
-}
-
 // EvictedVolume is the backup that holds what an evicted copy held.
 type EvictedVolume struct {
 	ID        string    `json:"id"`
@@ -210,9 +191,9 @@ func volumeOpenElsewhere(path string) (bool, error) {
 	return len(fileUsers("/proc", map[volumeFileID]bool{id: true})) > 0, nil
 }
 
-// backedUpWhole returns the uploaded backup that holds all the volume at path
-// has to keep: a session closed it at that backup, or the node still has the
-// backup's clone and the two share every block. A volume written to since, still loading or with a clone still to
+// backedUpWhole returns the uploaded backup that is the volume at path as it
+// is now: the node still has that backup's clone, and the two share every
+// block. A volume written to since, still loading or with a clone still to
 // upload is not one.
 func (v *SandboxVolumes) backedUpWhole(path string) (volbackup.Manifest, bool) {
 	m, ok := readLocalManifest(path + volumeBackupManifestSuffix)
@@ -229,9 +210,6 @@ func (v *SandboxVolumes) backedUpWhole(path string) (volbackup.Manifest, bool) {
 	// here, and its session asks for it by ID.
 	if taken, err := os.ReadFile(path + volumeBackupTakenSuffix); err == nil && string(taken) != m.ID { //nolint:forbidigo // a node-owned file beside the volume.
 		return m, false
-	}
-	if closed, err := os.ReadFile(path + volumeClosedSuffix); err == nil && string(closed) == m.ID { //nolint:forbidigo // as above.
-		return m, true
 	}
 	return m, v.sharesBackup(path, m)
 }

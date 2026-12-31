@@ -165,9 +165,6 @@ type sandboxActivity struct {
 	// SandboxVolumeBackupSec and as it closes; namedBackingUp runs one
 	// periodic backup at a time.
 	namedWriters []namedVolumeWriter
-	// namedFinal is the version a close stored of each. Only the session's
-	// own stream touches it.
-	namedFinal map[string]string
 	// releaseNamed drops the session's read-only named volume versions
 	// once its VM is destroyed, whichever stream or timer destroys it: a
 	// VM kept for a reattach still has them open (ADR-20261209094558 §2.4).
@@ -563,10 +560,8 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	vmKept := false
 	// Deferred before the VM's destroy, so it runs after it: a reader's
 	// version is removed only once no VM has it open.
-	markClosed := func() {}
 	defer func() {
 		if !vmKept {
-			markClosed()
 			releaseNamed()
 		}
 	}()
@@ -650,7 +645,6 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
 	act.namedWriters, act.releaseNamed = namedWriters, releaseNamed
-	markClosed = func() { s.markClosedVolumes(act) }
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
