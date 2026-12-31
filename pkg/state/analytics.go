@@ -26,9 +26,9 @@ import (
 // (ADR-20261220100138 §2). AnalyticsUnitExposureSubject counts subjects as
 // recorded, without links: experiments use it, so a link never moves a unit
 // between variants. AnalyticsUnitExposureCustomer counts customers for
-// experiments. Both exposure units leave out browser events, which anyone
-// holding a page's publishable key can send (ADR-20261205221000 §1). They
-// are internal and never part of a request.
+// experiments and cohorts. Both exposure units leave out browser events,
+// which anyone holding a page's publishable key can send
+// (ADR-20261205221000 §1). They are internal and never part of a request.
 const (
 	AnalyticsUnitCustomer         = "customer"
 	AnalyticsUnitSubject          = "subject"
@@ -376,7 +376,8 @@ func (s *PgStore) AnalyticsEntries(ctx context.Context, m AnalyticsMatch, unit s
 	}
 	rows, err := q.AnalyticsEntriesByCustomer(ctx, s.pool, sqlc.AnalyticsEntriesByCustomerParams{
 		EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, RangeFrom: pgTimestamptzUTC(m.From),
-		RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits)})
+		RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits),
+		ExcludeBrowser: unit == AnalyticsUnitExposureCustomer})
 	if err != nil {
 		return nil, fmt.Errorf("analytics entries: %w", err)
 	}

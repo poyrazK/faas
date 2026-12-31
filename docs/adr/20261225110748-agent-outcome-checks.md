@@ -1,6 +1,6 @@
 # ADR-20261225110748 · An agent run succeeds only when its outcome holds
 
-- **Status:** accepted (owner, 2026-12-25); steps 1 and 2 of the rollout are
+- **Status:** accepted (owner, 2026-12-25); steps 1 to 3 of the rollout are
   built, and checks are off by default
 - **Date:** 2026-12-25
 - **Builds on:** ADR-20261224190100 (checked results, faas#9367),
@@ -71,8 +71,9 @@ agents:
   `min_bytes`, and was written after the run started (`any_age: true` turns that
   off).
 - **Checks only read.** SQL runs as the agent query login in a READ ONLY
-  transaction. HTTP is GET or HEAD, without a body or secrets. There is no MCP
-  check in the first version.
+  transaction. HTTP is GET or HEAD, without a body, request headers or secrets,
+  and it follows no redirect. There is no latency limit, because the request may
+  wake the app first. There is no MCP check in the first version.
 - **Everything belongs to the agent's app:** a database bound to it, one of its
   buckets, a path on it. Only agents declared in `gregale.yaml` can have checks,
   so nobody reaches another app's data through one. The API refuses them on
@@ -81,11 +82,15 @@ agents:
 - **Values from the run:** `{{run.id}}`, `{{run.started_at}}`, `{{inputs.KEY}}`
   and `{{result.KEY}}`. In SQL they are allowed only in `params`, which are bound
   as parameters; a placeholder inside `query` is refused. In a path each value is
-  percent-encoded. In an object key a value cannot contain `/`.
+  percent-encoded. In an object key, and in a path before its `?`, a value cannot
+  be empty, contain `/` or `\`, or make a `.` or `..` segment. What a check
+  expects is fixed text.
 - **A check should prove that this run did the work.** `gregale agent validate`
   warns when a check uses no `run.` value: yesterday's row would pass it. It also
   warns when only `result.` values tie it to the run, because the agent chooses
-  those and could name old data.
+  those and could name old data. An `object` check needs none unless it sets
+  `any_age`. Providers report whole seconds, so an object written in the second
+  in which the run started counts as new.
 - A run gets its own ID as `GREGALE_RUN_ID`, so an app can store it with what the
   run writes. Connections already send it (`Gregale-Run`).
 - The agent is not told about the checks. A prompt author can do that.
@@ -103,7 +108,8 @@ agents:
   ends. A write that arrives late is therefore not a failure.
 - **Nothing is delivered before the required checks hold.** Otherwise the comment
   that says "fixed" is posted first. A check can therefore not look at a file
-  that the run's own bucket delivery writes; that delivery has a receipt.
+  that the run's own bucket delivery writes; that delivery has a receipt. A
+  manifest with such a check is refused.
 - `verifying` counts toward the account's concurrent runs, as `delivering` does.
   This also limits how many checks one account has open.
 - Cancelling a `verifying` run ends its checks and delivers nothing.
@@ -136,17 +142,31 @@ agents:
   it already reads object metadata. It writes only the verdict. An apid that
   stops leaves its row to the next one when the lease (60 s) ends.
 - Claims are fair over all apids: at most two checks of an account and one of a
-  database run at a time. The values a check binds are kept only while it is
-  open.
+  database run at a time. An apid claims only the kinds it can run. The values a
+  check binds are kept only while it is open.
 - **agentd alone moves the run.** It looks every second for verifying runs whose
   required checks have ended, and locks a run before it moves it, so a run leaves
   `verifying` once. It does so also when the switch is off, so turning it off
   strands no run. This adds no call between daemons.
 - SQL uses `managedpostgres.Service.QueryReadOnlyArguments`, which binds the
   params. Its audit entry records the hash of the statement.
+- An `object` check sends one HEAD request to the bucket's provider. It counts as
+  a request of the bucket, like any other read.
 - HTTP goes to the app's live deployment with the platform challenge, so a cache
-  or another deployment cannot answer. It wakes a sleeping app and costs what a
+  or another deployment cannot answer, and the app's logins, tenant and address
+  rules let it pass. It wakes a sleeping app, also for `HEAD /`, and costs what a
   request costs. A check also wakes a sleeping database.
+- Some rules and settings of the app still answer in its place: JWT, redirect,
+  throttle and WAF rules, maintenance, undeclared routes, `/favicon.ico` and
+  `/robots.txt`. The gateway marks such an answer with a proof of the challenge.
+  The check does not hold and has the code `answered_by_rule`: the owner chose the
+  rule, so it is not a fault of Gregale. A rule that could not be decided is not
+  marked. JWT rules are not lifted, because an app may rely on them.
+- An app that is asked and does not answer in 35 s does not hold yet. It was asked
+  when an instance of the deployment was running and had the request for
+  `AgentOutcomeCheckHTTPSlowSec`. Without one, no answer says nothing about the
+  agent, so the check could not run: the gateway holds a request while the app
+  wakes. An app that crashes on start looks like that too.
 - Failure messages quote numbers, booleans and status codes, never row values or
   response text.
 
@@ -163,8 +183,9 @@ agents:
   `AgentOutcomeCheckUnavailableSec` first.
 - When one check does not hold and another could not run, the run ends
   `outcome_check_failed`: the agent's failure is certain.
-- A query that PostgreSQL refuses, a database or bucket that does not exist, or a
-  param whose value is missing is a failed check and is not tried again. A query
+- A query that PostgreSQL refuses, a database or bucket that does not exist, an
+  internal app, which has no URL, or a value that is missing is a failed check and
+  is not tried again. A query
   that runs out of time or waits for a lock does not hold yet. A connection,
   rollback, resource or system error of PostgreSQL says nothing about the
   statement, so the check could not run.
@@ -212,10 +233,12 @@ agents:
 | `AgentOutcomeCheckWithinDefaultSec` / `…MaxSec` | 60 / 900 |
 | `AgentOutcomeCheckUnavailableSec` | 900, as `AgentDeliveryWindowSec` |
 | `AgentOutcomeCheckParamsMax`, and bytes of one value | 8, 1,024 |
-| `AgentOutcomeCheckWorkers` per apid, and per account | 8, 2 |
+| `AgentOutcomeCheckWorkers` per apid, and per account | 16, 2 |
+| `AgentOutcomeCheckHTTPTimeoutSec` | 35 |
+| `AgentOutcomeCheckHTTPSlowSec` | 10 |
 
-Query size, the 5 s statement timeout and the response limit are those of
-verification contracts. Checks have no price: they are a software feature, and
+Query size, the 5 s statement timeout, path size and the 1 MiB response limit are
+those of verification contracts. Checks have no price: they are a software feature, and
 the limits bound their cost.
 
 ## Rollout
@@ -227,8 +250,8 @@ off by default. Without the capability the `outcome_checks` key is refused.
 1. The two alert metrics and the email, under the existing `agents` capability.
    They need no new run state and help every agent at once. Built (faas#9403).
 2. Migration, the `verifying` state and SQL checks. Order: migration, apid,
-   agentd, then the switch. Built.
-3. `object` and `http` checks.
+   agentd, then the switch. Built (faas#9460).
+3. `object` and `http` checks. Order: migration, apid, agentd. Built.
 4. `gregale agent check RUN_ID`, which tries the local checks against a finished
    run without starting the agent.
 5. A production test of each kind, then the capability for customers.

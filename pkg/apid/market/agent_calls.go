@@ -146,7 +146,7 @@ type offer struct {
 	terms   marketstore.Terms
 }
 
-func (h *Handler) offer(ctx context.Context, b Buyer, address string) (offer, error) {
+func (h *Handler) offer(ctx context.Context, b Buyer, address, tool string) (offer, error) {
 	l, err := h.agentListing(ctx, address)
 	if err != nil {
 		return offer{}, err
@@ -155,11 +155,11 @@ func (h *Handler) offer(ctx context.Context, b Buyer, address string) (offer, er
 	if err := json.Unmarshal(l.Content, &o.content); err != nil {
 		return offer{}, fmt.Errorf("decode market listing %s: %w", l.ID, err)
 	}
-	switch l.Kind {
-	case market.KindAgent:
+	if l.Kind == market.KindAgent {
 		return offer{}, refused("%s is an agent. Hand it work with gregale_handoff: agent %q, skill %q.", address, l.App, o.content.Skill)
-	case market.KindMCP:
-		return offer{}, refused("%s sells MCP tools, which this tool cannot call yet.", address)
+	}
+	if err := soldTool(l.Kind, address, tool, o.content); err != nil {
+		return offer{}, err
 	}
 	o.terms, err = h.Store.Terms(ctx, b.OrgID, l.ID, h.now())
 	if errors.Is(err, marketstore.ErrNotFound) {
@@ -168,20 +168,21 @@ func (h *Handler) offer(ctx context.Context, b Buyer, address string) (offer, er
 	return o, err
 }
 
-// AgentQuote is the most one call to the service can cost.
-func (h *Handler) AgentQuote(ctx context.Context, b Buyer, address string) (int64, error) {
+// AgentQuote is the most one call to the service can cost. Tool names the
+// tool of an MCP service and is empty for a route.
+func (h *Handler) AgentQuote(ctx context.Context, b Buyer, address, tool string) (int64, error) {
 	b, err := h.buyer(ctx, b)
 	if err != nil {
 		return 0, err
 	}
-	o, err := h.offer(ctx, b, address)
-	return o.terms.Price.Most(""), err
+	o, err := h.offer(ctx, b, address, tool)
+	return o.terms.Price.Most(tool), err
 }
 
-// AgentCall calls a route service and waits a while for its answer. Repeating
+// AgentCall calls a route, or one tool of an MCP service, and waits a while for its answer. Repeating
 // a call ID never pays twice: it returns that call. An error that comes with a
 // call means the call was made and only its answer could not be read.
-func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string, input json.RawMessage) (api.MarketCall, []byte, error) {
+func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address, tool string, input json.RawMessage) (api.MarketCall, []byte, error) {
 	b, err := h.buyer(ctx, b)
 	if err != nil {
 		return api.MarketCall{}, nil, err
@@ -200,7 +201,7 @@ func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string
 		jobID, err = h.Store.CallJob(ctx, callID)
 	}
 	if errors.Is(err, marketstore.ErrNotFound) {
-		jobID, err = h.startCall(ctx, b, callID, address, input, repeated)
+		jobID, err = h.startCall(ctx, b, callID, address, tool, input, repeated)
 	}
 	if err != nil {
 		return api.MarketCall{}, nil, err
@@ -217,11 +218,11 @@ func (h *Handler) AgentCall(ctx context.Context, b Buyer, callID, address string
 
 // startCall reserves the call, unless an earlier attempt did, and stores its
 // job. A call without a job releases its reservation.
-func (h *Handler) startCall(ctx context.Context, b Buyer, callID, address string, input json.RawMessage, reserved bool) (string, error) {
-	o, err := h.offer(ctx, b, address)
+func (h *Handler) startCall(ctx context.Context, b Buyer, callID, address, tool string, input json.RawMessage, reserved bool) (string, error) {
+	o, err := h.offer(ctx, b, address, tool)
 	var job Job
 	if err == nil {
-		job, err = agentJob(o, callID, input)
+		job, err = agentJob(o, callID, tool, input)
 	}
 	if no := (*Refused)(nil); reserved && errors.As(err, &no) {
 		h.releaseCall(ctx, callID)
@@ -234,7 +235,7 @@ func (h *Handler) startCall(ctx context.Context, b Buyer, callID, address string
 	expires := job.Deadline.Add(api.MarketJobGrace)
 	job.Attach = func(ctx context.Context, jobID string) error { return h.Store.AttachJob(ctx, callID, jobID, expires) }
 	if !reserved {
-		if err := h.Store.Reserve(ctx, callID, o.terms, "", now, expires.Sub(now)); err != nil {
+		if err := h.Store.Reserve(ctx, callID, o.terms, tool, now, expires.Sub(now)); err != nil {
 			return "", callRefusal(address, err)
 		}
 	}
@@ -264,9 +265,13 @@ func (h *Handler) releaseCall(ctx context.Context, callID string) {
 	}
 }
 
-func agentJob(o offer, callID string, input json.RawMessage) (Job, error) {
+func agentJob(o offer, callID, tool string, input json.RawMessage) (Job, error) {
 	job := Job{CallID: callID, AppID: o.listing.AppID, AccountID: o.listing.AccountID, Method: o.content.Method, Path: o.content.Path,
 		Headers: map[string]string{"Content-Type": "application/json", api.MarketSubscriptionHeader: o.terms.SubscriptionID, api.MarketCallHeader: callID}}
+	if o.listing.Kind == market.KindMCP {
+		err := toolJob(&job, o.content, tool, input)
+		return job, err
+	}
 	if job.Method != http.MethodGet {
 		if job.Payload = input; len(input) == 0 {
 			job.Payload = []byte("{}")
