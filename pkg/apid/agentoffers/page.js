@@ -44,8 +44,12 @@
 
   function show(id) {
     for (const view of ["gate", "public", "home", "run", "chat"]) $(view).hidden = view !== id;
-    if (!session || !session.visitor || id !== "chat") return;
+    if (id !== "chat") return;
+    const visitor = Boolean(session && session.visitor);
+    $("chat-back").hidden = visitor;
+    if (!visitor) return;
     // Under a visitor's conversation is the way to go on with it.
+    if ($("chat").nextElementSibling !== $("public")) $("chat").after($("public"));
     $("public").hidden = false;
     $("public-list").hidden = true;
   }
@@ -1500,7 +1504,7 @@
     if (!page.email_sign_in) $("signup-text").textContent = "Sign in on this site to use these agents.";
   }
 
-  // visit shows a visitor its conversation, over the way to sign in.
+  // visit shows a visitor its conversation, above the way to sign in.
   async function visit() {
     const id = session.conversation_id;
     if (!id || !signInDrawn) await publicPage();
