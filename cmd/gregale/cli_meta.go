@@ -7656,6 +7656,48 @@ var cliCommands = []cliCommand{
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 				},
 				Examples: []string{"gregale agent connect slack", "gregale agent connect discord --path ./support", "gregale agent connect mcp", "gregale agent connect handoff", "gregale agent connect handoff --to '#support'", "gregale agent connect questions"}},
+			{Name: "settings", Short: "Change what the agent says and looks like, without a deploy", Subcommands: []cliSub{
+				{Name: "get", Short: "Show the settings and whether visitors get them", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings get", "gregale agent settings get --app support"}},
+				{Name: "set", Short: "Change settings; visitors get them within seconds",
+					Notes: []string{
+						"Only what you name changes. These settings come before agent.json and agent.md, also after a deploy; --clear takes a setting from the files again.",
+						"--answers-file is a JSON list of {\"question\", \"answer\"}. The agent gives these answers when a visitor asks in any words.",
+						"An agent from before this command needs gregale agent update and one deploy.",
+					},
+					Flags: []cliFlag{
+						{Name: "name", Short: "the name in the chat", Value: "TEXT"},
+						{Name: "greeting", Short: "the first line in the chat", Value: "TEXT"},
+						{Name: "color", Short: "the chat's color, such as #1f6feb", Value: "#RRGGBB"},
+						{Name: "instructions", Short: "what the agent is told", Value: "TEXT"},
+						{Name: "instructions-file", Short: "file holding the instructions", Value: "PATH"},
+						{Name: "model", Short: "a Claude model", Value: "NAME"},
+						{Name: "site", Short: "site that may show the chat; replaces the list (repeat)", Value: "ORIGIN"},
+						{Name: "answers-file", Short: "JSON file holding a list of question and answer", Value: "PATH"},
+						{Name: "clear", Short: "name, greeting, color, instructions, model, sites or answers: take it from the files again (repeat)", Value: "SETTING"},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent settings set --greeting \"Hi! Ask me about our boats.\"", "gregale agent settings set --instructions-file agent.md --app support", "gregale agent settings set --clear color"}},
+				{Name: "history", Short: "Show earlier settings", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings history"}},
+				{Name: "restore", Short: "Go back to earlier settings", Positionals: []string{"<revision>"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings restore 3"}},
+				{Name: "import", Short: "Let Gregale read your website's pages again, without a deploy", Positionals: []string{"[<url>]"},
+					Notes: []string{"Gregale reads up to 100 public pages, obeys robots.txt and does not run JavaScript. Without a URL it reads the same site again. gregale agent knowledge import reads more pages, from this machine, into the agent's files."},
+					Flags: []cliFlag{
+						{Name: "forget", Short: "delete the pages read earlier", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent settings import https://www.example.com", "gregale agent settings import"}},
+			}},
 			{Name: "questions", Short: "What visitors asked that the agent could not answer",
 				Notes: []string{
 					"Turn it on first with gregale agent connect questions. Questions are kept for 30 days.",
