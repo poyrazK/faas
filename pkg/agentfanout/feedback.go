@@ -18,7 +18,10 @@ const FeedbackDir = "earlier-tries"
 type EarlierTry struct {
 	Ordinal int
 	Reason  string
-	Result  json.RawMessage
+	// Detail is what went wrong in a run that did not succeed, such as the
+	// field its result lacks; Reason only has the code.
+	Detail string
+	Result json.RawMessage
 	// TestCommand is what ran on its files and TestOutput the end of what
 	// that printed; empty when no test ran.
 	TestCommand, TestOutput string
@@ -64,7 +67,11 @@ func FeedbackFiles(tries []EarlierTry) []FeedbackFile {
 				out = append(out, FeedbackFile{Path: path.Join(FeedbackDir, fmt.Sprint(t.Ordinal), name), Content: []byte(content)})
 			}
 		}
-		add("why.txt", t.Reason+"\n")
+		why := t.Reason + "\n"
+		if t.Detail != "" {
+			why += end(t.Detail) + "\n"
+		}
+		add("why.txt", why)
 		if len(t.Result) <= api.AgentFanoutFeedbackFileMaxBytes {
 			add("result.json", string(t.Result))
 		}

@@ -34,7 +34,7 @@ func TestFeedbackFiles(t *testing.T) {
 	for _, f := range agentfanout.FeedbackFiles([]agentfanout.EarlierTry{
 		{Ordinal: 1, Reason: "the test command exited with code 1", Result: json.RawMessage(`{"ok":true}`), TestCommand: "npm test",
 			TestOutput: strings.Repeat("é", most) + "FAIL"},
-		{Ordinal: 2, Reason: "the run did not succeed: timed_out", Result: json.RawMessage(`"` + strings.Repeat("x", most) + `"`), RunOutput: "still working"},
+		{Ordinal: 2, Reason: "the run did not succeed: timed_out", Detail: "stopped after 60 s", Result: json.RawMessage(`"` + strings.Repeat("x", most) + `"`), RunOutput: "still working"},
 	}) {
 		files[f.Path] = string(f.Content)
 	}
@@ -45,7 +45,7 @@ func TestFeedbackFiles(t *testing.T) {
 	delete(files, "earlier-tries/1/test-output.txt")
 	want := map[string]string{
 		"earlier-tries/1/why.txt": "the test command exited with code 1\n", "earlier-tries/1/result.json": `{"ok":true}`, "earlier-tries/1/test-command.txt": "npm test",
-		"earlier-tries/2/why.txt": "the run did not succeed: timed_out\n", "earlier-tries/2/run-output.txt": "still working",
+		"earlier-tries/2/why.txt": "the run did not succeed: timed_out\nstopped after 60 s\n", "earlier-tries/2/run-output.txt": "still working",
 	}
 	for path, content := range want {
 		if files[path] != content {

@@ -61,8 +61,10 @@ type Fanout struct {
 // FanoutMember is one member run.
 type FanoutMember struct {
 	RunID, Role, Preset, State, Verdict, Reason string
-	Ordinal                                     int
-	SpentMillicents                             int64
+	// OutcomeMessage is what went wrong in a run that did not succeed.
+	OutcomeMessage  string
+	Ordinal         int
+	SpentMillicents int64
 }
 
 func encodeFanout(f *api.AgentFanout) ([]byte, error) {
@@ -305,7 +307,7 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 			preset = agentfanout.Variant(*spec, int(m.Ordinal)-1) // the version's own
 		}
 		out.Members = append(out.Members, FanoutMember{RunID: m.RunID, Role: m.Role, Preset: preset, State: m.State,
-			Verdict: m.Verdict, Reason: m.Reason, Ordinal: int(m.Ordinal), SpentMillicents: m.SpentMillicents})
+			Verdict: m.Verdict, Reason: m.Reason, OutcomeMessage: m.OutcomeMessage, Ordinal: int(m.Ordinal), SpentMillicents: m.SpentMillicents})
 	}
 	return out, nil
 }
@@ -454,7 +456,11 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	if step.Start > 0 {
 		base.InputUntrusted, base.versionFixed = f.InputUntrusted, f.VersionFixed
 		if agentfanout.Feedback(*spec) {
-			if base.InputUntrusted, err = s.anyTainted(ctx, tx, accountID, candidates, base.InputUntrusted); err != nil {
+			ids := make([]string, len(candidates))
+			for i, c := range candidates {
+				ids[i] = c.ID
+			}
+			if base.InputUntrusted, err = s.anyTainted(ctx, tx, accountID, ids, base.InputUntrusted); err != nil {
 				return nil, err
 			}
 		}
@@ -469,14 +475,14 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 // anyTainted reports whether a candidate has read what an outsider may have
 // written, or untrusted already holds. The next one reads what they left, so
 // it starts tainted as a follow-up of theirs would.
-func (s *Store) anyTainted(ctx context.Context, tx pgx.Tx, accountID string, candidates []agentfanout.Candidate, untrusted bool) (bool, error) {
-	for _, c := range candidates {
+func (s *Store) anyTainted(ctx context.Context, tx pgx.Tx, accountID string, runIDs []string, untrusted bool) (bool, error) {
+	for _, runID := range runIDs {
 		if untrusted {
 			break
 		}
 		var err error
-		if untrusted, err = s.q.RunTainted(ctx, tx, sqlc.RunTaintedParams{RunID: c.ID, AccountID: accountID}); err != nil {
-			return false, fmt.Errorf("read the taint of candidate %d: %w", c.Ordinal, err)
+		if untrusted, err = s.q.RunTainted(ctx, tx, sqlc.RunTaintedParams{RunID: runID, AccountID: accountID}); err != nil {
+			return false, fmt.Errorf("read the taint of candidate %s: %w", runID, err)
 		}
 	}
 	return untrusted, nil
@@ -499,6 +505,21 @@ func (s *Store) earlierTries(ctx context.Context, tx pgx.Tx, accountID, runID st
 	if err != nil || f == nil || !agentfanout.Feedback(f.Spec) {
 		return nil, err
 	}
+	// An agentd without feedback may have queued runID untainted after a
+	// tainted try. It must not read what that one left.
+	var before []string
+	for _, c := range f.Members {
+		if c.Role == api.AgentFanoutCandidate && c.Ordinal < int(m.Ordinal) {
+			before = append(before, c.RunID)
+		}
+	}
+	own, err := s.anyTainted(ctx, tx, accountID, []string{runID}, false)
+	if err != nil {
+		return nil, err
+	}
+	if tainted, err := s.anyTainted(ctx, tx, accountID, before, own); err != nil || tainted && !own {
+		return nil, err
+	}
 	var tries []agentfanout.EarlierTry
 	tests := map[int]string{}
 	for _, c := range f.Members {
@@ -517,7 +538,7 @@ func (s *Store) earlierTries(ctx context.Context, tx pgx.Tx, accountID, runID st
 		}
 		try.Result = out.Result
 		if c.State != StateSucceeded {
-			try.RunOutput = out.LogTail
+			try.Detail, try.RunOutput = c.OutcomeMessage, out.LogTail
 		}
 		if test := tests[c.Ordinal]; test != "" {
 			out, err := s.outputs(ctx, tx, accountID, test)

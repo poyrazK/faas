@@ -37,8 +37,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	filesNote := conversationFilesNote(claim)
+	// prompt.txt can hold both notes too.
 	claim.EarlierTries = agentfanout.FitTries(claim.EarlierTries, api.AgentRunInputFilesMax/2,
-		(api.AgentRunInputFilesMaxBytes-len(prompt)-len(claim.Inputs)-len(claim.ResultSchema))/2)
+		(api.AgentRunInputFilesMaxBytes-len(prompt)-len(claim.Inputs)-len(claim.ResultSchema)-len(filesNote)-len(agentfanout.FeedbackNote(claim.EarlierTries)))/2)
+	triesNote := agentfanout.FeedbackNote(claim.EarlierTries)
 	if claim.Override.ModelsOnly && claim.Prompt != nil {
 		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
 	}
@@ -53,9 +56,8 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		// template: it only needs the new prompt (ADR-20261223080000).
 		command, prompt, resumed = preset.Continue, *claim.Prompt, true
 	}
-	filesNote := conversationFilesNote(claim)
 	if !presetCommand {
-		prompt, filesNote = withTriesNote(withFilesNote(prompt, filesNote), claim.EarlierTries), ""
+		prompt, filesNote = withFilesNote(prompt, filesNote), ""
 	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
@@ -87,8 +89,8 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if filesNote != "" {
 		notes = append(notes, filesNote)
 	}
-	if note := agentfanout.FeedbackNote(claim.EarlierTries); presetCommand && note != "" {
-		notes = append(notes, note)
+	if presetCommand && triesNote != "" {
+		notes = append(notes, triesNote)
 	}
 	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
 		notes = append(notes, agentharness.RepositoryNote)
@@ -113,10 +115,14 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
 		notes = append(notes, note)
 	}
-	argPrompt := agentharness.PromptArgument(prompt, notes...)
-	args := make([]string, len(command))
-	for i, arg := range command {
-		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, argPrompt)
+	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
+	if !presetCommand && triesNote != "" {
+		// Such a command may hold the prompt inside a longer argument, or more
+		// than once: without room for the note only prompt.txt has it.
+		prompt += "\n\n" + triesNote
+		if noted := withPrompt(command, agentharness.PromptArgument(prompt, notes...)); agentrunproto.ValidateArguments(noted) == nil {
+			args = noted
+		}
 	}
 	req := agentrunproto.Request{
 		Version: agentrunproto.Version, RunID: claim.RunID, Command: args, Env: env,
@@ -139,14 +145,13 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	return machine, req, nil
 }
 
-// withTriesNote adds what is known of earlier tries to the prompt of an agent
-// with a command of its own. It is left out where the prompt has no room.
-func withTriesNote(prompt string, tries []agentfanout.EarlierTry) string {
-	note := agentfanout.FeedbackNote(tries)
-	if note == "" || len(prompt)+len("\n\n")+len(note) >= agentrunproto.MaxCommandArgBytes {
-		return prompt
+// withPrompt is the command with the prompt in its placeholders.
+func withPrompt(command []string, prompt string) []string {
+	args := make([]string, len(command))
+	for i, arg := range command {
+		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
 	}
-	return prompt + "\n\n" + note
+	return args
 }
 
 // ownCommand reports whether the version runs the preset's own command.

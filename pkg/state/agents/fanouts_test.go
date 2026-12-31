@@ -324,9 +324,10 @@ func TestEscalationPassesOnWhatFailed(t *testing.T) {
 	}
 	r.exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web')`, second.RunID, account)
 	r.finish(second, 0, "")
+	r.exec(`UPDATE agent_runs SET outcome_message='result.json lacks "summary"' WHERE id=$1`, second.RunID)
 	r.advance()
 	third := r.claim()
-	if len(third.EarlierTries) != 2 || third.EarlierTries[1].RunOutput != "log of "+second.RunID || third.EarlierTries[1].TestCommand != "" {
+	if len(third.EarlierTries) != 2 || third.EarlierTries[1].Detail != `result.json lacks "summary"` || third.EarlierTries[1].RunOutput != "log of "+second.RunID || third.EarlierTries[1].TestCommand != "" {
 		t.Fatalf("the third candidate hears of %+v", third.EarlierTries)
 	}
 	if !startsTainted(third.RunID) {
@@ -341,6 +342,21 @@ func TestEscalationPassesOnWhatFailed(t *testing.T) {
 	r.advance()
 	if fresh := r.claim(); fresh.EarlierTries != nil {
 		t.Fatalf("a fresh candidate hears of %+v", fresh.EarlierTries)
+	}
+}
+
+// An agentd without feedback queues the next candidate untainted after a
+// tainted one. Claimed by one that has it, it must not read what that one left.
+func TestUntaintedCandidateDoesNotHearOfATaintedOne(t *testing.T) {
+	r := newFanoutRig(t)
+	admit(t, r.s, agents.Admission{Fanout: &api.AgentFanout{Count: 2, Pick: "escalate"}})
+	first := r.claim()
+	r.exec(`INSERT INTO agent_run_capability_summaries (run_id, account_id, tainted_at, taint_source) VALUES ($1, $2, now(), 'web')`, first.RunID, account)
+	r.finish(first, 0, "")
+	r.advance()
+	r.exec(`UPDATE agent_runs SET input_untrusted=false WHERE state='queued'`)
+	if second := r.claim(); second.RunID == first.RunID || second.EarlierTries != nil {
+		t.Fatalf("an untainted candidate hears of %+v", second.EarlierTries)
 	}
 }
 

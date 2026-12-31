@@ -462,6 +462,31 @@ func TestPrepareEarlierTries(t *testing.T) {
 	if _, req, err := prepare(claim); err != nil || strings.Count(req.Command[1], "/input/earlier-tries/1") != 1 {
 		t.Errorf("an agent of its own: %v %q", err, req.Command)
 	}
+	// The note does not fit an argument that holds more than the prompt, or
+	// holds it often; prompt.txt still has it.
+	roomy := claim
+	for name, tc := range map[string]struct {
+		arg    string
+		prompt int
+	}{
+		"embedded": {"my-agent --task '{prompt}' --out " + strings.Repeat("o", 500), agentrunproto.MaxCommandArgBytes - 900},
+		"twice":    {"{prompt} {prompt}", agentrunproto.MaxCommandArgBytes/2 - 100},
+	} {
+		roomy.Template = strings.Repeat("p", tc.prompt)
+		roomy.Harness.Run = []string{"sh", "-c", tc.arg}
+		_, req, err := prepare(roomy)
+		if err != nil || strings.Contains(req.Command[2], "earlier-tries") || !strings.Contains(file(req, "prompt.txt"), "/input/earlier-tries/1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Every amount of room left beside the inputs gives a run that starts.
+	for room := 0; room < 2500; room += 50 {
+		tight := claim
+		tight.Inputs = json.RawMessage(`{"n":"` + strings.Repeat("x", api.AgentRunInputFilesMaxBytes-room-len("Fix it")-len(`{"n":""}`)) + `"}`)
+		if _, _, err := prepare(tight); err != nil {
+			t.Errorf("%d bytes of room: %v", room, err)
+		}
+	}
 	claim.Inputs = json.RawMessage(`{"n":"` + strings.Repeat("x", api.AgentRunInputFilesMaxBytes-100) + `"}`)
 	if _, req, err := prepare(claim); err != nil || file(req, "earlier-tries/1/why.txt") != "" || strings.Contains(req.Command[1], "earlier-tries") {
 		t.Errorf("without room: %v", err)
