@@ -126,7 +126,7 @@ var cliTreeCompoundWords = []string{
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
-	"grace-window", "payment-method", "server-key", "egress-overage",
+	"grace-window", "payment-method", "server-key", "browser-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
