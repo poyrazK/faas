@@ -143,9 +143,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
 		// ADR-20261209094558: each also has an account flag of its own
 		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
-		CapabilityOn: func(acct state.Account, capability string) bool {
-			return s.capabilityEnabledFor(capability, acct, state.App{})
-		},
+		CapabilityOn: s.sandboxCapabilityOn,
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
@@ -219,6 +217,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
 		// ADR-20261226104500: address:port/udp, once every vmmd renders it.
+		TrafficLog:     strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1",
 		EgressUDPRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_UDP_RULES")) == "1",
 		EgressIPv6:     strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
@@ -559,4 +558,11 @@ func (s *server) sandboxReadableOrgApp(ctx context.Context, accountID, slug stri
 		return "", err
 	}
 	return app.ID, nil
+}
+
+// sandboxCapabilityOn decides a sandbox capability's flag for the subject
+// GET /v1/capabilities uses, the request's organization included, so a
+// create and the view agree. A nil r decides by account and plan alone.
+func (s *server) sandboxCapabilityOn(r *http.Request, acct state.Account, capability string) bool {
+	return s.capGate == nil || s.capGate.Enabled(capability, flagSubject(r, acct))
 }

@@ -20,6 +20,7 @@ const maxDeployIdempotencyKeyLength = 255
 // cover the two paths where the CLI does not have source bytes.
 type deployIdempotencyIntent struct {
 	OverrideEnv              map[string]string             `json:"override_env,omitempty"`
+	Replaces                 string                        `json:"replaces,omitempty"`
 	Slug                     string                        `json:"slug"`
 	Shape                    shape                         `json:"shape"`
 	Runtime                  string                        `json:"runtime,omitempty"`
@@ -65,6 +66,7 @@ type deployIdempotencyIntent struct {
 	DeployOnly               string                        `json:"deploy_only,omitempty"`
 	DeployExclude            string                        `json:"deploy_exclude,omitempty"`
 	MCPTaskMigrationOverride bool                          `json:"mcp_task_migration_override,omitempty"`
+	AcceptMigrationRisks     bool                          `json:"accept_migration_risks,omitempty"`
 }
 
 // validateDeployIdempotencyKey validates the user-facing logical key before

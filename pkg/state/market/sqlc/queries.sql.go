@@ -85,6 +85,51 @@ func (q *Queries) AnyListed(ctx context.Context, db DBTX) (bool, error) {
 	return listed, err
 }
 
+const appAISpend = `-- name: AppAISpend :many
+SELECT u.caller::text AS app_id, sum(u.cost_millicents)::bigint AS millicents
+ FROM outbound_ai_usage_daily u JOIN outbound_integrations i ON i.id=u.integration_id
+ WHERE i.account_id=$1::text::uuid AND u.caller=ANY($2::text[])
+ AND u.usage_date>=$3::date AND u.usage_date<$4::date GROUP BY u.caller
+`
+
+type AppAISpendParams struct {
+	AccountID string
+	AppIds    []string
+	Since     pgtype.Date
+	Until     pgtype.Date
+}
+
+type AppAISpendRow struct {
+	AppID      string
+	Millicents int64
+}
+
+// What each app spent through the AI gateway.
+func (q *Queries) AppAISpend(ctx context.Context, db DBTX, arg AppAISpendParams) ([]AppAISpendRow, error) {
+	rows, err := db.Query(ctx, appAISpend,
+		arg.AccountID,
+		arg.AppIds,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppAISpendRow{}
+	for rows.Next() {
+		var i AppAISpendRow
+		if err := rows.Scan(&i.AppID, &i.Millicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const balance = `-- name: Balance :one
 SELECT balance_millicents, reserved_millicents FROM market_balances WHERE account_id=$1::text::uuid
 `
@@ -240,14 +285,19 @@ func (q *Queries) BuyerCalls(ctx context.Context, db DBTX, arg BuyerCallsParams)
 }
 
 const callOfJob = `-- name: CallOfJob :one
-SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=$1::text::uuid
+SELECT c.id::text AS id, c.tool FROM market_call_jobs j JOIN market_calls c ON c.id=j.call_id WHERE j.invocation_id=$1::text::uuid
 `
 
-func (q *Queries) CallOfJob(ctx context.Context, db DBTX, invocationID string) (string, error) {
+type CallOfJobRow struct {
+	ID   string
+	Tool string
+}
+
+func (q *Queries) CallOfJob(ctx context.Context, db DBTX, invocationID string) (CallOfJobRow, error) {
 	row := db.QueryRow(ctx, callOfJob, invocationID)
-	var call_id string
-	err := row.Scan(&call_id)
-	return call_id, err
+	var i CallOfJobRow
+	err := row.Scan(&i.ID, &i.Tool)
+	return i, err
 }
 
 const countListings = `-- name: CountListings :one
@@ -451,7 +501,7 @@ func (q *Queries) FinishedHandoffs(ctx context.Context, db DBTX, arg FinishedHan
 }
 
 const finishedJobs = `-- name: FinishedJobs :many
-SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+SELECT c.id::text AS id, c.tool, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
  FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
  LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
  WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')
@@ -465,6 +515,7 @@ type FinishedJobsParams struct {
 
 type FinishedJobsRow struct {
 	ID     string
+	Tool   string
 	State  string
 	Meters []byte
 	Unit   string
@@ -481,6 +532,7 @@ func (q *Queries) FinishedJobs(ctx context.Context, db DBTX, arg FinishedJobsPar
 		var i FinishedJobsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Tool,
 			&i.State,
 			&i.Meters,
 			&i.Unit,
@@ -1510,6 +1562,100 @@ func (q *Queries) SearchListings(ctx context.Context, db DBTX, arg SearchListing
 	return items, nil
 }
 
+const serviceSales = `-- name: ServiceSales :many
+SELECT l.id::text AS id, l.name, l.kind, l.state, COALESCE(l.app_id::text,'')::text AS app_id, COALESCE(a.slug,'')::text AS app, pr.price,
+ COALESCE(m.sales,0)::bigint AS sales, COALESCE(m.refunded,0)::bigint AS refunded, COALESCE(m.fees,0)::bigint AS fees, COALESCE(m.earned,0)::bigint AS earned,
+ COALESCE(c.calls,0)::bigint AS calls, COALESCE(c.succeeded,0)::bigint AS succeeded, COALESCE(c.failed,0)::bigint AS failed, COALESCE(c.unmetered,0)::bigint AS unmetered,
+ COALESCE(c.charged,0)::bigint AS charged, COALESCE(c.units,0)::bigint AS units, COALESCE(c.busy_ms,0)::bigint AS busy_ms, COALESCE(c.failed_ms,0)::bigint AS failed_ms
+ FROM market_listings l LEFT JOIN apps a ON a.id=l.app_id
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ LEFT JOIN (SELECT listing_id, -sum(buyer_millicents) AS sales, COALESCE(sum(buyer_millicents) FILTER (WHERE kind='refund'),0) AS refunded,
+   sum(fee_millicents) AS fees, sum(publisher_millicents) AS earned
+  FROM market_ledger_entries WHERE publisher_account_id=$1::text::uuid
+  AND created_at>=$2::timestamptz AND created_at<$3::timestamptz GROUP BY listing_id) m ON m.listing_id=l.id
+ LEFT JOIN LATERAL (SELECT count(*) AS calls, count(*) FILTER (WHERE mc.outcome IN ('succeeded','disconnected')) AS succeeded,
+   count(*) FILTER (WHERE mc.outcome='failed') AS failed,
+   count(*) FILTER (WHERE mc.outcome='succeeded' AND mc.state='free' AND NOT mc.metered AND cp.price->>'model'='unit') AS unmetered,
+   count(*) FILTER (WHERE mc.state='charged') AS charged, sum(mc.units) FILTER (WHERE mc.state='charged') AS units,
+   sum(ms.v) FILTER (WHERE mc.outcome<>'expired') AS busy_ms, sum(ms.v) FILTER (WHERE mc.outcome='failed') AS failed_ms
+  FROM market_calls mc JOIN market_price_revisions cp ON cp.listing_id=mc.listing_id AND cp.revision=mc.price_revision,
+   LATERAL (SELECT GREATEST(0,extract(epoch FROM mc.settled_at-mc.created_at)*1000) AS v) ms
+  WHERE mc.listing_id=l.id AND mc.state<>'reserved'
+  AND mc.created_at>=$2::timestamptz AND mc.created_at<$3::timestamptz) c ON true
+ WHERE l.account_id=$1::text::uuid ORDER BY l.name
+`
+
+type ServiceSalesParams struct {
+	AccountID string
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type ServiceSalesRow struct {
+	ID        string
+	Name      string
+	Kind      string
+	State     string
+	AppID     string
+	App       string
+	Price     []byte
+	Sales     int64
+	Refunded  int64
+	Fees      int64
+	Earned    int64
+	Calls     int64
+	Succeeded int64
+	Failed    int64
+	Unmetered int64
+	Charged   int64
+	Units     int64
+	BusyMs    int64
+	FailedMs  int64
+}
+
+// Each of the publisher's services in a month: money from the ledger, so it
+// adds up to Earnings, and calls by when they started. busy_ms is how long the
+// calls ran, by the clock; an expired call has no known end, so it counts none.
+func (q *Queries) ServiceSales(ctx context.Context, db DBTX, arg ServiceSalesParams) ([]ServiceSalesRow, error) {
+	rows, err := db.Query(ctx, serviceSales, arg.AccountID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ServiceSalesRow{}
+	for rows.Next() {
+		var i ServiceSalesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Kind,
+			&i.State,
+			&i.AppID,
+			&i.App,
+			&i.Price,
+			&i.Sales,
+			&i.Refunded,
+			&i.Fees,
+			&i.Earned,
+			&i.Calls,
+			&i.Succeeded,
+			&i.Failed,
+			&i.Unmetered,
+			&i.Charged,
+			&i.Units,
+			&i.BusyMs,
+			&i.FailedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setJobMeters = `-- name: SetJobMeters :execrows
 UPDATE market_call_jobs SET meters=$1::jsonb WHERE invocation_id=$2::text::uuid
 `
@@ -1521,6 +1667,25 @@ type SetJobMetersParams struct {
 
 func (q *Queries) SetJobMeters(ctx context.Context, db DBTX, arg SetJobMetersParams) (int64, error) {
 	result, err := db.Exec(ctx, setJobMeters, arg.Meters, arg.InvocationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setJobRefusal = `-- name: SetJobRefusal :execrows
+UPDATE invocations i SET result=$1::jsonb WHERE i.id=$2::text::uuid AND i.state='dispatching'
+ AND EXISTS (SELECT 1 FROM market_call_jobs j WHERE j.invocation_id=i.id)
+`
+
+type SetJobRefusalParams struct {
+	Refusal      []byte
+	InvocationID string
+}
+
+// The job is still being delivered; failing it afterwards keeps its result.
+func (q *Queries) SetJobRefusal(ctx context.Context, db DBTX, arg SetJobRefusalParams) (int64, error) {
+	result, err := db.Exec(ctx, setJobRefusal, arg.Refusal, arg.InvocationID)
 	if err != nil {
 		return 0, err
 	}
@@ -1862,6 +2027,51 @@ func (q *Queries) SuspendListing(ctx context.Context, db DBTX, arg SuspendListin
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const taggedAISpend = `-- name: TaggedAISpend :many
+SELECT u.tag, sum(u.cost_millicents)::bigint AS millicents
+ FROM outbound_ai_tag_usage_daily u JOIN outbound_integrations i ON i.id=u.integration_id
+ WHERE i.account_id=$1::text::uuid AND u.tag=ANY($2::text[])
+ AND u.usage_date>=$3::date AND u.usage_date<$4::date GROUP BY u.tag
+`
+
+type TaggedAISpendParams struct {
+	AccountID string
+	Tags      []string
+	Since     pgtype.Date
+	Until     pgtype.Date
+}
+
+type TaggedAISpendRow struct {
+	Tag        string
+	Millicents int64
+}
+
+// What the account's AI gateway calls with one of the tags spent.
+func (q *Queries) TaggedAISpend(ctx context.Context, db DBTX, arg TaggedAISpendParams) ([]TaggedAISpendRow, error) {
+	rows, err := db.Query(ctx, taggedAISpend,
+		arg.AccountID,
+		arg.Tags,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaggedAISpendRow{}
+	for rows.Next() {
+		var i TaggedAISpendRow
+		if err := rows.Scan(&i.Tag, &i.Millicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateListing = `-- name: UpdateListing :exec

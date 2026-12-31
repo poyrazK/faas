@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -62,4 +63,39 @@ func (m *Manager) SandboxFsUsage(ctx context.Context, instance, sandboxID string
 		return sandboxproto.FsUsageResult{}, fmt.Errorf("sandbox fs usage: %w", err)
 	}
 	return res, nil
+}
+
+// SandboxGuestAnswers asks a session's guest until it answers or ctx ends,
+// and returns nil once it did, if only with an error of its own. Like
+// SandboxFsUsage it must not be asked of a frozen VM.
+func (m *Manager) SandboxGuestAnswers(ctx context.Context, instance, sandboxID string) error {
+	var last error
+	for {
+		err := m.askSandboxGuest(ctx, instance, sandboxID)
+		var guestErr *sandboxproto.GuestError
+		if err == nil || errors.As(err, &guestErr) {
+			return nil
+		}
+		if errors.Is(err, ErrSandboxNotFound) {
+			return err
+		}
+		if last == nil || ctx.Err() == nil {
+			last = err // Not the one ctx cut short.
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("sandbox guest did not answer: %w", last)
+		case <-time.After(sandboxPatientStep):
+		}
+	}
+}
+
+func (m *Manager) askSandboxGuest(ctx context.Context, instance, sandboxID string) error {
+	conn, err := m.dialSandboxSessionWithin(ctx, instance, sandboxID, sandboxPatientAccept)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpFsUsage},
+		func(uint32, []byte) error { return nil }, nil)
 }

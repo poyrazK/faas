@@ -11,7 +11,7 @@ export type IssueOwnershipRule = {
    * Exact exception type match.
    */
   exception_type?: string;
-  source_kind?: 'exception' | 'http' | 'runtime' | 'worker';
+  source_kind?: 'exception' | 'http' | 'runtime' | 'worker' | 'browser';
   /**
    * Path prefix; matches only at a path-segment boundary.
    */

@@ -33837,14 +33837,14 @@ func (q *Queries) HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID 
 const holdBlockedAgentScheduleCursors = `-- name: HoldBlockedAgentScheduleCursors :execrows
 UPDATE workflow_schedule_cursors c SET schedule_since = $1::timestamptz
 FROM app_resource_accounts ac
-WHERE ac.app_id = c.app_id AND starts_with(c.workflow_name, $2::text)
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY($2::text[])
   AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
   AND c.schedule_since < $1::timestamptz - interval '30 seconds'
 `
 
 type HoldBlockedAgentScheduleCursorsParams struct {
-	Now         pgtype.Timestamptz
-	AgentPrefix string
+	Now               pgtype.Timestamptz
+	GeneratedPrefixes []string
 }
 
 // Scheduled times of an account that may not run schedules are not missed. The
@@ -33854,7 +33854,7 @@ type HoldBlockedAgentScheduleCursorsParams struct {
 // a schedule the plan does not run is reported with that reason. Each node
 // runs a pass a minute, and half a minute between moves makes that one write.
 func (q *Queries) HoldBlockedAgentScheduleCursors(ctx context.Context, db DBTX, arg HoldBlockedAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.AgentPrefix)
+	result, err := db.Exec(ctx, holdBlockedAgentScheduleCursors, arg.Now, arg.GeneratedPrefixes)
 	if err != nil {
 		return 0, err
 	}
@@ -43700,12 +43700,52 @@ func (q *Queries) IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UU
 	return count, err
 }
 
+const issueCountActiveBrowser = `-- name: IssueCountActiveBrowser :one
+SELECT count(*) FROM app_issues i WHERE i.app_id = $1 AND i.grouping_version = 6
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id))
+`
+
+// Grouping version 6 is browser-v1; only browser events use it.
+func (q *Queries) IssueCountActiveBrowser(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountActiveBrowser, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountBrowserKeys = `-- name: IssueCountBrowserKeys :one
+SELECT count(*) FROM issue_browser_keys WHERE app_id=$1 AND revoked_at IS NULL
+`
+
+func (q *Queries) IssueCountBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountBrowserKeys, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const issueCountEvents = `-- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = $1
 `
 
 func (q *Queries) IssueCountEvents(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, issueCountEvents, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountRecentBrowserEvents = `-- name: IssueCountRecentBrowserEvents :one
+SELECT count(*) FROM issue_events WHERE app_id = $1 AND browser AND received_at >= $2
+`
+
+type IssueCountRecentBrowserEventsParams struct {
+	AppID pgtype.UUID
+	Since pgtype.Timestamptz
+}
+
+func (q *Queries) IssueCountRecentBrowserEvents(ctx context.Context, db DBTX, arg IssueCountRecentBrowserEventsParams) (int64, error) {
+	row := db.QueryRow(ctx, issueCountRecentBrowserEvents, arg.AppID, arg.Since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -44097,6 +44137,30 @@ func (q *Queries) IssueEraseExpiredExplanations(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const issueEvictOldestBrowserEvents = `-- name: IssueEvictOldestBrowserEvents :execrows
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=$1 AND e.browser
+ ORDER BY e.received_at LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id
+`
+
+type IssueEvictOldestBrowserEventsParams struct {
+	AppID      pgtype.UUID
+	BatchLimit int32
+}
+
+// Browser events make room for each other at their share of the cap, so a
+// noisy page never pushes out what the server side reported.
+func (q *Queries) IssueEvictOldestBrowserEvents(ctx context.Context, db DBTX, arg IssueEvictOldestBrowserEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEvictOldestBrowserEvents, arg.AppID, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
 WITH oldest AS (
  SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
@@ -44176,6 +44240,51 @@ func (q *Queries) IssueExpiredIgnores(ctx context.Context, db DBTX, arg IssueExp
 		return nil, err
 	}
 	return items, nil
+}
+
+const issueFindBrowserEvent = `-- name: IssueFindBrowserEvent :one
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=$1 AND event_id=$2 AND browser ORDER BY received_at LIMIT 1
+`
+
+type IssueFindBrowserEventParams struct {
+	AppID   pgtype.UUID
+	EventID pgtype.UUID
+}
+
+type IssueFindBrowserEventRow struct {
+	IssueID     pgtype.UUID
+	PayloadHash string
+}
+
+// A page retries an event without naming a deployment, so the retry may
+// resolve to a newer one.
+func (q *Queries) IssueFindBrowserEvent(ctx context.Context, db DBTX, arg IssueFindBrowserEventParams) (IssueFindBrowserEventRow, error) {
+	row := db.QueryRow(ctx, issueFindBrowserEvent, arg.AppID, arg.EventID)
+	var i IssueFindBrowserEventRow
+	err := row.Scan(&i.IssueID, &i.PayloadHash)
+	return i, err
+}
+
+const issueFindBrowserKey = `-- name: IssueFindBrowserKey :one
+SELECT k.id, k.app_id, k.environment, k.name, k.public_key, k.allowed_origins, k.created_at, k.last_used_at, k.revoked_at FROM issue_browser_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.public_key=$1 AND k.revoked_at IS NULL AND a.status <> 'deleted'
+`
+
+func (q *Queries) IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey string) (IssueBrowserKey, error) {
+	row := db.QueryRow(ctx, issueFindBrowserKey, publicKey)
+	var i IssueBrowserKey
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Environment,
+		&i.Name,
+		&i.PublicKey,
+		&i.AllowedOrigins,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+	)
+	return i, err
 }
 
 const issueFindEvent = `-- name: IssueFindEvent :one
@@ -44516,7 +44625,7 @@ func (q *Queries) IssueHasSplitAudit(ctx context.Context, db DBTX, arg IssueHasS
 }
 
 const issueHistoricalAttributionEvents = `-- name: IssueHistoricalAttributionEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,i.account_id,i.environment FROM issue_events e JOIN app_issues i ON i.id=e.issue_id
 WHERE e.attribution_version < 2 AND (e.verified_consumer_id IS NOT NULL OR e.verified_platform_tenant_id IS NOT NULL)
 AND NOT (e.app_id = ANY(COALESCE($1::uuid[], ARRAY[]::uuid[])))
 ORDER BY e.id LIMIT $2
@@ -44546,6 +44655,7 @@ type IssueHistoricalAttributionEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -44578,6 +44688,7 @@ func (q *Queries) IssueHistoricalAttributionEvents(ctx context.Context, db DBTX,
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {
@@ -44738,9 +44849,45 @@ func (q *Queries) IssueInitializeEventUsage(ctx context.Context, db DBTX, arg Is
 	return err
 }
 
+const issueInsertBrowserKey = `-- name: IssueInsertBrowserKey :one
+INSERT INTO issue_browser_keys(app_id,environment,name,public_key,allowed_origins)
+VALUES($1,$2,$3,$4,$5) RETURNING id, app_id, environment, name, public_key, allowed_origins, created_at, last_used_at, revoked_at
+`
+
+type IssueInsertBrowserKeyParams struct {
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+}
+
+func (q *Queries) IssueInsertBrowserKey(ctx context.Context, db DBTX, arg IssueInsertBrowserKeyParams) (IssueBrowserKey, error) {
+	row := db.QueryRow(ctx, issueInsertBrowserKey,
+		arg.AppID,
+		arg.Environment,
+		arg.Name,
+		arg.PublicKey,
+		arg.AllowedOrigins,
+	)
+	var i IssueBrowserKey
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Environment,
+		&i.Name,
+		&i.PublicKey,
+		&i.AllowedOrigins,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const issueInsertEvent = `-- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13,CASE WHEN $11::uuid IS NOT NULL THEN $14::bytea END)
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,2,true,$13,CASE WHEN $11::uuid IS NOT NULL THEN $14::bytea END,$15)
 `
 
 type IssueInsertEventParams struct {
@@ -44758,6 +44905,7 @@ type IssueInsertEventParams struct {
 	OccurrenceCount int64
 	HttpTimeBuckets []byte
 	SubjectDigest   []byte
+	Browser         bool
 }
 
 func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsertEventParams) error {
@@ -44776,6 +44924,7 @@ func (q *Queries) IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsert
 		arg.OccurrenceCount,
 		arg.HttpTimeBuckets,
 		arg.SubjectDigest,
+		arg.Browser,
 	)
 	return err
 }
@@ -45018,6 +45167,40 @@ func (q *Queries) IssueListActivity(ctx context.Context, db DBTX, arg IssueListA
 	return items, nil
 }
 
+const issueListBrowserKeys = `-- name: IssueListBrowserKeys :many
+SELECT id, app_id, environment, name, public_key, allowed_origins, created_at, last_used_at, revoked_at FROM issue_browser_keys WHERE app_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC, id
+`
+
+func (q *Queries) IssueListBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) ([]IssueBrowserKey, error) {
+	rows, err := db.Query(ctx, issueListBrowserKeys, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueBrowserKey{}
+	for rows.Next() {
+		var i IssueBrowserKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.Environment,
+			&i.Name,
+			&i.PublicKey,
+			&i.AllowedOrigins,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueListByImpact = `-- name: IssueListByImpact :many
 WITH candidate_issues AS MATERIALIZED (
     SELECT i.id,i.account_id,i.app_id,i.environment,i.fingerprint,i.grouping_version,i.title,i.state,i.assignee_account_id,i.first_seen_at::timestamptz AS first_seen_at,i.last_seen_at::timestamptz AS last_seen_at,i.event_count,i.regression_count,i.resolved_at,i.fixed_deployment_id,i.fixed_deployment_created_at,i.ignored_until,i.split_source_issue_id,i.assignee_team_id FROM issue_group_rollups i
@@ -45185,7 +45368,7 @@ func (q *Queries) IssueListByImpact(ctx context.Context, db DBTX, arg IssueListB
 }
 
 const issueListEvents = `-- name: IssueListEvents :many
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,COALESCE(e.original_issue_id,e.issue_id) AS provenance_issue_id,i.fingerprint,i.grouping_version FROM issue_events e
 JOIN app_issues i ON i.id=COALESCE(e.original_issue_id,e.issue_id)
 WHERE e.issue_id IN (SELECT $1::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$1) AND e.occurred_at >= $2 AND e.occurred_at <= $3
 AND ($4::timestamptz IS NULL OR (e.occurred_at,e.id) < ($4,$5::uuid))
@@ -45220,6 +45403,7 @@ type IssueListEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	ProvenanceIssueID        pgtype.UUID
 	Fingerprint              string
 	GroupingVersion          int32
@@ -45260,6 +45444,7 @@ func (q *Queries) IssueListEvents(ctx context.Context, db DBTX, arg IssueListEve
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.ProvenanceIssueID,
 			&i.Fingerprint,
 			&i.GroupingVersion,
@@ -45520,18 +45705,19 @@ func (q *Queries) IssueLockApp(ctx context.Context, db DBTX, appID pgtype.UUID) 
 }
 
 const issueLockEventUsage = `-- name: IssueLockEventUsage :one
-SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=$1 FOR UPDATE
+SELECT retained_count, initialized, browser_count FROM issue_event_usage WHERE app_id=$1 FOR UPDATE
 `
 
 type IssueLockEventUsageRow struct {
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 func (q *Queries) IssueLockEventUsage(ctx context.Context, db DBTX, appID pgtype.UUID) (IssueLockEventUsageRow, error) {
 	row := db.QueryRow(ctx, issueLockEventUsage, appID)
 	var i IssueLockEventUsageRow
-	err := row.Scan(&i.RetainedCount, &i.Initialized)
+	err := row.Scan(&i.RetainedCount, &i.Initialized, &i.BrowserCount)
 	return i, err
 }
 
@@ -45984,6 +46170,23 @@ func (q *Queries) IssueRequestTraceJournal(ctx context.Context, db DBTX, arg Iss
 	return items, nil
 }
 
+const issueRevokeBrowserKey = `-- name: IssueRevokeBrowserKey :execrows
+UPDATE issue_browser_keys SET revoked_at=now() WHERE app_id=$1 AND id=$2 AND revoked_at IS NULL
+`
+
+type IssueRevokeBrowserKeyParams struct {
+	AppID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) IssueRevokeBrowserKey(ctx context.Context, db DBTX, arg IssueRevokeBrowserKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, issueRevokeBrowserKey, arg.AppID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issueRevokeToken = `-- name: IssueRevokeToken :execrows
 UPDATE issue_ingest_tokens SET revoked_at=now() WHERE app_id=$1 AND id=$2
 `
@@ -46245,6 +46448,22 @@ func (q *Queries) IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTo
 	return exists, err
 }
 
+const issueTouchBrowserKey = `-- name: IssueTouchBrowserKey :exec
+UPDATE issue_browser_keys SET last_used_at=$1::timestamptz
+WHERE id=$2 AND (last_used_at IS NULL OR last_used_at < $1::timestamptz - interval '1 minute')
+`
+
+type IssueTouchBrowserKeyParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+// Written at most once a minute, so a busy page does not rewrite the row.
+func (q *Queries) IssueTouchBrowserKey(ctx context.Context, db DBTX, arg IssueTouchBrowserKeyParams) error {
+	_, err := db.Exec(ctx, issueTouchBrowserKey, arg.Now, arg.ID)
+	return err
+}
+
 const issueTraceSubjectDigest = `-- name: IssueTraceSubjectDigest :many
 SELECT subject_digest, platform_tenant_id, count FROM request_telemetry
 WHERE account_id=$1 AND app_id=$2 AND deployment_id=$3
@@ -46298,7 +46517,7 @@ func (q *Queries) IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg Issu
 
 const issueUnattributedEvents = `-- name: IssueUnattributedEvents :many
 WITH eligible AS MATERIALIZED (
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser FROM issue_events e
   WHERE (e.verified_consumer_id IS NULL OR e.verified_platform_tenant_id IS NULL)
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at < $3
@@ -46307,7 +46526,7 @@ WITH eligible AS MATERIALIZED (
        OR e.attribution_checked_at < $5)
   ORDER BY e.attribution_checked_at LIMIT $1)
  UNION ALL
- (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest FROM issue_events e
+ (SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser FROM issue_events e
   WHERE e.verified_consumer_id IS NOT NULL AND e.verified_platform_tenant_id IS NOT NULL
   AND NOT (e.app_id = ANY(COALESCE($2::uuid[], ARRAY[]::uuid[])))
   AND e.attribution_checked_at <> 'infinity'::timestamptz
@@ -46315,7 +46534,7 @@ WITH eligible AS MATERIALIZED (
   AND e.attribution_checked_at < $5
   ORDER BY e.attribution_checked_at LIMIT $1)
 )
-SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
+SELECT e.id, e.app_id, e.deployment_id, e.event_id, e.issue_id, e.payload_hash, e.payload, e.occurred_at, e.received_at, e.attribution_checked_at, e.verified_consumer_id, e.verified_platform_tenant_id, e.original_issue_id, e.occurrence_count, e.attribution_version, e.occurrence_weight_known, e.http_time_buckets, e.verified_subject_digest, e.browser,i.account_id,i.environment FROM eligible e JOIN app_issues i ON i.id=e.issue_id
 ORDER BY e.attribution_checked_at LIMIT $1
 `
 
@@ -46347,6 +46566,7 @@ type IssueUnattributedEventsRow struct {
 	OccurrenceWeightKnown    bool
 	HttpTimeBuckets          []byte
 	VerifiedSubjectDigest    []byte
+	Browser                  bool
 	AccountID                pgtype.UUID
 	Environment              string
 }
@@ -46388,6 +46608,7 @@ func (q *Queries) IssueUnattributedEvents(ctx context.Context, db DBTX, arg Issu
 			&i.OccurrenceWeightKnown,
 			&i.HttpTimeBuckets,
 			&i.VerifiedSubjectDigest,
+			&i.Browser,
 			&i.AccountID,
 			&i.Environment,
 		); err != nil {
@@ -48448,7 +48669,8 @@ func (q *Queries) ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX
 const listAgentTriggerScheduleCandidates = `-- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -56514,7 +56736,7 @@ func (q *Queries) ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInv
 }
 
 const listLatestDeploymentPerApp = `-- name: ListLatestDeploymentPerApp :many
-select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid, d.agents
+select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid, d.agents, d.agent_teams
 from deployments d
 join apps a on a.id = d.app_id
 where a.account_id = $1 and a.status <> 'deleted' and d.deleted_at IS NULL
@@ -56651,6 +56873,7 @@ func (q *Queries) ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accou
 			&i.ReleaseConfigCapture,
 			&i.HistoryInsertXid,
 			&i.Agents,
+			&i.AgentTeams,
 		); err != nil {
 			return nil, err
 		}
@@ -88203,7 +88426,7 @@ func (q *Queries) PruneReadinessNotifications(ctx context.Context, db DBTX, arg 
 const pruneRetiredAgentScheduleCursors = `-- name: PruneRetiredAgentScheduleCursors :execrows
 DELETE FROM workflow_schedule_cursors c
 USING apps a
-WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY($1::text[])
   AND c.last_evaluated_at < $2::timestamptz
   AND app_released_deployment(a.id, 'default') IS NOT NULL
   AND NOT EXISTS (
@@ -88215,11 +88438,19 @@ WHERE a.id = c.app_id AND starts_with(c.workflow_name, $1::text)
       WHERE d.id = app_released_deployment(a.id, 'default')
         AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
 `
 
 type PruneRetiredAgentScheduleCursorsParams struct {
-	AgentPrefix string
-	IdleBefore  pgtype.Timestamptz
+	GeneratedPrefixes []string
+	IdleBefore        pgtype.Timestamptz
 }
 
 // The admission that prunes cursors runs only for an app that still has an
@@ -88228,7 +88459,7 @@ type PruneRetiredAgentScheduleCursorsParams struct {
 // release: then the schedule is still wanted, and its times are missed
 // (ADR-20261225110748).
 func (q *Queries) PruneRetiredAgentScheduleCursors(ctx context.Context, db DBTX, arg PruneRetiredAgentScheduleCursorsParams) (int64, error) {
-	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.AgentPrefix, arg.IdleBefore)
+	result, err := db.Exec(ctx, pruneRetiredAgentScheduleCursors, arg.GeneratedPrefixes, arg.IdleBefore)
 	if err != nil {
 		return 0, err
 	}
@@ -88438,7 +88669,7 @@ func (q *Queries) PruneWorkflowEventArchive(ctx context.Context, db DBTX, arg Pr
 
 const pruneWorkflowScheduleCursors = `-- name: PruneWorkflowScheduleCursors :exec
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = $1
-AND starts_with(c.workflow_name, $2::text) = $3::boolean
+AND (c.workflow_name ^@ ANY($2::text[])) = $3::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements($4::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
@@ -88446,10 +88677,10 @@ AND NOT EXISTS (
 `
 
 type PruneWorkflowScheduleCursorsParams struct {
-	AppID         pgtype.UUID
-	AgentPrefix   string
-	AgentTriggers bool
-	Workflows     []byte
+	AppID             pgtype.UUID
+	GeneratedPrefixes []string
+	AgentTriggers     bool
+	Workflows         []byte
 }
 
 // An app's own workflows and its agents' triggers are admitted from different
@@ -88457,7 +88688,7 @@ type PruneWorkflowScheduleCursorsParams struct {
 func (q *Queries) PruneWorkflowScheduleCursors(ctx context.Context, db DBTX, arg PruneWorkflowScheduleCursorsParams) error {
 	_, err := db.Exec(ctx, pruneWorkflowScheduleCursors,
 		arg.AppID,
-		arg.AgentPrefix,
+		arg.GeneratedPrefixes,
 		arg.AgentTriggers,
 		arg.Workflows,
 	)
@@ -115444,7 +115675,7 @@ func (q *Queries) RetainStagedProjectRelease(ctx context.Context, db DBTX, arg R
 
 const retainedLayerBytesWithClonePins = `-- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
-    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid, d.agents FROM deployments d JOIN apps a ON a.id = d.app_id
+    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid, d.agents, d.agent_teams FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.app_id = $1::uuid AND a.status <> 'deleted'
       AND (d.deleted_at IS NULL
            OR EXISTS (SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=d.id)

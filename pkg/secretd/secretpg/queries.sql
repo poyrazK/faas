@@ -233,13 +233,66 @@ SELECT EXISTS (
 ) AS builds;
 
 -- name: NodeRunsSandboxOf :one
--- A live sandbox session of the account placed on the node.
-SELECT EXISTS (
+-- A live sandbox session of the account placed on the node, or one paused
+-- there within a day: its capture and its volumes' last backups upload after
+-- the pause (ADR-20261122132055 §2, §4). Two lookups, for an index each.
+SELECT (EXISTS (
     SELECT 1 FROM sandbox_sessions
      WHERE account_id = sqlc.arg(account_id)::uuid
        AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
        AND state IN ('starting', 'ready', 'frozen')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE account_id = sqlc.arg(account_id)::uuid AND kind = 'persistent'
+       AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
+       AND state IN ('pausing', 'paused', 'resuming')
+       AND (state <> 'paused' OR paused_at > now() - interval '24 hours')
+))::boolean AS runs;
+
+-- name: NodeWritesSandboxVolumeOf :one
+-- The node may be writing files into one of the account's named volumes, for
+-- no session (ADR-20261228053000 §3).
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_volume_uploads
+     WHERE account_id = sqlc.arg(account_id)::uuid AND state = 'pending' AND claimed_until > now()
+       AND sqlc.arg(node_id)::text = ANY(writer_node_ids)
+) AS writes;
+
+-- name: NodeHoldsBrowserProfile :one
+-- A live sandbox session on the node holds the account's profile; to save it,
+-- as its writer. The owner may be an organization, so the session's own
+-- account is not compared (ADR-20261203195815 §1).
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_browser_profiles p JOIN sandbox_sessions s ON s.browser_profile_id = p.id
+     WHERE p.id = sqlc.arg(profile_id)::uuid AND p.account_id = sqlc.arg(account_id)::uuid
+       AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
+       AND s.state IN ('starting', 'ready', 'frozen', 'pausing', 'resuming')
+       AND (NOT sqlc.arg(write)::boolean OR s.browser_profile_mode = 'read_write')
+) AS holds;
+
+-- name: NodeRunsAgentRunOf :one
+-- agentd records the node before the run's VM may boot, so before its drives
+-- are read.
+SELECT EXISTS (
+    SELECT 1 FROM agent_runs
+     WHERE account_id = sqlc.arg(account_id)::uuid AND node_id = sqlc.arg(node_id)::text AND state = 'running'
 ) AS runs;
+
+-- name: NodeRunsAgentImageOf :one
+-- The node runs an agent run whose version uses the image the app builds.
+SELECT EXISTS (
+    SELECT 1 FROM agent_images i
+      JOIN agent_runs r ON r.account_id = i.account_id AND r.node_id = sqlc.arg(node_id)::text AND r.state = 'running'
+      JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
+     WHERE i.app_id = sqlc.arg(app_id)::uuid AND v.harness_image = 'build:sha256:' || i.digest
+) AS runs;
+
+-- name: NodeBuildsAgentContextOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_context_versions
+     WHERE account_id = sqlc.arg(account_id)::uuid AND status = 'building'
+       AND build_owner = sqlc.arg(node_name)::text AND build_lease_until > now()
+) AS builds;
 
 -- name: InsertStorageGrantAudit :exec
 INSERT INTO storage_grant_audit (node_id, subject_class, subject_id, app_id, access, objects)

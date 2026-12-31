@@ -99,7 +99,9 @@ func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *schedd
 	case !ok || snap.ID != done.GetSnapshotId():
 		// Not a reservation of this session's: nothing to record.
 	case done.GetFailed():
-		if err := s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey); err != nil {
+		if err := s.dropFailedArchive(ctx, snap.StorageKey, func() error {
+			return s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey)
+		}); err != nil {
 			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 		}
 	default:

@@ -138,6 +138,9 @@ func (m *Manager) RunAgentEgressRenewal(ctx context.Context) {
 			if err := m.syncAgentDedicatedEgress(ctx); err != nil && m.log != nil {
 				m.log.Warn("fcvm: dedicated egress resync failed", "err", err)
 			}
+			if err := m.SyncAgentEdgeSources(ctx); err != nil && m.log != nil {
+				m.log.Warn("fcvm: sandbox edge address resync failed", "err", err)
+			}
 			m.renewAgentEgress(ctx)
 		}
 	}

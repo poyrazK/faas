@@ -191,6 +191,45 @@ SELECT COALESCE(sum(publisher_millicents),0)::bigint AS earned, COALESCE(sum(fee
  FROM market_ledger_entries WHERE publisher_account_id=sqlc.arg(account_id)::text::uuid
  AND created_at>=sqlc.arg(since)::timestamptz AND created_at<sqlc.arg(until)::timestamptz;
 
+-- name: ServiceSales :many
+-- Each of the publisher's services in a month: money from the ledger, so it
+-- adds up to Earnings, and calls by when they started. busy_ms is how long the
+-- calls ran, by the clock; an expired call has no known end, so it counts none.
+SELECT l.id::text AS id, l.name, l.kind, l.state, COALESCE(l.app_id::text,'')::text AS app_id, COALESCE(a.slug,'')::text AS app, pr.price,
+ COALESCE(m.sales,0)::bigint AS sales, COALESCE(m.refunded,0)::bigint AS refunded, COALESCE(m.fees,0)::bigint AS fees, COALESCE(m.earned,0)::bigint AS earned,
+ COALESCE(c.calls,0)::bigint AS calls, COALESCE(c.succeeded,0)::bigint AS succeeded, COALESCE(c.failed,0)::bigint AS failed, COALESCE(c.unmetered,0)::bigint AS unmetered,
+ COALESCE(c.charged,0)::bigint AS charged, COALESCE(c.units,0)::bigint AS units, COALESCE(c.busy_ms,0)::bigint AS busy_ms, COALESCE(c.failed_ms,0)::bigint AS failed_ms
+ FROM market_listings l LEFT JOIN apps a ON a.id=l.app_id
+ JOIN market_price_revisions pr ON pr.listing_id=l.id AND pr.revision=l.price_revision
+ LEFT JOIN (SELECT listing_id, -sum(buyer_millicents) AS sales, COALESCE(sum(buyer_millicents) FILTER (WHERE kind='refund'),0) AS refunded,
+   sum(fee_millicents) AS fees, sum(publisher_millicents) AS earned
+  FROM market_ledger_entries WHERE publisher_account_id=sqlc.arg(account_id)::text::uuid
+  AND created_at>=sqlc.arg(since)::timestamptz AND created_at<sqlc.arg(until)::timestamptz GROUP BY listing_id) m ON m.listing_id=l.id
+ LEFT JOIN LATERAL (SELECT count(*) AS calls, count(*) FILTER (WHERE mc.outcome IN ('succeeded','disconnected')) AS succeeded,
+   count(*) FILTER (WHERE mc.outcome='failed') AS failed,
+   count(*) FILTER (WHERE mc.outcome='succeeded' AND mc.state='free' AND NOT mc.metered AND cp.price->>'model'='unit') AS unmetered,
+   count(*) FILTER (WHERE mc.state='charged') AS charged, sum(mc.units) FILTER (WHERE mc.state='charged') AS units,
+   sum(ms.v) FILTER (WHERE mc.outcome<>'expired') AS busy_ms, sum(ms.v) FILTER (WHERE mc.outcome='failed') AS failed_ms
+  FROM market_calls mc JOIN market_price_revisions cp ON cp.listing_id=mc.listing_id AND cp.revision=mc.price_revision,
+   LATERAL (SELECT GREATEST(0,extract(epoch FROM mc.settled_at-mc.created_at)*1000) AS v) ms
+  WHERE mc.listing_id=l.id AND mc.state<>'reserved'
+  AND mc.created_at>=sqlc.arg(since)::timestamptz AND mc.created_at<sqlc.arg(until)::timestamptz) c ON true
+ WHERE l.account_id=sqlc.arg(account_id)::text::uuid ORDER BY l.name;
+
+-- name: AppAISpend :many
+-- What each app spent through the AI gateway.
+SELECT u.caller::text AS app_id, sum(u.cost_millicents)::bigint AS millicents
+ FROM outbound_ai_usage_daily u JOIN outbound_integrations i ON i.id=u.integration_id
+ WHERE i.account_id=sqlc.arg(account_id)::text::uuid AND u.caller=ANY(sqlc.arg(app_ids)::text[])
+ AND u.usage_date>=sqlc.arg(since)::date AND u.usage_date<sqlc.arg(until)::date GROUP BY u.caller;
+
+-- name: TaggedAISpend :many
+-- What the account's AI gateway calls with one of the tags spent.
+SELECT u.tag, sum(u.cost_millicents)::bigint AS millicents
+ FROM outbound_ai_tag_usage_daily u JOIN outbound_integrations i ON i.id=u.integration_id
+ WHERE i.account_id=sqlc.arg(account_id)::text::uuid AND u.tag=ANY(sqlc.arg(tags)::text[])
+ AND u.usage_date>=sqlc.arg(since)::date AND u.usage_date<sqlc.arg(until)::date GROUP BY u.tag;
+
 -- name: BalanceDrift :many
 -- Balances that differ from the ledger, or whose reservations differ from
 -- the open calls. The query sees one snapshot, so running calls do not show.
@@ -261,7 +300,7 @@ ON CONFLICT (invocation_id) DO UPDATE SET call_id=excluded.call_id
  AND NOT EXISTS (SELECT 1 FROM market_calls c WHERE c.id=j.call_id AND c.state='reserved');
 
 -- name: CallOfJob :one
-SELECT call_id::text AS call_id FROM market_call_jobs WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
+SELECT c.id::text AS id, c.tool FROM market_call_jobs j JOIN market_calls c ON c.id=j.call_id WHERE j.invocation_id=sqlc.arg(invocation_id)::text::uuid;
 
 -- name: ExtendCall :execrows
 UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sqlc.arg(id)::text::uuid AND state='reserved';
@@ -269,8 +308,13 @@ UPDATE market_calls SET expires_at=sqlc.arg(expires_at)::timestamptz WHERE id=sq
 -- name: SetJobMeters :execrows
 UPDATE market_call_jobs SET meters=sqlc.arg(meters)::jsonb WHERE invocation_id=sqlc.arg(invocation_id)::text::uuid;
 
+-- name: SetJobRefusal :execrows
+-- The job is still being delivered; failing it afterwards keeps its result.
+UPDATE invocations i SET result=sqlc.arg(refusal)::jsonb WHERE i.id=sqlc.arg(invocation_id)::text::uuid AND i.state='dispatching'
+ AND EXISTS (SELECT 1 FROM market_call_jobs j WHERE j.invocation_id=i.id);
+
 -- name: FinishedJobs :many
-SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+SELECT c.id::text AS id, c.tool, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
  FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
  LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
  WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')

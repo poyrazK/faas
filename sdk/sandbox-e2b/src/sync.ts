@@ -40,7 +40,7 @@ import {
   nextBase,
   planSync,
   readStream,
-  rootIgnore,
+  localMatcher,
   saveBase,
   scan,
   syncableRemoteEntry,
@@ -276,7 +276,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const rel = workspaceRel(opts.to);
   const only = opts.only?.map((o) => selected(o));
   const local = path.resolve(localDir);
-  const matcher = new Matcher(await rootIgnore(local));
+  const matcher = await localMatcher(local);
   const stateDir = opts.stateDir ?? defaultStateDir();
   const hashes = state?.hashes ?? (await HashFile.open(stateDir, local));
   hashes.begin();

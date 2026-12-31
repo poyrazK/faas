@@ -263,10 +263,12 @@ type Querier interface {
 	// (archived before grace_before), so the archiver finishes deleting them.
 	AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error)
 	// Customers with at least min_count matching events since since_at, in
-	// customer order, at most max_rows (ADR 20261119102741 §3).
+	// customer order, at most max_rows (ADR 20261119102741 §3). Browser events
+	// never feed cohorts (ADR-20261205221000 §1).
 	AnalyticsCohortDid(ctx context.Context, db DBTX, arg AnalyticsCohortDidParams) ([]pgtype.UUID, error)
 	// Customers with any event since active_since that sent no matching event
-	// since since_at, in customer order, at most max_rows.
+	// since since_at, in customer order, at most max_rows. Browser events count
+	// neither as activity nor as the event.
 	AnalyticsCohortDidNot(ctx context.Context, db DBTX, arg AnalyticsCohortDidNotParams) ([]pgtype.UUID, error)
 	AnalyticsCohortMemberIDs(ctx context.Context, db DBTX, cohortID pgtype.UUID) ([]pgtype.UUID, error)
 	// The keys of the cohorts of an app's project environment ("" or "default"
@@ -282,7 +284,8 @@ type Querier interface {
 	AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error)
 	// One event's day summaries in [from_day, until_day).
 	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
-	// Each customer's first matching event in the range.
+	// Each customer's first matching event in the range. exclude_browser is for
+	// cohorts, which browser events never feed (ADR-20261205221000 §1).
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range. With resolve, an
 	// anonymous identifier's events belong to the user it links to
@@ -325,8 +328,8 @@ type Querier interface {
 	AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error)
 	AnalyticsIngestKeyByHash(ctx context.Context, db DBTX, keyHash []byte) (AnalyticsIngestKeyByHashRow, error)
 	// Each customer's first matching event after its previous step and by its
-	// deadline. The arrays are parallel. exclude_browser is for experiments,
-	// which browser events never feed (ADR-20261205221000 §1).
+	// deadline. The arrays are parallel. exclude_browser is for experiments and
+	// cohorts, which browser events never feed (ADR-20261205221000 §1).
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
 	// With resolve, a unit's events include those of its linked anonymous
 	// identifiers (ADR-20261220100138 §2). Without it (experiments) browser
@@ -1266,6 +1269,8 @@ type Querier interface {
 	// ADR-20261218143724 §2.1: a deployment made from another one's artifact
 	// serves the same agent card.
 	CopyDeploymentAgentCard(ctx context.Context, db DBTX, arg CopyDeploymentAgentCardParams) error
+	// A retry deploys the original's source again.
+	CopyDeploymentMigrationCheck(ctx context.Context, db DBTX, arg CopyDeploymentMigrationCheckParams) error
 	CopyDeploymentPublicBuildURLs(ctx context.Context, db DBTX, arg CopyDeploymentPublicBuildURLsParams) error
 	CopyDeploymentRuntimeUpgradeBaseline(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeBaselineParams) error
 	CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeTargetParams) error
@@ -3509,6 +3514,7 @@ type Querier interface {
 	GetDeploymentArtifactScanByID(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentArtifactScan, error)
 	GetDeploymentArtifactScanPointer(ctx context.Context, db DBTX, arg GetDeploymentArtifactScanPointerParams) (pgtype.UUID, error)
 	GetDeploymentArtifactWorkloads(ctx context.Context, db DBTX, arg GetDeploymentArtifactWorkloadsParams) (GetDeploymentArtifactWorkloadsRow, error)
+	GetDeploymentMigrationCheck(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (DeploymentMigrationCheck, error)
 	GetDeploymentPublicBuildURLs(ctx context.Context, db DBTX, id pgtype.UUID) ([]byte, error)
 	GetDeploymentRebuild(ctx context.Context, db DBTX, arg GetDeploymentRebuildParams) (GetDeploymentRebuildRow, error)
 	GetDeploymentRegistryRootfsByID(ctx context.Context, db DBTX, id pgtype.UUID) (DeploymentRegistryRootf, error)
@@ -4191,6 +4197,9 @@ type Querier interface {
 	// ADR-20261101030512: the event subscriptions a production manifest deploy
 	// declares, applied once the deployment serves all production traffic.
 	InsertDeploymentEventSubscriptionIntent(ctx context.Context, db DBTX, arg InsertDeploymentEventSubscriptionIntentParams) error
+	// A replayed deploy keeps its first check: the second would compare the
+	// release with itself.
+	InsertDeploymentMigrationCheck(ctx context.Context, db DBTX, arg InsertDeploymentMigrationCheckParams) error
 	InsertDeploymentPromotionReceipt(ctx context.Context, db DBTX, arg InsertDeploymentPromotionReceiptParams) error
 	InsertDeploymentRegistryRootfs(ctx context.Context, db DBTX, arg InsertDeploymentRegistryRootfsParams) (DeploymentRegistryRootf, error)
 	InsertDeploymentRegistryVerification(ctx context.Context, db DBTX, arg InsertDeploymentRegistryVerificationParams) (DeploymentRegistryVerification, error)
@@ -4660,8 +4669,12 @@ type Querier interface {
 	// hold retained evidence. Resolved or ignored groups whose events aged out
 	// stay for regression matching but no longer use the cap.
 	IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	// Grouping version 6 is browser-v1; only browser events use it.
+	IssueCountActiveBrowser(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	IssueCountBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	IssueCountEvents(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	IssueCountReadySourceMaps(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
+	IssueCountRecentBrowserEvents(ctx context.Context, db DBTX, arg IssueCountRecentBrowserEventsParams) (int64, error)
 	IssueCountRecentEvents(ctx context.Context, db DBTX, arg IssueCountRecentEventsParams) (int64, error)
 	IssueCountSavedViews(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	IssueCountTeams(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
@@ -4704,6 +4717,9 @@ type Querier interface {
 	// ADR-20261223090000: an explanation quotes occurrences, so it leaves with
 	// them. Clearing issue_id erases the run's evidence and answer.
 	IssueEraseExpiredExplanations(ctx context.Context, db DBTX, arg IssueEraseExpiredExplanationsParams) (int64, error)
+	// Browser events make room for each other at their share of the cap, so a
+	// noisy page never pushes out what the server side reported.
+	IssueEvictOldestBrowserEvents(ctx context.Context, db DBTX, arg IssueEvictOldestBrowserEventsParams) (int64, error)
 	// At the retained-events cap the oldest evidence makes room for new events,
 	// so a noisy issue can never stop the app from recording new failures.
 	IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error)
@@ -4711,6 +4727,10 @@ type Querier interface {
 	// for one request. A gateway 5xx for that request joins it (r119).
 	IssueExceptionForRequest(ctx context.Context, db DBTX, arg IssueExceptionForRequestParams) (pgtype.UUID, error)
 	IssueExpiredIgnores(ctx context.Context, db DBTX, arg IssueExpiredIgnoresParams) ([]IssueExpiredIgnoresRow, error)
+	// A page retries an event without naming a deployment, so the retry may
+	// resolve to a newer one.
+	IssueFindBrowserEvent(ctx context.Context, db DBTX, arg IssueFindBrowserEventParams) (IssueFindBrowserEventRow, error)
+	IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey string) (IssueBrowserKey, error)
 	IssueFindEvent(ctx context.Context, db DBTX, arg IssueFindEventParams) (IssueFindEventRow, error)
 	IssueFindGroup(ctx context.Context, db DBTX, arg IssueFindGroupParams) (AppIssue, error)
 	IssueFindSplitTarget(ctx context.Context, db DBTX, arg IssueFindSplitTargetParams) (pgtype.UUID, error)
@@ -4737,6 +4757,7 @@ type Querier interface {
 	IssueImpactCustomerCount(ctx context.Context, db DBTX, arg IssueImpactCustomerCountParams) (int64, error)
 	IssueImpactSummaries(ctx context.Context, db DBTX, arg IssueImpactSummariesParams) ([]IssueImpactSummariesRow, error)
 	IssueInitializeEventUsage(ctx context.Context, db DBTX, arg IssueInitializeEventUsageParams) error
+	IssueInsertBrowserKey(ctx context.Context, db DBTX, arg IssueInsertBrowserKeyParams) (IssueBrowserKey, error)
 	IssueInsertEvent(ctx context.Context, db DBTX, arg IssueInsertEventParams) error
 	IssueInsertOwnershipRule(ctx context.Context, db DBTX, arg IssueInsertOwnershipRuleParams) error
 	IssueInsertToken(ctx context.Context, db DBTX, arg IssueInsertTokenParams) (IssueIngestToken, error)
@@ -4748,6 +4769,7 @@ type Querier interface {
 	IssueLinkGroup(ctx context.Context, db DBTX, arg IssueLinkGroupParams) error
 	IssueList(ctx context.Context, db DBTX, arg IssueListParams) ([]IssueGroupRollup, error)
 	IssueListActivity(ctx context.Context, db DBTX, arg IssueListActivityParams) ([]IssueActivity, error)
+	IssueListBrowserKeys(ctx context.Context, db DBTX, appID pgtype.UUID) ([]IssueBrowserKey, error)
 	IssueListByImpact(ctx context.Context, db DBTX, arg IssueListByImpactParams) ([]IssueListByImpactRow, error)
 	IssueListEvents(ctx context.Context, db DBTX, arg IssueListEventsParams) ([]IssueListEventsRow, error)
 	IssueListGroupSplitRules(ctx context.Context, db DBTX, issueID pgtype.UUID) ([]IssueSplitRule, error)
@@ -4795,6 +4817,7 @@ type Querier interface {
 	IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([]IssueRequestSubjectDigestRow, error)
 	IssueRequestTraceJournal(ctx context.Context, db DBTX, arg IssueRequestTraceJournalParams) ([]pgtype.Text, error)
 	IssueRetireSourceMaps(ctx context.Context, db DBTX, arg IssueRetireSourceMapsParams) (IssueSourceMapArtifact, error)
+	IssueRevokeBrowserKey(ctx context.Context, db DBTX, arg IssueRevokeBrowserKeyParams) (int64, error)
 	IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevokeTokenParams) (int64, error)
 	// A deployment older than an issue's fix that serves again while the fix no
 	// longer does: the fix was rolled back, so the failure has regressed.
@@ -4879,6 +4902,8 @@ type Querier interface {
 	IssueTeamMembers(ctx context.Context, db DBTX, teamID pgtype.UUID) ([]pgtype.UUID, error)
 	IssueTeamReferenced(ctx context.Context, db DBTX, teamID pgtype.UUID) (bool, error)
 	IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTokenStillValidParams) (bool, error)
+	// Written at most once a minute, so a busy page does not rewrite the row.
+	IssueTouchBrowserKey(ctx context.Context, db DBTX, arg IssueTouchBrowserKeyParams) error
 	// The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
 	// telemetry row of the trace, so the caller uses one only when it is the
 	// trace's sole row, records a single request and names the same tenant.
@@ -6085,6 +6110,10 @@ type Querier interface {
 	ListRestartFunctionMigrationDestinations(ctx context.Context, db DBTX, arg ListRestartFunctionMigrationDestinationsParams) ([]FunctionMigrationDestination, error)
 	ListResumableImagePreparations(ctx context.Context, db DBTX, arg ListResumableImagePreparationsParams) ([]ListResumableImagePreparationsRow, error)
 	ListRetainedServiceReleases(ctx context.Context, db DBTX, arg ListRetainedServiceReleasesParams) ([]ListRetainedServiceReleasesRow, error)
+	// Of keys, the layers deleted from shared storage before retired_before. Only
+	// 'deleted' counts: the reference fence never lets such a key gain a consumer
+	// again, while a 'retained' or 'deleting' one may still be read.
+	ListRetiredLayerArtifactKeys(ctx context.Context, db DBTX, arg ListRetiredLayerArtifactKeysParams) ([]string, error)
 	// ADR-625: completed live releases that opted into first-wake 5xx
 	// auto-rollback and have not rolled back. A NULL window means apid has not
 	// observed traffic for the release yet; an open window, plus a grace for
@@ -6260,6 +6289,9 @@ type Querier interface {
 	// Used by GET /v1/triggers/{id}/records (dashboard + apid handler).
 	// Returns records in dispatch-time order with the standard projection.
 	ListTriggerRecordsForTrigger(ctx context.Context, db DBTX, arg ListTriggerRecordsForTriggerParams) ([]ListTriggerRecordsForTriggerRow, error)
+	// GET /v1/triggers/{id}/records?state=: ListTriggerRecordsForTrigger narrowed
+	// to one state (ADR-20261231100000).
+	ListTriggerRecordsInState(ctx context.Context, db DBTX, arg ListTriggerRecordsInStateParams) ([]ListTriggerRecordsInStateRow, error)
 	// Same rationale as TriggerByID — full Trigger projection so
 	// sqlc's generated Row type matches the existing pgstore return
 	// type. (commit 6 of the issue #757 mega-PR.)

@@ -13,6 +13,8 @@ import (
 //   - what a writer stored is listed and downloaded;
 //   - an uploaded file is there for the next session, which owns it;
 //   - an upload is refused while a session writes the volume;
+//   - a comparison names what the session changed, and files are moved,
+//     deleted and directories made without one;
 //   - after a rollback a session reads the earlier content, and rolling back
 //     again undoes it.
 //
@@ -72,6 +74,19 @@ func (j *sandboxJourney) namedVolumeFiles(t *testing.T) {
 	}
 	if got := read("/conf/config.txt", "--version", before.LatestVersion.ID); got != "uploaded" {
 		t.Errorf("the earlier version's download is %q", got)
+	}
+
+	if out := must("diff", vol.Name, before.LatestVersion.ID, written.LatestVersion.ID); !strings.Contains(out, "/conf/config.txt") || !strings.Contains(out, "/conf/new.txt") {
+		t.Errorf("the comparison is %q", out)
+	}
+	must("directory", "create", vol.Name, "/out/today")
+	must("file", "move", vol.Name, "/conf/new.txt", "/out/today/moved.txt")
+	must("file", "delete", vol.Name, "/conf", "--recursive")
+	if got := read("/out/today/moved.txt"); got != "made" {
+		t.Errorf("the moved file is %q", got)
+	}
+	if out := must("file", "list", vol.Name, "/"); strings.Contains(out, "conf") || !strings.Contains(out, "out") {
+		t.Errorf("after the delete the listing is %q", out)
 	}
 
 	start = time.Now()

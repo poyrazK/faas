@@ -2,7 +2,9 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -40,10 +42,34 @@ func (s *server) configureMarket(pool *pgxpool.Pool) {
 		Try:            s.tryMarketExample,
 		StartJob:       s.startMarketJob,
 		WaitJob:        s.waitMarketJob,
+		AppCosts:       s.marketAppCosts,
 	}
 	if s.agentAPI != nil {
 		s.agentAPI.Market, s.agentAPI.MarketBuyer = s.market, s.marketBuyer
 	}
+}
+
+// marketAppCosts prices the publisher's apps as Customer 360 does: from the
+// account's cost report, with the plan fee shared by compute.
+func (s *server) marketAppCosts(ctx context.Context, acct state.Account, apps []string, start, end time.Time) (map[string]market.AppCost, error) {
+	store, ok := s.store.(state.Customer360Store)
+	if !ok {
+		return nil, errors.New("this store has no app traffic")
+	}
+	traffic, err := store.Customer360AppTraffic(ctx, acct.ID, apps, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("read app traffic: %w", err)
+	}
+	costs, err := customersHost{s}.AppCosts(ctx, acct, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("read app costs: %w", err)
+	}
+	out := make(map[string]market.AppCost, len(apps))
+	for _, app := range apps {
+		out[app] = market.AppCost{Millicents: costs.Millicents[app], PlanFeeMillicents: costs.PlanFeeMillicents[app],
+			Busy: time.Duration(traffic[app].RequestTimeMS) * time.Millisecond}
+	}
+	return out, nil
 }
 
 // marketBuyer is who an app's hosted agents call services for: the
@@ -105,39 +131,40 @@ func (s *server) marketReleased(ctx context.Context, accountID string) bool {
 // tryMarketExample runs one request on the publisher's app and waits for its
 // answer. It goes through the app's invocations, so it needs neither the
 // app's own sign-in nor the marketplace, and costs normal compute.
-func (s *server) tryMarketExample(ctx context.Context, acct state.Account, slug string, req api.InvokeRequest) *api.Problem {
-	failed := func(why string) *api.Problem {
-		return api.NewProblem(http.StatusConflict, api.CodeMarketListingConflict, "The example call failed", "Nothing was published. "+why)
+func (s *server) tryMarketExample(ctx context.Context, acct state.Account, slug string, req api.InvokeRequest) (json.RawMessage, *api.Problem) {
+	failed := func(why string) (json.RawMessage, *api.Problem) {
+		return nil, api.NewProblem(http.StatusConflict, api.CodeMarketListingConflict, "The example call failed", "Nothing was published. "+why)
 	}
 	app, err := s.store.AppBySlug(ctx, slug)
 	if err != nil || app.AccountID != acct.ID {
-		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "there is no such app in this account")
+		return nil, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "there is no such app in this account")
 	}
 	if !app.AcceptsRequestInvocations() || s.invocationCompletion == nil {
 		return failed("The app takes no requests.")
 	}
 	deadline := time.Now().Add(api.MarketExampleWait).UTC()
 	inv, problem := s.enqueuePreparedInvocation(ctx, state.Invocation{AppID: app.ID, AccountID: acct.ID, Source: state.InvocationAsyncInvoke,
-		Method: req.Method, Path: req.Path, Payload: req.Payload, DueAt: time.Now().UTC(), DeadlineAt: &deadline,
+		Method: req.Method, Path: req.Path, Payload: req.Payload, Headers: req.Headers, DueAt: time.Now().UTC(), DeadlineAt: &deadline,
 		RetryPolicyJSON:      state.MarkSyncInvokeRetryPolicy(effectiveInvocationRetryPolicy(app, nil, 1)),
 		ResultRetentionUntil: retentionForRequest(nil, acct)}, "enqueue marketplace example")
 	if problem != nil {
-		return problem
+		return nil, problem
 	}
 	_ = s.invocationCompletion.Wait(ctx, inv.ID, api.MarketExampleWait, func(ctx context.Context) bool {
 		row, err := s.store.InvocationByID(ctx, inv.ID)
 		return err == nil && invocationSettled(row.State)
 	})
-	final, err := s.store.InvocationByID(ctx, inv.ID)
+	// The caller may have stopped waiting; the row still says why.
+	final, err := s.store.InvocationByID(context.WithoutCancel(ctx), inv.ID)
 	switch {
 	case err != nil:
-		return api.ErrInternal("")
+		return nil, api.ErrInternal("")
 	case !invocationSettled(final.State):
 		return failed("It had no answer after " + api.MarketExampleWait.String() + "; use an example that finishes sooner.")
 	case final.State != state.InvocationCompleted:
-		return failed("The app has to answer 2xx to content.example_input. Last error: " + final.LastError)
+		return failed("The app has to answer 2xx to " + req.Method + " " + req.Path + ". Last error: " + final.LastError)
 	}
-	return nil
+	return final.Result, nil
 }
 
 func (s *server) marketRoute(serve func(*market.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {

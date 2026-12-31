@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +14,12 @@ import (
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretd"
+	"github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
+	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
 const (
@@ -31,11 +35,16 @@ type fakeStorageStore struct {
 	runsApp     map[[2]string]bool   // {app, node id}
 	builds      map[[2]string]bool   // {deployment, node name}
 	sandboxes   map[[2]string]bool   // {account, node id}
+	volumes     map[[2]string]bool   // {account, node id}: may write its volumes
 	jobs        map[[2]string]bool   // {job, node id}
 	templates   map[[2]string]bool   // {app, node id}
 	pinned      map[[2]string]string // {rootfs, node id} to account
 	acctImages  map[[2]string]bool   // {app, node name}: prepares an image in app's account
 	sharedBuild map[[2]string]bool   // {shared image, node name}: is building it
+	profiles    map[[3]string]bool   // {account, profile, node id} to whether it may save
+	agentRuns   map[[2]string]bool   // {account, node id}
+	agentImages map[[2]string]bool   // {app, node id}
+	contexts    map[[2]string]bool   // {account, node name}: builds one of its contexts
 	records     []secretd.StorageGrantRecord
 	failRecord  bool
 }
@@ -54,6 +63,22 @@ func (f *fakeStorageStore) NodeBuildsDeployment(_ context.Context, dep, name str
 }
 func (f *fakeStorageStore) NodeRunsSandboxOf(_ context.Context, account, node string) (bool, error) {
 	return f.sandboxes[[2]string{account, node}], nil
+}
+func (f *fakeStorageStore) NodeWritesSandboxVolumeOf(_ context.Context, account, node string) (bool, error) {
+	return f.volumes[[2]string{account, node}], nil
+}
+func (f *fakeStorageStore) NodeHoldsBrowserProfile(_ context.Context, account, profile, node string, write bool) (bool, error) {
+	saves, holds := f.profiles[[3]string{account, profile, node}]
+	return holds && (saves || !write), nil
+}
+func (f *fakeStorageStore) NodeRunsAgentRunOf(_ context.Context, account, node string) (bool, error) {
+	return f.agentRuns[[2]string{account, node}], nil
+}
+func (f *fakeStorageStore) NodeRunsAgentImageOf(_ context.Context, app, node string) (bool, error) {
+	return f.agentImages[[2]string{app, node}], nil
+}
+func (f *fakeStorageStore) NodeBuildsAgentContextOf(_ context.Context, account, name string) (bool, error) {
+	return f.contexts[[2]string{account, name}], nil
 }
 func (f *fakeStorageStore) NodeRunsSandboxTemplateOf(_ context.Context, app, node string) (bool, error) {
 	return f.templates[[2]string{app, node}], nil
@@ -349,5 +374,140 @@ func TestGrantStorageObjects_PinnedRegistryLayer(t *testing.T) {
 	}
 	if len(sig.signed) != 2 {
 		t.Fatalf("signed %d objects, want only the rootfs and signature", len(sig.signed))
+	}
+}
+
+// adr: 20261117190000 amendment 3 — a node that runs a session of an account,
+// or was picked to write its volumes, reads and creates the volumes' objects;
+// it replaces none, and only reads uploads and fences.
+func TestGrantStorageObjects_SandboxVolumes(t *testing.T) {
+	chunk := volbackup.ChunkKey(acctS, strings.Repeat("ab", 32))
+	manifest := volbackup.ManifestKey(acctS, depA, jobJ)
+	upload := volbackup.UploadKey(acctS, jobJ)
+	fence := "sandbox-volumes/" + acctS + "/gc/fence-123"
+	at := map[[2]string]bool{{acctS, "n-peer"}: true}
+	for name, tc := range map[string]struct {
+		sandboxes, volumes map[[2]string]bool
+		caller             string
+		obj                *secretdpb.StorageObjectRequest
+		want               codes.Code
+	}{
+		"session reads a chunk":           {sandboxes: at, obj: get(chunk), want: codes.OK},
+		"session creates a chunk":         {sandboxes: at, obj: create(chunk), want: codes.OK},
+		"session creates a manifest":      {sandboxes: at, obj: create(manifest), want: codes.OK},
+		"session reads a fence":           {sandboxes: at, obj: get(fence), want: codes.OK},
+		"writer reads an upload":          {volumes: at, obj: get(upload), want: codes.OK},
+		"writer creates a manifest":       {volumes: at, obj: create(manifest), want: codes.OK},
+		"nobody replaces a manifest":      {sandboxes: at, volumes: at, obj: &secretdpb.StorageObjectRequest{Key: manifest, Op: "replace", Generation: 2}, want: codes.PermissionDenied},
+		"nobody writes an upload":         {sandboxes: at, volumes: at, obj: create(upload), want: codes.PermissionDenied},
+		"nobody writes a fence":           {sandboxes: at, volumes: at, obj: create(fence), want: codes.PermissionDenied},
+		"another node":                    {sandboxes: at, volumes: at, caller: "other-node", obj: get(chunk), want: codes.PermissionDenied},
+		"neither a session nor a write":   {obj: get(manifest), want: codes.PermissionDenied},
+		"a write reads no pause captures": {volumes: at, obj: get("snap/sandbox-session-" + acctS + "/captures/" + captureC + "/v2/mem"), want: codes.PermissionDenied},
+		"a session reads its captures":    {sandboxes: at, obj: get("snap/sandbox-session-" + acctS + "/captures/" + captureC + "/v2/mem"), want: codes.OK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, st, _ := storageFixture(t)
+			st.sandboxes, st.volumes = tc.sandboxes, tc.volumes
+			if f.caller = "peer-node"; tc.caller != "" {
+				f.caller = tc.caller
+			}
+			if _, code := grant(f, tc.obj); code != tc.want {
+				t.Fatalf("code = %v, want %v", code, tc.want)
+			}
+			if tc.want == codes.OK && (len(st.records) != 1 || st.records[0].Class != "sandbox_account" || st.records[0].SubjectID != acctS) {
+				t.Fatalf("audited as %+v", st.records)
+			}
+		})
+	}
+}
+
+// Profiles, kept workspaces, recordings, agent files and agent contexts
+// (ADR-20261117190000 amendment 4).
+func TestGrantStorageObjects_AgentFiles(t *testing.T) {
+	const profile, id = depA, depB
+	sum := strings.Repeat("ab", 32)
+	workspace := agents.SandboxSnapshotReservationKey(acctS, profile, id)
+	artifact := "agent-artifacts/" + acctS + "/" + id
+	segment := agents.BrowserRecordingSegmentKey(acctS, id, 1) + crashcrypt.Suffix
+	save := agents.BrowserProfileSaveKey(acctS, profile, id) + crashcrypt.Suffix
+	input := "agents/inputs/images/" + acctS + "/" + sum + ".img"
+	image := "agent-contexts/" + acctS + "/images/src/" + sum + ".ext4"
+	archive := "agent-contexts/" + acctS + "/archives/" + sum + ".tar.gz"
+	replace := func(key string) *secretdpb.StorageObjectRequest {
+		return &secretdpb.StorageObjectRequest{Key: key, Op: "replace", Generation: 2}
+	}
+	session := func(s *fakeStorageStore) { s.sandboxes[[2]string{acctS, "n-peer"}] = true }
+	holds := func(saves bool) func(*fakeStorageStore) {
+		return func(s *fakeStorageStore) { s.profiles = map[[3]string]bool{{acctS, profile, "n-peer"}: saves} }
+	}
+	runs := func(s *fakeStorageStore) { s.agentRuns = map[[2]string]bool{{acctS, "n-peer"}: true} }
+	builds := func(s *fakeStorageStore) { s.contexts = map[[2]string]bool{{acctS, "peer-node"}: true} }
+	for name, tc := range map[string]struct {
+		setup  func(*fakeStorageStore)
+		caller string
+		obj    *secretdpb.StorageObjectRequest
+		want   codes.Code
+	}{
+		"session keeps a workspace":           {setup: session, obj: create(workspace), want: codes.OK},
+		"session restores a workspace":        {setup: session, obj: get(workspace), want: codes.OK},
+		"nobody replaces a workspace":         {setup: session, obj: replace(workspace), want: codes.PermissionDenied},
+		"workspace on another node":           {setup: session, caller: "other-node", obj: get(workspace), want: codes.PermissionDenied},
+		"session saves an agent file":         {setup: session, obj: create(artifact), want: codes.OK},
+		"nobody replaces an agent file":       {setup: session, obj: replace(artifact), want: codes.PermissionDenied},
+		"agent file without a session":        {setup: runs, obj: get(artifact), want: codes.PermissionDenied},
+		"session records":                     {setup: session, obj: create(segment), want: codes.OK},
+		"a retried segment is replaced":       {setup: session, obj: replace(segment), want: codes.OK},
+		"writer saves a profile":              {setup: holds(true), obj: create(save), want: codes.OK},
+		"reader loads a profile":              {setup: holds(false), obj: get(save), want: codes.OK},
+		"reader saves no profile":             {setup: holds(false), obj: create(save), want: codes.PermissionDenied},
+		"nobody replaces a profile save":      {setup: holds(true), obj: replace(save), want: codes.PermissionDenied},
+		"a session without the profile":       {setup: session, obj: get(save), want: codes.PermissionDenied},
+		"profile on another node":             {setup: holds(true), caller: "other-node", obj: get(save), want: codes.PermissionDenied},
+		"run reads its input":                 {setup: runs, obj: get(input), want: codes.OK},
+		"no node writes a run's input":        {setup: runs, obj: create(input), want: codes.PermissionDenied},
+		"input on another node":               {setup: runs, caller: "other-node", obj: get(input), want: codes.PermissionDenied},
+		"a sandbox session reads no input":    {setup: session, obj: get(input), want: codes.PermissionDenied},
+		"run reads its context":               {setup: runs, obj: get(image), want: codes.OK},
+		"run writes no context":               {setup: runs, obj: create(image), want: codes.PermissionDenied},
+		"run reads no context source":         {setup: runs, obj: get(archive), want: codes.PermissionDenied},
+		"builder reads a context source":      {setup: builds, obj: get(archive), want: codes.OK},
+		"no node writes a context source":     {setup: builds, obj: create(archive), want: codes.PermissionDenied},
+		"builder publishes a context image":   {setup: builds, obj: create(image), want: codes.OK},
+		"a retried build replaces its image":  {setup: builds, obj: replace(image), want: codes.OK},
+		"another node builds no such context": {setup: builds, caller: "other-node", obj: create(image), want: codes.PermissionDenied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, st, _ := storageFixture(t)
+			tc.setup(st)
+			if f.caller = "peer-node"; tc.caller != "" {
+				f.caller = tc.caller
+			}
+			if _, code := grant(f, tc.obj); code != tc.want {
+				t.Fatalf("code = %v, want %v", code, tc.want)
+			}
+			if tc.want == codes.OK && (len(st.records) != 1 || st.records[0].Class != "sandbox_account" || st.records[0].SubjectID != acctS) {
+				t.Fatalf("audited as %+v", st.records)
+			}
+		})
+	}
+}
+
+// An agent run boots the image its agent's folder built.
+func TestGrantStorageObjects_AgentImage(t *testing.T) {
+	f, st, _ := storageFixture(t)
+	st.agentImages = map[[2]string]bool{{"app-a", "n-peer"}: true}
+	f.caller = "peer-node"
+	key := "apps/agent/" + depA + ".ext4"
+	for obj, want := range map[*secretdpb.StorageObjectRequest]codes.Code{
+		get(key): codes.OK, get("sigs/" + key + ".sig"): codes.OK, create(key): codes.PermissionDenied,
+	} {
+		if _, code := grant(f, obj); code != want {
+			t.Errorf("%s %s = %v, want %v", obj.GetOp(), obj.GetKey(), code, want)
+		}
+	}
+	f.caller = "other-node"
+	if _, code := grant(f, get(key)); code != codes.PermissionDenied {
+		t.Errorf("another node = %v", code)
 	}
 }

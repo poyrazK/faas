@@ -277,6 +277,9 @@ type LocalCacheBackend struct {
 	// (cache_detached_fill.go, ADR-20261121220000). Guarded by fillsMu.
 	fillsMu sync.Mutex
 	fills   map[string]*detachedFill
+	// sharedFetches holds the downloads concurrent misses share
+	// (cache_shared_fetch.go). Guarded by fillsMu.
+	sharedFetches map[sharedFetchID]*detachedFill
 	// detachedFillTimeout bounds one background fill; zero is
 	// DefaultDetachedFillTimeout.
 	detachedFillTimeout time.Duration
@@ -637,9 +640,7 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 		// Sidecar failure is non-fatal but degrades List.
 		_ = err
 	}
-	if err := c.enforceBudgetLocked(key); err != nil {
-		_ = err
-	}
+	c.budgetInstallLocked(key)
 	return nil
 }
 
@@ -758,6 +759,12 @@ func (c *LocalCacheBackend) fetch(ctx context.Context, key, parentKey string, re
 		}
 		if detachedFillKey(key) {
 			return c.fetchDetached(ctx, key, parentKey)
+		}
+		if cached, ok := c.openAheadFill(ctx, key, aheadFillStall); ok {
+			return cached, nil
+		}
+		if sharedFetchKey(key) {
+			return c.fetchShared(ctx, key, parentKey)
 		}
 	}
 	return c.fetchFromParent(ctx, key, parentKey, refresh)
@@ -992,7 +999,7 @@ func (c *LocalCacheBackend) List(ctx context.Context, prefix string) ([]string, 
 		return parentLister.List(ctx, prefix)
 	}
 	c.mu.Lock()
-	entries, err := c.snapshotCacheLocked()
+	entries, err := c.walkCache()
 	c.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("storage: cache: list: %w", err)
@@ -1099,6 +1106,7 @@ func (c *LocalCacheBackend) materializeCache(ctx context.Context, key string, sr
 		return nil, fmt.Errorf("cache temp %q: %w", filepath.Dir(path), err)
 	}
 	tmpPath := tmp.Name()
+	noteSpool(ctx, tmpPath)
 	keep := false
 	defer func() {
 		if !keep {
@@ -1182,9 +1190,7 @@ func (c *LocalCacheBackend) installLocked(key, tmpPath string) error {
 		// invisible to List and will be treated as a cache miss later.
 		_ = err
 	}
-	if err := c.enforceBudgetLocked(key); err != nil {
-		_ = err
-	}
+	c.budgetInstallLocked(key)
 	return nil
 }
 
@@ -1336,26 +1342,40 @@ func (c *LocalCacheBackend) evictCache(key string) {
 // cannot fill the disk that builder drives and capture staging share; that
 // eviction spares protect, the entry just installed. Caller holds c.mu.
 func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
-	// Entries carry their sidecar's key, which is a routed key's parent name.
-	if c.budgetScanCoversLocked(protect) {
-		return nil
-	}
-	protect = c.parentKey(protect)
-	entries, err := c.snapshotCacheLocked()
+	entries, err := c.walkCache()
 	if err != nil {
 		return err
 	}
-	var allocated int64
-	for _, e := range entries {
-		allocated += e.size
-	}
+	at := c.budgetScan.now()
+	allocated := allocatedBytes(entries)
 	if allocated <= c.maxBytes && !c.diskLowLocked() {
 		// Per-file allocation never undercounts shared blocks, so a cache
 		// under budget by that measure needs no extent scan.
-		c.noteBudgetScanLocked(allocated)
+		c.noteBudgetScanLocked(at, allocated, 0)
 		return nil
 	}
-	c.forgetBudgetScanLocked()
+	// ADR-633: count blocks shared between entries (a snapshot drive and
+	// its app layer) once.
+	footprint := newCacheFootprint(entries)
+	c.evictLocked(entries, footprint, protect, false)
+	c.noteBudgetScanLocked(at, footprint.total(), 0)
+	return nil
+}
+
+func allocatedBytes(entries []cacheEntry) int64 {
+	var n int64
+	for _, e := range entries {
+		n += e.size
+	}
+	return n
+}
+
+// evictLocked removes entries until the cache is within its budget and above
+// its free-space floor. unlocked says the walk was made without c.mu: a group
+// read, written or removed since then stays. Caller holds c.mu.
+func (c *LocalCacheBackend) evictLocked(entries []cacheEntry, footprint *cacheFootprint, protect string, unlocked bool) {
+	// Entries carry their sidecar's key, which is a routed key's parent name.
+	protect = c.parentKey(protect)
 	// Sort by eviction tier, then oldest-first; evict until budget restored
 	// (ADR-20261114182830: entries nothing references go first, live
 	// snapshot captures last).
@@ -1386,7 +1406,12 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		cur.protected = cur.protected || e.key == protect
 		groups[g] = cur
 	}
-	sort.SliceStable(entries, func(i, j int) bool {
+	order := make([]int, len(entries))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool {
+		i, j := order[x], order[y]
 		gi, gj := cacheEvictionGroup(entries[i].key), cacheEvictionGroup(entries[j].key)
 		a, b := groups[gi], groups[gj]
 		if a.tier != b.tier {
@@ -1400,9 +1425,6 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		}
 		return entries[i].modTime.Before(entries[j].modTime)
 	})
-	// ADR-633: count blocks shared between entries (a snapshot drive and
-	// its app layer) once.
-	footprint := newCacheFootprint(entries)
 	// Low disk evicts only the shortfall measured here. The filesystem's own
 	// free count lags the removals (XFS frees unlinked blocks in the
 	// background, and reflink-shared blocks not at all), so evicting until
@@ -1411,7 +1433,8 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 	shortfall := c.diskShortfallLocked()
 	start := footprint.total()
 	current := ""
-	for i, e := range entries {
+	for at, i := range order {
+		e := entries[i]
 		group := cacheEvictionGroup(e.key)
 		g := groups[group]
 		if group != current {
@@ -1422,13 +1445,14 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 				break
 			}
 			current = group
-			g.skip = g.pinned || (withinBudget && g.protected)
+			g.skip = g.pinned || (withinBudget && g.protected) || (unlocked && groupChanged(entries, order[at:], group))
 			groups[group] = g
 		}
 		if g.skip {
 			// Low disk alone never evicts the entry being installed (or
 			// the rest of its capture): that would only refetch it on the
-			// next miss. A pinned member keeps its whole capture.
+			// next miss. A pinned member keeps its whole capture, and so
+			// does one used since the walk.
 			continue
 		}
 		if err := os.Remove(e.path); err == nil {
@@ -1444,7 +1468,21 @@ func (c *LocalCacheBackend) enforceBudgetLocked(protect string) error {
 		}
 		_ = os.Remove(shareClonePath(e.path))
 	}
-	return nil
+}
+
+// groupChanged reports whether a member of group, whose entries lead order,
+// was read, replaced or removed since the walk that listed it.
+func groupChanged(entries []cacheEntry, order []int, group string) bool {
+	for _, i := range order {
+		e := entries[i]
+		if cacheEvictionGroup(e.key) != group {
+			return false
+		}
+		if info, err := os.Stat(e.path); err != nil || !info.ModTime().Equal(e.modTime) {
+			return true
+		}
+	}
+	return false
 }
 
 // diskShortfallLocked is how many bytes the cache filesystem lacks to reach
@@ -1501,11 +1539,12 @@ func (c *LocalCacheBackend) diskLowLocked() bool {
 	return free < c.minFreeBytes
 }
 
-// snapshotCacheLocked walks the cache directory and returns
+// walkCache walks the cache directory and returns
 // one cacheEntry per cached blob (skipping the .meta sidecars).
-// The original storage key is read from the sidecar. Caller
-// holds c.mu.
-func (c *LocalCacheBackend) snapshotCacheLocked() ([]cacheEntry, error) {
+// The original storage key is read from the sidecar. It needs no
+// lock: other processes write the same directory, so an entry may vanish or
+// appear during any walk.
+func (c *LocalCacheBackend) walkCache() ([]cacheEntry, error) {
 	var out []cacheEntry
 	buckets, err := os.ReadDir(c.root)
 	if err != nil {

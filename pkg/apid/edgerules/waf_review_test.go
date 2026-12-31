@@ -28,8 +28,8 @@ func TestReviewPath(t *testing.T) {
 		"/":                                           "/",
 		"/decade":                                     "/decade",
 	} {
-		if got := reviewPath(in); got != want {
-			t.Errorf("reviewPath(%q) = %q, want %q", in, got, want)
+		if got := api.EdgeWAFReviewPath(in); got != want {
+			t.Errorf("EdgeWAFReviewPath(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -304,6 +304,18 @@ func TestWAFReviewFalsePositiveNeedsEvidence(t *testing.T) {
 			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients also tripped signatures outside the catalog or of another kind"},
 		"GraphQL in URLs and bodies is one kind": {hits: append(each(spread, 90*time.Minute, 942190), each(spread, 90*time.Minute+time.Minute, 932235, 942290)...),
 			want: api.EdgeWAFReviewLikelyFalsePositive},
+		// Amendment 29: a README and a distributed command-injection probe
+		// trip the same rules, so shell commands are never called likely.
+		"shell commands from real users or bots": {hits: each(spread, 90*time.Minute, 932230, 932250),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients sent shell commands"},
+		"a shell snippet's rules are one kind": {hits: each(spread, 90*time.Minute, 932125, 932230, 932235, 932250, 932260),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients sent shell commands"},
+		"932235 with shell rules is shell, not GraphQL": {hits: each(spread, 90*time.Minute, 932235, 932260),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients sent shell commands"},
+		"clients mixing GraphQL and shell rules": {hits: each(spread, 90*time.Minute, 942290, 932235, 932230),
+			want: api.EdgeWAFReviewUndecided, wantReason: "3 of its 3 clients also tripped signatures outside the catalog or of another kind"},
+		"one client probing with shell commands": {hits: append(each([]string{"198.51.100.1"}, 0, 932230, 932250), hit{"198.51.100.1", 3 * time.Hour, []int{932230, 932250}}),
+			want: api.EdgeWAFReviewUndecided, wantReason: "only 1 client(s) sent it"},
 		"GraphQL trips two catalog rules at once": {hits: each(spread, 90*time.Minute, 932235, 942290),
 			want: api.EdgeWAFReviewLikelyFalsePositive},
 	} {

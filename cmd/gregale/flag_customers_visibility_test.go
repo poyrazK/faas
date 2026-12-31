@@ -12,8 +12,8 @@ import (
 // discoverable while the rest of `api tenant` and `api consumer` is hidden.
 func TestFlagCustomerVerbsStayDiscoverable(t *testing.T) {
 	// What apid lists while both internal capabilities are off: each with its
-	// sub-features (customer-360 sits under platform-tenants).
-	monetizationHidden := []string{"api-consumers", "platform-tenants", "customer-360", "api-monetization"}
+	// sub-features (customer-360 and customer-outreach sit under platform-tenants).
+	monetizationHidden := []string{"api-consumers", "platform-tenants", "customer-360", "customer-outreach", "api-monetization"}
 	for command, want := range map[string][]string{
 		"consumers":        {"list", "create", "info", "revoke", "keys", "key-create", "key-revoke"},
 		"platform-tenants": {"list", "add", "info", "link-consumer"},

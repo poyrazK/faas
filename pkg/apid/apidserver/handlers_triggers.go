@@ -71,6 +71,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
 	"github.com/onebox-faas/faas/pkg/apid/queueaccess"
+	"github.com/onebox-faas/faas/pkg/apid/triggerinput"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -119,6 +120,7 @@ func triggerResponse(t sqlc.Trigger) api.Trigger {
 		RetryPolicy:          retryPolicyFromTriggerConfig(t.Config),
 		PayloadMaxBytes:      int(t.PayloadMaxBytes),
 		BrokerPoisonStrategy: t.BrokerPoisonStrategy,
+		FilterCriteria:       triggerinput.StoredFilter(t.FilterCriteria),
 		Agent:                t.Agent.String,
 		CreatedAt:            t.CreatedAt.Time,
 		UpdatedAt:            t.UpdatedAt.Time,
@@ -221,6 +223,11 @@ func (s *server) createTrigger(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, p)
 		return
 	}
+	filter, p := triggerinput.Filter(req.Kind, req.FilterCriteria)
+	if p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	app, err := s.store.AppByID(r.Context(), req.AppID)
 	if err != nil || app.AccountID != acct.ID {
 		s.notFound(w, "no such app")
@@ -263,10 +270,14 @@ func (s *server) createTrigger(w http.ResponseWriter, r *http.Request, acct stat
 	source := triggerSourceForConfig(req.Kind, req.Config)
 	// A realtime trigger is created disabled and enabled only once it is
 	// bound, so no dispatcher polls a group it cannot consume.
-	// Batch delivery and an agent target are set before the trigger is
-	// enabled, so no record is ever delivered in the wrong shape or place.
-	t, problem := s.persistCreatedTrigger(w, r.Context(), &req, acct, app.ID, enabled && realtimeCfg == nil && delivery == api.TriggerDeliveryRecord && agent == "",
+	// A filter, batch delivery and an agent target are set before the trigger
+	// is enabled, so no record is ever delivered in the wrong shape or place.
+	enableAtCreate := enabled && realtimeCfg == nil && delivery == api.TriggerDeliveryRecord && agent == ""
+	t, problem := s.persistCreatedTrigger(r.Context(), &req, acct, app.ID, enableAtCreate && filter == nil,
 		source, batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy, limits)
+	if problem == nil {
+		t, problem = s.applyTriggerFilter(r.Context(), t, filter, enableAtCreate)
+	}
 	if problem == nil && delivery != api.TriggerDeliveryRecord {
 		t, problem = s.applyTriggerDelivery(r.Context(), t, delivery, enabled && realtimeCfg == nil)
 	}
@@ -327,15 +338,12 @@ func (s *server) bindRealtimeTrigger(ctx context.Context, acct state.Account, t 
 // error switch + notify + log + audit emission was the remaining
 // ~30 lines after validateCreateTriggerRequest + enforceCreateTriggerCaps
 // were extracted). Returns the created Trigger + a non-nil Problem
-// on the quota / capacity error paths. The not-found path writes
-// the 404 directly via s.notFound (it owns the writer contract) and
-// returns sqlc.Trigger{} + nil so the caller doesn't double-write.
+// when the store refuses it; the caller writes the response.
 //
 // Cron-kind POSTs are rejected earlier in the chain (the ADR-090
 // PR-B path, review finding #6), so persistCreatedTrigger only
 // sees kinds that CreateTriggerIfUnderQuota accepts.
 func (s *server) persistCreatedTrigger(
-	w http.ResponseWriter,
 	ctx context.Context,
 	req *api.CreateTriggerRequest,
 	acct state.Account,
@@ -358,10 +366,9 @@ func (s *server) persistCreatedTrigger(
 		case errors.As(err, &qe):
 			return sqlc.Trigger{}, api.ErrPlanTriggerQuota(acct.Plan, string(qe.Scope), qe.Limit, qe.Observed)
 		case errors.Is(err, state.ErrNotFound):
-			s.notFound(w, "no such app")
-			return sqlc.Trigger{}, nil
+			return sqlc.Trigger{}, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
 		default:
-			return sqlc.Trigger{}, api.ErrCapacity("could not create trigger")
+			return sqlc.Trigger{}, triggerStoreProblem(err, "could not create trigger")
 		}
 	}
 	triggerUUID := uuidFromPgtype(t.ID).String()
@@ -437,8 +444,8 @@ func validateCreateTriggerRequest(req *api.CreateTriggerRequest) *api.Problem {
 		return api.NewProblem(http.StatusUnprocessableEntity, "trigger_kind_unavailable", "Trigger kind unavailable",
 			"sqs_compat triggers are not available; consume Gregale queues with kind=queue")
 	case api.TriggerKindKafka, api.TriggerKindNATS, api.TriggerKindRedisStreams, api.TriggerKindQueue, api.TriggerKindRealtime:
-		if req.Slug == "" {
-			return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "slug is required for non-cron triggers")
+		if problem := triggerinput.Slug(req.Slug); problem != nil {
+			return problem
 		}
 		if len(req.Config) == 0 {
 			return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "config is required for non-cron triggers")
@@ -472,28 +479,14 @@ func enforceCreateTriggerCaps(req *api.CreateTriggerRequest, plan api.Plan, limi
 	problem *api.Problem,
 ) {
 	batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes = triggerDeliveryDefaults(limits)
+	if problem = triggerSettingsProblem(req, plan, limits); problem != nil {
+		return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy, problem
+	}
 	if v := intFrom(req.BatchSizeMax); v > 0 {
 		batchSizeMax = int32(v)
 	}
-	if limits.TriggerBatchSizeMax > 0 && batchSizeMax > int32(limits.TriggerBatchSizeMax) {
-		return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy,
-			api.ErrPlanTriggerQuota(plan, "batch_size_max", limits.TriggerBatchSizeMax, int(batchSizeMax))
-	}
 	if v := intFrom(req.BatchWindowMs); v > 0 {
 		batchWindowMs = int32(v)
-	}
-	// PR #993 / issue #757 review MED-4: enforce the per-plan
-	// batch_window cap (limits.TriggerBatchWindowMaxSec — Hobby
-	// 30s, Pro/Scale 300s). Pre-MED-4 the field went straight
-	// through to the SQL CHECK (10ms–600s) — a Hobby customer
-	// could legally request 600s and pin 10× the broker dwell
-	// window the per-app rate-limit is sized for.
-	if limits.TriggerBatchWindowMaxSec > 0 {
-		observedSec := int((batchWindowMs + 999) / 1000)
-		if observedSec > limits.TriggerBatchWindowMaxSec {
-			return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy,
-				api.ErrTriggerBatchWindowTooLarge(plan, limits.TriggerBatchWindowMaxSec, observedSec)
-		}
 	}
 	// PR #993 / issue #757 review MED-4: tls.skip_verify=true on
 	// a Kafka trigger is gated by the plan's TLSSkipVerifyAllowed
@@ -515,21 +508,11 @@ func enforceCreateTriggerCaps(req *api.CreateTriggerRequest, plan api.Plan, limi
 	if v := intFrom(req.MaxAttempts); v > 0 {
 		maxAttempts = int32(v)
 	}
-	if limits.TriggerMaxAttemptsMax > 0 && maxAttempts > int32(limits.TriggerMaxAttemptsMax) {
-		return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy,
-			api.ErrPlanTriggerQuota(plan, "max_attempts", limits.TriggerMaxAttemptsMax, int(maxAttempts))
-	}
 	// Audit finding #7 (migration 00278): per-trigger broker
 	// payload size cap. Default 6 MiB when the request omits
-	// the field. Surface a plan-level 403 (rather than letting
-	// the SQL CHECK 422 the request) so the response carries
-	// the plan cap + the observed value.
+	// the field.
 	if req.PayloadMaxBytes != nil && *req.PayloadMaxBytes > 0 {
 		payloadMaxBytes = int32(*req.PayloadMaxBytes)
-	}
-	if limits.TriggerPayloadMaxBytes > 0 && payloadMaxBytes > int32(limits.TriggerPayloadMaxBytes) {
-		return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy,
-			api.ErrPlanTriggerQuota(plan, "payload_max_bytes", limits.TriggerPayloadMaxBytes, int(payloadMaxBytes))
 	}
 	// Audit #10 (migration 00279): kafka-only broker-poison
 	// handling strategy. nil → "commit" default.
@@ -538,6 +521,43 @@ func enforceCreateTriggerCaps(req *api.CreateTriggerRequest, plan api.Plan, limi
 		brokerPoisonStrategy = *req.BrokerPoisonStrategy
 	}
 	return batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy, nil
+}
+
+// triggerSettingsProblem refuses a setting over the plan's cap, then one out
+// of the range every plan has. It compares the request's own numbers: narrowed
+// to int32 first, 4294967297 attempts were stored as 1. Zero on a create is an
+// omitted setting.
+func triggerSettingsProblem(req *api.CreateTriggerRequest, plan api.Plan, limits api.Limits) *api.Problem {
+	set := triggerinput.Settings{
+		BatchSizeMax: nonZeroInt(req.BatchSizeMax), BatchWindowMs: nonZeroInt(req.BatchWindowMs),
+		MaxAttempts: nonZeroInt(req.MaxAttempts), PayloadMaxBytes: nonZeroInt(req.PayloadMaxBytes),
+		BrokerPoisonStrategy: req.BrokerPoisonStrategy,
+	}
+	for _, c := range []struct {
+		name    string
+		value   *int
+		planCap int
+	}{
+		{"batch_size_max", set.BatchSizeMax, limits.TriggerBatchSizeMax},
+		{"max_attempts", set.MaxAttempts, limits.TriggerMaxAttemptsMax},
+		{"payload_max_bytes", set.PayloadMaxBytes, limits.TriggerPayloadMaxBytes},
+	} {
+		if c.planCap > 0 && intFrom(c.value) > c.planCap {
+			return api.ErrPlanTriggerQuota(plan, c.name, c.planCap, *c.value)
+		}
+	}
+	// TriggerBatchWindowMaxSec is 30 s on Hobby and 300 s on Pro and Scale.
+	if window := intFrom(set.BatchWindowMs); limits.TriggerBatchWindowMaxSec > 0 && window > limits.TriggerBatchWindowMaxSec*1000 {
+		return api.ErrTriggerBatchWindowTooLarge(plan, limits.TriggerBatchWindowMaxSec, (window-1)/1000+1)
+	}
+	return set.Validate()
+}
+
+func nonZeroInt(v *int) *int {
+	if intFrom(v) == 0 {
+		return nil
+	}
+	return v
 }
 
 func cappedTriggerDefault(platformDefault, planCap int) int32 {
@@ -555,6 +575,13 @@ func triggerDeliveryDefaults(limits api.Limits) (batchSize, batchWindow, attempt
 }
 
 func enforceUpdateTriggerCaps(req *api.UpdateTriggerRequest, kind api.TriggerKind, plan api.Plan, limits api.Limits, config json.RawMessage) *api.Problem {
+	// An explicit zero has no default to fall back on here.
+	for _, v := range []*int{req.BatchSizeMax, req.BatchWindowMs, req.MaxAttempts, req.PayloadMaxBytes} {
+		if v != nil && *v == 0 {
+			return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request",
+				"batch_size_max, batch_window_ms, max_attempts and payload_max_bytes cannot be 0; leave a field out to keep its value")
+		}
+	}
 	createShape := api.CreateTriggerRequest{
 		Kind:                 kind,
 		Config:               config,
@@ -805,6 +832,10 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 			return
 		}
 	}
+	if problem := triggerKindEnableProblem(acct.Plan, t, req.Enabled); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if req.Path != nil {
 		if problem := api.ValidateCronPath(*req.Path); problem != nil {
 			api.WriteProblem(w, problem)
@@ -888,18 +919,10 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 		bps := *req.BrokerPoisonStrategy
 		brokerPoisonStrategy = &bps
 	}
-	// REVIEW-FIX MED-1 (PR #993 / issue #757 closure):
-	// marshal filter_criteria to JSONB bytes if the customer is
-	// patching it. nil req.FilterCriteria → leave the column
-	// unchanged via the coalesce() in pgstore.UpdateTrigger.
-	var filterCriteriaBytes *[]byte
-	if req.FilterCriteria != nil {
-		b, err := json.Marshal(req.FilterCriteria)
-		if err != nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
-			return
-		}
-		filterCriteriaBytes = &b
+	filterCriteriaBytes, filterProblem := triggerinput.FilterPatch(api.TriggerKind(t.Kind), req.FilterCriteria)
+	if filterProblem != nil {
+		api.WriteProblem(w, filterProblem)
+		return
 	}
 	var source *string
 	if mergedConfig != nil && t.Kind == string(api.TriggerKindQueue) {
@@ -927,13 +950,13 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 		// Update the non-cron fields on the triggers row.
 		updated, err = s.store.UpdateTrigger(r.Context(), id, req.Enabled, configBytes, batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy, filterCriteriaBytes, source)
 		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not update trigger"))
+			api.WriteProblem(w, triggerStoreProblem(err, "could not update trigger"))
 			return
 		}
 	} else {
 		updated, err = s.store.UpdateTrigger(r.Context(), id, req.Enabled, configBytes, batchSizeMax, batchWindowMs, maxAttempts, payloadMaxBytes, brokerPoisonStrategy, filterCriteriaBytes, source)
 		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not update trigger"))
+			api.WriteProblem(w, triggerStoreProblem(err, "could not update trigger"))
 			return
 		}
 		if req.Delivery != nil && *req.Delivery != triggerDeliveryOrDefault(updated.Delivery) {
@@ -1018,6 +1041,22 @@ func publicTriggerWritable(w http.ResponseWriter, trigger sqlc.Trigger) bool {
 	return false
 }
 
+// triggerKindEnableProblem refuses to enable a broker trigger the plan no
+// longer includes, as after a downgrade: the scheduler would not poll it.
+func triggerKindEnableProblem(plan api.Plan, t sqlc.Trigger, enable *bool) *api.Problem {
+	kind := api.TriggerKind(t.Kind)
+	if enable == nil || !*enable {
+		return nil
+	}
+	switch kind {
+	case api.TriggerKindKafka, api.TriggerKindNATS, api.TriggerKindRedisStreams:
+		if !plan.AllowsTriggerKind(kind) {
+			return api.ErrTriggerKindNotAllowed(plan, kind)
+		}
+	}
+	return nil
+}
+
 // --- pause / resume --------------------------------------------------------
 
 // pauseTrigger / resumeTrigger flip Enabled via UpdateTrigger.
@@ -1049,9 +1088,13 @@ func (s *server) setTriggerEnabled(w http.ResponseWriter, r *http.Request, acct 
 	if !publicTriggerWritable(w, t) {
 		return
 	}
+	if problem := triggerKindEnableProblem(acct.Plan, t, &enabled); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	updated, err := s.store.UpdateTrigger(r.Context(), id, &enabled, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not update trigger"))
+		api.WriteProblem(w, triggerStoreProblem(err, "could not update trigger"))
 		return
 	}
 	triggerUUID := uuidFromPgtype(updated.ID).String()
@@ -1086,7 +1129,12 @@ func (s *server) listTriggerRecords(w http.ResponseWriter, r *http.Request, acct
 		}
 		limit = n
 	}
-	rows, err := s.store.ListTriggerRecordsForTrigger(r.Context(), id, int32(limit))
+	recordState := r.URL.Query().Get("state")
+	if problem := triggerinput.RecordState(recordState); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	rows, err := s.triggerRecords(r.Context(), id, recordState, int32(limit))
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("list trigger records"))
 		return
@@ -1096,6 +1144,19 @@ func (s *server) listTriggerRecords(w http.ResponseWriter, r *http.Request, acct
 		out = append(out, triggerRecordResponse(rec))
 	}
 	writeJSON(w, http.StatusOK, api.ListTriggerRecordsResponse{Records: out})
+}
+
+// triggerRecords lists a trigger's newest records, all of them or the ones in
+// recordState.
+func (s *server) triggerRecords(ctx context.Context, triggerID, recordState string, limit int32) ([]sqlc.TriggerRecord, error) {
+	if recordState == "" {
+		return s.store.ListTriggerRecordsForTrigger(ctx, triggerID, limit)
+	}
+	lister, ok := s.store.(state.TriggerRecordStateLister)
+	if !ok {
+		return nil, errors.New("trigger record state filter unavailable")
+	}
+	return lister.ListTriggerRecordsInState(ctx, triggerID, recordState, limit)
 }
 
 // retryTriggerRecord handles POST /v1/triggers/{id}/records/{rid}/retry.
@@ -1260,7 +1321,7 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "app_id is required"))
 		return
 	}
-	m, prob := validateManifestBytes([]byte(req.ManifestYAML), acct.Plan, s.manifestAgents(acct))
+	m, prob := validateManifestBytes([]byte(req.ManifestYAML), acct.Plan, s.manifestAgents(acct, requestOrgID(r)))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -1330,6 +1391,11 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 			continue
 		}
 		config = createReq.Config
+		filter, problem := triggerinput.Filter(kind, t.FilterCriteria.API())
+		if problem != nil {
+			errs = append(errs, batchError{Slug: t.Slug, Message: problem.Detail})
+			continue
+		}
 		realtimeCfg, problem := s.prepareRealtimeTrigger(r.Context(), acct, &createReq)
 		if problem != nil {
 			errs = append(errs, batchError{Slug: t.Slug, Message: problem.Detail})
@@ -1352,7 +1418,7 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 		initialEnabled := enableAtCreate && delivery == api.TriggerDeliveryRecord
 		created, err := s.store.CreateTriggerIfUnderQuota(r.Context(),
 			req.AppID,
-			string(t.Kind), t.Slug, initialEnabled, sealedConfig,
+			string(t.Kind), t.Slug, initialEnabled && filter == nil, sealedConfig,
 			triggerSourceForConfig(kind, sealedConfig),
 			bsm, bwm, ma, pmb, bps, limits)
 		if err != nil {
@@ -1363,8 +1429,16 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 			case errors.Is(err, state.ErrNotFound):
 				errs = append(errs, batchError{Slug: t.Slug, Message: "no such app"})
 			default:
-				errs = append(errs, batchError{Slug: t.Slug, Message: "internal error"})
+				message := "internal error"
+				if problem := triggerinput.StoreProblem(err); problem != nil {
+					message = problem.Detail
+				}
+				errs = append(errs, batchError{Slug: t.Slug, Message: message})
 			}
+			continue
+		}
+		if created, problem = s.applyTriggerFilter(r.Context(), created, filter, initialEnabled); problem != nil {
+			errs = append(errs, batchError{Slug: t.Slug, Message: problem.Detail})
 			continue
 		}
 		if delivery != api.TriggerDeliveryRecord {
@@ -1400,7 +1474,7 @@ func (s *server) batchCreateTrigger(w http.ResponseWriter, r *http.Request, acct
 					nil, nil, nil, nil, nil, nil, nil, nil)
 				if err != nil {
 					_ = s.store.DeleteTrigger(r.Context(), created.ID.String(), req.AppID)
-					errs = append(errs, batchError{Slug: t.Slug, Message: "enable trigger: " + err.Error()})
+					errs = append(errs, batchError{Slug: t.Slug, Message: triggerStoreProblem(err, "could not enable trigger").Detail})
 					continue
 				}
 			}

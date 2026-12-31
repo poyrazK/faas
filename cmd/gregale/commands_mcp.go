@@ -966,6 +966,7 @@ type mcpDeployOptions struct {
 	expectedAppID        string
 	requireCatalogPin    bool
 	requireReviewedTools bool
+	replaces             string // the deployment serving when the deploy began
 	replay               bool
 }
 
@@ -1098,7 +1099,7 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	if !api.Plan(account.Plan).StreamingEnabled() {
 		return printErr("MCP streaming unavailable", errors.New("the stateless MCP hosting profile requires a plan that supports streaming"))
 	}
-	if err := precheckMCPServingIngress(ctx, c, o.slug); err != nil {
+	if o.replaces, err = precheckMCPServingIngress(ctx, c, o.slug); err != nil {
 		return printErr("MCP candidate", err)
 	}
 	if err := requireMCPGatewayPolicy(ctx, c, o.slug, cfg); err != nil {
@@ -1115,7 +1116,7 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	deployArgs := mcpDeployArgs(o, dir, true)
 	// Preserve the existing ingress gate until the new app passes readiness.
 	var candidate api.DeploymentResponse
-	code := quietMCPDeploy(ctx, deployArgs, deployExecution{onQueued: func(dep api.DeploymentResponse) {
+	code := quietMCPDeploy(ctx, deployArgs, deployExecution{replaces: o.replaces, onQueued: func(dep api.DeploymentResponse) {
 		candidate = dep
 		if o.onCandidateQueued != nil {
 			o.onCandidateQueued(dep)
@@ -1198,7 +1199,7 @@ func pinMCPCandidateRevision(ctx context.Context, c *Client, o mcpDeployOptions,
 				if o.onCandidateQueued != nil {
 					o.onCandidateQueued(dep)
 				}
-			}, overrideEnv: env,
+			}, overrideEnv: env, replaces: o.replaces,
 		})
 		if code != 0 {
 			return pinned, fmt.Errorf("catalog-pinned candidate deployment failed with exit code %d", code)

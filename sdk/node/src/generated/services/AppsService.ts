@@ -62,6 +62,7 @@ import type { CreateAppForkRequest } from '../models/CreateAppForkRequest.js';
 import type { CreateAppRequest } from '../models/CreateAppRequest.js';
 import type { CreateBindingVerificationRunRequest } from '../models/CreateBindingVerificationRunRequest.js';
 import type { CreateDeployTokenRequest } from '../models/CreateDeployTokenRequest.js';
+import type { CreateIssueBrowserKeyRequest } from '../models/CreateIssueBrowserKeyRequest.js';
 import type { CreateIssueIngestTokenRequest } from '../models/CreateIssueIngestTokenRequest.js';
 import type { CreateMigrationCutoverRequest } from '../models/CreateMigrationCutoverRequest.js';
 import type { CreateMigrationVerificationRequest } from '../models/CreateMigrationVerificationRequest.js';
@@ -107,8 +108,11 @@ import type { EnvironmentRouteBudgetReceipt } from '../models/EnvironmentRouteBu
 import type { EnvironmentRouteBudgets } from '../models/EnvironmentRouteBudgets.js';
 import type { ExecutionPathHistoryResponse } from '../models/ExecutionPathHistoryResponse.js';
 import type { GuardedDebugRegressionActionRequest } from '../models/GuardedDebugRegressionActionRequest.js';
+import type { IngestIssueBrowserEventsRequest } from '../models/IngestIssueBrowserEventsRequest.js';
 import type { Issue } from '../models/Issue.js';
 import type { IssueActionRequest } from '../models/IssueActionRequest.js';
+import type { IssueBrowserEventsResponse } from '../models/IssueBrowserEventsResponse.js';
+import type { IssueBrowserKey } from '../models/IssueBrowserKey.js';
 import type { IssueCompoundAlertPolicy } from '../models/IssueCompoundAlertPolicy.js';
 import type { IssueCompoundAlertPreview } from '../models/IssueCompoundAlertPreview.js';
 import type { IssueDetail } from '../models/IssueDetail.js';
@@ -135,6 +139,7 @@ import type { IssueTrackerLink } from '../models/IssueTrackerLink.js';
 import type { LabelChange } from '../models/LabelChange.js';
 import type { LabelsResponse } from '../models/LabelsResponse.js';
 import type { ListDeployTokensResponse } from '../models/ListDeployTokensResponse.js';
+import type { ListIssueBrowserKeysResponse } from '../models/ListIssueBrowserKeysResponse.js';
 import type { ListIssueIngestTokensResponse } from '../models/ListIssueIngestTokensResponse.js';
 import type { ListIssueSavedViewsResponse } from '../models/ListIssueSavedViewsResponse.js';
 import type { ListIssuesResponse } from '../models/ListIssuesResponse.js';
@@ -3862,6 +3867,8 @@ export class AppsService {
     until,
     groupBy = 'route',
     status,
+    country,
+    consumerId,
     compare,
   }: {
     /**
@@ -3885,6 +3892,14 @@ export class AppsService {
      */
     status?: string,
     /**
+     * Keep only requests from this two-letter country code (`US`), or `__unknown__` for requests without one. Totals and the one returned group then count only those requests, and `group_by` defaults to country. Cannot be combined with `consumer_id`, `status` or another `group_by`. Sampled measures are left out. A window the analytics rollups do not cover is rejected.
+     */
+    country?: string,
+    /**
+     * Keep only requests of this API consumer (its UUID), or `__anonymous__` for requests without one. It works as `country` does, with `group_by` defaulting to consumer_id.
+     */
+    consumerId?: string,
+    /**
      * `previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`.
      */
     compare?: 'previous',
@@ -3900,6 +3915,8 @@ export class AppsService {
         'until': until,
         'group_by': groupBy,
         'status': status,
+        'country': country,
+        'consumer_id': consumerId,
         'compare': compare,
       },
       errors: {
@@ -4647,6 +4664,8 @@ export class AppsService {
     method,
     groupBy,
     status,
+    country,
+    consumerId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -4680,6 +4699,14 @@ export class AppsService {
      * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected.
      */
     status?: string,
+    /**
+     * Series of one two-letter country code (`US`), or `__unknown__`. The answer has `points` and `window_totals`. Cannot be combined with `consumer_id`, `route`, `method`, `status` or another `group_by`. A window the analytics rollups do not cover is rejected.
+     */
+    country?: string,
+    /**
+     * Series of one API consumer (its UUID), or `__anonymous__`, with the same limits as `country`.
+     */
+    consumerId?: string,
   }): CancelablePromise<RequestAnalyticsTimeseriesResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -4695,6 +4722,8 @@ export class AppsService {
         'method': method,
         'group_by': groupBy,
         'status': status,
+        'country': country,
+        'consumer_id': consumerId,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -7864,6 +7893,185 @@ export class AppsService {
         402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: app_not_found — slug does not exist for the authenticated account.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * List the app's active browser keys.
+   * The keys are public, so the list shows them in full.
+   * @returns ListIssueBrowserKeysResponse The app's active browser keys, newest first.
+   * @throws ApiError
+   */
+  public static listIssueBrowserKeys({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ListIssueBrowserKeysResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/issue-browser-keys',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: app_not_found — slug does not exist for the authenticated account.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Create a public key that web pages report errors with.
+   * The key only reports errors, and only from its allowed origins. It does not expire. An app has at most 10 active browser keys.
+   * @returns IssueBrowserKey The new browser key.
+   * @throws ApiError
+   */
+  public static createIssueBrowserKey({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateIssueBrowserKeyRequest,
+  }): CancelablePromise<IssueBrowserKey> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/issue-browser-keys',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: app_not_found — slug does not exist for the authenticated account.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke a browser key at once.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeIssueBrowserKey({
+    slug,
+    keyId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the browser key to revoke.
+     */
+    keyId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/issue-browser-keys/{key_id}',
+      path: {
+        'slug': slug,
+        'key_id': keyId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: feature_not_allowed — request targets a feature the plan does not entitle (async_invoke / queues / delayed_tasks on Free).`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: app_not_found — slug does not exist for the authenticated account.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * CORS preflight for browser errors.
+   * Allows POST with Authorization and Content-Type from any origin; the POST then refuses pages outside the key's allowed origins.
+   * @returns void
+   * @throws ApiError
+   */
+  public static preflightIssueBrowserEvents(): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'OPTIONS',
+      url: '/v1/issue-events/browser',
+    });
+  }
+  /**
+   * Report a web page's errors with a browser key.
+   * 1 to 10 errors in at most 64 KiB, from one of the key's allowed origins. Query strings and fragments are removed from every address, and only the browser's name and major version are kept from User-Agent. Browser errors open their own issues, never count as verified customer impact, and use at most half of each Issues limit. An event that names no deployment is filed under the environment's live one. Sending an event ID again records it once.
+   * @returns IssueBrowserEventsResponse How many events were kept and dropped.
+   * @throws ApiError
+   */
+  public static postIssueBrowserEvents({
+    requestBody,
+  }: {
+    requestBody: IngestIssueBrowserEventsRequest,
+  }): CancelablePromise<IssueBrowserEventsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/issue-events/browser',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

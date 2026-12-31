@@ -42,7 +42,8 @@ type RunOverride struct {
 	TestCommand string
 	// KeepWorkspace keeps the run's files for the fan-out's test, although
 	// its version keeps none. Until the run wins they do not count as one of
-	// the account's kept workspaces; the losers' expire with the decision.
+	// the account's kept workspaces; the losers' expire
+	// soon after the decision.
 	KeepWorkspace bool
 	// ModelsOnly takes the version's tools away.
 	ModelsOnly bool
@@ -52,7 +53,9 @@ type RunOverride struct {
 type Fanout struct {
 	Spec                          api.AgentFanout
 	WinnerRunID, PickedBy, Reason string
-	Members                       []FanoutMember
+	// ChosenRunID is the candidate a person chose in place of WinnerRunID.
+	ChosenRunID string
+	Members     []FanoutMember
 }
 
 // FanoutMember is one member run.
@@ -295,7 +298,7 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 	if err != nil {
 		return nil, fmt.Errorf("list fan-out members: %w", err)
 	}
-	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason}
+	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason, ChosenRunID: row.ChosenRunID}
 	for _, m := range members {
 		preset := m.HarnessPreset
 		if preset == "" && m.Role == api.AgentFanoutCandidate {
@@ -319,6 +322,8 @@ func (s *Store) continuable(ctx context.Context, tx pgx.Tx, accountID, runID str
 		return runID, nil
 	case err != nil:
 		return "", fmt.Errorf("read fan-out: %w", err)
+	case row.ChosenRunID != "":
+		return row.ChosenRunID, nil
 	case row.WinnerRunID == "":
 		return runID, nil // still running, or without a winner: continued says so
 	}
@@ -542,7 +547,8 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	if n, err := s.q.DecideAgentRunFanout(ctx, tx, decision); err != nil || n != 1 {
 		return nil, fmt.Errorf("decide fan-out: %w", fenced(n, err, "decide"))
 	}
-	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, runID); err != nil {
+	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, sqlc.ExpireFanoutWorkspacesParams{FanoutRunID: runID,
+		Choosable: f.State != StateCancelled, LoserHours: int32(api.AgentFanoutLoserWorkspaceHours)}); err != nil {
 		return nil, fmt.Errorf("expire the workspaces of the losers: %w", err)
 	}
 	if err := s.q.ExpireFanoutCheckpoints(ctx, tx, runID); err != nil {

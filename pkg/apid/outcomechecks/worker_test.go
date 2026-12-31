@@ -24,16 +24,17 @@ type fakeStore struct {
 	mu     sync.Mutex
 	due    []agentstore.OutcomeCheckClaim
 	limits []int
+	kinds  []string
 	ended  map[string]agentstore.OutcomeCheckVerdict
 }
 
-func (f *fakeStore) ClaimOutcomeChecks(_ context.Context, token string, ttl time.Duration, limit, perAccount int) ([]agentstore.OutcomeCheckClaim, error) {
+func (f *fakeStore) ClaimOutcomeChecks(_ context.Context, token string, ttl time.Duration, kinds []string, limit, perAccount int) ([]agentstore.OutcomeCheckClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if token == "" || ttl <= tryTimeout || perAccount != api.AgentOutcomeCheckWorkersPerAccount {
 		return nil, fmt.Errorf("token %q, ttl %s, %d per account", token, ttl, perAccount)
 	}
-	f.limits = append(f.limits, limit)
+	f.limits, f.kinds = append(f.limits, limit), kinds
 	n := min(limit, len(f.due))
 	out := f.due[:n]
 	f.due = f.due[n:]
@@ -87,10 +88,35 @@ func claim(rows int) agentstore.OutcomeCheckClaim {
 }
 
 func worker(store Store, databases Databases) *Worker {
-	return &Worker{Store: store, Databases: databases, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return &Worker{Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), SQL: &SQL{Databases: databases,
 		Bound: func(context.Context, string, string, string) (bool, error) { return true, nil },
 		Audit: func(context.Context, agentstore.OutcomeCheckClaim, string, managedpostgres.ReadOnlyQueryResult, error) {
-		}}
+		}}}
+}
+
+// only runs one check of a kind that needs no database.
+func only(t *testing.T, w Worker, c agentstore.OutcomeCheckClaim) agentstore.OutcomeCheckVerdict {
+	t.Helper()
+	store := &fakeStore{due: []agentstore.OutcomeCheckClaim{c}}
+	w.Store, w.Log = store, slog.New(slog.NewTextHandler(io.Discard, nil))
+	if n, err := w.RunOnce(context.Background()); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if want := []string{c.Check.Kind()}; !slices.Equal(store.kinds, want) {
+		t.Fatalf("claimed kinds %v, want %v", store.kinds, want)
+	}
+	return store.ended[c.ID]
+}
+
+// An apid claims only what it can run, and none when it can run nothing.
+func TestWorkerClaimsItsKinds(t *testing.T) {
+	store := &fakeStore{due: []agentstore.OutcomeCheckClaim{claim(1)}}
+	w := worker(store, &fakeDatabases{result: rows("1")})
+	w.Object, w.HTTP = &Objects{}, &HTTP{}
+	if _, err := w.RunOnce(context.Background()); err != nil || !slices.Equal(store.kinds, []string{"sql", "object", "http"}) {
+		t.Fatalf("claimed %v %v", store.kinds, err)
+	}
+	(&Worker{}).Run(context.Background())
 }
 
 func TestVerdicts(t *testing.T) {
@@ -119,23 +145,23 @@ func TestVerdicts(t *testing.T) {
 		"a slow query at last":   {databases: fakeDatabases{query: refused("57014")}, last: true, state: "failed", code: "not_met"},
 		"a locked table":         {databases: fakeDatabases{query: refused("55P03")}, state: "pending", code: "not_met", retry: 5 * time.Second},
 		"a refused query":        {databases: fakeDatabases{query: refused("42P01")}, state: "failed", code: "query_refused", message: "SQLSTATE 42P01"},
-		"too many connections":   {databases: fakeDatabases{query: refused("53300")}, last: true, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"a stopping server":      {databases: fakeDatabases{query: refused("57P01")}, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"a sleeping database":    {databases: fakeDatabases{query: managedpostgres.ErrNotReady}, last: true, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"unsupported":            {databases: fakeDatabases{query: managedpostgres.ErrUnsupported}, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"a lost connection":      {databases: fakeDatabases{query: errors.New("dial " + rowValue)}, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"another query runs":     {databases: fakeDatabases{query: managedpostgres.ErrQueryBusy}, last: true, state: "pending", code: "database_unavailable", retry: busyRetry},
+		"too many connections":   {databases: fakeDatabases{query: refused("53300")}, last: true, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"a stopping server":      {databases: fakeDatabases{query: refused("57P01")}, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"a sleeping database":    {databases: fakeDatabases{query: managedpostgres.ErrNotReady}, last: true, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"unsupported":            {databases: fakeDatabases{query: managedpostgres.ErrUnsupported}, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"a lost connection":      {databases: fakeDatabases{query: errors.New("dial " + rowValue)}, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"another query runs":     {databases: fakeDatabases{query: managedpostgres.ErrQueryBusy}, last: true, state: "pending", code: "check_unavailable", retry: busyRetry},
 		"no such database":       {databases: fakeDatabases{find: managedpostgres.ErrNotFound}, state: "failed", code: "database_not_found", message: `"main"`},
 		"another app's database": {unbound: true, state: "failed", code: "database_not_found", message: `"main"`},
-		"lookup fails":           {databases: fakeDatabases{find: errors.New("down")}, last: true, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
-		"bindings unreadable":    {boundErr: errors.New("down"), last: true, state: "pending", code: "database_unavailable", retry: 5 * time.Second},
+		"lookup fails":           {databases: fakeDatabases{find: errors.New("down")}, last: true, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
+		"bindings unreadable":    {boundErr: errors.New("down"), last: true, state: "pending", code: "check_unavailable", retry: 5 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := claim(1)
 			c.LastTry = tc.last
 			store := &fakeStore{due: []agentstore.OutcomeCheckClaim{c}}
 			w := worker(store, &tc.databases)
-			w.Bound = func(_ context.Context, accountID, databaseID, appID string) (bool, error) {
+			w.SQL.Bound = func(_ context.Context, accountID, databaseID, appID string) (bool, error) {
 				if accountID != "acct-1" || databaseID != "db-1" || appID != "app-1" {
 					t.Errorf("binding of %s %s %s", accountID, databaseID, appID)
 				}
@@ -164,7 +190,7 @@ func TestValuesAreBound(t *testing.T) {
 	c.Params = []string{value}
 	var audited string
 	w := worker(&fakeStore{due: []agentstore.OutcomeCheckClaim{c}}, databases)
-	w.Audit = func(_ context.Context, c agentstore.OutcomeCheckClaim, databaseID string, _ managedpostgres.ReadOnlyQueryResult, _ error) {
+	w.SQL.Audit = func(_ context.Context, c agentstore.OutcomeCheckClaim, databaseID string, _ managedpostgres.ReadOnlyQueryResult, _ error) {
 		audited = c.RunID + " " + databaseID
 	}
 	if _, err := w.RunOnce(context.Background()); err != nil {

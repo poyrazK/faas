@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/market"
 )
 
 // MCP services on the market host (ADR-20261224104108 §2). A buyer points
@@ -89,7 +90,7 @@ func readMarketMCP(r *http.Request, sold []string) (m *marketMCP, refusal []byte
 func (m *marketMCP) readTool(params json.RawMessage) []byte {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(params, &fields) != nil || !mcpPolicyFieldsUnambiguous(params, "name", "task") ||
-		json.Unmarshal(fields["name"], &m.tool) != nil || !sameMCPID(m.id, m.id) {
+		json.Unmarshal(fields["name"], &m.tool) != nil || !market.SameMCPID(m.id, m.id) {
 		return m.refuse(mcpInvalidParams, "tools/call needs one tool name, and an id that is a string or a number")
 	}
 	if !slices.Contains(m.sold, m.tool) {
@@ -260,40 +261,15 @@ func (w *marketMCPWriter) checkMessage(message []byte) ([]byte, error) {
 	if !m.paid() {
 		return m.filterTools(message, envelope), nil
 	}
-	if !mcpResultComplete(envelope["result"]) {
+	if !market.MCPResultComplete(envelope["result"]) {
 		return message, nil
 	}
-	if !sameMCPID(envelope["id"], m.id) {
+	if !market.SameMCPID(envelope["id"], m.id) {
 		return nil, errMarketMCPUnnamed
 	}
 	m.returned = true
 	w.call.settle(true)
 	return message, w.call.settleErr
-}
-
-// mcpResultComplete reports a tool result that is not an error and not a
-// request for more input.
-func mcpResultComplete(raw json.RawMessage) bool {
-	var result struct {
-		IsError    bool   `json:"isError"`
-		ResultType string `json:"resultType"`
-	}
-	return len(raw) > 0 && string(raw) != "null" && json.Unmarshal(raw, &result) == nil && !result.IsError &&
-		(result.ResultType == "" || result.ResultType == "complete")
-}
-
-// sameMCPID compares two JSON-RPC IDs by value, as clients do: an app may
-// answer 1 to a call named 1.0. Only strings and numbers are IDs.
-func sameMCPID(a, b json.RawMessage) bool {
-	var x, y any
-	if len(a) == 0 || len(b) == 0 || json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return false
-	}
-	switch x.(type) {
-	case string, float64:
-		return x == y
-	}
-	return false
 }
 
 func (m *marketMCP) filterTools(message []byte, envelope map[string]json.RawMessage) []byte {

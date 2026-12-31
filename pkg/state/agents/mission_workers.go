@@ -50,7 +50,16 @@ func (s *Store) AddMissionWorker(ctx context.Context, a MissionActor, id string,
 		if !a.Person {
 			return ErrMissionPeopleOnly
 		}
-		if t.m.AccountID != eventID(a.AccountID) {
+		// The release that declares a team agreed to its members' bills, so
+		// whoever manages the mission may start them again.
+		declared := false
+		if t.acc.manage {
+			var err error
+			if declared, err = s.q.AgentMissionTeamDeclares(ctx, t.tx, sqlc.AgentMissionTeamDeclaresParams{MissionID: t.m.ID, Agent: in.Agent}); err != nil {
+				return err
+			}
+		}
+		if t.m.AccountID != eventID(a.AccountID) && !declared {
 			return fmt.Errorf("%w: only the account that owns the mission can add its hosted agents", ErrMissionManage)
 		}
 		if _, err := s.q.AgentMissionWorkerAgent(ctx, t.tx, sqlc.AgentMissionWorkerAgentParams{AccountID: t.m.AccountID, Name: in.Agent}); errors.Is(err, pgx.ErrNoRows) {
@@ -111,6 +120,10 @@ type MissionWorker struct {
 	ID, MissionID, AccountID, Agent string
 	Labels                          []string
 	MaxRuns                         int
+	// Version is the agent version a team started with; 0 runs the released
+	// one. AssignedOnly takes no task that is for anyone.
+	Version      int
+	AssignedOnly bool
 }
 
 // DueMissionWorkers leases workers with a task to take or a run to start.
@@ -123,7 +136,7 @@ func (s *Store) DueMissionWorkers(ctx context.Context, now time.Time) ([]Mission
 	out := make([]MissionWorker, 0, len(rows))
 	for _, w := range rows {
 		out = append(out, MissionWorker{ID: w.ParticipantID.String(), MissionID: w.MissionID.String(), AccountID: w.AccountID.String(),
-			Agent: w.Agent, Labels: w.Labels, MaxRuns: int(w.MaxRuns)})
+			Agent: w.Agent, Labels: w.Labels, MaxRuns: int(w.MaxRuns), Version: int(w.AgentVersion), AssignedOnly: w.AssignedOnly})
 	}
 	return out, nil
 }
@@ -153,6 +166,14 @@ type MissionTaskRun struct {
 	Untrusted bool
 	// BudgetMillicents is what the mission has left.
 	BudgetMillicents int64
+	// Team is the team that started the mission, if one did, and Members
+	// says what each agent a planner may choose does.
+	Team    *api.AgentMissionTeam
+	Members map[string]string
+	// Checkout and GitHub are the pull request that started the team, if one
+	// did.
+	Checkout *Checkout
+	GitHub   *GitHubTarget
 }
 
 // ClaimWorkerTasks claims tasks for a worker while it has room and returns
@@ -171,7 +192,7 @@ func (s *Store) ClaimWorkerTasks(ctx context.Context, w MissionWorker, now time.
 			return err
 		}
 		for n := len(held); n < w.MaxRuns && !t.m.BudgetReachedAt.Valid; n++ {
-			next, err := s.q.NextAgentMissionTask(ctx, t.tx, sqlc.NextAgentMissionTaskParams{MissionID: t.m.ID, Labels: nonNil(w.Labels), ParticipantID: t.acc.self.ID})
+			next, err := s.q.NextAgentMissionTask(ctx, t.tx, sqlc.NextAgentMissionTaskParams{MissionID: t.m.ID, Labels: nonNil(w.Labels), ParticipantID: t.acc.self.ID, AssignedOnly: w.AssignedOnly})
 			if errors.Is(err, pgx.ErrNoRows) {
 				break
 			}
@@ -216,7 +237,19 @@ func (t *missionTx) runFor(ctx context.Context, c sqlc.AgentMissionTaskClaim) (M
 	for _, r := range slices.Backward(rows) {
 		out.Thread = append(out.Thread, taskMessage(r))
 	}
-	if out.Untrusted, err = t.s.q.AgentMissionTaskTaint(ctx, t.tx, sqlc.AgentMissionTaskTaintParams{MissionID: t.m.ID, Number: c.Number, Needs: task.Needs}); err != nil {
+	_, related, err := t.s.related(ctx, t.tx, task)
+	if err != nil {
+		return out, err
+	}
+	if err := t.teamFor(ctx, &out); err != nil {
+		return out, err
+	}
+	if out.Team != nil && out.Team.PullRequest != nil {
+		pr := out.Team.PullRequest
+		out.Checkout = &Checkout{Repository: pr.Repository, Commit: pr.Commit}
+		out.GitHub = &GitHubTarget{Repository: pr.Repository, Number: pr.Number}
+	}
+	if out.Untrusted, err = t.s.q.AgentMissionTaskTaint(ctx, t.tx, sqlc.AgentMissionTaskTaintParams{MissionID: t.m.ID, Number: c.Number, Needs: slices.Concat([]int32{}, task.Needs, related)}); err != nil {
 		return out, err
 	}
 	// An agent may have written the mission's title. It is worth less than a
@@ -262,6 +295,8 @@ type MissionTaskLink struct {
 	MissionID        string
 	Task, Claim      int
 	BudgetMillicents int64
+	// Team is whether a team started the mission. Its runs deliver nothing.
+	Team bool
 }
 
 // linkMissionTask records the run on its claim in the admitting transaction.

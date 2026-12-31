@@ -327,8 +327,9 @@ type Handler struct {
 	// CapabilityOn decides a product capability's flag for an account
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
-	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
-	CapabilityOn func(acct state.Account, capability string) bool
+	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes, and
+	// preset code-interpreter for sandbox-code-interpreter.
+	CapabilityOn func(r *http.Request, acct state.Account, capability string) bool
 	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
 	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
 	// answer sandbox_unsupported.
@@ -374,6 +375,9 @@ type Handler struct {
 	// rules with a port or an address range (ADR-20261211105334 §4), on
 	// once vmmd, schedd and agentd enforce them.
 	EgressAddressRules bool
+	// TrafficLog is FAAS_SANDBOX_TRAFFIC_LOG: sessions' traffic logs can be
+	// read (ADR-20261228185458), on once agentd keeps them.
+	TrafficLog bool
 	// EgressUDPRules is FAAS_SANDBOX_EGRESS_UDP_RULES: allow rules that open
 	// one UDP port of one address (ADR-20261226104500), once every vmmd
 	// renders them.
@@ -448,8 +452,9 @@ type Handler struct {
 // an image session of that image: code-interpreter, whose image carries the
 // driver guest-init runs code with (ADR-20261027090013 step 14), and ubuntu,
 // the glibc sandbox computer (ADR-20261128180407). Each is
-// sandbox_unsupported until the operator names its published image.
-func (h *Handler) platformImage(body *createBody) *api.Problem {
+// sandbox_unsupported until the operator names its published image, and
+// code-interpreter also until the account's flag is on.
+func (h *Handler) platformImage(r *http.Request, acct state.Account, body *createBody) *api.Problem {
 	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
 		// The base is the preset's own drive0: no image run, and the
 		// browser runs only on the agent base.
@@ -462,6 +467,9 @@ func (h *Handler) platformImage(body *createBody) *api.Problem {
 	switch body.Preset {
 	case api.SandboxPresetCodeInterpreter:
 		image, what = h.CodeInterpreterImage, "the code interpreter"
+		if !h.capabilityOn(r, acct, codeInterpreterCapability) {
+			image = ""
+		}
 	case api.SandboxPresetUbuntu:
 		image, what = h.UbuntuImage, "the Ubuntu sandbox"
 	default:
@@ -589,7 +597,7 @@ func sessionCreator(r *http.Request, acct state.Account) string {
 // the platform image, the plan, then the seller image and the template.
 func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
-	if prob := h.platformImage(body); prob != nil {
+	if prob := h.platformImage(r, acct, body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	if prob := h.desktop(body); prob != nil {
@@ -1060,8 +1068,10 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
+	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, EgressProxy: sb.EgressProxy, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
+		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,

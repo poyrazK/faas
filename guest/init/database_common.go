@@ -370,6 +370,7 @@ func lookupPasswdUser(passwd []byte, name string) (uid, gid int, ok bool) {
 		if uErr != nil || gErr != nil || u == 0 || g == 0 {
 			return 0, 0, false
 		}
+		// codeql[go/incorrect-integer-conversion] false-positive: guest-init is built for 64-bit targets only, where int holds every uint32.
 		return int(u), int(g), true
 	}
 	return 0, 0, false

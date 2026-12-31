@@ -234,7 +234,8 @@ func (m *MemStore) AnalyticsCohortDid(_ context.Context, match AnalyticsMatch, m
 	defer m.mu.Unlock()
 	counts := map[string]int{}
 	for _, e := range m.flagEventsLocked().analytics {
-		if e.customerID != "" && e.environmentID == match.EnvironmentID && e.name == match.Name && e.hasProperties(match.Properties) && !e.at.Before(match.From) {
+		if e.customerID != "" && e.source != AnalyticsSourceBrowser && e.environmentID == match.EnvironmentID && e.name == match.Name &&
+			e.hasProperties(match.Properties) && !e.at.Before(match.From) {
 			counts[e.customerID]++
 		}
 	}
@@ -257,7 +258,7 @@ func (m *MemStore) AnalyticsCohortDidNot(_ context.Context, match AnalyticsMatch
 	defer m.mu.Unlock()
 	active, did := map[string]bool{}, map[string]bool{}
 	for _, e := range m.flagEventsLocked().analytics {
-		if e.customerID == "" || e.environmentID != match.EnvironmentID {
+		if e.customerID == "" || e.source == AnalyticsSourceBrowser || e.environmentID != match.EnvironmentID {
 			continue
 		}
 		if !e.at.Before(activeSince) {

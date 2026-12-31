@@ -100,3 +100,62 @@ func TestMissionBudgetNotices(t *testing.T) {
 		t.Fatalf("channels: %+v marked %d", channels.msgs, notices.marked)
 	}
 }
+
+type fakeTeams struct {
+	due      []agentstore.MissionTeamNotice
+	finished map[string]string
+	marked   int
+}
+
+func (f *fakeTeams) ClaimMissionTeamNotices(context.Context, int, time.Duration, time.Time) ([]agentstore.MissionTeamNotice, error) {
+	out := f.due
+	f.due = nil
+	return out, nil
+}
+
+func (f *fakeTeams) MarkMissionTeamNoticeChannels(context.Context, agentstore.MissionTeamNotice, time.Time) error {
+	f.marked++
+	return nil
+}
+
+func (f *fakeTeams) FinishMissionTeamNotice(_ context.Context, n agentstore.MissionTeamNotice, st, _ string, _ time.Time) error {
+	f.finished[n.Reason] = st
+	return nil
+}
+
+func (f *fakeTeams) RetryMissionTeamNotice(context.Context, agentstore.MissionTeamNotice, string, time.Time, int) error {
+	return nil
+}
+
+// adr: 20261229103500 §6 — the message names the task and leaves out what an
+// agent wrote.
+func TestMissionTeamNotices(t *testing.T) {
+	verified := time.Unix(1_800_000_000, 0)
+	people := &fakePeople{accounts: map[string]state.Account{"owner": {ID: "owner", Email: "owner@example.test", EmailVerifiedAt: &verified}},
+		members: []state.OrgMembership{{AccountID: "owner", Role: state.OrgRoleOwner}}, channels: []state.NotificationChannel{{ID: "c1"}}}
+	notice := agentstore.MissionTeamNotice{MissionID: "m1", AccountID: "acct", OrgID: "org", Title: "Release 2", Team: "notes", TaskTitle: "agent text",
+		ReviewURL: "https://x/?agent_mission=m1", Task: 3, Waiting: true}
+	teams := &fakeTeams{finished: map[string]string{}}
+	for i, reason := range []string{agentstore.TeamNoticeQuestion, agentstore.TeamNoticeStopped, agentstore.TeamNoticeStuck} {
+		n := notice
+		n.Reason, n.Seq = reason, int64(i)
+		teams.due = append(teams.due, n)
+	}
+	gone := notice
+	gone.Reason, gone.Waiting = "gone", false
+	teams.due = append(teams.due, gone)
+	mail, channels := &fakeMailer{}, &missionChannels{}
+	n := &agentapprovalnotify.MissionNotifier{Notices: &fakeNotices{finished: map[string]string{}}, Teams: teams, People: people, Mail: mail, Channels: channels}
+	if err := n.RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sent := mail.take()
+	if len(sent) != 3 || len(channels.msgs) != 3 || teams.marked != 3 || teams.finished["gone"] != agentstore.MissionNoticeSkipped || teams.finished[agentstore.TeamNoticeStuck] != agentstore.MissionNoticeSent {
+		t.Fatalf("sent %d, channels %d, finished %v", len(sent), len(channels.msgs), teams.finished)
+	}
+	for i, want := range []string{"asked a question", "cannot start", "failed or was cancelled"} {
+		if b := sent[i].body; !strings.Contains(b, want) || !strings.Contains(b, `Task #3 of the mission "Release 2"`) || !strings.Contains(b, notice.ReviewURL) || strings.Contains(b, "agent text") {
+			t.Fatalf("message %d: %s", i, b)
+		}
+	}
+}

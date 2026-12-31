@@ -95,3 +95,45 @@ func TestRunReportsItsFanout(t *testing.T) {
 		t.Fatalf("fan-out %+v", f)
 	}
 }
+
+func TestChooseWinner(t *testing.T) {
+	path := map[string]string{"id": runID}
+	store := &fakeStore{}
+	rec := serve(newHandler(store).ChooseWinner, api.PlanPro, http.MethodPost, "/", `{"run_id":"b","deliver":true}`, path)
+	if rec.Code != http.StatusOK || store.chosen != runID+" b true" || len(store.audits) != 1 || store.audits[0] != "agent_run.winner_chosen" {
+		t.Errorf("%d %s chose %q, audits %v", rec.Code, rec.Body, store.chosen, store.audits)
+	}
+	if rec := serve(newHandler(&fakeStore{}).ChooseWinner, api.PlanPro, http.MethodPost, "/", `{}`, path); rec.Code != http.StatusBadRequest {
+		t.Errorf("without a candidate: %d", rec.Code)
+	}
+	for err, want := range map[error]string{
+		agentstore.ErrNotFanout:    api.CodeAgentRunNotFanout,
+		agentstore.ErrFanoutOpen:   api.CodeAgentRunNotFinished,
+		agentstore.ErrNotCandidate: api.CodeAgentRunCandidateInvalid,
+		agentstore.ErrNoDeliveries: api.CodeAgentRunNoDeliveries,
+		agentstore.ErrDelivering:   api.CodeAgentRunDelivering,
+		agentstore.ErrNotFound:     "not_found",
+	} {
+		store := &fakeStore{err: err}
+		rec := serve(newHandler(store).ChooseWinner, api.PlanPro, http.MethodPost, "/", `{"run_id":"b"}`, path)
+		if rec.Code < 400 || rec.Code >= 500 || !strings.Contains(rec.Body.String(), want) || len(store.audits) != 0 {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+		// What can clear is not stored for its Idempotency-Key.
+		if waits := errors.Is(err, agentstore.ErrFanoutOpen) || errors.Is(err, agentstore.ErrDelivering); waits != (rec.Header().Get("Retry-After") != "") {
+			t.Errorf("%v: Retry-After %q", err, rec.Header().Get("Retry-After"))
+		}
+	}
+}
+
+func TestRunReportsAChosenWinner(t *testing.T) {
+	run := agentstore.Run{ID: runID, State: agentstore.StateSucceeded, Fanout: &agentstore.Fanout{WinnerRunID: "b", ChosenRunID: "a", PickedBy: "judge", Reason: "smaller"}}
+	rec := serve(newHandler(&fakeStore{run: &run}).GetRun, api.PlanPro, http.MethodGet, "/", "", map[string]string{"id": runID})
+	var got api.AgentRun
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Fanout == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if f := got.Fanout; f.WinnerRunID != "a" || f.AutomaticWinnerRunID != "b" || f.PickedBy != api.AgentFanoutPickedPerson || f.Reason != "" {
+		t.Errorf("fan-out %+v", f)
+	}
+}
