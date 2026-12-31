@@ -4075,6 +4075,20 @@ Show a project and its workloads
 
 `gregale project get <slug>`
 
+### project create
+
+Create an empty project without deploying
+
+`gregale project create <slug>`
+
+A first deploy creates its project too; create one ahead of it to count a website&#39;s visitors or to set the project up first.
+
+Examples:
+
+```sh
+gregale project create my-site
+```
+
 ### project update
 
 Update repository or production branch
@@ -21507,6 +21521,52 @@ Count product events, funnels and retention, by flag variant
 Events come from the Flags SDK&#39;s track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit&#39;s flag value is the one on its anchor event, else its earliest event that carries the flag.
 
 With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user&#39;s current profile.
+
+### insight setup
+
+Set up visitor analytics on a website and print the page snippet
+
+`gregale insight setup [--project <slug>] [--env <slug>] --origin <ORIGIN>... [--event <NAME>]... [--property <KEY>]... [--key-name <NAME>] [--wait <DURATION>]`
+
+Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up.
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug, created when it does not exist (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--origin <ORIGIN>` | page origin such as https://shop.example (repeatable, 1 to 10) | required |
+| `--event <NAME>` | another event name your pages will send (repeatable) |  |
+| `--property <KEY>` | another property key your events will carry (repeatable) |  |
+| `--key-name <NAME>` | name of the browser key (default website) |  |
+| `--wait <DURATION>` | wait this long for the first event (default 10m in a terminal, else 0) |  |
+
+Examples:
+
+```sh
+gregale insight setup --project my-site --origin https://shop.example
+gregale insight setup --project my-site --origin https://shop.example --event signup --property plan
+```
+
+### insight suggest
+
+Suggest a first funnel and retention report from your events
+
+`gregale insight suggest [--project <slug>] [--env <slug>] [--save]`
+
+Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out.
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <slug>` | project slug (default: the linked checkout&#39;s) |  |
+| `--env <slug>` | named environment (default production) (also --environment) |  |
+| `--save` | save both as starter-funnel and starter-retention |  |
+
+Examples:
+
+```sh
+gregale insight suggest --project my-site
+gregale insight suggest --project my-site --save
+```
 
 ### insight event
 
