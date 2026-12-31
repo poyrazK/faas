@@ -41,7 +41,7 @@ func scanSandboxSyncLocal(ctx context.Context, root *os.Root, dir string, matche
 		return res, nil, "", err
 	}
 	if err != nil {
-		return res, nil, fmt.Sprintf("%d files are in Git although your ignore files name them. They are too many to sync, so the sandbox does not have them", len(keep)), nil
+		return res, nil, fmt.Sprintf("%d files are in Git although your ignore files name them. They are too many to sync, so the sandbox does not have them", len(keep)), nil //nolint:nilerr // the note says it
 	}
 	// The matcher now holds the nested ignore files, and its last lines are
 	// the tracked files': the scan must not read the ignore files after them.

@@ -339,6 +339,7 @@ func (w *sandboxSyncWatch) readableAgain() []string {
 	}
 	var now, still []string
 	for _, p := range *was {
+		//nolint:forbidigo // confined to the synced directory by os.Root
 		if f, err := w.root.Open(filepath.FromSlash(p)); err == nil {
 			_ = f.Close()
 			now = append(now, p)
