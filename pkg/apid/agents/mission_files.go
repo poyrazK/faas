@@ -254,15 +254,23 @@ type taskPromptFile struct {
 	Path  string `json:"path,omitempty"`
 }
 
+// runInputPath is where a run finds a file of its archive.
+func runInputPath(name string, checkout bool) string {
+	if checkout { // the repository is there; agentd puts the files next to it
+		return "/input/" + name
+	}
+	return "/input/" + agentrunproto.CheckoutDir + "/" + name
+}
+
 // promptFiles says where a run finds the files. A run that continues task
 // goes on in the workspace of the runs that made the task's own agent files,
 // so those get no path. It is 0 for a run that starts afresh.
-func promptFiles(files []agentstore.MissionFile, continues int) []taskPromptFile {
+func promptFiles(files []agentstore.MissionFile, continues int, checkout bool) []taskPromptFile {
 	out := make([]taskPromptFile, 0, len(files))
 	for _, f := range files {
 		p := taskPromptFile{Task: f.Task, Name: f.Name, Bytes: f.Bytes}
 		if !madeByRunOf(f, continues) {
-			p.Path = "/input/" + agentrunproto.CheckoutDir + "/" + runFilePath(f)
+			p.Path = runInputPath(runFilePath(f), checkout)
 		}
 		out = append(out, p)
 	}
@@ -278,12 +286,22 @@ func madeByRunOf(f agentstore.MissionFile, task int) bool {
 // gathered with, so what was decided about its run no longer holds.
 var errTaskFilesChanged = errors.New("the task's files changed while its run was started")
 
+// runFilesLimits bound the files a run gets, which are fewer next to a
+// checkout.
+func runFilesLimits(checkout bool) (count int, bytes int64) {
+	if checkout {
+		return api.AgentMissionCheckoutFilesMax, api.AgentMissionCheckoutFilesMaxBytes
+	}
+	return runFilesMax, api.AgentMissionRunFilesMaxBytes
+}
+
 // runFilesMax bounds how many files a run is told of.
 const runFilesMax = 64
 
 // taskRunFiles picks the files a run gets: its task's first, then those of
 // the tasks it needed, as far as they fit.
-func taskRunFiles(d agentstore.MissionTaskDetail) (files []agentstore.MissionFile, left []string) {
+// The file of the team's inputs, if there is one, takes its part first.
+func taskRunFiles(d agentstore.MissionTaskDetail, checkout bool, teamInputs []byte) (files []agentstore.MissionFile, left []string) {
 	ordered := slices.Clone(d.Files)
 	slices.SortStableFunc(ordered, func(a, b agentstore.MissionFile) int {
 		switch {
@@ -296,9 +314,13 @@ func taskRunFiles(d agentstore.MissionTaskDetail) (files []agentstore.MissionFil
 		}
 		return a.Task - b.Task
 	})
+	count, bytes := runFilesLimits(checkout)
+	if teamInputs != nil {
+		count, bytes = count-1, bytes-int64(len(teamInputs))
+	}
 	var total int64
 	for _, f := range ordered {
-		if total+f.Bytes > api.AgentMissionRunFilesMaxBytes || len(files) == runFilesMax {
+		if total+f.Bytes > bytes || len(files) == count {
 			left = append(left, fmt.Sprintf("the file %s of #%d", f.Name, f.Task))
 			continue
 		}
@@ -315,10 +337,15 @@ func runFilePath(f agentstore.MissionFile) string {
 	return path.Join(agentrunproto.CustomerFilesDir, strconv.Itoa(f.Task), f.Name)
 }
 
-// runFilesSource stores a task's files as the working files of its run. The
-// same files make the same archive, so a retry stores nothing again.
-func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, mission string, files []agentstore.MissionFile) (*agentstore.RunSource, error) {
-	if len(files) == 0 {
+// teamInputsPath is the file of a team's inputs that are too large for a
+// prompt, next to the folders of the tasks' files.
+const teamInputsPath = agentrunproto.CustomerFilesDir + "/team-inputs.json"
+
+// runFilesSource stores a task's files as the working files of its run, and
+// the team's inputs when they are a file. The same files make the same
+// archive, so a retry stores nothing again.
+func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, mission string, files []agentstore.MissionFile, teamInputs []byte) (*agentstore.RunSource, error) {
+	if len(files) == 0 && teamInputs == nil {
 		return nil, nil
 	}
 	store, ok := h.Store.(DevRunStore)
@@ -335,6 +362,22 @@ func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, missio
 	hash := sha256.New()
 	gz := gzip.NewWriter(io.MultiWriter(staged, hash))
 	out := tar.NewWriter(gz)
+	// The archive's first folder is dropped when the run's VM unpacks it.
+	add := func(name string, content []byte) error {
+		err := out.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "mission/" + name, Mode: 0o644, Size: int64(len(content))})
+		if err == nil {
+			_, err = out.Write(content)
+		}
+		if err != nil {
+			return fmt.Errorf("stage mission files: %w", err)
+		}
+		return nil
+	}
+	if teamInputs != nil {
+		if err := add(teamInputsPath, teamInputs); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range files {
 		now, content, err := h.readMissionFile(ctx, mission, owner, f.Task, f.Name)
 		// Whether the run is trusted was decided for these contents.
@@ -344,12 +387,8 @@ func (h *Handler) runFilesSource(ctx context.Context, acct state.Account, missio
 		if err != nil {
 			return nil, err
 		}
-		// The archive's first folder is dropped when the run's VM unpacks it.
-		if err := out.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "mission/" + runFilePath(f), Mode: 0o644, Size: int64(len(content))}); err != nil {
-			return nil, fmt.Errorf("stage mission files: %w", err)
-		}
-		if _, err := out.Write(content); err != nil {
-			return nil, fmt.Errorf("stage mission files: %w", err)
+		if err := add(runFilePath(f), content); err != nil {
+			return nil, err
 		}
 	}
 	if err := errors.Join(out.Close(), gz.Close()); err != nil {

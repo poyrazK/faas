@@ -7719,7 +7719,12 @@ from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
 from .release_notes import ReleaseNotes
 from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_delivery import ReleaseNotesDelivery
+from .release_notes_delivery_last import ReleaseNotesDeliveryLast
+from .release_notes_delivery_last_channel_state import ReleaseNotesDeliveryLastChannelState
+from .release_notes_delivery_last_state import ReleaseNotesDeliveryLastState
 from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_ready_webhook_payload import ReleaseNotesReadyWebhookPayload
 from .release_notes_summary import ReleaseNotesSummary
 from .release_notes_summary_state import ReleaseNotesSummaryState
 from .release_outcome_check import ReleaseOutcomeCheck
@@ -8720,6 +8725,7 @@ from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
 from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
+from .set_release_notes_delivery_request import SetReleaseNotesDeliveryRequest
 from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
 from .set_release_recovery_fix_request_validation_window_days import SetReleaseRecoveryFixRequestValidationWindowDays
 from .set_route_health_gate_request import SetRouteHealthGateRequest
@@ -16937,7 +16943,12 @@ __all__ = (
     "ReleaseNextActionKind",
     "ReleaseNotes",
     "ReleaseNotesCommit",
+    "ReleaseNotesDelivery",
+    "ReleaseNotesDeliveryLast",
+    "ReleaseNotesDeliveryLastChannelState",
+    "ReleaseNotesDeliveryLastState",
     "ReleaseNotesPullRequest",
+    "ReleaseNotesReadyWebhookPayload",
     "ReleaseNotesSummary",
     "ReleaseNotesSummaryState",
     "ReleaseOutcomeCheck",
@@ -17912,6 +17923,7 @@ __all__ = (
     "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
+    "SetReleaseNotesDeliveryRequest",
     "SetReleaseRecoveryFixRequest",
     "SetReleaseRecoveryFixRequestValidationWindowDays",
     "SetRouteHealthGateRequest",

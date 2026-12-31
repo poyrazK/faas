@@ -841,16 +841,23 @@ type AgentMissionTaskSubscription struct {
 }
 
 type AgentMissionTeam struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 type AgentMissionTeamNotice struct {
@@ -1851,6 +1858,13 @@ type AppWebhookDelivery struct {
 	Event         string
 	Payload       []byte
 	SourceEventID pgtype.UUID
+	Status        string
+}
+
+type DeadLetterEvent struct {
+	Source       string
+	SourceID     pgtype.UUID
+	EventPayload []byte
 }
 
 type Deployment struct {
