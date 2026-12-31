@@ -1509,9 +1509,12 @@ var cliCommands = []cliCommand{
 					"echo \"Bearer $OPENAI_KEY_2\" | gregale ai keys add <integration-id> --label second --from-stdin",
 					"gregale ai keys rm <integration-id> <key-id>",
 				}},
-			{Name: "integrations", Short: "List AI integrations, or remove one (rm)", Positionals: []string{"<list|rm>", "[<integration-id>]"}, Flags: []cliFlag{
-				{Name: "yes", Short: "rm: remove without asking", Bool: true},
-			}, Examples: []string{"gregale ai integrations list", "gregale ai integrations rm <integration-id> --yes"}},
+			{Name: "integrations", Short: "List or remove AI integrations", Subcommands: []cliSub{
+				{Name: "list", Short: "List AI integrations"},
+				{Name: "rm", Short: "Remove an AI integration", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+					{Name: "yes", Short: "remove without asking", Bool: true},
+				}, Examples: []string{"gregale ai integrations rm <integration-id> --yes"}},
+			}},
 			{Name: "alerts", Short: "List budget alerts recorded at 80% and 100%", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "alerts to show, 1 to 100", Value: "N"},
 			}},
