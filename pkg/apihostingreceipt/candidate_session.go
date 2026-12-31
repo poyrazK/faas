@@ -35,6 +35,19 @@ type CandidateSession struct {
 // sure a state-changing check can never be the first request a gateway sees
 // before the challenge reaches it.
 func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, probePath string, ttl time.Duration) (*CandidateSession, error) {
+	session, err := v.OpenReadSession(ctx, slug, deploymentID, ttl)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.awaitRouting(ctx, normalizePath(probePath), v.RetryInterval); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// OpenReadSession is OpenCandidateSession without the probe, so the app gets
+// only the requests the caller sends. Use it for requests that only read.
+func (v Verifier) OpenReadSession(ctx context.Context, slug, deploymentID string, ttl time.Duration) (*CandidateSession, error) {
 	if strings.TrimSpace(v.BaseURL) == "" || strings.TrimSpace(deploymentID) == "" || v.Authorize == nil {
 		return nil, fmt.Errorf("candidate verification is not configured")
 	}
@@ -61,7 +74,7 @@ func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, 
 	if requestTimeout <= 0 {
 		requestTimeout = 10 * time.Second
 	}
-	session := &CandidateSession{
+	return &CandidateSession{
 		baseURL:      strings.TrimRight(v.BaseURL, "/"),
 		deploymentID: deploymentID,
 		client: &http.Client{
@@ -72,11 +85,7 @@ func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, 
 			// challenge to another route, host or deployment.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}
-	if err := session.awaitRouting(ctx, normalizePath(probePath), v.RetryInterval); err != nil {
-		return nil, err
-	}
-	return session, nil
+	}, nil
 }
 
 func (s *CandidateSession) awaitRouting(ctx context.Context, path string, interval time.Duration) error {
