@@ -776,7 +776,8 @@ TypeScript and Python SDKs on Windows; the CLI is not built for Windows. Windows
 has no executable bit, so a pulled script looked changed there and the next push
 took its bit away in the sandbox. Those two SDKs now remember the bit both sides
 last agreed on, or the sandbox's for a file never synced, as Git does with
-`core.fileMode=false`. The Go SDK does not yet.
+`core.fileMode=false`. They also read link targets, which Windows stores with
+backslashes, with slashes. The Go SDK does neither yet.
 
 ### Tool surfaces (slice 5b)
 

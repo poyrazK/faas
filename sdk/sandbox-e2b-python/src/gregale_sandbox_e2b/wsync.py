@@ -198,6 +198,12 @@ def valid_path(p: str) -> bool:
     return all(s not in ("", ".", "..") for s in p.split("/"))
 
 
+def read_link(full: str) -> str:
+    """A link's target with the slashes the sandbox uses: Windows stores backslashes."""
+    target = os.readlink(full)
+    return target.replace("\\", "/") if os.name == "nt" else target
+
+
 def hash_link(target: str) -> str:
     return hashlib.sha256(os.fsencode(target)).hexdigest()
 
@@ -683,7 +689,7 @@ def scan(
                 continue
             if it.is_symlink():
                 empty.pop(rel, None)
-                entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
+                entries.append(Entry(path=r, type="symlink", hash=hash_link(read_link(it.path))))
             elif it.is_file(follow_symlinks=False):
                 try:
                     st = os.lstat(it.path)
@@ -897,7 +903,7 @@ def write_stream(root: str, ops: List[Op], dirs: Sequence[Tuple[str, str]] = ())
             assert e is not None
             full = os.path.join(root, *op.path.split("/"))
             if e.type == "symlink":
-                target = os.readlink(full)
+                target = read_link(full)
                 if hash_link(target) != e.hash:
                     raise ValueError(f"{op.path} changed while syncing; run the sync again")
                 ti.type, ti.mode, ti.linkname, ti.pax_headers = tarfile.SYMTYPE, 0o777, target, records
@@ -1048,7 +1054,7 @@ def _current_entry(full: str, rel: str) -> Union[Entry, str, None]:
     except (FileNotFoundError, NotADirectoryError):
         return None
     if stat.S_ISLNK(st.st_mode):
-        return Entry(path=rel, type="symlink", hash=hash_link(os.readlink(full)))
+        return Entry(path=rel, type="symlink", hash=hash_link(read_link(full)))
     if stat.S_ISREG(st.st_mode):
         return Entry(path=rel, type="file", mode=st.st_mode & 0o777, size=st.st_size, hash=_hash_file(full))
     return "dir"

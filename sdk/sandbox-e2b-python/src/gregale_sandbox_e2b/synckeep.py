@@ -417,7 +417,7 @@ class Keeper:
         src, dst = _at(self._local, e.path), _at(os.path.join(d, "files"), e.path)
         os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
         if e.type == "symlink":
-            os.symlink(os.readlink(src), dst)
+            os.symlink(wsync.read_link(src), dst)
             return
         # A sync replaces a file by rename and deletes it by unlink, so a hard
         # link keeps the contents.
@@ -507,7 +507,7 @@ def undo_sync(local_dir: str, *, from_id: Optional[str] = None, path: Optional[s
     for f in files:
         op = wsync.StreamOp(kind="put", path=f.entry.path, type=f.entry.type, mode=f.entry.mode, size=f.entry.size)
         if f.entry.type == "symlink":
-            op.target = os.readlink(_at(kept, f.entry.path))
+            op.target = wsync.read_link(_at(kept, f.entry.path))
         else:
             op.hash, op.source = f.entry.hash, _at(kept, f.entry.path)
         ops.append(op)

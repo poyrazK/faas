@@ -132,6 +132,13 @@ class VectorsTest(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    @unittest.skipUnless(os.name == "nt", "only Windows stores link targets with backslashes")
+    def test_a_link_reads_with_slashes(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.symlink("..\\target", os.path.join(d, "up"))
+        self.assertEqual([e.hash for e in w.scan(d, w.Matcher())[0]], [w.hash_link("../target")])
+
     def test_local_matcher(self) -> None:
         """A directory in a Git repository skips what Git skips there."""
         home = tempfile.mkdtemp()

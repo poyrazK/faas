@@ -575,7 +575,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       }
       if (d.isSymbolicLink()) {
         dirs.delete(rel);
-        entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
+        entries.push({ path: r, type: 'symlink', hash: hashLink(await readLink(full)) });
       } else if (d.isFile()) {
         let st;
         try {
@@ -862,7 +862,7 @@ export async function writeStream(root: string, ops: (Op | DirOp)[]): Promise<Bu
     const e = op.entry!;
     const full = path.join(root, ...op.path.split('/'));
     if (e.type === 'symlink') {
-      const target = await fsp.readlink(full);
+      const target = await readLink(full);
       if (hashLink(target) !== e.hash) throw new Error(`${op.path} changed while syncing; run the sync again`);
       parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
       continue;
@@ -1049,6 +1049,12 @@ export function readChunkTar(gz: Uint8Array, maxChunks: number): [string, Buffer
 
 // ---- The local side of a pull --------------------------------------------
 
+/** A link's target with the slashes the sandbox uses: Windows stores backslashes. */
+export async function readLink(full: string): Promise<string> {
+  const target = await fsp.readlink(full);
+  return process.platform === 'win32' ? target.replaceAll('\\', '/') : target;
+}
+
 /** What a path holds now: nothing, a directory (or special file), or a file or link. */
 async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | undefined> {
   let st;
@@ -1058,7 +1064,7 @@ async function currentEntry(full: string, rel: string): Promise<Entry | 'dir' | 
     if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
     throw err;
   }
-  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await fsp.readlink(full)) };
+  if (st.isSymbolicLink()) return { path: rel, type: 'symlink', hash: hashLink(await readLink(full)) };
   if (st.isFile()) return { path: rel, type: 'file', mode: st.mode & 0o777, ...(st.size > 0 ? { size: st.size } : {}), hash: await hashFile(full) };
   return 'dir';
 }

@@ -19,6 +19,7 @@ import {
   ABSENT,
   applyPull,
   compareBytes,
+  readLink,
   userCacheDir,
   validPath,
   version,
@@ -381,7 +382,7 @@ export class Keeper {
     const from = at(this.#local, f.path);
     const to = at(path.join(dir, 'files'), f.path);
     await fsp.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
-    if (f.type === 'symlink') return fsp.symlink(await fsp.readlink(from), to);
+    if (f.type === 'symlink') return fsp.symlink(await readLink(from), to);
     // A sync replaces a file by rename and deletes it by unlink, so a hard link keeps the contents.
     try {
       await fsp.link(from, to);
@@ -482,7 +483,7 @@ export async function undoSync(localDir: string, opts: UndoSyncOpts = {}): Promi
   const ops = await Promise.all(
     files.map(async (f): Promise<StreamOp> => {
       const op = { kind: 'put' as const, path: f.path, type: f.type, mode: f.mode ?? 0, size: f.size ?? 0, force: !!opts.force };
-      return f.type === 'symlink' ? { ...op, target: await fsp.readlink(at(kept, f.path)) } : { ...op, hash: f.hash, source: at(kept, f.path) };
+      return f.type === 'symlink' ? { ...op, target: await readLink(at(kept, f.path)) } : { ...op, hash: f.hash, source: at(kept, f.path) };
     }),
   );
   const keeper = new Keeper(stateDir, local, run.sandbox_id);
