@@ -1104,10 +1104,9 @@ background and never throws:
 </script>
 ```
 
-Browser events never count as experiment conversions: a publishable key can be
-copied by anyone on the page. They do count toward [cohorts](#target-a-cohort),
-so do not target a flag that grants access or paid features at a cohort built
-on an event your pages send.
+Browser events never count as experiment conversions and never put a customer
+in a [cohort](#target-a-cohort) or take one out: a publishable key can be
+copied by anyone on the page. Trends, funnels and retention count them.
 
 #### Visitors who have not signed up
 
@@ -1322,8 +1321,8 @@ request after that. A cohort keeps at most Hobby 1,000 / Pro
 10,000 / Scale 100,000 customers (lowest customer IDs first; `truncated`
 says when more matched), and an environment has at most 20 cohorts. Members
 are verified customers; subjects cannot be cohort members. Events from browser
-keys count, and anyone who has the key can send them, so build a cohort that
-grants something on an event only your backend sends.
+keys do not count, for any kind, because anyone who has the key can send them:
+build cohorts on events your backend sends.
 
 The gateway stamps each request's cohorts as the `gregale.cohort` attribute,
 so rules use `in` and `not_in` on cohort keys like any other gateway

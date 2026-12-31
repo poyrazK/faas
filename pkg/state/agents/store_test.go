@@ -319,7 +319,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
 		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
 		// ADR-20261225110748: outcome checks.
-		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
 		// ADR-20261224213000 amendment 7: conversation events.
 		"20261231090227100_agent_conversation_webhooks.sql", "20261231090227200_agent_conversation_webhooks_validate.sql",
 	} {

@@ -10,7 +10,6 @@ import (
 
 var (
 	expression = regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`)
-	secretName = regexp.MustCompile(`secrets(?:\.|\[')([A-Za-z0-9_]+)|github\.token`)
 	hashFiles  = regexp.MustCompile(`^hashFiles\(\s*(?:'([^']+)'|"([^"]+)")\s*\)$`)
 )
 
@@ -18,11 +17,8 @@ var (
 // or its fixed text.
 func (c *converter) resolve(expr string) (name, text string, err error) {
 	if m := secretName.FindStringSubmatch(expr); m != nil {
-		secret := m[1]
-		if secret == "" {
-			secret = "GITHUB_TOKEN"
-		}
-		return "", "", fmt.Errorf("it needs the secret %s, and jobs that GitHub starts have no secrets", secret)
+		name, err := c.secret(expr, m[1])
+		return name, "", err
 	}
 	switch expr {
 	case "runner.os":

@@ -39,7 +39,7 @@ type MarketStore interface {
 	Reserve(ctx context.Context, callID string, t marketstore.Terms, tool string, now time.Time, ttl time.Duration) error
 	Settle(ctx context.Context, callID string, res marketstore.Result, now time.Time) (marketstore.Receipt, error)
 	AttachJob(ctx context.Context, callID, invocationID string, expires time.Time) error
-	JobCall(ctx context.Context, invocationID string) (string, error)
+	JobCall(ctx context.Context, invocationID string) (marketstore.ServedCall, error)
 	Call(ctx context.Context, orgID, callID string, now time.Time) (marketstore.Call, error)
 	PaidRoutes(ctx context.Context) ([]marketstore.PaidRoute, error)
 	HostInUse(ctx context.Context) (bool, error)

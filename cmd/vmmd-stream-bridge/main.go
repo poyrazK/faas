@@ -51,7 +51,9 @@
 //	          (e.g. /var/run/faas/stream/<instance>.sock)
 //	argv[2] = guest IP (e.g. 10.0.0.2)
 //	argv[3] = guest TCP port
-//	argv[4] = session deadline (RFC3339 or duration like "24h")
+//	argv[4] = the longest one request may run, as a duration like "24h".
+//	          An older vmmd passes start + 24h as an RFC3339 timestamp;
+//	          the time left until then becomes the duration.
 //
 // Env vars (legacy per-RPC fallback, set by vmmd from the
 // ForwardHTTPRequestInit frame):
@@ -157,8 +159,10 @@ func guestHeaderWait(headers []headerEntry) time.Duration {
 	return readHeaderTimeout
 }
 
-// defaultSessionDeadline is the wall-clock ceiling for a streaming
-// session; matches rawStreamSessionDeadline in pkg/gateway/forwardproxy.go.
+// defaultSessionDeadline is the wall-clock ceiling for one streaming
+// request; matches rawStreamSessionDeadline in pkg/gateway/forwardproxy.go.
+// It counts from the request's start, never from the bridge's: a persistent
+// bridge serves its VM for as long as the VM runs.
 const defaultSessionDeadline = 24 * time.Hour
 
 // requestChunkSize is the chunked-encoding chunk size emitted to
@@ -170,7 +174,7 @@ const requestChunkSize = 8 * 1024
 func main() {
 	bridgeproc.MustHarden()
 	if len(os.Args) != 5 {
-		fmt.Fprintf(os.Stderr, "usage: vmmd-stream-bridge <bind-unix-sock> <guest-ip> <guest-port> <deadline>\n")
+		fmt.Fprintf(os.Stderr, "usage: vmmd-stream-bridge <bind-unix-sock> <guest-ip> <guest-port> <session-limit>\n")
 		os.Exit(2)
 	}
 	bind := os.Args[1]
@@ -180,9 +184,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "invalid port %q: %v\n", os.Args[3], err)
 		os.Exit(2)
 	}
-	deadline, err := parseDeadline(os.Args[4])
+	limit, err := parseSessionLimit(os.Args[4])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "invalid deadline %q: %v\n", os.Args[4], err)
+		fmt.Fprintf(os.Stderr, "invalid session limit %q: %v\n", os.Args[4], err)
 		os.Exit(2)
 	}
 
@@ -229,7 +233,7 @@ func main() {
 	// The bridge counts the instance's activity and serves it on a control
 	// socket when vmmd asks for one (connection-survival ADR §2, P1d).
 	counters := startControl(ctx)
-	srv, guestPool := buildCountingServer(guestIP, uint16(port), deadline, counters)
+	srv, guestPool := buildCountingServer(guestIP, uint16(port), limit, counters)
 	if currentBridgeFramingFrom(os.Getenv("FAAS_BRIDGE_PROTOCOL")) == framingH2C {
 		go func() {
 			prewarmCtx, prewarmCancel := context.WithTimeout(ctx, guestH2CPrewarmTimeout)
@@ -324,22 +328,22 @@ func dialGuest(ctx context.Context, network, address string) (net.Conn, error) {
 //   - WriteTimeout       = 0 (UNSET) — streaming (SSE /
 //     long-poll / H2 DATA frames past the deadline) is the
 //     supported shape for both H1 and H2C paths.
-func buildServer(guestIP string, guestPort uint16, deadline time.Time) *http.Server {
-	srv, _ := buildServerWithGuestPool(guestIP, guestPort, deadline)
+func buildServer(guestIP string, guestPort uint16, limit time.Duration) *http.Server {
+	srv, _ := buildServerWithGuestPool(guestIP, guestPort, limit)
 	return srv
 }
 
-func buildServerWithGuestPool(guestIP string, guestPort uint16, deadline time.Time) (*http.Server, *guestTransportPool) {
-	return buildCountingServer(guestIP, guestPort, deadline, nil)
+func buildServerWithGuestPool(guestIP string, guestPort uint16, limit time.Duration) (*http.Server, *guestTransportPool) {
+	return buildCountingServer(guestIP, guestPort, limit, nil)
 }
 
 // buildCountingServer is buildServerWithGuestPool whose requests counters
 // counts (P1d; nil counts nothing). The count wraps the per-request handler
 // inside h2c, never h2c itself: h2c serves a whole prior-knowledge
 // connection in one call, and vmmd keeps pooled connections open while idle.
-func buildCountingServer(guestIP string, guestPort uint16, deadline time.Time, counters *instancebridge.Counters) (*http.Server, *guestTransportPool) {
+func buildCountingServer(guestIP string, guestPort uint16, limit time.Duration, counters *instancebridge.Counters) (*http.Server, *guestTransportPool) {
 	guestPool := newGuestTransportPool(guestIP)
-	handler := newHandlerWithPool(guestIP, guestPort, deadline, guestPool)
+	handler := newHandlerWithPool(guestIP, guestPort, limit, guestPool)
 	if counters != nil {
 		handler = countRequests(reportExchanges(handler, counters), counters)
 	}
@@ -406,11 +410,11 @@ func buildCountingServer(guestIP string, guestPort uint16, deadline time.Time, c
 // requests use net/http keep-alive pooling. Upgrade traffic remains on the
 // separate raw-stream path. The pool is closed from buildServer's shutdown
 // hook, and port entries are evicted when the bounded map is full.
-func newHandler(guestIP string, guestPort uint16, deadline time.Time) http.Handler {
-	return newHandlerWithPool(guestIP, guestPort, deadline, newGuestTransportPool(guestIP))
+func newHandler(guestIP string, guestPort uint16, limit time.Duration) http.Handler {
+	return newHandlerWithPool(guestIP, guestPort, limit, newGuestTransportPool(guestIP))
 }
 
-func newHandlerWithPool(guestIP string, guestPort uint16, deadline time.Time, guestPool *guestTransportPool) http.Handler {
+func newHandlerWithPool(guestIP string, guestPort uint16, limit time.Duration, guestPool *guestTransportPool) http.Handler {
 	return bridgecompletion.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Read FAAS_BRIDGE_PROTOCOL once per request: currentBridgeFraming uses the same value for dispatch, and the slog line below logs the raw string verbatim (operator correlation with FAAS_BRIDGE_PROTOCOL env flips). One syscall beats two.
 		bridgeProtoEnv := os.Getenv("FAAS_BRIDGE_PROTOCOL")
@@ -444,9 +448,9 @@ func newHandlerWithPool(guestIP string, guestPort uint16, deadline time.Time, gu
 		w.Header().Set("X-Faas-Bridge-Framing", framing.String())
 		switch framing {
 		case framingH2C:
-			handleH2CStream(w, r, guestIP, requestPort, deadline, guestPool)
+			handleH2CStream(w, r, guestIP, requestPort, limit, guestPool)
 		default:
-			handleH1Stream(w, r, guestIP, requestPort, deadline, guestPool)
+			handleH1Stream(w, r, guestIP, requestPort, limit, guestPool)
 		}
 	}))
 }
@@ -456,8 +460,8 @@ func newHandlerWithPool(guestIP string, guestPort uint16, deadline time.Time, gu
 // app_protocol=http1 (default) rides this path; setting
 // FAAS_BRIDGE_PROTOCOL=h1 on the bridge process forces it for
 // any app_protocol (the surgical rollback switch).
-func handleH1Stream(w http.ResponseWriter, r *http.Request, guestIP string, guestPort uint16, deadline time.Time, pools ...*guestTransportPool) {
-	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+func handleH1Stream(w http.ResponseWriter, r *http.Request, guestIP string, guestPort uint16, limit time.Duration, pools ...*guestTransportPool) {
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 
 	method := os.Getenv("FAAS_BRIDGE_METHOD")
@@ -748,26 +752,29 @@ func newBufioReader(r io.Reader) *bufio.Reader {
 	return bufio.NewReader(r)
 }
 
-// parseDeadline accepts either an RFC3339 timestamp or a Go
-// duration string ("24h", "30m"). An empty string falls back to
-// defaultSessionDeadline-from-now.
-func parseDeadline(s string) (time.Time, error) {
+// parseSessionLimit reads the longest one request may run: a Go duration
+// ("24h", "30m"), or the RFC3339 timestamp an older vmmd passes, as the time
+// left until it. An empty string means defaultSessionDeadline. The result is
+// a duration, not a point in time, because the bridge outlives any fixed one:
+// with a deadline set at start, every request failed once a VM had run 24 h.
+func parseSessionLimit(s string) (time.Duration, error) {
 	if s == "" {
-		return time.Now().Add(defaultSessionDeadline), nil
+		return defaultSessionDeadline, nil
 	}
 	if d, err := time.ParseDuration(s); err == nil {
 		if d <= 0 {
-			return time.Time{}, fmt.Errorf("duration %q must be positive (got %v)", s, d)
+			return 0, fmt.Errorf("duration %q must be positive (got %v)", s, d)
 		}
-		return time.Now().Add(d), nil
+		return d, nil
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		if t.Before(time.Now()) {
-			return time.Time{}, fmt.Errorf("RFC3339 timestamp %q is in the past", s)
+		left := time.Until(t)
+		if left <= 0 {
+			return 0, fmt.Errorf("RFC3339 timestamp %q is in the past", s)
 		}
-		return t, nil
+		return left, nil
 	}
-	return time.Time{}, fmt.Errorf("not a duration or RFC3339 timestamp")
+	return 0, fmt.Errorf("not a duration or RFC3339 timestamp")
 }
 
 // dataSocketPolicy is the data socket's mode and the peers it admits.
