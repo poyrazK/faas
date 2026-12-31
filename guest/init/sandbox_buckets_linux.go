@@ -36,7 +36,7 @@ const (
 	bucketHelperOOMScore = "-900"
 	// bucketHelperMemory is where the helper collects garbage eagerly; its
 	// memory is the session's.
-	bucketHelperMemory   = 96 << 20
+	bucketHelperMemory   = 128 << 20
 	bucketRestartWait    = time.Second
 	bucketRestartMaxWait = 30 * time.Second
 )
