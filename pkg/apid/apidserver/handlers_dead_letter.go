@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -51,20 +53,56 @@ func deadLetterNotFound(id string) *api.Problem {
 		"Dead-letter event not found", "no dead-letter event with id "+strconv.Quote(id)+" belongs to this app.")
 }
 
+// deadLetterCursor reads the before parameter and refuses one that is no
+// dead-letter event id; Postgres refused it as a 500.
+func deadLetterCursor(r *http.Request) (string, *api.Problem) {
+	raw := r.URL.Query().Get("before")
+	if raw == "" {
+		return "", nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return "", api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid before cursor",
+			"before must be a next_before value returned by this list")
+	}
+	return id.String(), nil
+}
+
+// deadLetterCursorGone tells the end of the list from a cursor whose event is
+// gone, purged or never there: both read as an empty page, and a client that
+// pages took the second for the end.
+func deadLetterCursorGone(before string, found int, lookup func() error) *api.Problem {
+	if before == "" || found > 0 || !deadLetterMissing(lookup()) {
+		return nil
+	}
+	return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid before cursor",
+		"the event before names no longer exists; start again from the first page")
+}
+
 func (s *server) listDeadLetterEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return
 	}
-	limit := 20
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= deadLetterEventsMaxLimit {
-			limit = n
-		}
+	limit, ok := parseAccountDeadLetterLimit(w, r, "list")
+	if !ok {
+		return
 	}
-	events, err := s.store.ListDeadLetterEvents(r.Context(), app.ID, limit, r.URL.Query().Get("before"))
+	before, problem := deadLetterCursor(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	events, err := s.store.ListDeadLetterEvents(r.Context(), app.ID, limit, before)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("dead-letter events"))
+		return
+	}
+	if problem := deadLetterCursorGone(before, len(events), func() error {
+		_, err := s.store.DeadLetterEventByID(r.Context(), app.ID, before)
+		return err
+	}); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	out := api.DeadLetterEventsResponse{AppSlug: app.Slug, Events: make([]api.DeadLetterEvent, 0, len(events))}
