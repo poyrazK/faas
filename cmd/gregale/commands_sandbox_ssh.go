@@ -260,23 +260,35 @@ func cmdSandboxSessionSSH(args []string) int {
 	}
 	// ssh runs this command again as its ProxyCommand, so nothing is started
 	// or resumed here.
-	return runSandboxSSHProgram(ctx, "ssh", sandboxSSHArgs(files.config, o))
+	exe, err := os.Executable()
+	if err != nil {
+		return printErr("Could not find this program", err)
+	}
+	return runSandboxSSHProgram(ctx, "ssh", sandboxSSHArgs(files.config, exe, profileOverride, o))
 }
 
 // sandboxSSHArgs is ssh's command line. A login starts in the home directory,
 // so it moves to /workspace, where every other sandbox command starts. As in
-// plain ssh, the remote shell reads the command's words joined by spaces.
-func sandboxSSHArgs(config string, o sandboxSSHOptions) []string {
+// plain ssh, the remote shell reads the command's words joined by spaces. The
+// program ssh runs for the connection sees a --profile only if it is told.
+func sandboxSSHArgs(config, exe, profile string, o sandboxSSHOptions) []string {
 	host, enter := o.id+sandboxSSHSuffix, "cd /workspace 2>/dev/null; "
-	if len(o.command) == 0 {
-		return []string{"-F", config, "-t", host, enter + `exec "${SHELL:-/bin/sh}" -l`}
+	args := []string{"-F", config}
+	if profile != "" {
+		args = append(args, "-o", "ProxyCommand="+sandboxSSHProxyCommand(exe, profile))
 	}
-	return []string{"-F", config, host, enter + strings.Join(o.command, " ")}
+	if len(o.command) == 0 {
+		return append(args, "-t", host, enter+`exec "${SHELL:-/bin/sh}" -l`)
+	}
+	return append(args, host, enter+strings.Join(o.command, " "))
 }
 
 // openSandboxEditor adds sandboxes to the user's SSH configuration, which is
 // the only one editors read, and opens the editor.
 func openSandboxEditor(ctx context.Context, client *Client, files sandboxSSHFiles, o sandboxSSHOptions) int {
+	if profileOverride != "" {
+		return printErr("Could not open the editor", errors.New("editors connect with the active profile, not with --profile. Run gregale config profile use "+profileOverride+" first"))
+	}
 	server, err := startSandboxSSH(ctx, client, files, o.id)
 	if err != nil {
 		return printErr("Could not reach the sandbox over SSH", err)
@@ -472,11 +484,23 @@ func sandboxSSHConfig(f sandboxSSHFiles, exe string) string {
 		"  User app\n" +
 		"  IdentityFile " + path(f.key) + "\n" +
 		"  IdentitiesOnly yes\n" +
+		// The user's own configuration may turn these on for every host, and
+		// a sandbox runs code that must not use this computer's keys.
+		"  ForwardAgent no\n" +
+		"  ForwardX11 no\n" +
 		"  UserKnownHostsFile \"" + strings.ReplaceAll(f.hosts, "%", "%%") + "/%h\"\n" +
 		"  StrictHostKeyChecking yes\n" +
 		"  UpdateHostKeys no\n" +
 		"  ServerAliveInterval 30\n" +
-		"  ProxyCommand " + strings.ReplaceAll(shellQuoteSandboxSSH(exe), "%", "%%") + " sandbox session ssh --proxy %h\n"
+		"  ProxyCommand " + sandboxSSHProxyCommand(exe, "") + "\n"
+}
+
+func sandboxSSHProxyCommand(exe, profile string) string {
+	command := strings.ReplaceAll(shellQuoteSandboxSSH(exe), "%", "%%")
+	if profile != "" {
+		command += " --profile " + strings.ReplaceAll(shellQuoteSandboxSSH(profile), "%", "%%")
+	}
+	return command + " sandbox session ssh --proxy %h"
 }
 
 // shellQuoteSandboxSSH quotes for the shell ssh runs ProxyCommand with.

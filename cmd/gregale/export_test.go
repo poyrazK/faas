@@ -3986,9 +3986,9 @@ func ParseSandboxSSH(args []string) (string, error) {
 }
 
 // SandboxSSHArgs is ssh's command line for the arguments of `session ssh`.
-func SandboxSSHArgs(config string, args []string) ([]string, error) {
+func SandboxSSHArgs(config, exe, profile string, args []string) ([]string, error) {
 	o, err := parseSandboxSSH(args)
-	return sandboxSSHArgs(config, o), err
+	return sandboxSSHArgs(config, exe, profile, o), err
 }
 
 // CheckSandboxSSHServer checks what the guest script printed.

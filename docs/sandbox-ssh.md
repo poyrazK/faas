@@ -46,7 +46,8 @@ ssh -L 5432:localhost:5432 SANDBOX_ID.gregale
 
 Plain `ssh` starts in the home directory, not in `/workspace`.
 
-To undo it, delete the line.
+These hosts, and editors, use your active Gregale profile. To undo it, delete
+the line.
 
 ## What it costs
 

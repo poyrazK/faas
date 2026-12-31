@@ -62,9 +62,42 @@ func TestSandboxSSHStartsInWorkspace(t *testing.T) {
 		{[]string{sessionID}, []string{"-F", "/c", "-t", host, `cd /workspace 2>/dev/null; exec "${SHELL:-/bin/sh}" -l`}},
 		{[]string{sessionID, "--", "git", "status"}, []string{"-F", "/c", host, "cd /workspace 2>/dev/null; git status"}},
 	} {
-		got, err := main.SandboxSSHArgs("/c", tc.args)
+		got, err := main.SandboxSSHArgs("/c", "/bin/gregale", "", tc.args)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%q: got %q, %v", tc.args, got, err)
+		}
+	}
+	got, err := main.SandboxSSHArgs("/c", "/bin/gregale", "work", []string{sessionID, "--", "ls"})
+	if want := "ProxyCommand='/bin/gregale' --profile 'work' sandbox session ssh --proxy %h"; err != nil || !slices.Contains(got, want) {
+		t.Errorf("--profile is lost: %q, %v", got, err)
+	}
+}
+
+// A user who forwards their agent to every host must not forward it to a
+// sandbox, whose code could then use their keys.
+func TestSandboxSSHConfigForwardsNoAgent(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh on this computer")
+	}
+	t.Setenv("HOME", t.TempDir())
+	config, err := main.WriteSandboxSSHFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(own, []byte("Host *\n  ForwardAgent yes\n  ForwardX11 yes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := main.IncludeSandboxSSHConfig(own, config); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("ssh", "-G", "-F", own, sessionID+".gregale").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{"\nforwardagent no\n", "\nforwardx11 no\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in %s", want, out)
 		}
 	}
 }
