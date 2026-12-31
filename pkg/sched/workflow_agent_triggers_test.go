@@ -182,6 +182,23 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	issues, err := api.NewAgentIssueTrigger("triage", 1, "octo/api", []string{"opened"}, api.AgentIssueFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueData, err := json.Marshal(api.GitHubIssueEvent{Action: "opened", InstallationID: 7, Repository: api.GitHubEventRepository{ID: 1, FullName: "octo/api", DefaultBranch: "main"},
+		Issue: api.GitHubEventIssue{Number: 42, Title: "Broken", Body: request, State: "open", Author: "ada"}, ByMember: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := api.NewAgentPushTrigger("triage", 1, "octo/api", []string{"main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushData, err := json.Marshal(api.GitHubPushEvent{InstallationID: 7, Repository: api.GitHubEventRepository{ID: 1, FullName: "octo/api"}, Branch: "main", HeadSHA: head})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// What looks like a template in the file's inputs reaches the agent as
 	// written, with a checkout too.
 	schedule, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * *", "", "", json.RawMessage(`{"note":"{{input.id}}"}`), main)
@@ -203,6 +220,9 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 			"data": map[string]any{"deal": map[string]any{"id": 7.0}}}},
 		{event, api.IssueEventSource, "issue.created", json.RawMessage(`{"issue_id":"i-1"}`), map[string]any{"event_id": "evt-1", "event_type": "issue.created",
 			"event_source": api.IssueEventSource, "data": map[string]any{"issue_id": "i-1"}}},
+		{issues, api.GitHubEventSource, "issues.opened", issueData, map[string]any{"action": "opened", "repository": "octo/api", "number": 42.0,
+			"title": "Broken", "body": request, "author": "ada"}},
+		{push, api.GitHubEventSource, api.GitHubPushAutomationEventType, pushData, map[string]any{"repository": "octo/api", "branch": "main", "head_sha": head}},
 		{schedule, "", api.AgentTriggerSchedule, nil, map[string]any{"note": "{{input.id}}"}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -235,10 +255,19 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 				*a.Prompt != "@ada asked this in a comment on the pull request:\n\n"+request) {
 				t.Fatalf("follow up %v, prompt %v", a.FollowUp, a.Prompt)
 			}
-			if fixed := tc.trigger.Kind == api.AgentTriggerSchedule || tc.trigger.Kind == api.AgentTriggerEvent; fixed && (a.Checkout == nil || a.Checkout.Branch != "main" || a.Checkout.Commit != "") {
+			if tc.kind == api.GitHubPushAutomationEventType {
+				if a.GitHub != nil || a.Checkout == nil || a.Checkout.Commit != head || a.Checkout.Branch != "main" {
+					t.Fatalf("push: github %+v checkout %+v", a.GitHub, a.Checkout)
+				}
+				return
+			}
+			if tc.kind == "issues.opened" && (a.GitHub == nil || a.GitHub.Number != 42) {
+				t.Fatalf("issue: github %+v", a.GitHub)
+			}
+			if fixed := tc.kind == "issues.opened" || tc.trigger.Kind == api.AgentTriggerSchedule || tc.trigger.Kind == api.AgentTriggerEvent; fixed && (a.Checkout == nil || a.Checkout.Branch != "main" || a.Checkout.Commit != "") {
 				t.Fatalf("checkout %+v", a.Checkout)
 			}
-			if github := tc.trigger.Kind == api.AgentTriggerGitHub; github != (a.GitHub != nil) || github && (a.GitHub.Number != 42 || a.Checkout.Commit != head) {
+			if github := tc.trigger.Kind == api.AgentTriggerGitHub && tc.kind != "issues.opened"; tc.kind != "issues.opened" && (github != (a.GitHub != nil) || github && (a.GitHub.Number != 42 || a.Checkout.Commit != head)) {
 				t.Fatalf("github %+v checkout %+v", a.GitHub, a.Checkout)
 			}
 		})

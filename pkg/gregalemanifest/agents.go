@@ -121,13 +121,15 @@ type AgentTriggerConfig struct {
 	Timezone string         `yaml:"timezone,omitempty"`
 	Overlap  string         `yaml:"overlap,omitempty"`
 	Inputs   map[string]any `yaml:"inputs,omitempty"`
-	// GitHub is pull_request, for the Actions of Repository, or comment, for
-	// "@gregale <agent> <request>" on its pull requests. Pull requests from
-	// forks are ignored unless Forks is set.
+	// GitHub is pull_request or issues, for the Actions of Repository; push,
+	// for its Branches; or comment, for "@gregale <agent> <request>" on its
+	// pull requests. Pull requests from forks are ignored unless Forks is
+	// set, and issues of people without a role in it unless Outsiders is.
 	GitHub     string   `yaml:"github,omitempty"`
 	Repository string   `yaml:"repository,omitempty"`
 	Actions    []string `yaml:"actions,omitempty"`
 	Forks      bool     `yaml:"forks,omitempty"`
+	Outsiders  bool     `yaml:"outsiders,omitempty"`
 	// Branches (the base), Labels and Authors each need one value that
 	// matches the pull request. SkipDrafts leaves drafts out.
 	Branches   []string `yaml:"branches,omitempty"`
@@ -312,7 +314,7 @@ func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
 	for i, t := range a.Triggers {
 		kind, err := t.kind()
 		if err == nil {
-			err = a.feedsItself(&t)
+			err = errors.Join(a.feedsItself(&t), a.canDeliver(&t))
 		}
 		if err == nil {
 			kinds[kind]++
@@ -332,7 +334,7 @@ func (a *AgentConfig) AgentTriggers() ([]api.AgentTrigger, error) {
 // nothing.
 func (t *AgentTriggerConfig) kind() (string, error) {
 	schedule := t.Timezone != "" || t.Overlap != "" || t.Inputs != nil
-	github := t.Repository != "" || t.Actions != nil || t.Forks || t.Branches != nil || t.Labels != nil || t.Authors != nil || t.SkipDrafts
+	github := t.Repository != "" || t.Actions != nil || t.Forks || t.Outsiders || t.Branches != nil || t.Labels != nil || t.Authors != nil || t.SkipDrafts
 	events, filter := t.Events != nil, t.Filter != nil
 	kind := ""
 	for name, set := range map[string]bool{api.AgentTriggerSchedule: t.Schedule != "", api.AgentTriggerGitHub: t.GitHub != "",
@@ -350,7 +352,7 @@ func (t *AgentTriggerConfig) kind() (string, error) {
 	case kind == api.AgentTriggerSchedule && (github || events || filter):
 		return "", errors.New("a schedule takes only timezone, overlap, inputs and checkout")
 	case kind == api.AgentTriggerGitHub && (schedule || events || filter || t.Checkout != ""):
-		return "", errors.New("a github trigger takes only repository, actions, forks, branches, labels, authors and skip_drafts")
+		return "", errors.New("a github trigger takes only repository, actions, forks, outsiders, branches, labels, authors and skip_drafts")
 	case kind == api.AgentTriggerWebhook && (schedule || github || filter):
 		return "", errors.New("a webhook trigger takes only events and checkout")
 	case kind == api.AgentTriggerEvent && (schedule || github):
@@ -373,7 +375,22 @@ func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigg
 	switch kind {
 	case api.AgentTriggerGitHub:
 		only := api.AgentPullRequestFilter{Forks: t.Forks, Branches: t.Branches, Labels: t.Labels, Authors: t.Authors, SkipDrafts: t.SkipDrafts}
+		pullRequest := t.GitHub == "pull_request" || t.GitHub == "comment"
+		switch {
+		case !pullRequest && (t.Forks || t.SkipDrafts):
+			return api.AgentTrigger{}, errors.New("forks and skip_drafts are for pull requests")
+		case t.GitHub != "issues" && t.Outsiders:
+			return api.AgentTrigger{}, errors.New("outsiders is for issues; use forks for pull requests")
+		case t.GitHub == "issues" && t.Branches != nil:
+			return api.AgentTrigger{}, errors.New("an issue has no branches")
+		case t.GitHub == "push" && (t.Actions != nil || t.Labels != nil || t.Authors != nil):
+			return api.AgentTrigger{}, errors.New("a push trigger takes only repository and branches")
+		}
 		switch t.GitHub {
+		case "issues":
+			return api.NewAgentIssueTrigger(agent, n, t.Repository, t.Actions, api.AgentIssueFilter{Outsiders: t.Outsiders, Labels: t.Labels, Authors: t.Authors})
+		case "push":
+			return api.NewAgentPushTrigger(agent, n, t.Repository, t.Branches)
 		case "pull_request":
 			return api.NewAgentPullRequestTrigger(agent, n, t.Repository, t.Actions, only)
 		case "comment":
@@ -382,7 +399,7 @@ func (t *AgentTriggerConfig) generate(agent, kind string, n int) (api.AgentTrigg
 			}
 			return api.NewAgentCommentTrigger(agent, n, t.Repository, only)
 		}
-		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request or comment", t.GitHub)
+		return api.AgentTrigger{}, fmt.Errorf("github %q must be pull_request, comment, issues or push", t.GitHub)
 	case api.AgentTriggerWebhook:
 		return api.NewAgentWebhookTrigger(agent, n, t.Webhook, t.Events, checkout)
 	case api.AgentTriggerEvent:
@@ -409,6 +426,23 @@ func jsonObject(field string, object map[string]any) (json.RawMessage, error) {
 		return nil, fmt.Errorf("%s: %w", field, err)
 	}
 	return raw, nil
+}
+
+// canDeliver refuses a push or event trigger whose runs could never deliver:
+// each of them would fail when it starts.
+func (a *AgentConfig) canDeliver(t *AgentTriggerConfig) error {
+	if t.Event == "" && t.GitHub != "push" {
+		return nil
+	}
+	for _, d := range a.Deliver {
+		if api.AgentDeliveryNeedsGitHubTarget(d.Type) {
+			return fmt.Errorf("a %s delivery needs an issue or a pull request, which this trigger has not; use another agent", d.Type)
+		}
+		if d.Type == api.AgentDeliveryGitHubPullRequest && t.GitHub == "" && t.Checkout == "" {
+			return fmt.Errorf("a %s delivery needs a checkout", d.Type)
+		}
+	}
+	return nil
 }
 
 // feedsItself refuses a storage trigger that the agent's own bucket delivery

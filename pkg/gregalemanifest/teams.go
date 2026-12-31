@@ -135,8 +135,8 @@ func (t *TeamConfig) triggers() ([]api.AgentTrigger, error) {
 			c.Overlap = ""
 		}
 		kind, err := c.kind()
-		if err == nil && c.GitHub == "comment" {
-			err = errors.New("github must be pull_request; a comment starts an agent, not a team")
+		if err == nil && c.GitHub != "" && c.GitHub != "pull_request" {
+			err = errors.New("github must be pull_request; other GitHub events start an agent, not a team")
 		}
 		if err == nil && c.Checkout != "" {
 			err = errors.New("a team's trigger takes no checkout; a github trigger gives its runs the pull request")

@@ -420,13 +420,11 @@ func validCheckout(in api.AgentCheckout) (agentstore.Checkout, *api.Problem) {
 	commit := strings.ToLower(in.Commit)
 	owner, name, _ := strings.Cut(in.Repository, "/")
 	switch {
-	case in.Branch != "" && in.Commit != "":
-		return agentstore.Checkout{}, api.ErrValidation("checkout takes a commit or a branch, not both")
 	case in.Branch != "" && !api.ValidAgentCheckoutBranch(in.Branch):
 		return agentstore.Checkout{}, api.ErrValidation("checkout.branch must be the name of a branch, such as main")
 	case !repository.MatchString(in.Repository) || owner == "." || owner == ".." || name == "." || name == "..":
 		return agentstore.Checkout{}, api.ErrValidation("checkout.repository must be a GitHub repository as owner/name")
-	case in.Branch == "" && !commitSHA.MatchString(commit):
+	case (in.Branch == "" || in.Commit != "") && !commitSHA.MatchString(commit):
 		return agentstore.Checkout{}, api.ErrValidation("checkout.commit must be a full 40-character commit SHA; or give checkout.branch")
 	case in.InstallationID < 0:
 		return agentstore.Checkout{}, api.ErrValidation("checkout.installation_id must be a GitHub installation ID, or omitted")

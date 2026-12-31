@@ -196,7 +196,7 @@ func TestTeamTriggerRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"two kinds":              {withTriggers(`{schedule: "0 * * * *", webhook: crm}`), "triggers[0]"},
 		"no kind":                {withTriggers(`{overlap: skip}`), "triggers[0]"},
-		"comment":                {withTriggers(`{github: comment, repository: acme/app}`), "a comment starts an agent, not a team"},
+		"comment":                {withTriggers(`{github: comment, repository: acme/app}`), "other GitHub events start an agent, not a team"},
 		"replace of a schedule":  {withTriggers(`{schedule: "0 * * * *", overlap: replace}`), "triggers[0]"},
 		"replace of a webhook":   {withTriggers(`{webhook: crm, overlap: replace}`), "only a github trigger can replace"},
 		"unknown overlap":        {withTriggers(`{webhook: crm, overlap: queue}`), "must be skip, replace or allow"},

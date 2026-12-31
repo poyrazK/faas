@@ -111,6 +111,40 @@ func TestAgentEventTrigger(t *testing.T) {
 	}
 }
 
+// adr: 20261231160000 §5 — issues start an agent for people with a role in the
+// repository, unless the trigger lets others in, and pushes for named branches.
+func TestAgentIssueAndPushTriggers(t *testing.T) {
+	members, err := api.NewAgentIssueTrigger("solver", 1, "acme/shop", []string{"opened", "labeled"}, api.AgentIssueFilter{Labels: []string{"agent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	anyone, err := api.NewAgentIssueTrigger("solver", 2, "acme/shop", []string{"opened"}, api.AgentIssueFilter{Outsiders: true, Authors: []string{"ada"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := api.NewAgentPushTrigger("solver", 3, "acme/shop", []string{"main", "release/*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		trigger api.AgentTrigger
+		filter  string
+		types   []string
+	}{
+		{members, `{"data":{"by_member":true,"new_labels":{"$has":{"$or":["agent"]}},"repository":{"full_name":"acme/shop"}}}`, []string{"issues.labeled", "issues.opened"}},
+		{anyone, `{"data":{"issue":{"author":{"$or":["ada"]}},"repository":{"full_name":"acme/shop"}}}`, []string{"issues.opened"}},
+		{push, `{"data":{"branch":{"$or":["main",{"$prefix":"release/"}]},"repository":{"full_name":"acme/shop"}}}`, []string{"push.created"}},
+	} {
+		w := tc.trigger.Workflow
+		if string(w.Trigger.Filter) != tc.filter || !slices.Equal(tc.trigger.EventTypes, tc.types) {
+			t.Errorf("%s: %v %s", w.Name, tc.trigger.EventTypes, w.Trigger.Filter)
+		}
+		if _, err := api.ValidateWorkflowDAG(w, api.PlanHobby); err != nil {
+			t.Errorf("%s: %v", w.Name, err)
+		}
+	}
+}
+
 func TestParseAgentCheckoutBranch(t *testing.T) {
 	if got, err := api.ParseAgentCheckoutBranch("acme/shop@release/2.1"); err != nil || got.Repository != "acme/shop" || got.Branch != "release/2.1" {
 		t.Errorf("checkout %+v %v", got, err)

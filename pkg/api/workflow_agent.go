@@ -133,13 +133,10 @@ func (in *WorkflowAgentRunInput) Validate() error {
 	return nil
 }
 
-// validRevision reports a checkout that names exactly one of a full commit SHA
-// and a branch.
+// validRevision reports a checkout with a full commit SHA, a branch, or both.
 func (c *AgentCheckout) validRevision() bool {
-	if c.Branch != "" {
-		return c.Commit == "" && ValidAgentCheckoutBranch(c.Branch)
-	}
-	return agentCommit.MatchString(c.Commit)
+	return (c.Commit != "" || c.Branch != "") && (c.Commit == "" || agentCommit.MatchString(c.Commit)) &&
+		(c.Branch == "" || ValidAgentCheckoutBranch(c.Branch))
 }
 
 // ValidAgentCheckoutBranch reports a branch name a checkout may ask for. It

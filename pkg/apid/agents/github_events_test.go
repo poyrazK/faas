@@ -26,6 +26,14 @@ type fakeGitHubEventStore struct {
 	accepted      map[string][]byte
 	acceptErr     error
 	calls         int
+	heard         string // the event type a workflow starts from
+}
+
+func (f *fakeGitHubEventStore) ListMatchingEventWorkflows(_ context.Context, accountID, source, eventType, _ string, _ int) ([]state.PublishedEventRecipient, error) {
+	if accountID == gitHubEventAccount && source == api.GitHubEventSource && eventType == f.heard {
+		return []state.PublishedEventRecipient{{}}, nil
+	}
+	return nil, nil
 }
 
 func (f *fakeGitHubEventStore) AccountIDByGitHubInstallation(_ context.Context, id int64) (string, error) {
@@ -280,6 +288,31 @@ func TestGitHubEventsPush(t *testing.T) {
 
 // adr: 20261225190000 — a request to an agent is published once, and starts
 // neither subscriptions nor what watches pull request activity.
+// adr: 20261231160000 §5 — an issue or a push is stored only when a workflow
+// starts from it.
+func TestGitHubEventsAutomation(t *testing.T) {
+	const push = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},"branch":"main","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	const issue = `{"action":"opened","installation_id":7,"repository":{"id":42,"full_name":"octo/api","default_branch":"main","private":false},` +
+		`"issue":{"number":9,"title":"Broken","body":"","state":"open","author":"ada"},"by_member":true}`
+	for eventType, data := range map[string]string{api.GitHubPushAutomationEventType: push, "issues.opened": issue} {
+		for _, heard := range []string{"", eventType} {
+			store := newFakeGitHubEventStore(state.AccountActive)
+			store.heard = heard
+			events := agents.GitHubEvents{Store: store, Allowed: func(state.Account) bool { return true }}
+			result, err := events.Automation(t.Context(), gitHubEventDelivery, 7, eventType, []byte(data))
+			if want := heard != ""; err != nil || result.Published != want || (len(store.accepted) == 1) != want {
+				t.Errorf("%s heard by %q: %+v %v", eventType, heard, result, err)
+			}
+		}
+	}
+	events := agents.GitHubEvents{Store: newFakeGitHubEventStore(state.AccountActive), Allowed: func(state.Account) bool { return true }}
+	for eventType, data := range map[string]string{"issues.labeled": issue, api.GitHubPushAutomationEventType: issue} {
+		if _, err := events.Automation(t.Context(), gitHubEventDelivery, 7, eventType, []byte(data)); !errors.Is(err, api.ErrGitHubEventInvalid) {
+			t.Errorf("%s with other data: %v", eventType, err)
+		}
+	}
+}
+
 func TestGitHubEventsComment(t *testing.T) {
 	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},` +
 		`"pull_request":{"number":42,"title":"Fix","state":"open","draft":false,"merged":false,"fork":false,` +

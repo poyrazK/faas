@@ -14,6 +14,10 @@ const GitHubCheckRerunEventType = "check.rerequested"
 // re-run it only reaches sandbox jobs and is not published.
 const GitHubPushEventType = "push"
 
+// GitHubPushAutomationEventType is a push to a branch that workflows start
+// from. It is published (ADR-20261231160000 §5).
+const GitHubPushAutomationEventType = "push.created"
+
 // GitHubPushEvent names a branch's new head commit.
 type GitHubPushEvent struct {
 	InstallationID int64                 `json:"installation_id"`

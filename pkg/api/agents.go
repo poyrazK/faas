@@ -194,7 +194,8 @@ type AgentRunDelivery struct {
 }
 
 // AgentCheckout asks for a repository's tree at one commit, or at the head of
-// Branch when the run starts, which becomes its commit. It is unpacked at
+// Branch when the run starts, which becomes its commit. With both, Branch is
+// where a pull request with the run's changes goes. It is unpacked at
 // /input/repo in the run's VM with no history and no credentials (ADR-20261027090010
 // §3). The account's GitHub installation fetches it; InstallationID 0 takes
 // the account's most recent installation.

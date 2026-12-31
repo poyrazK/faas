@@ -98,7 +98,7 @@ func TestWorkflowAgentRunInputValidate(t *testing.T) {
 		"array inputs":  {Inputs: json.RawMessage(`[1]`)},
 		"nul inputs":    {Inputs: json.RawMessage(`{"a":"\u0000"}`)},
 		"long prompt":   {Prompt: &prompt},
-		"commit+branch": {Checkout: &AgentCheckout{Repository: "acme/app", Commit: commit, Branch: "main"}},
+		"bad branch":    {Checkout: &AgentCheckout{Repository: "acme/app", Commit: commit, Branch: "a..b"}},
 		"no revision":   {Checkout: &AgentCheckout{Repository: "acme/app"}},
 		"short commit":  {Checkout: &AgentCheckout{Repository: "acme/app", Commit: "abc"}},
 		"path repo":     {Checkout: &AgentCheckout{Repository: "acme/../x", Commit: commit}},

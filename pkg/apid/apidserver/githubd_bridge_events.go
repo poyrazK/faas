@@ -34,6 +34,8 @@ func (b *githubdBridge) PublishGitHubEvent(ctx context.Context, req *githubdpb.P
 		result, err = events.Push(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetData())
 	case api.GitHubPullRequestCommentEventType:
 		result, err = events.Comment(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetData())
+	case api.GitHubPushAutomationEventType, api.GitHubIssueEventPrefix + "opened", api.GitHubIssueEventPrefix + "reopened", api.GitHubIssueEventPrefix + "labeled":
+		result, err = events.Automation(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetEventType(), req.GetData())
 	default:
 		result, err = events.Publish(ctx, req.GetDeliveryId(), req.GetInstallationId(), req.GetEventType(), req.GetData())
 	}

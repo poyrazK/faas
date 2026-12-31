@@ -35,6 +35,7 @@ var ErrGitHubEventConflict = errors.New("github event: delivery already publishe
 type GitHubEventStore interface {
 	state.GitHubEventStore
 	AccountByID(ctx context.Context, id string) (state.Account, error)
+	ListMatchingEventWorkflows(ctx context.Context, accountID, source, eventType, after string, limit int) ([]state.PublishedEventRecipient, error)
 }
 
 // GitHubEvents publishes githubd's forwarded deliveries.
@@ -111,6 +112,38 @@ func (g *GitHubEvents) Comment(ctx context.Context, deliveryID string, installat
 			published = err == nil
 			return err
 		})
+	result.Published, result.Duplicate = published, duplicate
+	return result, err
+}
+
+// Automation publishes an issue or a push when a workflow of the account starts
+// from it. Busy repositories send many that nobody waits for.
+func (g *GitHubEvents) Automation(ctx context.Context, deliveryID string, installationID int64, eventType string, data []byte) (GitHubEventResult, error) {
+	var event any
+	var check func() (int64, error)
+	if eventType == api.GitHubPushAutomationEventType {
+		push := &api.GitHubPushEvent{}
+		event, check = push, func() (int64, error) { return push.InstallationID, push.Validate() }
+	} else {
+		issue := &api.GitHubIssueEvent{}
+		event, check = issue, func() (int64, error) {
+			err := issue.Validate()
+			if err == nil && issue.Type() != eventType {
+				err = fmt.Errorf("%w: data does not match the event type", api.ErrGitHubEventInvalid)
+			}
+			return issue.InstallationID, err
+		}
+	}
+	published, duplicate := false, false
+	result, err := g.handOver(ctx, deliveryID, installationID, data, event, check, func(acct state.Account) error {
+		heard, err := g.Store.ListMatchingEventWorkflows(ctx, acct.ID, api.GitHubEventSource, eventType, "", 1)
+		if err != nil || len(heard) == 0 {
+			return err
+		}
+		duplicate, err = g.accept(ctx, acct.ID, deliveryID, eventType, event)
+		published = err == nil
+		return err
+	})
 	result.Published, result.Duplicate = published, duplicate
 	return result, err
 }
