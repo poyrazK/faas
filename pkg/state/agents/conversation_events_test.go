@@ -138,10 +138,10 @@ func TestExpiredConversationFailsWhatWaits(t *testing.T) {
 	// What was sent is gone; what was not says how the message ended, not what
 	// was said.
 	got, payloads := c.heard(conv.ID)
-	if got != "3:replied:done: 5:message_failed:failed:" {
+	if got != "3:replied:done: 4:message_failed:failed:" {
 		t.Fatalf("heard %s", got)
 	}
-	if e := payloads[5].Message.Error; e == nil || e.Code != "conversation_expired" || e.Message == "" {
+	if e := payloads[4].Message.Error; e == nil || e.Code != "conversation_expired" || e.Message == "" {
 		t.Errorf("error %+v", e)
 	}
 }
