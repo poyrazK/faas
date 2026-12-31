@@ -16,7 +16,8 @@ import (
 const (
 	// EdgeWAFReviewLikelyFalsePositive: a documented false positive
 	// (api.EdgeWAFKnownFalsePositive) sent as real users send it, and not
-	// shell commands (ADR-831 amendment 29). Spread across clients alone is not
+	// shell commands unless all are in one body or query field (ADR-831
+	// amendments 29 and 30). Spread across clients alone is not
 	// enough (ADR-831 amendment 21).
 	EdgeWAFReviewLikelyFalsePositive = "likely_false_positive"
 	// EdgeWAFReviewLikelyAttack: most detections came from clients flagged
@@ -42,8 +43,8 @@ type EdgeWAFReviewResponse struct {
 	Groups    []EdgeWAFReviewGroup `json:"groups"`
 }
 
-// EdgeWAFReviewGroup is one edge rule's detections by one CRS rule on one
-// path. Path is the request path with id-like segments (numbers, UUIDs,
+// EdgeWAFReviewGroup is one edge rule's detections by one CRS rule in one
+// field on one path. Path is the request path with id-like segments (numbers, UUIDs,
 // long hex or tokens) read as {id}, so /orders/17 and /orders/18 group
 // together. Clients counts distinct client IPs; TopClientPercent is the
 // share of the group's detections from its busiest client, and
@@ -53,19 +54,25 @@ type EdgeWAFReviewResponse struct {
 // traffic this CRS rule flags (docs/security.md), and Excluded reports that
 // the rule excludes it now.
 type EdgeWAFReviewGroup struct {
-	RuleID           string `json:"rule_id"`
-	RuleName         string `json:"rule_name,omitempty"`
-	RuleMode         string `json:"rule_mode,omitempty"`
-	CRSRuleID        int    `json:"crs_rule_id"`
-	Category         string `json:"category"`
-	Path             string `json:"path"`
-	Events           int    `json:"events"`
-	Detected         int    `json:"detected"`
-	Warned           int    `json:"warned"`
-	Blocked          int    `json:"blocked"`
-	Clients          int    `json:"clients"`
-	TopClientPercent int    `json:"top_client_percent"`
-	ScannerPercent   int    `json:"scanner_percent"`
+	RuleID    string `json:"rule_id"`
+	RuleName  string `json:"rule_name,omitempty"`
+	RuleMode  string `json:"rule_mode,omitempty"`
+	CRSRuleID int    `json:"crs_rule_id"`
+	Category  string `json:"category"`
+	Path      string `json:"path"`
+	// Field is the one request field every detection of the group matched
+	// (ARGS:json.body), or empty when a detection matched several or none
+	// is named. SuggestedExclusion is the exclusion limited to that field
+	// and path (ADR-831 amendment 30); absent when either is not known.
+	Field              string                 `json:"field,omitempty"`
+	SuggestedExclusion *EdgeWAFFieldExclusion `json:"suggested_exclusion,omitempty"`
+	Events             int                    `json:"events"`
+	Detected           int                    `json:"detected"`
+	Warned             int                    `json:"warned"`
+	Blocked            int                    `json:"blocked"`
+	Clients            int                    `json:"clients"`
+	TopClientPercent   int                    `json:"top_client_percent"`
+	ScannerPercent     int                    `json:"scanner_percent"`
 	// Networks counts the distinct /24 (IPv6 /48) networks of the group's
 	// clients; OtherSignatureClients how many of them also tripped a CRS
 	// rule outside the catalog, or catalog rules of another kind (SQL text,
@@ -87,13 +94,17 @@ type EdgeWAFReviewGroup struct {
 type EdgeWAFExclusionsRequest struct {
 	Add    []int `json:"add,omitempty"`
 	Remove []int `json:"remove,omitempty"`
+	// AddFields and RemoveFields change exclude_fields (ADR-831 amendment
+	// 30): the CRS rule stays on for every other field and path.
+	AddFields    []EdgeWAFFieldExclusion `json:"add_fields,omitempty"`
+	RemoveFields []EdgeWAFFieldExclusion `json:"remove_fields,omitempty"`
 }
 
 // Validate checks every ID names a CRS rule and that the request changes
-// something.
-func (r EdgeWAFExclusionsRequest) Validate() *Problem {
-	if len(r.Add) == 0 && len(r.Remove) == 0 {
-		return ErrValidation("add or remove at least one CRS rule ID")
+// something, and normalizes its field exclusions.
+func (r *EdgeWAFExclusionsRequest) Validate() *Problem {
+	if len(r.Add) == 0 && len(r.Remove) == 0 && len(r.AddFields) == 0 && len(r.RemoveFields) == 0 {
+		return ErrValidation("add or remove at least one CRS rule ID or field exclusion")
 	}
 	for _, id := range r.Add {
 		if slices.Contains(r.Remove, id) {
@@ -111,7 +122,40 @@ func (r EdgeWAFExclusionsRequest) Validate() *Problem {
 			}
 		}
 	}
+	return r.validateFields()
+}
+
+func (r *EdgeWAFExclusionsRequest) validateFields() *Problem {
+	for _, xs := range [][]EdgeWAFFieldExclusion{r.AddFields, r.RemoveFields} {
+		if len(xs) > MaxEdgeWAFExcludedFields {
+			return ErrValidation("at most " + strconv.Itoa(MaxEdgeWAFExcludedFields) + " field exclusions per request")
+		}
+		for i := range xs {
+			if p := xs[i].validate(); p != nil {
+				return p
+			}
+		}
+	}
+	for _, x := range r.AddFields {
+		if slices.Contains(r.RemoveFields, x) {
+			return ErrValidation("CRS rule " + strconv.Itoa(x.RuleID) + " on " + x.Field + " is in both add_fields and remove_fields")
+		}
+	}
 	return nil
+}
+
+// ExcludeCommand is the CLI command that applies g's narrowest known
+// exclusion: its field and path, or the CRS rule for the whole WAF rule.
+// Path and field come from requests, so they are quoted for a shell.
+func (g EdgeWAFReviewGroup) ExcludeCommand() string {
+	cmd := "gregale edge rule waf update " + g.RuleID + " --add " + strconv.Itoa(g.CRSRuleID)
+	if x := g.SuggestedExclusion; x != nil {
+		cmd += " --field " + shellQuoteArg(x.Field)
+		if x.Path != "" {
+			cmd += " --path " + shellQuoteArg(x.Path)
+		}
+	}
+	return cmd
 }
 
 // EdgeWAFRuleCategory is the attack category of a CRS rule, from the rule

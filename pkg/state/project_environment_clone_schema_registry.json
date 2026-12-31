@@ -149,6 +149,20 @@
     "kind": "operational"
   },
   {
+    "table": "deployment_migration_checks",
+    "columns": [
+      "accepted",
+      "baseline_id",
+      "created_at",
+      "deployment_id",
+      "file_hashes",
+      "findings",
+      "policy",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_note_summaries",
     "columns": [
       "account_id",

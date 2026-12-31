@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -17,7 +18,8 @@ func wafStateRule(id string, priority int, path string, action *state.EdgeRuleWA
 }
 
 func TestCompileWAFRules(t *testing.T) {
-	valid := &state.EdgeRuleWAFAction{Mode: "observe", ParanoiaLevel: 2, AnomalyThreshold: 8, ExcludeRuleIDs: []int{942100}, InspectBodyBytes: 32768}
+	valid := &state.EdgeRuleWAFAction{Mode: "observe", ParanoiaLevel: 2, AnomalyThreshold: 8, ExcludeRuleIDs: []int{942100}, InspectBodyBytes: 32768,
+		ExcludeFields: []api.EdgeWAFFieldExclusion{{RuleID: 932230, Field: "ARGS:json.body", Path: "/api/posts"}}}
 	disabled := wafStateRule("disabled", 0, "/*", valid)
 	disabled.Enabled = false
 	otherKind := wafStateRule("other", 1, "/*", valid)
@@ -42,6 +44,9 @@ func TestCompileWAFRules(t *testing.T) {
 	first := rules[0]
 	if first.Mode != "observe" || first.ParanoiaLevel != 2 || first.AnomalyThreshold != 8 || first.InspectBodyBytes != 32768 || !slices.Equal(first.ExcludeRuleIDs, []int{942100}) {
 		t.Errorf("first = %+v, want stored scoring values", first)
+	}
+	if !slices.Equal(first.ExcludeFields, valid.ExcludeFields) {
+		t.Errorf("exclude_fields = %+v, want %+v", first.ExcludeFields, valid.ExcludeFields)
 	}
 	// A row written without effective values compiles with the defaults
 	// apid would have stored.

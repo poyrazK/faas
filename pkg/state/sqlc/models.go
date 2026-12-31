@@ -8189,6 +8189,17 @@ type DeploymentMcpTaskMigrationOverride struct {
 	UsedAt       pgtype.Timestamptz
 }
 
+type DeploymentMigrationCheck struct {
+	DeploymentID pgtype.UUID
+	BaselineID   pgtype.UUID
+	Status       string
+	Policy       string
+	Accepted     bool
+	FileHashes   []string
+	Findings     []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
 type DeploymentOpenapiDoc struct {
 	DeploymentID pgtype.UUID
 	AccountID    pgtype.UUID

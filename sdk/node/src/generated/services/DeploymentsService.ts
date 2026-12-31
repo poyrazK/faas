@@ -92,6 +92,7 @@ import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditR
 import type { ListReleaseApprovalsResponse } from '../models/ListReleaseApprovalsResponse.js';
 import type { ListReleaseFreezesResponse } from '../models/ListReleaseFreezesResponse.js';
 import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesResponse.js';
+import type { MigrationCheck } from '../models/MigrationCheck.js';
 import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
 import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
 import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
@@ -5376,6 +5377,39 @@ export class DeploymentsService {
       },
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a release's new SQL migrations can break.
+   * Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments.
+   * @returns MigrationCheck The migration check.
+   * @throws ApiError
+   */
+  public static getMigrationCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<MigrationCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/migration-check',
+      path: {
+        'id': id,
+      },
+      errors: {
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
