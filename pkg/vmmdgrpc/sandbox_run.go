@@ -2286,7 +2286,7 @@ func (s *Server) copyGuestFile(ctx context.Context, wake fcvm.SandboxWakeRequest
 	if !ok || s.sandboxStorage == nil {
 		return 0
 	}
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return 0
 	}

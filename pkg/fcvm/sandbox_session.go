@@ -10,10 +10,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -51,7 +53,13 @@ func (v *JailerVMM) dialSandboxWithin(ctx context.Context, instance string, with
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: dial sandbox vsock uds %s: %w", sock, err)
 	}
-	if err := completeVsockConnectWithin(ctx, conn, sandboxproto.VsockPort, within); err != nil {
+	// The handshake heeds ctx's deadline but not its cancellation.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	err = completeVsockConnectWithin(ctx, conn, sandboxproto.VsockPort, within)
+	if !stop() && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("fcvm: sandbox connect: %w", err)
 	}
@@ -76,6 +84,67 @@ func (m *Manager) DialSandboxSession(ctx context.Context, instance, sandboxID st
 		return nil, errors.New("fcvm: the vmm cannot dial sandbox sessions")
 	}
 	return dialer.DialSandbox(ctx, instance)
+}
+
+// A patient dial gives the guest longer to accept than an ordinary one
+// (appTaskDialTimeout, which an overloaded guest misses): a little more than
+// the 2 s after which Firecracker drops a connection the guest did not
+// accept. A dropped one is tried again.
+const (
+	sandboxPatientAccept = 2500 * time.Millisecond
+	sandboxPatientStep   = 200 * time.Millisecond
+)
+
+// dialSandboxSessionWithin is one try of DialSandboxSession with the time
+// the guest has to accept.
+func (m *Manager) dialSandboxSessionWithin(ctx context.Context, instance, sandboxID string, within time.Duration) (net.Conn, error) {
+	if m == nil || sandboxID == "" {
+		return nil, ErrSandboxNotFound
+	}
+	dialer, ok := m.vmm.(interface {
+		dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error)
+	})
+	if !ok {
+		return m.DialSandboxSession(ctx, instance, sandboxID)
+	}
+	m.mu.Lock()
+	inst := m.live[instance]
+	m.mu.Unlock()
+	if inst == nil || inst.SandboxID != sandboxID {
+		return nil, ErrSandboxNotFound
+	}
+	return dialer.dialSandboxWithin(ctx, instance, within)
+}
+
+// DialSandboxSessionPatiently is DialSandboxSession for a customer's call: a
+// guest too busy to accept is tried again for api.SandboxCallConnectSec. A
+// try that fails has sent the guest no request. It gives up at once when the
+// session's VM is gone or no Firecracker listens for it. The VM must not be
+// frozen: the dial would wait on it.
+func (m *Manager) DialSandboxSessionPatiently(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, api.SandboxCallConnectSec*time.Second)
+	defer cancel()
+	var last error
+	for {
+		conn, err := m.dialSandboxSessionWithin(dialCtx, instance, sandboxID, sandboxPatientAccept)
+		if err == nil {
+			return conn, nil
+		}
+		if errors.Is(err, ErrSandboxNotFound) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if last == nil || dialCtx.Err() == nil {
+			last = err // Not the one dialCtx cut short.
+		}
+		select {
+		case <-dialCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("fcvm: sandbox guest did not accept: %w", last)
+		case <-time.After(sandboxPatientStep):
+		}
+	}
 }
 
 // SandboxWakeRequest is the machine for one sandbox session: the agent-base
@@ -911,13 +980,14 @@ func (m *Manager) RunSandboxTaskInput(ctx context.Context, instance, sandboxID s
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
-	defer cancel()
-	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	conn, err := m.DialSandboxSessionPatiently(ctx, instance, sandboxID)
 	if err != nil {
 		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
 	}
 	defer func() { _ = conn.Close() }()
+	// The command's own time starts once the guest is connected.
+	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
+	defer cancel()
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
 		if stream == sandboxproto.FrameStderr {

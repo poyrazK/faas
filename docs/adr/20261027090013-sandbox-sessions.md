@@ -1601,6 +1601,8 @@ vmmd and guest-init to use this operation. The Go client method is
   - per-command timeouts and output caps;
   - the activity signal for pausing;
   - the ADR-20261027090011 memory integral.
+
+  A call to a guest too busy to accept its connection keeps trying for `api.SandboxCallConnectSec` (added 2026-12-31). Only the connect is retried: the request is sent once, after the guest accepted. Passive watches keep one short try, since nothing holds their VM awake.
 - **guest-init:** a sandbox mode that serves many commands over vsock, with or without a pseudo-terminal. File operations and archive creation and extraction all happen inside the guest. No host component parses guest filesystems (ADR-20261027090010 §3).
 - **gatewayd-internal:** routes data-plane calls, by sandbox ID, to the owning node's vmmd, using the ADR-1037 transport.
 
