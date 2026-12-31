@@ -1437,7 +1437,9 @@ func QuotaStopProblemFor(ctx context.Context, store any, acct state.Account) *ap
 	if !ok {
 		return nil
 	}
-	if quota, err := reader.QuotaSuspended(ctx, acct.ID); err != nil || !quota {
+	// A failed read answers as no quota stop: the caller keeps the general
+	// suspension answer, which is still a correct refusal.
+	if quota, _ := reader.QuotaSuspended(ctx, acct.ID); !quota {
 		return nil
 	}
 	return QuotaStoppedProblem()
