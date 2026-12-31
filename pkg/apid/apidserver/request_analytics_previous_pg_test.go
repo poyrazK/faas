@@ -41,8 +41,18 @@ func TestRequestAnalyticsPreviousCountsItsUnlistedRequests(t *testing.T) {
 	if err = store.AddRequestAnalyticsRollups(t.Context(), rows, []state.RequestAnalyticsCoverage{{AppID: uuid.MustParse(app.ID), CoveredSince: now.Add(-4 * time.Hour)}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := apidserver.RequestAnalyticsPreviousForTest(t.Context(), store, app, acct, from, now, "DE")
+	got, err := apidserver.RequestAnalyticsPreviousForTest(t.Context(), store, app, acct, from, now, "DE", nil)
 	if err != nil || got == nil || got.Requests != 20 || got.UnlistedRequests != 7 {
 		t.Fatalf("previous = %+v, %v; want 20 requests, 7 unlisted", got, err)
+	}
+	// Folded requests may be the missing country's: its count is unknown, not 0.
+	for _, tc := range []struct {
+		country string
+		known   bool
+	}{{"DE", true}, {"FR", false}} {
+		groups := []api.RequestAnalyticsGroup{{Value: tc.country}}
+		if _, err := apidserver.RequestAnalyticsPreviousForTest(t.Context(), store, app, acct, from, now, tc.country, groups); err != nil || (groups[0].Previous != nil) != tc.known {
+			t.Fatalf("%s: previous = %+v, %v; want known %v", tc.country, groups[0].Previous, err, tc.known)
+		}
 	}
 }

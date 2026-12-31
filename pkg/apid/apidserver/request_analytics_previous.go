@@ -52,6 +52,9 @@ func (s *server) attachRequestAnalyticsPrevious(ctx context.Context, app state.A
 		return nil, err
 	}
 	index := analyticsrollup.IndexPreviousGroups(got.groups)
+	if got.unlisted > 0 {
+		index.MarkFolded()
+	}
 	for i := range groups {
 		if groups[i].Value == analyticsrollup.OtherDimension {
 			continue

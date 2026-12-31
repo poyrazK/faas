@@ -2879,14 +2879,14 @@ func RequestAnalyticsResponseForTest(ctx context.Context, store state.Store, app
 }
 
 // RequestAnalyticsPreviousForTest reads the previous period of a window that
-// keeps one country.
-func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string) (*api.RequestAnalyticsPreviousPeriod, error) {
+// keeps one country and sets the groups' Previous.
+func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string, groups []api.RequestAnalyticsGroup) (*api.RequestAnalyticsPreviousPeriod, error) {
 	filter, err := analyticsrollup.ParseValueFilter(country, "")
 	if err != nil {
 		return nil, err
 	}
 	window := requestAnalyticsWindow{From: from, Until: until, AsOf: until, Value: filter}
-	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, nil)
+	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, groups)
 }
 
 var KeyApprovalCategories = keyApprovalCategories

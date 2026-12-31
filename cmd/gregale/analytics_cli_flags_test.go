@@ -232,3 +232,27 @@ func TestAnalyticsCountryAndConsumerFilters(t *testing.T) {
 		}
 	}
 }
+
+// A filtered read hides the detail filters always leave out, never the
+// comparison the caller asked for.
+func TestAnalyticsFilteredCompareSaysWhenUnavailable(t *testing.T) {
+	main.ResetJSONOut(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		_ = json.NewEncoder(w).Encode(api.RequestAnalyticsResponse{
+			Slug: "shop", Status: q.Get("status"), Country: q.Get("country"), ConsumerID: q.Get("consumer_id"),
+			Omitted: []string{"sampled_measures", "previous_period"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	for _, filter := range [][]string{{"--country", "US"}, {"--consumer", "c1"}, {"--status", "5xx"}} {
+		out, restore := main.CaptureStdout(t)
+		code := main.Run(append([]string{"analytics", "shop", "--compare"}, filter...))
+		restore()
+		if code != 0 || !strings.Contains(out.String(), "Unavailable: previous period\n") {
+			t.Fatalf("%v: exit %d, output does not say the comparison is unavailable:\n%s", filter, code, out.String())
+		}
+	}
+}
