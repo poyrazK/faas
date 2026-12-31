@@ -25,6 +25,7 @@ const runID = "77777777-7777-7777-7777-777777777777"
 // fakeStore records what the handlers asked for and answers with err when
 // it is set.
 type fakeStore struct {
+	chosen    string
 	err       error
 	existing  bool
 	spec      agentstore.VersionSpec
@@ -41,6 +42,7 @@ type fakeStore struct {
 	events []agentstore.RunEvent
 	onRead func()
 	totals agentstore.RunTotals
+	checks []api.AgentRunOutcomeCheck
 	// steps are the run's checkpoints; countedAfter is the run and step whose
 	// later tool calls were counted.
 	steps        agentstore.RunSteps
@@ -175,6 +177,11 @@ func (f *fakeStore) Runs(_ context.Context, _ string, filter agentstore.RunFilte
 
 func (f *fakeStore) CancelRun(_ context.Context, _, id string) (agentstore.Run, error) {
 	return agentstore.Run{ID: id, State: agentstore.StateCancelled, OutcomeCode: "cancelled"}, f.err
+}
+
+func (f *fakeStore) ChooseFanoutWinner(_ context.Context, _, id, candidate string, deliver bool) (agentstore.Run, error) {
+	f.chosen = fmt.Sprintf("%s %s %v", id, candidate, deliver)
+	return agentstore.Run{ID: id, State: agentstore.StateSucceeded}, f.err
 }
 
 func newHandler(store *fakeStore) *agents.Handler {

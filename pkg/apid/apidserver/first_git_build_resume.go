@@ -57,7 +57,7 @@ func (s *server) resumeFirstGitBuild(r *http.Request, acct state.Account, p firs
 	if size != dep.SourceBytes || hex.EncodeToString(digest.Sum(nil)) != dep.SourceSHA256 {
 		return api.ErrSourceRefStale("the retained source archive does not match the accepted deployment")
 	}
-	manifest, problem := loadReviewedSourceManifest(path, app, acct.Plan, true, s.manifestAgents(acct))
+	manifest, problem := loadReviewedSourceManifest(path, app, acct.Plan, true, s.manifestAgents(acct, app.OrgID))
 	if problem != nil {
 		return problem
 	}

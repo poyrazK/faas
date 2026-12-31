@@ -53,7 +53,7 @@ Qualification candidates do not get the relay. Their restore transport binds onl
 - `control_plane_service`'s `faas_outboundd_relay_listen` issues the server leaf and sets outboundd's relay settings in a drop-in (`FAAS_OUTBOUNDD_RELAY_*`, `FAAS_OUTBOUNDD_WORKLOAD_IDENTITY_JWKS_PATH`), which override `outboundd.toml`.
 - `vmmd_service`'s `faas_vmmd_outbound_relay_tls_managed` has the control plane issue the node's client leaf and installs it.
 
-As with the other feature leaves, each run of either role renews its leaf within 30 days of expiry, and `pki_renew.yml` runs the same tasks.
+As with the other feature leaves, each run of either role renews its leaf within 30 days of expiry, and `pki_renew.yml` runs the same certificate tasks (`outbound_relay_pki.yml`, `outbound_relay_tls.yml`).
 
 ## Deferred
 

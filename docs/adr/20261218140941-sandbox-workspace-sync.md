@@ -639,7 +639,51 @@ file.
   next ones wait up to 20 seconds for a turn, then get 503 with
   `Retry-After`. `gateway_sandbox_sync_calls_total{op="transfer"}` counts it.
 - The CLI and MCP tools keep running the transfer themselves: the CLI has
-  larger limits, and both work with gateways from before this route.
+  larger limits, and both work with gateways from before this route. (Changed
+  by amendment 22.)
+
+### Commits, both ways (amendment 21, owner 2026-12-30)
+
+A handoff brings the sandbox's commits back and works for repositories the
+sandbox cannot fetch (ADR-20261227143703 amendments 3 and 4). `--commits` on
+`session sync` and `sandbox dev` does the same.
+
+- **Off by default.** It sends a commit from this computer and makes a branch
+  in the local repository, which nobody who runs a sync today asked for.
+- **When.** After the files of every whole sync, so a watch brings a commit
+  with the next change; `sandbox dev` also at its end, and with a program once,
+  after it. A commit that changes no file raises no event and waits for the
+  next sync. Commits that fail to come make the command fail; the files stay.
+- **Taking them over.** The HEAD move used to refuse any HEAD but the one the
+  last sync left, so after `git reset gregale/<id>` the sandbox never followed
+  again. It now also moves on from a HEAD that is part of the local history,
+  which drops nothing. A sandbox branch with commits of its own is not moved.
+- **An agent's index and branch.** The move ran after every sync and reset the
+  index even with nothing to move, which unstaged what an agent had just added
+  and put it back on the local branch. It now does nothing when HEAD is at the
+  local commit already. Both changes apply without `--commits` too.
+- **Closing.** `sandbox dev` leaves its session running when commits stay
+  there (another branch, no shared history).
+- `--commits` does not go with `--only`, `--diff`, `--dry-run`,
+  `--show-conflicts`, `--direction push` or `--git=false`. Not in the MCP tool
+  or the SDKs.
+
+### Transfers skip the caller (amendment 22, owner 2026-12-30)
+
+`session transfer` and the MCP tool relayed the files, so bringing 30 MB from
+one sandbox to another took 26 seconds on a 1.5 MB/s uplink. They now ask the
+gateway first (`files:transfer`, amendment 20).
+
+- **The relay stays as the fallback**, on any failure of the direct call: a
+  gateway from before the route, a transfer over its limits or time, a busy
+  gateway. An error in the request itself is found again by the relay, which
+  names it as before. A caller that gave up does not start over.
+- **Starting over is safe.** The target takes changes only over the versions
+  the plan read, and keeps the chunks that arrived. If the gateway finished but
+  its answer was lost, the relay finds nothing left to bring.
+- **A dry run stays with the caller.** It moves only file lists and the small
+  files a merge reads, and its answer is complete where the gateway's lists
+  stop at 1,000 paths.
 
 ### Tool surfaces (slice 5b)
 

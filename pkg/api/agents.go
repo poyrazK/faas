@@ -266,6 +266,10 @@ type AgentVersionSpec struct {
 	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
 	// one turn to fix a result that does not.
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only gregale.yaml declares them; a request that
+	// sets them is refused.
+	OutcomeChecks []AgentOutcomeCheck `json:"outcome_checks,omitempty"`
 }
 
 // AgentCapabilitySearchMemory is the gateway's tool over what an agent
@@ -362,6 +366,9 @@ const (
 // long it may take, the Unix time it is stopped at, and what its model calls
 // may cost.
 const (
+	// AgentRunIDEnv names the run, so the agent can mark what it writes for
+	// an outcome check to find (ADR-20261225110748).
+	AgentRunIDEnv       = "GREGALE_RUN_ID"
 	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
 	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
 	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
@@ -785,7 +792,10 @@ type AgentRunFinishedWebhookPayload struct {
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
-	FinishedAt    time.Time          `json:"finished_at"`
+	// OutcomeChecks are the run's outcome checks. An advisory one may still
+	// be pending.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	FinishedAt    time.Time              `json:"finished_at"`
 }
 
 // AgentOutputFile is one output file's manifest entry.
@@ -861,6 +871,12 @@ type AgentRun struct {
 	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// OutcomeCheckStatus sums up the run's required outcome checks: passed,
+	// failed, unavailable, pending, skipped or cancelled. A run without any
+	// has none, so its success says only that the agent finished.
+	OutcomeCheckStatus string `json:"outcome_check_status,omitempty"`
+	// OutcomeChecks are the run's checks; only reading one run sets them.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
 	// Fanout is set on a run that fans out, and FanoutMember on the runs it
 	// started; only reading one run sets them. A run that fans out has no VM:
 	// its usage is its members' and its outputs are the winner's.
@@ -1006,49 +1022,75 @@ func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 		status = http.StatusTooManyRequests
 	}
 	title := "Agent limit reached"
-	if strings.HasPrefix(limit, "Sandbox") {
+	switch {
+	case strings.HasPrefix(limit, "Sandbox"):
 		title = "Sandbox limit reached"
+	case agentLimitShared[limit]:
+		// These bound sandbox sessions as much as agent runs, and a sandbox
+		// create that met one read "Agent limit reached".
+		title = "Plan limit reached"
 	}
 	return NewProblem(status, CodeAgentLimit, title, agentLimitDetail(plan, limit, max, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(docsBase + "/plans")
 }
 
+// agentLimitShared are the Agent-named limits that sandbox sessions and
+// agent runs share, or that only a sandbox's own image meets.
+var agentLimitShared = map[string]bool{
+	"AgentRunQueuedPerAccount": true, "AgentRunConcurrentPerAccount": true, "AgentRunMemoryMBPerAccount": true,
+	"AgentRunRAMMBMax": true, "AgentImageLayerMaxMB": true, "AgentImagesPerAccount": true,
+}
+
+// agentLimitBytes are the limits counted in bytes, which a customer reads in
+// MiB: the limit rounded down, what the request needs rounded up.
+var agentLimitBytes = map[string]bool{"SandboxSnapshotBytesPerAccount": true}
+
 // agentLimitWords says a limit in a customer's words: what the plan allows
 // (with the limit's value), the feature when the plan has none of it, and,
 // for a limit counted against what the account already holds, what is held
 // now. A limit without an entry is named by its limits.go entry alone.
 var agentLimitWords = map[string]struct{ allows, feature, held string }{
-	"AgentRunQueuedPerAccount":     {allows: "%d sandboxes and agent runs waiting to start", held: "%d are waiting now; try again when one starts"},
-	"AgentRunConcurrentPerAccount": {allows: "%d sandboxes and agent runs at once", feature: "sandboxes or agent runs"},
-	"AgentRunsPerDay":              {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
-	"AgentRunRAMMBMax":             {allows: "%d MB of memory for a sandbox or agent run"},
-	"AgentRunTimeoutMaxSec":        {allows: "an agent run of %d seconds"},
-	"AgentPromptFixesPerDay":       {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
-	"AgentsPerAccount":             {allows: "%d agents", feature: "agents"},
-	"SandboxMaxLifetimeSec":        {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
-	"SandboxPersistentMax":         {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},
-	"SandboxForkMax":               {allows: "%d forks in one request", feature: "forks"},
-	"SandboxBatchCreateMax":        {allows: "%d sandboxes in one request", feature: "batch creates"},
-	"SandboxExposedPortsMax":       {allows: "%d exposed ports on a sandbox", feature: "exposed ports"},
-	"SandboxTCPPublicPortsMax":     {allows: "%d public TCP ports", feature: "public TCP ports"},
-	"SandboxExecTimeoutMaxSec":     {allows: "a command timeout of %d seconds"},
-	"SandboxTemplatesMax":          {allows: "%d sandbox templates", feature: "sandbox templates"},
-	"SandboxCheckpointsMax":        {allows: "%d checkpoints", feature: "checkpoints"},
-	"SandboxToolsMax":              {allows: "%d sandbox tools", feature: "sandbox tools"},
-	"SandboxNamedVolumesMax":       {allows: "%d volumes", feature: "volumes"},
-	"SandboxVolumeMaxGB":           {allows: "a volume of %d GB", feature: "volumes"},
-	"SandboxEgressProxiesMax":      {allows: "%d egress proxies", feature: "egress proxies"},
-	"SandboxBrowserProfilesMax":    {allows: "%d browser profiles", feature: "browser profiles"},
-	"SandboxDesktopEnabled":        {feature: "desktop sandboxes"},
-	"SandboxIdentity":              {feature: "sandbox identities"},
-	"SandboxBrokeredCredentials":   {feature: "brokered credentials"},
-	"SandboxStaticEgressShared":    {feature: "a shared static egress address"},
-	"SandboxStaticEgressDedicated": {feature: "a dedicated static egress address"},
+	"AgentRunQueuedPerAccount":       {allows: "%d sandboxes and agent runs waiting to start", held: "%d are waiting now; try again when one starts"},
+	"AgentRunConcurrentPerAccount":   {allows: "%d sandboxes and agent runs at once", feature: "sandboxes or agent runs"},
+	"AgentRunsPerDay":                {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
+	"AgentRunRAMMBMax":               {allows: "%d MB of memory for a sandbox or agent run"},
+	"AgentRunTimeoutMaxSec":          {allows: "an agent run of %d seconds"},
+	"AgentPromptFixesPerDay":         {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
+	"AgentsPerAccount":               {allows: "%d agents", feature: "agents"},
+	"SandboxMaxLifetimeSec":          {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
+	"SandboxPersistentMax":           {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},
+	"SandboxForkMax":                 {allows: "%d forks in one request", feature: "forks"},
+	"SandboxBatchCreateMax":          {allows: "%d sandboxes in one request", feature: "batch creates"},
+	"SandboxExposedPortsMax":         {allows: "%d exposed ports on a sandbox", feature: "exposed ports"},
+	"SandboxTCPPublicPortsMax":       {allows: "%d public TCP ports", feature: "public TCP ports"},
+	"SandboxExecTimeoutMaxSec":       {allows: "a command timeout of %d seconds"},
+	"SandboxTemplatesMax":            {allows: "%d sandbox templates", feature: "sandbox templates"},
+	"SandboxCheckpointsMax":          {allows: "%d checkpoints", feature: "checkpoints"},
+	"SandboxToolsMax":                {allows: "%d sandbox tools", feature: "sandbox tools"},
+	"SandboxNamedVolumesMax":         {allows: "%d volumes", feature: "volumes"},
+	"SandboxNamedVolumeMaxGB":        {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxVolumeMaxGB":             {allows: "a workspace volume of %d GB", feature: "persistent sandboxes"},
+	"SandboxEgressProxiesMax":        {allows: "%d egress proxies", feature: "egress proxies"},
+	"SandboxBrowserProfilesMax":      {allows: "%d browser profiles", feature: "browser profiles"},
+	"SandboxDesktopEnabled":          {feature: "desktop sandboxes"},
+	"SandboxDockerEnabled":           {feature: "Docker in a sandbox"},
+	"SandboxWebDistinctDomains":      {allows: "%d web domains for a sandbox", feature: "the web network mode"},
+	"SandboxBrowserActionsMax":       {allows: "%d browser actions in a sandbox", feature: "the sandbox browser"},
+	"SandboxSnapshotBytesPerAccount": {allows: "%d MiB of saved sandbox snapshots", feature: "sandbox snapshots"},
+	"AgentImageLayerMaxMB":           {allows: "an image layer of %d MB", feature: "your own images"},
+	"SandboxIdentity":                {feature: "sandbox identities"},
+	"SandboxBrokeredCredentials":     {feature: "brokered credentials"},
+	"SandboxStaticEgressShared":      {feature: "a shared static egress address"},
+	"SandboxStaticEgressDedicated":   {feature: "a dedicated static egress address"},
 }
 
 func agentLimitDetail(plan Plan, limit string, max, observed int) string {
 	w, known := agentLimitWords[limit]
+	if known && agentLimitBytes[limit] {
+		const mib = 1 << 20
+		max, observed = max/mib, (observed+mib-1)/mib
+	}
 	switch {
 	case known && max == 0 && w.feature != "":
 		return fmt.Sprintf("The %s plan does not include %s (limit %s).", plan, w.feature, limit)

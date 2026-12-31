@@ -19,8 +19,8 @@ run their calls. The alerts count only failures that are ours:
   they could be saved, usually on the database. The version or call is retried every minute (its
   lease) until it times out.
 
-`tool_error`, `example_failed` and `source_checkpoint_failed` are usually the
-tool's or its publisher's. `plan_limit` is the owner's own limit: their plan
+`tool_error`, `example_failed`, `secret_found`, `secret_check_failed` and
+`source_checkpoint_failed` are usually the tool's or its publisher's. `plan_limit` is the owner's own limit: their plan
 refused the session, or held it in the queue until it ran out of time. The rows
 below keep the underlying code (`start_failed`, `call_timeout`, ...) for those.
 
@@ -46,10 +46,14 @@ below keep the underlying code (`start_failed`, `call_timeout`, ...) for those.
    - `start_failed`: the message has the session's own outcome (no capacity, a
      failed restore, a drained node). Check agentd and schedd, and the
      `sandbox_checkpoint_starts_total` and `sandbox_session_start_seconds`
-     (source `tool`) panels.
+     (source `tool`) panels. Slow first calls of a new version: see
+     `sandbox_capture_copies_total`; `failed` nodes read the version's saved
+     state from the shared store on their first calls, and schedd logs
+     `sandbox capture not copied` with the reason.
    - `dispatch_failed`: apid could not reach the session through the gateway's
      sandbox routes, or stopped mid-dispatch (a restart fails the calls it was
-     dispatching).
+     dispatching). A version that says `secret_check_failed` counts here when the
+     session refused the check's command; apid logs `sandbox tool secret check`.
    - `call_timeout`: no session within 5 minutes, or the command was not seen
      to end. Look for a full agent pool, and at
      `sandbox_tool_call_queue_seconds`: a rising wait means apid's four call

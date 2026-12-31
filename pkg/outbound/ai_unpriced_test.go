@@ -81,3 +81,62 @@ func TestSettledCostPricesAnUnpricedAnswerAsTheRequestedModel(t *testing.T) {
 		t.Fatalf("cost = %+v, %t; want the requested model's price %+v", cost, priced, want)
 	}
 }
+
+// adr: 20261027132936 amendment 4 — a body too large to buffer passes a cost
+// cap when its start names the model, and reaches the provider unchanged.
+func TestLargeBodyUnderACostCap(t *testing.T) {
+	pad := strings.Repeat("x", int(api.OutboundAIRequestBufferMaxBytes))
+	var got string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":2,"output_tokens":3}}`)
+	}))
+	defer upstream.Close()
+	for name, tc := range map[string]struct {
+		body    string
+		chunked bool
+		want    int
+		problem string
+	}{
+		"model first":            {body: `{"max_tokens":10,"meta":{"model":"other"},"model":"claude-haiku-5-5","messages":"` + pad + `"}`, want: http.StatusOK},
+		"model first, chunked":   {body: `{"model":"claude-haiku-5-5","messages":"` + pad + `"}`, chunked: true, want: http.StatusOK},
+		"model last":             {body: `{"messages":"` + pad + `","model":"claude-haiku-5-5"}`, want: http.StatusRequestEntityTooLarge, problem: "outbound_ai_request_too_large"},
+		"nested model is not it": {body: `{"meta":{"model":"claude-haiku-5-5"},"messages":"` + pad + `"}`, want: http.StatusRequestEntityTooLarge, problem: "outbound_ai_request_too_large"},
+		"unpriced model":         {body: `{"model":"zz-unknown","messages":"` + pad + `"}`, want: http.StatusForbidden, problem: "outbound_ai_model_unpriced"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			integration, err := NewIntegration("integration-1", upstream.URL, "token", []string{"app-1"}, 100, 10, 10, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dailyCost := int64(1_000_000)
+			integration.AIProvider, integration.DailyAICostLimit = api.OutboundAIProviderAnthropic, &dailyCost
+			resolver, err := NewStaticResolver([]Integration{integration})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler, err := NewHandler(resolver, NewMemoryBackend(), upstream.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = ""
+			req := httptest.NewRequest(http.MethodPost, "/i/integration-1/v1/messages", strings.NewReader(tc.body))
+			if tc.chunked {
+				req.ContentLength = -1
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(TokenHeader, "token")
+			req.Header.Set(AppHeader, "app-1")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.problem) {
+				t.Fatalf("status = %d %s; want %d %s", rec.Code, rec.Body, tc.want, tc.problem)
+			}
+			if tc.want == http.StatusOK && got != tc.body {
+				t.Fatalf("the provider got %d bytes, want %d", len(got), len(tc.body))
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,7 @@ import (
 // node_join installed rc.425 but never restarted faas-agentproxyd, which kept
 // serving rc.420, and the running-binary check did not cover it. The proxy
 // rolls before vmmd, which registers its sessions with it, and the check
-// covers every daemon node_join restarts.
+// covers every daemon node_join restarts or hands over.
 func TestNodeJoinRestartsAndVerifiesEveryReleaseDaemon(t *testing.T) {
 	ansible := filepath.Join(repoRoot(t), "deploy", "ansible")
 	var plays []struct {
@@ -21,20 +22,22 @@ func TestNodeJoinRestartsAndVerifiesEveryReleaseDaemon(t *testing.T) {
 	readYAML(t, filepath.Join(ansible, "node_join.yml"), &plays)
 	const (
 		roll    = "Roll the node's agent egress proxy onto the installed release"
+		handOff = "Hand the app edge over to the installed release"
 		restart = "Enable and restart the compute-only daemon set"
+		relogin = "Restart the app edge onto its changed database login"
 		verify  = "Require active compute daemons to execute the installed release"
 	)
 	tasks, order := map[string]map[string]any{}, []string{}
 	for _, play := range plays {
 		for _, task := range flattenTasks(play.Tasks) {
 			switch name, _ := task["name"].(string); name {
-			case roll, restart, verify:
+			case roll, handOff, restart, relogin, verify:
 				tasks[name] = task
 				order = append(order, name)
 			}
 		}
 	}
-	if got, want := strings.Join(order, "\n"), strings.Join([]string{roll, restart, verify}, "\n"); got != want {
+	if got, want := strings.Join(order, "\n"), strings.Join([]string{roll, handOff, restart, relogin, verify}, "\n"); got != want {
 		t.Fatalf("node_join restart order:\n%s\nwant:\n%s", got, want)
 	}
 
@@ -53,12 +56,31 @@ func TestNodeJoinRestartsAndVerifiesEveryReleaseDaemon(t *testing.T) {
 		}
 	}
 
+	// ADR-1343 amendment 2026-12-29: the edge owns ports 443 and 80. A
+	// no-drain release hands it over instead of restarting it, unless its
+	// database login changed, which only a restart applies.
+	if got, want := fmt.Sprint(tasks[handOff]["ansible.builtin.command"]), "/usr/local/sbin/faas-reload-or-restart faas-gatewayd-public-edge.service gatewayd-public"; got != want {
+		t.Errorf("edge hand-off command = %q, want %q", got, want)
+	}
+	if got, want := fmt.Sprint(tasks[handOff]["when"]), "[faas_edge_on_compute_nodes | default(false) | bool faas_join_skip_drain | bool not (faas_join_app_edge_login_changed | bool)]"; got != want {
+		t.Errorf("edge hand-off runs when %s, want %s", got, want)
+	}
+	if got, want := fmt.Sprint(tasks[relogin]["when"]), "faas_join_app_edge_login_changed | bool"; got != want {
+		t.Errorf("edge restart runs when %s, want %s", got, want)
+	}
+
 	checked, _ := tasks[verify]["loop"].(string)
 	restarted, _ := tasks[restart]["loop"].([]any)
 	if len(restarted) == 0 {
 		t.Fatalf("%q has no loop", restart)
 	}
-	for _, u := range append(restarted, "faas-agentproxyd.service") {
+	if slices.Contains(restarted, any("faas-gatewayd-public-edge.service")) {
+		t.Errorf("%q restarts the edge, which refuses clients on 443 and 80", restart)
+	}
+	if script := fmt.Sprint(tasks[verify]["ansible.builtin.shell"]); !strings.Contains(script, "{'gatewayd-public-edge': 'gatewayd-public'}[item] | default(item)") {
+		t.Errorf("%q does not know the edge's binary: %s", verify, script)
+	}
+	for _, u := range append(restarted, "faas-agentproxyd.service", "faas-gatewayd-public-edge.service") {
 		daemon := strings.TrimSuffix(strings.TrimPrefix(u.(string), "faas-"), ".service")
 		if !strings.Contains(checked, "'"+daemon+"'") {
 			t.Errorf("%s is restarted but %q does not check it: %s", u, verify, checked)

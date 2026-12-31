@@ -42,7 +42,8 @@ type RunOverride struct {
 	TestCommand string
 	// KeepWorkspace keeps the run's files for the fan-out's test, although
 	// its version keeps none. Until the run wins they do not count as one of
-	// the account's kept workspaces; the losers' expire with the decision.
+	// the account's kept workspaces; the losers' expire
+	// soon after the decision.
 	KeepWorkspace bool
 	// ModelsOnly takes the version's tools away.
 	ModelsOnly bool
@@ -52,7 +53,9 @@ type RunOverride struct {
 type Fanout struct {
 	Spec                          api.AgentFanout
 	WinnerRunID, PickedBy, Reason string
-	Members                       []FanoutMember
+	// ChosenRunID is the candidate a person chose in place of WinnerRunID.
+	ChosenRunID string
+	Members     []FanoutMember
 }
 
 // FanoutMember is one member run.
@@ -295,7 +298,7 @@ func (s *Store) readFanout(ctx context.Context, db sqlc.DBTX, accountID, runID s
 	if err != nil {
 		return nil, fmt.Errorf("list fan-out members: %w", err)
 	}
-	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason}
+	out := &Fanout{Spec: *spec, WinnerRunID: row.WinnerRunID, PickedBy: row.PickedBy, Reason: row.Reason, ChosenRunID: row.ChosenRunID}
 	for _, m := range members {
 		preset := m.HarnessPreset
 		if preset == "" && m.Role == api.AgentFanoutCandidate {
@@ -319,6 +322,8 @@ func (s *Store) continuable(ctx context.Context, tx pgx.Tx, accountID, runID str
 		return runID, nil
 	case err != nil:
 		return "", fmt.Errorf("read fan-out: %w", err)
+	case row.ChosenRunID != "":
+		return row.ChosenRunID, nil
 	case row.WinnerRunID == "":
 		return runID, nil // still running, or without a winner: continued says so
 	}
@@ -334,8 +339,9 @@ type FanoutEnd struct {
 // oldest: it scores finished candidates, starts test runs and the judge, and
 // ends a fan-out that has its winner. Each is its own transaction; one that
 // fails is reported and does not hold back the others. seen is how many it
-// looked at. deliver is false on a replica that cannot deliver.
-func (s *Store) AdvanceFanouts(ctx context.Context, skip, limit int, deliver bool) (ends []FanoutEnd, seen int, err error) {
+// looked at. deliver is false on a replica that cannot deliver, and check is
+// Finish.OutcomeChecks.
+func (s *Store) AdvanceFanouts(ctx context.Context, skip, limit int, deliver, check bool) (ends []FanoutEnd, seen int, err error) {
 	rows, err := s.q.ListOpenAgentRunFanouts(ctx, s.pool, sqlc.ListOpenAgentRunFanoutsParams{MaxRows: int32(limit), Skip: int32(skip)})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list open fan-outs: %w", err)
@@ -349,7 +355,7 @@ func (s *Store) AdvanceFanouts(ctx context.Context, skip, limit int, deliver boo
 			if err != nil || !locked {
 				return err
 			}
-			end, err = s.advanceFanout(ctx, tx, row.AccountID, row.RunID, deliver)
+			end, err = s.advanceFanout(ctx, tx, row.AccountID, row.RunID, deliver, check)
 			return err
 		})
 		if err != nil {
@@ -361,7 +367,7 @@ func (s *Store) AdvanceFanouts(ctx context.Context, skip, limit int, deliver boo
 	return ends, len(rows), errors.Join(failed...)
 }
 
-func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID string, deliver bool) (*FanoutEnd, error) {
+func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID string, deliver, check bool) (*FanoutEnd, error) {
 	f, err := s.q.LockOpenAgentRunFanout(ctx, tx, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil // another replica has it, or it was decided
@@ -416,7 +422,7 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	}
 	switch {
 	case step.Winner != nil:
-		return s.winFanout(ctx, tx, accountID, runID, *step.Winner, members, deliver)
+		return s.winFanout(ctx, tx, accountID, runID, *step.Winner, members, deliver, check)
 	case step.Lost:
 		message := fmt.Sprintf("none of the %d runs passed; see fanout.candidates for the reasons", len(candidates))
 		if step.LostReason != "" {
@@ -518,7 +524,7 @@ func candidatesPassed(candidates []agentfanout.Candidate) []agentfanout.Verdict 
 
 // winFanout cancels what still runs, and ends the run with the winner's
 // outputs, which are then delivered as any run's are.
-func (s *Store) winFanout(ctx context.Context, tx pgx.Tx, accountID, runID string, w agentfanout.Winner, members []sqlc.ListAgentRunFanoutMembersRow, deliver bool) (*FanoutEnd, error) {
+func (s *Store) winFanout(ctx context.Context, tx pgx.Tx, accountID, runID string, w agentfanout.Winner, members []sqlc.ListAgentRunFanoutMembersRow, deliver, check bool) (*FanoutEnd, error) {
 	if _, err := s.cancelMembers(ctx, tx, accountID, members); err != nil {
 		return nil, err
 	}
@@ -528,7 +534,7 @@ func (s *Store) winFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	}
 	exit := 0
 	return s.endFanout(ctx, tx, accountID, runID, &w, Finish{State: StateSucceeded, ExitCode: &exit, Result: out.Result, Files: out.Files,
-		LogTail: out.LogTail, LogTruncated: out.LogTruncated, DeliveriesOff: !deliver})
+		LogTail: out.LogTail, LogTruncated: out.LogTruncated, DeliveriesOff: !deliver, OutcomeChecks: check})
 }
 
 func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID string, w *agentfanout.Winner, f Finish) (*FanoutEnd, error) {
@@ -541,23 +547,24 @@ func (s *Store) endFanout(ctx context.Context, tx pgx.Tx, accountID, runID strin
 	if n, err := s.q.DecideAgentRunFanout(ctx, tx, decision); err != nil || n != 1 {
 		return nil, fmt.Errorf("decide fan-out: %w", fenced(n, err, "decide"))
 	}
-	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, runID); err != nil {
+	if err := s.q.ExpireFanoutWorkspaces(ctx, tx, sqlc.ExpireFanoutWorkspacesParams{FanoutRunID: runID,
+		Choosable: f.State != StateCancelled, LoserHours: int32(api.AgentFanoutLoserWorkspaceHours)}); err != nil {
 		return nil, fmt.Errorf("expire the workspaces of the losers: %w", err)
 	}
 	if err := s.q.ExpireFanoutCheckpoints(ctx, tx, runID); err != nil {
 		return nil, fmt.Errorf("expire the checkpoints of the losers: %w", err)
 	}
-	if w != nil {
-		if err := s.q.InsertAgentRunMemoryJob(ctx, tx, w.RunID); err != nil {
-			return nil, fmt.Errorf("queue the winner's memory: %w", err)
-		}
-	}
 	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {
 		return nil, err
 	}
-	enter := func() (int64, error) {
-		return s.q.EnterAgentRunFanoutDelivering(ctx, tx, sqlc.EnterAgentRunFanoutDeliveringParams{ExitCode: optPtrInt(f.ExitCode), RunID: runID})
+	enter := enterRun{
+		verifying: func() (int64, error) {
+			return s.q.EnterAgentRunFanoutVerifying(ctx, tx, sqlc.EnterAgentRunFanoutVerifyingParams{ExitCode: optPtrInt(f.ExitCode), RunID: runID})
+		},
+		delivering: func() (int64, error) {
+			return s.q.EnterAgentRunFanoutDelivering(ctx, tx, sqlc.EnterAgentRunFanoutDeliveringParams{ExitCode: optPtrInt(f.ExitCode), RunID: runID})
+		},
 	}
 	delivering, err := s.beginDelivering(ctx, tx, accountID, runID, f, outputs, enter)
 	if err != nil || delivering {

@@ -76,11 +76,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h := &sandboxes.Handler{
 		PreviewDomain: domain,
 		// Turn on after all sandbox agentd and schedd replicas honor job build pins.
-		JobTemplates:    strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
-		JobPullRequests: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1",
-		JobPipelines:    strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PIPELINES")) == "1",
-		JobSteps:        strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_STEPS")) == "1",
-		JobQueue:        strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_QUEUE")) == "1",
+		JobTemplates:      strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
+		JobPullRequests:   strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PULL_REQUESTS")) == "1",
+		JobTriggerSecrets: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TRIGGER_SECRETS")) == "1",
+		JobPipelines:      strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PIPELINES")) == "1",
+		JobSteps:          strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_STEPS")) == "1",
+		JobQueue:          strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_QUEUE")) == "1",
 		// ADR-20261027090013 item 17: public TCP ports are on once the
 		// operator names the edge host gatewayd-public's sandbox tcpd
 		// listens on.
@@ -161,6 +162,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// Amendment 8: a one-call desktop run keeps its files once agentd,
 		// outboundd and every vmmd store them.
 		DesktopRunFiles: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUN_FILES")) == "1",
+		// Amendment 10: their batches and schedules, once every apid runs a
+		// release that starts them.
+		DesktopBatches: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_BATCHES")) == "1",
 		// ADR-20261223230500 §9: browser runs are on once agentd, outboundd
 		// and vmmd carry them and the agent base image has help_status.
 		BrowserRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_RUNS")) == "1",
@@ -215,6 +219,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
 		// ADR-20261226104500: address:port/udp, once every vmmd renders it.
+		TrafficLog:     strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1",
 		EgressUDPRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_UDP_RULES")) == "1",
 		EgressIPv6:     strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
@@ -342,10 +347,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.OpenCheckout = s.openSandboxCheckout
 	h.CheckJobCheckout = s.resolveSandboxCheckout
 	h.TriggerRepository = s.resolveTriggerRepository
+	h.BranchProtection = s.githubBranchProtection
 	h.JobPullRequest = s.sandboxJobPullRequest
 	h.JobSchedulesAllowed = s.agentStepsAllowed
 	h.JobFailureMail = s.sandboxJobFailureMail()
-	h.BrowserRunsAllowed = s.browserRunsAllowed
+	h.BrowserRunsAllowed = s.runsAllowed(browserRunsCapability)
+	h.DesktopRunsAllowed = s.runsAllowed(desktopRunsCapability)
 	h.BrowserRunCaller = s.browserRunCaller
 	h.PipelineHead = s.resolveCIAutomationHead
 	h.PipelineChanges = s.resolveCIAutomationChanges

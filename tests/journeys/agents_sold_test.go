@@ -82,6 +82,9 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 		fixed: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-fixed")}, ref: soldFixedRef},
 		usage: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-usage")}, ref: soldUsageRef}}
 	j.fixed.released(t, "agent-offers")
+	hidden := hiddenCapabilities(t, tg)
+	skipHidden(t, hidden, "platform-tenants")
+	skipHidden(t, hidden, "api-monetization")
 	j.fixed.available(t)
 	j.usage.key = j.fixed.key
 	if res := tg.run(t, time.Minute, "api", "tenant", "plan", "list"); strings.Contains(res.problem(), "no such API route") {

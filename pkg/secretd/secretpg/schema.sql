@@ -139,6 +139,7 @@ CREATE TABLE deployments (
     id                   uuid NOT NULL PRIMARY KEY,
     app_id               uuid NOT NULL,
     build_registry_scope text[],
+    inferred_profile     jsonb,
     status               text NOT NULL,
     scope                text NOT NULL
 );
@@ -209,6 +210,8 @@ CREATE TABLE sandbox_sessions (
     node_id    text,
     placed_node_id text,
     state      text NOT NULL,
+    kind       text NOT NULL,
+    paused_at  timestamptz,
     template_id  uuid,
     image_job_id uuid,
     requires_app_read boolean NOT NULL,
@@ -216,6 +219,16 @@ CREATE TABLE sandbox_sessions (
     pinned_registry_rootfs_key text,
     close_requested_at timestamptz,
     lease_expires_at timestamptz
+);
+
+-- Projection of sandbox_volume_uploads: the nodes writing an account's volume
+-- files now (ADR-20261117190000 amendment 3).
+CREATE TABLE sandbox_volume_uploads (
+    id              uuid NOT NULL PRIMARY KEY,
+    account_id      uuid NOT NULL,
+    state           text NOT NULL,
+    claimed_until   timestamptz,
+    writer_node_ids text[] NOT NULL
 );
 
 CREATE TABLE sandbox_templates (
@@ -269,8 +282,9 @@ CREATE TABLE mcp_listings (
 -- project, whether that project's environment is protected, and secretd's
 -- record of every developer open.
 CREATE TABLE apps (
-    id         uuid NOT NULL PRIMARY KEY,
-    project_id uuid
+    id         uuid  NOT NULL PRIMARY KEY,
+    project_id uuid,
+    manifest   jsonb NOT NULL
 );
 
 CREATE TABLE project_environments (

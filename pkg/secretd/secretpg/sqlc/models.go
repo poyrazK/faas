@@ -19,6 +19,7 @@ type ApiConsumer struct {
 type App struct {
 	ID        pgtype.UUID
 	ProjectID pgtype.UUID
+	Manifest  []byte
 }
 
 type AppLogDrain struct {
@@ -73,6 +74,7 @@ type Deployment struct {
 	ID                 pgtype.UUID
 	AppID              pgtype.UUID
 	BuildRegistryScope []string
+	InferredProfile    []byte
 	Status             string
 	Scope              string
 }
@@ -222,6 +224,8 @@ type SandboxSession struct {
 	NodeID                  pgtype.Text
 	PlacedNodeID            pgtype.Text
 	State                   string
+	Kind                    string
+	PausedAt                pgtype.Timestamptz
 	TemplateID              pgtype.UUID
 	ImageJobID              pgtype.UUID
 	RequiresAppRead         bool
@@ -234,6 +238,14 @@ type SandboxSession struct {
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SandboxVolumeUpload struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	State         string
+	ClaimedUntil  pgtype.Timestamptz
+	WriterNodeIds []string
 }
 
 type SecretDeveloperOpenAudit struct {

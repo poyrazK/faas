@@ -538,8 +538,9 @@ func (j *sandboxJourney) folderMount(t *testing.T) {
 	if strings.Join(strings.Fields(got), " ") != "saved 750 a" {
 		t.Errorf("the mounted folder reads %q, want its file through the link, mode 750 and nothing else in /workspace", got)
 	}
+	j.mustRunIn(t, second, token, "mkdir /workspace/b")
 	if res := mount("/workspace/b"); res.err != nil || res.status != http.StatusCreated {
-		t.Fatalf("mount the folder again: %s", j.tg.redact(res.String()))
+		t.Fatalf("mount the folder again, on an empty directory: %s", j.tg.redact(res.String()))
 	}
 	if got := j.mustRunIn(t, second, token, "cat /workspace/b/lib.txt"); got != "saved" {
 		t.Errorf("a second mount reads %q after a write in the first, want saved", got)
