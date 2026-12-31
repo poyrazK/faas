@@ -1,0 +1,34 @@
+-- Compile-time projection of the web agent tables. The migration
+-- *_web_agent_live_settings.sql owns them; this never runs against a database.
+CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL);
+CREATE TABLE web_agents (
+    app_id         uuid PRIMARY KEY REFERENCES apps (id) ON DELETE CASCADE,
+    hosted         boolean NOT NULL DEFAULT false,
+    revision       bigint NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    settings       jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 400000),
+    pages_revision bigint NOT NULL DEFAULT 0 CHECK (pages_revision >= 0),
+    site_url       text NOT NULL DEFAULT '' CHECK (octet_length(site_url) <= 2048),
+    site_more      boolean NOT NULL DEFAULT false,
+    site_read_at   timestamptz,
+    reads_hour     timestamptz,
+    reads          integer NOT NULL DEFAULT 0 CHECK (reads >= 0),
+    seen_revision  bigint,
+    seen_at        timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE web_agent_versions (
+    app_id     uuid NOT NULL REFERENCES web_agents (app_id) ON DELETE CASCADE,
+    revision   bigint NOT NULL CHECK (revision >= 1),
+    settings   jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 400000),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (app_id, revision)
+);
+CREATE TABLE web_agent_pages (
+    app_id   uuid NOT NULL REFERENCES web_agents (app_id) ON DELETE CASCADE,
+    position integer NOT NULL CHECK (position >= 0),
+    url      text NOT NULL CHECK (octet_length(url) BETWEEN 1 AND 2048),
+    title    text NOT NULL CHECK (octet_length(title) <= 4096),
+    text     text NOT NULL CHECK (octet_length(text) BETWEEN 1 AND 100000),
+    PRIMARY KEY (app_id, position)
+);
