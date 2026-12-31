@@ -75,6 +75,9 @@ func runSandboxGuest(log *slog.Logger) error {
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
+	if srv.namedVolumes, err = bootNamedVolumes(); err != nil {
+		return err // already mounted, so never
+	}
 	srv.docker.onVolume = volume
 	// A template's ready command gates the listener, so vmmd's wait for the
 	// sandbox port is the wait for the template (ADR-20261027090013).

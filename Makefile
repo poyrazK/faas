@@ -1323,6 +1323,10 @@ serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 Â
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
 	python3 scripts/ops/faas_cgroup_metrics_test.py
 
+.PHONY: tetragon-events-test
+tetragon-events-test: ## Test the guest-escape event reader (ADR-20261110183000)
+	python3 scripts/ops/faas_tetragon_events_test.py
+
 .PHONY: postgres-activity-metrics-test
 postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity collector
 	python3 scripts/ops/faas_postgres_activity_metrics_test.py
