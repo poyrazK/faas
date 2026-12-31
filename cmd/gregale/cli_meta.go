@@ -7716,11 +7716,11 @@ var cliCommands = []cliCommand{
 						{Name: "app", Short: "the agent's app", Value: "NAME"},
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
-					Examples: []string{"gregale agent tests add \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent tests add --missed"}},
+					Examples: []string{"gregale agent tests create \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent tests create --missed"}},
 				{Name: "remove", Short: "Remove a question", Positionals: []string{"<number>"}, Flags: []cliFlag{
 					{Name: "app", Short: "the agent's app", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
-				}, Examples: []string{"gregale agent tests remove 2"}},
+				}, Examples: []string{"gregale agent tests delete 2"}},
 				{Name: "run", Short: "Ask every question, with changed settings if you name some",
 					Notes: []string{
 						"Takes the settings of gregale agent settings set. Visitors do not get them, unless you pass --publish and every test passes. It exits 1 when one does not.",

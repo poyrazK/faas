@@ -21,7 +21,7 @@ import (
 
 const (
 	webAgentTestsUsage    = "usage: gregale agent tests <list|add|remove|run|get> [args]"
-	webAgentTestsAddUsage = "usage: gregale agent tests add <question> [--expect TEXT] [--app NAME|--path DIR], or gregale agent tests add --missed"
+	webAgentTestsAddUsage = "usage: gregale agent tests create <question> [--expect TEXT] [--app NAME|--path DIR], or gregale agent tests create --missed"
 	webAgentTestsRunUsage = "usage: gregale agent tests run [--name TEXT] [--greeting TEXT] [--color #RRGGBB] [--instructions TEXT|--instructions-file PATH] " +
 		"[--model NAME] [--site ORIGIN]... [--answers-file PATH] [--clear SETTING]... [--publish] [--no-wait] [--app NAME|--path DIR]"
 )
@@ -77,7 +77,7 @@ func showWebAgentTests(tests api.WebAgentTestList, done string) int {
 		PrintOK(osStdout, "%s", done)
 	}
 	if len(tests.Items) == 0 {
-		_, _ = fmt.Fprintln(osStdout, `No tests yet. Add one: gregale agent tests add "Do you ship abroad?" --expect "Yes, to all of Europe"`)
+		_, _ = fmt.Fprintln(osStdout, `No tests yet. Add one: gregale agent tests create "Do you ship abroad?" --expect "Yes, to all of Europe"`)
 	}
 	for i, test := range tests.Items {
 		_, _ = fmt.Fprintf(osStdout, "%2d. %s\n", i+1, webAgentLine(test.Question, 200))
@@ -94,7 +94,7 @@ func cmdWebAgentTestsAdd(args []string) int {
 	expect := fs.String("expect", "", "what a good answer says")
 	missed := fs.Bool("missed", false, "add what visitors asked and the agent could not answer")
 	if err := parseInterspersed(fs, args); err != nil || *missed == (fs.NArg() == 1) || fs.NArg() > 1 || *missed && *expect != "" {
-		return printErr("Invalid agent tests add arguments", errors.New(webAgentTestsAddUsage))
+		return printErr("Invalid agent tests create arguments", errors.New(webAgentTestsAddUsage))
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -167,7 +167,7 @@ func cmdWebAgentTestsRemove(args []string) int {
 	err := parseInterspersed(fs, args)
 	number, numErr := strconv.Atoi(fs.Arg(0))
 	if err != nil || fs.NArg() != 1 || numErr != nil || number < 1 {
-		return printErr("Invalid agent tests remove arguments", errors.New("usage: gregale agent tests remove <number> [--app NAME|--path DIR]"))
+		return printErr("Invalid agent tests delete arguments", errors.New("usage: gregale agent tests delete <number> [--app NAME|--path DIR]"))
 	}
 	slug, client, err := target.client()
 	if err != nil {

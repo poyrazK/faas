@@ -5,7 +5,7 @@ answer them with the new settings, and give visitors the change only if every
 answer is right.
 
 ```bash
-gregale agent tests add "Do you ship abroad?" --expect "Yes, to all of Europe"
+gregale agent tests create "Do you ship abroad?" --expect "Yes, to all of Europe"
 gregale agent tests run --instructions-file agent.md --publish
 ```
 
@@ -15,9 +15,9 @@ Hobby or a higher plan.
 ## Add questions
 
 ```bash
-gregale agent tests add "What does shipping cost?" --expect "Free above 50 dollars, otherwise 5"
+gregale agent tests create "What does shipping cost?" --expect "Free above 50 dollars, otherwise 5"
 gregale agent tests list
-gregale agent tests remove 2
+gregale agent tests delete 2
 ```
 
 `--expect` says in your words what a good answer has. The agent may word it
@@ -28,7 +28,7 @@ If your agent [saves questions](add-agent-to-site.md), add the ones it could
 not answer:
 
 ```bash
-gregale agent tests add --missed
+gregale agent tests create --missed
 ```
 
 An agent has at most 20 tests.
