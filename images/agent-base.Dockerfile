@@ -91,6 +91,8 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 # libstdc++, libgcc: the musl harness builds. bash: harness shell tools.
 # chromium and its fonts: the sandbox browser (fonts so pages render text).
 # build-base and python3-dev support native npm and Python package builds.
+# openssh-server: `gregale sandbox session ssh` starts it as app, on loopback,
+# with a host key of the session's own (ADR-20261230150000).
 # npm stays, unlike in the runner bases: agents install and test projects.
 # Both install scripts that run here (opencode-ai, claude-code) only link
 # their locked platform binary into place; finish-install.sh checks that.
@@ -100,7 +102,7 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk upgrade --no-cache && \
     apk add --no-cache bash git python3 ripgrep libstdc++ libgcc 'zlib>=1.4-r0' \
       chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo \
-      curl build-base python3-dev py3-pip jq openssh-client openssl patch \
+      curl build-base python3-dev py3-pip jq openssh-client openssh-server openssl patch rsync \
       file zip unzip xz zstd sqlite bind-tools && \
     apk add --no-cache --virtual .git-lfs-build go && \
     curl -fsSL --retry 3 -o /tmp/git-lfs.tar.gz \
