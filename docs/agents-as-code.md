@@ -194,7 +194,11 @@ the default branch as `/input/repo`. Its comment goes to the issue.
 
 - Anyone can open an issue on a public repository, and each run costs you money.
   So only issues opened by people with a role in the repository start a run.
-  `outsiders: true` lets everyone's start one. Adding a label always needs access.
+  `outsiders: true` lets everyone's start one. A person with access who adds a
+  label to an outsider's issue starts a run too. A label from an issue template or
+  from an app does not.
+- Use `opened` or `labeled`, not both. GitHub sends both for an issue that is
+  opened with a label.
 - With `labeled`, `labels` is matched against the label that was added.
 
 ```yaml

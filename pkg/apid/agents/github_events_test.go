@@ -286,8 +286,6 @@ func TestGitHubEventsPush(t *testing.T) {
 	}
 }
 
-// adr: 20261225190000 — a request to an agent is published once, and starts
-// neither subscriptions nor what watches pull request activity.
 // adr: 20261231160000 §5 — an issue or a push is stored only when a workflow
 // starts from it.
 func TestGitHubEventsAutomation(t *testing.T) {
@@ -313,6 +311,8 @@ func TestGitHubEventsAutomation(t *testing.T) {
 	}
 }
 
+// adr: 20261225190000 — a request to an agent is published once, and starts
+// neither subscriptions nor what watches pull request activity.
 func TestGitHubEventsComment(t *testing.T) {
 	const data = `{"installation_id":7,"repository":{"id":42,"full_name":"octo/api","private":false},` +
 		`"pull_request":{"number":42,"title":"Fix","state":"open","draft":false,"merged":false,"fork":false,` +

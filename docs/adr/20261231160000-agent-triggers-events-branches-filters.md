@@ -82,8 +82,12 @@ githubd already receives both deliveries.
 
 - Anyone can open an issue on a public repository, and a run spends the owner's
   money. The event says whether someone with a role in the repository acted
-  (GitHub's `author_association`; a label needs triage access), and the trigger
-  requires it unless it sets `outsiders: true`. This mirrors `forks: true`.
+  (GitHub's `author_association`), and the trigger requires it unless it sets
+  `outsiders: true`. This mirrors `forks: true`. A label counts as such an act
+  only when a person other than the issue's author added it. Issue templates and
+  apps label outsiders' issues too.
+- A trigger takes `opened` or `labeled`, not both. GitHub sends both for an issue
+  that is opened with a label, and the agent would run twice.
 - The issue's text travels in the event, cut to `GitHubEventRequestMaxBytes`,
   and the run starts as untrusted input.
 - For `labeled` the filter looks at the added label only. Otherwise every later

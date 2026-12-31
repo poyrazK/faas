@@ -14,12 +14,17 @@ type gitHubLabelWire struct {
 	Name string `json:"name"`
 }
 
+type gitHubIssueUser struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
 // gitHubIssueWire is the part of an issues delivery an automation event
 // carries.
 type gitHubIssueWire struct {
 	Action       string              `json:"action"`
 	Installation InstallationPayload `json:"installation"`
-	Sender       SenderPayload       `json:"sender"`
+	Sender       gitHubIssueUser     `json:"sender"`
 	Label        gitHubLabelWire     `json:"label"`
 	Repository   struct {
 		ID            int64  `json:"id"`
@@ -33,7 +38,7 @@ type gitHubIssueWire struct {
 		Body        string            `json:"body"`
 		State       string            `json:"state"`
 		HTMLURL     string            `json:"html_url"`
-		User        SenderPayload     `json:"user"`
+		User        gitHubIssueUser   `json:"user"`
 		Association string            `json:"author_association"`
 		Labels      []gitHubLabelWire `json:"labels"`
 	} `json:"issue"`
@@ -55,9 +60,12 @@ func IssueAutomationEvent(body []byte) (api.GitHubIssueEvent, bool, error) {
 		Issue: api.GitHubEventIssue{Number: issue.Number, Title: truncateUTF8(issue.Title, api.GitHubEventTitleMaxBytes), Body: truncateUTF8(issue.Body, api.GitHubEventRequestMaxBytes),
 			State: issue.State, Author: issue.User.Login, URL: issue.HTMLURL, Labels: eventLabels(issue.Labels)}}
 	// Authors may reopen their own issues, so then their role counts too.
+	// GitHub also sends labeled for the labels that an issue template or an app
+	// puts on an outsider's issue. Only a person who adds one vouches for it.
 	event.NewLabels, event.ByMember = event.Issue.Labels, repositoryMember(issue.Association)
-	if wire.Action == "labeled" { // only someone with triage access can
-		event.NewLabels, event.ByMember = eventLabels([]gitHubLabelWire{wire.Label}), true
+	if wire.Action == "labeled" {
+		event.NewLabels = eventLabels([]gitHubLabelWire{wire.Label})
+		event.ByMember = event.ByMember || wire.Sender.Type == "User" && !strings.EqualFold(wire.Sender.Login, issue.User.Login)
 	}
 	return event, true, nil
 }

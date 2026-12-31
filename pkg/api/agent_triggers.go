@@ -285,6 +285,9 @@ func NewAgentIssueTrigger(agent string, n int, repository string, actions []stri
 	if err != nil {
 		return AgentTrigger{}, err
 	}
+	if slices.Contains(actions, "opened") && slices.Contains(actions, "labeled") {
+		return AgentTrigger{}, errors.New("actions takes opened or labeled, not both: GitHub sends both for an issue opened with a label, so the agent would run twice")
+	}
 	data := map[string]any{"repository": map[string]any{"full_name": repository}}
 	if !only.Outsiders {
 		data["by_member"] = true

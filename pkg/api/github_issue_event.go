@@ -32,7 +32,8 @@ type GitHubIssueEvent struct {
 	// labeled, else all of the issue's.
 	NewLabels []string `json:"new_labels,omitempty"`
 	// ByMember is true when someone with a role in the repository did this:
-	// they opened the issue, or labeled it, which needs triage access.
+	// they opened the issue, or are a person who labeled someone else's, which
+	// needs triage access.
 	ByMember bool   `json:"by_member"`
 	Sender   string `json:"sender,omitempty"`
 }
