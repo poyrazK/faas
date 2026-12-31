@@ -199,6 +199,44 @@ func TestIdleVolumesWithUnstoredDataStay(t *testing.T) {
 	}
 }
 
+// A session closed at a stored backup leaves nothing else to keep, though its
+// guest wrote on for a moment. The next session's writes are its own again.
+func TestIdleVolumeClosedAtItsBackupGoes(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		closedAt string
+		reopened bool
+		gone     bool
+	}{
+		"closed at its backup":             {closedAt: "backup-" + idleA, gone: true},
+		"closed at another one":            {closedAt: "backup-other"},
+		"used again since it was closed":   {closedAt: "backup-" + idleA, reopened: true},
+		"its session ended some other way": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, store, pathOf := idleFixture(ctx, t, idleA)
+			defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
+			if err := os.WriteFile(pathOf(idleA), bytes.Repeat([]byte{9}, 8<<20), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.closedAt != "" {
+				if err := v.MarkClosed(backupAccount, idleA, tc.closedAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.reopened {
+				if _, _, err := v.Ensure(ctx, backupAccount, idleA, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := v.ReclaimIdle(ctx, store)
+			if err != nil || (got.Evicted == 1) != tc.gone || fileThere(pathOf(idleA)) == tc.gone {
+				t.Fatalf("reclaim = %+v, %v; want gone %v", got, err, tc.gone)
+			}
+		})
+	}
+}
+
 func TestVolumeFitsPromisesNothing(t *testing.T) {
 	v := NewSandboxVolumes(t.TempDir())
 	whole := api.LargestSandboxVolumeSessionGB()

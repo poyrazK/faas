@@ -115,6 +115,13 @@ awk '$2=="/workspace"{print "mount="$1}' /proc/mounts; df -k /workspace | awk 'N
 		t.Fatalf("an unchanged volume's backup uploaded %+v: %v", again.Stats, err)
 	}
 	t.Logf("unchanged backup read %d chunks (incremental %v)", again.Stats.ChunksRead, again.Incremental)
+	// With reflinks, a volume no VM has shares every block with its backup's
+	// clone, until something is written to it (ADR-20261231023000).
+	if again.Incremental {
+		if m, ok := volumes.backedUpWhole(volume); !ok || m.ID != "b2" {
+			t.Fatalf("an unchanged volume is not known to be stored: %q, %v", m.ID, ok)
+		}
+	}
 	if err := volumes.Remove(account, sandboxID); err != nil {
 		t.Fatal(err)
 	}

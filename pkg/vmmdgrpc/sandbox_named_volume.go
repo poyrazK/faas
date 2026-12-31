@@ -287,6 +287,12 @@ func (s *Server) storeNamedVolumes(ctx context.Context, act *sandboxActivity, fi
 			s.log.Warn("sandbox: named volume version failed", "sandbox_id", act.sandboxID, "volume_id", w.volumeID, "final", final, "err", err)
 			continue
 		}
+		if final {
+			if act.namedFinal == nil {
+				act.namedFinal = map[string]string{}
+			}
+			act.namedFinal[w.volumeID] = b.Manifest.ID
+		}
 		if b.Unchanged {
 			continue
 		}
@@ -295,6 +301,19 @@ func (s *Server) storeNamedVolumes(ctx context.Context, act *sandboxActivity, fi
 		out = append(out, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_VolumeBackup{VolumeBackup: e}})
 	}
 	return out
+}
+
+// markClosedVolumes records the final versions of a closed session whose VM is
+// gone, so its volumes' copies may make room (ADR-20261231023000).
+func (s *Server) markClosedVolumes(act *sandboxActivity) {
+	if act.handedOff.Load() {
+		return // Its VM runs on under the next vmmd.
+	}
+	for volumeID, version := range act.namedFinal {
+		if err := s.sandboxVolumes.MarkClosed(act.accountID, volumeID, version); err != nil {
+			s.log.Warn("sandbox: volume not marked closed; its idle copy may stay", "volume_id", volumeID, "err", err)
+		}
+	}
 }
 
 // backupNamedVolumesInBackground runs a backup unless one runs. A version
