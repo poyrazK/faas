@@ -1716,16 +1716,23 @@ type AgentMissionTaskSubscription struct {
 }
 
 type AgentMissionTeam struct {
-	MissionID      pgtype.UUID
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	App            string
-	Name           string
-	Version        int32
-	ResultTask     int32
-	Inputs         []byte
-	IdempotencyKey pgtype.Text
-	CreatedAt      pgtype.Timestamptz
+	MissionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	App              string
+	Name             string
+	Version          int32
+	ResultTask       int32
+	Inputs           []byte
+	IdempotencyKey   pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	Trigger          pgtype.Text
+	WorkflowRunID    pgtype.UUID
+	TriggeredAt      pgtype.Timestamptz
+	Untrusted        bool
+	GithubRepository pgtype.Text
+	GithubNumber     pgtype.Int8
+	CheckoutCommit   pgtype.Text
 }
 
 type AgentMissionTeamNotice struct {
@@ -4850,6 +4857,15 @@ type AppReleaseGate struct {
 	MaxFailurePercent pgtype.Int4
 	MaxChangePercent  pgtype.Int4
 	MetricLabels      []byte
+}
+
+type AppReleaseNotesDelivery struct {
+	AppID      pgtype.UUID
+	AccountID  pgtype.UUID
+	ChannelIds []pgtype.UUID
+	UpdatedBy  string
+	EnabledAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type AppResourceAccount struct {
@@ -21626,6 +21642,16 @@ type ReleaseNoteSummary struct {
 	Summary       string
 	ErrorCode     string
 	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type ReleaseNotesSend struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	State         string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	FinishedAt    pgtype.Timestamptz
 }

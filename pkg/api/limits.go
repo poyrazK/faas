@@ -13628,6 +13628,11 @@ var (
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
+	// AgentTriggersPerTeam caps the triggers of one agent team, which count
+	// toward WorkflowMaxPerApp too. A trigger starts nothing while its team
+	// has AgentTeamMissionsOpenMax open missions (ADR-20261229103500).
+	AgentTriggersPerTeam     = 5
+	AgentTeamMissionsOpenMax = 20
 
 	// AgentTestsPerAgent caps the test cases one agent declares, and
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
@@ -15771,6 +15776,10 @@ const (
 	AgentMissionFileUploadSeconds    = 600
 	AgentMissionFileSweepBatch       = 100
 	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// With a checkout, a run gets its task's files in its start frame, within
+	// the allowance of a conversation's files (ADR-20261229103500 §4).
+	AgentMissionCheckoutFilesMax      = AgentConversationTurnFilesMax
+	AgentMissionCheckoutFilesMaxBytes = AgentConversationTurnFileBytesMax
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
@@ -15974,6 +15983,23 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Sending the notes (ADR-20261229180000): how often apid looks for
+	// releases, how many it handles per pass, the lease on one, how far back a
+	// release may have taken over, the tries while GitHub is unavailable, and
+	// what a channel message and a webhook payload hold.
+	ReleaseNotesSendIntervalSecs  = 30
+	ReleaseNotesSendBatch         = 20
+	ReleaseNotesSendLeaseSecs     = 600
+	ReleaseNotesSendLookbackHours = 168
+	ReleaseNotesSendAttemptsMax   = 5
+	// Notes that cannot be written for another reason are tried this often,
+	// about 13 hours, and then skipped.
+	ReleaseNotesSendFailuresMax       = 18
+	ReleaseNotesNoticeItemsMax        = 12
+	ReleaseNotesNoticeItemMaxBytes    = 140
+	ReleaseNotesNoticeSummaryMaxBytes = 700
+	ReleaseNotesNoticeChangesMaxBytes = 300
+	ReleaseNotesWebhookCommitsMax     = 100
 	// Migration check (ADR-20261227090000): the SQL migrations one source may
 	// hold, the size of one new file and of all it reads, the new files and
 	// risks it keeps, and how long it may delay a deploy.

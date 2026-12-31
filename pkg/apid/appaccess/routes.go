@@ -143,6 +143,9 @@ var routeActions = map[string]authz.OrgAction{
 	// Release diff (ADR-20261021101117).
 	"GET /v1/deployments/{id}/diff":                   authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/diff/activations":       authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/release-notes-delivery":      authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/release-notes-delivery":      authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/release-notes-delivery":   authz.OrgActionManageAppSecurity,
 	"GET /v1/deployments/{id}/migration-check":        authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes":          authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/release-notes/summary":  authz.OrgActionReadApp,

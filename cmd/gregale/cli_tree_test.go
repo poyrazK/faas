@@ -118,6 +118,8 @@ var cliTreeReadNouns = []string{
 	"questions",
 	// `release notes` lists what a release brought (ADR-20261225190000).
 	"notes",
+	// `release notes-delivery` shows where notes go (ADR-20261229180000).
+	"notes-delivery",
 	// `release migrations` shows what a release's SQL migrations can break
 	// (ADR-20261227090000).
 	"migrations",
@@ -135,6 +137,7 @@ var cliTreeCompoundWords = []string{
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
+	"notes-delivery",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's
