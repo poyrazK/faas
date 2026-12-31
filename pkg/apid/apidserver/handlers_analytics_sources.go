@@ -301,6 +301,7 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
 		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	insights.CorrectEventTimes(req.Events, req.SentAt, now)
 	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now, anonymous)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
