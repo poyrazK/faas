@@ -12130,6 +12130,30 @@ func (q *Queries) CountOtherAgentRunScores(ctx context.Context, db DBTX, arg Cou
 	return n, err
 }
 
+const countOtherSandboxNetworkPolicies = `-- name: CountOtherSandboxNetworkPolicies :one
+SELECT count(*) FILTER (WHERE name <> $1::text)::bigint AS others,
+       (count(*) FILTER (WHERE name = $1::text) > 0)::boolean AS present
+  FROM sandbox_network_policies WHERE account_id=$2::text::uuid
+`
+
+type CountOtherSandboxNetworkPoliciesParams struct {
+	Name      string
+	AccountID string
+}
+
+type CountOtherSandboxNetworkPoliciesRow struct {
+	Others  int64
+	Present bool
+}
+
+// The account's named network policies besides name, and whether name exists.
+func (q *Queries) CountOtherSandboxNetworkPolicies(ctx context.Context, db DBTX, arg CountOtherSandboxNetworkPoliciesParams) (CountOtherSandboxNetworkPoliciesRow, error) {
+	row := db.QueryRow(ctx, countOtherSandboxNetworkPolicies, arg.Name, arg.AccountID)
+	var i CountOtherSandboxNetworkPoliciesRow
+	err := row.Scan(&i.Others, &i.Present)
+	return i, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -13910,6 +13934,29 @@ UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=$1:
 func (q *Queries) DeleteSandboxNamedVolume(ctx context.Context, db DBTX, volumeID string) error {
 	_, err := db.Exec(ctx, deleteSandboxNamedVolume, volumeID)
 	return err
+}
+
+const deleteSandboxNetworkPolicy = `-- name: DeleteSandboxNetworkPolicy :execrows
+DELETE FROM sandbox_network_policies p
+ WHERE p.account_id=$1::text::uuid AND p.name=$2::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.account_id=p.account_id AND s.network_policy_id=p.id
+                    AND (s.state NOT IN ('closed','failed','expired')
+                      OR EXISTS (SELECT 1 FROM sandbox_checkpoints k WHERE k.source_session_id=s.id AND k.deleted_at IS NULL AND k.state <> 'failed')))
+`
+
+type DeleteSandboxNetworkPolicyParams struct {
+	AccountID string
+	Name      string
+}
+
+// A policy stays while a session not yet ended uses it, or a checkpoint kept
+// of any session on it: starts from the checkpoint run under the policy.
+func (q *Queries) DeleteSandboxNetworkPolicy(ctx context.Context, db DBTX, arg DeleteSandboxNetworkPolicyParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxNetworkPolicy, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSandboxPipelineAppPolicy = `-- name: DeleteSandboxPipelineAppPolicy :exec
@@ -20078,6 +20125,40 @@ func (q *Queries) GetSandboxJobTrigger(ctx context.Context, db DBTX, arg GetSand
 	return i, err
 }
 
+const getSandboxNetworkPolicy = `-- name: GetSandboxNetworkPolicy :one
+SELECT id::text AS id, name, allow_rules, deny_rules, enforcement, revision
+  FROM sandbox_network_policies WHERE account_id=$1::text::uuid AND name=$2::text
+`
+
+type GetSandboxNetworkPolicyParams struct {
+	AccountID string
+	Name      string
+}
+
+type GetSandboxNetworkPolicyRow struct {
+	ID          string
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+}
+
+// The rules admission and network updates compute a session's policy from.
+func (q *Queries) GetSandboxNetworkPolicy(ctx context.Context, db DBTX, arg GetSandboxNetworkPolicyParams) (GetSandboxNetworkPolicyRow, error) {
+	row := db.QueryRow(ctx, getSandboxNetworkPolicy, arg.AccountID, arg.Name)
+	var i GetSandboxNetworkPolicyRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.AllowRules,
+		&i.DenyRules,
+		&i.Enforcement,
+		&i.Revision,
+	)
+	return i, err
+}
+
 const getSandboxPortPreviewName = `-- name: GetSandboxPortPreviewName :one
 SELECT (n.label || '.' || d.domain)::text AS hostname FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
  WHERE n.sandbox_id = $1::text::uuid AND n.port = $2::integer
@@ -20246,6 +20327,8 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
+  coalesce((SELECT np.name FROM sandbox_network_policies np WHERE np.id=sandbox_sessions.network_policy_id), '')::text AS network_policy,
+  coalesce(own_egress_allow, '{}')::text[] AS own_egress_allow, coalesce(own_egress_deny, '{}')::text[] AS own_egress_deny, own_egress_report,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -20331,6 +20414,10 @@ type GetSandboxSessionRow struct {
 	MaxActions                  int32
 	IdentityName                string
 	EgressProxy                 string
+	NetworkPolicy               string
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	StoredBytes                 int64
 	PauseMode                   string
 }
@@ -20406,6 +20493,10 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.MaxActions,
 		&i.IdentityName,
 		&i.EgressProxy,
+		&i.NetworkPolicy,
+		&i.OwnEgressAllow,
+		&i.OwnEgressDeny,
+		&i.OwnEgressReport,
 		&i.StoredBytes,
 		&i.PauseMode,
 	)
@@ -25609,13 +25700,13 @@ func (q *Queries) InsertSandboxExtraction(ctx context.Context, db DBTX, arg Inse
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -25668,14 +25759,14 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxFromCheckpoint = `-- name: InsertSandboxFromCheckpoint :one
 INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, k.vcpu, k.volume_gb, $6::text::uuid, $7::text::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, k.vcpu, k.volume_gb, $6::text::uuid, $7::text::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -25983,7 +26074,7 @@ func (q *Queries) InsertSandboxRequestRulesResync(ctx context.Context, db DBTX, 
 
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,egress_report_allow,egress_report_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
@@ -25994,21 +26085,22 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
   $20::text[],$21::text[],
-  $22::smallint,$23::integer,$24::text,$25::text::uuid,$26::text,
-  $27::integer,$28::text,$29::text,$30::double precision,
-  $31::double precision,$32::integer,$33::text,
-  $34::integer,$35::integer,$36::double precision,
-  $37::boolean,$38::text,$39::boolean,$40::boolean,$41::boolean,$42::text,$43::jsonb,
+  $22::text::uuid,$23::bigint,$24::text[],$25::text[],$26::boolean,
+  $27::smallint,$28::integer,$29::text,$30::text::uuid,$31::text,
+  $32::integer,$33::text,$34::text,$35::double precision,
+  $36::double precision,$37::integer,$38::text,
+  $39::integer,$40::integer,$41::double precision,
+  $42::boolean,$43::text,$44::boolean,$45::boolean,$46::boolean,$47::text,$48::jsonb,
   -- Create-time rules are revision 1, and the guest runs them from its
   -- first page (ADR-20261214102716 §3).
-  (CASE WHEN $43::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
-  (CASE WHEN $43::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$44::boolean,$45::boolean,
-  $46::text,$47::text,
-  $48::text,$49::integer,$50::text,
-  $51::text::uuid,$52::text,
-  $53::text,$54::integer,
-  $55::bytea,$56::text::uuid,$57::jsonb,
-  $58::text::uuid,$59::text::uuid,$60::integer,$61::text,$62::text,$63::bigint)
+  (CASE WHEN $48::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
+  (CASE WHEN $48::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$49::boolean,$50::boolean,
+  $51::text,$52::text,
+  $53::text,$54::integer,$55::text,
+  $56::text::uuid,$57::text,
+  $58::text,$59::integer,
+  $60::bytea,$61::text::uuid,$62::jsonb,
+  $63::text::uuid,$64::text::uuid,$65::integer,$66::text,$67::text,$68::bigint)
 RETURNING id::text AS id
 `
 
@@ -26034,6 +26126,11 @@ type InsertSandboxSessionParams struct {
 	EgressDeny                  []string
 	EgressReportAllow           []string
 	EgressReportDeny            []string
+	NetworkPolicyID             pgtype.Text
+	NetworkPolicyRevision       int64
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	Vcpu                        pgtype.Int2
 	VolumeGb                    pgtype.Int4
 	DesktopResolution           pgtype.Text
@@ -26101,6 +26198,11 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.EgressDeny,
 		arg.EgressReportAllow,
 		arg.EgressReportDeny,
+		arg.NetworkPolicyID,
+		arg.NetworkPolicyRevision,
+		arg.OwnEgressAllow,
+		arg.OwnEgressDeny,
+		arg.OwnEgressReport,
 		arg.Vcpu,
 		arg.VolumeGb,
 		arg.DesktopResolution,
@@ -32246,6 +32348,73 @@ func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg List
 	return items, nil
 }
 
+const listSandboxNetworkPolicies = `-- name: ListSandboxNetworkPolicies :many
+SELECT p.id::text AS id, p.name, p.allow_rules, p.deny_rules, p.enforcement, p.revision, p.created_at, p.updated_at,
+  coalesce(u.active, 0)::bigint AS active, coalesce(u.pending, 0)::bigint AS pending
+  FROM sandbox_network_policies p
+  LEFT JOIN (SELECT s.network_policy_id AS policy_id, count(*) AS active,
+      count(*) FILTER (WHERE s.network_policy_revision < np.revision
+        OR (s.state IN ('ready','frozen','pausing') AND s.network_applied_revision < s.network_revision)) AS pending
+      FROM sandbox_sessions s JOIN sandbox_network_policies np ON np.id=s.network_policy_id
+     WHERE s.account_id=$1::text::uuid AND s.state NOT IN ('closed','failed','expired')
+     GROUP BY s.network_policy_id) u ON u.policy_id=p.id
+ WHERE p.account_id=$1::text::uuid
+   AND ($2::text IS NULL OR p.name=$2::text)
+ ORDER BY p.name
+`
+
+type ListSandboxNetworkPoliciesParams struct {
+	AccountID string
+	Name      pgtype.Text
+}
+
+type ListSandboxNetworkPoliciesRow struct {
+	ID          string
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	Active      int64
+	Pending     int64
+}
+
+// An account's named network policies, or the one called name. active counts
+// the sessions using one that have not ended; pending those of them that do
+// not run its current rules yet.
+func (q *Queries) ListSandboxNetworkPolicies(ctx context.Context, db DBTX, arg ListSandboxNetworkPoliciesParams) ([]ListSandboxNetworkPoliciesRow, error) {
+	rows, err := db.Query(ctx, listSandboxNetworkPolicies, arg.AccountID, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxNetworkPoliciesRow{}
+	for rows.Next() {
+		var i ListSandboxNetworkPoliciesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.AllowRules,
+			&i.DenyRules,
+			&i.Enforcement,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Active,
+			&i.Pending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxPorts = `-- name: ListSandboxPorts :many
 SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
  p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port, p.allowed_ips,
@@ -32565,6 +32734,8 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
+  coalesce((SELECT np.name FROM sandbox_network_policies np WHERE np.id=sandbox_sessions.network_policy_id), '')::text AS network_policy,
+  coalesce(own_egress_allow, '{}')::text[] AS own_egress_allow, coalesce(own_egress_deny, '{}')::text[] AS own_egress_deny, own_egress_report,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -32659,6 +32830,10 @@ type ListSandboxSessionsRow struct {
 	MaxActions                  int32
 	IdentityName                string
 	EgressProxy                 string
+	NetworkPolicy               string
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	StoredBytes                 int64
 	PauseMode                   string
 }
@@ -32748,6 +32923,10 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.MaxActions,
 			&i.IdentityName,
 			&i.EgressProxy,
+			&i.NetworkPolicy,
+			&i.OwnEgressAllow,
+			&i.OwnEgressDeny,
+			&i.OwnEgressReport,
 			&i.StoredBytes,
 			&i.PauseMode,
 		); err != nil {
@@ -33664,6 +33843,47 @@ func (q *Queries) ListSandboxWarmSnapshots(ctx context.Context, db DBTX, maxRows
 			&i.MemBytes,
 			&i.LastUsedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxesBehindNetworkPolicy = `-- name: ListSandboxesBehindNetworkPolicy :many
+SELECT s.id::text AS id, s.account_id::text AS account_id
+  FROM sandbox_network_policies p
+  JOIN sandbox_sessions s ON s.account_id=p.account_id AND s.network_policy_id=p.id
+ WHERE s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
+   AND s.network_policy_revision < p.revision AND s.id > $1::text::uuid
+ ORDER BY s.id LIMIT $2::integer
+`
+
+type ListSandboxesBehindNetworkPolicyParams struct {
+	AfterID string
+	MaxRows int32
+}
+
+type ListSandboxesBehindNetworkPolicyRow struct {
+	ID        string
+	AccountID string
+}
+
+// ADR-20261230143000 §3: sessions whose rules were computed from an older
+// revision of their policy, in id order after after_id.
+func (q *Queries) ListSandboxesBehindNetworkPolicy(ctx context.Context, db DBTX, arg ListSandboxesBehindNetworkPolicyParams) ([]ListSandboxesBehindNetworkPolicyRow, error) {
+	rows, err := db.Query(ctx, listSandboxesBehindNetworkPolicy, arg.AfterID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxesBehindNetworkPolicyRow{}
+	for rows.Next() {
+		var i ListSandboxesBehindNetworkPolicyRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -36201,6 +36421,36 @@ type MarkSandboxNamedVolumeVersionDeletedParams struct {
 // or made newest since it was listed stays.
 func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, arg MarkSandboxNamedVolumeVersionDeletedParams) (int64, error) {
 	result, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, arg.VersionID, arg.RollbackDeployments)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markSandboxNetworkPolicyRevision = `-- name: MarkSandboxNetworkPolicyRevision :execrows
+UPDATE sandbox_sessions SET network_policy_revision=$1::bigint, updated_at=now()
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid
+   AND network_revision=$4::bigint AND network_policy_id=$5::text::uuid
+`
+
+type MarkSandboxNetworkPolicyRevisionParams struct {
+	PolicyRevision   int64
+	SessionID        string
+	AccountID        string
+	ExpectedRevision int64
+	PolicyID         string
+}
+
+// A policy change that leaves a session's rules as they are: only the
+// policy revision moves, and the VM is not asked to apply anything.
+func (q *Queries) MarkSandboxNetworkPolicyRevision(ctx context.Context, db DBTX, arg MarkSandboxNetworkPolicyRevisionParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxNetworkPolicyRevision,
+		arg.PolicyRevision,
+		arg.SessionID,
+		arg.AccountID,
+		arg.ExpectedRevision,
+		arg.PolicyID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -38858,6 +39108,39 @@ func (q *Queries) PutSandboxJobTrigger(ctx context.Context, db DBTX, arg PutSand
 		arg.AllowSecrets,
 	)
 	return err
+}
+
+const putSandboxNetworkPolicy = `-- name: PutSandboxNetworkPolicy :one
+INSERT INTO sandbox_network_policies AS p (account_id, name, allow_rules, deny_rules, enforcement)
+VALUES ($1::text::uuid, $2::text, $3::text[], $4::text[], $5::text)
+ON CONFLICT (account_id, name) DO UPDATE SET allow_rules=EXCLUDED.allow_rules, deny_rules=EXCLUDED.deny_rules, enforcement=EXCLUDED.enforcement,
+  revision=p.revision + CASE WHEN (p.allow_rules, p.deny_rules, p.enforcement) IS DISTINCT FROM (EXCLUDED.allow_rules, EXCLUDED.deny_rules, EXCLUDED.enforcement) THEN 1 ELSE 0 END,
+  updated_at=now()
+RETURNING p.id::text AS id
+`
+
+type PutSandboxNetworkPolicyParams struct {
+	AccountID   string
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+}
+
+// ADR-20261230143000 §1: creates or replaces a named network policy. The
+// revision rises only when the rules change, so saving the same policy again
+// touches no session.
+func (q *Queries) PutSandboxNetworkPolicy(ctx context.Context, db DBTX, arg PutSandboxNetworkPolicyParams) (string, error) {
+	row := db.QueryRow(ctx, putSandboxNetworkPolicy,
+		arg.AccountID,
+		arg.Name,
+		arg.AllowRules,
+		arg.DenyRules,
+		arg.Enforcement,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const putSandboxPipelineAppPolicy = `-- name: PutSandboxPipelineAppPolicy :execrows
@@ -45036,6 +45319,25 @@ func (q *Queries) SandboxNamedVolumeVersionSource(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const sandboxNetworkPolicyExists = `-- name: SandboxNetworkPolicyExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_network_policies
+  WHERE id=$1::text::uuid AND account_id=$2::text::uuid)::boolean AS present
+`
+
+type SandboxNetworkPolicyExistsParams struct {
+	ID        string
+	AccountID string
+}
+
+// Admission and network updates re-read the policy under the account's lock,
+// which delete also takes, so a live session never names a deleted one.
+func (q *Queries) SandboxNetworkPolicyExists(ctx context.Context, db DBTX, arg SandboxNetworkPolicyExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxNetworkPolicyExists, arg.ID, arg.AccountID)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
+}
+
 const sandboxPipelineArchiveAllowance = `-- name: SandboxPipelineArchiveAllowance :one
 SELECT (j.request->>'pipeline_artifact_bytes')::bigint AS allowance,
  COALESCE((SELECT sum((a->'archive'->>'bytes')::bigint)
@@ -47343,6 +47645,42 @@ func (q *Queries) SetJobRunVolumeBase(ctx context.Context, db DBTX, arg SetJobRu
 	return err
 }
 
+const setNewSandboxPolicyRules = `-- name: SetNewSandboxPolicyRules :execrows
+UPDATE sandbox_sessions SET network_policy_revision=$1::bigint,
+  egress_allow=$2::text[], egress_deny=$3::text[],
+  egress_report_allow=$4::text[], egress_report_deny=$5::text[]
+ WHERE id = ANY($6::text[]::uuid[]) AND network_policy_id=$7::text::uuid
+   AND network_policy_revision < $1::bigint
+`
+
+type SetNewSandboxPolicyRulesParams struct {
+	PolicyRevision    int64
+	EgressAllow       []string
+	EgressDeny        []string
+	EgressReportAllow []string
+	EgressReportDeny  []string
+	SessionIds        []string
+	PolicyID          string
+}
+
+// ADR-20261230143000 §3: sessions just started from another's memory take
+// their policy's current rules when those copied from the source are older.
+func (q *Queries) SetNewSandboxPolicyRules(ctx context.Context, db DBTX, arg SetNewSandboxPolicyRulesParams) (int64, error) {
+	result, err := db.Exec(ctx, setNewSandboxPolicyRules,
+		arg.PolicyRevision,
+		arg.EgressAllow,
+		arg.EgressDeny,
+		arg.EgressReportAllow,
+		arg.EgressReportDeny,
+		arg.SessionIds,
+		arg.PolicyID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSandboxBrowserProfileGeneration = `-- name: SetSandboxBrowserProfileGeneration :execrows
 UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=$1::text,
   sealed_key=$2::bytea, bytes=$3::bigint, sha256=$4::text,
@@ -49468,32 +49806,40 @@ func (q *Queries) UpdateAgentTraceDestination(ctx context.Context, db DBTX, arg 
 const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one
 UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   egress_report_allow=$3::text[], egress_report_deny=$4::text[],
-  credentials_sealed=CASE WHEN $5::boolean THEN $6::bytea ELSE credentials_sealed END,
-  credentials_set=CASE WHEN $5::boolean THEN $7::text::uuid ELSE credentials_set END,
-  credentials=CASE WHEN $5::boolean THEN $8::jsonb ELSE credentials END,
+  network_policy_id=$5::text::uuid, network_policy_revision=$6::bigint,
+  own_egress_allow=$7::text[], own_egress_deny=$8::text[],
+  own_egress_report=$9::boolean,
+  credentials_sealed=CASE WHEN $10::boolean THEN $11::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN $10::boolean THEN $12::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN $10::boolean THEN $13::jsonb ELSE credentials END,
   network_revision=network_revision+1, updated_at=now()
- WHERE id=$9::text::uuid AND account_id=$10::text::uuid
+ WHERE id=$14::text::uuid AND account_id=$15::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
  AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
- AND network_revision=$11::bigint
- AND (NOT $12::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+ AND network_revision=$16::bigint
+ AND (NOT $17::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
    OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state
 `
 
 type UpdateSandboxSessionNetworkParams struct {
-	EgressAllow        []string
-	EgressDeny         []string
-	EgressReportAllow  []string
-	EgressReportDeny   []string
-	ReplaceCredentials bool
-	CredentialsSealed  []byte
-	CredentialsSet     pgtype.Text
-	Credentials        []byte
-	SessionID          string
-	AccountID          string
-	ExpectedRevision   int64
-	AddsCredentials    bool
+	EgressAllow           []string
+	EgressDeny            []string
+	EgressReportAllow     []string
+	EgressReportDeny      []string
+	NetworkPolicyID       pgtype.Text
+	NetworkPolicyRevision int64
+	OwnEgressAllow        []string
+	OwnEgressDeny         []string
+	OwnEgressReport       bool
+	ReplaceCredentials    bool
+	CredentialsSealed     []byte
+	CredentialsSet        pgtype.Text
+	Credentials           []byte
+	SessionID             string
+	AccountID             string
+	ExpectedRevision      int64
+	AddsCredentials       bool
 }
 
 type UpdateSandboxSessionNetworkRow struct {
@@ -49517,6 +49863,11 @@ func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg 
 		arg.EgressDeny,
 		arg.EgressReportAllow,
 		arg.EgressReportDeny,
+		arg.NetworkPolicyID,
+		arg.NetworkPolicyRevision,
+		arg.OwnEgressAllow,
+		arg.OwnEgressDeny,
+		arg.OwnEgressReport,
 		arg.ReplaceCredentials,
 		arg.CredentialsSealed,
 		arg.CredentialsSet,
