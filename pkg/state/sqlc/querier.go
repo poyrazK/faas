@@ -9994,6 +9994,10 @@ type Querier interface {
 	// An order carried the discount. A discount is redeemed once; a replay of the
 	// same order changes nothing.
 	RedeemCreditDiscount(ctx context.Context, db DBTX, arg RedeemCreditDiscountParams) (int64, error)
+	// Records whose broker no longer has them (ADR-20261231180000): the
+	// unfinished ones go on from storage like an operator's replay, keeping their
+	// attempts and the time they are due.
+	RedeliverTriggerRecordsFromStorage(ctx context.Context, db DBTX, arg RedeliverTriggerRecordsFromStorageParams) error
 	RefreshGitHubConnectionToken(ctx context.Context, db DBTX, arg RefreshGitHubConnectionTokenParams) (int64, error)
 	// ADR-20261113180000 (R5-5): a held push queue's due messages that have
 	// waited older_than restart their retention wait. due_at moves to now: the
