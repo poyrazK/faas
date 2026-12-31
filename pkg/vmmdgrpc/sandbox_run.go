@@ -2140,6 +2140,7 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
+	ctx = fcvm.WithSandboxConnectBudget(ctx)
 	if exec {
 		out, err := s.runExecAction(ctx, wake, a)
 		if err != nil {

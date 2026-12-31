@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -116,13 +117,34 @@ func (m *Manager) dialSandboxSessionWithin(ctx context.Context, instance, sandbo
 	return dialer.dialSandboxWithin(ctx, instance, within)
 }
 
+// connectBudgetKey is the context key of a *atomic.Int64: the nanoseconds
+// left of an action's connect time.
+type connectBudgetKey struct{}
+
+// WithSandboxConnectBudget makes the patient dials under the returned
+// context share one api.SandboxCallConnectSec. An action connects several
+// times (its commands, its screenshot), and whoever waits for it allows for
+// one such delay, not one per connection. Once spent, a dial has one short
+// try, as DialSandboxSession does.
+func WithSandboxConnectBudget(ctx context.Context) context.Context {
+	left := new(atomic.Int64)
+	left.Store(int64(api.SandboxCallConnectSec * time.Second))
+	return context.WithValue(ctx, connectBudgetKey{}, left)
+}
+
 // DialSandboxSessionPatiently is DialSandboxSession for a customer's call: a
 // guest too busy to accept is tried again for api.SandboxCallConnectSec. A
 // try that fails has sent the guest no request. It gives up at once when the
 // session's VM is gone or no Firecracker listens for it. The VM must not be
 // frozen: the dial would wait on it.
 func (m *Manager) DialSandboxSessionPatiently(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
-	dialCtx, cancel := context.WithTimeout(ctx, api.SandboxCallConnectSec*time.Second)
+	limit := api.SandboxCallConnectSec * time.Second
+	if left, ok := ctx.Value(connectBudgetKey{}).(*atomic.Int64); ok {
+		limit = max(min(limit, time.Duration(left.Load())), appTaskDialTimeout)
+		begun := time.Now()
+		defer func() { left.Add(-int64(time.Since(begun))) }()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var last error
 	for {
@@ -980,14 +1002,19 @@ func (m *Manager) RunSandboxTaskInput(ctx context.Context, instance, sandboxID s
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
 	}
-	conn, err := m.DialSandboxSessionPatiently(ctx, instance, sandboxID)
+	// timeout covers the connect too: callers pass what is left of an
+	// action's time.
+	deadline := time.Now().Add(timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
+	defer cancel()
+	dialCtx, dialed := context.WithDeadline(ctx, deadline)
+	conn, err := m.DialSandboxSessionPatiently(dialCtx, instance, sandboxID)
+	dialed()
 	if err != nil {
 		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
 	}
 	defer func() { _ = conn.Close() }()
-	// The command's own time starts once the guest is connected.
-	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
-	defer cancel()
+	timeout = max(time.Until(deadline), time.Millisecond)
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
 		if stream == sandboxproto.FrameStderr {

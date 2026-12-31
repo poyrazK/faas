@@ -47,13 +47,19 @@ func TestDialSandboxSessionPatiently(t *testing.T) {
 	t.Run("a dead guest", func(t *testing.T) {
 		t.Parallel()
 		begun := time.Now()
-		_, err := m.DialSandboxSessionPatiently(t.Context(), "dead", "sbx-dead")
+		ctx := WithSandboxConnectBudget(t.Context())
+		_, err := m.DialSandboxSessionPatiently(ctx, "dead", "sbx-dead")
 		took, limit := time.Since(begun), api.SandboxCallConnectSec*time.Second
 		if err == nil || errors.Is(err, context.DeadlineExceeded) || dead.Load() < 2 {
 			t.Fatalf("%v after %d dials, want the guest's refusal after several", err, dead.Load())
 		}
 		if took < limit || took > limit+5*time.Second {
 			t.Fatalf("gave up after %s, want %s", took, limit)
+		}
+		// The action's next connection does not wait as long again.
+		begun = time.Now()
+		if _, err := m.DialSandboxSessionPatiently(ctx, "dead", "sbx-dead"); err == nil || time.Since(begun) > 3*time.Second {
+			t.Fatalf("the action's second dial: %v after %s, want one short try", err, time.Since(begun))
 		}
 	})
 	for _, tc := range []struct {
@@ -107,5 +113,37 @@ func TestDialSandboxSessionPatientlyAfterFirecrackerExits(t *testing.T) {
 	begun := time.Now()
 	if _, err := m.DialSandboxSessionPatiently(t.Context(), "gone", "sbx-gone"); err == nil || time.Since(begun) > 3*time.Second {
 		t.Fatalf("%v after %s, want it refused at once", err, time.Since(begun))
+	}
+}
+
+// slowDialVMM takes wait to connect and records the command it is sent.
+type slowDialVMM struct {
+	*JailerVMM
+	wait time.Duration
+	got  chan sandboxproto.Request
+}
+
+func (v *slowDialVMM) dialSandboxWithin(context.Context, string, time.Duration) (net.Conn, error) {
+	time.Sleep(v.wait)
+	host, guest := net.Pipe()
+	go func() {
+		_ = sandboxproto.Serve(context.Background(), guest, func(_ context.Context, req sandboxproto.Request, _ *sandboxproto.Call) (any, error) {
+			v.got <- req
+			return sandboxproto.ExecResult{}, nil
+		})
+	}()
+	return host, nil
+}
+
+// An action's command has what the connect left of its time, so an action
+// that counts down to a deadline keeps to it.
+func TestRunSandboxTaskTimeoutCoversTheConnect(t *testing.T) {
+	v := &slowDialVMM{JailerVMM: NewJailerVMM(t.TempDir(), time.Second), wait: 300 * time.Millisecond, got: make(chan sandboxproto.Request, 1)}
+	m := &Manager{vmm: v, live: map[string]*Instance{"vm": {SandboxID: "sbx"}}}
+	if _, err := m.RunSandboxTask(t.Context(), "vm", "sbx", []string{"true"}, 20*time.Second, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if got := (<-v.got).TimeoutMillis; got > 19_700 || got <= 0 {
+		t.Fatalf("the command had %d ms after a 300 ms connect, want at most 19700", got)
 	}
 }
