@@ -32754,5 +32754,50 @@
       "state"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "web_agents",
+    "columns": [
+      "app_id",
+      "created_at",
+      "hosted",
+      "pages_revision",
+      "reads",
+      "reads_hour",
+      "revision",
+      "seen_at",
+      "seen_revision",
+      "settings",
+      "site_more",
+      "site_read_at",
+      "site_url",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "web_agent_versions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "revision",
+      "settings"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "web_agent_pages",
+    "columns": [
+      "app_id",
+      "position",
+      "text",
+      "title",
+      "url"
+    ],
+    "kind": "operational"
   }
 ]

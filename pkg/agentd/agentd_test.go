@@ -287,7 +287,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261225110748: outcome checks.
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
-		"20261230223830100_agent_run_scoring.sql", "20261230223830200_agent_rollout_scores.sql",
+		"20261231000546100_agent_run_scoring.sql", "20261231000546200_agent_rollout_scores.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

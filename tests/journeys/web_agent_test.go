@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,7 @@ func TestWebAgent(t *testing.T) {
 	s.check("slack_setup_link", j.slackSetup)
 	s.check("other_ai_apps_search_it", j.mcp)
 	s.check("hands_over_and_saves_questions", j.inbox)
+	s.check("changes_without_a_deploy", j.liveSettings)
 	s.check("real_model_uses_a_page_tool", j.pageTool)
 }
 
@@ -223,19 +225,7 @@ func (j *webAgentJourney) mcp(t *testing.T) {
 // inbox turns on handing over by email and saved questions. The stand-in key
 // gives no answers, so the list stays empty and no mail is sent.
 func (j *webAgentJourney) inbox(t *testing.T) {
-	config := func() map[string]any {
-		res, err := http.Get(j.base + "/config.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = res.Body.Close() }()
-		var out map[string]any
-		if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	if before := config(); before["notice"] != nil || before["handoff"] != false {
+	if before := j.config(t); before["notice"] != nil || before["handoff"] != false {
 		t.Fatalf("both should be off for a new agent: %s", compact(before))
 	}
 	for _, place := range []string{"handoff", "questions"} {
@@ -243,13 +233,50 @@ func (j *webAgentJourney) inbox(t *testing.T) {
 			t.Fatalf("connect %s: %s", place, compact(doc))
 		}
 	}
-	if after := config(); str(after, "notice") == "" || after["handoff"] != true {
+	if after := j.config(t); str(after, "notice") == "" || after["handoff"] != true {
 		t.Fatalf("the chat should say that it is saved, and offer a person: %s", compact(after))
 	}
 	doc := object(t, j.tg.ok(t, time.Minute, "agent", "questions", "--all", "--path", j.dir).stdout)
 	if list, ok := field(doc, "questions").([]any); !ok || len(list) != 0 {
 		t.Fatalf("nobody has been answered yet: %s", compact(doc))
 	}
+}
+
+// config is what the chat page asks the running agent for.
+func (j *webAgentJourney) config(t *testing.T) map[string]any {
+	t.Helper()
+	res, err := http.Get(j.base + "/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var out map[string]any
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// liveSettings changes the running agent, then takes the change back.
+func (j *webAgentJourney) liveSettings(t *testing.T) {
+	list, _ := field(object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout), "capabilities").([]any)
+	if !slices.ContainsFunc(list, func(c any) bool { return str(c, "key") == "web-agents" && str(c, "enabled") == "true" }) {
+		t.Skip("web-agents is not on for this account")
+	}
+	before := str(j.config(t), "greeting")
+	shows := func(want string) {
+		t.Helper()
+		eventually(t, "the chat to greet with "+want, time.Minute, 3*time.Second, func() (bool, string) {
+			got := str(j.config(t), "greeting")
+			return got == want, got
+		})
+	}
+	const greeting = "Hello from the journey"
+	first := object(t, j.tg.ok(t, time.Minute, "agent", "settings", "set", "--color", "#1f6feb", "--path", j.dir).stdout)
+	j.tg.ok(t, time.Minute, "agent", "settings", "set", "--greeting", greeting, "--path", j.dir)
+	shows(greeting)
+	j.tg.ok(t, time.Minute, "agent", "settings", "restore", fmt.Sprint(int64(num(first, "revision"))), "--path", j.dir)
+	shows(before)
 }
 
 // pageTool plays the visitor's browser: the answer stops for a tool of the
