@@ -3846,7 +3846,7 @@ export class FlagsService {
   }
   /**
    * Configure the production funnel release monitor.
-   * Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window.
+   * Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window.
    * @returns FunnelReleaseMonitorResponse The production monitor settings (PUT /insights/funnel-release-monitor).
    * @throws ApiError
    */
@@ -7513,7 +7513,7 @@ export class FlagsService {
   }
   /**
    * Configure the production funnel release monitor in a company project.
-   * Configure one saved funnel and one notification channel. New release activations are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project).
+   * Configure one saved funnel and one notification channel. New releases or deploys are checked after one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company project).
    * @returns FunnelReleaseMonitorResponse The production monitor settings (PUT /insights/funnel-release-monitor in a company project).
    * @throws ApiError
    */
