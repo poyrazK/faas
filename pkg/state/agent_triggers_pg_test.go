@@ -277,3 +277,79 @@ func TestAgentTriggerEvents(t *testing.T) {
 		t.Fatalf("webhook run %q %v", runID, err)
 	}
 }
+
+// adr: 20261229103500 §4 — the triggers of a released team follow the same
+// rules as an agent's, also in an app that declares no agent.
+func TestTeamTriggersFollowRelease(t *testing.T) {
+	f := newAgentTriggerFixture(t)
+	first := f.releaseTeam(t, f.teamPins(t, 100))
+	f.want(t, "team released", first)
+	second := f.releaseTeam(t, f.teamPins(t, 200))
+	f.want(t, "team changed", second)
+	if at := f.admitTeam(t, second); at == "" {
+		t.Fatal("the schedule started nothing")
+	}
+	f.prune(t, time.Now().Add(1000*time.Hour), 0)
+
+	f.exec(t, `update apps set preview_of_slug = 'shop' where id = $1`, f.app.ID)
+	f.want(t, "preview", "")
+	f.exec(t, `update apps set preview_of_slug = null where id = $1`, f.app.ID)
+	f.releaseTeam(t, json.RawMessage(`{}`))
+	f.want(t, "team removed", "")
+	// Its retired versions still pin the cursor's name until they go.
+	f.exec(t, `delete from agent_team_versions where app_id = $1`, f.app.ID)
+	f.prune(t, time.Now().Add(1000*time.Hour), 1)
+}
+
+// teamPins resolves a team with every kind of trigger, as a deploy does.
+func (f agentTriggerFixture) teamPins(t *testing.T, budget int64) json.RawMessage {
+	t.Helper()
+	def := api.AgentTeamDefinition{BudgetCents: budget}
+	add := func(trigger api.AgentTrigger, err error) {
+		if err == nil {
+			trigger, err = api.NewAgentTeamTrigger("notes", 1, trigger, "")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		def.Triggers = append(def.Triggers, trigger)
+	}
+	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil))
+	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, false))
+	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}))
+	pins, err := agentstore.New(f.owner).ResolveTeams(t.Context(), f.app.AccountID, f.app.ID, map[string]api.AgentTeamDefinition{"notes": def}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(pins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// releaseTeam makes a new deployment with these teams the only live one.
+func (f agentTriggerFixture) releaseTeam(t *testing.T, teams json.RawMessage) string {
+	t.Helper()
+	f.exec(t, `update deployments set traffic_percent = 0, status = 'superseded' where app_id = $1 and status = 'live'`, f.app.ID)
+	d, err := f.store.CreateDeployment(t.Context(), state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending,
+		SourcePath: "/spool/x.tar.gz", Scope: "default", AgentVersions: json.RawMessage(`{}`), AgentTeams: teams})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `update deployments set status = 'live', traffic_percent = 100, rollout_state = 'complete' where id = $1`, d.ID)
+	return d.ID
+}
+
+func (f agentTriggerFixture) admitTeam(t *testing.T, deployment string) string {
+	t.Helper()
+	var cursor state.WorkflowScheduleCursor
+	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	for i := range 2 {
+		var err error
+		if cursor, _, err = f.store.AdmitAgentTriggerSchedule(t.Context(), f.app.ID, deployment, "gregale.team.notes.schedule", at.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cursor.LastRunID
+}

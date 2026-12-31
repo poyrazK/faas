@@ -63,6 +63,8 @@ type contextImageDeps struct {
 	storage storage.StorageBackend
 	mkfs    rootfs.Runner
 	owner   string
+	// noSweep leaves the retention sweep to agentd.
+	noSweep bool
 	// lastSweep is when this builder last ran the retention sweep (unix
 	// nanoseconds).
 	lastSweep atomic.Int64
@@ -80,7 +82,7 @@ const (
 func (b *Builderd) sweepContextImages(ctx context.Context, d *contextImageDeps, now time.Time) {
 	sweeper, ok := d.store.(ContextImageSweeper)
 	last := d.lastSweep.Load()
-	if !ok || now.UnixNano()-last < int64(contextSweepInterval) || !d.lastSweep.CompareAndSwap(last, now.UnixNano()) {
+	if d.noSweep || !ok || now.UnixNano()-last < int64(contextSweepInterval) || !d.lastSweep.CompareAndSwap(last, now.UnixNano()) {
 		return
 	}
 	if n, err := sweeper.RetireVersions(ctx, contextSweepBatch); err != nil {
@@ -109,6 +111,15 @@ func (b *Builderd) WithAgentContextImages(store ContextImageStore, backend stora
 		return b
 	}
 	b.contextImages = &contextImageDeps{store: store, storage: backend, mkfs: mkfs, owner: owner}
+	return b
+}
+
+// WithoutAgentContextSweep leaves the retention sweep to agentd: a node that
+// defers its deletes cannot delete an image (ADR-20261117190000 amendment 4).
+func (b *Builderd) WithoutAgentContextSweep() *Builderd {
+	if b.contextImages != nil {
+		b.contextImages.noSweep = true
+	}
 	return b
 }
 

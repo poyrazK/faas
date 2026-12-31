@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -65,12 +66,15 @@ type GitHubEventPullRequest struct {
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
 	// Fork is true when the head branch lives in another repository.
-	Fork   bool           `json:"fork"`
-	URL    string         `json:"url,omitempty"`
-	Author string         `json:"author,omitempty"`
-	Labels []string       `json:"labels,omitempty"`
-	Head   GitHubEventRef `json:"head"`
-	Base   GitHubEventRef `json:"base"`
+	Fork bool `json:"fork"`
+	// UpdatedAt is GitHub's time of the change, which orders events that
+	// arrive late. Events from an older githubd have none.
+	UpdatedAt *time.Time     `json:"updated_at,omitempty"`
+	URL       string         `json:"url,omitempty"`
+	Author    string         `json:"author,omitempty"`
+	Labels    []string       `json:"labels,omitempty"`
+	Head      GitHubEventRef `json:"head"`
+	Base      GitHubEventRef `json:"base"`
 }
 
 type GitHubEventRef struct {
