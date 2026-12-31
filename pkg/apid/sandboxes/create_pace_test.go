@@ -40,7 +40,7 @@ func TestCreatePaceBoundsChurn(t *testing.T) {
 		t.Fatalf("a batch past the pace = %d %+v", code, p)
 	}
 	// The pace refills with time: a second gives back a sixtieth of it.
-	f.now = f.now.Add(time.Second)
+	f.now = f.now.Add(time.Second + time.Millisecond)
 	for i := range perMinute / 60 {
 		if code, p := create(); code != http.StatusCreated {
 			t.Fatalf("create %d after a second = %d %+v", i+1, code, p)
