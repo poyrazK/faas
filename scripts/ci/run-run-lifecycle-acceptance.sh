@@ -218,7 +218,7 @@ stage_source_base() {
   chmod 0444 "$base"
 }
 # All harness daemons are fresh; no previously staged executable is adopted.
-for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-jail-helper vmmd-guestdisk gregale; do
+for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-jail-helper vmmd-guestdisk agentd gregale; do
   echo "building $daemon" >>"$output/build.log"
   CGO_ENABLED=0 "$FAAS_RUN_LIFECYCLE_GO" build -tags metal -ldflags=-w -o "$stage/bin/$daemon" "./cmd/$daemon" >>"$output/build.log" 2>&1
 done
@@ -358,9 +358,9 @@ if [[ $cohort == extended-environments || $cohort == system-environments ]]; the
 fi
 if [[ $cohort == network ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
-  echo 'Run acceptance: a Run reaches the hosts it names and nothing else'
+  echo 'Run acceptance: a Run reaches the hosts it names and nothing else, and outlives a planned vmmd restart'
   set +e
-  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetwork(Allowlist|DefaultShapes)Metal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run '^TestSourceNetwork(Allowlist|DefaultShapes|PlannedRestart)Metal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'

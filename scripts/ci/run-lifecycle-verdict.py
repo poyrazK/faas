@@ -292,6 +292,7 @@ def python_data_verdict(host, root, exits):
 
 NETWORK_CASES = ("named_host_and_nothing_else", "another_runs_names_do_not_carry_over", "a_run_without_names_has_no_network", "payload_erasure_and_single_usage_entry")
 NETWORK_SHAPE_CASES = ("node22", "node24", "python312", "python313", "payload_erasure_and_single_usage_entry")
+NETWORK_RESTART_CASES = ("open_and_new_runs_finish_and_the_session_stays", "a_restart_without_runs_is_quick", "a_crash_never_repeats_a_run", "payload_erasure_and_single_usage_entry")
 
 
 def network_verdict(host, root, exits):
@@ -300,7 +301,8 @@ def network_verdict(host, root, exits):
         raise ValueError("network journey and both leakchecks must exit zero")
     tests = coverage(root / "network.jsonl", SOURCE,
         ["TestSourceNetworkAllowlistMetal"] + ["TestSourceNetworkAllowlistMetal/" + name for name in NETWORK_CASES] +
-        ["TestSourceNetworkDefaultShapesMetal"] + ["TestSourceNetworkDefaultShapesMetal/" + name for name in NETWORK_SHAPE_CASES])
+        ["TestSourceNetworkDefaultShapesMetal"] + ["TestSourceNetworkDefaultShapesMetal/" + name for name in NETWORK_SHAPE_CASES] +
+        ["TestSourceNetworkPlannedRestartMetal"] + ["TestSourceNetworkPlannedRestartMetal/" + name for name in NETWORK_RESTART_CASES])
     return {"schema": "gregale.run-network-functional/v1", "cohort": "network", "functional_pass": True,
             "bare_metal_host": host.get("virtualization") == "none", "runtime_release_eligibility": False,
             "host": host, "tests": tests,
