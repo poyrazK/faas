@@ -130,8 +130,7 @@ func (l *Loop) deadLetterOversizedTriggerRecords(ctx context.Context, store stor
 
 // deadLetterUndecidedTriggerRecords dead-letters each record the filter could
 // not decide as a poison record (ADR-20261231100000). It keeps its payload,
-// so it can be replayed; the row stores JSON, so a payload that is not JSON
-// is left out.
+// so it can be replayed.
 func (l *Loop) deadLetterUndecidedTriggerRecords(ctx context.Context, store storeLike, t sqlc.Trigger, poller triggerSource, undecided []SourceRecord) {
 	if !externalBrokerPoller(poller) {
 		// These pollers dead-letter the message itself.
@@ -140,17 +139,7 @@ func (l *Loop) deadLetterUndecidedTriggerRecords(ctx context.Context, store stor
 		}
 		return
 	}
-	records := make([]SourceRecord, len(undecided))
-	for i, rec := range undecided {
-		if rec.Payload == nil {
-			rec.Payload = []byte("{}")
-		}
-		if !json.Valid(rec.Payload) {
-			rec = omitRecordPayload(rec)
-		}
-		records[i] = rec
-	}
-	l.deadLetterTriggerRecords(ctx, store, t, poller, records, triggerReasonPoisonRecord,
+	l.deadLetterTriggerRecords(ctx, store, t, poller, undecided, triggerReasonPoisonRecord,
 		`{"error":"filter_criteria could not be evaluated for this record"}`)
 }
 
@@ -164,8 +153,10 @@ func (l *Loop) deadLetterTriggerRecords(ctx context.Context, store storeLike, t 
 	admitted := make([]SourceRecord, 0, len(records))
 	var unstored []string
 	for _, rec := range records {
-		if _, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, rec.Payload,
-			marshalJSON(rec.Headers), marshalJSON(rec.Metadata)); err != nil {
+		if err := storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+			_, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+			return err
+		}); err != nil {
 			l.log.Warn("sched trigger tick: insert record to dead-letter",
 				"trigger_id", t.ID.String(), "item_identifier", rec.ItemIdentifier, "reason", reason, "err", err)
 			unstored = append(unstored, rec.ItemIdentifier)
