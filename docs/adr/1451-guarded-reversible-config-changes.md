@@ -125,3 +125,6 @@ the change and not once in the baseline hour. Boots of another deployment are
 that release's evidence and are not counted. One failed boot can be a node
 fault, so it never restores. Validation:
 `TestConfigGuardRestoresAChangeThatStopsTheAppStarting`.
+
+Failed boots count only for a deployment that was already live when the guard
+opened. A later release has no baseline, and its own code may be what fails.
