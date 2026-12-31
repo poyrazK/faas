@@ -111,6 +111,9 @@ type fakeMarketJobs struct {
 	tool   string
 	err    error
 	meters map[string]int64
+	// result is whether a tool's result was reported, refusal what was kept.
+	result  bool
+	refusal string
 }
 
 func (f *fakeMarketJobs) JobCall(_ context.Context, invocationID string) (marketstore.ServedCall, error) {
@@ -123,8 +126,13 @@ func (f *fakeMarketJobs) JobCall(_ context.Context, invocationID string) (market
 	return marketstore.ServedCall{}, marketstore.ErrNotFound
 }
 
-func (f *fakeMarketJobs) ReportJob(_ context.Context, _ string, meters map[string]int64) error {
-	f.meters = meters
+func (f *fakeMarketJobs) ReportJob(_ context.Context, _ string, meters map[string]int64, toolResult bool) error {
+	f.meters, f.result = meters, toolResult
+	return nil
+}
+
+func (f *fakeMarketJobs) RefuseJob(_ context.Context, _ string, refusal []byte) error {
+	f.refusal = string(refusal)
 	return nil
 }
 
@@ -181,24 +189,33 @@ func TestMarketJobReadsTheToolsAnswer(t *testing.T) {
 	const done, bad = `{"content":[{"type":"text","text":"ok"}]}`, `{"content":[],"isError":true}`
 	for name, tc := range map[string]struct {
 		tool, body, want string
-		code             int
+		app, code        int
 	}{
-		"result":         {"read", `{"jsonrpc":"2.0","id":"call-1","result":` + done + `}`, done, 200},
-		"stream":         {"read", "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"call-1\",\"result\":" + done + "}\n\n", done, 200},
-		"tool error":     {"read", `{"jsonrpc":"2.0","id":"call-1","result":` + bad + `}`, bad, 422},
-		"protocol error": {"read", `{"jsonrpc":"2.0","id":"call-1","error":{"code":-32602}}`, `{"code":-32602}`, 422},
-		"no result":      {"read", "hello", `{"message":"the MCP server's response has no result for this call"}`, 422},
-		"a route's job":  {"", bad, bad, 200},
+		"result":         {"read", `{"jsonrpc":"2.0","id":"call-1","result":` + done + `}`, done, 200, 200},
+		"stream":         {"read", "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"call-1\",\"result\":" + done + "}\n\n", done, 200, 200},
+		"tool error":     {"read", `{"jsonrpc":"2.0","id":"call-1","result":` + bad + `}`, bad, 200, 422},
+		"protocol error": {"read", `{"jsonrpc":"2.0","id":"call-1","error":{"code":-32602}}`, `{"code":-32602}`, 200, 422},
+		"no result":      {"read", "hello", `{"message":"the MCP server's response has no result for this call"}`, 200, 422},
+		"a route's job":  {"", bad, bad, 200, 200},
+		"tool redirect":  {"read", "", `{"message":"the service answered with a redirect (HTTP 307)"}`, 307, 422},
+		"route redirect": {"", "", `{"message":"the service answered with a redirect (HTTP 303)"}`, 303, 422},
+		"route refusal":  {"", bad, bad, 400, 400},
 	} {
 		t.Run(name, func(t *testing.T) {
 			jobs := &fakeMarketJobs{calls: map[string]string{"inv-1": "call-1"}, tool: tc.tool}
 			a := &synthAdapter{marketJobs: jobs, forward: func(gateway.Target) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) })
+				return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(tc.app)
+					_, _ = w.Write([]byte(tc.body))
+				})
 			}}
 			inv := state.Invocation{ID: "inv-1", AppID: "app-1", Source: state.InvocationAsyncInvoke, Headers: headers, Payload: []byte(`{"id":"call-1"}`)}
 			out, code, _, err := a.forwardInvocationWithStatusAndBody(t.Context(), gateway.Target{InstanceID: "i", NodeID: "n"}, inv, state.InvocationVersion{}, true)
-			if err != nil || code != tc.code || string(out.Result) != tc.want || (out.State == state.InvocationFailed) != (tc.code == 422) {
+			if err != nil || code != tc.code || string(out.Result) != tc.want || (out.State == state.InvocationFailed) != (tc.code != 200) {
 				t.Fatalf("%d %s %s, %v", code, out.State, out.Result, err)
+			}
+			if kept := map[bool]string{true: tc.want}[tc.code != 200]; jobs.refusal != kept || jobs.result != (tc.tool != "" && tc.code == 200) {
+				t.Fatalf("kept %q, reported a result: %v", jobs.refusal, jobs.result)
 			}
 		})
 	}

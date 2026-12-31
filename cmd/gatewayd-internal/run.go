@@ -1203,7 +1203,11 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	}
 	endInvocationSpan(span, rec.Code, nil)
 	code, body := rec.Code, rec.Body.Bytes()
-	if marketTool != "" && code < http.StatusMultipleChoices && !rec.truncated() {
+	switch {
+	case marketJob && code >= http.StatusMultipleChoices && code < http.StatusBadRequest:
+		// Only a 2xx answer is sold. Left as it is, a redirect would complete the job.
+		code, body = http.StatusUnprocessableEntity, fmt.Appendf(nil, `{"message":"the service answered with a redirect (HTTP %d)"}`, rec.Code)
+	case marketTool != "" && code < http.StatusMultipleChoices && !rec.truncated():
 		// An MCP server answers 200 to a tool call that failed too.
 		var ok bool
 		if body, ok = gateway.MarketToolAnswer(inv.Payload, body); !ok {
@@ -1211,7 +1215,7 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 	}
 	if publish && code < http.StatusMultipleChoices {
-		a.reportMarketJob(ctx, req, inv.ID)
+		a.reportMarketJob(ctx, req, inv.ID, marketTool != "" && !rec.truncated())
 	}
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
@@ -1253,6 +1257,11 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
+	if publish && marketJob && code >= http.StatusBadRequest && len(inv.Result) > 0 {
+		if err := a.marketJobs.RefuseJob(ctx, inv.ID, inv.Result); err != nil {
+			a.log.Warn("gateway: the answer of a failed marketplace job is not kept", "err", err, "invocation_id", inv.ID)
+		}
+	}
 	if (code >= http.StatusBadRequest && code < http.StatusInternalServerError) ||
 		(code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
 		// A 4xx or the runner's explicit handler_error means the invocation
@@ -1268,17 +1277,19 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 // the app reported for it.
 type marketJobReporter interface {
 	JobCall(ctx context.Context, invocationID string) (marketstore.ServedCall, error)
-	ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error
+	ReportJob(ctx context.Context, invocationID string, meters map[string]int64, toolResult bool) error
+	RefuseJob(ctx context.Context, invocationID string, refusal []byte) error
 }
 
 // reportMarketJob stores the units of a marketplace call before its job is
-// marked complete. Without them a call priced per unit is free.
-func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string) {
+// marked complete. Without them a call priced per unit is free, and so is a
+// tool call whose result the gateway did not report.
+func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string, toolResult bool) {
 	meters, ok := gateway.MarketJobMeters(req)
-	if !ok || len(meters) == 0 || a.marketJobs == nil {
+	if !ok || len(meters) == 0 && !toolResult || a.marketJobs == nil {
 		return
 	}
-	if err := a.marketJobs.ReportJob(ctx, invocationID, meters); err != nil {
+	if err := a.marketJobs.ReportJob(ctx, invocationID, meters, toolResult); err != nil {
 		a.log.Error("gateway: marketplace job usage not recorded", "err", err, "invocation_id", invocationID)
 	}
 }

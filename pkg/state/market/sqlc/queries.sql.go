@@ -501,7 +501,7 @@ func (q *Queries) FinishedHandoffs(ctx context.Context, db DBTX, arg FinishedHan
 }
 
 const finishedJobs = `-- name: FinishedJobs :many
-SELECT c.id::text AS id, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
+SELECT c.id::text AS id, c.tool, i.state, j.meters, COALESCE(p.price->>'unit','')::text AS unit
  FROM market_calls c JOIN market_call_jobs j ON j.call_id=c.id JOIN invocations i ON i.id=j.invocation_id
  LEFT JOIN market_price_revisions p ON p.listing_id=c.listing_id AND p.revision=c.price_revision
  WHERE c.state='reserved' AND i.state NOT IN ('pending','dispatching')
@@ -515,6 +515,7 @@ type FinishedJobsParams struct {
 
 type FinishedJobsRow struct {
 	ID     string
+	Tool   string
 	State  string
 	Meters []byte
 	Unit   string
@@ -531,6 +532,7 @@ func (q *Queries) FinishedJobs(ctx context.Context, db DBTX, arg FinishedJobsPar
 		var i FinishedJobsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Tool,
 			&i.State,
 			&i.Meters,
 			&i.Unit,
@@ -1665,6 +1667,25 @@ type SetJobMetersParams struct {
 
 func (q *Queries) SetJobMeters(ctx context.Context, db DBTX, arg SetJobMetersParams) (int64, error) {
 	result, err := db.Exec(ctx, setJobMeters, arg.Meters, arg.InvocationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setJobRefusal = `-- name: SetJobRefusal :execrows
+UPDATE invocations i SET result=$1::jsonb WHERE i.id=$2::text::uuid AND i.state='dispatching'
+ AND EXISTS (SELECT 1 FROM market_call_jobs j WHERE j.invocation_id=i.id)
+`
+
+type SetJobRefusalParams struct {
+	Refusal      []byte
+	InvocationID string
+}
+
+// The job is still being delivered; failing it afterwards keeps its result.
+func (q *Queries) SetJobRefusal(ctx context.Context, db DBTX, arg SetJobRefusalParams) (int64, error) {
+	result, err := db.Exec(ctx, setJobRefusal, arg.Refusal, arg.InvocationID)
 	if err != nil {
 		return 0, err
 	}

@@ -462,10 +462,17 @@ ledger, refunds and mission budget. The call reserves that tool's own price.
   published again.
 - **The agent sees one schema at a time.** `gregale_market_search` with a
   service lists its tools, and with a service and a tool returns that tool's
-  schema and price. Catalog searches leave the definitions out.
+  schema and price. Schemas and tool names that do not fit one tool result
+  come in parts. Catalog searches leave the definitions out.
 - **The gateway reads the answer.** It takes the result out of the JSON or
   event-stream response before the job ends. A result with `isError`, a request
   for more input, a JSON-RPC error and a response without the call's ID fail
-  the job, so they are free. The agent still reads the tool's error.
+  the job, so they are free. The gateway keeps the answer of every failed paid
+  job, of a route too, so the buyer reads why it failed.
+- **A tool call is paid for only if the gateway reports its result.** A gateway
+  of an older release completes the job without that report, so during a
+  rollout such a call is free rather than charged for an error.
+- **A redirect is not an answer.** A paid job, of a route too, that the app
+  answers with 3xx fails and is free.
 - **Older listings** have no definitions and take no agent calls until their
   publisher publishes them again. The market host serves them as before.

@@ -48,7 +48,7 @@ func TestJobsSettleFromTheirFinalState(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.meters != nil {
-				if err := s.ReportJob(ctx, job, tc.meters); err != nil {
+				if err := s.ReportJob(ctx, job, tc.meters, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -96,6 +96,9 @@ func TestSweepSettlesUnreadJobsAndRepeatsKeepTheFirstCall(t *testing.T) {
 		}
 	}
 	if _, err := s.Settle(ctx, second, marketstore.Result{Outcome: market.Platform}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReportJob(ctx, job, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO invocations (id,state) VALUES ($1,'completed')`, job); err != nil {
