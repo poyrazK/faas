@@ -421,6 +421,11 @@ def _escape_glob(p: str) -> str:
     return re.sub(r"([\\*?\[])", r"\\\1", p)
 
 
+def _escape_line(p: str) -> str:
+    """pkg/wsync's escapeLine: _escape_glob for the end of a line, whose blanks are trimmed."""
+    return re.sub(r"([ \t])\Z", r"[\1]", _escape_glob(p))
+
+
 def _rebase(d: str, p: _Pattern) -> str:
     d = _escape_glob(d)
     body = "/".join(p.segments)
@@ -590,42 +595,133 @@ class HashCache(Protocol):
 _HASH_WORKERS = 8
 
 
-def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optional[HashCache]) -> List[Entry]:
+@dataclass(frozen=True)
+class Skipped:
+    """A path a sync leaves out although no rule skips it, and why."""
+
+    path: str
+    reason: str
+
+
+SKIPPED_NAME = "its name holds a line break or is not UTF-8"
+SKIPPED_UNREADABLE = "it cannot be read"
+
+
+class Unreadable:
+    """pkg/wsync's Unreadable: the paths a scan could not read; a directory
+    stands for everything beneath it."""
+
+    def __init__(self, skipped: Iterable[Skipped]) -> None:
+        self._paths = {s.path for s in skipped if s.reason == SKIPPED_UNREADABLE}
+
+    def has(self, p: str) -> bool:
+        """Whether p, or a directory it is in, could not be read."""
+        if not self._paths:
+            return False
+        parts = p.split("/")
+        return any("/".join(parts[:i]) in self._paths for i in range(1, len(parts) + 1))
+
+    def hold(self, base: Index, local: Index, remote: Index) -> int:
+        """Plans these paths as they were after the last sync, on both sides:
+        nothing happens to them, and the next record still has them, so that
+        once they can be read again a sync knows which side changed them. It
+        answers how many files that are."""
+        held = [p for p in base if self.has(p)]
+        for p in held:
+            local[p] = remote[p] = base[p]
+        return len(held)
+
+    def exclude(self, matcher: Matcher) -> None:
+        """The matcher skips these paths from now on."""
+        paths = sorted(self._paths)
+        try:
+            matcher.add(["/" + _escape_line(p) for p in paths])
+        except ValueError as err:
+            raise ValueError(
+                f"{len(paths)} files or directories cannot be read, such as {', '.join(paths[:3])}; "
+                f"make them readable, or name them or their directory in .gregaleignore: {err}"
+            ) from err
+
+
+class _ClosedDir(Exception):
+    """A directory in which nothing can be read."""
+
+
+def _read_nested_ignore(full: str, rel: str) -> Optional[str]:
+    """An ignore file below the root. One that is missing or a directory is
+    skipped, as Git does. One that cannot be read is an error, as for the
+    root's: it may name a secret, which would then be sent."""
+    try:
+        return _read_text(full)
+    except PermissionError as err:
+        try:
+            os.lstat(full)
+        except PermissionError:
+            raise _ClosedDir from None
+        except OSError:
+            return None
+        if os.path.isdir(full):  # what opening a directory raises on Windows
+            return None
+        raise PermissionError(err.errno, "it cannot be read, and a file it names could be sent by mistake; make it readable", rel) from err
+    except OSError:
+        return None
+
+
+def _hash_pending(pending: List[Tuple[Entry, str, os.stat_result]], cache: Optional[HashCache], unreadable: Callable[[str], None]) -> List[Entry]:
     """Fills each entry's hash, from the cache when its stat is unchanged; a
-    file removed since the walk is dropped."""
+    file removed since the walk is dropped, as is one that cannot be read."""
     read = []
     for e, full, st in pending:
         e.hash = (cache.get(e.path, st) if cache else None) or ""
         if not e.hash:
             read.append((e, full, st))
 
-    def digest(full: str) -> str:
+    def digest(full: str) -> Optional[str]:
         try:
             return _hash_file(full)
         except FileNotFoundError:
             return ""
+        except PermissionError:
+            return None
 
     if read:
         with ThreadPoolExecutor(_HASH_WORKERS) as pool:
             for (e, _, st), h in zip(read, pool.map(digest, [full for _, full, _ in read])):
-                e.hash = h
+                e.hash = h or ""
+                if h is None:
+                    unreadable(e.path)
                 if h and cache:
                     cache.put(e.path, st, h)
     return [e for e, _, _ in pending if e.hash]
 
 
 def scan(
-    root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None, dirs: Optional[Dirs] = None
+    root: str,
+    matcher: Matcher,
+    max_entries: int = 0,
+    max_bytes: int = 0,
+    cache: Optional[HashCache] = None,
+    dirs: Optional[Dirs] = None,
+    skipped: Optional[List[Skipped]] = None,
 ) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
     followed, sorted by path. Each directory's ignore files join the matcher
     as the walk reaches it (the root's own come from local_matcher). dirs, when
     given, is filled with the directories that hold nothing synced; they count
-    toward max_entries."""
+    toward max_entries. A file or directory this user may not read is left out
+    and named in skipped, and the matcher skips it from then on: a side that
+    only did not list it would look like it deleted it."""
+    left_out: List[Skipped] = [] if skipped is None else skipped
     empty: Dirs = {} if dirs is None else dirs
     entries: List[Entry] = []
     pending: List[Tuple[Entry, str, os.stat_result]] = []
     total = 0
+
+    def unreadable(r: str) -> None:
+        left_out.append(Skipped(r, SKIPPED_UNREADABLE))
+        empty.pop(r, None)
+        if posixpath.dirname(r) in empty:
+            empty[posixpath.dirname(r)] = True
 
     def walk(rel: str) -> None:
         nonlocal total
@@ -636,12 +732,20 @@ def scan(
             if rel == "":
                 raise
             return
+        except PermissionError:
+            if rel == "":
+                raise
+            unreadable(rel)
+            return
         for it in items:
             r = it.name if rel == "" else f"{rel}/{it.name}"
             is_dir = it.is_dir(follow_symlinks=False)
             # A name with a line break could never be fetched, and one that is
             # not UTF-8 names a different path on the other side: both skip them.
-            if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name or _not_utf8(it.name):
+            ignored = matcher.ignored_entry(r, is_dir)
+            if ignored or "\n" in it.name or "\r" in it.name or _not_utf8(it.name):
+                if not ignored:
+                    left_out.append(Skipped(r, SKIPPED_NAME))
                 if rel in empty:
                     empty[rel] = True
                 continue
@@ -651,23 +755,32 @@ def scan(
                 if dirs is not None:
                     empty.pop(rel, None)
                     empty[r] = False
-                for name in _IGNORE_FILES:
-                    try:
-                        data = _read_text(os.path.join(it.path, name))
-                    except OSError:
-                        data = None  # unreadable: skipped, as git does
-                    if data is not None:
-                        matcher.add(parse_ignore_file(r, data, fold=matcher.fold))
+                try:
+                    for name in _IGNORE_FILES:
+                        data = _read_nested_ignore(os.path.join(it.path, name), f"{r}/{name}")
+                        if data is not None:
+                            matcher.add(parse_ignore_file(r, data, fold=matcher.fold))
+                except _ClosedDir:
+                    unreadable(r)
+                    continue
                 walk(r)
                 continue
             if it.is_symlink():
+                try:
+                    target = os.readlink(it.path)
+                except PermissionError:
+                    unreadable(r)
+                    continue
                 empty.pop(rel, None)
-                entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
+                entries.append(Entry(path=r, type="symlink", hash=hash_link(target)))
             elif it.is_file(follow_symlinks=False):
                 try:
                     st = os.lstat(it.path)
                 except FileNotFoundError:
                     continue  # removed while walking
+                except PermissionError:
+                    unreadable(r)
+                    continue
                 empty.pop(rel, None)
                 total += st.st_size
                 if max_bytes and total > max_bytes:
@@ -677,8 +790,10 @@ def scan(
                 empty[rel] = True  # a special file, which is skipped
 
     walk("")
-    entries += _hash_pending(pending, cache)
+    entries += _hash_pending(pending, cache, unreadable)
     entries.sort(key=lambda e: e.path)
+    left_out.sort(key=lambda s: s.path)
+    Unreadable(left_out).exclude(matcher)
     return entries, total
 
 

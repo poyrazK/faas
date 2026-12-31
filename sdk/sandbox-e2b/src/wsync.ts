@@ -357,6 +357,11 @@ function escapeGlob(p: string): string {
   return p.replace(/[\\*?[]/g, (c) => '\\' + c);
 }
 
+/** pkg/wsync's escapeLine: escapeGlob for the end of a line, whose blanks are trimmed. */
+function escapeLine(p: string): string {
+  return escapeGlob(p).replace(/[ \t]$/, (c) => `[${c}]`);
+}
+
 function rebase(dir: string, p: Pattern): string {
   dir = escapeGlob(dir);
   let body = p.segments.join('/');
@@ -493,6 +498,80 @@ export interface HashCache {
 
 export type ScanLimits = { maxEntries?: number; maxBytes?: number; cache?: HashCache };
 
+/** A path a sync leaves out although no rule skips it, and why. */
+export type Skipped = { path: string; reason: string };
+export const SKIPPED_NAME = 'its name holds a line break or is not UTF-8';
+export const SKIPPED_UNREADABLE = 'it cannot be read';
+
+const notPermitted = (err: unknown) => ['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '');
+
+/** pkg/wsync's Unreadable: the paths a scan could not read; a directory stands for everything beneath it. */
+export class Unreadable {
+  readonly #paths: Set<string>;
+
+  constructor(skipped: Skipped[]) {
+    this.#paths = new Set(skipped.filter((s) => s.reason === SKIPPED_UNREADABLE).map((s) => s.path));
+  }
+
+  /** Whether p, or a directory it is in, could not be read. */
+  has(p: string): boolean {
+    if (this.#paths.size === 0) return false;
+    for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1)) if (this.#paths.has(p.slice(0, i))) return true;
+    return this.#paths.has(p);
+  }
+
+  /**
+   * Plans these paths as they were after the last sync, on both sides:
+   * nothing happens to them, and the next record still has them, so that once
+   * they can be read again a sync knows which side changed them. It answers
+   * how many files that are.
+   */
+  hold(base: Index, local: Index, remote: Index): number {
+    let n = 0;
+    for (const [p, e] of base) {
+      if (!this.has(p)) continue;
+      local.set(p, e);
+      remote.set(p, e);
+      n++;
+    }
+    return n;
+  }
+
+  /** The matcher skips these paths from now on. */
+  exclude(matcher: Matcher): void {
+    const paths = [...this.#paths].sort(compareBytes);
+    try {
+      matcher.add(paths.map((p) => `/${escapeLine(p)}`));
+    } catch (err) {
+      throw new Error(
+        `${paths.length} files or directories cannot be read, such as ${paths.slice(0, 3).join(', ')}; make them readable, or name them or their directory in .gregaleignore: ${(err as Error).message}`,
+      );
+    }
+  }
+}
+
+const CLOSED_DIR = Symbol('a directory in which nothing can be read');
+
+/**
+ * An ignore file below the root. One that is missing or a directory is
+ * skipped, as Git does. One that cannot be read is an error, as for the
+ * root's: it may name a secret, which would then be sent.
+ */
+async function readNestedIgnore(full: string, rel: string): Promise<string | undefined | typeof CLOSED_DIR> {
+  try {
+    return await fsp.readFile(full, 'utf8');
+  } catch (err) {
+    if (!notPermitted(err)) return undefined;
+    try {
+      await fsp.lstat(full);
+    } catch (statErr) {
+      return notPermitted(statErr) ? CLOSED_DIR : undefined;
+    }
+    if (await fsp.stat(full).then((st) => st.isDirectory(), () => false)) return undefined;
+    throw new Error(`${rel} cannot be read, and a file it names could be sent by mistake; make it readable`, { cause: err });
+  }
+}
+
 /** Files hashed at once. */
 const HASH_WORKERS = 8;
 
@@ -511,13 +590,21 @@ async function hashFile(file: string): Promise<string> {
  * The manifest of root: every file and link the matcher keeps, links not
  * followed, sorted by path. Each directory's ignore files join the matcher
  * as the walk reaches it (the root's own come from localMatcher). dirs are the
- * directories that hold nothing synced; they count toward maxEntries.
+ * directories that hold nothing synced; they count toward maxEntries. A file
+ * or directory this user may not read is left out, and the matcher skips it
+ * from then on: a side that only did not list it would look like it deleted it.
  */
-export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs }> {
+export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number; dirs: Dirs; skipped: Skipped[] }> {
+  const skipped: Skipped[] = [];
   const entries: Entry[] = [];
   const dirs: Dirs = new Map();
   let bytes = 0;
   const pending: { e: Entry; full: string; st: BigIntStats }[] = [];
+  const unreadable = (r: string, parent: string) => {
+    skipped.push({ path: r, reason: SKIPPED_UNREADABLE });
+    dirs.delete(r);
+    if (dirs.has(parent)) dirs.set(parent, true);
+  };
   const walk = async (rel: string): Promise<void> => {
     const dir = rel === '' ? root : path.join(root, ...rel.split('/'));
     let names: import('node:fs').Dirent[];
@@ -525,7 +612,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       names = await fsp.readdir(dir, { withFileTypes: true });
     } catch (err) {
       if (rel !== '' && (err as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw err;
+      if (rel === '' || !notPermitted(err)) throw err;
+      unreadable(rel, path.posix.dirname(rel));
+      return;
     }
     names.sort((a, b) => compareBytes(a.name, b.name));
     for (const d of names) {
@@ -533,7 +622,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       const isDir = d.isDirectory();
       // A name with a line break could never be fetched, and one that is not UTF-8 (read here as
       // U+FFFD) names a different path on the other side: both sides skip them.
-      if (matcher.ignoredEntry(r, isDir) || /[\n\r\ufffd]/.test(d.name)) {
+      const ignored = matcher.ignoredEntry(r, isDir);
+      if (ignored || /[\n\r\ufffd]/.test(d.name)) {
+        if (!ignored) skipped.push({ path: r, reason: SKIPPED_NAME });
         if (dirs.has(rel)) dirs.set(rel, true);
         continue;
       }
@@ -542,24 +633,37 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
       if (isDir) {
         dirs.delete(rel);
         dirs.set(r, false);
+        let closed = false;
         for (const name of IGNORE_FILES) {
-          // Missing or unreadable: skipped, as git does.
-          const data = await fsp.readFile(path.join(full, name), 'utf8').catch(() => undefined);
-          if (data !== undefined) matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
+          const data = await readNestedIgnore(path.join(full, name), `${r}/${name}`);
+          closed = data === CLOSED_DIR;
+          if (closed) break;
+          if (typeof data === 'string') matcher.add(parseIgnoreFile(r, data, { fold: matcher.fold }));
         }
-        await walk(r);
+        if (closed) unreadable(r, rel);
+        else await walk(r);
         continue;
       }
       if (d.isSymbolicLink()) {
+        let target: string;
+        try {
+          target = await fsp.readlink(full);
+        } catch (err) {
+          if (!notPermitted(err)) throw err;
+          unreadable(r, rel);
+          continue;
+        }
         dirs.delete(rel);
-        entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
+        entries.push({ path: r, type: 'symlink', hash: hashLink(target) });
       } else if (d.isFile()) {
         let st;
         try {
           st = await fsp.lstat(full, { bigint: true });
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
-          throw err;
+          if (!notPermitted(err)) throw err;
+          unreadable(r, rel);
+          continue;
         }
         dirs.delete(rel);
         const size = Number(st.size);
@@ -586,7 +690,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
         f.e.hash = await hashFile(f.full);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed since the walk
-        throw err;
+        if (!notPermitted(err)) throw err;
+        unreadable(f.e.path, path.posix.dirname(f.e.path));
+        continue;
       }
       limits.cache?.put(f.e.path, f.st, f.e.hash);
     }
@@ -594,7 +700,9 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
   await Promise.all(Array.from({ length: HASH_WORKERS }, worker));
   for (const f of pending) if (f.e.hash) entries.push(f.e);
   entries.sort((a, b) => compareBytes(a.path, b.path));
-  return { entries, bytes, dirs };
+  skipped.sort((a, b) => compareBytes(a.path, b.path));
+  new Unreadable(skipped).exclude(matcher);
+  return { entries, bytes, dirs, skipped };
 }
 
 /**
