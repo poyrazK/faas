@@ -24,31 +24,36 @@ func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := slices.Clone(DefaultIgnore)
 	repo, inside := findRepo(dir)
 	fold := false
+	var found []foundPattern
+	read := func(file string, below []string) (err error) {
+		found, err = appendIgnoreFile(found, file, below, fold)
+		return err
+	}
 	if repo.top != "" {
-		fold = gitConfig(ctx, dir, "bool", "core.ignorecase") == "true"
+		ignoreCase, _ := gitConfig(ctx, dir, "bool", "core.ignorecase")
+		fold = ignoreCase == "true"
 		for _, file := range []string{gitExcludesFile(ctx, dir, repo.top), filepath.Join(repo.gitDir, "info", "exclude")} {
-			if lines, err = appendIgnoreFile(lines, file, inside, fold); err != nil {
+			if err := read(file, inside); err != nil {
 				return nil, err
 			}
 		}
 		for i := range inside {
 			at := filepath.Join(append([]string{repo.top}, inside[:i]...)...)
 			for _, name := range RootIgnoreFiles {
-				if lines, err = appendIgnoreFile(lines, filepath.Join(at, name), inside[i:], fold); err != nil {
+				if err := read(filepath.Join(at, name), inside[i:]); err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
 	for _, name := range RootIgnoreFiles {
-		if lines, err = appendIgnoreFile(lines, filepath.Join(dir, name), nil, fold); err != nil {
+		if err := read(filepath.Join(dir, name), nil); err != nil {
 			return nil, err
 		}
 	}
-	m, err := NewMatcher(lines)
+	m, err := NewMatcher(append(slices.Clone(DefaultIgnore), linesBeneath(found, len(inside))...))
 	if err != nil {
 		return nil, err
 	}
@@ -56,17 +61,23 @@ func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 	return m, nil
 }
 
-// appendIgnoreFile adds the patterns of file, which stands above the synced
-// directory by the segments of below. One that is missing or no regular file
-// adds none, as in Git. One that cannot be read is an error: what it would
-// have kept here must not be sent.
-func appendIgnoreFile(lines []string, file string, below []string, fold bool) ([]string, error) {
+// foundPattern is a pattern of a file that stands above the synced directory
+// by the segments of below.
+type foundPattern struct {
+	pattern
+	below []string
+}
+
+// appendIgnoreFile adds the patterns of file. One that is missing or no
+// regular file adds none, as in Git. One that cannot be read is an error: what
+// it would have kept here must not be sent.
+func appendIgnoreFile(found []foundPattern, file string, below []string, fold bool) ([]foundPattern, error) {
 	if file == "" {
-		return lines, nil
+		return found, nil
 	}
 	info, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
-		return lines, nil
+		return found, nil
 	}
 	var data []byte
 	if err == nil {
@@ -80,28 +91,55 @@ func appendIgnoreFile(lines []string, file string, below []string, fold bool) ([
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	for _, p := range patterns {
-		for _, q := range p.beneath(below) {
+		found = append(found, foundPattern{pattern: p, below: below})
+	}
+	return found, nil
+}
+
+// keepNamed drops the patterns that ignore the synced directory, or one
+// between it and the repository's top, depth segments up: the user named that
+// directory to be synced. One that a later negated pattern overrules there
+// ignores no such directory and stays: with "*" and "!*/", "*" still holds for
+// the files in it.
+func keepNamed(found []foundPattern, depth int) []foundPattern {
+	drop := make([]bool, len(found))
+	for up := range depth {
+		for i := len(found) - 1; i >= 0; i-- {
+			p := found[i]
+			if up >= len(p.below) || !p.matches(p.below[:len(p.below)-up]) {
+				continue
+			}
+			if p.negate {
+				break
+			}
+			drop[i] = true
+		}
+	}
+	var out []foundPattern
+	for i, p := range found {
+		if !drop[i] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// linesBeneath writes what found does beneath the synced directory, depth
+// segments below the repository's top, as lines.
+func linesBeneath(found []foundPattern, depth int) []string {
+	var lines []string
+	for _, p := range keepNamed(found, depth) {
+		for _, q := range p.beneath(p.below) {
 			lines = append(lines, rebase(".", q))
 		}
 	}
-	return lines, nil
+	return lines
 }
 
 // beneath are the patterns that do in the directory below what p does in the
-// one above it. A pattern that ignores the directory itself, or one between,
-// has none: the user named that directory to be synced.
+// one above it.
 func (p pattern) beneath(below []string) []pattern {
-	if len(below) == 0 {
-		return []pattern{p}
-	}
-	if !p.negate {
-		for i := range below {
-			if p.matches(below[:i+1]) {
-				return nil
-			}
-		}
-	}
-	if !p.anchored {
+	if len(below) == 0 || !p.anchored {
 		return []pattern{p}
 	}
 	var out []pattern
@@ -177,10 +215,13 @@ func under(dir, p string) string {
 	return filepath.Join(dir, p)
 }
 
-// gitExcludesFile is the user's own ignore file, or "".
+// gitExcludesFile is the user's own ignore file, or "". A setting that is
+// empty names none, as in Git.
 func gitExcludesFile(ctx context.Context, dir, top string) string {
-	if file := gitConfig(ctx, dir, "path", "core.excludesFile"); file != "" {
+	if file, set := gitConfig(ctx, dir, "path", "core.excludesFile"); file != "" {
 		return under(top, file)
+	} else if set {
+		return ""
 	}
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if config == "" {
@@ -193,17 +234,17 @@ func gitExcludesFile(ctx context.Context, dir, top string) string {
 	return filepath.Join(config, "git", "ignore")
 }
 
-// gitConfig reads one Git setting, or "" when it is not set.
-func gitConfig(ctx context.Context, dir, kind, key string) string {
+// gitConfig reads one Git setting, and whether it is set.
+func gitConfig(ctx context.Context, dir, kind, key string) (value string, set bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "config", "--type="+kind, "--get", key)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return strings.TrimSuffix(string(out), "\n")
+	return strings.TrimSuffix(string(out), "\n"), true
 }
 
 // canonicalSegment writes a pattern's segment, which may use Git's grammar,

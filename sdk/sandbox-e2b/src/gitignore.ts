@@ -37,17 +37,17 @@ async function gitDirOf(dir: string): Promise<string | undefined> {
   return common === undefined ? gitDir : path.resolve(gitDir, common);
 }
 
-/** One Git setting, or "" when it is not set. */
-export function gitConfig(dir: string, kind: string, key: string): Promise<string> {
+/** One Git setting, or undefined when it is not set. */
+export function gitConfig(dir: string, kind: string, key: string): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile('git', ['config', `--type=${kind}`, '--get', key], { cwd: dir, timeout: 10_000 }, (err, stdout) => resolve(err ? '' : stdout.replace(/\n$/, '')));
+    execFile('git', ['config', `--type=${kind}`, '--get', key], { cwd: dir, timeout: 10_000 }, (err, stdout) => resolve(err ? undefined : stdout.replace(/\n$/, '')));
   });
 }
 
-/** The user's own ignore file. */
-export async function gitExcludesFile(dir: string, top: string): Promise<string> {
+/** The user's own ignore file. A setting that is empty names none, as in Git. */
+export async function gitExcludesFile(dir: string, top: string): Promise<string | undefined> {
   const file = await gitConfig(dir, 'path', 'core.excludesFile');
-  if (file) return path.resolve(top, file);
+  if (file !== undefined) return file === '' ? undefined : path.resolve(top, file);
   return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git', 'ignore');
 }
 

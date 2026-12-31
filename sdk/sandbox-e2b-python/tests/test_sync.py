@@ -149,6 +149,19 @@ class VectorsTest(unittest.TestCase):
                 got, _ = w.scan(d, w.local_matcher(d))
                 self.assertEqual([e.path for e in got], c["synced"], c["name"])
 
+    def test_empty_excludes_file(self) -> None:
+        """An empty core.excludesFile names no file, so the default one is not read either."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        top = os.path.join(home, "repo")
+        os.mkdir(top)
+        put(home, "git/ignore", "*.foo\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "XDG_CONFIG_HOME": home}):
+            subprocess.run(["git", "init", "-q"], cwd=top, check=True)
+            self.assertTrue(w.local_matcher(top).ignored("a.foo", False))
+            subprocess.run(["git", "config", "core.excludesFile", ""], cwd=top, check=True)
+            self.assertFalse(w.local_matcher(top).ignored("a.foo", False))
+
     def test_fetch_stream(self) -> None:
         ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))
         self.assertEqual([stream_op_json(o) for o in ops], V["fetch"]["ops"])

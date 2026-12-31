@@ -699,7 +699,9 @@ skips there (`wsync.LocalMatcher`; ports in the TypeScript and Python SDKs):
   reaches them. `.gregaleignore` now works in every directory.
 - A pattern above the root is rewritten to what it matches beneath it. One
   that ignores the root itself, or a directory between, is dropped: the user
-  named that directory.
+  named that directory. One that a later `!` line overrules for that directory
+  stays: with `*`, `!*/` and `!*.go`, a sync of `pkg` still skips `pkg/.env`.
+- An empty `core.excludesFile` names no file, so the default one is not read.
 - Git's grammar is read as Git reads it: `[!a]`, `]` and `-` at the edge of a
   class, an escaped trailing space, a byte order mark, and letter case under
   `core.ignorecase`. All of it is rewritten into the patterns guests already

@@ -131,6 +131,25 @@ test('a directory in a Git repository skips what Git skips there', async () => {
   }
 });
 
+test('an empty core.excludesFile names no file', async () => {
+  const saved = { ...process.env };
+  const home = await tmpdir();
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', XDG_CONFIG_HOME: home });
+  try {
+    const top = path.join(home, 'repo');
+    await fsp.mkdir(path.join(home, 'git'));
+    await fsp.writeFile(path.join(home, 'git', 'ignore'), '*.foo\n');
+    await fsp.mkdir(top);
+    execFileSync('git', ['init', '-q'], { cwd: top });
+    assert.equal((await w.localMatcher(top)).ignored('a.foo', false), true);
+    execFileSync('git', ['config', 'core.excludesFile', ''], { cwd: top });
+    assert.equal((await w.localMatcher(top)).ignored('a.foo', false), false);
+  } finally {
+    process.env = saved;
+    await fsp.rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a fetch stream pkg/wsync wrote reads as its ops', () => {
   const ops = w.readStream(Buffer.from(V.fetch.stream, 'base64'));
   assert.deepEqual(ops.map(streamOpJSON), V.fetch.ops);

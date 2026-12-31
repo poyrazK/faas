@@ -369,16 +369,33 @@ function rebase(dir: string, p: Pattern): string {
   return body;
 }
 
+/** A pattern of a file that stands above the sync root by the segments of below. */
+type FoundPattern = { pattern: Pattern; below: string[] };
+
 /**
- * The patterns that do in the directory below what p does in the one above
- * it. A pattern that ignores the directory itself, or one between, has none:
- * the user named that directory to be synced.
+ * Drops the patterns that ignore the sync root, or a directory between it and
+ * the repository's top, depth segments up: the user named that directory to be
+ * synced. One that a later negated pattern overrules there ignores no such
+ * directory and stays: with "*" and "!*\/", "*" still holds for the files in it.
  */
+function keepNamed(found: FoundPattern[], depth: number): FoundPattern[] {
+  const drop = new Set<number>();
+  for (let up = 0; up < depth; up++) {
+    for (let i = found.length - 1; i >= 0; i--) {
+      const { pattern: p, below } = found[i]!;
+      if (up >= below.length) continue;
+      const parts = below.slice(0, below.length - up);
+      if (!(p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, parts[parts.length - 1]!))) continue;
+      if (p.negate) break;
+      drop.add(i);
+    }
+  }
+  return found.filter((_, i) => !drop.has(i));
+}
+
+/** The patterns that do in the directory below what p does in the one above it. */
 function beneath(p: Pattern, below: string[]): Pattern[] {
-  if (below.length === 0) return [p];
-  const hits = (parts: string[]) => (p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, parts[parts.length - 1]!));
-  if (!p.negate && below.some((_, i) => hits(below.slice(0, i + 1)))) return [];
-  if (!p.anchored) return [p];
+  if (below.length === 0 || !p.anchored) return [p];
   return restBeneath(p.segments, below).map((segments) => ({ ...p, segments }));
 }
 
@@ -389,11 +406,23 @@ function restBeneath(pat: string[], dir: string[]): string[][] {
   return pathMatch(pat[0]!, dir[0]!) ? restBeneath(pat.slice(1), dir.slice(1)) : [];
 }
 
-export type IgnoreFileOpts = { /** The segments from the file's directory down to the sync root, for a file above it. */ below?: string[]; fold?: boolean };
+/** What the found patterns do beneath the sync root, depth segments below the repository's top, as lines. */
+function linesBeneath(found: FoundPattern[], depth: number): string[] {
+  return keepNamed(found, depth).flatMap(({ pattern, below }) => beneath(pattern, below).map((q) => rebase('.', q)));
+}
 
-/** An ignore file found in dir (root-relative, "." for the root), as root-relative lines. */
-export function parseIgnoreFile(dir: string, data: string, opts: IgnoreFileOpts = {}): string[] {
-  const out: string[] = [];
+/**
+ * An ignore file found in dir (root-relative, "." for the root), as
+ * root-relative lines; or one above the root by the segments of below.
+ */
+export function parseIgnoreFile(dir: string, data: string, opts: { below?: string[]; fold?: boolean } = {}): string[] {
+  const patterns = readPatterns(dir, data, opts.fold);
+  const { below } = opts;
+  return below ? linesBeneath(patterns.map((pattern) => ({ pattern, below })), below.length) : patterns.map((p) => rebase(dir, p));
+}
+
+function readPatterns(dir: string, data: string, fold = false): Pattern[] {
+  const out: Pattern[] = [];
   const lines = data.replace(/^\ufeff/, '').split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   for (let line of lines) {
@@ -408,17 +437,18 @@ export function parseIgnoreFile(dir: string, data: string, opts: IgnoreFileOpts 
       continue; // git skips a line it cannot read; so does sync
     }
     if (!p) continue;
-    if (opts.fold) p.segments = p.segments.map(foldSegment);
-    for (const q of beneath(p, opts.below ?? [])) out.push(rebase(dir, q));
+    if (fold) p.segments = p.segments.map(foldSegment);
+    out.push(p);
   }
   return out;
 }
 
 /** A missing file, or one that is no regular file, adds none; one that cannot be read is an error, for it may name a secret. */
-async function ignoreFileLines(file: string, opts: IgnoreFileOpts): Promise<string[]> {
+async function ignoreFilePatterns(file: string | undefined, below: string[], fold: boolean): Promise<FoundPattern[]> {
+  if (file === undefined) return [];
   try {
     if (!(await fsp.stat(file)).isFile()) return [];
-    return parseIgnoreFile('.', await fsp.readFile(file, 'utf8'), opts);
+    return readPatterns('.', await fsp.readFile(file, 'utf8'), fold).map((pattern) => ({ pattern, below }));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw err;
@@ -433,22 +463,22 @@ async function ignoreFileLines(file: string, opts: IgnoreFileOpts): Promise<stri
  */
 export async function localMatcher(root: string): Promise<Matcher> {
   root = await fsp.realpath(root);
-  const lines = [...DEFAULT_IGNORE];
+  const found: FoundPattern[] = [];
   const repo = await findRepo(root);
   let fold = false;
   if (repo) {
     fold = (await gitConfig(root, 'bool', 'core.ignorecase')) === 'true';
     for (const file of [await gitExcludesFile(root, repo.top), path.join(repo.gitDir, 'info', 'exclude')]) {
-      lines.push(...(await ignoreFileLines(file, { below: repo.inside, fold })));
+      found.push(...(await ignoreFilePatterns(file, repo.inside, fold)));
     }
     for (let i = 0; i < repo.inside.length; i++) {
       for (const name of IGNORE_FILES) {
-        lines.push(...(await ignoreFileLines(path.join(repo.top, ...repo.inside.slice(0, i), name), { below: repo.inside.slice(i), fold })));
+        found.push(...(await ignoreFilePatterns(path.join(repo.top, ...repo.inside.slice(0, i), name), repo.inside.slice(i), fold)));
       }
     }
   }
-  for (const name of IGNORE_FILES) lines.push(...(await ignoreFileLines(path.join(root, name), { fold })));
-  const m = new Matcher(lines);
+  for (const name of IGNORE_FILES) found.push(...(await ignoreFilePatterns(path.join(root, name), [], fold)));
+  const m = new Matcher([...DEFAULT_IGNORE, ...linesBeneath(found, repo?.inside.length ?? 0)]);
   m.fold = fold;
   return m;
 }
