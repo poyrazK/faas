@@ -567,18 +567,6 @@ func (f *fakeVmmdClient) SandboxVolumeRoom(context.Context, *vmmdpb.SandboxVolum
 	panic("SandboxVolumeRoom: not stubbed")
 }
 
-func (f *fakeVmmdClient) PrepareAppVolumes(context.Context, *vmmdpb.PrepareAppVolumesRequest, ...grpc.CallOption) (*vmmdpb.PrepareAppVolumesResponse, error) {
-	panic("PrepareAppVolumes: not stubbed")
-}
-
-func (f *fakeVmmdClient) PublishJobVolume(context.Context, *vmmdpb.PublishJobVolumeRequest, ...grpc.CallOption) (*vmmdpb.PublishJobVolumeResponse, error) {
-	panic("PublishJobVolume: not stubbed")
-}
-
-func (f *fakeVmmdClient) DropJobVolume(context.Context, *vmmdpb.DropJobVolumeRequest, ...grpc.CallOption) (*vmmdpb.DropJobVolumeResponse, error) {
-	panic("DropJobVolume: not stubbed")
-}
-
 // All other RPCs panic — the forwarder only calls ForwardHTTPStream.
 func (f *fakeVmmdClient) CreateFromSnapshot(context.Context, *vmmdpb.CreateFromSnapshotRequest, ...grpc.CallOption) (*vmmdpb.WakeResponse, error) {
 	panic("CreateFromSnapshot: not stubbed")
