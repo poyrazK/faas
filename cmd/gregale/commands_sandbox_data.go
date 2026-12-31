@@ -34,7 +34,10 @@ func openSandboxCommandSession(ctx context.Context, client *api.Client, id strin
 }
 
 // openSandboxSessionNoResume is openSandboxCommandSession for a caller that
-// asked not to start a paused session (`exec --no-resume`): it fails instead.
+// must not start a paused session by itself, and fails on one instead:
+// `exec --no-resume`, `sync --run` (sync has its own --resume), `compare`
+// (it would start every paused fork it is given) and handoff, which resumes
+// where its own rules about time and spend say so.
 func openSandboxSessionNoResume(ctx context.Context, client *api.Client, id string) (*sandboxSessionConnection, error) {
 	sb, err := client.GetSandbox(ctx, id)
 	if err != nil {

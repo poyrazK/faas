@@ -7722,7 +7722,7 @@ func usageRowsCount(apps, sandboxes int) string {
 	}
 	switch {
 	case sandboxes == 0:
-		return strconv.Itoa(apps) + " apps"
+		return count(apps, "app")
 	case apps == 0:
 		return count(sandboxes, "sandbox session")
 	}

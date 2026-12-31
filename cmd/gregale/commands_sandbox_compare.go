@@ -94,7 +94,7 @@ func cmdSandboxSessionCompare(args []string) int {
 	}
 	ends := make([]sandboxtransfer.End, 0, len(ids)+1)
 	for _, id := range append([]string{source}, ids...) {
-		session, err := openSandboxCommandSession(ctx, client, id)
+		session, err := openSandboxSessionNoResume(ctx, client, id)
 		if err != nil {
 			return printErr("Could not reach sandbox session "+id, err)
 		}

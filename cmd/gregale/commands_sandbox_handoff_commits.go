@@ -88,7 +88,7 @@ func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sand
 		_, synced := loadSandboxSyncBase(record.SandboxID, local, rel)
 		base = synced.GitHead
 	}
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return out, err
 	}

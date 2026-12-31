@@ -63,7 +63,8 @@ func TestUsageTotalCountsSandboxSessionsApart(t *testing.T) {
 		want            string
 	}{
 		{3, 0, "3 apps"},
-		{1, 0, "1 apps"},
+		{1, 0, "1 app"},
+		{0, 0, "0 apps"},
 		{0, 49, "49 sandbox sessions"},
 		{0, 1, "1 sandbox session"},
 		{1, 2, "1 app and 2 sandbox sessions"},

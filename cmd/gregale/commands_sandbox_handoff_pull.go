@@ -134,7 +134,7 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 }
 
 func returnSandboxHandoffConversation(ctx context.Context, client *Client, record sandboxHandoffRecord) (sandboxHandoffReturn, error) {
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return sandboxHandoffReturn{}, err
 	}
