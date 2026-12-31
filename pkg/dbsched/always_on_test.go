@@ -132,13 +132,13 @@ func TestKeepWarmRecoversLostScaleToZeroVMUnderRetries(t *testing.T) {
 
 // The sweep's listing goes stale while it runs: a database that parked and
 // booted again since keeps its new VM's record.
-func TestVMLostIgnoresAStaleListing(t *testing.T) {
+func TestParkLostIgnoresAStaleListing(t *testing.T) {
 	s, store, _ := newTestScheduler(t, 4096)
 	ctx := context.Background()
 	vm := provision(t, s)
 	listed := vm
 	listed.State = StateRunning
-	if s.vmLost(ctx, listed) {
+	if s.parkLost(ctx, listed) {
 		t.Fatal("a parked database counted as lost")
 	}
 	if got, _ := store.Get(ctx, vm.DatabaseID); got.State != StateParked || got.LastError != "" {
