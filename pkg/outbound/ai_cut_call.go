@@ -247,7 +247,7 @@ func (o *aiUsageObserver) cutAIUsage(settlement aiSettlement, usage AIUsage) (AI
 		return usage, false // A whole answer without usage (ADR-996).
 	}
 	hidden := a.hidden || a.toolOpen || settlement.outlivesCaller || (o.format == aiFormatOpenAI && !o.responsesStream && chatModelMayThink(o.model))
-	if hidden || (a.bytes == 0 && !(a.failed && o.readsText())) {
+	if hidden || (a.bytes == 0 && (!a.failed || !o.readsText())) {
 		if !o.raw.seen {
 			return usage, false
 		}
