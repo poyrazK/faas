@@ -18,16 +18,23 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// apid passes its store.
+var _ Apps = state.Store(nil)
+
 type fakeApps struct {
 	app         state.App
 	err         error
 	deployments []state.Deployment
 	liveErr     error
+	instances   []state.Instance
 }
 
 func (f fakeApps) AppByID(context.Context, string) (state.App, error) { return f.app, f.err }
 func (f fakeApps) LiveDeployments(context.Context, string) ([]state.Deployment, error) {
 	return f.deployments, f.liveErr
+}
+func (f fakeApps) ListInstancesForApp(context.Context, string) ([]state.Instance, error) {
+	return f.instances, nil
 }
 func (f fakeApps) DeploymentByID(context.Context, string) (state.Deployment, error) {
 	return state.Deployment{}, state.ErrNotFound
@@ -52,6 +59,7 @@ type gateway struct {
 	token    string
 	expires  time.Time
 	unproven bool
+	rule     bool // one of the app's rules answers
 	requests []string
 }
 
@@ -67,6 +75,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.requests = append(g.requests, r.Method+" "+r.URL.RequestURI())
 	if r.Header.Get(apihostingreceipt.PlatformSmokeTokenHeader) != g.token || !time.Now().Before(g.expires) {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if g.rule {
+		w.Header().Set(apihostingreceipt.GatewayAnswerHeader, apihostingreceipt.GatewayAnswerProof("dep-1", g.token))
+		g.app(w, r)
 		return
 	}
 	w.Header().Set(apihostingreceipt.ServedDeploymentHeader, "dep-1")
@@ -88,6 +101,10 @@ func answer(status int, body string) http.HandlerFunc {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}
+}
+
+func maintenance(w http.ResponseWriter, _ *http.Request) {
+	api.WriteProblem(w, api.ErrAppMaintenanceMode(60, "shop"))
 }
 
 func TestHTTPVerdicts(t *testing.T) {
@@ -116,6 +133,10 @@ func TestHTTPVerdicts(t *testing.T) {
 		"a huge answer": {gateway: gateway{app: answer(200, `"`+strings.Repeat("a", 1<<20)+`"`)}, apps: liveApp(), want: pending("not_met"), message: "body exceeds", sent: true},
 		"another answer": {gateway: gateway{app: answer(200, `{"state":"published"}`), unproven: true}, apps: liveApp(), last: true, want: pending("check_unavailable"),
 			message: "could not be reached", sent: true},
+		"a rule answers": {gateway: gateway{app: maintenance, rule: true}, apps: liveApp(), want: pending("answered_by_rule"),
+			message: "answered with status 503 (app_maintenance_mode)", sent: true},
+		"a rule answers to the end": {gateway: gateway{app: answer(302, ""), rule: true}, apps: liveApp(), last: true,
+			want: agentstore.OutcomeCheckVerdict{State: "failed", Code: "answered_by_rule"}, message: "answered with status 302, so", sent: true},
 		"no release":      {apps: with(func(a *fakeApps) { a.deployments = a.deployments[:1] }), want: pending("not_met"), message: "no live deployment"},
 		"a deleted app":   {apps: with(func(a *fakeApps) { a.app.Status = state.AppDeleted }), last: true, want: agentstore.OutcomeCheckVerdict{State: "failed", Code: "not_met"}, message: "no live deployment"},
 		"an unknown app":  {apps: fakeApps{err: state.ErrNotFound}, want: pending("not_met"), message: "no live deployment"},
@@ -157,23 +178,54 @@ func TestUnpublishedChallengeIsUnavailable(t *testing.T) {
 	}
 }
 
-// An app that is too slow does not hold yet; a gateway that never let the
-// request through says nothing about the app.
+// An app that had the request and did not answer does not hold yet. One that
+// Gregale could not start, or that had no time to answer, says nothing.
 func TestSlowAppAndRefusingGateway(t *testing.T) {
+	refused := func() (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+	}
+	silent := func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() }
+	// holds keeps a request for a wake that fails after d, as gatewayd does.
+	holds := func(d time.Duration) roundTrip {
+		return func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(d):
+				return refused()
+			}
+		}
+	}
+	running := func(deployment string, instance state.State, after time.Duration) func() []state.Instance {
+		return func() []state.Instance {
+			return []state.Instance{{DeploymentID: deployment, State: string(instance), StartedAt: time.Now().Add(after)}}
+		}
+	}
+	const unavailable, notMet = api.AgentOutcomeCodeUnavailable, api.AgentOutcomeCodeNotMet
 	for name, tc := range map[string]struct {
-		transport http.RoundTripper
+		transport roundTrip
+		instances func() []state.Instance
 		code      string
 	}{
-		"slow app": {roundTrip(func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() }), api.AgentOutcomeCodeNotMet},
-		"refusing gateway": {roundTrip(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
-		}), api.AgentOutcomeCodeUnavailable},
-		"lost gateway": {roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") }), api.AgentOutcomeCodeUnavailable},
+		"slow app":                {silent, running("dep-1", state.StateRunning, -time.Hour), notMet},
+		"slow after its wake":     {silent, running("dep-1", state.StateRunning, 8*time.Second), notMet},
+		"started a moment ago":    {silent, running("dep-1", state.StateRunning, 30*time.Second), unavailable},
+		"still starting":          {silent, running("dep-1", state.StateColdBooting, 0), unavailable},
+		"another deployment runs": {silent, running("dep-stage", state.StateRunning, -time.Hour), unavailable},
+		"nothing runs":            {silent, nil, unavailable},
+		"each wake fails":         {holds(10 * time.Second), nil, unavailable},
+		"refused, then no time":   {holds(9 * time.Second), running("dep-1", state.StateRunning, -time.Hour), unavailable},
+		"refusing gateway":        {func(*http.Request) (*http.Response, error) { return refused() }, running("dep-1", state.StateRunning, -time.Hour), unavailable},
+		"lost gateway":            {func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") }, nil, unavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				apps := liveApp()
+				if tc.instances != nil {
+					apps.instances = tc.instances()
+				}
 				g := &gateway{}
-				h := &HTTP{Apps: liveApp(), Authorize: g.authorize, URL: func(string) string { return "http://shop.test" }, transport: tc.transport}
+				h := &HTTP{Apps: apps, Authorize: g.authorize, URL: func(string) string { return "http://shop.test" }, transport: tc.transport}
 				started := time.Now()
 				got := only(t, Worker{HTTP: h}, httpClaim("", "/", api.AgentOutcomeHTTPExpect{}))
 				if got.State != api.AgentOutcomeCheckPending || got.Code != tc.code || time.Since(started) > httpTimeout {
@@ -183,6 +235,28 @@ func TestSlowAppAndRefusingGateway(t *testing.T) {
 		})
 	}
 }
+
+// The answer had started, so the app was asked, whatever the instances say.
+func TestStalledBodyIsASlowApp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gateway{}
+		h := &HTTP{Apps: liveApp(), Authorize: g.authorize, URL: func(string) string { return "http://shop.test" },
+			transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				header := http.Header{}
+				header.Set(apihostingreceipt.ServedDeploymentHeader, "dep-1")
+				header.Set(apihostingreceipt.ServedResponseHeader, apihostingreceipt.CandidateResponseProof("dep-1", g.token))
+				return &http.Response{StatusCode: http.StatusOK, Header: header, Body: stalled{r.Context()}}, nil
+			})}
+		if got := only(t, Worker{HTTP: h}, httpClaim("", "/", api.AgentOutcomeHTTPExpect{})); got.Code != api.AgentOutcomeCodeNotMet {
+			t.Fatalf("%+v", got)
+		}
+	})
+}
+
+type stalled struct{ ctx context.Context }
+
+func (s stalled) Read([]byte) (int, error) { <-s.ctx.Done(); return 0, s.ctx.Err() }
+func (stalled) Close() error               { return nil }
 
 type roundTrip func(*http.Request) (*http.Response, error)
 

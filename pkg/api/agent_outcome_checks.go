@@ -125,6 +125,9 @@ const (
 	AgentOutcomeCodeBucketNotFound = "bucket_not_found"
 	// AgentOutcomeCodeAppNotPublic: the app is internal, so it has no URL.
 	AgentOutcomeCodeAppNotPublic = "app_not_public"
+	// AgentOutcomeCodeAnsweredByRule: one of the app's own rules answered an
+	// HTTP check in the gateway, so the app was not asked.
+	AgentOutcomeCodeAnsweredByRule = "answered_by_rule"
 	// AgentOutcomeCodeValueInvalid: the check names an input or result field
 	// that is missing, too long, not text, a number or a boolean, or that
 	// would leave its place in a path or an object key.

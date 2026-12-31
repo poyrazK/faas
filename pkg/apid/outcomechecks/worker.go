@@ -180,7 +180,12 @@ func (a attempt) refused(code, message string) (agentstore.OutcomeCheckVerdict, 
 
 // notMet: the check ran and does not hold yet, or for good once its time is up.
 func (a attempt) notMet(message string) (agentstore.OutcomeCheckVerdict, string) {
-	v := agentstore.OutcomeCheckVerdict{State: api.AgentOutcomeCheckPending, Code: api.AgentOutcomeCodeNotMet, Message: message, Retry: a.retry}
+	return a.unmet(api.AgentOutcomeCodeNotMet, message)
+}
+
+// unmet is notMet with a code that says why.
+func (a attempt) unmet(code, message string) (agentstore.OutcomeCheckVerdict, string) {
+	v := agentstore.OutcomeCheckVerdict{State: api.AgentOutcomeCheckPending, Code: code, Message: message, Retry: a.retry}
 	if a.c.LastTry {
 		v.State, v.Retry = api.AgentOutcomeCheckFailed, 0
 	}

@@ -152,12 +152,21 @@ agents:
   params. Its audit entry records the hash of the statement.
 - An `object` check sends one HEAD request to the bucket's provider. It counts as
   a request of the bucket, like any other read.
-- HTTP goes to the app's live deployment with the platform challenge, so a cache,
-  an access rule or another deployment cannot answer. It wakes a sleeping app and
-  costs what a request costs. A check also wakes a sleeping database.
-- An app that is asked and does not answer in 35 s does not hold yet. A request
-  that no gateway passed on to the app says nothing about the agent, so the check
-  could not run. An app that crashes on start looks like that too.
+- HTTP goes to the app's live deployment with the platform challenge, so a cache
+  or another deployment cannot answer, and the app's logins, tenant and address
+  rules let it pass. It wakes a sleeping app, also for `HEAD /`, and costs what a
+  request costs. A check also wakes a sleeping database.
+- Some rules and settings of the app still answer in its place: JWT, redirect,
+  throttle and WAF rules, maintenance, undeclared routes, `/favicon.ico` and
+  `/robots.txt`. The gateway marks such an answer with a proof of the challenge.
+  The check does not hold and has the code `answered_by_rule`: the owner chose the
+  rule, so it is not a fault of Gregale. A rule that could not be decided is not
+  marked. JWT rules are not lifted, because an app may rely on them.
+- An app that is asked and does not answer in 35 s does not hold yet. It was asked
+  when an instance of the deployment was running and had the request for
+  `AgentOutcomeCheckHTTPSlowSec`. Without one, no answer says nothing about the
+  agent, so the check could not run: the gateway holds a request while the app
+  wakes. An app that crashes on start looks like that too.
 - Failure messages quote numbers, booleans and status codes, never row values or
   response text.
 
@@ -226,6 +235,7 @@ agents:
 | `AgentOutcomeCheckParamsMax`, and bytes of one value | 8, 1,024 |
 | `AgentOutcomeCheckWorkers` per apid, and per account | 16, 2 |
 | `AgentOutcomeCheckHTTPTimeoutSec` | 35 |
+| `AgentOutcomeCheckHTTPSlowSec` | 10 |
 
 Query size, the 5 s statement timeout, path size and the 1 MiB response limit are
 those of verification contracts. Checks have no price: they are a software feature, and

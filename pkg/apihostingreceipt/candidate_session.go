@@ -12,12 +12,28 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // ErrCandidateUnproven is returned for a response that does not carry the
 // candidate's proof: the request was answered by the gateway itself or by a
 // different deployment, so it says nothing about the candidate.
 var ErrCandidateUnproven = errors.New("response was not proven to come from the candidate deployment")
+
+// GatewayAnswerError is an ErrCandidateUnproven whose cause is known: one of
+// the app's own rules answered in the gateway, so trying again changes nothing
+// until the owner changes the rule.
+type GatewayAnswerError struct {
+	StatusCode int
+	Code       string // the problem's code; empty when the answer has none
+}
+
+func (e *GatewayAnswerError) Error() string {
+	return fmt.Sprintf("%v (HTTP %d)", ErrCandidateUnproven, e.StatusCode)
+}
+
+func (e *GatewayAnswerError) Unwrap() error { return ErrCandidateUnproven }
 
 // CandidateSession sends verification-contract requests to one candidate
 // deployment (ADR-20261122220000). It publishes one platform challenge for
@@ -200,6 +216,11 @@ func (t *candidateTransport) roundTripOnce(req *http.Request) (*http.Response, e
 	resp, err := t.base.RoundTrip(out)
 	if err != nil {
 		return nil, err
+	}
+	if hmac.Equal([]byte(resp.Header.Get(GatewayAnswerHeader)), []byte(GatewayAnswerProof(t.deploymentID, t.token))) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return nil, &GatewayAnswerError{StatusCode: resp.StatusCode, Code: resp.Header.Get(api.ErrorCodeHeader)}
 	}
 	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(ServedDeploymentHeader) == "" && resp.Header.Get(ServedResponseHeader) == "" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))

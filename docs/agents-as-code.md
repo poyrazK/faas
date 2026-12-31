@@ -395,8 +395,13 @@ until it holds or `within` ends. Only then does it send the `deliver` entries.
   run wrote passes them. The agent can read its ID from `GREGALE_RUN_ID`.
   `gregale agent validate` warns about checks that use neither.
 - A query may take 5 seconds, and a request 35 seconds, with the time the app
-  needs to wake. The request reaches the app past its cache and access rules, has
-  no headers or secrets of yours, and follows no redirect. It counts as a request.
+  needs to wake. The request has no headers or secrets of yours and follows no
+  redirect. It counts as a request.
+- A request passes the app's cache, logins and IP or country rules. JWT, redirect,
+  throttle and firewall rules, maintenance mode and undeclared routes still apply,
+  and Gregale answers `/favicon.ico` and `/robots.txt` itself. A check that gets
+  such an answer does not hold and says so, with the code `answered_by_rule`. Give
+  it a path that these rules leave open.
 - A check cannot look at a file that the run's own `bucket` delivery writes,
   because that happens after the checks. The delivery has its own receipt.
 
