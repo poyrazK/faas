@@ -29,8 +29,17 @@ const (
 	AgentTriggerWebhook  = "webhook"
 )
 
+// AgentTeamTriggerWorkflowPrefix starts the name of every workflow generated
+// for a trigger of an agent team (ADR-20261229103500 §4).
+const AgentTeamTriggerWorkflowPrefix = "gregale.team."
+
+// GeneratedWorkflowPrefixes returns the prefixes of all generated workflows.
+func GeneratedWorkflowPrefixes() []string {
+	return []string{AgentTriggerWorkflowPrefix, AgentTeamTriggerWorkflowPrefix}
+}
+
 // ErrWorkflowNameReserved is a customer workflow named like a generated one.
-var ErrWorkflowNameReserved = errors.New("workflow: names starting with " + AgentTriggerWorkflowPrefix + " are reserved")
+var ErrWorkflowNameReserved = errors.New("workflow: names starting with " + AgentTriggerWorkflowPrefix + " or " + AgentTeamTriggerWorkflowPrefix + " are reserved")
 
 // AgentTrigger is one generated workflow as an agent version stores it.
 type AgentTrigger struct {
@@ -44,9 +53,10 @@ type AgentTrigger struct {
 	Workflow   WorkflowSpec `json:"workflow"`
 }
 
-// IsAgentTriggerWorkflow reports the name of a generated workflow.
+// IsAgentTriggerWorkflow reports the name of a workflow generated for a
+// trigger of an agent or of an agent team.
 func IsAgentTriggerWorkflow(name string) bool {
-	return strings.HasPrefix(name, AgentTriggerWorkflowPrefix)
+	return strings.HasPrefix(name, AgentTriggerWorkflowPrefix) || strings.HasPrefix(name, AgentTeamTriggerWorkflowPrefix)
 }
 
 // AgentTriggerWorkflowName names the nth trigger of one kind of an agent,
@@ -199,4 +209,57 @@ func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []strin
 	trigger := &WorkflowTriggerSpec{Type: "event", Source: AgentWebhookSourcePending, EventType: "*"}
 	return AgentTrigger{Kind: AgentTriggerWebhook, Endpoint: endpoint, EventTypes: types,
 		Workflow: agentTriggerWorkflow(agent, AgentTriggerWebhook, n, trigger, json.RawMessage(agentWebhookTriggerInput))}, nil
+}
+
+// What a trigger of a team does while an earlier mission is still open.
+const (
+	// AgentTeamOverlapSkip starts nothing.
+	AgentTeamOverlapSkip = "skip"
+	// AgentTeamOverlapReplace cancels the mission of the same pull request.
+	AgentTeamOverlapReplace = "replace"
+	// AgentTeamOverlapAllow starts another.
+	AgentTeamOverlapAllow = "allow"
+)
+
+// WorkflowTeamStep starts an agent team and ends. Only the generated
+// workflows of a team's triggers have it.
+type WorkflowTeamStep struct {
+	Name    string `json:"name"`
+	Overlap string `json:"overlap"`
+}
+
+// NewAgentTeamTrigger makes a team's trigger from one generated for an agent
+// of the same name: the same event or schedule starts the team instead.
+func NewAgentTeamTrigger(team string, n int, trigger AgentTrigger, overlap string) (AgentTrigger, error) {
+	switch {
+	case overlap == "" && trigger.Kind == AgentTriggerSchedule:
+		overlap = AgentTeamOverlapSkip
+	case overlap == "" && trigger.Kind == AgentTriggerGitHub:
+		overlap = AgentTeamOverlapReplace
+	case overlap == "":
+		overlap = AgentTeamOverlapAllow
+	case overlap == AgentTeamOverlapReplace && trigger.Kind != AgentTriggerGitHub:
+		return trigger, errors.New("overlap: only a github trigger can replace, by pull request; use skip or allow")
+	case overlap != AgentTeamOverlapSkip && overlap != AgentTeamOverlapReplace && overlap != AgentTeamOverlapAllow:
+		return trigger, fmt.Errorf("overlap %q must be skip, replace or allow", overlap)
+	}
+	name := AgentTeamTriggerWorkflowPrefix + team + "." + trigger.Kind
+	if n > 1 {
+		name = fmt.Sprintf("%s-%d", name, n)
+	}
+	trigger.Workflow.Name = name
+	trigger.Workflow.Steps = []WorkflowStepSpec{{Name: "team", Team: &WorkflowTeamStep{Name: team, Overlap: overlap}, Input: trigger.Workflow.Steps[0].Input}}
+	return trigger, nil
+}
+
+// AgentTeamTriggerKind is the kind of trigger a team's generated workflow
+// stands for; empty for any other workflow.
+func AgentTeamTriggerKind(workflow string) string {
+	rest, ok := strings.CutPrefix(workflow, AgentTeamTriggerWorkflowPrefix)
+	if !ok {
+		return ""
+	}
+	_, kind, _ := strings.Cut(rest, ".")
+	kind, _, _ = strings.Cut(kind, "-")
+	return kind
 }
