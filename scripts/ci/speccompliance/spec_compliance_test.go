@@ -985,6 +985,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/agent-telemetry/{name}":                                    true,
 	"DELETE /v1/agent-telemetry/{name}":                                   true,
 	"GET /v1/agents/{agent}/stats":                                        true,
+	"GET /v1/agents/{agent}/scoring":                                      true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,
