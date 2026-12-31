@@ -247,3 +247,37 @@ The limits are `AgentConversationMessageFilesMax` and those after it in
 `pkg/api/limits.go`. `agent_conversation_files` switches sending on. The start message is
 now larger than gRPC's default of 4 MiB, and an older guest refuses the files, so turn it
 on only when every agentd, schedd, vmmd and agent guest runs this release.
+
+## Amendment 7 (2026-12-29): webhooks when a message ends
+
+A backend had to hold a stream open or poll to learn of a reply. `agent_run.finished`
+names no conversation, holds no reply, and is not sent for a message that got no run.
+
+- **Two account events.** `agent_conversation.replied` when the agent answered or asked,
+  and `agent_conversation.message_failed` when no answer comes. Each message a user sent
+  ends in exactly one of them, also one that was stopped or refused while it waited, so a
+  receiver never waits for nothing. They are queued in the transaction that ends the
+  message, and signed, sent and retried like every account webhook.
+- **The message as the API shows it.** The payload holds the reply with its question,
+  files and error, or the user's own message when no turn ran.
+- **After the deliveries.** A turn with deliveries is done when they are, as in the API, so
+  its event waits for them too.
+- **Once.** `source_event_id` is derived from the conversation and the message. The run's
+  ID is taken by `agent_run.finished`, which the same receiver may name.
+- **Approvals.** `agent_run.approval_requested` already existed; it now has the
+  `conversation_id`.
+- **Deleted conversations.** Deleting one sends nothing more. The delivery log keeps
+  deliveries for 90 days, and a dead one leaves a copy in the failed events. The delete
+  itself, which must not wait for agentd's hourly sweep while a delivery is retried,
+  removes the conversation's own events from both, and takes results, file names,
+  arguments and messages out of its runs' events. A request already on its way still
+  arrives.
+- **Expired conversations.** A message that still waits then fails with
+  `conversation_expired` and is announced. The sweep removes events that were sent and
+  empties the text of those that were not, so the receiver still learns how each message
+  ended.
+- **Customers of a sold agent** keep `platform_tenant.agent_run.finished`, which has the
+  conversation's ID.
+
+There is no switch of its own: nothing is sent until a receiver names the events, only
+accounts with hosted agents may name them, and only conversations cause them.

@@ -195,7 +195,7 @@ func TestAccountReleaseWebhooks_AgentRunEventFollowsAgentsCapability(t *testing.
 	installAgentGate(t, *e.S())
 	agentHook := accountReleaseWebhookReq()
 	agentHook.TargetURL = "https://example.com/agent-runs"
-	agentHook.EventFilter = []string{"deployment.live", api.AgentRunFinishedWebhookEvent}
+	agentHook.EventFilter = append([]string{"deployment.live"}, api.AllowedAccountAgentWebhookEvents...)
 	if rec := e.Do(t, http.MethodPost, accountReleaseWebhooksPath, agentHook, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("agents off: status %d: %s", rec.Code, rec.Body)
 	}

@@ -75,7 +75,7 @@ func (s *Server) guestCall(ctx context.Context, wake fcvm.SandboxWakeRequest, re
 	if !ok {
 		return errors.New("this node cannot reach sandbox sessions")
 	}
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return errors.New("the session's VM did not answer")
 	}

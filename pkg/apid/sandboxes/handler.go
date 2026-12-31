@@ -327,8 +327,9 @@ type Handler struct {
 	// CapabilityOn decides a product capability's flag for an account
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
-	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
-	CapabilityOn func(acct state.Account, capability string) bool
+	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes, and
+	// preset code-interpreter for sandbox-code-interpreter.
+	CapabilityOn func(r *http.Request, acct state.Account, capability string) bool
 	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
 	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
 	// answer sandbox_unsupported.
@@ -451,8 +452,9 @@ type Handler struct {
 // an image session of that image: code-interpreter, whose image carries the
 // driver guest-init runs code with (ADR-20261027090013 step 14), and ubuntu,
 // the glibc sandbox computer (ADR-20261128180407). Each is
-// sandbox_unsupported until the operator names its published image.
-func (h *Handler) platformImage(body *createBody) *api.Problem {
+// sandbox_unsupported until the operator names its published image, and
+// code-interpreter also until the account's flag is on.
+func (h *Handler) platformImage(r *http.Request, acct state.Account, body *createBody) *api.Problem {
 	if body.Preset == api.SandboxPresetUbuntu && h.UbuntuBase {
 		// The base is the preset's own drive0: no image run, and the
 		// browser runs only on the agent base.
@@ -465,6 +467,9 @@ func (h *Handler) platformImage(body *createBody) *api.Problem {
 	switch body.Preset {
 	case api.SandboxPresetCodeInterpreter:
 		image, what = h.CodeInterpreterImage, "the code interpreter"
+		if !h.capabilityOn(r, acct, codeInterpreterCapability) {
+			image = ""
+		}
 	case api.SandboxPresetUbuntu:
 		image, what = h.UbuntuImage, "the Ubuntu sandbox"
 	default:
@@ -592,7 +597,7 @@ func sessionCreator(r *http.Request, acct state.Account) string {
 // the platform image, the plan, then the seller image and the template.
 func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
-	if prob := h.platformImage(body); prob != nil {
+	if prob := h.platformImage(r, acct, body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	if prob := h.desktop(body); prob != nil {
