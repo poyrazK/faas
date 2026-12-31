@@ -329,6 +329,8 @@ touch them. The tables below map each earlier name.
 | `gregale agents rules-check` | `gregale agent rule check` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
+| `gregale agents runs choose` | `gregale agent run choose` |
+| `gregale agents runs compare` | `gregale agent run compare` |
 | `gregale agents runs deny` | `gregale agent run deny` |
 | `gregale agents runs get` | `gregale agent run get` |
 | `gregale agents runs list` | `gregale agent run list` |
@@ -1033,6 +1035,7 @@ touch them. The tables below map each earlier name.
 | `gregale web-agents create` | `gregale agent create` |
 | `gregale web-agents knowledge` | `gregale agent knowledge` |
 | `gregale web-agents questions` | `gregale agent questions` |
+| `gregale web-agents settings` | `gregale agent settings` |
 | `gregale web-agents update` | `gregale agent update` |
 | `gregale webhooks account rotate-secret` | `gregale webhook account secret rotate` |
 | `gregale webhooks rotate-secret` | `gregale webhook secret rotate` |

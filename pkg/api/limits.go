@@ -13735,6 +13735,10 @@ var (
 	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
 	AgentFanoutTestMaxBytes              = 4 << 10
 	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+	// AgentFanoutLoserWorkspaceHours is how long the files of candidates that
+	// did not win are kept, so that a person can choose another winner and
+	// continue from it (amendment 3). They count toward no plan limit.
+	AgentFanoutLoserWorkspaceHours = 24
 
 	// ReleaseNotesSummariesPerDay bounds the AI release summaries an account
 	// asks for per UTC day (ADR-20261225190000). The model calls are paid from
@@ -15371,6 +15375,10 @@ const (
 	// A frozen or quiet-paused guest is never asked, so never counted.
 	SandboxGuestProbeMisses = 3
 	SandboxGuestDeadSec     = 60
+	// SandboxGuestLastCheckSec is how long vmmd then keeps asking such a
+	// guest before it calls it dead: one that is only overloaded misses the
+	// short readings, but answers within this.
+	SandboxGuestLastCheckSec = 20
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -20734,6 +20742,27 @@ type IssueLimits struct {
 	EventsPerMinute int
 	RetentionDays   int
 	TokensPerApp    int
+}
+
+// Browser errors (ADR-20261230093736). A browser key is public, so its events
+// use at most one part in IssueBrowserShareDivisor of each Issues limit.
+const (
+	IssueBrowserShareDivisor   = 2
+	IssueBrowserKeysPerApp     = 10
+	IssueBrowserOriginsMax     = 10
+	IssueBrowserBatchMax       = 10
+	IssueBrowserUserIDMaxBytes = 128
+	// Batches one key may send to one apid.
+	IssueBrowserKeyRequestsPerSecond = 5
+	IssueBrowserKeyBurst             = 20
+)
+
+// BrowserShare is the part of the limits browser events may use.
+func (l IssueLimits) BrowserShare() IssueLimits {
+	l.IssuesPerApp /= IssueBrowserShareDivisor
+	l.EventsPerApp /= IssueBrowserShareDivisor
+	l.EventsPerMinute /= IssueBrowserShareDivisor
+	return l
 }
 
 // IssueImpactAlertMaxCustomers bounds the configurable customer-impact alert threshold.
@@ -26381,4 +26410,34 @@ const (
 	SandboxTelemetryRetentionSec = 3600
 	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
 	SandboxTelemetryErrorMaxBytes = 512
+)
+
+// Web agents whose settings and site Gregale keeps (ADR-20261223163000
+// decisions 14 and 15). They are the same on every plan: the AI gateway's
+// caps bound what an agent spends.
+const (
+	WebAgentNameMaxChars     = 60
+	WebAgentGreetingMaxChars = 500
+	// WebAgentInstructionsMaxBytes and WebAgentAnswersMaxBytes together stay
+	// well under the 200,000 bytes the starter allows its whole prompt.
+	WebAgentInstructionsMaxBytes = 50_000
+	WebAgentAnswersMax           = 200
+	WebAgentAnswersMaxBytes      = 80_000
+	WebAgentOriginsMax           = 50
+	// WebAgentVersionsKept is how many earlier settings can be restored.
+	WebAgentVersionsKept = 50
+	// WebAgentPagesMax and WebAgentPagesMaxBytes bound what is kept of a
+	// site; the agent holds all of it in memory.
+	WebAgentPagesMax      = 100
+	WebAgentPagesMaxBytes = 2 << 20
+	// WebAgentSiteReadsPerHour is per account, WebAgentSiteReadsActive for
+	// this control-plane process.
+	WebAgentSiteReadsPerHour = 20
+	WebAgentSiteReadsActive  = 4
+	// WebAgentSiteReadTimeout leaves room for the rest of the request below
+	// the public edge's timeout.
+	WebAgentSiteReadTimeout = 25 * time.Second
+	// The caps of a new agent's AI integration unless the request names others.
+	WebAgentDailyCostDefaultMillicents = 500_000 // $5
+	WebAgentVisitorDailyTokensDefault  = 200_000
 )

@@ -831,6 +831,16 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-missions/{id}/tasks/{number}/files/{name}":             true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"DELETE /v1/agent-missions/{id}/tasks/{number}/files/{name}":          true, // ADR-20261225073835 slice 4, dark behind agent_mission_tasks
 	"GET /v1/agent-missions/{id}/feed":                                    true, // ADR-20261225073835 slice 1, dark behind agent_mission_tasks
+	"POST /v1/web-agents":                                                 true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/runtime/web-agent":                                           true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent":                                       true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"PATCH /v1/apps/{slug}/web-agent":                                     true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/versions":                              true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/versions/{revision}/restore":          true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/site":                                 true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"DELETE /v1/apps/{slug}/web-agent/site":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"GET /v1/apps/{slug}/web-agent/site/pages":                            true, // ADR-20261223163000 slice 11, internal capability web-agents
+	"POST /v1/apps/{slug}/web-agent/update":                               true, // ADR-20261223163000 slice 11, internal capability web-agents
 	"GET /v1/apps/{slug}/agent-teams":                                     true, // ADR-20261229103500, dark behind agent_teams
 	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                    true, // ADR-20261229103500, dark behind agent_teams
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
@@ -872,6 +882,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-runs":                                                  true,
 	"GET /v1/agent-runs/{id}":                                             true,
 	"DELETE /v1/agent-runs/{id}":                                          true,
+	"POST /v1/agent-runs/{id}/winner":                                     true,
 	"GET /v1/agent-runs/{id}/approvals":                                   true,
 	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                    true,
 	"GET /v1/agent-runs/{id}/events":                                      true,
@@ -2313,6 +2324,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -2757,6 +2769,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "worker_recovery.go"),
 		filepath.Join(root, "pkg", "api", "commit.go"),
 		filepath.Join(root, "pkg", "api", "issues.go"),
+		filepath.Join(root, "pkg", "api", "issue_browser.go"),
 		filepath.Join(root, "pkg", "api", "issue_frequency_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_compound_alerts.go"),
 		filepath.Join(root, "pkg", "api", "issue_lifecycle_alerts.go"),
@@ -3584,6 +3597,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"AgentRun":                      "HostedAgentRun",
 		"AgentRunFanout":                "HostedAgentRunFanout",
 		"AgentRunFanoutCandidate":       "HostedAgentRunFanoutCandidate",
+		"ChooseAgentRunWinnerRequest":   "ChooseHostedAgentRunWinnerRequest",
 		"AgentRunList":                  "HostedAgentRunList",
 		"AgentRunUsage":                 "HostedAgentRunUsage",
 		"AgentRunWorkspace":             "HostedAgentRunWorkspace",

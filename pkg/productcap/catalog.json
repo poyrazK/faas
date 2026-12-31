@@ -951,7 +951,8 @@
         "/v1/apps/{}/replay-comparisons/{}/repair",
         "/v1/deployments/{}/check-retries",
         "/v1/deployments/{}/rebuilds",
-        "/v1/releases/rebuild-lookup"
+        "/v1/releases/rebuild-lookup",
+        "/v1/runtime/web-agent"
       ],
       "cli": [
         "app",
@@ -3686,6 +3687,24 @@
         "/v1/apps/{}/issue-frequency-alert-policy",
         "/v1/apps/{}/issue-impact-alert-policy",
         "/v1/apps/{}/issue-lifecycle-alert-policy"
+      ]
+    },
+    {
+      "id": "issue-browser-errors",
+      "name": "Browser errors",
+      "category": "observability",
+      "description": "Report the errors of a web page to Issues with a public key limited to the site's addresses.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261230093736-browser-issue-capture",
+      "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
+      "parent": "issue-ingest",
+      "routes": [
+        "/v1/apps/{}/issue-browser-keys",
+        "/v1/issue-events/browser"
+      ],
+      "cli": [
+        "issues browser-key"
       ]
     },
     {
@@ -7666,6 +7685,23 @@
         "app.warm_snapshot_enabled",
         "app.warm_snapshot_min_ms",
         "app.warm_snapshot_min_requests"
+      ]
+    },
+    {
+      "id": "web-agents",
+      "name": "Web agents without a CLI",
+      "category": "runtime",
+      "description": "Create an AI agent for a website from its address and an Anthropic key, and change what it says and looks like without a deploy.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223163000-agents-on-any-site",
+      "acceptance_test": "pkg/apid/webagents/webagents_test.go::TestCreateFromAnAddressAndAKey",
+      "routes": [
+        "/v1/apps/{}/web-agent",
+        "/v1/web-agents"
+      ],
+      "cli": [
+        "web-agents settings"
       ]
     },
     {
