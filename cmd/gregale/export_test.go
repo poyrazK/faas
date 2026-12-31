@@ -3984,6 +3984,12 @@ func ParseSandboxSSH(args []string) (string, error) {
 	return strings.Join([]string{o.id, o.editor, o.folder, strings.Join(o.command, " ")}, "|"), err
 }
 
+// SandboxSSHArgs is ssh's command line for the arguments of `session ssh`.
+func SandboxSSHArgs(config string, args []string) ([]string, error) {
+	o, err := parseSandboxSSH(args)
+	return sandboxSSHArgs(config, o), err
+}
+
 // CheckSandboxSSHServer checks what the guest script printed.
 func CheckSandboxSSHServer(out string) error {
 	_, err := parseSandboxSSHServer(out)

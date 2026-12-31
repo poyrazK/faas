@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,6 +53,19 @@ func TestParseSandboxSSH(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestSandboxSSHStartsInWorkspace(t *testing.T) {
+	host := sessionID + ".gregale"
+	for _, tc := range []struct{ args, want []string }{
+		{[]string{sessionID}, []string{"-F", "/c", "-t", host, `cd /workspace 2>/dev/null; exec "${SHELL:-/bin/sh}" -l`}},
+		{[]string{sessionID, "--", "git", "status"}, []string{"-F", "/c", host, "cd /workspace 2>/dev/null; git status"}},
+	} {
+		got, err := main.SandboxSSHArgs("/c", tc.args)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%q: got %q, %v", tc.args, got, err)
+		}
 	}
 }
 
@@ -259,6 +273,9 @@ func TestSandboxSSHEndToEnd(t *testing.T) {
 	first, _ := os.ReadFile(pidFile)
 	if got := login("", "echo again"); got != "again\n" {
 		t.Fatalf("second login = %q", got)
+	}
+	if got := strings.TrimLeft(login("", "umask"), "0"); got != "22\n" {
+		t.Fatalf("umask = %q; files made over SSH would be private", got)
 	}
 	if second, _ := os.ReadFile(pidFile); len(first) == 0 || !bytes.Equal(first, second) {
 		t.Fatalf("sshd was started again: %q then %q", first, second)

@@ -9,7 +9,8 @@ must have the ID 1000 user `app`, as every Gregale preset does.
 gregale sandbox session ssh SANDBOX_ID
 ```
 
-To run one command instead, put it after `--`:
+The shell starts in `/workspace`. To run one command there instead, put it after
+`--`:
 
 ```sh
 gregale sandbox session ssh SANDBOX_ID -- git status
@@ -42,6 +43,8 @@ scp notes.md SANDBOX_ID.gregale:/workspace/
 rsync -a ./src/ SANDBOX_ID.gregale:/workspace/src/
 ssh -L 5432:localhost:5432 SANDBOX_ID.gregale
 ```
+
+Plain `ssh` starts in the home directory, not in `/workspace`.
 
 To undo it, delete the line.
 

@@ -67,6 +67,8 @@ while ! mkdir "$dir/lock" 2>/dev/null; do
   if [ -n "$(find "$dir/lock" -prune -mmin +2 2>/dev/null)" ]; then rmdir "$dir/lock" 2>/dev/null || :; else sleep 0.1; fi
 done
 trap 'rmdir "$dir/lock" 2>/dev/null || :' EXIT
+# Not every sh runs the EXIT trap when the time limit's signal ends it.
+trap 'exit 143' HUP INT TERM
 if ! command -v sshd >/dev/null; then
   echo "Installing an SSH server in the sandbox..." >&2
   if command -v apt-get >/dev/null; then
@@ -111,7 +113,8 @@ CONFIG
   cp "$dir/config" "$dir/config.new"
   echo "PerSourcePenalties no" >>"$dir/config.new"
   if "$sshd" -t -f "$dir/config.new" 2>/dev/null; then mv "$dir/config.new" "$dir/config"; else rm -f "$dir/config.new"; fi
-  "$sshd" -f "$dir/config" -E "$dir/log" </dev/null >/dev/null 2>&1 || {
+  # Logins inherit sshd's umask, and their files are not private to them.
+  (umask 022 && exec "$sshd" -f "$dir/config" -E "$dir/log") </dev/null >/dev/null 2>&1 || {
     echo "The SSH server did not start:" >&2
     tail -n 5 "$dir/log" >&2
     exit 1
@@ -257,8 +260,18 @@ func cmdSandboxSessionSSH(args []string) int {
 	}
 	// ssh runs this command again as its ProxyCommand, so nothing is started
 	// or resumed here.
-	sshArgs := append([]string{"-F", files.config, o.id + sandboxSSHSuffix}, o.command...)
-	return runSandboxSSHProgram(ctx, "ssh", sshArgs)
+	return runSandboxSSHProgram(ctx, "ssh", sandboxSSHArgs(files.config, o))
+}
+
+// sandboxSSHArgs is ssh's command line. A login starts in the home directory,
+// so it moves to /workspace, where every other sandbox command starts. As in
+// plain ssh, the remote shell reads the command's words joined by spaces.
+func sandboxSSHArgs(config string, o sandboxSSHOptions) []string {
+	host, enter := o.id+sandboxSSHSuffix, "cd /workspace 2>/dev/null; "
+	if len(o.command) == 0 {
+		return []string{"-F", config, "-t", host, enter + `exec "${SHELL:-/bin/sh}" -l`}
+	}
+	return []string{"-F", config, host, enter + strings.Join(o.command, " ")}
 }
 
 // openSandboxEditor adds sandboxes to the user's SSH configuration, which is

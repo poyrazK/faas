@@ -310,7 +310,7 @@ func (j *sandboxJourney) ssh(t *testing.T) {
 		_ = cmd.Run()
 		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 	}
-	out, said, code := run("id -un && test -w /workspace && exit 7")
+	out, said, code := run("id -un && test \"$PWD\" = /workspace && test -w . && exit 7")
 	switch {
 	case strings.Contains(said, "nknown command") || strings.Contains(said, `subcommand "ssh"`):
 		t.Skipf("this gregale CLI has no sandbox session ssh: %s", tail(said, 300))
