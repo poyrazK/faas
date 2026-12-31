@@ -18,9 +18,8 @@ import (
 
 // idleFixture has the volumes ids, oldest first, each 8 MB written and backed
 // up, in a budget one larger session leaves nothing of.
-func idleFixture(t *testing.T, ids ...string) (*SandboxVolumes, storage.StorageBackend, func(string) string) {
+func idleFixture(ctx context.Context, t *testing.T, ids ...string) (*SandboxVolumes, storage.StorageBackend, func(string) string) {
 	t.Helper()
-	ctx := context.Background()
 	store, err := storage.NewLocalStorageBackend(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -76,8 +75,9 @@ const (
 func fileThere(path string) bool { _, err := os.Stat(path); return err == nil }
 
 func TestIdleVolumesStayWhileThereIsRoom(t *testing.T) {
-	v, store, pathOf := idleFixture(t, idleA, idleB)
-	got, err := v.ReclaimIdle(context.Background(), store)
+	ctx := context.Background()
+	v, store, pathOf := idleFixture(ctx, t, idleA, idleB)
+	got, err := v.ReclaimIdle(ctx, store)
 	if err != nil || got.Evicted != 0 || got.Bytes < 16<<20 {
 		t.Fatalf("reclaim with room = %+v, %v", got, err)
 	}
@@ -88,7 +88,7 @@ func TestIdleVolumesStayWhileThereIsRoom(t *testing.T) {
 
 func TestIdleVolumesGoOldestFirstAndComeBack(t *testing.T) {
 	ctx := context.Background()
-	v, store, pathOf := idleFixture(t, idleA, idleB, idleC)
+	v, store, pathOf := idleFixture(ctx, t, idleA, idleB, idleC)
 	// Room for two of the three: the disk is short by one copy's bytes.
 	want := int64(api.LargestSandboxVolumeSessionGB()) << 30
 	v.budget.free = func(string) (int64, error) { return want, nil }
@@ -129,9 +129,10 @@ func TestIdleVolumesGoOldestFirstAndComeBack(t *testing.T) {
 
 // A live session's promise leaves idle copies less room.
 func TestIdleVolumesLeaveTheBudgetToLiveSessions(t *testing.T) {
-	v, store, pathOf := idleFixture(t, idleA, idleB)
+	ctx := context.Background()
+	v, store, pathOf := idleFixture(ctx, t, idleA, idleB)
 	release := mustClaim(t, v, SandboxVolumeClaim{AccountID: backupAccount, Key: idleA, SizeGB: api.LargestSandboxVolumeSessionGB()})
-	got, err := v.ReclaimIdle(context.Background(), store)
+	got, err := v.ReclaimIdle(ctx, store)
 	if err != nil || got.Evicted != 1 || !fileThere(pathOf(idleA)) || fileThere(pathOf(idleB)) {
 		t.Fatalf("reclaim = %+v, %v; want the idle copy gone and the claimed one kept", got, err)
 	}
@@ -187,7 +188,7 @@ func TestIdleVolumesWithUnstoredDataStay(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			v, store, pathOf := idleFixture(t, idleA)
+			v, store, pathOf := idleFixture(ctx, t, idleA)
 			defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
 			spoil(t, v, store, pathOf(idleA))
 			got, err := v.ReclaimIdle(ctx, store)
