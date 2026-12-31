@@ -6334,6 +6334,7 @@ var cliCommands = []cliCommand{
 					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
 					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
 					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "secrets", Short: "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT", Value: "PROJECT/ENVIRONMENT"},
 					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
 				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{

@@ -99,7 +99,7 @@ func newHandlerH2CGuest(t *testing.T, guestHandler http.HandlerFunc) (*http2.Tra
 	// Inbound H2C stack — drives the bridge's newHandler.
 	// Use unix-socket so the bridge can dial it; the bridge
 	// speaks H2C on its inbound side.
-	inboundHandler := newHandler("127.0.0.1", guestAddr(t, guestLn), time.Now().Add(5*time.Second))
+	inboundHandler := newHandler("127.0.0.1", guestAddr(t, guestLn), 5*time.Second)
 	inboundSrv := &http.Server{Handler: inboundHandler}
 	inboundSrv.Protocols = new(http.Protocols)
 	inboundSrv.Protocols.SetUnencryptedHTTP2(true)
@@ -350,7 +350,7 @@ func TestHandleH2CStream_GuestDialFailure(t *testing.T) {
 	_ = ln.Close()
 
 	// Spin up the inbound bridge pointed at the dead port.
-	inboundHandler := newHandler("127.0.0.1", deadPort, time.Now().Add(2*time.Second))
+	inboundHandler := newHandler("127.0.0.1", deadPort, 2*time.Second)
 	inboundSrv := &http.Server{Handler: inboundHandler}
 	inboundSrv.Protocols = new(http.Protocols)
 	inboundSrv.Protocols.SetUnencryptedHTTP2(true)
