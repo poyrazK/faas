@@ -154,10 +154,16 @@ func (r localGitRepo) lineEndings() (autocrlf, eol string) {
 }
 
 // sandboxGitLineEndings defines a function for the scripts that gives the
-// repository they are in the line endings lineEndings answers.
+// repository they are in the line endings lineEndings answers. Git takes a file
+// whose size is not the one in its index for changed without reading it, so
+// one that was checked out with other line endings stays "modified" after the
+// setting is right. Writing such entries to the index again, with the content
+// they have there, drops the size, and Git compares the files.
 const sandboxGitLineEndings = `line_endings() {
   [ -z "$1" ] || [ "$(git config --local core.autocrlf || :)" = "$1" ] || git config core.autocrlf "$1"
   [ -z "$2" ] || [ "$(git config --local core.eol || :)" = "$2" ] || git config core.eol "$2"
+  [ -z "$1$2" ] || git diff-files -z --name-only --diff-filter=M |
+    xargs -0 -r git --literal-pathspecs ls-files -s -z -- | git update-index -z --index-info || :
 }
 `
 

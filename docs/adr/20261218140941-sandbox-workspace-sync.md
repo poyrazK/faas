@@ -763,7 +763,10 @@ every one as changed; an agent's `git commit -a` rewrote them all. The sandbox's
 repository now gets the local values of `core.autocrlf` and `core.eol` (`crlf`
 for an unset `core.eol` on Windows) before its first checkout, which then
 writes the same bytes as here, and with each later sync that follows the local
-HEAD, so a repository synced before is repaired by the next one. A setting that
+HEAD, so a repository synced before is repaired by the next one. For that the
+script also writes the index entries of files Git calls modified again, with the
+same content: Git takes a file for changed when its size is not the one in the
+index, without reading it. What is staged there stays staged. A setting that
 is not set here is left alone there. No file is converted by the sync itself.
 
 ### Tool surfaces (slice 5b)
