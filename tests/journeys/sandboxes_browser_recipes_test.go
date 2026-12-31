@@ -315,8 +315,13 @@ func (j *browserRecipesJourney) signInAgain(t *testing.T) {
 	name := j.tg.slug("login")
 	recipe := j.saveAs(t, name, run)
 	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/browser-recipes/"+name, nil, j.key) })
-	if recipe.StepCount != 2 || !slices.Equal(recipe.Creds, []string{"e2e-login"}) || strings.Contains(string(recipe.Steps), j.value) {
-		t.Fatalf("saved recipe: %d steps, credentials %q, want 2 steps that name e2e-login and not its value", recipe.StepCount, recipe.Creds)
+	if recipe.StepCount != 2 || !slices.Equal(recipe.Creds, []string{"e2e-login"}) {
+		t.Fatalf("saved recipe: %d steps, credentials %q, want 2 steps that name e2e-login", recipe.StepCount, recipe.Creds)
+	}
+	var stored json.RawMessage
+	j.call(t, http.MethodGet, "/v1/browser-recipes/"+name, nil, &stored)
+	if !strings.Contains(string(stored), "type_secret") || carriesAny(stored, j.value) {
+		t.Fatalf("the stored recipe has no type_secret step or carries the login's value: %s", j.tg.redact(tail(string(stored), 500)))
 	}
 
 	again := map[string]any{"recipe": name, "request_rules": signInRules(), "labels": map[string]string{"e2ej": j.label}}
@@ -331,7 +336,7 @@ func (j *browserRecipesJourney) signInAgain(t *testing.T) {
 	other := "Other-" + randomHex(t, 9)
 	j.tg.addSensitive(other)
 	again["credentials"] = signInLogin(other)
-	j.value = other // read fails a run that carries it
+	j.others = append(j.others, other) // read fails a run that carries either
 	run = j.run(t, again)
 	j.answered(t, run, signedInText(other))
 	if run.Usage.Calls != 1 || run.Recipe == nil || run.Recipe.State != "completed" {

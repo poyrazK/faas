@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -79,7 +78,9 @@ func TestSandboxBrowserRuns(t *testing.T) {
 
 type browserRunsJourney struct {
 	desktopRunsJourney
-	value    string
+	value string
+	// others are more login values no run may carry.
+	others   []string
 	signedIn browserRunView
 	// request and retryKey are the sign-in run's, to send again.
 	request  map[string]any
@@ -130,7 +131,7 @@ func (j *browserRunsJourney) read(t *testing.T, run browserRunView) browserRunVi
 	if res.err != nil || res.status != http.StatusOK {
 		t.Fatalf("read the run: %s", j.tg.redact(res.String()))
 	}
-	if strings.Contains(string(res.body), j.value) {
+	if carriesAny(res.body, append(j.others, j.value)...) {
 		t.Error("the run carries the credential's value")
 	}
 	return browserRunFrom(t, res.body)
