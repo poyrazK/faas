@@ -88,7 +88,10 @@ type sandboxSyncWatch struct {
 	// the fsnotify goroutine reads it while the loop replaces it.
 	rootMatcher *wsync.Matcher
 	matcher     atomic.Pointer[wsync.Matcher]
-	hashes      *wsync.FileCache
+	// unreadable are the paths the last scan could not read. macOS says
+	// nothing when a directory can be read again, so they are tried on a timer.
+	unreadable atomic.Pointer[[]string]
+	hashes     *wsync.FileCache
 	// seen is the local tree as the last sync left it: what it planned on,
 	// with what it pulled. An edit saved while it ran is not in it.
 	seen wsync.Index
@@ -318,12 +321,42 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 	return s.CloseRequestedAt != nil
 }
 
+func (w *sandboxSyncWatch) noteUnreadable(skipped []wsync.Skipped) {
+	var paths []string
+	for _, s := range skipped {
+		if s.Reason == wsync.SkippedUnreadable {
+			paths = append(paths, s.Path)
+		}
+	}
+	w.unreadable.Store(&paths)
+}
+
+// readableAgain takes the paths that can be read now off the unreadable ones.
+func (w *sandboxSyncWatch) readableAgain() []string {
+	was := w.unreadable.Load()
+	if was == nil || len(*was) == 0 {
+		return nil
+	}
+	var now, still []string
+	for _, p := range *was {
+		if f, err := w.root.Open(filepath.FromSlash(p)); err == nil {
+			_ = f.Close()
+			now = append(now, p)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			still = append(still, p)
+		}
+	}
+	w.unreadable.CompareAndSwap(was, &still)
+	return now
+}
+
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	res, _, err := scanSandboxSyncLocal(ctx, w.root, w.opts.Local, w.rootMatcher, w.hashes)
+	res, _, _, err := scanSandboxSyncLocal(ctx, w.root, w.opts.Local, w.rootMatcher, w.hashes, sandboxSyncBase{})
 	if err != nil {
 		return nil, err
 	}
-	w.matcher.Store(res.Matcher)
+	w.noteUnreadable(res.Skipped)
+	w.matcher.Store(res.Rules) // not Matcher: a file made readable is a change
 	return res.Tree(), nil
 }
 
@@ -417,10 +450,20 @@ func (w *sandboxSyncWatch) watchLocal(ctx context.Context) (poll bool) {
 	}
 	go func() {
 		defer func() { _ = fw.Close() }()
+		retry := time.NewTicker(sandboxSyncPollEvery)
+		defer retry.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-retry.C:
+				for _, rel := range w.readableAgain() {
+					_ = add(rel) // a file adds nothing
+					select {
+					case w.local <- rel:
+					default:
+					}
+				}
 			case ev, ok := <-fw.Events:
 				if !ok {
 					return

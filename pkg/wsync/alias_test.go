@@ -20,8 +20,13 @@ func applyPull(t *testing.T, here, there string, base Index) (ApplyResult, error
 	if len(plan.Conflicts) > 0 || len(plan.Push) > 0 {
 		t.Fatalf("plan %+v", plan)
 	}
+	return applyOps(t, here, there, plan.Pull)
+}
+
+func applyOps(t *testing.T, here, there string, ops []Op) (ApplyResult, error) {
+	t.Helper()
 	var puts, deletes []Op
-	for _, op := range plan.Pull {
+	for _, op := range ops {
 		if op.Kind == OpDelete {
 			deletes = append(deletes, op)
 		} else {
@@ -167,5 +172,75 @@ func TestMovedBase(t *testing.T) {
 	}
 	if _, ok := MovedBase(Index{}, index("a=1"), true); ok {
 		t.Error("an empty record says nothing")
+	}
+}
+
+// TestApplyRenamesADirectoryWithSkippedFiles: a directory renamed only in
+// letter case takes its new name although an ignored file keeps it, or the
+// next sync would rename it back.
+func TestApplyRenamesADirectoryWithSkippedFiles(t *testing.T) {
+	here, there := t.TempDir(), t.TempDir()
+	putFiles(t, here, map[string]string{"Docs/Sub/a": "one", "Docs/Sub/b": "two", "Docs/c": "three"})
+	base := scanDir(t, here)
+	putFiles(t, there, map[string]string{"docs/sub/a": "one", "docs/sub/new": "two", "docs/c": "three"})
+	putFiles(t, here, map[string]string{"Docs/Sub/.DS_Store": ""})
+	skip, err := NewMatcher([]string{".DS_Store"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func(dir string) Index {
+		res, err := Scan(context.Background(), openRoot(t, dir), ".", ScanOptions{Matcher: skip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewIndex(res.Entries)
+	}
+	plan := PlanSync(base, scan(here), scan(there), DirectionBoth, OnConflictFail)
+	if res, err := applyOps(t, here, there, plan.Pull); err != nil || !res.Applied {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if next := PlanSync(scan(there), scan(here), scan(there), DirectionBoth, OnConflictFail); len(next.Push)+len(next.Pull) > 0 {
+		t.Fatalf("the next sync pushes %+v and pulls %+v", next.Push, next.Pull)
+	}
+}
+
+// TestApplyRenamesBesideAHardLink: the other name of the same file is not the
+// one that is renamed.
+func TestApplyRenamesBesideAHardLink(t *testing.T) {
+	for _, names := range [][3]string{{"Foo.txt", "foo.txt", "\u00e9"}, {"Foo.txt", "foo.txt", "zed"}, {"\u00c9t\u00e9", "\u00e9t\u00e9", "\u00fc"}} {
+		here, there := t.TempDir(), t.TempDir()
+		putFiles(t, here, map[string]string{names[0]: "one"})
+		if err := os.Link(filepath.Join(here, names[0]), filepath.Join(here, names[2])); err != nil {
+			t.Skip(err)
+		}
+		base := scanDir(t, here)
+		putFiles(t, there, map[string]string{names[1]: "two", names[2]: "one"})
+		if res, err := applyPull(t, here, there, base); err != nil || !res.Applied {
+			t.Fatalf("%q: %+v, %v", names, res, err)
+		}
+	}
+}
+
+// TestScanRules: Rules keep a path that only could not be read, so a watch
+// sees it change.
+func TestScanRules(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{"a": "", "b": "", "sub/c": ""})
+	for p, mode := range map[string]os.FileMode{"a": 0, "sub": 0o444} {
+		p = filepath.Join(dir, p)
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chmod(p, 0o755) }()
+	}
+	if _, err := os.ReadFile(filepath.Join(dir, "a")); err == nil {
+		t.Skip("this user reads every file")
+	}
+	res, err := Scan(context.Background(), openRoot(t, dir), ".", ScanOptions{SkipUnreadable: true})
+	if err != nil || len(res.Entries) != 1 || len(res.Skipped) == 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if !res.Matcher.Ignored("a", false) || res.Rules.Ignored("a", false) {
+		t.Errorf("Matcher %q, Rules %q", res.Matcher.Patterns(), res.Rules.Patterns())
 	}
 }

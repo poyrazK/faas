@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,28 +18,56 @@ import (
 // scanSandboxSyncLocal reads the local tree of a sync. An ignored file that
 // Git tracks (one added with git add -f) is part of the repository, so it
 // syncs too: without it the sandbox's checkout shows it as deleted, and a
-// commit made there would delete it here. note says why such files stay out.
-func scanSandboxSyncLocal(ctx context.Context, root *os.Root, dir string, matcher *wsync.Matcher, hashes *wsync.FileCache) (res wsync.ScanResult, note string, err error) {
+// commit made there would delete it here. base is the last sync's record: such
+// a file it holds that Git no longer tracks and is gone here is deleted there
+// too. tracked are the files kept so, and note says why they stay out.
+func scanSandboxSyncLocal(ctx context.Context, root *os.Root, dir string, matcher *wsync.Matcher, hashes *wsync.FileCache, base sandboxSyncBase) (res wsync.ScanResult, tracked []string, note string, err error) {
 	hashes.Begin()
 	opts := wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: hashes, Dirs: true, SkipUnreadable: true,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}}
 	res, err = wsync.Scan(ctx, root, ".", opts)
 	if err != nil {
-		return res, "", err
+		return res, nil, "", err
 	}
-	tracked := localGitRepo{dir: dir}.trackedButIgnored(ctx, res.Matcher)
-	if len(tracked) == 0 {
-		return res, "", nil
+	// Rules, not Matcher: the next scan finds again what cannot be read, and
+	// names it.
+	tracked = localGitRepo{dir: dir}.trackedButIgnored(ctx, res.Rules)
+	keep := append(slices.Clone(tracked), removedTracked(root, res.Rules, base, tracked)...)
+	if len(keep) == 0 {
+		return res, nil, "", nil
 	}
-	kept, err := res.Matcher.KeepTracked(tracked)
+	kept, err := res.Rules.KeepTracked(root, keep)
+	if err != nil && !errors.Is(err, wsync.ErrScanLimit) {
+		return res, nil, "", err
+	}
 	if err != nil {
-		return res, fmt.Sprintf("%d files are in Git although your ignore files name them. They are too many to sync, so the sandbox does not have them", len(tracked)), nil //nolint:nilerr // the note says it
+		return res, nil, fmt.Sprintf("%d files are in Git although your ignore files name them. They are too many to sync, so the sandbox does not have them", len(keep)), nil
 	}
 	// The matcher now holds the nested ignore files, and its last lines are
 	// the tracked files': the scan must not read the ignore files after them.
 	opts.Matcher, opts.ReadIgnoreFiles = kept, false
 	res, err = wsync.Scan(ctx, root, ".", opts)
-	return res, "", err
+	return res, tracked, "", err
+}
+
+// removedTracked are the ignored files the last sync carried because Git
+// tracked them that Git no longer does (git rm) and that are gone here.
+func removedTracked(root *os.Root, rules *wsync.Matcher, base sandboxSyncBase, tracked []string) []string {
+	if len(base.Tracked) == 0 {
+		return nil
+	}
+	now := map[string]bool{}
+	for _, p := range tracked {
+		now[p] = true
+	}
+	agreed := wsync.NewIndex(base.Entries)
+	return slices.DeleteFunc(slices.Clone(base.Tracked), func(p string) bool {
+		if _, ok := agreed[p]; !ok || now[p] || !rules.Ignored(p, false) {
+			return true
+		}
+		_, err := root.Lstat(filepath.FromSlash(p))
+		return !errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // saySkipped names the files that stay here although no rule skips them.

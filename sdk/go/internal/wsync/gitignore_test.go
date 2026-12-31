@@ -115,6 +115,8 @@ var localCases = []localCase{
 		"Sub/Secrets/k": "", "Sub/a.log": "", "Sub/TOP": "", "Sub/Blass": "", "Sub/Dlass": "", "Sub/Dnot": "", "Sub/xnot": "", "Sub/keep.LOG": "", "Sub/n/.gitignore": "MINE\n", "Sub/n/mine": ""},
 		config: map[string]string{"core.ignorecase": "true"}},
 	{name: "a directory the user named although it is ignored", dir: "out/web", files: map[string]string{".gitignore": "out/\n*.key\n", "out/web/a": "", "out/web/b.key": "", "out/web/out/c": ""}, want: "a out/c"},
+	{name: "only some files are kept", dir: "pkg/sub", files: map[string]string{".gitignore": "*\n!*/\n!*.go\n", "pkg/sub/.env": "", "pkg/sub/a.go": "", "pkg/sub/x/.env": "", "pkg/sub/x/b.go": ""}},
+	{name: "only some files are kept, in an ignored directory the user named", dir: "vendor", files: map[string]string{".gitignore": "*\n!*/\n!*.go\nvendor/\n", "vendor/.env": "", "vendor/a.go": ""}, want: "a.go"},
 	{name: "everything is ignored", dir: "code", files: map[string]string{".gitignore": "*\n.env\n", "code/a": "", "code/.env": ""}, want: "a"},
 	{name: "gregaleignore, above and nested", dir: "apps/web", files: map[string]string{".gregaleignore": "big\n", "apps/web/big": "", "apps/web/x/.gregaleignore": "small\n!big\n", "apps/web/x/small": "", "apps/web/x/big": "", "apps/web/small": ""},
 		want: "small x/.gregaleignore x/big"},
@@ -163,6 +165,20 @@ func TestLocalMatcherWorktrees(t *testing.T) {
 	putFiles(t, plain, map[string]string{".gitignore": "y\n", "lib/y": ""})
 	if got := localTree(t, filepath.Join(plain, "lib")); !slices.Equal(got, []string{"y"}) {
 		t.Errorf("no repository: %q", got)
+	}
+}
+
+// TestLocalMatcherEmptyExcludesFile: an empty core.excludesFile names no file,
+// so the default one is not read either.
+func TestLocalMatcherEmptyExcludesFile(t *testing.T) {
+	top := gitRepo(t, map[string]string{"a.foo": ""})
+	putFiles(t, os.Getenv("XDG_CONFIG_HOME"), map[string]string{"git/ignore": "*.foo\n"})
+	if got := localTree(t, top); len(got) != 0 {
+		t.Fatalf("the default file is not read: %q", got)
+	}
+	runGit(t, top, "config", "core.excludesFile", "")
+	if got, want := localTree(t, top), gitTree(t, top); !slices.Equal(got, want) || len(got) != 1 {
+		t.Fatalf("synced %q, Git %q", got, want)
 	}
 }
 

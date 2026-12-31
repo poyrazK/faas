@@ -699,7 +699,9 @@ skips there (`wsync.LocalMatcher`; ports in the TypeScript and Python SDKs):
   reaches them. `.gregaleignore` now works in every directory.
 - A pattern above the root is rewritten to what it matches beneath it. One
   that ignores the root itself, or a directory between, is dropped: the user
-  named that directory.
+  named that directory. One that a later `!` line overrules for that directory
+  stays: with `*`, `!*/` and `!*.go`, a sync of `pkg` still skips `pkg/.env`.
+- An empty `core.excludesFile` names no file, so the default one is not read.
 - Git's grammar is read as Git reads it: `[!a]`, `]` and `-` at the edge of a
   class, an escaped trailing space, a byte order mark, and letter case under
   `core.ignorecase`. All of it is rewritten into the patterns guests already
@@ -719,9 +721,12 @@ repository reads the same files as before.
   deleted it in the branch that came back. The CLI now lists the tracked files
   its matcher skips (`git ls-files`) and appends lines that keep exactly those
   (`Matcher.KeepTracked`), after all others. The lines use the grammar guests
-  already read. A file `.gregaleignore` names stays out. Over 4,096 lines the
+  already read. A file `.gregaleignore` names stays out, also when that
+  `.gregaleignore` stands in a skipped directory. Over 4,096 lines the
   files stay out as before and the first sync says so. The SDKs do not do this:
-  they sync no Git state.
+  they sync no Git state. The record names these files (`tracked`), so one
+  removed with `git rm` is deleted in the sandbox too, although no rule keeps it
+  any more; one that only left the index becomes an ignored file.
 - **A reset to an older commit** left the sandbox ahead, with an error about an
   empty bundle. Nothing is sent now; HEAD moves back, and a commit older than
   the sandbox's shallow history is fetched from origin.
@@ -735,16 +740,20 @@ repository reads the same files as before.
   same accent written another way, met its own old file on macOS and was a
   conflict no policy could clear. An apply now sees that the file it finds is
   the one it deletes under the old name (all SDKs). Two files the local file
-  system cannot hold apart are named in an error.
+  system cannot hold apart are named in an error. A directory renamed that way
+  takes its new name although files a sync skips keep it from being pruned.
 - **A moved directory.** The record is keyed by the local path. A sync without
   one now takes the record of the same session and sandbox directory whose own
   directory is gone and was this one: `local_id` holds the inode and, on macOS,
   the creation time. Linux can reuse an inode, so there most of the files must
   be here as recorded. A file missing here gets no base, so it comes back
-  instead of being deleted there. CLI only.
+  instead of being deleted there. The old record is removed, so a directory
+  moved back does not start from it. The SDKs do not look for a moved
+  directory, but keep `local_id` in the record.
 - **Unreadable files** are left out on both sides and named, instead of failing
   the sync (`skipped` in `--json`; CLI only). Files whose name holds a line
-  break or is not UTF-8 were already left out; they are named now too.
+  break or is not UTF-8 were already left out; they are named now too. A watch
+  syncs an unreadable file or directory once it can be read.
 
 ### Tool surfaces (slice 5b)
 

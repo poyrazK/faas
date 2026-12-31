@@ -20,9 +20,13 @@ export type HostedAgentRunFanout = {
   judge_run_id?: string;
   winner_run_id?: string;
   /**
-   * How the winner was found. `only` means one candidate passed.
+   * The winner a person replaced. Absent when nobody did, or when no candidate had passed.
    */
-  picked_by?: 'only' | 'cheapest' | 'first' | 'judge';
+  automatic_winner_run_id?: string;
+  /**
+   * How the winner was found. `only` means one candidate passed; `person` means it was chosen after the run had ended.
+   */
+  picked_by?: 'only' | 'cheapest' | 'first' | 'judge' | 'person';
   reason?: string;
 };
 

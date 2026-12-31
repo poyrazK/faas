@@ -284,14 +284,21 @@ func buildVectors(t *testing.T) vectors {
 		{Dir: ".", Below: []string{"apps", "web"}, Data: ".env\n!.env\n/apps/web/db\n/apps/*/gen/\napps/**/deep\n**/web/x\n**/y\nweb/z\n/README\n!/apps/web/keep\n!/apps/**\n"},
 		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*\nweb\n!web\n/apps\n/apps/web/\napps/**\n**/web\n!**/web\na**\n"},
 		{Dir: ".", Below: []string{"Apps"}, Fold: true, Data: "/apps/Db\nAPPS\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*/\n!*.go\nweb/\n/apps/*\n!/apps/web\n*.tmp\n"},
 	} {
 		patterns, err := readPatterns([]byte(f.Data), f.Fold)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range patterns {
-			for _, q := range p.beneath(f.Below) {
-				f.Lines = append(f.Lines, rebase(f.Dir, q))
+		if len(f.Below) > 0 {
+			var found []foundPattern
+			for _, p := range patterns {
+				found = append(found, foundPattern{pattern: p, below: f.Below})
+			}
+			f.Lines, _ = linesBeneath(found, len(f.Below))
+		} else {
+			for _, p := range patterns {
+				f.Lines = append(f.Lines, rebase(f.Dir, p))
 			}
 		}
 		if f.Lines == nil {

@@ -196,6 +196,9 @@ type ScanResult struct {
 	// when the scan read them (the options' own matcher is left unchanged);
 	// otherwise the options' matcher.
 	Matcher *Matcher
+	// Rules is Matcher without the paths that were left out only because they
+	// could not be read, which may change.
+	Rules *Matcher
 	// Dirs are the directories that hold nothing synced, when the options
 	// asked for them.
 	Dirs Dirs
@@ -248,13 +251,13 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 	if m == nil {
 		m = &Matcher{}
 	}
-	if opts.ReadIgnoreFiles || opts.SkipUnreadable {
+	if opts.ReadIgnoreFiles {
 		// The walk adds nested .gitignore patterns: add them to a copy, so a
 		// caller's matcher neither grows with each scan nor changes under
 		// another goroutine reading it.
 		m = m.clone()
 	}
-	res.Matcher = m
+	res.Matcher, res.Rules = m, m
 	if opts.Dirs {
 		res.Dirs = Dirs{}
 	}
@@ -312,6 +315,10 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // removed while walking
 			}
+			if opts.SkipUnreadable && errors.Is(err, fs.ErrPermission) {
+				res.skipUnreadable(rel)
+				return nil
+			}
 			return err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 || info.Mode().IsRegular() {
@@ -322,6 +329,10 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
 			target, err := root.Readlink(name)
+			if opts.SkipUnreadable && errors.Is(err, fs.ErrPermission) {
+				res.skipUnreadable(rel)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -374,7 +385,7 @@ func (r *ScanResult) skipUnreadable(rel string) {
 	}
 }
 
-// excludeUnreadable makes the matcher skip what could not be read.
+// excludeUnreadable makes Matcher, but not Rules, skip what could not be read.
 func (r *ScanResult) excludeUnreadable() error {
 	var lines []string
 	for _, s := range r.Skipped {
@@ -389,6 +400,7 @@ func (r *ScanResult) excludeUnreadable() error {
 	if err != nil {
 		return err
 	}
+	r.Matcher = r.Rules.clone()
 	return r.Matcher.add(more)
 }
 

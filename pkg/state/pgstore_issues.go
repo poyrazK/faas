@@ -346,6 +346,11 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 		return attached, attachErr
 	}
 	old, err := q.IssueFindEvent(ctx, tx, sqlc.IssueFindEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID)})
+	if errors.Is(err, pgx.ErrNoRows) && in.Event.SourceKind == api.IssueSourceBrowser {
+		var earlier sqlc.IssueFindBrowserEventRow
+		earlier, err = q.IssueFindBrowserEvent(ctx, tx, sqlc.IssueFindBrowserEventParams{AppID: owner.ID, EventID: issueUUID(in.Event.EventID)})
+		old = sqlc.IssueFindEventRow(earlier)
+	}
 	if err == nil {
 		if old.PayloadHash != in.PayloadHash {
 			return api.IssueEventResponse{}, ErrIssueEventConflict
@@ -381,6 +386,14 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 			return api.IssueEventResponse{}, err
 		}
 	}
+	browser := in.Event.SourceKind == api.IssueSourceBrowser
+	if browser {
+		evicted, roomErr := issueMakeBrowserEventRoom(ctx, q, tx, owner.ID, usage.BrowserCount, in)
+		if roomErr != nil {
+			return api.IssueEventResponse{}, roomErr
+		}
+		n -= evicted
+	}
 	if err = issueMakeEventRoom(ctx, q, tx, owner.ID, n, in.Limits); err != nil {
 		return api.IssueEventResponse{}, err
 	}
@@ -393,6 +406,11 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 	}
 	row, err := q.IssueFindGroup(ctx, tx, sqlc.IssueFindGroupParams{AppID: owner.ID, Environment: c.Environment, GroupingVersion: int32(in.GroupingVersion), Fingerprint: in.Fingerprint})
 	created := errors.Is(err, pgx.ErrNoRows)
+	if created && browser {
+		if err = issueCheckBrowserGroupRoom(ctx, q, tx, owner.ID, in.Limits); err != nil {
+			return api.IssueEventResponse{}, err
+		}
+	}
 	if created {
 		if err = issueMakeGroupRoom(ctx, q, tx, owner.ID, in.Limits); err != nil {
 			return api.IssueEventResponse{}, err
@@ -452,7 +470,7 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 			return api.IssueEventResponse{}, err
 		}
 	}
-	if err = q.IssueInsertEvent(ctx, tx, sqlc.IssueInsertEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID), IssueID: row.ID, OriginalIssueID: provenanceID, PayloadHash: in.PayloadHash, Payload: raw, OccurredAt: issueTime(in.Event.OccurredAt), ReceivedAt: issueTime(in.Now), ConsumerID: consumer, TenantID: tenant, OccurrenceCount: count, HttpTimeBuckets: bucketJSON, SubjectDigest: userDigest}); err != nil {
+	if err = q.IssueInsertEvent(ctx, tx, sqlc.IssueInsertEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID), IssueID: row.ID, OriginalIssueID: provenanceID, PayloadHash: in.PayloadHash, Payload: raw, OccurredAt: issueTime(in.Event.OccurredAt), ReceivedAt: issueTime(in.Now), ConsumerID: consumer, TenantID: tenant, OccurrenceCount: count, HttpTimeBuckets: bucketJSON, SubjectDigest: userDigest, Browser: browser}); err != nil {
 		return api.IssueEventResponse{}, err
 	}
 	newer := group.FixedDeploymentCreatedAt.Valid && dep.CreatedAt.Time.After(group.FixedDeploymentCreatedAt.Time)

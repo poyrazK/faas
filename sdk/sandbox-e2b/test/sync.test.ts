@@ -152,6 +152,74 @@ test('a rename that changes only letter case or an accent applies', async () => 
   }
 });
 
+test('a renamed directory that also holds an ignored file takes its new name', async () => {
+  const dir = await tmpdir();
+  try {
+    await fsp.mkdir(path.join(dir, 'Docs', 'Sub'), { recursive: true });
+    await fsp.writeFile(path.join(dir, 'Docs', 'Sub', 'a'), 'one');
+    await fsp.writeFile(path.join(dir, 'Docs', 'Sub', '.DS_Store'), '');
+    const skip = new w.Matcher(['.DS_Store']);
+    const [was] = (await w.scan(dir, skip)).entries;
+    const data = Buffer.from('two');
+    const op: w.StreamOp = { kind: 'put', path: 'docs/sub/b', type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+    await w.applyPull(dir, [op], { want: new Map([[op.path, `f:${op.hash}`]]), expect: new Map(), rename: new Map(), deletes: [{ kind: 'delete', path: 'Docs/Sub/a', base: w.version(was) }] });
+    assert.deepEqual((await w.scan(dir, skip)).entries.map((e) => e.path), ['docs/sub/b']);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a rename to another letter case works beside a hard link', async () => {
+  for (const other of ['a', 'b', 'zed.txt', '1']) {
+    const dir = await tmpdir();
+    try {
+      await fsp.writeFile(path.join(dir, 'Foo.txt'), 'one');
+      await fsp.link(path.join(dir, 'Foo.txt'), path.join(dir, other));
+      const was = (await w.scan(dir, new w.Matcher([]))).entries.find((e) => e.path === 'Foo.txt');
+      const data = Buffer.from('two');
+      const op: w.StreamOp = { kind: 'put', path: 'foo.txt', type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+      const res = await w.applyPull(dir, [op], { want: new Map([[op.path, `f:${op.hash}`]]), expect: new Map(), rename: new Map(), deletes: [{ kind: 'delete', path: 'Foo.txt', base: w.version(was) }] });
+      assert.equal(res.applied, true);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a record keeps the CLI's local_id", async () => {
+  const dir = await tmpdir();
+  try {
+    const file = path.join(dir, 'r.json');
+    const record = { sandbox_id: 's', local: '/l', remote: '.', entries: [] };
+    await w.saveBase(file, record);
+    assert.equal('local_id' in JSON.parse(await fsp.readFile(file, 'utf8')), false);
+    await fsp.writeFile(file, JSON.stringify({ version: 1, ...record, local_id: 'd1' }));
+    await w.saveBase(file, record);
+    assert.equal(JSON.parse(await fsp.readFile(file, 'utf8')).local_id, 'd1');
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an empty core.excludesFile names no file', async () => {
+  const saved = { ...process.env };
+  const home = await tmpdir();
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', XDG_CONFIG_HOME: home });
+  try {
+    const top = path.join(home, 'repo');
+    await fsp.mkdir(path.join(home, 'git'));
+    await fsp.writeFile(path.join(home, 'git', 'ignore'), '*.foo\n');
+    await fsp.mkdir(top);
+    execFileSync('git', ['init', '-q'], { cwd: top });
+    assert.equal((await w.localMatcher(top)).ignored('a.foo', false), true);
+    execFileSync('git', ['config', 'core.excludesFile', ''], { cwd: top });
+    assert.equal((await w.localMatcher(top)).ignored('a.foo', false), false);
+  } finally {
+    process.env = saved;
+    await fsp.rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a fetch stream pkg/wsync wrote reads as its ops', () => {
   const ops = w.readStream(Buffer.from(V.fetch.stream, 'base64'));
   assert.deepEqual(ops.map(streamOpJSON), V.fetch.ops);

@@ -115,6 +115,20 @@ func TestSandboxSyncAfterAMove(t *testing.T) {
 			t.Errorf("%s holds %q, want %q", name, got, want)
 		}
 	}
+	// Moved back, it goes on from its last sync, not from the one before the
+	// move: that would take the file restored here for unchanged.
+	if err := os.Rename(moved, dir); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, dir, map[string]string{"a.txt": "one"})
+	if code := sync(dir); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	for _, name := range []string{filepath.Join(remote, "app/a.txt"), filepath.Join(dir, "a.txt")} {
+		if got, _ := os.ReadFile(name); string(got) != "one" {
+			t.Errorf("%s holds %q, want the restored text", name, got)
+		}
+	}
 	// Another directory with other files is a stranger to the sandbox.
 	other := filepath.Join(local, "other")
 	writeFiles(t, other, map[string]string{"a.txt": "mine"})

@@ -56,23 +56,23 @@ def _git_dir_of(d: str) -> Optional[str]:
     return git_dir if common is None else os.path.join(git_dir, common)
 
 
-def git_config(d: str, kind: str, key: str) -> str:
-    """One Git setting, or "" when it is not set."""
+def git_config(d: str, kind: str, key: str) -> Optional[str]:
+    """One Git setting, or None when it is not set."""
     try:
         out = subprocess.run(
             ["git", "config", f"--type={kind}", "--get", key], cwd=d, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=True
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
     text = os.fsdecode(out)
     return text[:-1] if text.endswith("\n") else text
 
 
-def git_excludes_file(d: str, top: str) -> str:
-    """The user's own ignore file."""
+def git_excludes_file(d: str, top: str) -> Optional[str]:
+    """The user's own ignore file. A setting that is empty names none, as in Git."""
     file = git_config(d, "path", "core.excludesFile")
-    if file:
-        return os.path.join(top, file)
+    if file is not None:
+        return os.path.join(top, file) if file else None
     config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(config, "git", "ignore")
 

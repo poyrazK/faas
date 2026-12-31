@@ -81,3 +81,53 @@ func TestSandboxSyncCommitsNeedsTheWholeRepository(t *testing.T) {
 		t.Errorf("exit %d: %s%s", code, f.stdout, f.stderr)
 	}
 }
+
+// TestSandboxSyncDeletesAnUntrackedFile: git rm of a file an ignore rule names
+// deletes it in the sandbox. One that only left the index (git rm --cached) is
+// an ignored file like any other.
+func TestSandboxSyncDeletesAnUntrackedFile(t *testing.T) {
+	r := newSyncedRepo(t, false)
+	for _, name := range []string{"gone.log", "cached.log"} {
+		r.write(t, filepath.Join(r.local, name), "one")
+		r.git(r.local, "add", "-f", name)
+	}
+	r.git(r.local, "commit", "-qm", "keep logs")
+	r.sync(t)
+	r.expect(t, filepath.Join(r.app, "gone.log"), "one")
+	r.git(r.local, "rm", "-q", "gone.log")
+	r.git(r.local, "rm", "-q", "--cached", "cached.log")
+	r.git(r.local, "commit", "-qm", "drop them")
+	r.sync(t)
+	if _, err := os.Stat(filepath.Join(r.app, "gone.log")); err == nil {
+		t.Errorf("the sandbox still has the removed file: %s", r.stdout)
+	}
+	r.expect(t, filepath.Join(r.app, "cached.log"), "one")
+	r.expect(t, filepath.Join(r.local, "cached.log"), "one")
+	// The sandbox's own file of that name stays its own.
+	r.write(t, filepath.Join(r.app, "gone.log"), "theirs")
+	r.sync(t)
+	r.expect(t, filepath.Join(r.app, "gone.log"), "theirs")
+	if _, err := os.Stat(filepath.Join(r.local, "gone.log")); err == nil {
+		t.Error("the sandbox's ignored file came here")
+	}
+}
+
+// TestSandboxSyncNamesUnreadableBesideTracked: a tracked ignored file, for
+// which the tree is read again, does not hide what cannot be read.
+func TestSandboxSyncNamesUnreadableBesideTracked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	r := newSyncedRepo(t, false)
+	r.write(t, filepath.Join(r.local, "kept.log"), "one")
+	r.git(r.local, "add", "-f", "kept.log")
+	r.write(t, filepath.Join(r.local, "locked.bin"), "x")
+	if err := os.Chmod(filepath.Join(r.local, "locked.bin"), 0); err != nil {
+		t.Fatal(err)
+	}
+	r.sync(t)
+	if n := strings.Count(r.stderr.String(), `"locked.bin", because it cannot be read`); n != 1 {
+		t.Errorf("named %d times: %s", n, r.stderr)
+	}
+	r.expect(t, filepath.Join(r.app, "kept.log"), "one")
+}

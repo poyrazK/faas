@@ -167,6 +167,55 @@ class VectorsTest(unittest.TestCase):
             self.assertTrue(res.applied, res)
             self.assertEqual([(e.path, e.hash) for e in w.scan(d, w.Matcher([]))[0]], [(new, op.hash)])
 
+    def _pull(self, d: str, old: str, new: str) -> None:
+        was = {e.path: e for e in w.scan(d, w.Matcher([".DS_Store"]))[0]}[old]
+        op = w.StreamOp(kind="put", path=new, type="file", mode=0o644, size=3, hash=hashlib.sha256(b"two").hexdigest(), data=b"two")
+        self.assertTrue(w.apply_pull(d, [op], {new: f"f:{op.hash}"}, {}, {}, [w.Op("delete", old, w.version(was))]).applied)
+
+    def test_rename_of_a_directory_with_an_ignored_file(self) -> None:
+        """It takes its new name, or the next sync would rename it back."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        put(d, "Docs/Sub/a", "one")
+        put(d, "Docs/Sub/.DS_Store", "")
+        self._pull(d, "Docs/Sub/a", "docs/sub/b")
+        self.assertEqual([e.path for e in w.scan(d, w.Matcher([".DS_Store"]))[0]], ["docs/sub/b"])
+
+    def test_rename_beside_a_hard_link(self) -> None:
+        for other in ("a", "b", "zed.txt", "1"):
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d)
+            put(d, "Foo.txt", "one")
+            os.link(os.path.join(d, "Foo.txt"), os.path.join(d, other))
+            self._pull(d, "Foo.txt", "foo.txt")
+
+    def test_record_keeps_the_local_id(self) -> None:
+        """The CLI finds the record of a moved directory by it."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        file = os.path.join(d, "r.json")
+        w.save_base(file, "s", "/l", ".", [], [], None)
+        with open(file) as f:
+            record = json.load(f)
+        self.assertNotIn("local_id", record)
+        put(d, "r.json", json.dumps({**record, "local_id": "d1"}))
+        w.save_base(file, "s", "/l", ".", [], [], None)
+        with open(file) as f:
+            self.assertEqual(json.load(f)["local_id"], "d1")
+
+    def test_empty_excludes_file(self) -> None:
+        """An empty core.excludesFile names no file, so the default one is not read either."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home)
+        top = os.path.join(home, "repo")
+        os.mkdir(top)
+        put(home, "git/ignore", "*.foo\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "XDG_CONFIG_HOME": home}):
+            subprocess.run(["git", "init", "-q"], cwd=top, check=True)
+            self.assertTrue(w.local_matcher(top).ignored("a.foo", False))
+            subprocess.run(["git", "config", "core.excludesFile", ""], cwd=top, check=True)
+            self.assertFalse(w.local_matcher(top).ignored("a.foo", False))
+
     def test_fetch_stream(self) -> None:
         ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))
         self.assertEqual([stream_op_json(o) for o in ops], V["fetch"]["ops"])

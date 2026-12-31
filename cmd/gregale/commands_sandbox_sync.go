@@ -68,6 +68,9 @@ type sandboxSyncBase struct {
 	// LocalID is the local directory's wsync.DirID, to know it again after it
 	// was moved.
 	LocalID string `json:"local_id,omitempty"`
+	// Tracked are the files that synced although an ignore rule names them,
+	// because Git tracks them.
+	Tracked []string `json:"tracked,omitempty"`
 	// SyncedAt is when the record was saved, in Unix milliseconds: a session
 	// forked later holds what the record says.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
@@ -339,7 +342,8 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		s, err := client.GetSandbox(ctx, id)
 		reading <- sessionRead{s, err}
 	}()
-	scanned, scanNote, err := scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes)
+	statePath, kept := loadSandboxSyncBase(id, localDir, rel)
+	scanned, tracked, scanNote, err := scanSandboxSyncLocal(ctx, root, localDir, matcher, hashes, kept)
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
@@ -364,7 +368,9 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err != nil {
 		return printErr("Could not read the sandbox directory", err)
 	}
-	statePath, kept := loadSandboxSyncBase(session.ID, localDir, rel)
+	if session.ID != id {
+		statePath, kept = loadSandboxSyncBase(session.ID, localDir, rel)
+	}
 	localID, sureID := wsync.DirID(root)
 	inherited, movedFrom := "", ""
 	if kept.SandboxID == "" && len(listed.entries) > 0 {
@@ -374,6 +380,17 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		kept, inherited = inheritSandboxSyncBase(ctx, client, session, localDir, rel, listed)
 	}
 	firstSync := kept.SandboxID == ""
+	saveBase := func(base sandboxSyncBase) error {
+		base.Version, base.SandboxID, base.Local, base.LocalID, base.Remote, base.Tracked = 1, session.ID, localDir, localID, rel, tracked
+		if err := saveSandboxSyncBase(statePath, base); err != nil {
+			return err
+		}
+		if movedFrom != "" {
+			// Left there, a directory moved back would start from it again.
+			_ = os.Remove(movedFrom)
+		}
+		return nil
+	}
 	if firstSync && scanNote != "" {
 		_, _ = fmt.Fprintf(osStderr, "%s.\n", scanNote)
 	}
@@ -429,8 +446,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			// Keep that base now: a sync that stops after this point would
 			// otherwise leave a sandbox full of origin's files and no base,
 			// and the next one would report every local edit as a conflict.
-			if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, LocalID: localID, Remote: rel,
-				Entries: listed.entries, GitHead: commit}); err != nil {
+			if err := saveBase(sandboxSyncBase{Entries: listed.entries, GitHead: commit}); err != nil {
 				_, _ = fmt.Fprintf(osStderr, "The sandbox has the repository, but the sync's record could not be saved (%v).\n", err)
 			}
 		case note != "":
@@ -528,8 +544,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			return
 		}
 		pulledBase := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
-		if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, LocalID: localID, Remote: rel,
-			Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead}); err != nil {
+		if err := saveBase(sandboxSyncBase{Entries: sortedEntries(pulledBase), Dirs: baseDirs, GitHead: gitHead}); err != nil {
 			_, _ = fmt.Fprintf(osStderr, "The pulled files were written, but the sync's record could not be saved (%v).\n", err)
 		}
 	}
@@ -587,8 +602,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		gitHead, gitReport = moved.Head, &moved
 	}
 	report.Git = gitReport
-	if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, LocalID: localID, Remote: rel,
-		Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
+	if err := saveBase(sandboxSyncBase{Entries: sortedEntries(plan.NextBase(base, local, remote)), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
 	} else if o.Merge && direction == wsync.DirectionBoth {
 		bases.Keep(root, plan.NextBase(base, local, remote))

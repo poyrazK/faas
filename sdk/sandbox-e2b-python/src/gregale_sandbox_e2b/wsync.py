@@ -22,6 +22,7 @@ import stat
 import sys
 import tarfile
 import time
+import unicodedata
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -438,19 +439,34 @@ def _rebase(d: str, p: _Pattern) -> str:
     return body
 
 
+#: A pattern, and the segments its file stands above the sync root by.
+_FoundPattern = Tuple[_Pattern, List[str]]
+
+
+def _keep_named(found: List[_FoundPattern], depth: int) -> List[_FoundPattern]:
+    """Drops the patterns that ignore the sync root, or a directory between it
+    and the repository's top, depth segments up: the user named that directory
+    to be synced. One that a later negated pattern overrules there ignores no
+    such directory and stays: with "*" and "!*/", "*" still holds for the files
+    in it."""
+    drop = set()
+    for up in range(depth):
+        for i in range(len(found) - 1, -1, -1):
+            p, below = found[i]
+            if up >= len(below):
+                continue
+            parts = below[: len(below) - up]
+            if not (_glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], parts[-1])):
+                continue
+            if p.negate:
+                break
+            drop.add(i)
+    return [f for i, f in enumerate(found) if i not in drop]
+
+
 def _beneath(p: _Pattern, below: List[str]) -> List[_Pattern]:
-    """The patterns that do in the directory below what p does in the one above
-    it. A pattern that ignores the directory itself, or one between, has none:
-    the user named that directory to be synced."""
-    if not below:
-        return [p]
-
-    def hits(parts: List[str]) -> bool:
-        return _glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], parts[-1])
-
-    if not p.negate and any(hits(below[: i + 1]) for i in range(len(below))):
-        return []
-    if not p.anchored:
+    """The patterns that do in the directory below what p does in the one above it."""
+    if not below or not p.anchored:
         return [p]
     return [_Pattern(rest, p.anchored, p.dir_only, p.negate) for rest in _rest_beneath(p.segments, below)]
 
@@ -465,11 +481,23 @@ def _rest_beneath(pat: List[str], d: List[str]) -> List[List[str]]:
     return _rest_beneath(pat[1:], d[1:]) if path_match(pat[0], d[0]) else []
 
 
+def _lines_beneath(found: List[_FoundPattern], depth: int) -> List[str]:
+    """What the found patterns do beneath the sync root, depth segments below
+    the repository's top, as lines."""
+    return [_rebase(".", q) for p, below in _keep_named(found, depth) for q in _beneath(p, below)]
+
+
 def parse_ignore_file(d: str, data: str, below: Sequence[str] = (), fold: bool = False) -> List[str]:
     """An ignore file found in d (root-relative, "." for the root), as
-    root-relative lines. below are the segments from the file's directory down
-    to the sync root, for a file above it."""
-    out: List[str] = []
+    root-relative lines; or one above the root by the segments of below."""
+    patterns = _read_patterns(d, data, fold)
+    if below:
+        return _lines_beneath([(p, list(below)) for p in patterns], len(below))
+    return [_rebase(d, p) for p in patterns]
+
+
+def _read_patterns(d: str, data: str, fold: bool) -> List[_Pattern]:
+    out: List[_Pattern] = []
     lines = (data[1:] if data.startswith("\ufeff") else data).split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -485,7 +513,7 @@ def parse_ignore_file(d: str, data: str, below: Sequence[str] = (), fold: bool =
             continue
         if fold:
             p.segments = [fold_segment(s) for s in p.segments]
-        out.extend(_rebase(d, q) for q in _beneath(p, list(below)))
+        out.append(p)
     return out
 
 
@@ -503,16 +531,16 @@ def local_matcher(root: str) -> Matcher:
     the user's and the repository's own exclude lists and the ignore files of
     every directory above root, up to the repository's top."""
     root = os.path.realpath(root)
-    lines = list(DEFAULT_IGNORE)
+    found: List[_FoundPattern] = []
     repo = find_repo(root)
     fold = repo is not None and git_config(root, "bool", "core.ignorecase") == "true"
 
-    def add(file: str, below: Sequence[str] = ()) -> None:
+    def add(file: Optional[str], below: Sequence[str] = ()) -> None:
         # A missing file, or one that is no regular file, adds none; one that
         # cannot be read is an error, for it may name a secret.
-        data = _read_text(file) if os.path.isfile(file) else None
+        data = _read_text(file) if file and os.path.isfile(file) else None
         if data is not None:
-            lines.extend(parse_ignore_file(".", data, below, fold))
+            found.extend((p, list(below)) for p in _read_patterns(".", data, fold))
 
     if repo:
         add(git_excludes_file(root, repo.top), repo.inside)
@@ -522,7 +550,7 @@ def local_matcher(root: str) -> Matcher:
                 add(os.path.join(repo.top, *repo.inside[:i], name), repo.inside[i:])
     for name in _IGNORE_FILES:
         add(os.path.join(root, name))
-    m = Matcher(lines)
+    m = Matcher(list(DEFAULT_IGNORE) + _lines_beneath(found, len(repo.inside) if repo else 0))
     m.fold = fold
     return m
 
@@ -1107,19 +1135,60 @@ def _held_name(root: str, rel: str) -> str:
     apart (macOS and Windows by default)."""
     held = ""
     for part in rel.split("/"):
-        d = os.path.join(root, held)
-        names = os.listdir(d)
-        name = part
-        if part not in names:
-            want = os.lstat(os.path.join(d, part))
-            for other in names:
-                try:
-                    if os.path.samestat(os.lstat(os.path.join(d, other)), want):
-                        name = other
-                except FileNotFoundError:
-                    pass
-        held = posixpath.join(held, name)
+        held = posixpath.join(held, _held_part(os.path.join(root, held), part))
     return held
+
+
+def _alike(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _held_part(d: str, part: str) -> str:
+    """_held_name for the entry part of d. Two entries can be one file (hard
+    links), so the name must be alike too."""
+    names = os.listdir(d)
+    if part in names:
+        return part
+    want = os.lstat(os.path.join(d, part))
+    for other in names:
+        if _alike(other) != _alike(part):
+            continue
+        try:
+            if os.path.samestat(os.lstat(os.path.join(d, other)), want):
+                return other
+        except FileNotFoundError:
+            pass
+    return part
+
+
+def _rename_held_dirs(root: str, staging: str, dests: List[str], deleted: Set[str]) -> None:
+    """Gives a directory whose files the pull moves to the same name in
+    another letter case that name. The deletes leave it when it also holds
+    files a sync skips, and the files would land in it under its old name,
+    which the next sync would take for a rename back."""
+    left = set()
+    for p in deleted:
+        parent = posixpath.dirname(p)
+        while parent:
+            left.add(parent)
+            parent = posixpath.dirname(parent)
+    if not left or not _case_insensitive(staging):
+        return
+    was = {"": ""}  # the name each directory seen had
+    for dest in dests:
+        at = ""
+        for part in dest.split("/")[:-1]:
+            nxt = posixpath.join(at, part)
+            if nxt not in was:
+                full = os.path.join(root, nxt)
+                if os.path.islink(full) or not os.path.isdir(full):
+                    break
+                held = _held_part(os.path.join(root, at), part)
+                old = posixpath.join(was[at], held)
+                if held != part and old in left:
+                    os.rename(os.path.join(root, at, held), full)
+                was[nxt] = old
+            at = nxt
 
 
 def _case_insensitive(d: str) -> bool:
@@ -1272,6 +1341,7 @@ def apply_pull(
         # What is left of a directory a file replaces is empty directories.
         for d in emptied:
             _remove_empty_tree(os.path.join(root, *d.split("/")))
+        _rename_held_dirs(root, staging, [dest for dest, _, _ in staged], deleted)
         for dest, tmp, _ in staged:
             full = os.path.join(root, *dest.split("/"))
             os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -1335,6 +1405,8 @@ def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agre
 
 
 def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
+    """Saves the pair's record. local_id, by which the CLI knows a directory
+    that was moved, is kept from the one before."""
     d = os.path.dirname(file)
     os.makedirs(d, mode=0o700, exist_ok=True)
     body: Dict[str, object] = {"version": 1, "sandbox_id": sandbox_id, "local": local, "remote": rel, "entries": [e.to_json() for e in entries]}
@@ -1342,6 +1414,13 @@ def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[En
         body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
+    try:
+        with open(file, "rb") as old:
+            local_id = json.loads(old.read()).get("local_id")
+        if isinstance(local_id, str):
+            body["local_id"] = local_id
+    except (OSError, ValueError, AttributeError):
+        pass
     body["synced_at_ms"] = int(time.time() * 1000)
     tmp = os.path.join(d, f".sync-{uuid.uuid4()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

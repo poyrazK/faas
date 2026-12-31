@@ -22,7 +22,7 @@ func trackedTree(t *testing.T, dir string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, err := res.Matcher.KeepTracked(strings.Split(strings.TrimSuffix(runGit(t, dir, "ls-files", "-z"), "\x00"), "\x00"))
+	kept, err := res.Matcher.KeepTracked(openRoot(t, dir), strings.Split(strings.TrimSuffix(runGit(t, dir, "ls-files", "-z"), "\x00"), "\x00"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +44,14 @@ func TestKeepTracked(t *testing.T) {
 	top := gitRepo(t, map[string]string{".gitignore": "dist/\n*.log\n[ab] \\ \n", ".gregaleignore": "secret.log\n",
 		"dist/app.js": "", "dist/other.js": "", "dist/x/y/z.js": "", "dist/x/no.js": "", "a.log": "", "b.log": "", "secret.log": "",
 		"src/.gitignore": "gen\n", "src/gen/kept": "", "src/gen/not": "", "src/main.go": "", "odd/dist/[a]*?.js": "", "odd/dist/a": "", "a  ": "", "b  ": "",
-		"node_modules/m/i.js": "", "node_modules/m/no.js": ""})
-	runGit(t, top, "--literal-pathspecs", "add", "-f", "dist/app.js", "dist/x/y/z.js", "a.log", "secret.log", "src/gen/kept", "odd/dist/[a]*?.js", "a  ", "node_modules/m/i.js")
+		"node_modules/m/i.js": "", "node_modules/m/no.js": "",
+		"dist/.gregaleignore": "own.env\n", "dist/own.env": "", "dist/x/own.env": "", "dist/x/y/.gregaleignore": "/deep.env\n", "dist/x/y/deep.env": ""})
+	runGit(t, top, "--literal-pathspecs", "add", "-f", "dist/app.js", "dist/x/y/z.js", "a.log", "secret.log", "src/gen/kept", "odd/dist/[a]*?.js", "a  ", "node_modules/m/i.js", "dist/own.env", "dist/x/own.env", "dist/x/y/deep.env")
 	want := []string{".gitignore", ".gregaleignore", "a  ", "a.log", "dist/app.js", "dist/x/y/z.js", "node_modules/m/i.js", "odd/dist/[a]*?.js", "src/.gitignore", "src/gen/kept", "src/main.go"}
 	if got := trackedTree(t, top); !slices.Equal(got, want) {
 		t.Errorf("synced %q\nwant   %q", got, want)
 	}
-	if got := trackedTree(t, filepath.Join(top, "dist")); !slices.Equal(got, []string{"app.js", "other.js", "x/no.js", "x/y/z.js"}) {
+	if got := trackedTree(t, filepath.Join(top, "dist")); !slices.Equal(got, []string{".gregaleignore", "app.js", "other.js", "x/no.js", "x/y/.gregaleignore", "x/y/z.js"}) {
 		t.Errorf("the ignored directory itself: %q", got)
 	}
 }
