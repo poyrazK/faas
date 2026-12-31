@@ -123,6 +123,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("workspace_sync_safety", j.workspaceSyncSafety)
 	s.check("workspace_sync_run", j.workspaceSyncRun)
 	s.check("workspace_sync_review", j.workspaceSyncReview)
+	s.check("workspace_sync_git", j.workspaceSyncGit)
 	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
