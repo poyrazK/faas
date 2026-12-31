@@ -54900,6 +54900,27 @@ CREATE TABLE public.deployment_mcp_task_migration_overrides (
 
 
 --
+-- Name: deployment_migration_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_migration_checks (
+    deployment_id uuid NOT NULL,
+    baseline_id uuid,
+    status text NOT NULL,
+    policy text NOT NULL,
+    accepted boolean DEFAULT false NOT NULL,
+    file_hashes text[] DEFAULT '{}'::text[] NOT NULL,
+    findings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_migration_checks_check CHECK (((status <> 'risky'::text) OR (findings ? 'risks'::text))),
+    CONSTRAINT deployment_migration_checks_file_hashes_check CHECK ((cardinality(file_hashes) <= 2000)),
+    CONSTRAINT deployment_migration_checks_findings_check CHECK (((jsonb_typeof(findings) = 'object'::text) AND (pg_column_size(findings) <= 262144))),
+    CONSTRAINT deployment_migration_checks_policy_check CHECK ((policy = ANY (ARRAY['warn'::text, 'block'::text]))),
+    CONSTRAINT deployment_migration_checks_status_check CHECK ((status = ANY (ARRAY['clear'::text, 'risky'::text, 'first_release'::text, 'no_baseline'::text, 'no_migrations'::text, 'unavailable'::text])))
+);
+
+
+--
 -- Name: deployment_openapi_docs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -87774,6 +87795,36 @@ CREATE TABLE public.web_agent_pages (
 
 
 --
+-- Name: web_agent_test_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.web_agent_test_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    revision bigint NOT NULL,
+    settings jsonb NOT NULL,
+    tests jsonb NOT NULL,
+    results jsonb DEFAULT '{}'::jsonb NOT NULL,
+    url text NOT NULL,
+    publish boolean DEFAULT false NOT NULL,
+    published_revision bigint,
+    invocation_id text DEFAULT ''::text NOT NULL,
+    detail text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT web_agent_test_runs_detail_check CHECK ((octet_length(detail) <= 2000)),
+    CONSTRAINT web_agent_test_runs_invocation_id_check CHECK ((octet_length(invocation_id) <= 128)),
+    CONSTRAINT web_agent_test_runs_results_check CHECK (((jsonb_typeof(results) = 'object'::text) AND (octet_length((results)::text) <= 2000000))),
+    CONSTRAINT web_agent_test_runs_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT web_agent_test_runs_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (octet_length((settings)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'error'::text]))),
+    CONSTRAINT web_agent_test_runs_tests_check CHECK (((jsonb_typeof(tests) = 'array'::text) AND (octet_length((tests)::text) <= 400000))),
+    CONSTRAINT web_agent_test_runs_url_check CHECK ((octet_length(url) <= 2048))
+);
+
+
+--
 -- Name: web_agent_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -87806,6 +87857,7 @@ CREATE TABLE public.web_agents (
     seen_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    tests jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT web_agents_pages_revision_check CHECK ((pages_revision >= 0)),
     CONSTRAINT web_agents_reads_check CHECK ((reads >= 0)),
     CONSTRAINT web_agents_revision_check CHECK ((revision >= 1)),
@@ -94912,6 +94964,14 @@ ALTER TABLE ONLY public.deployment_mcp_task_holds
 
 ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
     ADD CONSTRAINT deployment_mcp_task_migration_overrides_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -109299,6 +109359,14 @@ ALTER TABLE ONLY public.web_agent_pages
 
 
 --
+-- Name: web_agent_test_runs web_agent_test_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: web_agent_versions web_agent_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -115607,6 +115675,13 @@ CREATE INDEX deployment_mcp_readiness_overrides_target ON public.deployment_mcp_
 --
 
 CREATE INDEX deployment_mcp_task_holds_due_idx ON public.deployment_mcp_task_holds USING btree (next_attempt_at) WHERE (recovery_payload IS NOT NULL);
+
+
+--
+-- Name: deployment_migration_checks_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_migration_checks_baseline_idx ON public.deployment_migration_checks USING btree (baseline_id) WHERE (baseline_id IS NOT NULL);
 
 
 --
@@ -127112,6 +127187,20 @@ CREATE INDEX usage_statement_invoice_exports_sync_idx ON public.usage_statement_
 --
 
 CREATE INDEX warm_hint_node_id_idx ON public.warm_hint USING btree (node_id);
+
+
+--
+-- Name: web_agent_test_runs_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX web_agent_test_runs_active ON public.web_agent_test_runs USING btree (app_id) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: web_agent_test_runs_by_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX web_agent_test_runs_by_app ON public.web_agent_test_runs USING btree (app_id, created_at DESC);
 
 
 --
@@ -145015,6 +145104,22 @@ ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
 
 
 --
+-- Name: deployment_migration_checks deployment_migration_checks_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_openapi_docs deployment_openapi_docs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -161380,6 +161485,14 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.web_agent_pages
     ADD CONSTRAINT web_agent_pages_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: web_agent_test_runs web_agent_test_runs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.web_agent_test_runs
+    ADD CONSTRAINT web_agent_test_runs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.web_agents(app_id) ON DELETE CASCADE;
 
 
 --

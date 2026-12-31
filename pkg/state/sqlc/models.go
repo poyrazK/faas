@@ -8182,6 +8182,17 @@ type DeploymentMcpTaskMigrationOverride struct {
 	UsedAt       pgtype.Timestamptz
 }
 
+type DeploymentMigrationCheck struct {
+	DeploymentID pgtype.UUID
+	BaselineID   pgtype.UUID
+	Status       string
+	Policy       string
+	Accepted     bool
+	FileHashes   []string
+	Findings     []byte
+	CreatedAt    pgtype.Timestamptz
+}
+
 type DeploymentOpenapiDoc struct {
 	DeploymentID pgtype.UUID
 	AccountID    pgtype.UUID
@@ -26087,6 +26098,7 @@ type WebAgent struct {
 	SeenAt        pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Tests         []byte
 }
 
 type WebAgentPage struct {
@@ -26095,6 +26107,23 @@ type WebAgentPage struct {
 	Url      string
 	Title    string
 	Text     string
+}
+
+type WebAgentTestRun struct {
+	ID                pgtype.UUID
+	AppID             pgtype.UUID
+	State             string
+	Revision          int64
+	Settings          []byte
+	Tests             []byte
+	Results           []byte
+	Url               string
+	Publish           bool
+	PublishedRevision pgtype.Int8
+	InvocationID      string
+	Detail            string
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
 }
 
 type WebAgentVersion struct {
