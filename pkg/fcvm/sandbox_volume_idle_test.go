@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,31 @@ import (
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
+
+// changedBytes is storage.ChangedRanges by content, a piece at a time: some
+// volumes here are 1 GB.
+func changedBytes(prev, cur string) ([]storage.Range, error) {
+	a, errA := os.Open(prev)
+	b, errB := os.Open(cur)
+	if err := errors.Join(errA, errB); err != nil {
+		return nil, err
+	}
+	defer func() { _, _ = a.Close(), b.Close() }()
+	x, y := make([]byte, 1<<20), make([]byte, 1<<20)
+	for off := int64(0); ; off += int64(len(x)) {
+		n, errA := a.ReadAt(x, off)
+		m, errB := b.ReadAt(y, off)
+		if !bytes.Equal(x[:n], y[:m]) {
+			return []storage.Range{{Start: off, End: off + int64(max(n, m))}}, nil
+		}
+		if errors.Is(errA, io.EOF) && errors.Is(errB, io.EOF) {
+			return nil, nil
+		}
+		if err := errors.Join(errA, errB); err != nil {
+			return nil, err
+		}
+	}
+}
 
 // idleFixture has the volumes ids, oldest first, each 8 MB written and backed
 // up, in a budget one larger session leaves nothing of.
@@ -31,17 +57,7 @@ func idleFixture(ctx context.Context, t *testing.T, ids ...string) (*SandboxVolu
 		_, err := storage.CloneFile(dst, src)
 		return err
 	}
-	v.changedRanges = func(prev, cur string) ([]storage.Range, error) {
-		a, errA := os.ReadFile(prev)
-		b, errB := os.ReadFile(cur)
-		if err := errors.Join(errA, errB); err != nil {
-			return nil, err
-		}
-		if !bytes.Equal(a, b) {
-			return []storage.Range{{Start: 0, End: 1}}, nil
-		}
-		return nil, nil
-	}
+	v.changedRanges = changedBytes
 	pathOf := func(id string) string {
 		p, err := v.Path(backupAccount, id)
 		if err != nil {
