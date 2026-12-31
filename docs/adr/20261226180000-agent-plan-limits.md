@@ -64,3 +64,38 @@ and the estimate disappeared.
   production drives at most 150 runs at once (`faas_agentd_concurrency`).
 - While control-plane releases overlap, an older agentd applies the old, lower
   counts and no memory cap.
+
+## Amendment 1 (2026-12-31): a pace on new sessions
+
+| Limit (`pkg/api/limits.go`) | Free | Hobby | Pro | Scale |
+|---|---:|---:|---:|---:|
+| `SandboxCreatesPerMinute` (new) | 10 | 60 | 300 | 1,200 |
+
+**Why.** The limits above bound what an account holds open, not how fast it
+opens and closes. On 2026-12-26 a Free account opened and closed 25 sessions
+in 23 s. Each create is a VM start on a compute node, and a session that ends
+within seconds bills almost nothing.
+
+**What counts.** Every session an account starts: create, batch create (its
+`count`), fork (its `count`) and a start from a checkpoint. A `get_or_create`
+that finds its session, and a request refused for another reason, count
+nothing. Hosted agent runs and context suites are not paced by it.
+
+**Shape.** A whole minute's sessions may start at once, then the pace refills
+evenly (Free: one every 6 s). Each plan's number is at least its largest batch
+and fork, so no single allowed request is refused outright.
+
+**Answer.** `429 agent_limit` "Sandbox limit reached" with `Retry-After`, the
+limit's name and the plan's number. Open sessions are not affected.
+
+**Where it is checked.** In apid, in memory, per apid process: a restart
+forgets it, and a second apid would give an account the pace once per process.
+That is enough for a guard against churn; it is not a billing boundary.
+
+**Not chosen.** A minimum session lifetime: SDK clients written for other
+sandbox services set short timeouts as a matter of course, and they would be
+refused. Narrowing the GitHub hosts of the `registries` egress mode
+(ADR-20261027090013 §6): the filter sees host names only, so `git push`,
+`npm publish` and `docker push` to the hosts that must stay open carry data
+out as well as any host removed would, while `gh` and release downloads
+would break.

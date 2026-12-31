@@ -47,6 +47,9 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if prob == nil {
 		admission.Caps, prob = h.creatorCaps(r.Context(), acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, admission.Count)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

@@ -14503,6 +14503,13 @@ var (
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{1, 5, 20, 50}
+	// SandboxCreatesPerMinute paces the sessions an account starts, by
+	// create, batch create, fork and checkpoint start together
+	// (ADR-20261226180000 amendment 1). The caps on open sessions do not
+	// bound churn: on 2026-12-26 a Free account opened and closed 25
+	// sessions in 23 s, each a VM start. A whole minute's sessions may start
+	// at once, so each plan's number holds its largest batch and fork.
+	SandboxCreatesPerMinute = [4]int{10, 60, 300, 1200}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count

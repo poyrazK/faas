@@ -281,6 +281,9 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	if prob == nil {
 		a.Caps, prob = h.creatorCaps(ctx, acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, a.Count)
+	}
 	if prob != nil {
 		return nil, prob
 	}

@@ -438,7 +438,9 @@ type Handler struct {
 	// volumeReceives counts the uploads being received.
 	volumeReceives   volumeUses
 	captureSlotsOnce sync.Once
-	captureSlots     chan struct{}
+	// creates paces each account's new sessions.
+	creates      createPacer
+	captureSlots chan struct{}
 
 	// toolCallWake wakes an idle call worker for a call just queued.
 	toolCallWakeOnce sync.Once
@@ -509,6 +511,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
+	if prob == nil {
+		prob = h.createPace(acct, 1)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
