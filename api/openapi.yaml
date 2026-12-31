@@ -74522,6 +74522,48 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-runs/{id}/winner:
+    post:
+      tags: [workflows]
+      operationId: chooseHostedAgentRunWinner
+      summary: Choose another winner of a run that tried its task several times.
+      description: |
+        The run takes over the candidate's outputs, and a follow-up run
+        continues from its files while they are kept: 24 hours for a candidate
+        that did not win. The run's state does not change and its end is not
+        announced again. Any candidate that ended `succeeded` can be chosen,
+        also one that failed the checks or the test. Choosing the first winner
+        again takes the choice back. Requires hosted agent access and deploy
+        write scope.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentRunID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChooseHostedAgentRunWinnerRequest' }
+      responses:
+        '200':
+          description: The run with its new winner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRun' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The run did not fan out, has not ended, was cancelled, or the candidate is being delivered.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: The run ID names no finished candidate, or the agent has no deliveries.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-runs/{id}/events:
     get:
       tags: [workflows]
@@ -164012,8 +164054,17 @@ components:
         candidates: { type: array, items: { $ref: '#/components/schemas/HostedAgentRunFanoutCandidate' } }
         judge_run_id: { type: string, format: uuid }
         winner_run_id: { type: string, format: uuid }
-        picked_by: { type: string, enum: [only, cheapest, first, judge], description: "How the winner was found. `only` means one candidate passed." }
+        automatic_winner_run_id: { type: string, format: uuid, description: "The winner a person replaced. Absent when nobody did, or when no candidate had passed." }
+        picked_by: { type: string, enum: [only, cheapest, first, judge, person], description: "How the winner was found. `only` means one candidate passed; `person` means it was chosen after the run had ended." }
         reason: { type: string }
+
+    ChooseHostedAgentRunWinnerRequest:
+      description: The candidate to make the winner of a run that fanned out.
+      type: object
+      required: [run_id]
+      properties:
+        run_id: { type: string, format: uuid, description: "The candidate to choose." }
+        deliver: { type: boolean, default: false, description: "Also send its result to where the agent delivers. A comment or check is updated; an email, review or pull request is a new one." }
 
     HostedAgentRunFanoutCandidate:
       description: One try of a run's task.

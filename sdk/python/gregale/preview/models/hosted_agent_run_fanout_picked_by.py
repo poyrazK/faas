@@ -1,12 +1,13 @@
 from typing import Literal
 
-HostedAgentRunFanoutPickedBy = Literal["cheapest", "first", "judge", "only"]
+HostedAgentRunFanoutPickedBy = Literal["cheapest", "first", "judge", "only", "person"]
 
 HOSTED_AGENT_RUN_FANOUT_PICKED_BY_VALUES: set[HostedAgentRunFanoutPickedBy] = {
     "cheapest",
     "first",
     "judge",
     "only",
+    "person",
 }
 
 

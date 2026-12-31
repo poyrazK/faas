@@ -636,6 +636,7 @@ export type { CheckStoredWorkflowPublicationRequest } from './CheckStoredWorkflo
 export type { CheckStoredWorkflowPublicationResponse } from './CheckStoredWorkflowPublicationResponse.js';
 export type { CheckedProjectReleaseManifest } from './CheckedProjectReleaseManifest.js';
 export type { CheckedProjectReleaseResponse } from './CheckedProjectReleaseResponse.js';
+export type { ChooseHostedAgentRunWinnerRequest } from './ChooseHostedAgentRunWinnerRequest.js';
 export type { ClaimAPIConsumerUsageStatementRequest } from './ClaimAPIConsumerUsageStatementRequest.js';
 export type { ClaimLinkResponse } from './ClaimLinkResponse.js';
 export type { ClearObsoleteReport } from './ClearObsoleteReport.js';

@@ -579,6 +579,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run start", "agents runs start"},
 	{"agent run list", "agents runs list"},
 	{"agent run get", "agents runs get"},
+	{"agent run compare", "agents runs compare"}, // ADR-20261224162000
+	{"agent run choose", "agents runs choose"},
 	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
