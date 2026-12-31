@@ -17,6 +17,9 @@ import (
 // Policy maps a refusal from an owner's own policy write; the exact witness
 // scope and observed value belong to the caller. Other errors return fallback.
 func Policy(err error, fallback *api.Problem) *api.Problem {
+	if p := DeploymentVolume(err); p != nil {
+		return p
+	}
 	var drift *state.ReleaseEventHandlerRoutingDriftError
 	if errors.As(err, &drift) {
 		return api.NewProblem(http.StatusConflict, api.CodeReleaseEventHandlerCheckRequired, "Event routing changed since rehearsal", drift.Error()).
@@ -100,4 +103,32 @@ func DomainRemoval(err error) *api.Problem {
 		return problem
 	}
 	return api.ErrCapacity("could not delete domain")
+}
+
+// DeploymentVolume is the refusal of a deployment, or of a rollback to one,
+// whose named volume has no version for it (ADR-20261228093500 §2), or nil.
+func DeploymentVolume(err error) *api.Problem {
+	var volume *state.DeploymentVolumeError
+	switch {
+	case !errors.As(err, &volume):
+		return nil
+	case volume.Gone:
+		return api.ErrVolumeVersionGone(volume.Volume)
+	default:
+		return api.ErrVolumeNoVersion(volume.Volume)
+	}
+}
+
+// JobVolume is the refusal of a job run whose named volume it cannot attach
+// (ADR-20261228093500 §4), or nil.
+func JobVolume(err error) *api.Problem {
+	var volume *state.JobVolumeError
+	switch {
+	case !errors.As(err, &volume):
+		return nil
+	case volume.OneTask:
+		return api.ErrJobVolumeOneTask(volume.Volume)
+	default:
+		return api.ErrJobVolumeNoVersion(volume.Volume)
+	}
 }

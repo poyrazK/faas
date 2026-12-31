@@ -48,6 +48,7 @@ FUNCTION_CONFIG_KEYS = frozenset(
         "workflow",
         "queue_bindings",
         "event_triggers",
+        "volumes",
     }
 )
 

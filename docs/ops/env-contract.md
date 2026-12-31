@@ -161,6 +161,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_APP_OWNER_AUTHORITY` | schedd | `dropin` |  |  | `` | ADR-20261110210000 §4: any (default) lets every schedd assign app owners; control-plane leaves claims and ownership recovery to the control plane's schedd (faas_app_owner_authority in the compute and control-plane schedd drop-ins); pair with app_owner_authority.mode observe, then enforce |
 | `FAAS_APP_TASK_API_ENABLED` | apid | `unit` |  |  | `` | the unit sets an explicit 0; faas_app_task_api renders a zz-faas-app-task-api.conf drop-in setting 1 (control_plane_service role), on in production since 2026-11-22 after the ADR-230 dispatcher and metal isolation tests landed |
 | `FAAS_APP_TASK_DISPATCH` | schedd | `dropin` |  |  | `` | exact opt-in for deployment-attached one-off command dispatch; default off provides a production-safe rollout gate; faas_release_commands renders it as a zz-faas-release-phase.conf drop-in (control_plane_service role, node_join.yml) |
+| `FAAS_APP_VOLUMES` | apid | `default` |  |  | `` | ADR-20261228093500: 1 lets apps and functions read named volumes and jobs read and write them (/v1/apps/{slug}/volumes, /v1/jobs/{name}/volumes); needs FAAS_SANDBOX_NAMED_VOLUMES; set only after every vmmd and schedd, the runtime release's guest-init and agentd's version sweep run the release, because an older guest-init boots without the files and an older sweep deletes versions apps still read |
 | `FAAS_ARTIFACT_REPLICATOR` | imaged | `envfile` |  |  | `` |  |
 | `FAAS_ARTIFACT_SIGNATURE_FORMAT` | imaged | `default` |  | v2 | `` | ADR-20261109170000: v2 (default) writes layer signatures bound to their storage key, so a signed layer copied over another app's key fails verification; every schedd and apid reads v2 since v0.1.18-rc.333; v1 writes the raw, replayable signature and is a rollback only |
 | `FAAS_ARTIFACT_SIGNATURE_REQUIRE_V2` | apid, schedd | `default` |  |  | `` | ADR-20261109170000: exact 1 makes the layer verifiers refuse raw v1 signatures, which do not name their storage key and can be replayed onto another app's layer; set only after `signd resign` has converted every stored layer; default off |
@@ -1478,6 +1479,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_VMMD_TARGET_URL` | vmmd | `dropin` |  |  | `` |  |
 | `FAAS_VMMD_TCP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
 | `FAAS_VMMD_UDP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
+| `FAAS_VMMD_VOLUME_READ_CACHE_GB` | vmmd | `dropin` |  | 200 | `` | ADR-20261228093500 §3: disk the named volume versions this node's apps read may take, in GB; a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb |
 | `FAAS_VMM_SOCK` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CA_PATH` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CERT_PATH` | imaged | `dropin` |  |  | `` |  |
