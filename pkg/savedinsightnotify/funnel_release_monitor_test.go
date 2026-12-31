@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/cursor"
@@ -199,4 +200,124 @@ func (s *flakyProjects) RetryReleaseRecoveryCloseoutNotification(ctx context.Con
 		return err
 	}
 	return s.MemStore.RetryReleaseRecoveryCloseoutNotification(ctx, notice, retryAt, attempted)
+}
+
+// ADR-20261225220000 amendment 1: ordinary deploys are checked like releases,
+// and one drop that shows around several deploys alerts once.
+func TestReleaseMonitorChecksOrdinaryDeploys(t *testing.T) {
+	ctx := t.Context()
+	store := state.NewMemStore()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := store.CreateAccount(ctx, "deploys@example.test", api.PlanPro)
+	check(err)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "shop"})
+	check(err)
+	env, err := store.ProjectEnvironmentBySlug(ctx, account.ID, project.ID, "production")
+	check(err)
+	request := api.SavedInsightRequest{Name: "Checkout", Key: "checkout", Kind: api.SavedInsightKindFunnel,
+		Funnel: &api.InsightFunnelRequest{Window: "1h", Steps: []api.InsightStepRequest{{Event: "started"}, {Event: "paid"}}}}
+	query, err := insights.NormalizeSaved(&request, 30)
+	check(err)
+	report, err := store.CreateSavedInsight(ctx, state.SavedInsight{AccountID: account.ID, EnvironmentID: env.ID,
+		Key: request.Key, Kind: request.Kind, Name: request.Name, Query: query, RangeDays: request.RangeDays}, 10)
+	check(err)
+	channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: account.ID, Kind: "slack", Name: "Product"}, 10)
+	check(err)
+	tenant, _, err := store.CreatePlatformTenant(ctx, account.ID, "customer", "Customer", 10)
+	check(err)
+
+	first := time.Now().UTC().Truncate(time.Microsecond)
+	_, err = store.SetFunnelReleaseMonitor(ctx, env.ID, report.ID,
+		state.FunnelReleaseMonitorSettings{ReportKey: report.Key, ChannelID: channel.ID, Threshold: 0.25, MinEntrants: 1}, first.Add(-time.Minute))
+	check(err)
+	record := func(project, environment, app string, revision int, at time.Time) string {
+		id := uuid.NewString()
+		store.RecordDeploymentTrafficChange(account.ID, project, environment, api.DeploymentTrafficChange{
+			ID: id, App: app, DeploymentID: uuid.NewString(), PreviousDeploymentID: uuid.NewString(), Revision: revision, StartedAt: at})
+		return id
+	}
+	record(project.ID, "production", "web", 6, first.Add(-time.Hour)) // Before the monitor started.
+	record(project.ID, "staging", "web", 7, first)
+	record(uuid.NewString(), "production", "other", 1, first)
+	firstID := record(project.ID, "production", "web", 7, first)
+	nearID := record(project.ID, "production", "worker", 3, first.Add(3*time.Hour))
+	farID := record(project.ID, "production", "web", 8, first.Add(4*24*time.Hour))
+
+	event := func(name string, at time.Time) state.FlagConversionEvent {
+		return state.FlagConversionEvent{CustomerID: tenant.ID, Name: name, At: at}
+	}
+	far := first.Add(4 * 24 * time.Hour)
+	for _, at := range []time.Time{first, far} {
+		_, err := store.IngestFlagEvents(ctx, state.FlagEventIngest{
+			Scope: state.FeatureFlagScope{AccountID: account.ID, ProjectID: project.ID, EnvironmentID: env.ID}, Analytics: true,
+			MaxNames: 10, MaxPropertyKeys: 10, Quota: 100, Now: at,
+			Events: []state.FlagConversionEvent{event("started", at.Add(-10*time.Hour)), event("paid", at.Add(-9*time.Hour-30*time.Minute)), event("started", at.Add(4*time.Hour))},
+		})
+		check(err)
+	}
+
+	clock := first.Add(25*time.Hour - time.Second)
+	sender := &fakeSender{}
+	released := false
+	runner := &savedinsightnotify.Runner{Store: store, Channels: sender, DashboardBaseURL: "https://gregale.test",
+		Now: func() time.Time { return clock }, DeployComparisons: func(context.Context, state.SavedInsight) bool { return released }}
+	run := func() []api.AnalyticsReleaseReview {
+		t.Helper()
+		for range 5 {
+			check(runner.RunReleaseMonitorsOnce(ctx))
+		}
+		rows, err := store.ListFunnelReleaseReviews(ctx, env.ID, true)
+		check(err)
+		out := make([]api.AnalyticsReleaseReview, 0, len(rows))
+		for _, row := range rows {
+			review, err := store.GetFunnelReleaseReview(ctx, env.ID, row.ID)
+			check(err)
+			out = append(out, review)
+		}
+		return out
+	}
+	released = true
+	if reviews := run(); len(reviews) != 0 {
+		t.Fatalf("reviews before the first full day = %+v", reviews)
+	}
+	released = false
+	clock = first.Add(29 * time.Hour)
+	if reviews := run(); len(reviews) != 0 {
+		t.Fatalf("reviews without the feature = %+v", reviews)
+	}
+	released = true
+	clock = clock.Add(time.Hour)
+	reviews := run()
+	if len(reviews) != 2 {
+		t.Fatalf("want reviews of both ready deploys, got %+v", reviews)
+	}
+	for _, review := range reviews {
+		if review.Kind != api.AnalyticsReviewFunnelDeploymentComparison || review.DeploymentComparison == nil || review.ReleaseID != "" ||
+			(review.ChangeID != firstID && review.ChangeID != nearID) || len(review.DeploymentComparison.OverlappingChanges) == 0 {
+			t.Fatalf("deploy review = %+v", review)
+		}
+	}
+	messages := sender.take()
+	if len(messages) != 1 || !strings.Contains(messages[0].summary, "Compared around the deploy of web revision 7 at ") {
+		t.Fatalf("want one alert, for the first deploy, got %+v", messages)
+	}
+	link, err := url.Parse(messages[0].dashboardURL)
+	check(err)
+	if alerted, err := store.GetFunnelReleaseReview(ctx, env.ID, link.Query().Get("report")); err != nil || alerted.ChangeID != firstID {
+		t.Fatalf("alerted review = %+v, %v", alerted, err)
+	}
+
+	// A drop around a later deploy that the first alert does not overlap.
+	clock = far.Add(26 * time.Hour)
+	if reviews := run(); len(reviews) != 3 || reviews[0].ChangeID != farID {
+		t.Fatalf("reviews after the later deploy = %+v", reviews)
+	}
+	if messages := sender.take(); len(messages) != 1 || !strings.Contains(messages[0].summary, "web revision 8") {
+		t.Fatalf("want an alert for the later deploy, got %+v", messages)
+	}
 }

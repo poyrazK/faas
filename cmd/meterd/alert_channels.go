@@ -233,7 +233,8 @@ func startSavedInsights(ctx context.Context, store any, channels savedinsightnot
 	}
 	r := &savedinsightnotify.Runner{
 		Store: runStore, Channels: channels, Log: log, DashboardBaseURL: dashboardURL,
-		Released: release.savedInsights, Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
+		Released: release.savedInsights, DeployComparisons: release.deployComparisons,
+		Outcome: func(outcome string) { c.WithLabelValues(outcome).Inc() },
 	}
 	go r.Run(ctx)
 	go r.RunReleaseMonitors(ctx)

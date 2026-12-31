@@ -20,7 +20,10 @@ type memFunnelReleaseMonitor struct {
 type memFunnelReleaseMonitorCheck struct {
 	revision, reviewID string
 	checkedAt, retryAt time.Time
-	pending            bool
+	// changedAt is when the alerted release or deploy took over; zero when
+	// the check did not alert.
+	changedAt time.Time
+	pending   bool
 	attempts           int
 }
 
@@ -124,6 +127,29 @@ func (m *MemStore) NextFunnelReleaseMonitorActivation(_ context.Context, claim F
 	return earliest, nil
 }
 
+func (m *MemStore) NextFunnelReleaseMonitorDeployment(_ context.Context, claim FunnelReleaseMonitorClaim) (api.DeploymentTrafficChange, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	report := claim.Report
+	var earliest api.DeploymentTrafficChange
+	for _, row := range m.deploymentTrafficChanges {
+		if row.accountID != report.AccountID || row.projectID != report.ProjectID || row.environment != report.EnvironmentSlug ||
+			row.change.StartedAt.Before(claim.StartedAt) {
+			continue
+		}
+		if _, checked := m.funnelReleaseMonitorChecks[report.EnvironmentID][row.change.ID]; checked {
+			continue
+		}
+		if earliest.ID == "" || cmp.Or(row.change.StartedAt.Compare(earliest.StartedAt), cmp.Compare(row.change.ID, earliest.ID)) < 0 {
+			earliest = row.change
+		}
+	}
+	if earliest.ID == "" {
+		return earliest, ErrNotFound
+	}
+	return earliest, nil
+}
+
 func (m *MemStore) DeferFunnelReleaseMonitor(_ context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -149,6 +175,21 @@ func (m *MemStore) CompleteFunnelReleaseMonitorCheck(_ context.Context, claim Fu
 		return false, nil
 	}
 	run := memFunnelReleaseMonitorCheck{revision: claim.Revision, checkedAt: check.At, pending: check.Notify}
+	if !check.QuietSince.IsZero() {
+		for _, earlier := range m.funnelReleaseMonitorChecks[env] {
+			if earlier.revision == claim.Revision && !earlier.changedAt.IsZero() && !earlier.changedAt.Before(check.QuietSince) {
+				run.pending = false
+			}
+		}
+	}
+	if run.pending && check.Review != nil {
+		switch {
+		case check.Review.DeploymentComparison != nil:
+			run.changedAt = check.Review.DeploymentComparison.Change.StartedAt
+		case check.Review.ReleaseComparison != nil:
+			run.changedAt = check.Review.ReleaseComparison.Activation.RecordedAt
+		}
+	}
 	if check.Review != nil {
 		raw, err := json.Marshal(check.Review)
 		if err != nil {

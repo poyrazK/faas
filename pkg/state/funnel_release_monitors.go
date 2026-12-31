@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -32,11 +33,17 @@ type FunnelReleaseMonitorClaim struct {
 	LeaseUntil time.Time
 }
 
+// FunnelReleaseMonitorCheck is the outcome for one release activation or, from
+// ADR-20261225220000 amendment 1 on, one ordinary deploy.
 type FunnelReleaseMonitorCheck struct {
+	// ActivationID is the activation's ID, or the deployment traffic change's.
 	ActivationID string
 	At           time.Time
 	Review       *api.AnalyticsReleaseReview
 	Notify       bool
+	// QuietSince drops Notify when the same monitor settings already alerted
+	// about a change from this moment on. Zero always notifies.
+	QuietSince time.Time
 }
 
 type FunnelReleaseMonitorNotification struct {
@@ -55,6 +62,9 @@ type FunnelReleaseMonitorStore interface {
 	DeleteFunnelReleaseMonitor(ctx context.Context, environmentID string) error
 	ClaimFunnelReleaseMonitors(ctx context.Context, now, leaseUntil time.Time, limit int) ([]FunnelReleaseMonitorClaim, error)
 	NextFunnelReleaseMonitorActivation(ctx context.Context, claim FunnelReleaseMonitorClaim) (api.ProjectReleaseActivation, error)
+	// NextFunnelReleaseMonitorDeployment returns the oldest unchecked deploy
+	// of any app in the project's environment since the monitor started.
+	NextFunnelReleaseMonitorDeployment(ctx context.Context, claim FunnelReleaseMonitorClaim) (api.DeploymentTrafficChange, error)
 	DeferFunnelReleaseMonitor(ctx context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error
 	CompleteFunnelReleaseMonitorCheck(ctx context.Context, claim FunnelReleaseMonitorClaim, check FunnelReleaseMonitorCheck) (bool, error)
 	ClaimFunnelReleaseMonitorNotification(ctx context.Context, now time.Time) (FunnelReleaseMonitorNotification, error)
@@ -155,6 +165,38 @@ ORDER BY e.recorded_at, e.activation_id LIMIT 1`, uuidToPgtype(claim.Report.Envi
 	return activation, mapErr(err)
 }
 
+func (s *PgStore) NextFunnelReleaseMonitorDeployment(ctx context.Context, claim FunnelReleaseMonitorClaim) (api.DeploymentTrafficChange, error) {
+	report := claim.Report
+	var id string
+	// The same definition of a deploy as ListDeploymentTrafficChanges.
+	err := s.pool.QueryRow(ctx, `
+SELECT c.id::text
+FROM project_environments e
+JOIN apps a ON a.project_id = e.project_id AND a.account_id = e.account_id
+JOIN deployment_full_traffic_intervals c ON c.app_id = a.id AND c.scope = e.slug
+JOIN LATERAL (
+    SELECT b.deployment_id FROM deployment_full_traffic_intervals b
+    WHERE b.app_id = c.app_id AND b.scope = c.scope AND b.started_at < c.started_at
+    ORDER BY b.started_at DESC, b.id DESC LIMIT 1
+) previous ON previous.deployment_id <> c.deployment_id
+WHERE e.id = $1::uuid AND c.started_at >= e.created_at AND c.started_at >= $2
+  AND NOT EXISTS (SELECT 1 FROM funnel_release_monitor_checks k
+                  WHERE k.environment_id = e.id AND k.activation_id = c.id)
+ORDER BY c.started_at, c.id LIMIT 1`, uuidToPgtype(report.EnvironmentID), claim.StartedAt).Scan(&id)
+	if err != nil {
+		return api.DeploymentTrafficChange{}, mapErr(err)
+	}
+	changes, err := s.ListDeploymentTrafficChanges(ctx, report.AccountID, report.ProjectID, report.EnvironmentSlug,
+		DeploymentTrafficChangeFilter{ID: id, Limit: 1})
+	if err != nil {
+		return api.DeploymentTrafficChange{}, err
+	}
+	if len(changes) == 0 {
+		return api.DeploymentTrafficChange{}, ErrNotFound
+	}
+	return changes[0], nil
+}
+
 func (s *PgStore) DeferFunnelReleaseMonitor(ctx context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error {
 	_, err := s.pool.Exec(ctx, `
 UPDATE funnel_release_monitors SET next_check_at = $4, lease_until = NULL
@@ -190,10 +232,17 @@ FOR UPDATE OF m FOR SHARE OF si`, env, uuidToPgtype(claim.Revision), claim.Lease
 		if err != nil {
 			return false, err
 		}
-		err = sqlc.New().InsertFunnelReleaseComparisonReview(ctx, tx, sqlc.InsertFunnelReleaseComparisonReviewParams{
-			ID: uuidToPgtype(review.ID), EnvironmentID: env, ReleaseID: uuidToPgtype(review.ReleaseID),
-			ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
-		})
+		if review.Kind == api.AnalyticsReviewFunnelDeploymentComparison {
+			err = sqlc.New().InsertFunnelDeploymentComparisonReview(ctx, tx, sqlc.InsertFunnelDeploymentComparisonReviewParams{
+				ID: uuidToPgtype(review.ID), EnvironmentID: env, ChangeID: uuidToPgtype(review.ChangeID),
+				ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
+			})
+		} else {
+			err = sqlc.New().InsertFunnelReleaseComparisonReview(ctx, tx, sqlc.InsertFunnelReleaseComparisonReviewParams{
+				ID: uuidToPgtype(review.ID), EnvironmentID: env, ReleaseID: uuidToPgtype(review.ReleaseID),
+				ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
+			})
+		}
 		if err != nil {
 			return false, err
 		}
@@ -201,8 +250,14 @@ FOR UPDATE OF m FOR SHARE OF si`, env, uuidToPgtype(claim.Revision), claim.Lease
 	_, err = tx.Exec(ctx, `
 INSERT INTO funnel_release_monitor_checks
   (environment_id, activation_id, monitor_revision, checked_at, review_id, notify)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6)`,
-		env, uuidToPgtype(check.ActivationID), uuidToPgtype(claim.Revision), check.At, uuidToPgtype(reviewID), check.Notify)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6 AND NOT EXISTS (
+    SELECT 1 FROM funnel_release_monitor_checks c
+    JOIN funnel_release_comparison_reviews r ON r.id = c.review_id
+    WHERE c.environment_id = $1::uuid AND c.monitor_revision = $3::uuid AND c.notify
+      AND COALESCE(r.snapshot #>> '{deployment_comparison,change,started_at}',
+                   r.snapshot #>> '{release_comparison,activation,recorded_at}')::timestamptz >= $7::timestamptz))`,
+		env, uuidToPgtype(check.ActivationID), uuidToPgtype(claim.Revision), check.At, uuidToPgtype(reviewID), check.Notify,
+		pgtype.Timestamptz{Time: check.QuietSince, Valid: !check.QuietSince.IsZero()})
 	if err != nil {
 		return false, err
 	}

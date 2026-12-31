@@ -1062,9 +1062,10 @@ var catalog = []Spec{
 		Key:   FunnelDeploymentComparison,
 		Label: "Funnel comparison around a deploy",
 		Description: "List a project environment's recent deploys and compare a saved funnel before and after one of them, without a project release set. " +
-			"Off, those routes refuse; comparisons that were already saved stay readable.",
+			"The production funnel release monitor then checks ordinary deploys too. " +
+			"Off, those routes refuse and the monitor checks only project releases; comparisons that were already saved stay readable.",
 		ADR:        "ADR-20261225220000",
-		Consumers:  []string{"apid"},
+		Consumers:  []string{"apid", "meterd"},
 		Attributes: []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:   "2027-06-30",
 		Parent:     "saved_insights",

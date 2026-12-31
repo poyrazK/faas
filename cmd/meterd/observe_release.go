@@ -156,6 +156,15 @@ func (r *observeRelease) savedInsights(ctx context.Context, si state.SavedInsigh
 	return r.allows("saved-insights", subject) && r.allows("product-analytics", subject)
 }
 
+// deployComparisons reports whether the funnel release monitor also checks
+// the account's ordinary deploys (ADR-20261225220000 amendment 1). A failed
+// read waits: an unchecked deploy is found again on the next tick.
+func (r *observeRelease) deployComparisons(ctx context.Context, si state.SavedInsight) bool {
+	owner, err := r.owner(ctx, si.AccountID, "")
+	return err == nil && owner.live &&
+		r.flags.Enabled(platformflags.FunnelDeploymentComparison, platformflags.Subject{AccountID: si.AccountID, Plan: string(owner.plan)})
+}
+
 // flagNotifications reports whether a queued flag notification may be
 // sent: its account is live and has flag notifications
 // (ADR-20261125085913). A failed read sends it, like alerts.

@@ -152,3 +152,98 @@ func TestPgFunnelDeploymentComparisonReview(t *testing.T) {
 		t.Fatalf("read = %+v, %v", read, err)
 	}
 }
+
+// ADR-20261225220000 amendment 1: the release monitor takes the oldest
+// unchecked deploy, and an alert keeps overlapping ones quiet.
+func TestPgFunnelReleaseMonitorDeployments(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, err := store.CreateAccount(ctx, "deploy-monitor@example.com", api.PlanPro)
+	check(err)
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "deploy-monitor"})
+	check(err)
+	env, err := store.ProjectEnvironmentBySlug(ctx, account.ID, project.ID, "production")
+	check(err)
+	start := time.Now().UTC().Truncate(time.Microsecond).Add(-10 * 24 * time.Hour)
+	_, err = pool.Exec(ctx, "UPDATE project_environments SET created_at=$2 WHERE id=$1", env.ID, start.Add(-24*time.Hour))
+	check(err)
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "deploy-monitor-web", WorkloadName: "web", Status: state.AppActive})
+	check(err)
+	interval := func(scope, deployment string, hour, until int) string {
+		id := uuid.NewString()
+		var ended *time.Time
+		if until > hour {
+			end := start.Add(time.Duration(until) * time.Hour)
+			ended = &end
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO deployment_full_traffic_intervals (id, app_id, scope, deployment_id, started_at, ended_at)
+			VALUES ($1,$2,$3,$4,$5,$6)`, id, app.ID, scope, deployment, start.Add(time.Duration(hour)*time.Hour), ended)
+		check(err)
+		return id
+	}
+	a, b := uuid.NewString(), uuid.NewString()
+	interval("production", a, -9, -5)
+	interval("production", b, -5, 1) // Before the monitor started.
+	first := interval("production", a, 1, 2)
+	interval("production", a, 2, 4) // The same version again.
+	second := interval("production", b, 4, 90)
+	third := interval("production", a, 90, 0)
+	interval("staging", a, 1, 2)
+	interval("staging", b, 2, 0)
+
+	report, err := store.CreateSavedInsight(ctx, state.SavedInsight{AccountID: account.ID, EnvironmentID: env.ID, Key: "checkout", Name: "Checkout",
+		Kind: api.SavedInsightKindFunnel, Query: []byte(`{"funnel":{"steps":[{"event":"a"},{"event":"b"}]}}`), RangeDays: 1}, 10)
+	check(err)
+	channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: account.ID, Kind: "slack", Name: "Product", Target: "https://hooks.slack.com/services/T/B/x"}, 10)
+	check(err)
+	_, err = store.SetFunnelReleaseMonitor(ctx, env.ID, report.ID,
+		state.FunnelReleaseMonitorSettings{ReportKey: report.Key, ChannelID: channel.ID, Threshold: 0.1, MinEntrants: 1}, start)
+	check(err)
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for i, want := range []struct {
+		id    string
+		quiet time.Time
+		alert bool
+	}{
+		{first, start.Add(-24 * time.Hour), true},
+		{second, start, false},                   // Overlaps the first, which alerted.
+		{third, start.Add(60 * time.Hour), true}, // Only overlaps later ones.
+	} {
+		claims, err := store.ClaimFunnelReleaseMonitors(ctx, now, now.Add(time.Hour), 10)
+		if err != nil || len(claims) != 1 {
+			t.Fatalf("claims = %+v, %v", claims, err)
+		}
+		change, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0])
+		if err != nil || change.ID != want.id || change.App != app.Slug {
+			t.Fatalf("deploy %d = %+v, %v, want %s", i, change, err, want.id)
+		}
+		review := &api.AnalyticsReleaseReview{AnalyticsReleaseReviewSummary: api.AnalyticsReleaseReviewSummary{
+			ID: uuid.NewString(), ReportName: "Checkout", CreatedAt: now, Kind: api.AnalyticsReviewFunnelDeploymentComparison,
+			App: change.App, ChangeID: change.ID},
+			DeploymentComparison: &api.FunnelDeploymentComparisonEvidence{EvaluatedAt: now,
+				InsightFunnelDeploymentComparison: api.InsightFunnelDeploymentComparison{Change: change}}}
+		now = now.Add(time.Second)
+		applied, err := store.CompleteFunnelReleaseMonitorCheck(ctx, claims[0], state.FunnelReleaseMonitorCheck{
+			ActivationID: change.ID, At: now, Review: review, Notify: true, QuietSince: want.quiet})
+		if err != nil || !applied {
+			t.Fatalf("complete %d = %v, %v", i, applied, err)
+		}
+		notice, err := store.ClaimFunnelReleaseMonitorNotification(ctx, now)
+		if want.alert && (err != nil || notice.Review.ChangeID != change.ID) || !want.alert && !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("notification %d = %+v, %v, want alert %v", i, notice, err, want.alert)
+		}
+	}
+	claims, err := store.ClaimFunnelReleaseMonitors(ctx, now, now.Add(time.Hour), 10)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claims = %+v, %v", claims, err)
+	}
+	if change, err := store.NextFunnelReleaseMonitorDeployment(ctx, claims[0]); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("deploy after the last = %+v, %v", change, err)
+	}
+}
