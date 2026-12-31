@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Protocol, Sequence, Set, Tuple, Union
 
+from .gitignore import canonical_segment, find_repo, fold_segment, git_config, git_excludes_file, trim_pattern
+
 STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store", ".gregale-workspace"]
 MAX_PATTERNS = 4096
@@ -38,7 +40,7 @@ MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8
 MAX_PATTERN_LIST_BYTES = 448 << 10
 ABSENT = "-"
 CONFLICT_COPY_SUFFIX = ".remote-conflict"
-_ROOT_IGNORE_FILES = (".gitignore", ".gregaleignore")
+_IGNORE_FILES = (".gitignore", ".gregaleignore")
 
 
 @dataclass
@@ -323,7 +325,7 @@ class _Pattern:
 
 
 def _parse_pattern(line: str) -> Optional[_Pattern]:
-    line = line.rstrip(" \t")
+    line = trim_pattern(line)
     if line == "" or line.startswith("#"):
         return None
     p = _Pattern(segments=[])
@@ -339,7 +341,7 @@ def _parse_pattern(line: str) -> Optional[_Pattern]:
         return None
     if "/" in line:
         p.anchored = True
-    p.segments = line.split("/")
+    p.segments = [canonical_segment(s) for s in line.split("/")]
     for s in p.segments:
         if s == "":
             raise ValueError(f"ignore pattern {json.dumps(line)} has an empty path segment")
@@ -367,6 +369,8 @@ class Matcher:
     def __init__(self, lines: Iterable[str] = ()) -> None:
         self._patterns: List[_Pattern] = []
         self._raw: List[str] = []
+        #: Ignore files the scan finds match in any letter case, as Git's core.ignorecase makes them.
+        self.fold = False
         self.add(list(lines))
 
     def add(self, lines: List[str]) -> None:
@@ -434,23 +438,81 @@ def _rebase(d: str, p: _Pattern) -> str:
     return body
 
 
-def parse_ignore_file(d: str, data: str) -> List[str]:
-    """An ignore file found in d (root-relative, "." for the root), as root-relative lines."""
-    out: List[str] = []
-    lines = data.split("\n")
+#: A pattern, and the segments its file stands above the sync root by.
+_FoundPattern = Tuple[_Pattern, List[str]]
+
+
+def _keep_named(found: List[_FoundPattern], depth: int) -> List[_FoundPattern]:
+    """Drops the patterns that ignore the sync root, or a directory between it
+    and the repository's top, depth segments up: the user named that directory
+    to be synced. One that a later negated pattern overrules there ignores no
+    such directory and stays: with "*" and "!*/", "*" still holds for the files
+    in it."""
+    drop = set()
+    for up in range(depth):
+        for i in range(len(found) - 1, -1, -1):
+            p, below = found[i]
+            if up >= len(below):
+                continue
+            parts = below[: len(below) - up]
+            if not (_glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], parts[-1])):
+                continue
+            if p.negate:
+                break
+            drop.add(i)
+    return [f for i, f in enumerate(found) if i not in drop]
+
+
+def _beneath(p: _Pattern, below: List[str]) -> List[_Pattern]:
+    """The patterns that do in the directory below what p does in the one above it."""
+    if not below or not p.anchored:
+        return [p]
+    return [_Pattern(rest, p.anchored, p.dir_only, p.negate) for rest in _rest_beneath(p.segments, below)]
+
+
+def _rest_beneath(pat: List[str], d: List[str]) -> List[List[str]]:
+    if not pat:
+        return []
+    if not d:
+        return [pat]
+    if pat[0] == "**":
+        return _rest_beneath(pat, d[1:]) + _rest_beneath(pat[1:], d)
+    return _rest_beneath(pat[1:], d[1:]) if path_match(pat[0], d[0]) else []
+
+
+def _lines_beneath(found: List[_FoundPattern], depth: int) -> List[str]:
+    """What the found patterns do beneath the sync root, depth segments below
+    the repository's top, as lines."""
+    return [_rebase(".", q) for p, below in _keep_named(found, depth) for q in _beneath(p, below)]
+
+
+def parse_ignore_file(d: str, data: str, below: Sequence[str] = (), fold: bool = False) -> List[str]:
+    """An ignore file found in d (root-relative, "." for the root), as
+    root-relative lines; or one above the root by the segments of below."""
+    patterns = _read_patterns(d, data, fold)
+    if below:
+        return _lines_beneath([(p, list(below)) for p in patterns], len(below))
+    return [_rebase(d, p) for p in patterns]
+
+
+def _read_patterns(d: str, data: str, fold: bool) -> List[_Pattern]:
+    out: List[_Pattern] = []
+    lines = (data[1:] if data.startswith("\ufeff") else data).split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     for line in lines:
-        if line.endswith("\r"):
-            line = line[:-1]
+        line = line.rstrip("\r")
         if len(line.encode()) > MAX_PATTERN_BYTES:
             raise ValueError(f"{posixpath.join(d, '.gitignore')}: an ignore line is over {MAX_PATTERN_BYTES} bytes")
         try:
             p = _parse_pattern(line)
         except ValueError:
             continue  # git skips a line it cannot read; so does sync
-        if p is not None:
-            out.append(_rebase(d, p))
+        if p is None:
+            continue
+        if fold:
+            p.segments = [fold_segment(s) for s in p.segments]
+        out.append(p)
     return out
 
 
@@ -462,14 +524,34 @@ def _read_text(path: str) -> Optional[str]:
         return None
 
 
-def root_ignore(root: str) -> List[str]:
-    """The defaults, then the root's .gitignore and .gregaleignore."""
-    lines = list(DEFAULT_IGNORE)
-    for name in _ROOT_IGNORE_FILES:
-        data = _read_text(os.path.join(root, name))
+def local_matcher(root: str) -> Matcher:
+    """What a sync of the local directory root skips before the scan adds the
+    nested ignore files. In a Git repository that is what Git skips there too:
+    the user's and the repository's own exclude lists and the ignore files of
+    every directory above root, up to the repository's top."""
+    root = os.path.realpath(root)
+    found: List[_FoundPattern] = []
+    repo = find_repo(root)
+    fold = repo is not None and git_config(root, "bool", "core.ignorecase") == "true"
+
+    def add(file: Optional[str], below: Sequence[str] = ()) -> None:
+        # A missing file, or one that is no regular file, adds none; one that
+        # cannot be read is an error, for it may name a secret.
+        data = _read_text(file) if file and os.path.isfile(file) else None
         if data is not None:
-            lines.extend(parse_ignore_file(".", data))
-    return lines
+            found.extend((p, list(below)) for p in _read_patterns(".", data, fold))
+
+    if repo:
+        add(git_excludes_file(root, repo.top), repo.inside)
+        add(os.path.join(repo.git_dir, "info", "exclude"), repo.inside)
+        for i in range(len(repo.inside)):
+            for name in _IGNORE_FILES:
+                add(os.path.join(repo.top, *repo.inside[:i], name), repo.inside[i:])
+    for name in _IGNORE_FILES:
+        add(os.path.join(root, name))
+    m = Matcher(list(DEFAULT_IGNORE) + _lines_beneath(found, len(repo.inside) if repo else 0))
+    m.fold = fold
+    return m
 
 
 # ---- Manifests --------------------------------------------------------------
@@ -535,8 +617,8 @@ def scan(
     root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0, cache: Optional[HashCache] = None, dirs: Optional[Dirs] = None
 ) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
-    followed, sorted by path. Each directory's .gitignore joins the matcher as
-    the walk reaches it (the root's own come from root_ignore). dirs, when
+    followed, sorted by path. Each directory's ignore files join the matcher
+    as the walk reaches it (the root's own come from local_matcher). dirs, when
     given, is filled with the directories that hold nothing synced; they count
     toward max_entries."""
     empty: Dirs = {} if dirs is None else dirs
@@ -568,12 +650,13 @@ def scan(
                 if dirs is not None:
                     empty.pop(rel, None)
                     empty[r] = False
-                try:
-                    data = _read_text(os.path.join(it.path, ".gitignore"))
-                except OSError:
-                    data = None  # unreadable: skipped, as git does
-                if data is not None:
-                    matcher.add(parse_ignore_file(r, data))
+                for name in _IGNORE_FILES:
+                    try:
+                        data = _read_text(os.path.join(it.path, name))
+                    except OSError:
+                        data = None  # unreadable: skipped, as git does
+                    if data is not None:
+                        matcher.add(parse_ignore_file(r, data, fold=matcher.fold))
                 walk(r)
                 continue
             if it.is_symlink():

@@ -306,16 +306,16 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return printErr("Could not open the local directory", err)
 	}
 	defer func() { _ = root.Close() }()
-	var lines []string
+	var matcher *wsync.Matcher
 	maxBytes := sandboxTransferMaxBytes()
 	if o.Volume != nil {
 		maxBytes = o.Volume.MaxBytes
-	} else if lines, err = wsync.RootIgnore(root, "."); err != nil {
-		return printErr("Could not read the ignore files", err)
+		matcher, err = wsync.NewMatcher(nil)
+	} else {
+		matcher, err = wsync.LocalMatcher(ctx, localDir)
 	}
-	matcher, err := wsync.NewMatcher(lines)
 	if err != nil {
-		return printErr("Invalid ignore pattern", err)
+		return printErr("Could not read the ignore files", err)
 	}
 	hashes := o.Hashes
 	if hashes == nil {
