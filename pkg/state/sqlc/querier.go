@@ -4718,6 +4718,9 @@ type Querier interface {
 	// for one request. A gateway 5xx for that request joins it (r119).
 	IssueExceptionForRequest(ctx context.Context, db DBTX, arg IssueExceptionForRequestParams) (pgtype.UUID, error)
 	IssueExpiredIgnores(ctx context.Context, db DBTX, arg IssueExpiredIgnoresParams) ([]IssueExpiredIgnoresRow, error)
+	// A page retries an event without naming a deployment, so the retry may
+	// resolve to a newer one.
+	IssueFindBrowserEvent(ctx context.Context, db DBTX, arg IssueFindBrowserEventParams) (IssueFindBrowserEventRow, error)
 	IssueFindBrowserKey(ctx context.Context, db DBTX, publicKey string) (IssueBrowserKey, error)
 	IssueFindEvent(ctx context.Context, db DBTX, arg IssueFindEventParams) (IssueFindEventRow, error)
 	IssueFindGroup(ctx context.Context, db DBTX, arg IssueFindGroupParams) (AppIssue, error)

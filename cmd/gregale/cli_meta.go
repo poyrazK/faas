@@ -471,7 +471,7 @@ func projectsCLICompletionPositions() []cliCompletionPosition {
 	for _, path := range []string{
 		"environments list", "environments create", "environments preflight",
 		"environments diff", "environments preview", "environments writer-evidence", "environments promote",
-		"environments status", "environments rollback", "environments abort", "environments recover",
+		"environments status", "environments resume", "environments rollback", "environments abort", "environments recover",
 	} {
 		project(path)
 	}
@@ -4971,6 +4971,31 @@ var cliCommands = []cliCommand{
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
 			}},
+			// ADR-20261224150000; the customer-outreach capability gates the routes.
+			{Name: "outreach", Short: "Show which emails Gregale sends your customers", Notes: []string{"Emails go out through your Gregale Auth app when a trial ends, a statement is overdue, a plan is too small or a customer's health drops."}},
+			{Name: "outreach-set", Short: "Turn an outreach email on or off, or change its text", Notes: []string{"Flags you leave out keep the current setting. The text may use {{customer}}, and {{plan}}, {{date}} or {{link}} where the trigger has them; a stop link is always added.", "A customer gets at most one of these emails in 7 days."}, Flags: []cliFlag{
+				{Name: "trigger", Short: "what the email is about", Value: "NAME", ClosedSet: []string{"trial_ending", "statement_overdue", "upgrade", "health_drop"}, Req: true},
+				{Name: "mode", Short: "draft waits for your approval, auto sends", Value: "MODE", ClosedSet: []string{"off", "draft", "auto"}},
+				{Name: "title", Short: "your own subject line", Value: "TEXT"},
+				{Name: "body-file", Short: "file with your own text", Value: "FILE"},
+				{Name: "default-text", Short: "go back to the built-in subject and text", Bool: true},
+			}, Examples: []string{"gregale api tenant outreach set --trigger trial_ending --mode draft"}},
+			{Name: "outreach-connect", Short: "Let Gregale send through your Auth app", Notes: []string{"Create the key with gregale auth admin-key create APP --scopes members:notify; it can do nothing else.", "The app's organizations must be your customers: gregale auth config APP --link-customers on."}, Flags: []cliFlag{
+				{Name: "app", Short: "your Auth app's slug", Value: "SLUG", Req: true},
+				{Name: "admin-key-stdin", Short: "read the Auth app's admin key from stdin", Bool: true},
+			}},
+			{Name: "outreach-disconnect", Short: "Delete the stored key of your Auth app", Flags: []cliFlag{{Name: "app", Short: "your Auth app's slug", Value: "SLUG", Req: true}}},
+			{Name: "outreach-messages", Short: "List outreach emails and drafts, newest first", Flags: []cliFlag{
+				{Name: "id", Short: "only this platform tenant's", Value: "UUID"},
+				{Name: "status", Short: "only messages with this status", Value: "STATUS", ClosedSet: []string{"draft", "queued", "sending", "sent", "failed", "dismissed", "expired", "canceled"}},
+				{Name: "limit", Short: "messages per page (1..200)", Value: "N"},
+				{Name: "before", Short: "continue after this message", Value: "UUID"},
+			}, Examples: []string{"gregale api tenant outreach list --status draft"}},
+			{Name: "outreach-message", Short: "Show an outreach email, and a draft's text", Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-approve", Short: "Send a draft", Notes: []string{"It is sent within a minute, unless its reason is gone by then."}, Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-dismiss", Short: "Drop a draft", Notes: []string{"The customer gets no email about the same thing for 30 days."}, Flags: []cliFlag{{Name: "message", Short: "message UUID", Value: "UUID", Req: true}}},
+			{Name: "outreach-stop", Short: "Stop a customer's outreach emails", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "outreach-allow", Short: "Allow a customer's outreach emails again", Notes: []string{"This also lifts a stop the customer asked for: do it only when they agree."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "activity", Short: "Show recent request activity across linked apps", Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "since", Short: "lookback (e.g. 24h)", Value: "DURATION"},
@@ -6434,6 +6459,7 @@ var cliCommands = []cliCommand{
 					{Name: "workdir", Short: "working directory inside /workspace", Value: "PATH"},
 					{Name: "background", Short: "return the handle immediately for use with logs", Bool: true},
 					{Name: "idempotency-key", Short: "reuse the original handle when retrying the same background start", Value: "KEY"},
+					{Name: "no-resume", Short: "fail on a paused session instead of resuming it (a resumed session is billed)", Bool: true},
 					{Name: "keep-awake", Short: "keep the sandbox running for this background command while nobody is connected", Bool: true, Capability: "sandbox-handoff"},
 					{Name: "spend-limit", Short: "the most the sandbox may cost while a --keep-awake command runs, in dollars", Value: "USD", Capability: "sandbox-handoff"},
 					{Name: "quiet-after", Short: "let the sandbox pause, and the command stop with it, once a --keep-awake command has printed nothing for this long", Value: "DURATION", Capability: "sandbox-handoff"},
@@ -7036,6 +7062,24 @@ var cliCommands = []cliCommand{
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
+				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume file delete data /models/old --recursive"}},
+			{Name: "move-file", Short: "Move a file, or rename a directory, in a volume no session writes", Positionals: []string{"<name>", "<from>", "<to>"},
+				Notes: []string{"Nothing may be at the new path. A directory keeps its parent: only its name changes."}, Flags: []cliFlag{
+					{Name: "no-wait", Short: "return before it has moved in the volume", Bool: true},
+					{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+				}, Examples: []string{"gregale sandbox volume file move data /out/results.csv /archive/results.csv"}},
+			{Name: "mkdir", Short: "Make a directory, and its parents, in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "return before it is in the volume", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume directory create data /models/new"}},
+			{Name: "diff", Short: "List what changed between two of a volume's stored versions", Positionals: []string{"<name>", "<from>", "[to]"},
+				Notes: []string{"Without a second version it compares with the newest. To see what a rollback would do, give the newest version first and the one to go back to second."}, Flags: []cliFlag{
+					{Name: "path", Short: "compare only this file or directory", Value: "PATH"},
+				}, Examples: []string{"gregale sandbox volume diff data VERSION", "gregale sandbox volume diff data VERSION OTHER --path /models"}},
 			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},
@@ -7598,6 +7642,48 @@ var cliCommands = []cliCommand{
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 				},
 				Examples: []string{"gregale agent connect slack", "gregale agent connect discord --path ./support", "gregale agent connect mcp", "gregale agent connect handoff", "gregale agent connect handoff --to '#support'", "gregale agent connect questions"}},
+			{Name: "settings", Short: "Change what the agent says and looks like, without a deploy", Subcommands: []cliSub{
+				{Name: "get", Short: "Show the settings and whether visitors get them", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings get", "gregale agent settings get --app support"}},
+				{Name: "set", Short: "Change settings; visitors get them within seconds",
+					Notes: []string{
+						"Only what you name changes. These settings come before agent.json and agent.md, also after a deploy; --clear takes a setting from the files again.",
+						"--answers-file is a JSON list of {\"question\", \"answer\"}. The agent gives these answers when a visitor asks in any words.",
+						"An agent from before this command needs gregale agent update and one deploy.",
+					},
+					Flags: []cliFlag{
+						{Name: "name", Short: "the name in the chat", Value: "TEXT"},
+						{Name: "greeting", Short: "the first line in the chat", Value: "TEXT"},
+						{Name: "color", Short: "the chat's color, such as #1f6feb", Value: "#RRGGBB"},
+						{Name: "instructions", Short: "what the agent is told", Value: "TEXT"},
+						{Name: "instructions-file", Short: "file holding the instructions", Value: "PATH"},
+						{Name: "model", Short: "a Claude model", Value: "NAME"},
+						{Name: "site", Short: "site that may show the chat; replaces the list (repeat)", Value: "ORIGIN"},
+						{Name: "answers-file", Short: "JSON file holding a list of question and answer", Value: "PATH"},
+						{Name: "clear", Short: "name, greeting, color, instructions, model, sites or answers: take it from the files again (repeat)", Value: "SETTING"},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent settings set --greeting \"Hi! Ask me about our boats.\"", "gregale agent settings set --instructions-file agent.md --app support", "gregale agent settings set --clear color"}},
+				{Name: "history", Short: "Show earlier settings", Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings history"}},
+				{Name: "restore", Short: "Go back to earlier settings", Positionals: []string{"<revision>"}, Flags: []cliFlag{
+					{Name: "app", Short: "the agent's app", Value: "NAME"},
+					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+				}, Examples: []string{"gregale agent settings restore 3"}},
+				{Name: "import", Short: "Let Gregale read your website's pages again, without a deploy", Positionals: []string{"[<url>]"},
+					Notes: []string{"Gregale reads up to 100 public pages, obeys robots.txt and does not run JavaScript. Without a URL it reads the same site again. gregale agent knowledge import reads more pages, from this machine, into the agent's files."},
+					Flags: []cliFlag{
+						{Name: "forget", Short: "delete the pages read earlier", Bool: true},
+						{Name: "app", Short: "the agent's app", Value: "NAME"},
+						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
+					},
+					Examples: []string{"gregale agent settings import https://www.example.com", "gregale agent settings import"}},
+			}},
 			{Name: "questions", Short: "What visitors asked that the agent could not answer",
 				Notes: []string{
 					"Turn it on first with gregale agent connect questions. Questions are kept for 30 days.",
@@ -7821,6 +7907,16 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent pull", "gregale agent pull pr-triage --app shop"}},
+			{Name: "team", Short: "Start teams of agents that an app's gregale.yaml declares", Subcommands: []cliSub{
+				{Name: subList, Short: "List the teams of the app's live release",
+					Flags: []cliFlag{{Name: "app", Short: "app whose gregale.yaml declares the teams", Value: "SLUG", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}},
+				},
+				{Name: "run", Short: "Start a team: a mission with its agents and tasks", Positionals: []string{"<team>"},
+					Notes:    []string{"The mission finishes by itself once every task is done. If the team needs a person, the people who may decide get an email.", "The agents' runs and model calls are billed to the app's account, up to the team's budget."},
+					Flags:    []cliFlag{{Name: "app", Short: "app whose gregale.yaml declares the team", Value: "SLUG", Req: true}, {Name: "input", Short: "inputs as a JSON object, or @FILE", Value: "JSON"}, {Name: "title", Short: "what the mission is for (default: the team's name)", Value: "TEXT"}, {Name: "budget", Short: "spend at most this many US dollars, below the team's own budget", Value: "USD"}, {Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent team run release-notes --app shop --input '{\"version\":\"1.4\"}'"},
+				},
+			}},
 			{Name: "adopt", Short: "Let an app's gregale.yaml manage an agent made through the API", Positionals: []string{"<name>"},
 				Notes: []string{"Runs keep the agent's current version until the app's next release. Afterwards only a deploy of the app changes the agent."},
 				Flags: []cliFlag{
@@ -8280,6 +8376,10 @@ var cliCommands = []cliCommand{
 					{Name: "cancel", Short: "Call off a task", Positionals: []string{"<mission-id>", "<number>"},
 						Flags: []cliFlag{{Name: "as", Short: "profile to act as (or $GREGALE_MISSION_AS)", Value: "NAME"}, {Name: "message", Short: "text for the task's thread", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}},
 					},
+					{Name: "accept", Short: "Accept work a team's check still rejects after its last round", Positionals: []string{"<mission-id>", "<number>"},
+						Notes: []string{"The number is the check's. To send the work back once more instead, answer the check. Only a person can do either, so a profile (--as) is refused."},
+						Flags: []cliFlag{{Name: "as", Short: "profile to act as (or $GREGALE_MISSION_AS)", Value: "NAME"}, {Name: "message", Short: "text for the task's thread", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}},
+					},
 					{Name: "attach", Short: "Put files on a task for the mission's people and agents", Positionals: []string{"<mission-id>", "<number>", "<file>..."},
 						Notes:    []string{"A file holds up to 8 MiB, and a task up to 16 files. A file with the same name is replaced. Files are kept as long as the mission."},
 						Flags:    []cliFlag{{Name: "as", Short: "profile to act as (or $GREGALE_MISSION_AS)", Value: "NAME"}, {Name: "json", Short: "Print JSON", Bool: true}},
@@ -8341,6 +8441,21 @@ var cliCommands = []cliCommand{
 				{Name: subGet, Short: "Show how a run went, what it used and, when it fans out, its candidates", Positionals: []string{"<run-id>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
 					Examples: []string{"gregale agent run get run_0123"}},
+				{Name: "compare", Short: "Show the tries of a run side by side: verdict, time, spend, result and changed files", Positionals: []string{"<run-id>"},
+					Notes:    []string{"For a run that tried its task several times. Changed files are listed for agents that open pull requests."},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent run compare run_0123"}},
+				{Name: "choose", Short: "Make another try the winner of a run that has ended", Positionals: []string{"<run-id>", "<try>"},
+					Notes: []string{
+						"TRY is its number in `gregale agent run compare`, or its run ID. The run gets its result and output files, and a follow-up continues from its files, which are kept for 24 hours after the run ended.",
+						"Any try that ran to its end can be chosen, also one that failed the checks or the test. How the run ended does not change.",
+						"With --deliver a comment or check is updated; an email, review or pull request is a new one.",
+					},
+					Flags: []cliFlag{
+						{Name: "deliver", Short: "also send the try's result to where the agent delivers", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent run choose run_0123 2", "gregale agent run choose run_0123 2 --deliver"}},
 				{Name: "trace", Short: "Show each step of a run: model calls, tool calls, approvals and state changes", Positionals: []string{"<run-id>"},
 					Notes: []string{"A harness tool is one the agent ran inside its own machine, such as a shell command. Its time is an upper bound, and what it did is only in the recorded content.",
 						"--content needs an agent version with record_content; content is deleted after 7 days. It can hold your users' data."},
@@ -12028,8 +12143,12 @@ var cliCommands = []cliCommand{
 					{Name: "wait", Short: "wait for the promotion to reach a terminal status"},
 					{Name: "progress", Short: "print promotion transitions while waiting (human output only)"},
 					{Name: "timeout", Short: "maximum wait for promotion completion (seconds, or a duration such as 10m)", Value: "SECONDS|DURATION"},
+					{Name: "approval-timeout", Short: "with gregale --wait-for-approval, how long a person has to approve (default 1h, at most 24h)", Value: "SECONDS|DURATION"},
 				}},
 				{Name: "status", Short: "Inspect a promotion"},
+				{Name: "resume", Short: "Finish a promotion that stopped part way", Positionals: []string{"<project>", "<promotion-id>"}, Notes: []string{"The releases and configuration it started with must be unchanged; otherwise roll it back and promote again."}, Examples: []string{"gregale environment resume shop PROMOTION_ID --to production"}, Flags: []cliFlag{
+					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
+				}},
 				{Name: "rollback", Short: "Roll back a promotion", Positionals: []string{"<project>", "<promotion-id>"}, Flags: []cliFlag{
 					{Name: "to", Short: "target environment", Value: "ENV", Req: true},
 					{Name: "yes", Short: "confirm the rollback", Bool: true},

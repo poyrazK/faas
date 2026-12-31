@@ -4,6 +4,7 @@
 package apidserver_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -43,8 +44,8 @@ func TestIssueBrowserErrors(t *testing.T) {
 		}
 	}
 	key := apidserver.IssueDecode[api.IssueBrowserKey](t, e.Do(t, "POST", base+"/issue-browser-keys",
-		api.CreateIssueBrowserKeyRequest{Name: "web", AllowedOrigins: []string{"https://Shop.example/"}}, nil), http.StatusCreated)
-	if !strings.HasPrefix(key.Key, api.IssueBrowserKeyPrefix) || key.AllowedOrigins[0] != "https://shop.example" {
+		api.CreateIssueBrowserKeyRequest{Name: "web", Environment: "production", AllowedOrigins: []string{"https://Shop.example:443/", "https://bücher.example"}}, nil), http.StatusCreated)
+	if !strings.HasPrefix(key.Key, api.IssueBrowserKeyPrefix) || key.Environment != "application" || strings.Join(key.AllowedOrigins, " ") != "https://shop.example https://xn--bcher-kva.example" {
 		t.Fatalf("key = %+v", key)
 	}
 	send := func(want int, origin string, events ...api.IssueBrowserEvent) api.IssueBrowserEventsResponse {
@@ -64,8 +65,13 @@ func TestIssueBrowserErrors(t *testing.T) {
 	const site = "https://shop.example"
 	send(http.StatusConflict, site, browserError("before any deployment"))
 	live := apidserver.IssueSeedDeployment(t, e, app, 1)
+	// A release staged in the other production scope has served nobody.
+	dark := apidserver.IssueSeedDeployment(t, e, app, 9)
 	foreign := apidserver.IssueSeedDeployment(t, e, other, 2)
-	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live' WHERE id=$1", live.ID); err != nil {
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1", live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=0 WHERE id=$1", dark.ID); err != nil {
 		t.Fatal(err)
 	}
 	send(http.StatusForbidden, "https://evil.example", browserError("x"))
@@ -80,6 +86,18 @@ func TestIssueBrowserErrors(t *testing.T) {
 	}
 	if got := send(http.StatusOK, site, first); got.Accepted != 1 {
 		t.Fatalf("retry = %+v", got)
+	}
+
+	// A retry after another release went live is still the same event.
+	next := apidserver.IssueSeedDeployment(t, e, app, 3)
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='superseded', traffic_percent=0 WHERE app_id=$1 AND status='live'", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Pool()).Exec(t.Context(), "UPDATE deployments SET status='live', traffic_percent=100 WHERE id=$1", next.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(http.StatusOK, site, first); got.Accepted != 1 {
+		t.Fatalf("retry across a release = %+v", got)
 	}
 
 	// The same failure from the server is another issue.
@@ -107,6 +125,17 @@ func TestIssueBrowserErrors(t *testing.T) {
 	if !apidserver.IssueHasBrowserEvidence(detail) || apidserver.IssueHasBrowserEvidence(api.IssueDetail{Issue: api.Issue{GroupingVersion: 1}}) {
 		t.Fatal("browser evidence is not recognized")
 	}
+	rules := map[string]any{"rules": []api.IssueOwnershipRule{{SourceKind: "browser", AssigneeAccountID: (*e.Acct()).ID}}}
+	if w := e.Do(t, "PUT", base+"/issue-ownership-rules", rules, nil); w.Code != http.StatusOK {
+		t.Fatalf("ownership rule for browser errors = %d %s", w.Code, w.Body)
+	}
+
+	// An account the capability is not released to cannot use a key it has.
+	if err := (*e.S()).InstallCapabilityGate(); err != nil {
+		t.Fatal(err)
+	}
+	send(http.StatusForbidden, site, browserError("not released"))
+	(*e.S()).WithCapabilityGate(nil)
 
 	keys := apidserver.IssueDecode[api.ListIssueBrowserKeysResponse](t, e.Do(t, "GET", base+"/issue-browser-keys", nil, nil), http.StatusOK)
 	if len(keys.Items) != 1 || keys.Items[0].Key != key.Key || keys.Items[0].LastUsedAt == nil {
@@ -119,6 +148,33 @@ func TestIssueBrowserErrors(t *testing.T) {
 		t.Fatalf("revoke = %d %s", w.Code, w.Body)
 	}
 	send(http.StatusUnauthorized, site, browserError("after revoke"))
+}
+
+// Pages open with a revoked key do not silence a valid key from their address.
+func TestIssueBrowserStaleKeysDoNotBlockAnAddress(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanHobby)
+	app := apidserver.SeedPGApp(t, e, "browser-office")
+	const site = "https://shop.example"
+	key := apidserver.IssueDecode[api.IssueBrowserKey](t, e.Do(t, "POST", "/v1/apps/"+app.Slug+"/issue-browser-keys",
+		api.CreateIssueBrowserKeyRequest{Name: "web", AllowedOrigins: []string{site}}, nil), http.StatusCreated)
+	send := func(key string) int {
+		return e.Do(t, "POST", browserIngestPath, api.IngestIssueBrowserEventsRequest{Events: []api.IssueBrowserEvent{browserError("x")}},
+			map[string]string{"Authorization": "Bearer " + key, "Origin": site}).Code
+	}
+	stale := api.IssueBrowserKeyPrefix + "revoked"
+	if got := send(stale); got != http.StatusUnauthorized {
+		t.Fatalf("stale key = %d", got)
+	}
+	for range 11 {
+		send(stale)
+	}
+	if got := send(stale); got != http.StatusTooManyRequests {
+		t.Fatalf("stale key after many tries = %d", got)
+	}
+	// The app has no release yet, which only a request with a valid key learns.
+	if got := send(key.Key); got != http.StatusConflict {
+		t.Fatalf("valid key from the same address = %d", got)
+	}
 }
 
 func TestIssueBrowserKeysAreLimitedPerApp(t *testing.T) {
@@ -166,7 +222,8 @@ func TestIssueBrowserEventsUseHalfTheLimits(t *testing.T) {
 		return server, browser, counted
 	}
 	limitOf := func(err error) string {
-		if limit, ok := err.(*state.IssueLimitError); ok {
+		var limit *state.IssueLimitError
+		if errors.As(err, &limit) {
 			return limit.Resource
 		}
 		return fmt.Sprint(err)
@@ -211,21 +268,18 @@ func TestIssueBrowserEventsUseHalfTheLimits(t *testing.T) {
 	}
 }
 
-// Without its own capability the routes answer like unregistered ones, to a
-// page that holds no account token too.
+// Without the capability the key routes answer like unregistered ones. A page
+// has no account to decide by before its key is read, so ingest is hidden only
+// by the kill switch and TestIssueBrowserErrors covers its refusal.
 func TestIssueBrowserErrorsNeedTheirCapability(t *testing.T) {
 	e := entityAPISetup(t)
 	if err := e.s.InstallCapabilityGate(); err != nil {
 		t.Fatal(err)
 	}
 	const keys = "/v1/apps/shop/issue-browser-keys"
-	for _, route := range [][2]string{{http.MethodGet, keys}, {http.MethodPost, keys}, {http.MethodDelete, keys + "/" + uuid.NewString()}, {http.MethodPost, browserIngestPath}} {
+	for _, route := range [][2]string{{http.MethodGet, keys}, {http.MethodPost, keys}, {http.MethodDelete, keys + "/" + uuid.NewString()}} {
 		assertUnregisteredRoute(t, e.do(t, route[0], route[1], nil, nil))
 	}
-	allow := true
-	e.s.SeedPlatformFlag(capabilityFlag(t, issuebrowser.Capability), platformflags.Definition{Enabled: true,
-		Rules: []platformflags.Rule{{ID: "browser-test", Accounts: []string{e.acct.ID}, Value: &allow}}})
-	if res := e.do(t, http.MethodPost, browserIngestPath, nil, nil); res.Code == http.StatusNotFound {
-		t.Fatalf("released ingest = %d %s", res.Code, res.Body)
-	}
+	e.s.SeedPlatformFlag(capabilityFlag(t, issuebrowser.Capability), platformflags.Definition{Enabled: false})
+	assertUnregisteredRoute(t, e.do(t, http.MethodPost, browserIngestPath, nil, nil))
 }

@@ -13200,6 +13200,10 @@ WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id):
 ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
+-- name: IssueFindBrowserEvent :one
+-- A page retries an event without naming a deployment, so the retry may
+-- resolve to a newer one.
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND event_id=sqlc.arg(event_id) AND browser ORDER BY received_at LIMIT 1;
 -- name: IssueInsertEvent :exec
 INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
 VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END,sqlc.arg(browser));

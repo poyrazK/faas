@@ -641,6 +641,7 @@ export type { CheckProfileRegressionRequest } from './models/CheckProfileRegress
 export type { CheckRouteRequirementsRequest } from './models/CheckRouteRequirementsRequest.js';
 export type { CheckStoredWorkflowPublicationRequest } from './models/CheckStoredWorkflowPublicationRequest.js';
 export type { CheckStoredWorkflowPublicationResponse } from './models/CheckStoredWorkflowPublicationResponse.js';
+export type { ChooseHostedAgentRunWinnerRequest } from './models/ChooseHostedAgentRunWinnerRequest.js';
 export type { ClaimAPIConsumerUsageStatementRequest } from './models/ClaimAPIConsumerUsageStatementRequest.js';
 export type { ClaimLinkResponse } from './models/ClaimLinkResponse.js';
 export type { ClearObsoleteReport } from './models/ClearObsoleteReport.js';

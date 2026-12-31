@@ -454,6 +454,30 @@ three times.
 | 32 | plain | 228–248 | 7–11 ms | 45–75 ms | 113–228 ms |
 | 32 | canary | 130–176 | 35–78 ms | 154–213 ms | 261–305 ms |
 
+### Many open streams
+
+`TestAIGatewayOpenStreams` holds Claude streams open on one gateway process,
+two for each Free account, then ends them all at once. It shows memory, which
+is what runs out first when many agents stream:
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_STREAMS=1000 FAAS_AI_STREAM_BODY_KB=32 \
+  go test ./pkg/outbound -run '^TestAIGatewayOpenStreams$' -v
+```
+
+On 2026-12-30, on a laptop with a pool of 2 connections and one text delta
+every 250 ms per stream:
+
+| Streams | Request | Memory, idle | Memory, at most | First byte p50 / p99 | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 for 40 s | 32 KB | 62 MB | 385 MB | 88 / 254 ms | no stream broke, all settled 0.9 s after they ended |
+| 1,000 for 15 s | 128 KB | 63 MB | 562 MB | 101 / 214 ms | the same, 0.4 s |
+| 1,000 for 15 s, `GOMEMLIMIT=400MiB` | 128 KB | 62 MB | 449 MB | 158 / 471 ms | the same, 0.8 s |
+| 2,000 for 15 s | 32 KB | 62 MB | 663 MB | 154 / 351 ms | the same, 3 s |
+
+The unit sets `GOMEMLIMIT=384MiB` and `MemoryMax=768M`, because a release runs
+two gateway processes side by side for a while.
+
 ## FaasAIGatewayOnlineEvaluationsFailing
 
 More than half of online evaluations (ADR 20261021171712) got no score for

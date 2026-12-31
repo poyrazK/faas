@@ -2250,6 +2250,10 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
+
 ### `issue_compound_alert_revision_conflict`
 
 HTTP 409 Conflict · Policy changed
@@ -5313,6 +5317,12 @@ See [Share a folder between sandbox sessions](sandbox-folders.md).
 HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `sandbox_previews_off`
 

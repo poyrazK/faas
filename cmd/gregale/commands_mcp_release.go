@@ -228,20 +228,21 @@ func mcpServingIngressReady(slug string, app api.AppResponse) error {
 }
 
 // precheckMCPServingIngress fails before any upload or build when the target
-// app already serves behind ingress the release would later refuse.
-func precheckMCPServingIngress(ctx context.Context, c *Client, slug string) error {
+// app already serves behind ingress the release would later refuse. It
+// returns the serving deployment, empty when nothing serves.
+func precheckMCPServingIngress(ctx context.Context, c *Client, slug string) (string, error) {
 	app, err := c.GetApp(ctx, slug)
 	if err != nil {
 		if isNotFound(err) {
-			return nil
+			return "", nil
 		}
-		return err
+		return "", err
 	}
 	serving, err := mcpServingDeployment(ctx, c, slug, "")
 	if err != nil || serving == "" {
-		return err
+		return "", err
 	}
-	return mcpServingIngressReady(slug, app)
+	return serving, mcpServingIngressReady(slug, app)
 }
 
 func mcpCandidatePreview(ctx context.Context, c *Client, id string, cfg mcphosting.Config) (string, error) {

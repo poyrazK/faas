@@ -1736,6 +1736,10 @@ func (r *server) SetReleaseGateEvidence(e state.ReleaseGateEvidenceStore) {
 func (r *server) StartDueScheduledReleases(ctx context.Context, now time.Time) {
 	r.startDueScheduledReleases(ctx, now)
 }
+func (r *server) ResumeProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
+	r.resumeProjectEnvironmentPromotion(p0, p1, p2)
+}
+
 func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.rollbackProjectEnvironmentPromotion(p0, p1, p2)
 }
@@ -3316,4 +3320,12 @@ func NewPromptRepositoryForTest(bindings interface {
 }, head func(context.Context, string, int64, string, string) (string, bool, error),
 	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
 	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
+}
+
+// WithWebAgentsForTest returns the fixture with agents for websites, over its
+// database. As in production they are set up before the routes, which they call.
+func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
+	e.s.configureWebAgents(e.pool)
+	e.h = e.s.handler()
+	return e
 }

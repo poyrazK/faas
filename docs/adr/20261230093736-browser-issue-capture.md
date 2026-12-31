@@ -18,24 +18,26 @@ Anyone who opens the page can read the key and send any event with it from a scr
 - It never names a customer. The user ID is shown on the occurrence and is not used for customer impact, which stays based on verified requests.
 - It cannot set its own fingerprint, request ID, trace ID or environment.
 - The response counts accepted and dropped events. It holds no issue ID, limit or usage number.
-- Draft fixes are refused for browser issues, because the evidence an agent would act on, with the source at hand, can be written by anyone. Explanations stay available: they open no pull request and already treat evidence as data.
+- Draft fixes are refused for browser issues, because the evidence an agent would act on, with the source at hand, can be written by anyone. That includes a fix from an earlier explanation that read a browser error, even if the browser issue has since been split out. Explanations stay available: they open no pull request and already treat evidence as data.
 
 ## Keys
 
 - `issue_browser_keys`: app, environment, name, the key, 1 to 10 allowed origins, last use, revocation. At most 10 active keys per app.
 - A key is `gib_` and 32 random bytes. It is public by design, so it is stored as it is and can be read again later.
 - The key does not expire: it is built into pages that may stay open for a long time. Revoking it stops it at once.
+- Cloning an environment leaves the keys with production.
 - `GET`, `POST` and `DELETE /v1/apps/{slug}/issue-browser-keys`; `gregale debug issue browser-key list|create|revoke`.
 
 ## Ingest
 
 `POST /v1/issue-events/browser` with `Authorization: Bearer gib_…` and 1 to 10 events in at most 64 KiB. The preflight allows any origin, and the `POST` checks the key's origins, as `/v1/events` does.
 
-- An event may name the deployment that built the page. It must belong to the key's app. Without one, the event is filed under the environment's live deployment, so a page left open across a release can be filed under the newer one.
+- An event may name the deployment that built the page. It must belong to the key's app. Without one, the event is filed under the environment's live deployment (in production, the one that has traffic), so a page left open across a release can be filed under the newer one.
 - An app without a live deployment gets `409`.
 - The server removes the query string and fragment from the page path, request paths and script addresses, whatever the package sent. It reads the browser's name and major version from `User-Agent` and stores only those.
+- An event ID is recorded once per app, so a retry after a new release went live does not count twice.
 - One bad event is dropped and counted, and the rest of the batch is kept.
-- A key sends at most 5 batches a second (burst 20) to each apid.
+- A key sends at most 5 batches a second (burst 20) to each apid. An address that sent many wrong keys can still use a valid one.
 
 ## Limits
 
