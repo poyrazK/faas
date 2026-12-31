@@ -101,12 +101,22 @@ func TestDeploymentsKeepTheVolumeVersionsTheyRead(t *testing.T) {
 	if _, err := s.DeleteSandboxNamedVolume(ctx, account, "models"); !errors.As(err, &inUse) || inUse.Apps != 1 {
 		t.Fatalf("delete a volume an app reads = %v", err)
 	}
-	// Deleting the app frees both.
-	exec(`UPDATE apps SET deleted_at=now() WHERE id=$1`, app)
+	// A deleted app keeps both while it can be restored.
+	exec(`UPDATE apps SET deleted_at=now(), delete_grace_until=now()+interval '1 day' WHERE id=$1`, app)
+	if got := superseded(); got[live] || got[old[0]] {
+		t.Fatalf("a restorable app lost versions: %v", got)
+	}
+	if marked, err := s.MarkSandboxNamedVolumeVersionDeleted(ctx, live); err != nil || marked {
+		t.Fatalf("marked a restorable app's version = %v, %v", marked, err)
+	}
+	if _, err := s.DeleteSandboxNamedVolume(ctx, account, "models"); !errors.As(err, &inUse) || inUse.Apps != 1 {
+		t.Fatalf("delete a volume a restorable app reads = %v", err)
+	}
+	exec(`UPDATE apps SET delete_grace_until=now()-interval '1 second' WHERE id=$1`, app)
 	if got := superseded(); !got[live] || !got[old[0]] {
 		t.Fatalf("a deleted app keeps versions: %v", got)
 	}
-	exec(`UPDATE apps SET deleted_at=NULL WHERE id=$1`, app)
+	exec(`UPDATE apps SET deleted_at=NULL, delete_grace_until=NULL WHERE id=$1`, app)
 	exec(`DELETE FROM deployments; DELETE FROM deployment_volume_attachments`)
 	exec(`INSERT INTO app_volume_attachments (app_id, volume_id, account_id, mount_path, position) VALUES ($1, $2, $3, '/data', 0)`, app, vol.ID, account)
 	if _, err := s.DeleteSandboxNamedVolume(ctx, account, "models"); !errors.As(err, &inUse) || inUse.Apps != 1 {

@@ -54,6 +54,13 @@ func (s *server) ApplyBridgeSettingsForTest(ctx context.Context, acct state.Acco
 	return p
 }
 
+// ApplyBridgeScopeForTest is ApplyBridgeSettingsForTest for a push that
+// deploys to the scope at once.
+func (s *server) ApplyBridgeScopeForTest(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, scope string) *api.Problem {
+	_, _, p := s.applyBridgeSourceSettings(ctx, acct, app, m, sourcePush{Scope: scope})
+	return p
+}
+
 // CaptureMailForTest replaces the mailer; the returned func lists what was
 // sent as "to: subject".
 func (s *server) CaptureMailForTest() func() []string {

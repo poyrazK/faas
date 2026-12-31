@@ -216,10 +216,7 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 	}
 	volumes, err := e.claimJobRunVolumes(ctx, runID)
 	if err != nil {
-		if errors.Is(err, errJobVolumeVersionGone) {
-			// It would never start; let the run settle.
-			_ = e.store.JobTaskCancel(ctx, runID, taskIndex)
-		}
+		e.settleRefusedJob(ctx, runID, taskIndex, err)
 		return JobWakeResult{}, err
 	}
 	// Jobs submitted to the control-plane fleet scheduler have no app row
@@ -1507,7 +1504,7 @@ func jobDispatchResult(err error) string {
 		return wire.JobDispatchAccountInactive
 	case errors.Is(err, ErrJobTaskAlreadyClaimed), errors.Is(err, ErrJobRetryBackoff),
 		errors.Is(err, ErrJobRunNotEligible), errors.Is(err, ErrJobNotActive), errors.Is(err, ErrJobImageNotReady),
-		errors.Is(err, errJobVolumeBusy), errors.Is(err, errJobVolumesPreparing):
+		errors.Is(err, errJobVolumeBusy), errors.Is(err, errJobVolumesPreparing), jobVolumeRefusal(err) != "":
 		return wire.JobDispatchNotReady
 	case isCapacityProblem(err), errors.Is(err, state.ErrNodeCapacity):
 		return wire.JobDispatchNodeCapacity

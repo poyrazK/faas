@@ -333,15 +333,51 @@ func (c *VolumeReadCache) budget(copies []volumeCopy) (int64, error) {
 	if err := os.MkdirAll(c.root, 0o700); err != nil { //nolint:forbidigo // a node-owned path.
 		return 0, fmt.Errorf("fcvm: volume read cache: %w", err)
 	}
+	// What the reserved downloads have written is already gone from the free
+	// space, and reserve counts each one whole.
+	held, err := c.downloaded()
+	if err != nil {
+		return 0, err
+	}
 	size, free, err := c.disk(c.root)
 	if err != nil {
 		return 0, fmt.Errorf("fcvm: volume read cache: free space: %w", err)
 	}
-	var held int64
 	for _, f := range copies {
 		held += f.bytes
 	}
 	return min(c.maxBytes, held+free-size/volumeReadCacheFreeShare), nil
+}
+
+// downloaded is the disk space of the running downloads' files.
+func (c *VolumeReadCache) downloaded() (int64, error) {
+	var bytes int64
+	for path := range c.reserved {
+		parts, err := filepath.Glob(path + volumeReadCachePart + "*")
+		if err != nil {
+			return 0, fmt.Errorf("fcvm: list volume downloads: %w", err)
+		}
+		for _, p := range parts {
+			info, err := os.Stat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return 0, fmt.Errorf("fcvm: volume download: %w", err)
+			}
+			bytes += diskBytes(info)
+		}
+	}
+	return bytes, nil
+}
+
+// diskBytes is the disk space a file takes: a volume is sparse, so its length
+// says nothing.
+func diskBytes(info os.FileInfo) int64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return st.Blocks * 512
+	}
+	return info.Size()
 }
 
 func diskSpace(path string) (size, free int64, err error) {
@@ -366,8 +402,7 @@ type volumeCopy struct {
 	info  os.FileInfo
 }
 
-// copies lists the whole copies with the disk space they take: a volume is
-// sparse, so its length says nothing.
+// copies lists the whole copies with the disk space they take.
 func (c *VolumeReadCache) copies() ([]volumeCopy, error) {
 	paths, err := filepath.Glob(filepath.Join(c.root, "*", "*.ext4"))
 	if err != nil {
@@ -382,11 +417,7 @@ func (c *VolumeReadCache) copies() ([]volumeCopy, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fcvm: volume copy: %w", err)
 		}
-		f := volumeCopy{path: p, bytes: info.Size(), used: info.ModTime(), info: info}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			f.bytes = st.Blocks * 512
-		}
-		out = append(out, f)
+		out = append(out, volumeCopy{path: p, bytes: diskBytes(info), used: info.ModTime(), info: info})
 	}
 	return out, nil
 }

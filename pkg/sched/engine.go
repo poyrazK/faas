@@ -549,6 +549,9 @@ type Engine struct {
 	// jobVolumes holds the volumes of job runs; nil: none.
 	jobVolumes    JobVolumeStore
 	jobVolumePins jobVolumePins
+	// deploymentVolumePins is the node a deployment's volumes are copied to
+	// after the nodes that had them were full.
+	deploymentVolumePins jobVolumePins
 
 	// publicAPIURL is this installation's public API, handed to workloads
 	// as GREGALE_API_URL (WithPublicAPIURL). Empty leaves the SDK default.
@@ -7280,7 +7283,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		RAMMB: app.RAMMB, VCPU: appVCPUs(app), CPUMillicores: primeStartupCPU, MaxConcurrency: app.MaxConcurrency,
 		BookedCPUMillicores: appCPUBookingMillicores(app),
 		PreferredNodeID:     app.NodeID,
-		PreferredNodeIDs:    volumeNodes(ctx),
+		VolumeNodeIDs:       volumeNodes(ctx),
 	}
 	primePlacementRequest, err = e.withStaticEgressPlacement(ctx, primePlacementRequest, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
 	if err != nil {
@@ -7316,6 +7319,9 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
 	}
 	if err != nil {
+		if e.copyVolumesElsewhere(ctx, primePlacementRequest, deploymentID, err) {
+			return fmt.Errorf("sched: prime: %w", errAppVolumesPreparing)
+		}
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")
 		}

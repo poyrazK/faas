@@ -219,3 +219,35 @@ func TestVolumeReadCacheLeavesDiskSpace(t *testing.T) {
 		t.Fatalf("the idle copy was not dropped for it: %v", err)
 	}
 }
+
+// What a running download wrote is gone from the free space already, so its
+// reservation is not counted against the space twice.
+func TestVolumeReadCacheCountsARunningDownloadOnce(t *testing.T) {
+	c, store := readCache(t, 4, "v1")
+	ctx := context.Background()
+	const chunk = 4 << 20
+	download := filepath.Join(c.root, "account", "large.ext4")
+	if err := os.MkdirAll(filepath.Dir(download), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(download+volumeReadCachePart, make([]byte, 8*chunk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.maxBytes = 1000 * chunk
+	c.reserved[download] = 10 * chunk
+	// 10 are kept free, 2 are left to download and v1 takes one.
+	free := int64(13 * chunk)
+	c.disk = func(string) (int64, int64, error) { return 100 * chunk, free, nil }
+	if _, err := c.Acquire(ctx, store, backupAccount, backupSandbox, "v1", "vm-1"); err != nil {
+		t.Fatalf("no room beside a running download: %v", err)
+	}
+	c.Release("vm-1")
+	path, _ := c.path(backupAccount, "v1")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	free = 12 * chunk
+	if _, err := c.Acquire(ctx, store, backupAccount, backupSandbox, "v1", "vm-2"); !errors.Is(err, ErrVolumeReadCacheFull) {
+		t.Fatalf("the download's own space was given away: %v", err)
+	}
+}

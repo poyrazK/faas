@@ -7,6 +7,7 @@ package main_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -129,12 +130,22 @@ func TestSandboxVolumeFolderUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// --delete is the consent a sync asks for before many deletes.
+	many := map[string]string{}
+	for i := range 60 {
+		many[fmt.Sprintf("app/stale/%d.txt", i)] = "old"
+	}
+	writeFiles(t, volume, many)
+	if out := run(0, "--delete"); !strings.Contains(out, "60 deleted") || f.published != 3 {
+		t.Fatalf("delete many: %q, %s", out, stderr)
+	}
+
 	// An upload that fails publishes nothing itself, closes the session and
 	// says how to go back.
 	writeFiles(t, local, map[string]string{"changed.txt": "newer"})
 	f.failNextPush.Store(true)
 	run(3)
-	if f.published != 2 || f.closed != 4 || !strings.Contains(stderr.String(), "rollback data --to ver-2") {
+	if f.published != 3 || f.closed != 5 || !strings.Contains(stderr.String(), "rollback data --to ver-2") {
 		t.Fatalf("failed upload: %d versions, %d closed, %s", f.published, f.closed, stderr)
 	}
 	if code := main.Run([]string{"sandbox", "volume", "file", "upload", "data", filepath.Join(local, "same.txt"), "/x", "--delete"}); code == 0 {

@@ -6698,14 +6698,15 @@ SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_s
 
 -- name: CountAppsOfSandboxNamedVolume :one
 -- Apps that attach the volume, or have a deployment that may still boot and
--- reads a version of it (ADR-20261228093500 §2).
+-- reads a version of it (ADR-20261228093500 §2). A deleted app counts while it
+-- can be restored.
 SELECT count(*)::bigint FROM (
  SELECT a.app_id FROM app_volume_attachments a JOIN apps p ON p.id=a.app_id
-  WHERE a.volume_id=sqlc.arg(volume_id)::text::uuid AND p.deleted_at IS NULL
+  WHERE a.volume_id=sqlc.arg(volume_id)::text::uuid AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
  UNION
  SELECT d.app_id FROM deployment_volume_attachments da
    JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
-  WHERE da.volume_id=sqlc.arg(volume_id)::text::uuid AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+  WHERE da.volume_id=sqlc.arg(volume_id)::text::uuid AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
     AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
       OR d.status='superseded' AND (SELECT count(*) FROM deployments n
            WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL
@@ -6942,15 +6943,16 @@ SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::t
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
                     WHERE c.version_id=x.id AND k.deleted_at IS NULL)
-   -- An app asked for it by ID and may deploy with it again.
+   -- An app asked for it by ID and may deploy with it again. A deleted app
+   -- counts here and below while it can be restored.
    AND NOT EXISTS (SELECT 1 FROM app_volume_attachments av JOIN apps p ON p.id=av.app_id
-                    WHERE av.version_id=x.id AND p.deleted_at IS NULL)
+                    WHERE av.version_id=x.id AND (p.deleted_at IS NULL OR p.delete_grace_until > now()))
    -- A deployment that may still boot reads it: one not yet over, or one of
    -- its app's newest superseded ones, which a rollback serves again
    -- (ADR-20261228093500 §2).
    AND NOT EXISTS (SELECT 1 FROM deployment_volume_attachments da
                      JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
-                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
                       AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
                         OR d.status='superseded' AND (SELECT count(*) FROM deployments n
                              WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL
@@ -6981,15 +6983,16 @@ UPDATE sandbox_named_volume_versions x SET state='deleted', deleted_at=now()
    AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
    AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
                     WHERE c.version_id=x.id AND k.deleted_at IS NULL)
-   -- An app asked for it by ID and may deploy with it again.
+   -- An app asked for it by ID and may deploy with it again. A deleted app
+   -- counts here and below while it can be restored.
    AND NOT EXISTS (SELECT 1 FROM app_volume_attachments av JOIN apps p ON p.id=av.app_id
-                    WHERE av.version_id=x.id AND p.deleted_at IS NULL)
+                    WHERE av.version_id=x.id AND (p.deleted_at IS NULL OR p.delete_grace_until > now()))
    -- A deployment that may still boot reads it: one not yet over, or one of
    -- its app's newest superseded ones, which a rollback serves again
    -- (ADR-20261228093500 §2).
    AND NOT EXISTS (SELECT 1 FROM deployment_volume_attachments da
                      JOIN deployments d ON d.id=da.deployment_id JOIN apps p ON p.id=d.app_id
-                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+                    WHERE da.version_id=x.id AND d.deleted_at IS NULL AND (p.deleted_at IS NULL OR p.delete_grace_until > now())
                       AND (d.status NOT IN ('superseded', 'failed', 'cancelled')
                         OR d.status='superseded' AND (SELECT count(*) FROM deployments n
                              WHERE n.app_id=d.app_id AND n.scope=d.scope AND n.status='superseded' AND n.deleted_at IS NULL

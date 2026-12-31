@@ -34,6 +34,10 @@ var (
 	// errJobVolumeVersionGone: the version was deleted after the run ended,
 	// and the run was opened again.
 	errJobVolumeVersionGone = errors.New("sched: a volume version the run reads was deleted")
+	// errJobVolumeDeleted: the volume a retried run writes was deleted.
+	errJobVolumeDeleted = errors.New("sched: the volume the job writes was deleted")
+	// errJobVolumeUnsaved: only one node has the last writer's last writes.
+	errJobVolumeUnsaved = errors.New("sched: the volume the job writes has unsaved writes")
 	// errJobVolumeLost: the node has no copy to publish any more.
 	errJobVolumeLost = errors.New("sched: the node no longer has the volume the job wrote")
 	// errJobVolumeAttemptEnded: the attempt lost its task or its run ended
@@ -140,6 +144,10 @@ func (e *Engine) claimJobRunVolumes(ctx context.Context, runID string) ([]JobVmm
 			switch {
 			case errors.Is(err, agentstore.ErrNamedVolumeInUse), errors.Is(err, agentstore.ErrNamedVolumeCopying), errors.Is(err, agentstore.ErrNamedVolumeUploading):
 				return nil, fmt.Errorf("%w: %w", errJobVolumeBusy, err)
+			case errors.Is(err, agentstore.ErrNamedVolumeNotFound):
+				return nil, fmt.Errorf("%w: volume %s", errJobVolumeDeleted, v.Name)
+			case errors.Is(err, agentstore.ErrNamedVolumeUnsaved):
+				return nil, fmt.Errorf("%w: volume %s", errJobVolumeUnsaved, v.Name)
 			case err != nil:
 				return nil, fmt.Errorf("sched: take volume %s for job run %s: %w", v.VolumeID, runID, err)
 			}
@@ -149,6 +157,38 @@ func (e *Engine) claimJobRunVolumes(ctx context.Context, runID string) ([]JobVmm
 		out = append(out, JobVmmVolume{VolumeID: v.VolumeID, VersionID: version, MountPath: v.MountPath, Write: v.Writes(), SizeGB: v.SizeGB})
 	}
 	return out, nil
+}
+
+// jobVolumeRefusal tells the customer why a task can never start with its
+// volumes as they are; empty for any other error.
+func jobVolumeRefusal(err error) string {
+	switch {
+	case errors.Is(err, errJobVolumeVersionGone):
+		return "A volume version this run reads was deleted. Start a new run to read the newest version."
+	case errors.Is(err, errJobVolumeDeleted):
+		return "The volume this run writes was deleted. Attach another volume to the job and start a new run."
+	case errors.Is(err, errJobVolumeUnsaved):
+		return "The volume this run writes has a sandbox's last writes that are not stored in a version, and a job would write over them. " +
+			"Start a sandbox that attaches the volume read-write and close it to store them, or roll the volume back to a version to give them up. Then start the job again."
+	}
+	return ""
+}
+
+// settleRefusedJob ends a queued task whose volumes keep it from ever
+// starting.
+func (e *Engine) settleRefusedJob(ctx context.Context, runID string, taskIndex int, cause error) {
+	reason := jobVolumeRefusal(cause)
+	if reason == "" {
+		return
+	}
+	err := e.store.JobTaskMarkTerminal(ctx, runID, taskIndex, "failed", 1, "user_error", reason, e.clockNow())
+	if errors.Is(err, state.ErrOperationStaleAttempt) {
+		// A customer operation's task settles only by its claim or a cancel.
+		err = e.store.JobTaskCancel(ctx, runID, taskIndex)
+	}
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		e.log.Warn("sched: could not end a job task its volumes refuse", "run", runID, "task", taskIndex, "err", err)
+	}
 }
 
 // placeJob chooses the task's node. One that attaches volumes goes to a node

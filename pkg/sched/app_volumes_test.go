@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -85,6 +88,104 @@ func TestPrepareDeploymentVolumes(t *testing.T) {
 		})
 	}
 }
+
+// The prime boots only where the copies are: a boot elsewhere waits for the
+// download, or fails where there is no room for it.
+func TestPlacementKeepsToTheVolumesNodes(t *testing.T) {
+	nodes := []state.ComputeNode{
+		{ID: "owner", Active: true, AdmissionCeilingMB: 4096, VCPUBudget: 160, VPCPUs: 8},
+		{ID: "copy", Active: true, AdmissionCeilingMB: 4096, VCPUBudget: 160, VPCPUs: 8},
+	}
+	r := sched.Request{AppID: "app", Plan: api.PlanPro, RAMMB: 1024, VCPU: 1, PreferredNodeID: "owner", VolumeNodeIDs: []string{"copy"}}
+	p, err := sched.ChoosePlacement(nodes, map[string]int64{"copy": 2048}, nil, r)
+	if err != nil || p.NodeID != "copy" {
+		t.Fatalf("placed on %q, %v", p.NodeID, err)
+	}
+	if p, err := sched.ChoosePlacement(nodes, map[string]int64{"copy": 4096}, nil, r); err == nil {
+		t.Fatalf("placed on %s, without the volumes", p.NodeID)
+	}
+}
+
+// A full node with the copies does not hold the deployment: the next try
+// copies them to one with room.
+func TestPrimeCopiesVolumesWhereThereIsRoom(t *testing.T) {
+	ctx := t.Context()
+	s := rolloutRecoveryStore(t, "memory")
+	app, d := primeAttemptWorker(t, s)
+	full, err := s.UpsertComputeNode(ctx, state.ComputeNode{ID: uuid.NewString(), Name: "full", TargetURL: "unix:///full", Active: true, AdmissionCeilingMB: 16, VCPUBudget: 160, VPCPUs: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmm := &volumeNodesVMM{FakeVMM: &sched.FakeVMM{}, answer: func(node string) error {
+		if node == full.ID || node == full.Name {
+			return nil
+		}
+		return context.DeadlineExceeded
+	}}
+	e := sched.XNewEngine(t, s, vmm, &sched.FakeNotifier{}, "1.10.0").WithDeploymentVolumes(deploymentVolumes{{VolumeID: "volume", VersionID: "version", MountPath: "/models"}})
+	if err := e.PrimeWithVolumes(ctx, app.ID, d.ID); !errors.Is(err, sched.ErrAppVolumesPreparing) {
+		t.Fatalf("prime beside a full node = %v", err)
+	}
+	vmm.answer = func(string) error { return nil }
+	vmm.asked = nil
+	nodes, err := e.PrepareDeploymentVolumes(ctx, app.ID, d.ID)
+	if err != nil || len(nodes) != 1 || nodes[0] == full.ID {
+		t.Fatalf("then asks %v for the volumes, ready on %v, %v", vmm.asked, nodes, err)
+	}
+}
+
+// A long copy is waited for outside the prime slots, and the deployment is
+// primed when it ends.
+func TestPrimeSlotsAreFreeWhileVolumesAreCopied(t *testing.T) {
+	s := rolloutRecoveryStore(t, "memory")
+	vols := deploymentVolumes{{VolumeID: "volume", VersionID: "version", MountPath: "/models"}}
+	copied := make(chan struct{})
+	vmm := &waitingVMM{FakeVMM: &sched.FakeVMM{}, copied: copied}
+	e := sched.XNewEngine(t, s, vmm, &sched.FakeNotifier{}, "1.10.0").WithDeploymentVolumes(vols)
+	l := sched.NewLoop(nil, e, sched.TestLog())
+	app, d := primeAttemptWorker(t, s)
+	if got := l.DispatchPrime(t.Context(), app.ID, d.ID); got != "queued" {
+		t.Fatalf("first prime %s", got)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for l.InFlight("prime") > 0 || l.InFlight("prime_volumes") != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("primes %d, waits %d", l.InFlight("prime"), l.InFlight("prime_volumes"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if vmm.booted() != 0 {
+		t.Fatal("booted without its volumes")
+	}
+	close(copied)
+	l.WaitPrimes()
+	if vmm.booted() == 0 {
+		t.Fatal("the deployment was not primed once its volumes were copied")
+	}
+}
+
+// waitingVMM has the volumes once copied is closed.
+type waitingVMM struct {
+	*sched.FakeVMM
+	copied chan struct{}
+	boots  atomic.Int32
+}
+
+func (v *waitingVMM) PrepareAppVolumes(ctx context.Context, _, _ string, _ []agentstore.DeploymentVolume) error {
+	select {
+	case <-v.copied:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (v *waitingVMM) CreateColdBoot(ctx context.Context, node, instance string, app sched.AppSpec) (*sched.WakeOutcome, error) {
+	v.boots.Add(1)
+	return v.FakeVMM.CreateColdBoot(ctx, node, instance, app)
+}
+
+func (v *waitingVMM) booted() int { return int(v.boots.Load()) }
 
 func TestFinishFailedPrimeWaitsForVolumes(t *testing.T) {
 	for _, tc := range []struct {

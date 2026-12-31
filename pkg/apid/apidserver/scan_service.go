@@ -1334,7 +1334,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				continue
 			}
 			settings.baselineDeploymentID = baseline.ID
-			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, &settings); problem != nil {
+			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, environment, &settings); problem != nil {
 				_ = os.Remove(staged)
 				if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
 					s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)

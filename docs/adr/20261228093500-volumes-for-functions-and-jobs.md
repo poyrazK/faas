@@ -80,6 +80,10 @@ its versions.
   replaced in its scope names it. It is billed as stored bytes. A rollback further back is
   refused with `volume_version_gone`.
 - **Deleting a volume** is refused while such a deployment or a job names it.
+- **A deleted app** counts in both rules while it can still be restored, so a
+  restore finds its data.
+- **Only production settings.** A deploy to another environment does not change
+  the app's volumes; it reads the ones production has.
 
 ### 3. Copies on the nodes
 
@@ -100,7 +104,10 @@ its versions.
   field it does not know, and would end the VM on a downgrade.
 - **Placement.** Before a deployment's first boot schedd has up to two nodes
   make the copies, and the deployment is ready only once the node that takes its
-  snapshot has them. Later wakes go where they went before: to the nodes with
+  snapshot has them. That first boot goes only to a node with the copies. When
+  those nodes are full, another one makes them first. A wait of more than two
+  seconds leaves the scheduler's boot slots, so one large volume does not hold up
+  other deployments. Later wakes go where they went before: to the nodes with
   the snapshot or the last warm instance, which are the ones with the copies. A
   wake on another node waits for the download, so the 350 ms restore target
   covers nodes that hold the copy.
@@ -123,6 +130,9 @@ ordinary wake.
   and keeps it until it ends, so its retries write in turn with nobody else.
   While a session, another run or an upload has the volume, the run stays queued
   and is tried again every few seconds. Files keep the owner the job gave them.
+- **Unsaved session writes.** A run does not take a volume while a sandbox still
+  has writes to it that are not saved: a new version would drop them. The run
+  fails and says so. A run whose version was deleted fails in the same way.
 - **All or nothing.** The task writes a private clone of the newest version. When
   it exits 0, guest-init flushes and unmounts the volume and then reports the
   exit. schedd stops the VM, vmmd stores the clone as a new version, and only

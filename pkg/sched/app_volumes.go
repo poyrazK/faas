@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,6 +28,19 @@ var (
 	// errAppVolumesUnsupported is an older vmmd, or a node whose cache is off.
 	errAppVolumesUnsupported = errors.New("sched: the node boots no app with volumes")
 	errAppVolumesNoRoom      = errors.New("sched: the node has no room for the deployment's volumes")
+)
+
+const (
+	// volumeNodesReadyWait is how long a prime, which holds a prime slot,
+	// waits for a node to say it has the volumes. A longer copy is waited
+	// for outside the slot (awaitDeploymentVolumes).
+	volumeNodesReadyWait = 2 * time.Second
+	// volumeNodesGrace is what the first node that has them waits for others.
+	volumeNodesGrace = 200 * time.Millisecond
+	// volumesPrimeRetry spaces the tries to prime after the copy, while the
+	// prime that asked for it still ends.
+	volumesPrimeRetry = 250 * time.Millisecond
+	volumesPrimeTries = 8
 )
 
 // DeploymentVolumeReader lists the volume versions a deployment reads, in
@@ -67,9 +81,10 @@ func volumeNodes(ctx context.Context) []string {
 }
 
 // prepareDeploymentVolumes copies what the deployment reads to its app's node
-// and others, api.AppVolumeCopyNodes in all, and returns as soon as one has
-// it. The ctx it returns tells Prime which.
-func (e *Engine) prepareDeploymentVolumes(ctx context.Context, appID, deploymentID string) (context.Context, error) {
+// and others, api.AppVolumeCopyNodes in all, and waits up to wait for one to
+// have it. A node goes on copying after the wait. The ctx it returns tells
+// Prime which nodes have it.
+func (e *Engine) prepareDeploymentVolumes(ctx context.Context, appID, deploymentID string, wait time.Duration) (context.Context, error) {
 	vols, err := e.deploymentVolumes(ctx, deploymentID)
 	if err != nil || len(vols) == 0 {
 		return ctx, err
@@ -94,10 +109,9 @@ func (e *Engine) prepareDeploymentVolumes(ctx context.Context, appID, deployment
 		ids = append(ids, n.ID)
 	}
 	slices.Sort(ids)
-	if i := slices.Index(ids, app.NodeID); i > 0 {
-		ids[0], ids[i] = ids[i], ids[0]
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, api.AppVolumePrimeWait)
+	pin := e.deploymentVolumePins.get(deploymentID)
+	ids = nodesFirst(ids, pin, app.NodeID)
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	type answer struct {
 		node string
@@ -108,14 +122,26 @@ func (e *Engine) prepareDeploymentVolumes(ctx context.Context, appID, deployment
 		answers <- answer{node, preparer.PrepareAppVolumes(waitCtx, e.nodeForRoute(node), app.AccountID, vols)}
 	}
 	asked := min(len(ids), api.AppVolumeCopyNodes)
+	if len(ids) > 0 && ids[0] == pin {
+		asked = 1 // the others have the volumes but no room for the app
+	}
 	for _, id := range ids[:asked] {
 		go ask(id)
 	}
 	failed, pending := errAppVolumesUnsupported, false
+	var ready []string
+	var others <-chan time.Time
 	for pendingAnswers := asked; pendingAnswers > 0; pendingAnswers-- {
-		a := <-answers
+		var a answer
+		select {
+		case a = <-answers:
+		case <-others:
+			return context.WithValue(ctx, volumeNodesKey{}, ready), nil
+		}
 		if a.err == nil {
-			return context.WithValue(ctx, volumeNodesKey{}, []string{a.node}), nil
+			// Another node that has the copies too says so at once.
+			ready, others = append(ready, a.node), time.After(volumeNodesGrace)
+			continue
 		}
 		e.log.Info("sched: volumes not on node yet", "deployment", deploymentID, "node", a.node, "err", a.err)
 		switch {
@@ -133,10 +159,43 @@ func (e *Engine) prepareDeploymentVolumes(ctx context.Context, appID, deployment
 			pending = true
 		}
 	}
-	if pending || len(ids) == 0 {
+	switch {
+	case len(ready) > 0:
+		return context.WithValue(ctx, volumeNodesKey{}, ready), nil
+	case pending || len(ids) == 0:
 		return ctx, errAppVolumesPreparing
 	}
 	return ctx, volumesNotPlaced(failed)
+}
+
+// nodesFirst moves the named nodes, those of ids, to the front in order.
+func nodesFirst(ids []string, first ...string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range append(first, ids...) {
+		if slices.Contains(ids, id) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// copyVolumesElsewhere reports whether a prime refused because the nodes with
+// its volumes are full can go to another node, and has the next
+// prepareDeploymentVolumes copy them there. Prime recovery makes that one, so
+// a fleet that stays full is asked once a minute.
+func (e *Engine) copyVolumesElsewhere(ctx context.Context, r Request, deploymentID string, placeErr error) bool {
+	if len(r.VolumeNodeIDs) == 0 || !isCapacityProblem(placeErr) && !errors.Is(placeErr, state.ErrNodeCapacity) {
+		return false
+	}
+	r.ExcludeNodeIDs = append(slices.Clone(r.ExcludeNodeIDs), r.VolumeNodeIDs...)
+	r.VolumeNodeIDs = nil
+	p, err := e.choosePlacementLocked(ctx, r)
+	if err != nil {
+		return false
+	}
+	e.log.Info("sched: nodes with the deployment's volumes are full; copying them to another", "deployment", deploymentID, "node", p.NodeID)
+	e.deploymentVolumePins.set(deploymentID, p.NodeID)
+	return true
 }
 
 // volumesNotPlaced is the deployment's failure when no node can hold what
@@ -160,6 +219,31 @@ func (e *Engine) primeAwaitsVolumes(ctx context.Context, deploymentID string, ca
 		return false
 	}
 	return e.clockNow().Sub(*stage.CurrentStartedAt) < api.AppVolumePrepareMaxWait
+}
+
+// awaitDeploymentVolumes waits outside the prime slots for a node to have the
+// deployment's volumes, then primes it. Dropped or timed out, prime recovery
+// asks again.
+func (l *Loop) awaitDeploymentVolumes(ctx context.Context, appID, deploymentID string) {
+	key := appID + "\x00" + deploymentID
+	l.submitWork(workPrimeVolumes, key, func() {
+		if _, err := l.engine.prepareDeploymentVolumes(ctx, appID, deploymentID, api.AppVolumePrimeWait); err != nil {
+			if !errors.Is(err, errAppVolumesPreparing) {
+				l.finishFailedPrime(ctx, appID, deploymentID, 0, err)
+			}
+			return
+		}
+		for range volumesPrimeTries {
+			if l.dispatchPrime(ctx, appID, deploymentID) != "coalesced" {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(volumesPrimeRetry):
+			}
+		}
+	})
 }
 
 func appVolumesToProto(vols []agentstore.DeploymentVolume) []*vmmdpb.AppVolume {

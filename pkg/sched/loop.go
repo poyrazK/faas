@@ -2302,8 +2302,8 @@ func (l *Loop) workPool() *workPool {
 
 // submitWork hands one task to the pool. Thin wrapper so every call site
 // reads the same and the nil-Loop case stays impossible.
-func (l *Loop) submitWork(kind workKind, key string, fn func()) {
-	l.workPool().submit(kind, key, fn)
+func (l *Loop) submitWork(kind workKind, key string, fn func()) string {
+	return l.workPool().submit(kind, key, fn)
 }
 
 // dispatchPrime runs Engine.Prime off the loop's select goroutine.
@@ -2334,10 +2334,14 @@ func (l *Loop) submitWork(kind workKind, key string, fn func()) {
 // bounded by SnapshotTimeout + the cold-boot budget.
 // Durable replay can race a still-running LISTEN delivery, so a deployment
 // already in flight is coalesced before it consumes another prime slot.
-func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
-	l.submitWork(workPrime, appID+"\x00"+deploymentID, func() {
-		ctx, err := l.engine.prepareDeploymentVolumes(ctx, appID, deploymentID)
+func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) string {
+	return l.submitWork(workPrime, appID+"\x00"+deploymentID, func() {
+		ctx, err := l.engine.prepareDeploymentVolumes(ctx, appID, deploymentID, volumeNodesReadyWait)
 		if err != nil {
+			if l.engine.primeAwaitsVolumes(ctx, deploymentID, err) {
+				l.awaitDeploymentVolumes(ctx, appID, deploymentID)
+				return
+			}
 			l.finishFailedPrime(ctx, appID, deploymentID, 0, err)
 			return
 		}

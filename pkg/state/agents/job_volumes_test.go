@@ -146,9 +146,18 @@ func TestJobRunVolumes(t *testing.T) {
 		t.Fatalf("versions = %+v, %v", got, err)
 	}
 
-	// The lease ends with the run, and the next writer starts from its output.
+	// The lease ends with the run, and the next writer starts from its output,
+	// unless a sandbox's last writes never reached a version.
 	exec(`UPDATE job_tasks SET status='succeeded' WHERE run_id=$1`, first)
 	exec(`UPDATE job_runs SET aggregate_status='succeeded' WHERE id=$1`, first)
+	exec(`UPDATE sandbox_named_volumes SET unsaved_writes=true WHERE id=$1`, out.ID)
+	if _, err := s.TakeJobVolumeWriter(ctx, second, out.ID); !errors.Is(err, agents.ErrNamedVolumeUnsaved) {
+		t.Fatalf("a job writes over unsaved writes = %v", err)
+	}
+	if v, err := s.SandboxNamedVolume(ctx, account, "out"); err != nil || v.WriterJobRunID != "" {
+		t.Fatalf("the refused run kept the lease: %+v, %v", v, err)
+	}
+	exec(`UPDATE sandbox_named_volumes SET unsaved_writes=false WHERE id=$1`, out.ID)
 	if base, err := s.TakeJobVolumeWriter(ctx, second, out.ID); err != nil || base != v1.VersionID {
 		t.Fatalf("the next writer = %q, %v", base, err)
 	}

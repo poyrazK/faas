@@ -399,7 +399,7 @@ func ErrSandboxVolumeUsedByJobs(volume string, jobs int) *Problem {
 // that a deployment they can still roll back to reads.
 func ErrSandboxVolumeReadByApps(volume string, apps int) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
-		fmt.Sprintf("sandbox volume %q is read by %d app(s); remove it from them and deploy, or delete them. An app's last %d replaced deployments also keep the volumes they read",
+		fmt.Sprintf("sandbox volume %q is read by %d app(s); remove it from them and deploy, or delete them. An app's last %d replaced deployments also keep the volumes they read, and so does a deleted app until it can no longer be restored",
 			volume, apps, AppVolumeRollbackDeploymentsKept))
 }
 

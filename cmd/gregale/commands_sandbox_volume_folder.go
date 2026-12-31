@@ -70,7 +70,9 @@ func uploadSandboxVolumeFolder(name, local, remote string, deleteExtra bool, wai
 	var report sandboxSyncReport
 	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: d.o.sync.ID, Local: local, Rel: path.Join(sandboxVolumeUploadMount, remote),
 		Direction: wsync.DirectionPush, OnConflict: wsync.OnConflictLocal, Quiet: true, Report: &report,
-		Volume: &sandboxVolumeSync{MaxBytes: int64(before.SizeGB) << 30, Delete: deleteExtra}})
+		// --delete asks for them, and the version before the upload has the files.
+		AllowDeletes: deleteExtra,
+		Volume:       &sandboxVolumeSync{MaxBytes: int64(before.SizeGB) << 30, Delete: deleteExtra}})
 	changed := report.Pushed.Written+report.Pushed.Deleted > 0 || len(report.Planned) > 0
 	after := before
 	if code == 0 && report.Applied && changed {

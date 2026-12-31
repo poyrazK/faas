@@ -493,7 +493,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		return staged, problem
 	}
 	staged.bindingIDs = bindingIDs
-	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, deploymentScope, &staged); problem != nil {
 		return staged, problem
 	}
 	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
@@ -994,7 +994,7 @@ func sourceRefEventSubscriptionProblem(err error) *api.Problem {
 // deploys apply them per service (ADR-20261104221217), since a project
 // service's own gregale.yaml was otherwise ignored. staged records each change
 // so rollbackSourceRefManifest can undo it.
-func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged) *api.Problem {
+func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, scope string, staged *sourceRefManifestStaged) *api.Problem {
 	if m.RetryPolicy != nil {
 		desiredDTO := retryPolicyDTOFromManifest(m.RetryPolicy)
 		desired, retryProblem := marshalAppRetryPolicy(desiredDTO)
@@ -1062,6 +1062,11 @@ func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Acc
 			return problem
 		}
 	}
+	// Every environment of the app reads the same volumes, so only a
+	// production deploy changes them.
+	if !reconcileProductionEnvironment(scope) {
+		return nil
+	}
 	return s.applySourceVolumes(ctx, acct, app, m.Volumes, staged)
 }
 
@@ -1082,7 +1087,7 @@ func (s *server) applyBridgeSourceSettings(ctx context.Context, acct state.Accou
 			s.log.Warn("apid: roll back GitHub deploy settings", "app_id", app.ID, "err", err)
 		}
 	}
-	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, push.Scope, &staged); problem != nil {
 		undo(context.WithoutCancel(ctx))
 		return app, func(context.Context) {}, problem
 	}

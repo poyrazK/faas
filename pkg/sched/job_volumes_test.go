@@ -142,13 +142,15 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 		takeErr, prepareErr error
 		gone                bool
 		want                error
-		status              string
+		status, reason      string
 	}{
 		{name: "writer elsewhere", takeErr: agentstore.ErrNamedVolumeInUse, want: sched.ErrJobVolumeBusy, status: "queued"},
 		{name: "being copied", prepareErr: context.DeadlineExceeded, want: sched.ErrJobVolumesPreparing, status: "queued"},
 		{name: "no room", prepareErr: sched.ErrAppVolumesNoRoom, want: sched.ErrJobVolumesNotPlaced, status: "queued"},
 		{name: "old vmmd", prepareErr: sched.ErrAppVolumesUnsupported, want: sched.ErrJobVolumesNotPlaced, status: "queued"},
-		{name: "version deleted", gone: true, status: "cancelled"},
+		{name: "version deleted", gone: true, status: "failed", reason: "version this run reads was deleted"},
+		{name: "written volume deleted", takeErr: agentstore.ErrNamedVolumeNotFound, status: "failed", reason: "volume this run writes was deleted"},
+		{name: "unsaved writes", takeErr: agentstore.ErrNamedVolumeUnsaved, status: "failed", reason: "not stored in a version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := state.NewMemStore()
@@ -165,6 +167,9 @@ func TestJobWaitsForItsVolumes(t *testing.T) {
 			task, err := store.JobTaskGet(t.Context(), run.ID, 0)
 			if err != nil || task.Status != tc.status || task.InstanceID != nil || f.boot.InstanceID != "" {
 				t.Fatalf("task %+v, %v; booted %q", task, err, f.boot.InstanceID)
+			}
+			if tc.reason != "" && (task.ErrorMessage == nil || !strings.Contains(*task.ErrorMessage, tc.reason)) {
+				t.Fatalf("the customer reads %v, want %q", task.ErrorMessage, tc.reason)
 			}
 			if tc.status == "queued" && (task.NextAttemptAt == nil || !task.NextAttemptAt.After(time.Now())) {
 				t.Fatalf("the task is tried again at %v", task.NextAttemptAt)

@@ -127,7 +127,8 @@ func (s *Store) JobRunVolumes(ctx context.Context, runID string) ([]JobRunVolume
 // TakeJobVolumeWriter gives the run the volume's writer lease and returns the
 // version its next attempt writes over, "" for an empty volume. A run that has
 // the lease keeps it. ErrNamedVolumeInUse, ErrNamedVolumeCopying and
-// ErrNamedVolumeUploading pass with time.
+// ErrNamedVolumeUploading pass with time. ErrNamedVolumeUnsaved does not: a
+// run on another node would write over what only the last writer's node has.
 func (s *Store) TakeJobVolumeWriter(ctx context.Context, runID, volumeID string) (base string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		run, err := s.q.LockJobRunForVolumeWrite(ctx, tx, runID)
@@ -153,6 +154,9 @@ func (s *Store) TakeJobVolumeWriter(ctx context.Context, runID, volumeID string)
 		}
 		if n == 0 {
 			return writtenNow(vol)
+		}
+		if vol.UnsavedWrites {
+			return ErrNamedVolumeUnsaved
 		}
 		base = vol.LatestVersionID
 		if err := s.q.SetJobRunVolumeBase(ctx, tx, sqlc.SetJobRunVolumeBaseParams{RunID: runID, VolumeID: vol.ID, VersionID: base}); err != nil {

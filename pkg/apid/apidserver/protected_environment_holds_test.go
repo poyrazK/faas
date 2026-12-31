@@ -25,6 +25,7 @@ type heldServer interface {
 	ApprovalTrafficProblemForTest(context.Context, state.App, state.Deployment) *api.Problem
 	StageHeldManifestForTest(*http.Request, state.Account, state.App, *gregalemanifest.Manifest) (bool, *api.Problem)
 	ApplyBridgeSettingsForTest(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) *api.Problem
+	ApplyBridgeScopeForTest(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) *api.Problem
 	CaptureMailForTest() func() []string
 	AnnounceHeldForTest(context.Context, state.App, state.DeploymentHoldResult)
 	RecordEnvironmentDecisionForTest(context.Context, state.Account, state.EnvironmentChange, string, bool)
@@ -295,6 +296,18 @@ func TestHeldDeployRefusesManifestSettingChanges(t *testing.T) {
 	}
 	if p := f.srv.ApplyBridgeSettingsForTest(ctx, owner, app, retry(5), ""); p != nil || retryPolicy() == applied {
 		t.Fatalf("direct push = %+v, retry policy %s", p, retryPolicy())
+	}
+
+	// Every environment reads the app's volumes, so a push to another one
+	// leaves them alone; they are off here, so touching them is refused.
+	volumes := &gregalemanifest.Manifest{Volumes: []gregalemanifest.VolumeMount{{Volume: "models", Path: "/models"}}}
+	if p := f.srv.ApplyBridgeScopeForTest(ctx, owner, app, volumes, "staging"); p != nil {
+		t.Fatalf("staging push touched the app's volumes: %+v", p)
+	}
+	for _, scope := range []string{"", state.DefaultEnvScope} {
+		if p := f.srv.ApplyBridgeScopeForTest(ctx, owner, app, volumes, scope); p == nil || p.Code != api.CodeAppVolumesUnavailable {
+			t.Fatalf("production push (scope %q) = %+v", scope, p)
+		}
 	}
 }
 
