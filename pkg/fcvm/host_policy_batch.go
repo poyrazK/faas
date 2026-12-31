@@ -16,7 +16,6 @@ import (
 const hostRenderTimeout = 30 * time.Second
 
 type hostRenderBatch struct {
-	ctx   context.Context //nolint:containedctx // the first caller's values, without its cancellation.
 	force bool
 	load  func(ctx context.Context, force bool) error
 	done  chan struct{}
@@ -39,13 +38,14 @@ func (b *hostRenderBatches) run(ctx context.Context, force bool, load func(ctx c
 	b.mu.Lock()
 	batch := b.next
 	if batch == nil {
-		batch = &hostRenderBatch{ctx: context.WithoutCancel(ctx), load: load, done: make(chan struct{})}
+		batch = &hostRenderBatch{load: load, done: make(chan struct{})}
 		b.next = batch
 	}
 	batch.force = batch.force || force
 	if !b.running {
 		b.running = true
-		go b.drain()
+		// The loads outlive this caller: others may wait for them.
+		go b.drain(context.WithoutCancel(ctx))
 	}
 	b.mu.Unlock()
 	select {
@@ -56,7 +56,7 @@ func (b *hostRenderBatches) run(ctx context.Context, force bool, load func(ctx c
 	}
 }
 
-func (b *hostRenderBatches) drain() {
+func (b *hostRenderBatches) drain(ctx context.Context) {
 	for {
 		b.mu.Lock()
 		batch := b.next
@@ -67,13 +67,13 @@ func (b *hostRenderBatches) drain() {
 			return
 		}
 		b.mu.Unlock()
-		batch.run()
+		batch.run(ctx)
 	}
 }
 
-func (b *hostRenderBatch) run() {
+func (b *hostRenderBatch) run(ctx context.Context) {
 	defer close(b.done)
-	ctx, cancel := context.WithTimeout(b.ctx, hostRenderTimeout)
+	ctx, cancel := context.WithTimeout(ctx, hostRenderTimeout)
 	defer cancel()
 	b.err = b.load(ctx, b.force)
 }
