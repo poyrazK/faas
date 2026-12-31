@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 
 	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
@@ -77,7 +78,10 @@ func routingWake(t Target) string {
 // node's forwardd.
 type forwarddClient struct {
 	vmmdpb.VmmdClient
-	fwd    forwardpb.ForwarderClient
+	fwd forwardpb.ForwarderClient
+	// fwdConn and vmmdConn carry fwd and VmmdClient; nil in tests.
+	fwdConn, vmmdConn *grpc.ClientConn
+
 	node   string
 	routes *prometheus.CounterVec
 	log    *slog.Logger
@@ -126,6 +130,15 @@ func (c forwarddClient) count(route, reason string) {
 	}
 }
 
+// connectVmmd starts vmmd's connection along with forwardd's when that one is
+// down, so a machine that does not answer costs a forward one connect wait,
+// not one after the other.
+func (c forwarddClient) connectVmmd() {
+	if c.fwdConn != nil && c.vmmdConn != nil && c.fwdConn.GetState() != connectivity.Ready {
+		c.vmmdConn.Connect()
+	}
+}
+
 type streamOpener[Req, Resp any] func(context.Context) (grpc.BidiStreamingClient[Req, Resp], error)
 
 // preferForwardd opens a forward on forwardd when it may carry it, and on
@@ -135,6 +148,7 @@ func preferForwardd[Req, Resp any](ctx context.Context, c forwarddClient, openFw
 		c.count(forwardRouteVmmd, routeReasonIneligible)
 		return openVmmd(ctx)
 	}
+	c.connectVmmd()
 	fctx, cancel := context.WithCancel(ctx)
 	s, err := openFwd(fctx)
 	if err != nil {

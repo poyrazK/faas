@@ -106,7 +106,8 @@ func TestMetalSandboxPrivateCalls(t *testing.T) {
 		return req
 	}
 	const group = api.SandboxPrivateGroupWildcard
-	host.boot(t, hostedSandbox{Instance: dbInstance, SandboxID: dbID, AccountID: account, Network: api.SandboxNetworkRegistries, PrivateDomains: []string{group}})
+	db := hostedSandbox{Instance: dbInstance, SandboxID: dbID, AccountID: account, Network: api.SandboxNetworkRegistries, PrivateDomains: []string{group}}
+	host.boot(t, db)
 	begun := time.Now()
 	spec := fcvm.SandboxWakeRequest{Instance: workerInstance, SandboxID: workerID, Network: api.SandboxNetworkNone,
 		PrivateDomains: []string{"billing.staging.internal", group}}
@@ -196,18 +197,28 @@ python3 /tmp/peer.py`)
 		peerCall(t)
 		refusals(t)
 	})
-	host.failures(t, func(t *testing.T, within time.Duration) {
+	// echoed is 0 when the peer echoed a byte, 28 on a timeout and 7 when the
+	// connection failed.
+	echoed := func(t *testing.T) int {
+		t.Helper()
+		_, code := run(t, `python3 -c '
+import socket, sys
+try:
+    c = socket.create_connection(("db.sandbox.internal", 7000), 20); c.sendall(b"x")
+    sys.exit(0 if c.recv(1) == b"x" else 7)
+except TimeoutError: sys.exit(28)
+except OSError: sys.exit(7)'`)
+		return code
+	}
+	host.failures(t, db, func(t *testing.T, within time.Duration) {
 		t.Helper()
 		begun := time.Now()
-		if out, code := run(t, `fetch http://db.sandbox.internal:7000/`); time.Since(begun) > within || code == 0 || code == 28 {
-			t.Errorf("exit %d %q in %s, want a failure within %s", code, out, time.Since(begun), within)
+		if code := echoed(t); time.Since(begun) > within || code != 7 {
+			t.Errorf("exit %d in %s, want a failed connection within %s", code, time.Since(begun), within)
 		} else {
 			t.Logf("failed in %s", time.Since(begun).Round(time.Millisecond))
 		}
-	}, func() bool {
-		_, code := run(t, `python3 -c 'import socket; c = socket.create_connection(("db.sandbox.internal", 7000), 5); c.settimeout(5); c.sendall(b"x"); assert c.recv(1) == b"x"' 2>/dev/null`)
-		return code == 0
-	})
+	}, func() bool { return echoed(t) == 0 })
 	t.Run("from a container", func(t *testing.T) {
 		if os.Getenv("FAAS_TEST_DOCKER_BASE") != base {
 			t.Skip("set FAAS_TEST_DOCKER_BASE to the agent base when it ships Docker")

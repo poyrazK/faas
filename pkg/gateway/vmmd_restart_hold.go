@@ -50,6 +50,10 @@ const (
 	restartHoldNoticeAge = 100 * time.Millisecond
 	// restartHoldRetryEvery bounds each reconnect wait of a held open.
 	restartHoldRetryEvery = 100 * time.Millisecond
+	// restartHoldSlowOpen is an open that waited for a connect attempt, not
+	// for a backoff: the machine does not answer, and a second attempt
+	// without a notice would double the wait.
+	restartHoldSlowOpen = time.Second
 )
 
 // restartNotices caches notice reads. Nil reports no notice.
@@ -133,12 +137,17 @@ func (c restartHoldClient) AllowResolvedEgress(ctx context.Context, in *vmmdpb.A
 // it until the successor accepts, the request ends or the hold limit
 // passes. One retry follows the end of the notice, and one is made without
 // a notice: the channel may still be backing off from a vmmd that is back.
+// An open that already waited for a connect attempt gets no such retry.
 func holdThroughRestart[S any](ctx context.Context, c restartHoldClient, open func() (S, error)) (S, error) {
+	opened := c.notices.now()
 	s, err := open()
 	if !restartHoldable(err) {
 		return s, err
 	}
 	start := c.notices.now()
+	if start.Sub(opened) >= restartHoldSlowOpen && !c.notices.active(ctx, c.node) {
+		return s, err
+	}
 	deadline := start.Add(api.GatewayVMMDRestartHoldSeconds * time.Second)
 	for {
 		last := !c.notices.active(ctx, c.node)

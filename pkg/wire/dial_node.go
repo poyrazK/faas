@@ -25,14 +25,20 @@ const (
 	nodeReconnectDelay = 5 * time.Second
 )
 
+// nodeKeepAlive probes a quiet connection. TCP_USER_TIMEOUT replaces the probe
+// count: the connection ends at the first timer past NodeUnackedLimit with a
+// probe unanswered, so several probes must fit inside the limit, or one lost
+// packet would cut every call on the connection.
+var nodeKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 2 * time.Second, Count: 3}
+
 type dialTCPFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // DialNode is DialContext for customer traffic to another machine. A machine
 // that disappears sends no reset, so calls on its open connection would hang
-// until TCP gives up, after about 15 minutes; here they fail within
-// NodeUnackedLimit. That also ends a connection whose machine reads nothing
-// for that long while data waits for it. A connection with nothing in flight
-// is left alone.
+// until TCP gives up, after about 15 minutes; here they fail about
+// NodeUnackedLimit after it disappears, calls that only wait for an answer
+// too. That also ends a connection whose machine reads nothing for that long
+// while data waits for it.
 func DialNode(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.ClientConn, error) {
 	return dialWith(ctx, target, tlsCfg, dialNodeTCP, grpc.WithConnectParams(grpc.ConnectParams{
 		Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: nodeReconnectDelay},
@@ -41,7 +47,7 @@ func DialNode(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.Cli
 }
 
 func dialNodeTCP(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := (&net.Dialer{Timeout: NodeConnectTimeout}).DialContext(ctx, network, addr)
+	conn, err := (&net.Dialer{Timeout: NodeConnectTimeout, KeepAliveConfig: nodeKeepAlive}).DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}

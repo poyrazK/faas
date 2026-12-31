@@ -122,13 +122,15 @@ limit of their own, so a call waited for TCP to give up, about 15 minutes.
 
 Both gateways now open connections to other machines with `wire.DialNode`.
 Linux ends such a connection when nothing it sent is acknowledged for 10
-seconds (`TCP_USER_TIMEOUT`, as uploads to object storage already do), an
-attempt to reconnect takes at most 5 seconds, and attempts are at most about 5
-seconds apart. Apps' HTTP, TCP and UDP traffic between machines shares these
+seconds (`TCP_USER_TIMEOUT`, as uploads to object storage already do). A quiet
+connection is probed after 5 seconds and then every 2, so a call that only
+waits for an answer ends after about 11 seconds, and one lost probe ends
+nothing. An attempt to reconnect takes at most 5 seconds, and attempts are at
+most about 5 seconds apart. A forward that finds forwardd's connection dead
+may then wait for one attempt to reach vmmd, about 16 seconds in all. Apps' HTTP, TCP and UDP traffic between machines shares these
 connections, so a network loss of more than 10 seconds ends its requests in
 flight too; before, they resumed if the network came back.
 
 Only the calling side changes, so nodes can be updated in any order. gRPC
 keepalive was not used: vmmd would have to allow the pings first, or it closes
-the connection. A connection that only waits for an answer has nothing
-unacknowledged, so it is not ended until it sends something.
+the connection.

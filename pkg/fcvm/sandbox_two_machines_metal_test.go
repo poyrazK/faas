@@ -108,13 +108,39 @@ func newSandboxHost(t *testing.T, m *fcvm.Manager) *sandboxHost {
 // boot starts s with its echo server until the test ends.
 func (h *sandboxHost) boot(t *testing.T, s hostedSandbox) {
 	t.Helper()
+	t.Cleanup(func() { h.do(t, "destroy", s) }) // a boot that fails halfway too
 	h.do(t, "boot", s)
-	t.Cleanup(func() { h.do(t, "destroy", s) })
 }
 
-// failures checks what a caller sees when the session's machine goes away.
-// Only another machine can.
-func (h *sandboxHost) failures(t *testing.T, refused func(t *testing.T, within time.Duration), works func() bool) {
+// echo opens a connection to s's echo server through nodes and has one byte
+// echoed on it.
+func echo(ctx context.Context, nodes sandboxtcp.Nodes, s hostedSandbox) (net.Conn, error) {
+	client, lease, ok := nodes.ClientFor(ctx, sandboxHostNode)
+	if !ok {
+		return nil, errors.New("no client")
+	}
+	conn, err := sandboxstream.Dial(ctx, client, s.Instance, s.SandboxID, tcpEchoPort, func() { _ = lease.Close() })
+	if err != nil {
+		_ = lease.Close()
+		return nil, err
+	}
+	got := []byte{0}
+	if _, err = conn.Write([]byte("x")); err == nil {
+		_, err = io.ReadFull(conn, got)
+	}
+	if err == nil && got[0] != 'x' {
+		err = fmt.Errorf("echoed %q", got)
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// failures checks what a caller of s sees when s's machine goes away. Only
+// another machine can.
+func (h *sandboxHost) failures(t *testing.T, s hostedSandbox, refused func(t *testing.T, within time.Duration), works func() bool) {
 	if h.remote == "" {
 		return
 	}
@@ -130,17 +156,13 @@ func (h *sandboxHost) failures(t *testing.T, refused func(t *testing.T, within t
 		t.Logf("calls worked again after %d ms", time.Since(begun).Milliseconds())
 	}
 	t.Run("another machine's certificate is refused", func(t *testing.T) {
-		client, lease, ok := h.named(t, "node-2").ClientFor(t.Context(), sandboxHostNode)
-		if !ok {
-			t.Fatal("no client")
+		conn, err := echo(t.Context(), h.named(t, sandboxHostNode), s)
+		if err != nil {
+			t.Fatalf("with the machine's own name: %v", err)
 		}
-		defer func() { _ = lease.Close() }()
-		conn, err := sandboxstream.Dial(t.Context(), client, "any", uuid.NewString(), tcpEchoPort, nil)
-		if err == nil {
-			_, err = conn.Read(make([]byte, 1))
+		_ = conn.Close()
+		if conn, err := echo(t.Context(), h.named(t, "node-2"), s); err == nil {
 			_ = conn.Close()
-		}
-		if err == nil {
 			t.Fatal("the call went through")
 		}
 	})
@@ -150,7 +172,10 @@ func (h *sandboxHost) failures(t *testing.T, refused func(t *testing.T, within t
 		h.do(t, "node-up", hostedSandbox{})
 		recovers(t)
 	})
-	t.Run("the session's machine is unreachable", func(t *testing.T) {
+	// cut drops everything to and from the machine until the returned
+	// function or the test's end.
+	cut := func(t *testing.T) func() {
+		t.Helper()
 		host, _, _ := net.SplitHostPort(h.remote)
 		nft := func(script string) {
 			t.Helper()
@@ -170,7 +195,36 @@ func (h *sandboxHost) failures(t *testing.T, refused func(t *testing.T, within t
 				nft("delete table inet faas_test_unreachable")
 			}
 		}
-		defer restore()
+		t.Cleanup(restore)
+		return restore
+	}
+	t.Run("a call that only waits ends too", func(t *testing.T) {
+		conn, err := echo(t.Context(), h.named(t, sandboxHostNode), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		time.Sleep(time.Second) // everything sent is acknowledged
+		restore := cut(t)
+		begun, ended := time.Now(), make(chan error, 1)
+		go func() {
+			_, err := conn.Read(make([]byte, 1))
+			ended <- err
+		}()
+		select {
+		case err := <-ended:
+			if err == nil {
+				t.Fatal("the call got an answer")
+			}
+			t.Logf("ended in %s: %v", time.Since(begun).Round(time.Millisecond), err)
+		case <-time.After(wire.NodeUnackedLimit + 5*time.Second):
+			t.Fatal("the call still waits")
+		}
+		restore()
+		recovers(t)
+	})
+	t.Run("the session's machine is unreachable", func(t *testing.T) {
+		restore := cut(t)
 		// The first call finds the open connection dead, the next one only
 		// has to fail to reconnect.
 		refused(t, wire.NodeUnackedLimit+5*time.Second)

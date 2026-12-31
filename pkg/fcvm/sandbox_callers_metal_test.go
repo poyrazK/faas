@@ -199,7 +199,7 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		paused.Store(false)
 		reaches(t)
 	})
-	host.failures(t, func(t *testing.T, within time.Duration) { refusedWithin(t, "orders", name, tcpEchoPort, within) }, func() bool {
+	host.failures(t, target, func(t *testing.T, within time.Duration) { refusedWithin(t, "orders", name, tcpEchoPort, within) }, func() bool {
 		return dial(t, "orders", name, tcpEchoPort, 1, 16).OK == 1
 	})
 }
