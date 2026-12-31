@@ -13,11 +13,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,7 +61,7 @@ func TestParseSandboxSSH(t *testing.T) {
 func TestSandboxSSHStartsInWorkspace(t *testing.T) {
 	host := sessionID + ".gregale"
 	for _, tc := range []struct{ args, want []string }{
-		{[]string{sessionID}, []string{"-F", "/c", "-t", host, `cd /workspace 2>/dev/null; exec "${SHELL:-/bin/sh}" -l`}},
+		{[]string{sessionID}, []string{"-F", "/c", "-t", host, `cd /workspace 2>/dev/null; exec "${SHELL:-/bin/sh}"`}},
 		{[]string{sessionID, "--", "git", "status"}, []string{"-F", "/c", host, "cd /workspace 2>/dev/null; git status"}},
 	} {
 		got, err := main.SandboxSSHArgs("/c", "/bin/gregale", "", tc.args)
@@ -68,7 +70,7 @@ func TestSandboxSSHStartsInWorkspace(t *testing.T) {
 		}
 	}
 	got, err := main.SandboxSSHArgs("/c", "/bin/gregale", "work", []string{sessionID, "--", "ls"})
-	if want := "ProxyCommand='/bin/gregale' --profile 'work' sandbox session ssh --proxy %h"; err != nil || !slices.Contains(got, want) {
+	if want := `ProxyCommand=/bin/sh -c 'p=$0; [ -x "$p" ] || p=gregale; exec "$p" "$@"' '/bin/gregale' --profile 'work' sandbox session ssh --proxy %h`; err != nil || !slices.Contains(got, want) {
 		t.Errorf("--profile is lost: %q, %v", got, err)
 	}
 }
@@ -100,6 +102,27 @@ func TestSandboxSSHConfigForwardsNoAgent(t *testing.T) {
 			t.Errorf("no %q in %s", want, out)
 		}
 	}
+}
+
+// SIGTERM to the CLI ends ssh too, or the sandbox stays awake and billed.
+func TestSandboxSSHProgramStopsOnTerm(t *testing.T) {
+	guard := make(chan os.Signal, 16) // keeps the signal from ending the test
+	signal.Notify(guard, syscall.SIGTERM)
+	defer signal.Stop(guard)
+	done := make(chan int, 1)
+	go func() { done <- main.RunSandboxSSHProgram("sleep", []string{"60"}) }()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		select {
+		case code := <-done:
+			if code != 143 {
+				t.Fatalf("exit %d, want 143", code)
+			}
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	t.Fatal("the program outlived SIGTERM")
 }
 
 func TestParseSandboxSSHServerRefusesBadAnswers(t *testing.T) {
@@ -175,7 +198,9 @@ func (s *sshSandbox) exec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	req.Cmd[len(req.Cmd)-1] = s.port
+	// The script's arguments end with its directory, port and grace.
+	n := len(req.Cmd)
+	req.Cmd[n-3], req.Cmd[n-2], req.Cmd[n-1] = filepath.Join(s.home, ".gregale-ssh"), s.port, "5"
 	cmd := exec.Command(req.Cmd[0], req.Cmd[1:]...)
 	cmd.Env = []string{"PATH=" + s.tools + ":" + os.Getenv("PATH"), "HOME=" + s.home, "SESSION_VAR=a b", "SECOND=line one\nHIDDEN=line two"}
 	var stdout, stderr bytes.Buffer
@@ -320,5 +345,45 @@ func TestSandboxSSHEndToEnd(t *testing.T) {
 	keys, _ := os.ReadFile(filepath.Join(guest.home, ".gregale-ssh", "authorized_keys"))
 	if strings.Count(string(keys), "\n") != 1 {
 		t.Fatalf("authorized_keys = %q", keys)
+	}
+	restartSandboxSSH(t, pidFile, guest.port, login)
+	if _, err := os.Stat("/proc/net/tcp"); err != nil {
+		return // the guest is Linux
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(guest.home, ".gregale-ssh", "environment")); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the session's variables stayed after the last connection")
+		}
+	}
+}
+
+// restartSandboxSSH stops sshd and gives its pid to a process that only
+// mentions sshd, as after a resume from files alone.
+func restartSandboxSSH(t *testing.T, pidFile, port string, login func(input, command string) string) {
+	t.Helper()
+	pid, _ := os.ReadFile(pidFile)
+	if err := exec.Command("kill", strings.TrimSpace(string(pid))).Run(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+		if err != nil {
+			break
+		}
+		_ = conn.Close()
+	}
+	other := exec.Command("sh", "-c", "sleep 60; : sshd")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(other.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := login("", "echo back"); got != "back\n" {
+		t.Fatalf("login after a restart = %q", got)
 	}
 }

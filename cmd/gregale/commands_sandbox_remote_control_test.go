@@ -86,7 +86,7 @@ func TestSandboxRemoteControl(t *testing.T) {
 
 func TestStopSandboxRemoteControl(t *testing.T) {
 	guest := &remoteControlSandbox{kind: "persistent", preset: "claude-code", running: []sandboxproto.Command{
-		{Handle: "caaaaaaaaaaaaaaaa", Running: true, Argv: []string{"npm", "test"}},
+		{Handle: "caaaaaaaaaaaaaaaa", Running: true, Argv: []string{"watch", "pgrep", "-f", "x", "gregale-remote-control"}},
 		{Handle: "cbbbbbbbbbbbbbbbb", Running: true, Argv: []string{"/bin/bash", "-c", "x", "gregale-remote-control", "n"}},
 	}}
 	srv := httptest.NewServer(guest)

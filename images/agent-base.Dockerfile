@@ -102,7 +102,7 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk upgrade --no-cache && \
     apk add --no-cache bash git python3 ripgrep libstdc++ libgcc 'zlib>=1.4-r0' \
       chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo \
-      curl build-base python3-dev py3-pip jq openssh-client openssh-server openssl patch \
+      curl build-base python3-dev py3-pip jq openssh-client openssh-server openssl patch rsync \
       file zip unzip xz zstd sqlite bind-tools && \
     apk add --no-cache --virtual .git-lfs-build go && \
     curl -fsSL --retry 3 -o /tmp/git-lfs.tar.gz \

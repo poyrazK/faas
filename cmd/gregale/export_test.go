@@ -3991,6 +3991,9 @@ func SandboxSSHArgs(config, exe, profile string, args []string) ([]string, error
 	return sandboxSSHArgs(config, exe, profile, o), err
 }
 
+// RunSandboxSSHProgram runs ssh or an editor.
+var RunSandboxSSHProgram = runSandboxSSHProgram
+
 // CheckSandboxSSHServer checks what the guest script printed.
 func CheckSandboxSSHServer(out string) error {
 	_, err := parseSandboxSSHServer(out)

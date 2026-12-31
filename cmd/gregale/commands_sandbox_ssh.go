@@ -44,22 +44,35 @@ const (
 	// sandboxSSHStartMillis bounds starting sshd, its installation included.
 	sandboxSSHStartMillis = 55_000
 	sandboxSSHMusl        = "musl"
+	// sandboxSSHDir is in the guest's memory. sandboxSSHGrace is how long,
+	// in seconds, the session's variables stay there after the last
+	// connection.
+	sandboxSSHDir   = "/dev/shm/.gregale-ssh"
+	sandboxSSHGrace = 30
+	// sandboxSSHMissing is sandboxSSHStart's exit code without an sshd.
+	sandboxSSHMissing = 42
 )
 
 // sandboxSSHStart makes the session's sshd accept the key $1 on loopback port
-// $2 and prints its host key and C library. It runs as the sandbox user, so
+// $3 and prints its host key and C library. It runs as the sandbox user, so
 // sshd can log in only that user. It is safe to run again, which every
 // connection does: a session that came back from its files alone has no sshd.
 //
-// ssh starts with an empty environment, so the session's own variables, which
-// hold its proxies and placeholders for brokered credentials, are written to
-// the file sshd reads. One with a line break cannot be. sshd looks for that
-// file in the user's home in /etc/passwd, which is not the session's HOME in
-// agent-base (its user is node, renamed), so HOME is in the file too.
+// Its files are in $2, in memory, so no checkpoint of the disk or published
+// tool carries the host key. ssh starts with an empty environment, so the
+// session's own variables, which hold its proxies and placeholders for
+// brokered credentials, are written to the file sshd reads. One with a line
+// break cannot be. They may be secrets, and a checkpoint saves memory too, so
+// the file goes when nobody has been connected for $4 seconds, and neither
+// sshd nor the watcher that removes it has them in its own environment. sshd
+// looks for that file in the user's home in /etc/passwd, which is not the
+// session's HOME in agent-base (its user is node, renamed), so HOME is in the
+// file too.
 const sandboxSSHStart = `set -eu
 umask 077
-key=$1 port=$2 dir=$HOME/.gregale-ssh
+key=$1 dir=$2 port=$3 grace=$4
 PATH=$PATH:/usr/sbin:/sbin
+sshd=$(command -v sshd) || exit 42
 login=$(getent passwd "$(id -u)" 2>/dev/null | cut -d : -f 6) || :
 login=${login:-$HOME}
 mkdir -p "$dir" "$login/.ssh"
@@ -69,28 +82,40 @@ done
 trap 'rmdir "$dir/lock" 2>/dev/null || :' EXIT
 # Not every sh runs the EXIT trap when the time limit's signal ends it.
 trap 'exit 143' HUP INT TERM
-if ! command -v sshd >/dev/null; then
-  echo "Installing an SSH server in the sandbox..." >&2
-  if command -v apt-get >/dev/null; then
-    { sudo -n apt-get update -qq && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server; } >"$dir/install.log" 2>&1 || :
-  elif command -v apk >/dev/null; then
-    sudo -n apk add --no-cache openssh-server >"$dir/install.log" 2>&1 || :
-  fi
-  if ! command -v sshd >/dev/null; then
-    echo "This sandbox has no SSH server and could not install one. It needs internet access (--network web) or an image with openssh-server." >&2
-    exit 1
-  fi
-fi
-sshd=$(command -v sshd)
 [ -s "$dir/host_key" ] || ssh-keygen -q -t ed25519 -N '' -C '' -f "$dir/host_key"
 touch "$dir/authorized_keys"
 grep -qxF -- "$key" "$dir/authorized_keys" || printf '%s\n' "$key" >>"$dir/authorized_keys"
+hex=$(printf %04X "$port")
+turn="$$ $(date +%s)"
+echo "$turn" >"$dir/turn"
 nl=$(printf '\001')
 env -0 | tr '\n\000' '\001\n' | grep -v "$nl" | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' |
-  grep -vE '^(USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|TERM|MAIL|_|SSH_[A-Z_]*)=' >"$login/.ssh/environment.new" || :
-mv "$login/.ssh/environment.new" "$login/.ssh/environment"
-pid=$(cat "$dir/pid" 2>/dev/null || :)
-if [ -z "$pid" ] || ! ps -o args= -p "$pid" 2>/dev/null | grep -q sshd && ! cat "/proc/$pid/cmdline" 2>/dev/null | tr '\000' ' ' | grep -q sshd; then
+  grep -vE '^(USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|TERM|MAIL|_|SSH_[A-Z_]*)=' >"$dir/environment.new" || :
+mv "$dir/environment.new" "$dir/environment"
+rm -f "$login/.ssh/environment"
+ln -s "$dir/environment" "$login/.ssh/environment"
+if [ -r /proc/net/tcp ]; then
+  # The newest connection's watcher takes over from the ones before it.
+  env -i PATH="$PATH" setsid sh -c 'dir=$1 turn=$2 open=$3 grace=$4
+    newest() { [ "$(cat "$dir/turn" 2>/dev/null)" = "$turn" ]; }
+    sleep "$grace"
+    while newest && grep -qE "$open" /proc/net/tcp; do sleep "$grace"; done
+    if newest; then rm -f "$dir/environment"; fi' \
+    sh "$dir" "$turn" "^ *[0-9]+: 0100007F:$hex [0-9A-F]+:[0-9A-F]+ 01 " "$grace" </dev/null >/dev/null 2>&1 &
+fi
+# The process in the pid file may be another one by now, so its name and the
+# port both have to be right.
+running() {
+  pid=$(cat "$dir/pid" 2>/dev/null) && [ -n "$pid" ] || return 1
+  case $(cat "/proc/$pid/comm" 2>/dev/null || ps -o comm= -p "$pid" 2>/dev/null) in *sshd*) ;; *) return 1 ;; esac
+  if [ -r /proc/net/tcp ]; then
+    grep -qE "^ *[0-9]+: 0100007F:$hex [0-9A-F]+:[0-9A-F]+ 0A " /proc/net/tcp
+  else
+    nc -z 127.0.0.1 "$port" >/dev/null 2>&1
+  fi
+}
+if ! running; then
+  rm -f "$dir/pid" "$dir/log"
   cat >"$dir/config" <<CONFIG
 ListenAddress 127.0.0.1
 Port $port
@@ -114,15 +139,36 @@ CONFIG
   echo "PerSourcePenalties no" >>"$dir/config.new"
   if "$sshd" -t -f "$dir/config.new" 2>/dev/null; then mv "$dir/config.new" "$dir/config"; else rm -f "$dir/config.new"; fi
   # Logins inherit sshd's umask, and their files are not private to them.
-  (umask 022 && exec "$sshd" -f "$dir/config" -E "$dir/log") </dev/null >/dev/null 2>&1 || {
-    echo "The SSH server did not start:" >&2
-    tail -n 5 "$dir/log" >&2
-    exit 1
-  }
+  (umask 022 && exec env -i PATH="$PATH" "$sshd" -f "$dir/config" -E "$dir/log") </dev/null >/dev/null 2>&1 || :
+  # sshd goes to the background before it opens the port.
+  tries=0
+  until running; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 50 ]; then
+      echo "The SSH server did not start:" >&2
+      tail -n 5 "$dir/log" >&2 || :
+      exit 1
+    fi
+    sleep 0.1
+  done
 fi
 libc=glibc
 for f in /lib/ld-musl-*; do [ -e "$f" ] && libc=musl; done
 printf 'user %s\nlibc %s\nhostkey %s\n' "$(id -un)" "$libc" "$(cut -d ' ' -f 1,2 "$dir/host_key.pub")"
+`
+
+// sandboxSSHInstall adds an SSH server to an image without one. It runs as
+// root through the API, because not every image has sudo.
+const sandboxSSHInstall = `set -e
+PATH=$PATH:/usr/sbin:/sbin
+if command -v apt-get >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -o DPkg::Lock::Timeout=50 update -qq
+  apt-get -o DPkg::Lock::Timeout=50 install -y -qq --no-install-recommends openssh-server
+elif command -v apk >/dev/null; then
+  apk --wait 50 add --no-cache openssh-server
+fi >&2
+command -v sshd >/dev/null
 `
 
 type sandboxSSHServer struct {
@@ -264,11 +310,12 @@ func cmdSandboxSessionSSH(args []string) int {
 	if err != nil {
 		return printErr("Could not find this program", err)
 	}
-	return runSandboxSSHProgram(ctx, "ssh", sandboxSSHArgs(files.config, exe, profileOverride, o))
+	return runSandboxSSHProgram("ssh", sandboxSSHArgs(files.config, exe, profileOverride, o))
 }
 
 // sandboxSSHArgs is ssh's command line. A login starts in the home directory,
-// so it moves to /workspace, where every other sandbox command starts. As in
+// so it moves to /workspace, where every other sandbox command starts. The
+// shell is no login shell: Debian's /etc/profile replaces the PATH. As in
 // plain ssh, the remote shell reads the command's words joined by spaces. The
 // program ssh runs for the connection sees a --profile only if it is told.
 func sandboxSSHArgs(config, exe, profile string, o sandboxSSHOptions) []string {
@@ -278,7 +325,7 @@ func sandboxSSHArgs(config, exe, profile string, o sandboxSSHOptions) []string {
 		args = append(args, "-o", "ProxyCommand="+sandboxSSHProxyCommand(exe, profile))
 	}
 	if len(o.command) == 0 {
-		return append(args, "-t", host, enter+`exec "${SHELL:-/bin/sh}" -l`)
+		return append(args, "-t", host, enter+`exec "${SHELL:-/bin/sh}"`)
 	}
 	return append(args, host, enter+strings.Join(o.command, " "))
 }
@@ -303,15 +350,25 @@ func openSandboxEditor(ctx context.Context, client *Client, files sandboxSSHFile
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return printErr("Could not open the editor", fmt.Errorf("the %s command is not installed on this computer. Connect the editor to the SSH host %s instead", argv[0], o.id+sandboxSSHSuffix))
 	}
-	return runSandboxSSHProgram(ctx, argv[0], argv[1:])
+	return runSandboxSSHProgram(argv[0], argv[1:])
 }
 
-func runSandboxSSHProgram(ctx context.Context, name string, args []string) int {
+func runSandboxSSHProgram(name string, args []string) int {
+	// Ctrl+C belongs to the remote program; ssh passes it on. SIGTERM is for
+	// this command, and ends the connection with it.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
 	cmd := exec.CommandContext(ctx, name, args...)
-	// Ctrl+C belongs to the remote program; ssh passes it on.
-	cmd.Cancel = func() error { return nil }
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		return 128 + int(syscall.SIGTERM)
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
 		return exit.ExitCode()
@@ -341,25 +398,17 @@ func startSandboxSSH(ctx context.Context, client *Client, files sandboxSSHFiles,
 	if err != nil {
 		return server, err
 	}
-	raw, err := client.SandboxData(ctx, session.ID, session.Token, http.MethodPost, "/exec", nil, sandboxExecRequest{
-		Command:       []string{"sh", "-c", sandboxSSHStart, "sh", key, strconv.Itoa(sandboxSSHPort)},
-		TimeoutMillis: sandboxSSHStartMillis, MaxOutputBytes: 32 << 10,
-	})
+	start := []string{sandboxSSHStart, "sh", key, sandboxSSHDir, strconv.Itoa(sandboxSSHPort), strconv.Itoa(sandboxSSHGrace)}
+	res, err := runSandboxSSHScript(ctx, client, session, "", start...)
+	if err == nil && res.ExitCode == sandboxSSHMissing {
+		if err = installSandboxSSH(ctx, client, session); err == nil {
+			res, err = runSandboxSSHScript(ctx, client, session, "", start...)
+		}
+	}
 	if err != nil {
 		return server, err
 	}
-	var res api.SandboxForegroundExecResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return server, err
-	}
-	if res.ExitCode != 0 || res.TimedOut || res.Killed {
-		msg := strings.TrimSpace(res.Stderr)
-		if res.TimedOut {
-			msg = "starting the SSH server took too long; try again"
-		}
-		if msg == "" {
-			msg = fmt.Sprintf("starting the SSH server failed with exit %d", res.ExitCode)
-		}
+	if msg := sandboxSSHFailure(res); msg != "" {
 		return server, errors.New(msg)
 	}
 	server, err = parseSandboxSSHServer(res.Stdout)
@@ -370,6 +419,45 @@ func startSandboxSSH(ctx context.Context, client *Client, files sandboxSSHFiles,
 		return server, fmt.Errorf("this sandbox's image runs commands as %q; SSH needs the user app with ID 1000", server.user)
 	}
 	return server, files.trust(id, server.hostKey)
+}
+
+func installSandboxSSH(ctx context.Context, client *Client, session api.Sandbox) error {
+	_, _ = fmt.Fprintln(osStderr, "Installing an SSH server in the sandbox...")
+	res, err := runSandboxSSHScript(ctx, client, session, "root", sandboxSSHInstall)
+	if err != nil {
+		return err
+	}
+	if msg := sandboxSSHFailure(res); msg != "" {
+		return errors.New("this sandbox has no SSH server and could not install one. It needs internet access (--network web) or an image with openssh-server. The installation said: " + msg)
+	}
+	return nil
+}
+
+func runSandboxSSHScript(ctx context.Context, client *Client, session api.Sandbox, runAs string, script ...string) (api.SandboxForegroundExecResult, error) {
+	var res api.SandboxForegroundExecResult
+	raw, err := client.SandboxData(ctx, session.ID, session.Token, http.MethodPost, "/exec", nil, sandboxExecRequest{
+		Command: append([]string{"sh", "-c"}, script...), RunAs: runAs,
+		TimeoutMillis: sandboxSSHStartMillis, MaxOutputBytes: 32 << 10,
+	})
+	if err != nil {
+		return res, err
+	}
+	return res, json.Unmarshal(raw, &res)
+}
+
+// sandboxSSHFailure says why a script failed, in its last lines, or "".
+func sandboxSSHFailure(res api.SandboxForegroundExecResult) string {
+	if res.TimedOut {
+		return "it took too long; try again"
+	}
+	if res.ExitCode == 0 && !res.Killed {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(res.Stderr), "\n")
+	if msg := strings.Join(lines[max(0, len(lines)-6):], "\n"); msg != "" {
+		return msg
+	}
+	return fmt.Sprintf("exit %d", res.ExitCode)
 }
 
 // proxySandboxSSH carries one SSH connection. The host key is on disk before
@@ -495,8 +583,10 @@ func sandboxSSHConfig(f sandboxSSHFiles, exe string) string {
 		"  ProxyCommand " + sandboxSSHProxyCommand(exe, "") + "\n"
 }
 
+// sandboxSSHProxyCommand runs this program or, once an update or another Node
+// version has moved it, the gregale on the PATH.
 func sandboxSSHProxyCommand(exe, profile string) string {
-	command := strings.ReplaceAll(shellQuoteSandboxSSH(exe), "%", "%%")
+	command := `/bin/sh -c 'p=$0; [ -x "$p" ] || p=gregale; exec "$p" "$@"' ` + strings.ReplaceAll(shellQuoteSandboxSSH(exe), "%", "%%")
 	if profile != "" {
 		command += " --profile " + strings.ReplaceAll(shellQuoteSandboxSSH(profile), "%", "%%")
 	}
@@ -511,6 +601,9 @@ func shellQuoteSandboxSSH(s string) string {
 // setupSandboxSSH includes the CLI's configuration in the user's own, first,
 // because a line after a Host block belongs to that block.
 func setupSandboxSSH(files sandboxSSHFiles) int {
+	if exe, err := os.Executable(); err == nil && strings.Contains(filepath.ToSlash(exe), "/_npx/") {
+		return printErr("Could not change your SSH configuration", errors.New("npx keeps this program only for a while, and ssh needs it later. Install it with npm install -g gregale@rc first"))
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return printErr("Could not find your SSH configuration", err)

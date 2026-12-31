@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -181,7 +180,8 @@ func runningSandboxRemoteControl(ctx context.Context, connection *sandboxSession
 		return "", err
 	}
 	for _, command := range list.Commands {
-		if command.Running && slices.Contains(command.Argv, sandboxRemoteControlName) && sandboxHandle.MatchString(command.Handle) {
+		// The name counts only as the shell's $0, where start puts it.
+		if argv := command.Argv; command.Running && len(argv) > 3 && argv[1] == "-c" && argv[3] == sandboxRemoteControlName && sandboxHandle.MatchString(command.Handle) {
 			return command.Handle, nil
 		}
 	}

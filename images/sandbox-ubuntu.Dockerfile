@@ -65,7 +65,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl file git jq less lsof \
       openssh-client openssh-server procps python3 python3-dev python3-pip python3-venv \
-      ripgrep sudo tzdata unzip wget xz-utils zip && \
+      ripgrep rsync sudo tzdata unzip wget xz-utils zip && \
     rm -f /usr/lib/python3*/EXTERNALLY-MANAGED /etc/ssh/ssh_host_* && \
     ln -sf /usr/bin/python3 /usr/local/bin/python && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*

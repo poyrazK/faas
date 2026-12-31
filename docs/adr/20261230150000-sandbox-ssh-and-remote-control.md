@@ -31,16 +31,21 @@ opens VS Code, Cursor or Zed, and `--setup` makes every sandbox the SSH host
    `StrictHostKeyChecking yes`. A sandbox that lost its home directory makes a
    new key, and the next connection records it. The answer comes from the
    sandbox, so it is parsed and checked before it is written.
-4. **A key of its own**, in `~/.config/gregale/ssh`. The user's keys are neither
-   read nor sent, and the agent is not forwarded.
+4. **A key of its own**, in `~/.config/gregale/ssh`. The CLI does not read
+   the user's keys, and the agent is not forwarded. After `--setup`, ssh itself
+   still offers a key that the user's own configuration names for every host.
+   Host blocks add keys up, so ours cannot prevent it.
 5. **`~/.ssh/config` changes only on `--setup` or `--editor`**, by one `Include`
    line at the top. Plain `ssh` uses `ssh -F`.
 6. **The session's variables** are written to the file sshd reads, because they
-   hold its proxy settings and the placeholders of brokered credentials.
+   hold its proxy settings and the placeholders of brokered credentials. They may
+   also be secrets, so the file is in memory and goes within a minute of the
+   last connection. The host key is in memory too, so that no published tool
+   carries it.
 7. **Every connection runs the start script.** It is safe to repeat, and a
    session resumed from its files alone has no sshd.
 8. **Images.** `agent-base` and `sandbox-ubuntu` get `openssh-server`. Other
-   images install it on the first connection when they can.
+   images install it on the first connection, as root through the API.
 
 An open connection is a call in flight, so the session stays awake and is
 billed while it lasts, an idle editor window included. sshd leaves the process
