@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare how sandbox services start, resume and take a burst.
 
-  benchmark.py run --providers gregale,e2b,daytona --location "AWS us-east-1" --out result.json --yes
+  benchmark.py run --providers gregale,vercel --location "AWS us-east-1" --out result.json --yes
   benchmark.py report result.json
 
 Every time is wall-clock time in this process, from the SDK call until a
@@ -114,9 +114,11 @@ class Run:
             paused = self.clock()
             begun = self.clock()
             box = adapter.resume(box)
-            # The command must exit 0 when the process is gone: some SDKs raise on
-            # another exit code, and that is not a failed resume.
-            out = adapter.run(box, f"cat kept; if kill -0 {pid} 2> /dev/null; then echo running; fi").split()
+            # A new machine may have given the number to another process, so look
+            # at what runs. The command must exit 0 when the process is gone: some
+            # SDKs raise on another exit code, and that is not a failed resume.
+            out = adapter.run(box, f"cat kept; if (cat /proc/{pid}/cmdline || ps -o args= -p {pid}) 2> /dev/null | "
+                              "grep -q 86400; then echo running; fi").split()
             ended = self.clock()
             if out[:1] != [token]:
                 raise RuntimeError(f"the file did not survive the pause: {' '.join(out)[:80]!r}")
