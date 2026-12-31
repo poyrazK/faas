@@ -31,6 +31,9 @@ type CustomerChat struct {
 	// FilesID is one of the tenant's uploads, which the conversation keeps.
 	FilesID     string
 	CheckInputs func(schema string) error
+	// VisitorSession is set for somebody who has not signed in: the session
+	// that gets the conversation.
+	VisitorSession string
 }
 
 // StartCustomerConversation opens a tenant's own conversation with its first
@@ -63,7 +66,8 @@ func (s *Store) checkCustomerChat(ctx context.Context, tx pgx.Tx, n NewConversat
 	if err != nil {
 		return fmt.Errorf("count customers' conversations: %w", err)
 	}
-	if open.TenantOpen >= api.AgentCustomerConversationsMax {
+	// Visitors share a tenant; their messages a day bound their conversations.
+	if n.Customer.VisitorSession == "" && open.TenantOpen >= api.AgentCustomerConversationsMax {
 		return &CustomerLimitError{Limit: CustomerLimitConversations, Max: api.AgentCustomerConversationsMax, Observed: int64(open.TenantOpen) + 1}
 	}
 	if int(open.AccountOpen) >= api.AgentCustomerShare(n.Limits.Open) {

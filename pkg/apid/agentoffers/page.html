@@ -60,7 +60,7 @@
       <p class="muted">Your agents work on these accounts. You sign in at the provider; neither the seller nor the agent sees your password.</p>
       <div id="connections"></div>
     </section>
-    <section class="card">
+    <section class="card full">
       <h2>This month</h2>
       <dl id="usage" class="facts"></dl>
     </section>
@@ -81,6 +81,12 @@
       <h2>Runs</h2>
       <ul id="runs" class="runs"></ul>
       <button id="more" type="button" class="quiet" hidden>Show older runs</button>
+    </section>
+    <section class="card framed">
+      <h2>Your full page</h2>
+      <p class="muted">Cards, bills, disputes, schedules, approvals and connected accounts are there.</p>
+      <p id="full-problem" class="error" role="alert" hidden></p>
+      <button id="open-full" type="button" class="quiet">Open the full page</button>
     </section>
     <section id="email-section" class="card" hidden>
       <h2>Email me when a run finishes</h2>

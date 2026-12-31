@@ -101,6 +101,9 @@ type CustomerStart struct {
 	// LaterTurn: the conversation is already open, so it keeps the files it
 	// was opened with, whatever the offer says about files now.
 	LaterTurn bool
+
+	// visitor: nobody signed in, so the run costs nothing.
+	visitor bool
 }
 
 // NewCustomerRun is a run a tenant starts itself.
@@ -163,6 +166,13 @@ func (s *Store) checkCustomerStart(ctx context.Context, tx pgx.Tx, a Admission, 
 	if err != nil {
 		return err
 	}
+	visitors, err := s.visitors(ctx, tx, a.AccountID, a.TenantID)
+	if err != nil {
+		return err
+	}
+	if err := visitors.checkStart(&a, version); err != nil {
+		return err
+	}
 	missing, err := s.missingConnections(ctx, tx, a.AccountID, a.TenantID, offer.OfferSpec)
 	if err != nil {
 		return err
@@ -210,9 +220,12 @@ func (s *Store) missingConnections(ctx context.Context, db sqlc.DBTX, accountID,
 }
 
 // trialRun reports whether the tenant's next run under the offer is one of
-// its free ones. A message its conversation has paid for uses none. The
-// caller holds the account's admission lock.
+// its free ones. A message its conversation has paid for uses none, and a
+// visitor's always is one. The caller holds the account's admission lock.
 func (s *Store) trialRun(ctx context.Context, tx pgx.Tx, a Admission, offer Offer) (bool, error) {
+	if a.Customer != nil && a.Customer.visitor {
+		return true, nil
+	}
 	if offer.TrialRuns == 0 || a.conversationPaid {
 		return false, nil
 	}

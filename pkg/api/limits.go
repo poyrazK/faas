@@ -13585,6 +13585,23 @@ const (
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
 
+	// ADR-20261231165000: the widget on a seller's sites. AgentWidgetSitesMax
+	// bounds the origins of one seller. A visitor who has not signed in may
+	// send up to AgentVisitorMessagesMax messages of AgentVisitorMessageMaxBytes,
+	// and all visitors of a seller together ...PerDay in one UTC day. The
+	// limits per client address are per apid. The conversation is deleted
+	// AgentVisitorConversationRetentionDays after its last message.
+	AgentWidgetSitesMax                   = 10
+	AgentWidgetSiteMaxBytes               = 300
+	AgentWidgetPageURLMaxBytes            = 2048
+	AgentVisitorMessagesMax               = 3
+	AgentVisitorMessagesPerDayDefault     = 100
+	AgentVisitorMessagesPerDayMax         = 1000
+	AgentVisitorMessagesPerIPPerDay       = 20
+	AgentVisitorSessionsPerIPPerHour      = 10
+	AgentVisitorMessageMaxBytes           = 4000
+	AgentVisitorConversationRetentionDays = 1
+
 	// ADR-20261228160000: a public page shows an agent's ratings once
 	// AgentRatingPublicMinCustomers charged customers rated it in the last
 	// AgentRatingWindowDays.
