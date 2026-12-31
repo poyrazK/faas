@@ -328,7 +328,8 @@ type Handler struct {
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes, and
-	// preset code-interpreter for sandbox-code-interpreter.
+	// preset code-interpreter for sandbox-code-interpreter. private.apps,
+	// callers and group ask it for sandbox-private-networking.
 	CapabilityOn func(r *http.Request, acct state.Account, capability string) bool
 	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
 	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
@@ -603,7 +604,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	if prob := h.desktop(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
-	if prob := h.privateOff(body.Private); prob != nil {
+	if prob := h.privateOff(r, acct, body.Private); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
