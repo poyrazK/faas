@@ -112,3 +112,23 @@ does.
 - An app instance that started before its node had service addresses cannot
   resolve a session's name until it restarts.
 - HTTPS on 443 to a session does not work; another port does.
+
+## Amendment 1 (2026-12-31): calls fail when the session's machine disappears
+
+A test with the session on another machine (`TestMetalSandboxHost`, run with
+`FAAS_TEST_SANDBOX_HOST`) showed that calls hang when that machine drops off
+the network. It sends no reset, and the gateways' connections to nodes had no
+limit of their own, so a call waited for TCP to give up, about 15 minutes.
+
+Both gateways now open connections to other machines with `wire.DialNode`.
+Linux ends such a connection when nothing it sent is acknowledged for 10
+seconds (`TCP_USER_TIMEOUT`, as uploads to object storage already do), an
+attempt to reconnect takes at most 5 seconds, and attempts are at most about 5
+seconds apart. Apps' HTTP, TCP and UDP traffic between machines shares these
+connections, so a network loss of more than 10 seconds ends its requests in
+flight too; before, they resumed if the network came back.
+
+Only the calling side changes, so nodes can be updated in any order. gRPC
+keepalive was not used: vmmd would have to allow the pings first, or it closes
+the connection. A connection that only waits for an answer has nothing
+unacknowledged, so it is not ended until it sends something.

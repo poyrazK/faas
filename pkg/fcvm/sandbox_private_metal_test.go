@@ -196,11 +196,13 @@ python3 /tmp/peer.py`)
 		peerCall(t)
 		refusals(t)
 	})
-	host.failures(t, func(t *testing.T) {
+	host.failures(t, func(t *testing.T, within time.Duration) {
 		t.Helper()
 		begun := time.Now()
-		if out, code := run(t, `fetch http://db.sandbox.internal:7000/`); time.Since(begun) > 8*time.Second || code == 0 || code == 28 {
-			t.Errorf("exit %d %q in %s, want a prompt failure", code, out, time.Since(begun))
+		if out, code := run(t, `fetch http://db.sandbox.internal:7000/`); time.Since(begun) > within || code == 0 || code == 28 {
+			t.Errorf("exit %d %q in %s, want a failure within %s", code, out, time.Since(begun), within)
+		} else {
+			t.Logf("failed in %s", time.Since(begun).Round(time.Millisecond))
 		}
 	}, func() bool {
 		_, code := run(t, `python3 -c 'import socket; c = socket.create_connection(("db.sandbox.internal", 7000), 5); c.settimeout(5); c.sendall(b"x"); assert c.recv(1) == b"x"' 2>/dev/null`)

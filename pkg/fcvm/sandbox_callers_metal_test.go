@@ -168,11 +168,17 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 			t.Logf("8 connections echoed 1 MiB each in %d ms", got.MS)
 		}
 	}
+	refusedWithin := func(t *testing.T, app, host string, port int, within time.Duration) {
+		t.Helper()
+		if got := dial(t, app, host, port, 1, 16); got.OK != 0 || got.Error == "" || got.MS > int(within.Milliseconds()) {
+			t.Errorf("%s to %s:%d: %+v, want a failure within %s", app, host, port, got, within)
+		} else {
+			t.Logf("%s to port %d failed in %d ms: %s", app, port, got.MS, got.Error)
+		}
+	}
 	refused := func(t *testing.T, app, host string, port int) {
 		t.Helper()
-		if got := dial(t, app, host, port, 1, 16); got.OK != 0 || got.Error == "" || got.MS > 8000 {
-			t.Errorf("%s to %s:%d: %+v, want a prompt failure", app, host, port, got)
-		}
+		refusedWithin(t, app, host, port, promptFailure)
 	}
 	t.Run("the app reaches the session's localhost", reaches)
 	t.Run("refusals", func(t *testing.T) {
@@ -193,7 +199,7 @@ func TestMetalAppCallsSandbox(t *testing.T) {
 		paused.Store(false)
 		reaches(t)
 	})
-	host.failures(t, func(t *testing.T) { refused(t, "orders", name, tcpEchoPort) }, func() bool {
+	host.failures(t, func(t *testing.T, within time.Duration) { refusedWithin(t, "orders", name, tcpEchoPort, within) }, func() bool {
 		return dial(t, "orders", name, tcpEchoPort, 1, 16).OK == 1
 	})
 }

@@ -79,7 +79,7 @@ func startTCPIngress(ctx context.Context, log *slog.Logger, store *state.EdgeSto
 		return node.TargetURL, node.TargetURL != ""
 	})
 	nodes := gateway.NewNodeClientCache(func(dialCtx context.Context, target string) (*grpc.ClientConn, error) {
-		return overlay.Dial(dialCtx, overlay.New(target), vmmdTLS)
+		return overlay.DialNode(dialCtx, overlay.New(target), vmmdTLS)
 	}, log).WithRestartNotices(store).WithNodeBinding(computeNodeName(store), dialBoundVMMD(vmmdTLS))
 	// Connection-survival ADR §1, slice 7b: the same forwardd preference as
 	// gatewayd-internal; the vmmd client leaf is the remote one ("all").

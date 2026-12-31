@@ -46,7 +46,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-const sandboxHostNode = "node-1"
+const (
+	sandboxHostNode = "node-1"
+	promptFailure   = 8 * time.Second
+)
 
 // hostedSandbox is a session that a test calls.
 type hostedSandbox struct {
@@ -78,7 +81,7 @@ func newSandboxHost(t *testing.T, m *fcvm.Manager) *sandboxHost {
 	named := func(t *testing.T, node string) *gateway.NodeClientCache {
 		t.Helper()
 		dial := func(ctx context.Context, target, name string) (*grpc.ClientConn, error) {
-			return overlay.Dial(ctx, overlay.New(target), wire.ExpectPeerCN(config, name))
+			return overlay.DialNode(ctx, overlay.New(target), wire.ExpectPeerCN(config, name))
 		}
 		cache := gateway.NewNodeClientCache(func(context.Context, string) (*grpc.ClientConn, error) {
 			return nil, errors.New("a node dialed without its name")
@@ -111,7 +114,7 @@ func (h *sandboxHost) boot(t *testing.T, s hostedSandbox) {
 
 // failures checks what a caller sees when the session's machine goes away.
 // Only another machine can.
-func (h *sandboxHost) failures(t *testing.T, refused func(*testing.T), works func() bool) {
+func (h *sandboxHost) failures(t *testing.T, refused func(t *testing.T, within time.Duration), works func() bool) {
 	if h.remote == "" {
 		return
 	}
@@ -143,7 +146,7 @@ func (h *sandboxHost) failures(t *testing.T, refused func(*testing.T), works fun
 	})
 	t.Run("vmmd is down on the session's machine", func(t *testing.T) {
 		h.do(t, "node-down", hostedSandbox{})
-		refused(t)
+		refused(t, promptFailure)
 		h.do(t, "node-up", hostedSandbox{})
 		recovers(t)
 	})
@@ -168,7 +171,10 @@ func (h *sandboxHost) failures(t *testing.T, refused func(*testing.T), works fun
 			}
 		}
 		defer restore()
-		refused(t)
+		// The first call finds the open connection dead, the next one only
+		// has to fail to reconnect.
+		refused(t, wire.NodeUnackedLimit+5*time.Second)
+		refused(t, wire.NodeConnectTimeout+3*time.Second)
 		restore()
 		recovers(t)
 	})
