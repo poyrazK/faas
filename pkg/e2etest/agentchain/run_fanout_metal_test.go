@@ -114,7 +114,7 @@ func (f fanoutTest) requireKept(member api.AgentRun, winner bool) {
 	if !kept {
 		return
 	}
-	if left := time.Until(*member.Workspace.ExpiresAt); (left > api.AgentFanoutLoserWorkspaceHours*time.Hour) != winner {
+	if left := time.Until(*member.Workspace.ExpiresAt); (left > time.Duration(api.AgentFanoutLoserWorkspaceHours)*time.Hour) != winner {
 		f.t.Errorf("the files of candidate %s last %v; winner: %v", member.ID, left, winner)
 	}
 }

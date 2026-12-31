@@ -662,6 +662,21 @@ replaced winner as `automatic_winner_run_id`.
 - Statistics keep counting the winner that the fan-out picked itself.
 - Choosing the first winner again takes your choice back.
 
+### From another agent
+
+Over MCP, in the opt-in `sandbox` toolset:
+
+| Tool | Does |
+|---|---|
+| `gregale_start_agent_run` | Starts a run, with `tries` or `presets`, `test`, `checks`, `pick` and `budget_usd` for several tries |
+| `gregale_compare_agent_run_tries` | Each try's verdict, time, cost, result, files and changed paths |
+| `gregale_choose_agent_run_winner` | Makes try `try` the winner, and sends its result with `deliver` |
+
+Starting and choosing need write access with `deploy:write`. A result over 8 KiB is
+cut to its start.
+
+### Compare presets
+
 To see which preset is worth its cost, compare them over the agent's runs:
 
 ```sh
