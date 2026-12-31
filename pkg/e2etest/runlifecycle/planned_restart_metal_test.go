@@ -234,7 +234,21 @@ func (s *restartSession) close(t *testing.T) {
 	if _, err := s.f.client.CloseSandbox(t.Context(), s.id); err != nil {
 		t.Fatal(err)
 	}
-	s.f.waitRetired(t, s.instance)
+	// agentd takes the session back only when the lease from before the restart
+	// has run out, and ends it then.
+	asked := time.Now()
+	s.f.waitRetiredWithin(t, s.instance, time.Minute)
+	t.Logf("session: ended %s after it was closed", time.Since(asked).Round(100*time.Millisecond))
+}
+
+// allowSmallDisk drops the free-disk floor, which code runs share with sandboxes:
+// the test host has less free disk than production keeps.
+func allowSmallDisk(t *testing.T, f *runFixture) {
+	t.Helper()
+	if _, err := state.NewPgStore(f.h.Pool).UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
+		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, Reason: "small test host"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // lookups reads a lookupSource Run's result and requires every lookup to have
@@ -268,11 +282,7 @@ func TestSourceNetworkPlannedRestartMetal(t *testing.T) {
 			"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_SCHEDD_SANDBOXES=1", "FAAS_AGENTD_SANDBOXES=1",
 			"FAAS_SCHEDD_AGENT_RUN_BASE_KEY=base/runner-node24-amd64.ext4", "FAAS_SCHEDD_SANDBOX_LAYER_KEY=" + stageSandboxLayer(t, storageRoot)}
 	}, e2etest.Gatewayd|e2etest.Agentd)
-	// The test host has less free disk than production keeps for sandboxes.
-	if _, err := state.NewPgStore(f.h.Pool).UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
-		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, Reason: "small test host"}); err != nil {
-		t.Fatal(err)
-	}
+	allowSmallDisk(t, f)
 	waitTemplates(t, f, sched.CurrentRuntimeSnapshotFormatVersion, sched.NetworkedRuntimeSnapshotFormatVersion)
 	request := func(ms, timeoutMS int) api.CreateExecutionRequest {
 		r := runRequest(lookupSource)
