@@ -47024,6 +47024,24 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/deployments/{id}/migration-check:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getMigrationCheck
+      summary: List what a release's new SQL migrations can break.
+      description: "Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments."
+      responses:
+        '200':
+          description: The migration check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCheck' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/deployments/{id}/release-notes:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -60926,9 +60944,9 @@ paths:
     post:
       tags: [edge_rules]
       operationId: updateEdgeWAFExclusions
-      summary: Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+      summary: Add or remove a kind=waf rule's exclusions.
       description: |
-        Changes exclude_rule_ids and keeps the rest of
+        Changes exclude_rule_ids and exclude_fields and keeps the rest of
         the rule's action and its penalty, so silencing a false positive does
         not mean restating the whole action. Recorded as a new rule-set
         version like any PATCH.
@@ -82849,7 +82867,7 @@ paths:
             schema: { $ref: '#/components/schemas/IngestEventsRequest' }
       responses:
         '200':
-          description: What happened to each ingested event, and this month's event usage.
+          description: What happened to each ingested event, and this month's event usage unless a browser key sent them.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FlagEventsResponse' }
@@ -119032,6 +119050,10 @@ components:
           maxItems: 100
           description: "1 to 100 events, or none when the batch carries only identities or profiles."
           items: { $ref: '#/components/schemas/IngestEvent' }
+        sent_at:
+          type: string
+          format: date-time
+          description: "The sender's clock when it sent this batch. When it is more than a minute off, the events' `at` times are corrected by the difference, so a device with a wrong clock does not lose its events."
         identities:
           type: array
           maxItems: 100
@@ -119183,9 +119205,9 @@ components:
         subject: { type: string, pattern: '^[!-~]{1,128}$' }
         at: { type: string, format: date-time }
     FlagEventsResponse:
-      description: Accepted and dropped events of a batch, with the month's event usage.
+      description: Accepted and dropped events of a batch, and the month's event usage except to a browser key.
       type: object
-      required: [accepted, dropped, month]
+      required: [accepted, dropped]
       properties:
         accepted: { type: integer }
         exposures: { type: integer, description: "Exposures that matched a running subject experiment of an active customer." }
@@ -132032,6 +132054,10 @@ components:
           description: "Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once."
           type: string
@@ -137460,6 +137486,10 @@ components:
         old_tab_protection:
           description: "Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for no change."
           type: [boolean, "null"]
+        migration_check:
+          description: "Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."
+          type: [string, "null"]
+          enum: [warn, block, null]
         release_policy:
           description: "Set the default rollout for production releases. Omit for no change."
           type: [string, "null"]
@@ -138654,6 +138684,10 @@ components:
           description: "Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds."
           type: boolean
           default: false
+        migration_check:
+          description: "Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them."
+          type: string
+          enum: [warn, block]
         release_policy:
           description: "Effective default rollout for production releases."
           type: string
@@ -140663,6 +140697,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "One-use operator override to allow this deployment to cut over while queued MCP tasks still need handler versions it does not provide."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations."
         override_freeze:
           type: string
           minLength: 1
@@ -158564,6 +158601,9 @@ components:
         mcp_task_migration_override:
           type: boolean
           description: "Source-ref deployment grant consumed once to permit cutover despite outstanding tasks requiring omitted handler versions."
+        accept_migration_risks:
+          type: boolean
+          description: "Preview. Accept the risky SQL migrations of this ref when the app's migration_check is block."
         override_freeze:
           type: string
           minLength: 1
@@ -161660,7 +161700,7 @@ components:
           items: { $ref: '#/components/schemas/EdgeWAFReviewGroup' }
 
     EdgeWAFReviewGroup:
-      description: One edge rule's detections by one CRS rule on one path.
+      description: One edge rule's detections by one CRS rule in one field on one path.
       type: object
       required: [rule_id, crs_rule_id, category, path, events, detected, warned, blocked, clients, top_client_percent, scanner_percent, networks, other_signature_clients, first_seen, last_seen, request_ids, excluded, assessment, reason]
       properties:
@@ -161670,6 +161710,11 @@ components:
         crs_rule_id: { type: integer }
         category: { type: string, description: 'CRS attack category of the rule (sqli, xss, rce, lfi, rfi, php, java, generic, protocol, multipart, scanner, session_fixation, other).' }
         path: { type: string, description: 'Request path with id-like segments (numbers, UUIDs, long hex or tokens) read as {id}.' }
+        field: { type: string, description: 'The one request field every detection of the group matched, for example ARGS:json.body. Omitted when a detection matched several fields or none is named.' }
+        suggested_exclusion:
+          allOf:
+            - $ref: '#/components/schemas/EdgeWAFFieldExclusion'
+          description: The exclusion limited to this group's field and path; send it in add_fields. Omitted when either is not known.
         events: { type: integer, minimum: 0 }
         detected: { type: integer, minimum: 0, description: Detections in sampled requests. }
         warned: { type: integer, minimum: 0 }
@@ -161678,7 +161723,7 @@ components:
         top_client_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from its busiest client. }
         scanner_percent: { type: integer, minimum: 0, maximum: 100, description: Share of the group's detections from clients flagged on 5 or more paths in the window. }
         networks: { type: integer, minimum: 0, description: Distinct /24 (IPv6 /48) networks of the group's clients. }
-        other_signature_clients: { type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL)." }
+        other_signature_clients: { type: integer, minimum: 0, description: "Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL, shell commands)." }
         first_seen: { type: string, format: date-time }
         last_seen: { type: string, format: date-time }
         request_ids:
@@ -161691,8 +161736,23 @@ components:
         assessment: { type: string, enum: [likely_false_positive, likely_attack, review, excluded] }
         reason: { type: string, description: Why the group got its assessment. }
 
+    EdgeWAFFieldExclusion:
+      description: Leaves one CRS rule out of scoring when all it matched in a request is one field. The rule still scores every other field and path.
+      type: object
+      required: [rule_id, field]
+      properties:
+        rule_id: { type: integer, minimum: 900000, maximum: 999999 }
+        field:
+          type: string
+          maxLength: 96
+          description: The field as detections name it in waf_locations, such as ARGS:json.body, REQUEST_HEADERS:x-api-version or REQUEST_COOKIES:prefs. ARGS covers query and body arguments. A * segment stands for an array index.
+        path:
+          type: string
+          maxLength: 256
+          description: Exact decoded request path, or omitted for every path the rule covers. An {id} segment stands for a number, UUID or other id. A trailing slash is ignored.
+
     EdgeWAFExclusionsRequest:
-      description: CRS rule IDs to add to and remove from a kind=waf rule's exclude_rule_ids.
+      description: CRS rule IDs and field exclusions to add to and remove from a kind=waf rule's exclude_rule_ids and exclude_fields.
       type: object
       properties:
         add:
@@ -161703,6 +161763,14 @@ components:
           type: array
           maxItems: 50
           items: { type: integer, minimum: 900000, maximum: 999999 }
+        add_fields:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
+        remove_fields:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
 
     EdgeRuleStatsResponse:
       description: Per-rule match counts over a window.
@@ -163417,6 +163485,11 @@ components:
           maxItems: 50
           description: CRS rule IDs left out of scoring on this route, for known false positives.
           items: { type: integer, minimum: 900000, maximum: 999999 }
+        exclude_fields:
+          type: array
+          maxItems: 50
+          description: CRS rules left out of scoring for one request field, on one path. Narrower than exclude_rule_ids.
+          items: { $ref: '#/components/schemas/EdgeWAFFieldExclusion' }
         inspect_body_bytes:
           type: integer
           minimum: 1
@@ -167229,6 +167302,36 @@ components:
         tag: { type: string }
         pr_number: { type: integer, minimum: 0 }
         commit: { type: string }
+    MigrationRisk:
+      description: "One statement of a new SQL migration that can break or slow the serving release."
+      type: object
+      required: [code, effect, path, next_action]
+      properties:
+        code: { type: string, description: "What the statement does, such as column_dropped or index_build_blocks_writes." }
+        effect: { type: string, enum: [breaks_serving_release, locks_table] }
+        path: { type: string, description: "The migration file, relative to the source." }
+        line: { type: integer, minimum: 1 }
+        schema: { type: string }
+        table: { type: string }
+        column: { type: string }
+        next_action: { type: string, description: "The safe way to make the change." }
+    MigrationCheck:
+      description: "The new SQL migrations of a source and the risks found in them."
+      type: object
+      required: [deployment_id, status, migrations, new_migrations, risks, unread]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [clear, risky, first_release, no_baseline, no_migrations, unavailable, not_checked] }
+        policy: { type: string, enum: [warn, block], description: "The app's migration_check when it was deployed." }
+        baseline_deployment_id: { type: string, format: uuid, description: "The release that was serving." }
+        migrations: { type: integer, minimum: 0, description: "SQL migrations in the source." }
+        new_migrations: { type: array, maxItems: 50, items: { type: string }, description: "Migrations the serving release did not have." }
+        risks: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MigrationRisk' } }
+        truncated: { type: boolean, description: "More new migrations or risks were found than are listed." }
+        unread: { type: array, maxItems: 50, items: { type: string }, description: "New migrations that could not be read as PostgreSQL." }
+        accepted: { type: boolean, description: "The deploy was told to go on with its risks." }
+        note: { type: string, description: "Why there is nothing to show." }
+        checked_at: { type: string, format: date-time }
     ReleaseNotes:
       description: "What a release brought since the release before it."
       type: object

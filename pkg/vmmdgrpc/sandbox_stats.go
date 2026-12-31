@@ -118,6 +118,14 @@ func (st *sandboxStats) guestMissed(now time.Time) (misses int, since time.Time,
 	return st.misses, st.missSince, true
 }
 
+// guestSilent reports whether the guest was taken for dead and has not
+// answered since.
+func (st *sandboxStats) guestSilent() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.dead
+}
+
 func newSandboxStats(vcpus, memLimitMB int, interval time.Duration) *sandboxStats {
 	return &sandboxStats{vcpus: max(vcpus, 1), memLimitMB: memLimitMB, interval: interval}
 }
@@ -411,7 +419,7 @@ var sandboxEvidenceEvery = 500 * time.Millisecond
 
 // logSilentGuestEvidence logs the host's view of a VM whose guest stopped
 // answering, one line a reading, so the next hang can be explained after
-// the VM is gone. It holds up the caller, and so the VM's end, for about
+// the VM is gone. It holds up the last check, and so the VM's end, for about
 // two seconds, and stops when the session ends.
 func (s *Server) logSilentGuestEvidence(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity) {
 	reader, ok := vmm.(sandboxHostEvidence)
@@ -440,7 +448,8 @@ func (s *Server) logSilentGuestEvidence(vmm sandboxStatsVMM, wake fcvm.SandboxWa
 // the session then stays ready, every call answers "unavailable", and it
 // holds its account's concurrency and its node's memory until its lifetime
 // ends (seen on prod, 2026-12-26). Once the guest is taken for dead vmmd
-// logs it and, with WithSandboxDeadGuestKill, ends the VM process; the rest
+// logs it, asks it one last time with more patience, in case it is only
+// overloaded, and, with WithSandboxDeadGuestKill, ends the VM process; the rest
 // is the path of a VM that exited on its own (SandboxVMEnded): the session
 // fails with vm_lost, and a persistent one with a volume pauses to resume
 // cold.
@@ -454,10 +463,122 @@ func (s *Server) sandboxGuestMissed(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 	kill := s.sandboxDeadGuestKill && ok
 	s.log.Warn("sandbox: the guest stopped answering", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
 		"misses", misses, "since", since, "ends_vm", kill, "err", cause)
-	s.logSilentGuestEvidence(vmm, wake, act)
-	if kill && !killer.KillSandboxVM(wake.Instance) {
-		s.log.Warn("sandbox: the dead guest's VM process was not ended", "instance", wake.Instance, "sandbox_id", wake.SandboxID)
+	// Off the sampler, whose samples go on meanwhile, and without a hold: a
+	// pause must not wait for it.
+	act.lastCheck.Go(func() {
+		s.logSilentGuestEvidence(vmm, wake, act)
+		if !s.sandboxGuestDead(vmm, wake, act, st) || !kill {
+			return
+		}
+		if !act.tryHold() {
+			// A pause began since the check last looked. It can fail and
+			// leave the VM running: judge the guest afresh.
+			st.guestAnswered()
+			return
+		}
+		defer act.release()
+		if act.gone.Load() || act.closing.Load() || !sandboxGuestAwake(vmm, wake.Instance) {
+			st.guestAnswered() // Paused or ending since: judge it afresh.
+			return
+		}
+		if !killer.KillSandboxVM(wake.Instance) {
+			s.log.Warn("sandbox: the dead guest's VM process was not ended", "instance", wake.Instance, "sandbox_id", wake.SandboxID)
+		}
+	})
+}
+
+// sandboxGuestLastCheck asks a guest until it answers or ctx ends.
+// *fcvm.Manager implements it.
+type sandboxGuestLastCheck interface {
+	SandboxGuestAnswers(ctx context.Context, instance, sandboxID string) error
+}
+
+// sandboxLastCheckPoll is how often the last check looks whether the VM was
+// frozen or paused, or its session ended.
+var sandboxLastCheckPoll = 250 * time.Millisecond
+
+// sandboxGuestDead is the last check of a guest that stopped answering. It
+// reports true once the guest was asked for SandboxGuestLastCheckSec without
+// an answer. Only time the VM was awake counts: a frozen or paused guest
+// cannot answer, and the idle ladder may pause a hung one again and again.
+// An answer, to this or to a disk reading, starts the misses again; so does a
+// session that ends or pauses, which leaves nothing to decide.
+func (s *Server) sandboxGuestDead(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity, st *sandboxStats) bool {
+	asker, ok := vmm.(sandboxGuestLastCheck)
+	if !ok {
+		return true
 	}
+	const limit = api.SandboxGuestLastCheckSec * time.Second
+	var asked time.Duration
+	var err error
+	for asked < limit {
+		if act.leaving() {
+			st.guestAnswered()
+			return false
+		}
+		if !sandboxGuestAwake(vmm, wake.Instance) {
+			select {
+			case <-act.done:
+			case <-time.After(sandboxLastCheckPoll):
+			}
+			continue
+		}
+		if !st.guestSilent() {
+			break
+		}
+		var took time.Duration
+		var cut bool
+		took, cut, err = askSandboxGuest(vmm, asker, wake, act, limit-asked)
+		asked += took
+		if err == nil {
+			st.guestAnswered()
+			break
+		}
+		if !cut {
+			break // Refused outright, or out of time.
+		}
+	}
+	if !st.guestSilent() {
+		s.log.Warn("sandbox: the guest is alive", "instance", wake.Instance, "sandbox_id", wake.SandboxID, "asked_ms", asked.Milliseconds())
+		return false
+	}
+	s.log.Warn("sandbox: the guest is dead", "instance", wake.Instance, "sandbox_id", wake.SandboxID,
+		"asked_ms", asked.Milliseconds(), "err", err)
+	return true
+}
+
+// askSandboxGuest asks the guest for up to limit and reports how long it was
+// asked, and whether that was cut short because the VM froze or paused, or
+// the session is ending.
+func askSandboxGuest(vmm sandboxStatsVMM, asker sandboxGuestLastCheck, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
+	limit time.Duration) (took time.Duration, cut bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		t := time.NewTicker(sandboxLastCheckPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-act.done:
+			case <-t.C:
+				if !act.leaving() && sandboxGuestAwake(vmm, wake.Instance) {
+					continue
+				}
+			}
+			cut = true
+			cancel()
+			return
+		}
+	})
+	begun := time.Now()
+	err = asker.SandboxGuestAnswers(ctx, wake.Instance, wake.SandboxID)
+	took = time.Since(begun)
+	cancel()
+	watch.Wait() // It writes cut.
+	return took, cut, err
 }
 
 // sandboxGuestAwake reports whether the guest can answer without being
