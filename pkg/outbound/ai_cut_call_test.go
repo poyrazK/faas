@@ -19,13 +19,13 @@ import (
 
 const cutText = "word word word word word word " // 30 bytes, 10 tokens by the estimate
 
-func sseData(events ...string) string { return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n" }
+func cutEvents(events ...string) string { return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n" }
 
-func repeatEvent(event string, n int) string { return strings.Repeat(sseData(event), n) }
+func repeatEvent(event string, n int) string { return strings.Repeat(cutEvents(event), n) }
 
 // Cut by the caller, through the whole handler.
 func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
-	start := sseData(`{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":25,"cache_read_input_tokens":100,"output_tokens":1}}}`)
+	start := cutEvents(`{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":25,"cache_read_input_tokens":100,"output_tokens":1}}}`)
 	claude := `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + cutText + `"}}`
 	chat := func(model string) string {
 		return `{"model":"` + model + `","choices":[{"index":0,"delta":{"content":"` + cutText + `"}}],"usage":null}`
@@ -39,7 +39,7 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 		{"Claude past its ceiling", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":300`,
 			start + repeatEvent(claude, 50), 125, 300},
 		{"Claude that thought", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
-			start + sseData(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, 32000},
+			start + cutEvents(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`) + repeatEvent(claude, 50), 125, 32000},
 		{"Claude before any text", api.OutboundAIProviderAnthropic, "/v1/messages", "claude-opus-5-6", `"max_tokens":32000`,
 			start, 125, 32000},
 		{"gpt-4o", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-4o", `"n":1`,
@@ -140,7 +140,7 @@ func TestCutAIUsage(t *testing.T) {
 					o.applyAWSEventPayload([]byte(event))
 					continue
 				}
-				_, _ = o.Write([]byte(sseData(event)))
+				_, _ = o.Write([]byte(cutEvents(event)))
 			}
 			o.answer.ended = o.answer.ended || tc.ended
 			settlement := aiSettlement{status: http.StatusOK, billable: true,
