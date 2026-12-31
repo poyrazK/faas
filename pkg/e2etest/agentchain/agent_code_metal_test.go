@@ -176,7 +176,7 @@ func codeCertificate(t *testing.T, dir string) (bundle, cert, key string) {
 func startCodeGateway(t *testing.T, proxyBinary, bundle, cert, key string) (env []string, requests, proxyLog string) {
 	t.Helper()
 	dir := t.TempDir()
-	slice, node, err := manifest.AgentNodeSlice(codeTunnelCIDR, manifest.AgentNodePrefixDefault, "default-local")
+	slice, node, err := manifest.AgentNodeSlice(codeTunnelCIDR, manifest.AgentNodePrefixDefault, "compute-1")
 	if err != nil {
 		t.Fatal(err)
 	}
