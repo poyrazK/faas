@@ -1027,8 +1027,14 @@ func (r *run) finish(ctx context.Context, f agentstore.Finish) {
 	r.mu.Lock()
 	placedAt := r.placedAt
 	r.mu.Unlock()
-	if r.a.finish(ctx, r.claim, f) && !placedAt.IsZero() {
+	if !r.a.finish(ctx, r.claim, f) {
+		return
+	}
+	if !placedAt.IsZero() {
 		r.a.metrics.ran(time.Since(placedAt))
+	}
+	if f.Workspace != nil && f.Workspace.Storing {
+		r.storeAfterEnd(ctx, f)
 	}
 }
 

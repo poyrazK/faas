@@ -31,7 +31,7 @@ type ConversationFileStore interface {
 	ReserveConversationFile(ctx context.Context, accountID, conversationID string, f agentstore.NewConversationFile) (id, key string, err error)
 	CompleteConversationFile(ctx context.Context, id, sha256 string) error
 	ForgetConversationFile(ctx context.Context, id string) error
-	SetConversationBudget(ctx context.Context, accountID, id string, millicents int64) (agentstore.Conversation, error)
+	UpdateConversation(ctx context.Context, accountID, id string, u agentstore.ConversationUpdate) (agentstore.Conversation, error)
 }
 
 const (
@@ -234,18 +234,14 @@ func chatShowsFiles(m agentstore.Message) bool {
 	return m.Role == agentstore.RoleUser || m.State() == api.AgentMessageDone
 }
 
-// UpdateConversation handles PATCH /v1/agent-conversations/{id}, which sets
-// or, with 0, removes the conversation's model budget.
+// UpdateConversation handles PATCH /v1/agent-conversations/{id}: the
+// conversation's model budget, and the agent version of its next turns.
 func (h *Handler) UpdateConversation(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	var body api.UpdateAgentConversationRequest
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	if body.AIBudgetMillicents == nil {
-		api.WriteProblem(w, api.ErrValidation("ai_budget_millicents is required; 0 removes the limit"))
-		return
-	}
-	if prob := budgetProblem(*body.AIBudgetMillicents); prob != nil {
+	if prob := updateProblem(body); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -253,13 +249,31 @@ func (h *Handler) UpdateConversation(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, conversationProblem(agentstore.ErrConversationNotFound))
 		return
 	}
-	c, err := h.ConversationFiles.SetConversationBudget(r.Context(), acct.ID, r.PathValue("id"), *body.AIBudgetMillicents)
+	c, err := h.ConversationFiles.UpdateConversation(r.Context(), acct.ID, r.PathValue("id"), agentstore.ConversationUpdate{
+		BudgetMillicents: body.AIBudgetMillicents, Version: body.AgentVersion, Limits: agentstore.ConversationPlanLimits(acct.Plan)})
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_conversation.update", err))
 		return
 	}
-	h.Audit(r.Context(), "agent_conversation.budget_changed", acct.ID, map[string]any{"conversation_id": c.ID, "ai_budget_millicents": c.BudgetMillicents})
+	if body.AIBudgetMillicents != nil {
+		h.Audit(r.Context(), "agent_conversation.budget_changed", acct.ID, map[string]any{"conversation_id": c.ID, "ai_budget_millicents": c.BudgetMillicents})
+	}
+	if body.AgentVersion != nil {
+		h.Audit(r.Context(), "agent_conversation.version_changed", acct.ID, map[string]any{"conversation_id": c.ID, "version": c.AgentVersion})
+	}
 	httpkit.WriteJSON(w, http.StatusOK, conversationJSON(c))
+}
+
+func updateProblem(in api.UpdateAgentConversationRequest) *api.Problem {
+	switch {
+	case in.AIBudgetMillicents == nil && in.AgentVersion == nil:
+		return api.ErrValidation("give ai_budget_millicents, where 0 removes the limit, or agent_version, where 0 is the version a new conversation would get")
+	case in.AgentVersion != nil && *in.AgentVersion < 0:
+		return api.ErrValidation("agent_version must be 0 or more")
+	case in.AIBudgetMillicents != nil:
+		return budgetProblem(*in.AIBudgetMillicents)
+	}
+	return nil
 }
 
 func budgetProblem(millicents int64) *api.Problem {

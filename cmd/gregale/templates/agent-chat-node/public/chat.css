@@ -10,6 +10,7 @@ main { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: 
 .msg.draft { opacity: .75; }
 .msg.problem { background: none; border: 1px solid #d1242f; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.again { display: flex; gap: 8px; }
 .files { display: flex; flex-wrap: wrap; gap: 8px; }
 .files.user { justify-content: flex-end; }
 #picked { margin: 0; padding: 0 14px; font-size: 13px; overflow-wrap: anywhere; }

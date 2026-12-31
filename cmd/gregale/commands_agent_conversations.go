@@ -21,7 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
-const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | file get <id> <SEQ> <NAME> | budget <id> <USD|none> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
+const agentConversationsUsage = "usage: gregale agent conversation start <agent> [MESSAGE|-] | list | get <id> | message list <id> | send <id> <MESSAGE|-> | retry <id> [MESSAGE|-] | version <id> <N|latest> | file get <id> <SEQ> <NAME> | budget <id> <USD|none> | watch <id> | stop <id> | delete <id> | token create <id> --origin ORIGIN | token revoke <id> [--json]"
 
 // agentConversationFlags is every flag of the group; each command takes its own.
 type agentConversationFlags struct {
@@ -83,6 +83,11 @@ var agentConversationCommands = map[string]agentConversationCommand{
 		f.fs.StringVar(&f.output, "output", "", "where to save it; - prints it")
 	}},
 	"budget": {min: 2, max: 2, run: setAgentConversationBudget},
+	"retry": {min: 1, max: 2, run: retryAgentConversation, flags: func(f *agentConversationFlags) {
+		f.fs.Var(&f.files, "file", "file to send instead of the message's files")
+		f.fs.BoolVar(&f.noWait, "no-wait", false, "do not wait for the reply")
+	}},
+	"version": {min: 2, max: 2, run: setAgentConversationVersion},
 	"token-create": {min: 1, max: 1, run: createAgentConversationToken, flags: func(f *agentConversationFlags) {
 		f.fs.Var(&f.origins, "origin", "web origin that may use the token")
 		f.fs.DurationVar(&f.ttl, "ttl", 0, "how long the token lasts")
@@ -225,7 +230,13 @@ func sendAgentConversation(ctx context.Context, client *Client, f *agentConversa
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
-	sent, err := client.SendAgentConversationMessage(ctx, id, api.SendAgentMessageRequest{Content: content, Files: files})
+	return sendAgentMessage(ctx, client, f, id, api.SendAgentMessageRequest{Content: content, Files: files})
+}
+
+// sendAgentMessage sends the message and, unless --no-wait is set, waits for
+// its reply.
+func sendAgentMessage(ctx context.Context, client *Client, f *agentConversationFlags, id string, req api.SendAgentMessageRequest) int {
+	sent, err := client.SendAgentConversationMessage(ctx, id, req)
 	if err != nil {
 		return printErr("Could not send the message", err)
 	}
@@ -780,6 +791,9 @@ func (w *agentConversationWatcher) event(ctx context.Context, e agentConversatio
 		w.print.next()
 	case e.Message != nil:
 		w.print.next()
+		if e.Message.Replaces != 0 {
+			_, _ = fmt.Fprintf(w.print.w, "In place of message %d and its reply:\n", e.Message.Replaces)
+		}
 		_ = printTerminalSafeLines(w.print.w, "> ", e.Message.Content)
 		printConversationFiles(w.print.w, "> ", e.Message.Files)
 	case e.State != nil:

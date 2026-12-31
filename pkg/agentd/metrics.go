@@ -19,6 +19,7 @@ type Metrics struct {
 	requeues         *prometheus.CounterVec
 	restarts         *prometheus.CounterVec
 	startSeconds     *prometheus.HistogramVec
+	workspaceSeconds prometheus.Histogram
 	runSeconds       prometheus.Histogram
 	queueDepth       prometheus.Gauge
 	queueOldest      prometheus.Gauge
@@ -156,6 +157,11 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Help:    "Time an agent run spent in one start stage (queue, input, place, boot).",
 			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 120, 300, 900},
 		}, []string{"stage"}),
+		workspaceSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "agent_run_workspace_store_seconds",
+			Help:    "Time agentd took to store one finished run's workspace. A conversation's reply does not wait for it, its next turn does.",
+			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
+		}),
 		runSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "agent_run_duration_seconds",
 			Help:    "Time from an agent run's placement on the agent pool to its terminal state.",
@@ -320,7 +326,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, measure := range []string{measurePrivate, measureUnpausedPrivate, measureBillable, measureConfigured} {
 		m.memory.WithLabelValues(measure)
 	}
-	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
+	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.restarts, m.startSeconds, m.workspaceSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit, m.handovers,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
 		m.forkSeconds, m.forks, m.volumeChunks, m.volumeCollections, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.browserHelp, m.desktopRunActions, m.checkpoints, m.resumeRefusals, m.sessionsBehind, m.checkpointStarts, m.captureCopies} {
@@ -337,6 +343,13 @@ func (m *Metrics) stage(name string, took time.Duration) {
 		return
 	}
 	m.startSeconds.WithLabelValues(name).Observe(took.Seconds())
+}
+
+// workspaceStored observes the storing of one run's workspace.
+func (m *Metrics) workspaceStored(took time.Duration) {
+	if m != nil {
+		m.workspaceSeconds.Observe(took.Seconds())
+	}
 }
 
 // finished counts a run that reached a terminal state.

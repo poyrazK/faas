@@ -3049,6 +3049,8 @@ CREATE TABLE agent_conversation_messages (
  error_code text,
  created_at timestamptz NOT NULL DEFAULT now(),
  question jsonb,
+ replaces bigint,
+ replaced_by bigint,
  PRIMARY KEY (conversation_id, seq)
 );
 CREATE TABLE agent_run_continuations (

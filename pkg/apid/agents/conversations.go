@@ -86,14 +86,20 @@ func conversationRequest(in api.CreateAgentConversationRequest) (agentstore.NewC
 		if len(m.Files) > 0 {
 			return n, filesRefused(http.StatusUnprocessableEntity, "files are uploaded to a conversation: start it without a message, upload them, then send the message")
 		}
+		if m.Replaces != 0 {
+			return n, api.ErrValidation("the first message of a conversation has none to replace")
+		}
 		n.Message = &m
 	}
 	return n, nil
 }
 
 func messageRequest(in api.SendAgentMessageRequest) (agentstore.NewMessage, *api.Problem) {
-	if strings.TrimSpace(in.Content) == "" {
-		return agentstore.NewMessage{}, api.ErrValidation("a message needs content")
+	if in.Replaces < 0 {
+		return agentstore.NewMessage{}, api.ErrValidation("replaces must be the seq of the user's last message")
+	}
+	if strings.TrimSpace(in.Content) == "" && (in.Content != "" || in.Replaces == 0) {
+		return agentstore.NewMessage{}, api.ErrValidation("a message needs content; only one that replaces another may omit it, to send the same text again")
 	}
 	if prob := validText("content", in.Content, api.AgentConversationMessageMaxBytes); prob != nil {
 		return agentstore.NewMessage{}, prob
@@ -101,7 +107,7 @@ func messageRequest(in api.SendAgentMessageRequest) (agentstore.NewMessage, *api
 	if in.DedupeKey != "" && !dedupeKey.MatchString(in.DedupeKey) {
 		return agentstore.NewMessage{}, api.ErrValidation(fmt.Sprintf("dedupe_key must be 1-%d printable ASCII characters without spaces", api.AgentRunDedupeKeyMaxLen))
 	}
-	return agentstore.NewMessage{Content: in.Content, DedupeKey: in.DedupeKey, Files: in.Files}, messageFileIDs(in.Files)
+	return agentstore.NewMessage{Content: in.Content, DedupeKey: in.DedupeKey, Files: in.Files, Replaces: in.Replaces}, messageFileIDs(in.Files)
 }
 
 // SendConversationMessage handles POST /v1/agent-conversations/{id}/messages.
@@ -297,7 +303,7 @@ func conversationProblem(err error) *api.Problem {
 			fmt.Sprintf("the account has no such conversation, or it was deleted or ended %d days after its last message", api.AgentConversationRetentionDays))
 	case errors.Is(err, agentstore.ErrCustomerConversation):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Customer's conversation",
-			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send messages and files, and it takes no budget")
+			"the platform tenant holds this conversation itself, and each message is charged to it; only it can send messages and files, and it takes no budget or other version")
 	case errors.Is(err, agentstore.ErrConversationBudget):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationBudgetReached, "Conversation budget spent",
 			"what is left of this conversation's ai_budget_millicents does not fit another model call; raise it, or start another conversation")
@@ -308,6 +314,12 @@ func conversationProblem(err error) *api.Problem {
 		return filesRefused(http.StatusUnprocessableEntity, fmt.Sprintf("the files of a message may hold at most %d MiB together", api.AgentConversationTurnFileBytesMax>>20))
 	case errors.Is(err, agentstore.ErrConversationFileNames):
 		return filesRefused(http.StatusUnprocessableEntity, "each file of a message needs its own name")
+	case errors.Is(err, agentstore.ErrConversationBusy):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationBusy, "Agent is working",
+			"a message can be replaced once the agent has answered; stop it first if you do not want the answer")
+	case errors.Is(err, agentstore.ErrMessageNotLast):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentMessageNotLast, "Not the last message",
+			"replaces must be the seq of the user's last message in this conversation")
 	case errors.Is(err, agentstore.ErrConversationFull):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentConversationFull, "Conversation full",
 			fmt.Sprintf("a conversation holds at most %d messages, replies included, or as many as the agent's offer covers with one price; start another", api.AgentConversationMessagesMax))

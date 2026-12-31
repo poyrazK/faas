@@ -628,6 +628,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent conversation get", "agents conversations get"},
 	{"agent conversation message list", "agents conversations messages"},
 	{"agent conversation send", "agents conversations send"},
+	{"agent conversation retry", "agents conversations retry"},
+	{"agent conversation version", "agents conversations version"},
 	{"agent conversation file get", "agents conversations file-get"},
 	{"agent conversation budget", "agents conversations budget"},
 	{"agent conversation watch", "agents conversations watch"},

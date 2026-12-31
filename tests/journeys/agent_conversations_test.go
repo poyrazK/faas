@@ -81,6 +81,8 @@ func TestAgentConversations(t *testing.T) {
 	s.check("browser_chat", j.browserChat)
 	s.check("token_limits", j.tokenLimits)
 	s.check("files_stay", j.filesStay)
+	s.check("retry", j.retry)
+	s.check("agent_version", j.agentVersion)
 	s.check("reply_webhook", j.replyWebhook)
 	s.check("stop", j.stop)
 	s.check("budget", j.budget)
@@ -255,6 +257,47 @@ func (j *agentConversationJourney) tokenLimits(t *testing.T) {
 func (j *agentConversationJourney) filesStay(t *testing.T) {
 	if got := j.reply(t, j.send(t, "files")); got.State != "done" || got.Content != "files of 3 turns" {
 		t.Fatalf("%+v, want the files of 3 turns", got)
+	}
+}
+
+// retry asks for another answer: its turn finds the files as they were before
+// the turn it replaces, and the old answer is gone.
+func (j *agentConversationJourney) retry(t *testing.T) {
+	first := j.send(t, "files")
+	before := j.reply(t, first)
+	r := j.tg.apiCall(http.MethodPost, j.path("/messages"), map[string]any{"replaces": first}, j.key)
+	if r.status == http.StatusBadRequest && strings.Contains(string(r.body), "replaces") {
+		t.Skip("messages cannot be replaced on this release")
+	}
+	if r.status != http.StatusAccepted {
+		t.Fatalf("replace message %d: %s", first, r)
+	}
+	if got := j.reply(t, int64(num(jsonBody(t, r), "seq"))); got.State != "done" || got.Content != before.Content {
+		t.Fatalf("%+v, want %q again", got, before.Content)
+	}
+	list := j.tg.apiCall(http.MethodGet, j.path("/messages?limit=100"), nil, j.key)
+	var page struct {
+		Items []conversationMessage `json:"items"`
+	}
+	if err := json.Unmarshal(list.body, &page); err != nil {
+		t.Fatalf("list the messages: %s", list)
+	}
+	for _, m := range page.Items {
+		if m.Seq == first || m.ReplyTo == first {
+			t.Errorf("message %d is still listed", m.Seq)
+		}
+	}
+}
+
+// agentVersion moves the conversation to the version a new one would get,
+// which is the only one here.
+func (j *agentConversationJourney) agentVersion(t *testing.T) {
+	r := j.tg.apiCall(http.MethodPatch, j.path(""), map[string]any{"agent_version": 0}, j.key)
+	if r.status == http.StatusBadRequest && strings.Contains(string(r.body), "agent_version") {
+		t.Skip("a conversation cannot change its agent version on this release")
+	}
+	if got := jsonBody(t, r); r.status != http.StatusOK || num(got, "agent_version") != 1 {
+		t.Fatalf("move to the current version: %s", r)
 	}
 }
 

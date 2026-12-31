@@ -233,6 +233,8 @@ type AgentConversationMessage struct {
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
 	Question       []byte
+	Replaces       pgtype.Int8
+	ReplacedBy     pgtype.Int8
 }
 
 type AgentConversationToken struct {

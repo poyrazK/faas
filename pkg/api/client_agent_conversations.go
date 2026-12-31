@@ -87,10 +87,11 @@ func (c *Client) RevokeAgentConversationTokens(ctx context.Context, id string) e
 	return c.do(ctx, http.MethodDelete, agentConversationPath(id, "/tokens"), nil, nil)
 }
 
-// UpdateAgentConversation sets the conversation's model budget; 0 removes it.
-func (c *Client) UpdateAgentConversation(ctx context.Context, id string, budgetMillicents int64) (AgentConversation, error) {
+// UpdateAgentConversation changes the conversation's model budget, or the
+// agent version of its next turns.
+func (c *Client) UpdateAgentConversation(ctx context.Context, id string, req UpdateAgentConversationRequest) (AgentConversation, error) {
 	var out AgentConversation
-	return out, c.do(ctx, http.MethodPatch, agentConversationPath(id, ""), UpdateAgentConversationRequest{AIBudgetMillicents: &budgetMillicents}, &out)
+	return out, c.do(ctx, http.MethodPatch, agentConversationPath(id, ""), req, &out)
 }
 
 // UploadAgentConversationFile uploads size bytes of body as a file to send

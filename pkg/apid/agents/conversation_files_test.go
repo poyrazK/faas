@@ -26,6 +26,7 @@ type fakeConversationFiles struct {
 	forgotten string
 	budget    int64
 	err       error
+	version   *int
 }
 
 const uploadKey = "agents/conversation-files/a/f1"
@@ -45,9 +46,12 @@ func (f *fakeConversationFiles) ForgetConversationFile(_ context.Context, id str
 	return nil
 }
 
-func (f *fakeConversationFiles) SetConversationBudget(_ context.Context, _, id string, millicents int64) (agentstore.Conversation, error) {
-	f.budget = millicents
-	return agentstore.Conversation{ID: id, BudgetMillicents: millicents, SpentMillicents: 7}, f.err
+func (f *fakeConversationFiles) UpdateConversation(_ context.Context, _, id string, u agentstore.ConversationUpdate) (agentstore.Conversation, error) {
+	f.version = u.Version
+	if u.BudgetMillicents != nil {
+		f.budget = *u.BudgetMillicents
+	}
+	return agentstore.Conversation{ID: id, AgentVersion: 4, BudgetMillicents: f.budget, SpentMillicents: 7}, f.err
 }
 
 func filesHandler(t *testing.T, conversations *fakeConversations, files *fakeConversationFiles, tokens *fakeTokens) *agents.Handler {
@@ -253,7 +257,10 @@ func TestConversationBudgetRequests(t *testing.T) {
 	if rec := patch(`{"ai_budget_millicents":0}`); rec.Code != http.StatusOK || files.budget != 0 {
 		t.Errorf("remove: %d", rec.Code)
 	}
-	for _, body := range []string{`{}`, `{"ai_budget_millicents":-1}`, `{"ai_budget_millicents":9000000000000000}`} {
+	if rec := patch(`{"agent_version":0}`); rec.Code != http.StatusOK || files.version == nil || *files.version != 0 || !strings.Contains(rec.Body.String(), `"agent_version":4`) {
+		t.Errorf("version: %d %s", rec.Code, rec.Body)
+	}
+	for _, body := range []string{`{}`, `{"agent_version":-1}`, `{"agent_version":1,"ai_budget_millicents":-1}`, `{"ai_budget_millicents":-1}`, `{"ai_budget_millicents":9000000000000000}`} {
 		if rec := patch(body); rec.Code < 400 || rec.Code >= 500 {
 			t.Errorf("%s: %d", body, rec.Code)
 		}

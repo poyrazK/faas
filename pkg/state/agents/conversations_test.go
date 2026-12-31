@@ -183,8 +183,8 @@ func TestConversationTurns(t *testing.T) {
 	if len(found) != 1 || found[0].ReplyTo != 3 || found[0].RunID != third.RunID {
 		t.Fatalf("last reply %+v", found)
 	}
-	// Only the newest workspace is kept, for as long as the conversation.
-	if n := c.count(`SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now() + interval '29 days'`); n != 1 {
+	// The newest two workspaces are kept, for as long as the conversation.
+	if n := c.count(`SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now() + interval '29 days'`); n != 2 {
 		t.Errorf("%d workspaces kept", n)
 	}
 

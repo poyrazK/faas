@@ -38,6 +38,10 @@ func (c conversationTest) sendFiles(conv, content string, ids ...string) error {
 	return err
 }
 
+func budgetUpdate(millicents int64) agents.ConversationUpdate {
+	return agents.ConversationUpdate{BudgetMillicents: &millicents}
+}
+
 func turnFileNames(claim agents.Claim) string {
 	var out []string
 	for _, f := range claim.ConversationFiles {
@@ -299,7 +303,7 @@ func TestConversationBudget(t *testing.T) {
 	if err := c.sendFiles(conv.ID, "four"); !errors.Is(err, agents.ErrConversationBudget) {
 		t.Errorf("a message past the budget: %v", err)
 	}
-	if got, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 1500); err != nil || got.BudgetMillicents != 1500 {
+	if got, err := c.s.UpdateConversation(c.ctx, c.account, conv.ID, budgetUpdate(1500)); err != nil || got.BudgetMillicents != 1500 {
 		t.Fatalf("raise: %+v %v", got, err)
 	}
 	c.send(conv.ID, "four")
@@ -308,14 +312,14 @@ func TestConversationBudget(t *testing.T) {
 		t.Errorf("after raising it a turn may spend %d", third.ConversationBudgetMillicents)
 	}
 	c.end(third, agents.StateSucceeded, "ok", false)
-	if _, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 0); err != nil {
+	if _, err := c.s.UpdateConversation(c.ctx, c.account, conv.ID, budgetUpdate(0)); err != nil {
 		t.Fatal(err)
 	}
 	c.send(conv.ID, "five")
 	if got := c.claim().ConversationBudgetMillicents; got != 0 {
 		t.Errorf("without a budget a turn may spend %d", got)
 	}
-	if _, err := c.s.SetConversationBudget(c.ctx, uuid.NewString(), conv.ID, 1); !errors.Is(err, agents.ErrConversationNotFound) {
+	if _, err := c.s.UpdateConversation(c.ctx, uuid.NewString(), conv.ID, budgetUpdate(1)); !errors.Is(err, agents.ErrConversationNotFound) {
 		t.Errorf("another account's budget: %v", err)
 	}
 }
@@ -360,7 +364,7 @@ func TestConversationBudgetTooSmallForACall(t *testing.T) {
 			if err := c.sendFiles(conv.ID, "four"); !errors.Is(err, agents.ErrConversationBudget) {
 				t.Errorf("a new message: %v", err)
 			}
-			if _, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 1500); err != nil {
+			if _, err := c.s.UpdateConversation(c.ctx, c.account, conv.ID, budgetUpdate(1500)); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.sendFiles(conv.ID, "four"); err != nil {
@@ -374,7 +378,7 @@ func TestCustomerConversationTakesNoBudget(t *testing.T) {
 	c := openConversations(t)
 	conv := c.start("")
 	c.exec(`UPDATE agent_conversations SET customer_started=true WHERE id=$1`, conv.ID)
-	if _, err := c.s.SetConversationBudget(c.ctx, c.account, conv.ID, 5); !errors.Is(err, agents.ErrCustomerConversation) {
+	if _, err := c.s.UpdateConversation(c.ctx, c.account, conv.ID, budgetUpdate(5)); !errors.Is(err, agents.ErrCustomerConversation) {
 		t.Errorf("a customer's conversation took a budget: %v", err)
 	}
 }
