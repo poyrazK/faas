@@ -52,6 +52,7 @@ func TestDeployToken_RefusedOutsideDeploying(t *testing.T) {
 		{http.MethodPost, "/v1/apps/denied-app-a/consumers"},
 		{http.MethodPost, "/v1/apps/denied-app-a/ai-access-tokens"},
 		{http.MethodPost, "/v1/apps/denied-app-a/issue-ingest-tokens"},
+		{http.MethodPost, "/v1/apps/denied-app-a/issue-browser-keys"},
 		{http.MethodPost, "/v1/apps/denied-app-a/crash-snapshots"},
 		{http.MethodPost, "/v1/apps/denied-app-a/forks"},
 	}

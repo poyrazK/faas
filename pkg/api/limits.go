@@ -20744,6 +20744,27 @@ type IssueLimits struct {
 	TokensPerApp    int
 }
 
+// Browser errors (ADR-20261230093736). A browser key is public, so its events
+// use at most one part in IssueBrowserShareDivisor of each Issues limit.
+const (
+	IssueBrowserShareDivisor   = 2
+	IssueBrowserKeysPerApp     = 10
+	IssueBrowserOriginsMax     = 10
+	IssueBrowserBatchMax       = 10
+	IssueBrowserUserIDMaxBytes = 128
+	// Batches one key may send to one apid.
+	IssueBrowserKeyRequestsPerSecond = 5
+	IssueBrowserKeyBurst             = 20
+)
+
+// BrowserShare is the part of the limits browser events may use.
+func (l IssueLimits) BrowserShare() IssueLimits {
+	l.IssuesPerApp /= IssueBrowserShareDivisor
+	l.EventsPerApp /= IssueBrowserShareDivisor
+	l.EventsPerMinute /= IssueBrowserShareDivisor
+	return l
+}
+
 // IssueImpactAlertMaxCustomers bounds the configurable customer-impact alert threshold.
 const IssueImpactAlertMaxCustomers = 10000
 
