@@ -139128,14 +139128,6 @@ ALTER TABLE ONLY public.agent_public_pages
 
 
 --
--- Name: agent_purchase_policies agent_purchase_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.agent_purchase_policies
-    ADD CONSTRAINT agent_purchase_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
 -- Name: agent_purchase_policies agent_purchase_policies_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
