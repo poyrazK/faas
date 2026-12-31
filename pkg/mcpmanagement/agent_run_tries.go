@@ -55,6 +55,7 @@ type startAgentRunArgs struct {
 	Test              string                 `json:"test,omitempty" jsonschema:"Shell command that must exit 0 on a copy of a try's files"`
 	Checks            []api.AgentTestExpect  `json:"checks,omitempty" jsonschema:"Conditions a try's result must meet"`
 	Pick              string                 `json:"pick,omitempty" jsonschema:"cheapest (default), first, escalate (one at a time until one passes) or judge"`
+	Retry             string                 `json:"retry,omitempty" jsonschema:"With pick escalate, what a later try hears of the failed ones: feedback (default) or fresh for nothing"`
 	JudgeInstructions string                 `json:"judge_instructions,omitempty" jsonschema:"What the judge should look for, with pick judge"`
 	BudgetUSD         string                 `json:"budget_usd,omitempty" jsonschema:"Most that all tries together may spend on models, in US dollars, such as 2.50"`
 }
@@ -102,20 +103,20 @@ func (a *startAgentRunArgs) exactNumbers(ctx context.Context) error {
 // fanout is nil when nothing about tries is set, which leaves the agent's own.
 // What is set extends that one, as the CLI's flags do.
 func (a startAgentRunArgs) fanout() (*api.AgentFanout, error) {
-	options := a.Test != "" || len(a.Checks) > 0 || a.Pick != "" || a.JudgeInstructions != "" || a.BudgetUSD != ""
+	options := a.Test != "" || len(a.Checks) > 0 || a.Pick != "" || a.Retry != "" || a.JudgeInstructions != "" || a.BudgetUSD != ""
 	switch {
 	case a.Tries < 0:
 		return nil, invalid("invalid_argument", "tries must be a positive number")
 	case a.Tries == 1 && (options || len(a.Presets) > 0):
-		return nil, invalid("invalid_argument", "tries 1 runs the task once and takes no presets, test, checks, pick, judge_instructions or budget_usd")
+		return nil, invalid("invalid_argument", "tries 1 runs the task once and takes no presets, test, checks, pick, retry, judge_instructions or budget_usd")
 	case a.Tries == 1:
 		return &api.AgentFanout{Count: 1}, nil
 	case a.Tries == 0 && len(a.Presets) == 0 && options:
-		return nil, invalid("invalid_argument", "test, checks, pick, judge_instructions and budget_usd need tries or presets")
+		return nil, invalid("invalid_argument", "test, checks, pick, retry, judge_instructions and budget_usd need tries or presets")
 	case a.Tries == 0 && len(a.Presets) == 0:
 		return nil, nil
 	}
-	f := &api.AgentFanout{Extend: true, Count: a.Tries, Variants: a.Presets, Test: a.Test, Checks: a.Checks, Pick: a.Pick}
+	f := &api.AgentFanout{Extend: true, Count: a.Tries, Variants: a.Presets, Test: a.Test, Checks: a.Checks, Pick: a.Pick, Retry: a.Retry}
 	if a.JudgeInstructions != "" {
 		f.Judge = &api.AgentFanoutJudge{Instructions: a.JudgeInstructions}
 	}

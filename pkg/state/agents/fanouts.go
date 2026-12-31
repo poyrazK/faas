@@ -453,12 +453,82 @@ func (s *Store) advanceFanout(ctx context.Context, tx pgx.Tx, accountID, runID s
 	}
 	if step.Start > 0 {
 		base.InputUntrusted, base.versionFixed = f.InputUntrusted, f.VersionFixed
+		if agentfanout.Feedback(*spec) {
+			if base.InputUntrusted, err = s.anyTainted(ctx, tx, accountID, candidates, base.InputUntrusted); err != nil {
+				return nil, err
+			}
+		}
 		return nil, s.startNextCandidate(ctx, tx, base, f.AgentID, version, runID, *spec, step.Start)
 	}
 	if step.Judge {
 		return nil, s.startJudge(ctx, tx, base, f.AgentID, version, runID, *spec, append(candidatesPassed(candidates), step.Verdicts...))
 	}
 	return nil, nil
+}
+
+// anyTainted reports whether a candidate has read what an outsider may have
+// written, or untrusted already holds. The next one reads what they left, so
+// it starts tainted as a follow-up of theirs would.
+func (s *Store) anyTainted(ctx context.Context, tx pgx.Tx, accountID string, candidates []agentfanout.Candidate, untrusted bool) (bool, error) {
+	for _, c := range candidates {
+		if untrusted {
+			break
+		}
+		var err error
+		if untrusted, err = s.q.RunTainted(ctx, tx, sqlc.RunTaintedParams{RunID: c.ID, AccountID: accountID}); err != nil {
+			return false, fmt.Errorf("read the taint of candidate %d: %w", c.Ordinal, err)
+		}
+	}
+	return untrusted, nil
+}
+
+// earlierTries is what runID hears of the candidates before it: nil unless
+// it is a later candidate of an escalation that passes that on.
+func (s *Store) earlierTries(ctx context.Context, tx pgx.Tx, accountID, runID string) ([]agentfanout.EarlierTry, error) {
+	m, err := s.q.GetAgentRunFanoutMember(ctx, tx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read fan-out member: %w", err)
+	}
+	if m.Role != api.AgentFanoutCandidate || m.Ordinal < 2 {
+		return nil, nil
+	}
+	f, err := s.readFanout(ctx, tx, accountID, m.FanoutRunID)
+	if err != nil || f == nil || !agentfanout.Feedback(f.Spec) {
+		return nil, err
+	}
+	var tries []agentfanout.EarlierTry
+	tests := map[int]string{}
+	for _, c := range f.Members {
+		if c.Role == api.AgentFanoutTest {
+			tests[c.Ordinal] = c.RunID
+		}
+	}
+	for _, c := range f.Members {
+		if c.Role != api.AgentFanoutCandidate || c.Ordinal >= int(m.Ordinal) {
+			continue
+		}
+		try := agentfanout.EarlierTry{Ordinal: c.Ordinal, Reason: c.Reason}
+		out, err := s.outputs(ctx, tx, accountID, c.RunID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		try.Result = out.Result
+		if c.State != StateSucceeded {
+			try.RunOutput = out.LogTail
+		}
+		if test := tests[c.Ordinal]; test != "" {
+			out, err := s.outputs(ctx, tx, accountID, test)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			try.TestCommand, try.TestOutput = f.Spec.Test, out.LogTail
+		}
+		tries = append(tries, try)
+	}
+	return tries, nil
 }
 
 // startTest queues the test command on a copy of a candidate's files.

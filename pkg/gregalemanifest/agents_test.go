@@ -82,6 +82,8 @@ func TestAgentsSection(t *testing.T) {
 		{"too many triggers", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }, { webhook: e }, { webhook: f }]\n"), api.PlanScale, "limit of 5 per agent"},
 		{"over the plan's workflows", oneAgent("    triggers: [{ webhook: a }, { webhook: b }, { webhook: c }, { webhook: d }]\n"), api.PlanHobby, "limit of 3 per app"},
 		{"fan-out", oneAgent("    models: { openai: main, anthropic: second }\n    fanout:\n      variants: [codex, claude-code]\n      test: npm test\n      budget_usd: \"2\"\n      checks: [{ pointer: /ok, equals: true }]\n      pick: judge\n      judge: { instructions: Prefer small patches }\n"), api.PlanPro, ""},
+		{"fan-out retry", oneAgent("    fanout: { count: 2, pick: escalate, retry: fresh }\n"), api.PlanPro, ""},
+		{"fan-out retry side by side", oneAgent("    fanout: { count: 2, retry: fresh }\n"), api.PlanPro, "needs pick: escalate"},
 		{"fan-out over the plan", oneAgent("    fanout: { count: 4 }\n"), api.PlanPro, "limit of 3"},
 		{"fan-out without a size", oneAgent("    fanout: { test: npm test }\n"), api.PlanPro, "set count"},
 		{"fan-out variant without its model", oneAgent("    models: { openai: main }\n    fanout: { variants: [codex, claude-code] }\n"), api.PlanPro, "claude-code needs a model integration"},

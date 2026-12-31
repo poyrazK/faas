@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
@@ -36,6 +37,8 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
 	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	claim.EarlierTries = agentfanout.FitTries(claim.EarlierTries, api.AgentRunInputFilesMax/2,
+		(api.AgentRunInputFilesMaxBytes-len(prompt)-len(claim.Inputs)-len(claim.ResultSchema))/2)
 	if claim.Override.ModelsOnly && claim.Prompt != nil {
 		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
 	}
@@ -52,7 +55,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	filesNote := conversationFilesNote(claim)
 	if !presetCommand {
-		prompt, filesNote = withFilesNote(prompt, filesNote), ""
+		prompt, filesNote = withTriesNote(withFilesNote(prompt, filesNote), claim.EarlierTries), ""
 	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
@@ -83,6 +86,9 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	var notes []string
 	if filesNote != "" {
 		notes = append(notes, filesNote)
+	}
+	if note := agentfanout.FeedbackNote(claim.EarlierTries); presetCommand && note != "" {
+		notes = append(notes, note)
 	}
 	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
 		notes = append(notes, agentharness.RepositoryNote)
@@ -124,10 +130,23 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if len(claim.ResultSchema) > 0 {
 		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})
 	}
+	for _, f := range agentfanout.FeedbackFiles(claim.EarlierTries) {
+		req.Files = append(req.Files, agentrunproto.File{Path: f.Path, Content: f.Content})
+	}
 	if err := req.Validate(); err != nil {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// withTriesNote adds what is known of earlier tries to the prompt of an agent
+// with a command of its own. It is left out where the prompt has no room.
+func withTriesNote(prompt string, tries []agentfanout.EarlierTry) string {
+	note := agentfanout.FeedbackNote(tries)
+	if note == "" || len(prompt)+len("\n\n")+len(note) >= agentrunproto.MaxCommandArgBytes {
+		return prompt
+	}
+	return prompt + "\n\n" + note
 }
 
 // ownCommand reports whether the version runs the preset's own command.

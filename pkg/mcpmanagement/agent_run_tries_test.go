@@ -115,6 +115,9 @@ func TestStartAgentRunAndChooseWinner(t *testing.T) {
 		{startAgentRunTool, map[string]any{"agent": "fixer", "tries": 3, "pick": "judge", "judge_instructions": "small", "inputs": map[string]any{"n": 1}, "input_untrusted": true},
 			`/v1/agents/fixer/runs {"inputs":{"n":1},"input_untrusted":true,"fanout":{"extend":true,"count":3,"pick":"judge","judge":{"instructions":"small"}}}`},
 		{startAgentRunTool, map[string]any{"agent": "fixer", "prompt": "go on", "continue_from": "run-1"}, `/v1/agents/fixer/runs {"prompt":"go on","continue_from":"run-1"}`},
+		{startAgentRunTool, map[string]any{"agent": "fixer", "tries": 2, "pick": "escalate", "retry": "fresh"},
+			`/v1/agents/fixer/runs {"fanout":{"extend":true,"count":2,"pick":"escalate","retry":"fresh"}}`},
+		{startAgentRunTool, map[string]any{"agent": "fixer", "retry": "fresh"}, ""},
 		// Integers over 2^53 keep every digit.
 		{startAgentRunTool, map[string]any{"agent": "fixer", "tries": 2, "inputs": map[string]any{"order": int64(9007199254740993)},
 			"checks": []map[string]any{{"pointer": "/order", "equals": int64(9007199254740993)}}},
