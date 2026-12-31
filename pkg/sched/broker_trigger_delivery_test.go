@@ -311,7 +311,7 @@ func TestBrokerFilterDeadLettersUndecidedRecords(t *testing.T) {
 						t.Fatalf("record keep lost its payload: %s", row.Payload)
 					}
 				case "text":
-					if string(row.Payload) != "{}" || !strings.Contains(string(row.Metadata), "payload_omitted_bytes") {
+					if string(row.Payload) != `"cGxhaW4gdGV4dA=="` || !strings.Contains(string(row.Metadata), `"payload_encoding":"base64"`) {
 						t.Fatalf("record text stored payload %s metadata %s", row.Payload, row.Metadata)
 					}
 				}
