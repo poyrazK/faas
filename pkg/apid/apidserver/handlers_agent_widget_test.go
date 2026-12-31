@@ -48,7 +48,7 @@ func TestAgentWidgetOnASellersSite(t *testing.T) {
 		return map[string]string{"Authorization": "", "X-Gregale-Widget": s.Token}
 	}
 	price := int64(50_000)
-	call(nil, http.MethodPut, "/v1/agent-offers/triage", api.AgentOfferRequest{Title: "Triage", CustomerStart: true, Chat: true,
+	call(nil, http.MethodPut, "/v1/agent-offers/triage", api.AgentOfferRequest{Title: "Triage", CustomerStart: true, Chat: true, InputSchema: json.RawMessage(`{"type":"object"}`),
 		Pricing: api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}}, http.StatusOK, nil)
 	plan, err := store.CreatePlatformTenantPlan(ctx, state.PlatformTenantPlan{AccountID: account, Name: "starter", Currency: "USD"})
 	if err != nil {
