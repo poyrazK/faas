@@ -21,5 +21,9 @@ export type RequestAnalyticsPreviousPeriod = {
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;
+  /**
+   * With a country or consumer filter: requests of the previous window whose country or consumer was not kept; its counts can be short by up to this many. Absent when none.
+   */
+  unlisted_requests?: number;
 };
 

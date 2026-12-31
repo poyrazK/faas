@@ -44771,7 +44771,7 @@ CREATE TABLE public.agent_run_outcome_checks (
     CONSTRAINT agent_run_outcome_checks_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT agent_run_outcome_checks_code_check CHECK (((code IS NULL) OR (code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT agent_run_outcome_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
-    CONSTRAINT agent_run_outcome_checks_kind_check CHECK ((kind = 'sql'::text)),
+    CONSTRAINT agent_run_outcome_checks_kind_v2_check CHECK ((kind = ANY (ARRAY['sql'::text, 'object'::text, 'http'::text]))),
     CONSTRAINT agent_run_outcome_checks_lease_check CHECK ((((lease_token IS NULL) = (lease_expires_at IS NULL)) AND ((lease_token IS NULL) OR (state = 'pending'::text)))),
     CONSTRAINT agent_run_outcome_checks_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
     CONSTRAINT agent_run_outcome_checks_message_check CHECK (((message IS NULL) OR (char_length(message) <= 2048))),
@@ -44796,7 +44796,7 @@ COMMENT ON TABLE public.agent_run_outcome_checks IS 'ADR-20261225110748 the outc
 -- Name: COLUMN agent_run_outcome_checks.params; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values bound to the check''s statement; dropped when the check ends.';
+COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.';
 
 
 --
@@ -54988,6 +54988,27 @@ CREATE TABLE public.deployment_mcp_task_migration_overrides (
     deployment_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     used_at timestamp with time zone
+);
+
+
+--
+-- Name: deployment_migration_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_migration_checks (
+    deployment_id uuid NOT NULL,
+    baseline_id uuid,
+    status text NOT NULL,
+    policy text NOT NULL,
+    accepted boolean DEFAULT false NOT NULL,
+    file_hashes text[] DEFAULT '{}'::text[] NOT NULL,
+    findings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_migration_checks_check CHECK (((status <> 'risky'::text) OR (findings ? 'risks'::text))),
+    CONSTRAINT deployment_migration_checks_file_hashes_check CHECK ((cardinality(file_hashes) <= 2000)),
+    CONSTRAINT deployment_migration_checks_findings_check CHECK (((jsonb_typeof(findings) = 'object'::text) AND (pg_column_size(findings) <= 262144))),
+    CONSTRAINT deployment_migration_checks_policy_check CHECK ((policy = ANY (ARRAY['warn'::text, 'block'::text]))),
+    CONSTRAINT deployment_migration_checks_status_check CHECK ((status = ANY (ARRAY['clear'::text, 'risky'::text, 'first_release'::text, 'no_baseline'::text, 'no_migrations'::text, 'unavailable'::text])))
 );
 
 
@@ -95023,6 +95044,14 @@ ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
 
 
 --
+-- Name: deployment_migration_checks deployment_migration_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: deployment_openapi_docs deployment_openapi_docs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -115750,6 +115779,13 @@ CREATE INDEX deployment_mcp_readiness_overrides_target ON public.deployment_mcp_
 --
 
 CREATE INDEX deployment_mcp_task_holds_due_idx ON public.deployment_mcp_task_holds USING btree (next_attempt_at) WHERE (recovery_payload IS NOT NULL);
+
+
+--
+-- Name: deployment_migration_checks_baseline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_migration_checks_baseline_idx ON public.deployment_migration_checks USING btree (baseline_id) WHERE (baseline_id IS NOT NULL);
 
 
 --
@@ -145171,6 +145207,22 @@ ALTER TABLE ONLY public.deployment_mcp_task_holds
 
 ALTER TABLE ONLY public.deployment_mcp_task_migration_overrides
     ADD CONSTRAINT deployment_mcp_task_migration_overrides_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_baseline_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_baseline_id_fkey FOREIGN KEY (baseline_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: deployment_migration_checks deployment_migration_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_migration_checks
+    ADD CONSTRAINT deployment_migration_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

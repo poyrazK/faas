@@ -6815,7 +6815,7 @@ gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 gregale sandbox session sync $SANDBOX_ID . --commits
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and what Git ignores are skipped, with the .gitignore files above the directory in the same repository; .gregaleignore files work the same way. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
@@ -7164,13 +7164,14 @@ gregale sandbox job definition set ci --file sandbox-job.json
 
 Turn a GitHub Actions job into a job file, and list what does not carry over
 
-`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--out <PATH>]`
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--file <PATH>` | GitHub Actions workflow file | required |
 | `--job <ID>` | job to convert (default the only one) |  |
 | `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
+| `--secrets <PROJECT/ENVIRONMENT>` | keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT |  |
 | `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
 
 Examples:
@@ -9505,21 +9506,28 @@ Detections are sampled, so counts are lower bounds.
 
 Add or remove CRS rule IDs on a kind=waf rule&#39;s exclusions
 
-`gregale edge rule waf update [--add <IDS>] [--remove <IDS>] <rule-id>`
+`gregale edge rule waf update [--add <IDS>] [--remove <IDS>] [--field <ARGS:NAME>] [--path </PATH>] <rule-id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--add <IDS>` | CRS rule IDs to exclude, comma-separated |  |
 | `--remove <IDS>` | CRS rule IDs to stop excluding, comma-separated |  |
+| `--field <ARGS:NAME>` | limit --add and --remove to one request field, as detections name it |  |
+| `--path </PATH>` | with --field, only on this request path |  |
 
 Examples:
 
 ```sh
 gregale edge rule waf update RULE_ID --add 942190
+gregale edge rule waf update RULE_ID --add 932230,932250 --field ARGS:json.body --path /api/posts
 gregale edge rule waf update RULE_ID --remove 942100
 ```
 
 Keeps the rest of the rule&#39;s WAF action and its penalty.
+
+--field and --path keep a CRS rule on everywhere else: with them, --add and --remove change exclusions for that one field, on that one path. `gregale edge rule waf review` prints the field and path to use.
+
+In a field name, * stands for an array index (ARGS:json.items.*.note); in a path, {id} stands for a number, UUID or other id.
 
 #### edge rule attack-mode
 
@@ -19984,7 +19992,7 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--country <COUNTRY>] [--consumer <ID>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -19992,6 +20000,8 @@ Break down past requests by route, country, referrer or status
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `status_class` · `consumer_id` |
 | `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class) |  |
+| `--country <COUNTRY>` | only requests from this two-letter country code, such as US |  |
+| `--consumer <ID>` | only requests of this API consumer |  |
 | `--compare` | compare with the previous window of the same length |  |
 | `--series` | show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |

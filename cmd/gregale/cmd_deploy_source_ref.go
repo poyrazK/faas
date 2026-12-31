@@ -133,6 +133,7 @@ func cmdDeployRepoSourceRefContextWithJSONWaitOptionsAndManifestAndRollout(ctx c
 		TrafficPercent:           ann.TrafficPercent,
 		Canary:                   ann.Canary,
 		MCPTaskMigrationOverride: ann.MCPTaskMigrationOverride,
+		AcceptMigrationRisks:     ann.AcceptMigrationRisks,
 		OverrideFreeze:           ann.OverrideFreeze,
 		ReleaseAt:                ann.ReleaseAt,
 		ReleaseNotify:            ann.ReleaseNotify,
@@ -162,6 +163,7 @@ func cmdDeployRepoSourceRefContextWithJSONWaitOptionsAndManifestAndRollout(ctx c
 	if err != nil {
 		return session.failure("Source-ref submission failed", "submission", err)
 	}
+	warnMigrationRisks(ctx, client, dep.ID)
 	if jsonOutput && !jsonWait {
 		// Issue #1182 §P1 follow-up: source-ref path has no
 		// client-side tarball bytes (server pulls the codeload
