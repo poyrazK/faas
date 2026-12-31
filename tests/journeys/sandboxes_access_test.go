@@ -293,6 +293,37 @@ func (j *sandboxJourney) portForward(t *testing.T) {
 	}
 }
 
+// ssh: `gregale sandbox session ssh` runs a command as app with the real ssh,
+// through the session's TCP tunnel, sees the workspace, and answers the
+// command's exit code (ADR-20261230150000).
+func (j *sandboxJourney) ssh(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh on this computer")
+	}
+	run := func(command string) (string, string, int) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, j.tg.cli, "--non-interactive", "--json=false", "sandbox", "session", "ssh", j.id, "--", command)
+		cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		_ = cmd.Run()
+		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+	}
+	out, said, code := run("id -un && test \"$PWD\" = /workspace && test -w . && exit 7")
+	switch {
+	case strings.Contains(said, "nknown command") || strings.Contains(said, `subcommand "ssh"`):
+		t.Skipf("this gregale CLI has no sandbox session ssh: %s", tail(said, 300))
+	case strings.Contains(said, "has no SSH server"):
+		t.Skip("the sandbox image predates openssh-server, and this session has no internet access to install it")
+	case out != "app\n" || code != 7:
+		t.Fatalf("ssh answered %q with exit %d; want app and 7: %s", out, code, j.tg.redact(tail(said, 500)))
+	}
+	if out, said, code := run("echo again"); out != "again\n" || code != 0 {
+		t.Fatalf("second ssh answered %q with exit %d: %s", out, code, j.tg.redact(tail(said, 500)))
+	}
+}
+
 // forwardingLine is port-forward's "Forwarding <addr> to port …" line.
 var forwardingLine = regexp.MustCompile(`Forwarding (\S+) to port`)
 
