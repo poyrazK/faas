@@ -8699,17 +8699,18 @@ func (q *Queries) ClaimAgentRolloutNotices(ctx context.Context, db DBTX, arg Cla
 
 const claimAgentRunOutcomeChecks = `-- name: ClaimAgentRunOutcomeChecks :many
 WITH held AS (
- SELECT c.account_id, c.app_id, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
+ SELECT c.account_id, c.app_id, c.kind, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
 ), due AS (
- SELECT c.id, c.account_id, c.next_attempt_at, c.advisory, c.ordinal,
+ SELECT c.id, c.account_id, c.kind, c.next_attempt_at, c.advisory, c.ordinal,
    row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.advisory, c.ordinal, c.id) AS target_rank
   FROM agent_run_outcome_checks c
-  WHERE c.state='pending' AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
-   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id=c.account_id AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
+  WHERE c.state='pending' AND c.kind=ANY($5::text[]) AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
+   AND NOT EXISTS (SELECT 1 FROM held h WHERE c.kind='sql' AND h.kind='sql' AND h.account_id=c.account_id
+     AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
 ), ranked AS (
  SELECT d.id, d.next_attempt_at, d.advisory, d.ordinal, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.advisory, d.ordinal, d.id)
    + (SELECT count(*) FROM held h WHERE h.account_id=d.account_id) AS account_rank
-  FROM due d WHERE d.target_rank=1
+  FROM due d WHERE d.target_rank=1 OR d.kind<>'sql'
 )
 UPDATE agent_run_outcome_checks c SET lease_token=$1::text, attempts=c.attempts+1, updated_at=now(),
   lease_expires_at=now()+make_interval(secs => $2::float8)
@@ -8727,6 +8728,7 @@ type ClaimAgentRunOutcomeChecksParams struct {
 	TtlSeconds float64
 	PerAccount int32
 	MaxRows    int32
+	Kinds      []string
 }
 
 type ClaimAgentRunOutcomeChecksRow struct {
@@ -8743,15 +8745,17 @@ type ClaimAgentRunOutcomeChecksRow struct {
 	OpenSeconds float64
 }
 
-// Due checks, longest waiting first: at most per_account of one account at
-// once, and one per database, which runs one query at a time. Checks due
-// together run in their declared order, the ones a run waits for first.
+// Due checks of the kinds this apid can run, longest waiting first: at most
+// per_account of one account at once, and one per database, which runs one
+// query at a time. Checks due together run in their declared order, the ones
+// a run waits for first.
 func (q *Queries) ClaimAgentRunOutcomeChecks(ctx context.Context, db DBTX, arg ClaimAgentRunOutcomeChecksParams) ([]ClaimAgentRunOutcomeChecksRow, error) {
 	rows, err := db.Query(ctx, claimAgentRunOutcomeChecks,
 		arg.LeaseToken,
 		arg.TtlSeconds,
 		arg.PerAccount,
 		arg.MaxRows,
+		arg.Kinds,
 	)
 	if err != nil {
 		return nil, err
@@ -20906,8 +20910,8 @@ func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg G
 }
 
 const giveUpAgentRunOutcomeChecks = `-- name: GiveUpAgentRunOutcomeChecks :execrows
-UPDATE agent_run_outcome_checks SET state='unavailable', code='database_unavailable',
-  message=CASE WHEN code='database_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
+UPDATE agent_run_outcome_checks SET state='unavailable', code='check_unavailable',
+  message=CASE WHEN code='check_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
   params=NULL, finished_at=now(),
   lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state='pending' AND give_up_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<=now())
