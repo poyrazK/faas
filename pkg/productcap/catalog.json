@@ -4431,6 +4431,30 @@
       ]
     },
     {
+      "id": "migration-check",
+      "name": "Migration check",
+      "category": "delivery",
+      "description": "Show the new SQL migrations of a deploy that can break the serving release or lock its tables, or refuse the deploy.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/migration-check",
+      "acceptance_test": "pkg/apid/apidserver/migration_check_test.go::TestMigrationCheckAPI",
+      "routes": [
+        "/v1/deployments/{}/migration-check"
+      ],
+      "cli": [
+        "deployment migrations"
+      ],
+      "settings": [
+        "app.migration_check"
+      ]
+    },
+    {
       "id": "multipart-uploads",
       "name": "Multipart uploads",
       "category": "data",
@@ -6268,7 +6292,7 @@
         "/v1/deployments/{}/release-notes"
       ],
       "cli": [
-        "release notes"
+        "deployment notes"
       ]
     },
     {
@@ -6289,7 +6313,7 @@
         "/v1/release-report"
       ],
       "cli": [
-        "release report"
+        "deployment report"
       ]
     },
     {

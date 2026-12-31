@@ -2499,6 +2499,7 @@ var cliCommands = []cliCommand{
 			{Name: "function-concurrency", Group: "Resources and scaling", Short: "set requests one Node/Python function worker serves at once", Value: "N"},
 			{Name: "revision-pin-ttl", Group: "Queues and timeouts", Short: "revision pin lifetime; 0 disables, maximum 168h", Value: "DURATION"},
 			{Name: "old-tab-protection", Group: "Releases", Short: "preview: browser tabs opened before a deploy keep loading their release's files for 24h, or --revision-pin-ttl", Bool: true, ClosedSet: []string{"true", "false"}},
+			{Name: "migration-check", Capability: "migration-check", Group: "Releases", Short: "preview: warn about SQL migrations that break the serving release, or refuse the deploy", Value: "warn|block", ClosedSet: []string{"warn", "block"}},
 			{Name: "require-signed", Group: "Access and security", Short: "require signed images on deploy", Value: "true|false", ClosedSet: []string{"true", "false"}},
 			{Name: "security-policy", Group: "Access and security", Short: "deploy posture policy", ClosedSet: []string{"off", "warn", "enforce"}},
 			{Name: "basic-user", Group: "Access and security", Short: "basic-auth username (required with --public-auth=basic)", Value: "USER"},
@@ -3655,6 +3656,7 @@ var cliCommands = []cliCommand{
 			{Path: []string{"advance"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"summary"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"notes"}, Position: 1, Role: cliCompletionDeploymentID},
+			{Path: []string{"migrations"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"timeline"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "start"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "status"}, Position: 1, Role: cliCompletionDeploymentID},
@@ -3773,6 +3775,10 @@ var cliCommands = []cliCommand{
 				{Name: "regenerate", Bool: true, Short: "with --summary, write a new summary when one exists"},
 				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
 				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
+			}},
+			{Name: "migrations", Short: "Show what a release's new SQL migrations can break or lock", Notes: []string{"Source deploys with a release command are checked. Migrations are the .sql files in migrations, migration, migrate and drizzle directories."}, Examples: []string{"gregale release migrations v42 --app my-api", "gregale release migrations v42 --app my-api --check"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "check", Bool: true, Short: "exit 1 when the check found risks nobody accepted"},
 			}},
 			{Name: "report", Short: "Show how often releases go out, how many failed and how fast they were taken back", Notes: []string{"A failed release was rolled back, or aborted after it took traffic."}, Examples: []string{"gregale release report", "gregale release report --app my-api --days 14"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
@@ -4052,6 +4058,7 @@ var cliCommands = []cliCommand{
 			{Name: "healthcheck-grpc-service", Group: "Rollout and health", Short: "service name (requires --healthcheck-grpc; default: overall server)", Value: "SERVICE"},
 			{Name: "disable-startup-cpu-boost", Group: "Rollout and health", Short: "disable temporary CPU boost during VM startup"},
 			{Name: "mcp-task-migration-override", Group: "Rollout and health", Short: "allow this deployment to replace incompatible MCP task workers once"},
+			{Name: "accept-migration-risks", Capability: "migration-check", Group: "Rollout and health", Short: "preview: deploy although the app blocks risky SQL migrations"},
 			{Name: "no-triggers", Group: "Projects", Short: "skip gregale.yaml trigger and async-route changes"},
 			{Name: "wait", Group: "Confirmation and waiting", Short: "wait for readiness; projects also wait for rollout and configuration (default)"},
 			{Name: "no-wait", Group: "Confirmation and waiting", Short: "return after deployment is queued"},
@@ -5533,12 +5540,19 @@ var cliCommands = []cliCommand{
 				{Name: "rule", Short: "only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN)", Value: "ID"},
 				{Name: "since", Short: "how far back, e.g. 24h or 7d (default 7d, clamped to the plan window)", Value: "DURATION"},
 			}},
-			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{"Keeps the rest of the rule's WAF action and its penalty."}, Positionals: []string{"<rule-id>"}, Examples: []string{
+			{Name: "waf-exclude", Short: "Add or remove CRS rule IDs on a kind=waf rule's exclusions", Notes: []string{
+				"Keeps the rest of the rule's WAF action and its penalty.",
+				"--field and --path keep a CRS rule on everywhere else: with them, --add and --remove change exclusions for that one field, on that one path. `gregale edge rule waf review` prints the field and path to use.",
+				"In a field name, * stands for an array index (ARGS:json.items.*.note); in a path, {id} stands for a number, UUID or other id.",
+			}, Positionals: []string{"<rule-id>"}, Examples: []string{
 				"gregale edge rule waf update RULE_ID --add 942190",
+				"gregale edge rule waf update RULE_ID --add 932230,932250 --field ARGS:json.body --path /api/posts",
 				"gregale edge rule waf update RULE_ID --remove 942100",
 			}, Flags: []cliFlag{
 				{Name: "add", Short: "CRS rule IDs to exclude, comma-separated", Value: "IDS"},
 				{Name: "remove", Short: "CRS rule IDs to stop excluding, comma-separated", Value: "IDS"},
+				{Name: "field", Short: "limit --add and --remove to one request field, as detections name it", Value: "ARGS:NAME"},
+				{Name: "path", Short: "with --field, only on this request path", Value: "/PATH"},
 			}},
 			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
 				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
