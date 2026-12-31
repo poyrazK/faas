@@ -270,6 +270,13 @@ func TestFollowUpRun(t *testing.T) {
 	if got := from(ask(7, commit)); got != second.ID {
 		t.Fatalf("follow-up continues %q, want the newest %s", got, second.ID)
 	}
+	// adr: 20261229103500 §4 — a run of a mission's task did other work.
+	exec(`BEGIN; SET LOCAL session_replication_role = replica;
+	 INSERT INTO agent_mission_task_claims (mission_id, number, claim_number, participant_id, participant, claimed_at, run_id, run_budget_millicents)
+	 VALUES (gen_random_uuid(), 1, 1, gen_random_uuid(), 'triage', now(), '` + second.ID + `', 1); COMMIT`)
+	if got := from(ask(7, commit)); got != first.ID {
+		t.Fatalf("follow-up continues %q, want %s, not the mission task's run", got, first.ID)
+	}
 	for name, run := range map[string]agents.Run{"another pull request": ask(8, commit), "new commits": ask(7, strings.Repeat("b", 40))} {
 		if got := from(run); got != "" {
 			t.Errorf("%s: continues %s", name, got)
