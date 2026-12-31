@@ -33,8 +33,10 @@ type fakeSandboxSchedd struct {
 	mu      sync.Mutex
 	scripts map[string]string
 	starts  []*scheddpb.SandboxRunStart
-	freezes int
-	closes  int
+	// artifacts is where a scripted persist writes its archive.
+	artifacts *memStore
+	freezes   int
+	closes    int
 	// persists is what agentd answered the "persist" script's exchanges.
 	persists []persistAnswer
 	// actions are the browser actions the "actions" script was sent.
@@ -272,6 +274,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if kind, ok := strings.CutPrefix(script, "failed-"); ok {
+		if err := f.failedArchive(stream, kind); err != nil {
 			return err
 		}
 	}

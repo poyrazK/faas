@@ -52,3 +52,37 @@ func TestAgentTriggerWorkflows(t *testing.T) {
 		t.Errorf("forks %v %s", err, forks.Workflow.Trigger.Filter)
 	}
 }
+
+// adr: 20261229103500 §4 — only Gregale writes a step that starts a team.
+func TestAgentTeamTrigger(t *testing.T) {
+	base, err := api.NewAgentWebhookTrigger("notes", 2, "crm", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger, err := api.NewAgentTeamTrigger("notes", 2, base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := trigger.Workflow
+	if wf.Name != "gregale.team.notes.webhook-2" || wf.Steps[0].Team == nil || wf.Steps[0].Team.Overlap != api.AgentTeamOverlapAllow {
+		t.Fatalf("workflow %+v", wf)
+	}
+	if !api.IsAgentTriggerWorkflow(wf.Name) || api.AgentTriggerAgent(wf.Name) != "" || api.AgentTeamTriggerKind(wf.Name) != api.AgentTriggerWebhook || api.AgentTeamTriggerKind("gregale.agent.notes.webhook") != "" {
+		t.Fatalf("name %q is not a team trigger's", wf.Name)
+	}
+	if !api.WorkflowUsesAgentSteps(wf) {
+		t.Error("a team step must count as an agent step")
+	}
+	if err := api.ValidateWorkflowAuthoredPaths(api.WorkflowSpec{Name: "mine", Steps: wf.Steps}); err == nil {
+		t.Error("a customer's workflow may not start a team")
+	}
+	// A release stores the workflow as JSON, and schedd reads it back.
+	raw, err := json.Marshal(wf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back api.WorkflowSpec
+	if err := json.Unmarshal(raw, &back); err != nil || back.Steps[0].Team == nil || *back.Steps[0].Team != *wf.Steps[0].Team {
+		t.Fatalf("stored as %s, read as %+v: %v", raw, back, err)
+	}
+}
