@@ -14202,6 +14202,11 @@ var (
 	// most of SandboxDesktopStepsTimeoutSec: one wait of
 	// SandboxDesktopRunWaitMaxSec, or several shorter ones.
 	SandboxDesktopStepsWaitMaxMS = SandboxDesktopRunWaitMaxSec * 1000
+	// A wait step that ends once the screen is quiet (amendment 11) asks the
+	// guest only when it is longer than SandboxDesktopQuietWaitMinMS: the
+	// guest watches the screen for 800 ms at least, so a shorter one saves
+	// nothing.
+	SandboxDesktopQuietWaitMinMS = 1000
 	// On a desktop whose image predates act --wait, a step but the last runs
 	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
 	// of the settle wait (the MCP act tool's and gregale_desktop's steps).

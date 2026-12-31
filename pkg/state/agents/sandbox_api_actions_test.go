@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -91,5 +92,32 @@ func TestAPIActionKeyComparesArgs(t *testing.T) {
 	other := agents.SandboxActionArgs{URL: "https://example.com/b", MaxChars: 4000}
 	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "navigate", other, "k", 10); !errors.Is(err, agents.ErrIdempotencyKeyReused) {
 		t.Fatalf("the key with other args = %v", err)
+	}
+}
+
+// adr: 20261215080439 amendment 11 — a run's turn planned again after
+// agentd's quiet-wait switch changed is still the action it recorded, with
+// the wait it was recorded with; another wait time is another action.
+func TestAPIActionKeyIgnoresUntilQuiet(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
+		DesktopResolution: "1280x800"})
+	x, y := 10, 20
+	steps := func(waitMS int, quiet bool) agents.SandboxActionArgs {
+		return agents.SandboxActionArgs{Screenshot: true, Steps: []agents.SandboxDesktopStep{{Kind: "desktop_click", X: &x, Y: &y},
+			{Kind: "desktop_wait", WaitMS: waitMS, UntilQuiet: quiet}}}
+	}
+	a, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "desktop_steps", steps(3000, false), "run:r:1:g0", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := steps(3000, true)
+	got, existing, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "desktop_steps", again, "run:r:1:g0", 10)
+	if err != nil || !existing || got.Seq != a.Seq || got.Args.Steps[1].UntilQuiet || !again.Steps[1].UntilQuiet {
+		t.Fatalf("the turn after the switch = %+v %v %v", got, existing, err)
+	}
+	if _, _, err := s.CreateSandboxAPIAction(ctx, account, sb.ID, "desktop_steps", steps(2000, true), "run:r:1:g0", 10); !errors.Is(err, agents.ErrIdempotencyKeyReused) {
+		t.Fatalf("the key with another wait = %v", err)
 	}
 }

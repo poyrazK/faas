@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Count Tetragon's guest-escape signals for node_exporter's textfile collector.
+
+ADR-20261110183000, amendment 2. Alloy counts these events while it ships them
+to Loki; a host without the log pipeline had nothing that read them, so no
+faas_host_security alert could fire. This reader follows Tetragon's export and
+writes the same faas_security_events_total{event}, by the same rules as
+roles/alloy/templates/config.alloy.j2.
+
+Counts start empty on every start and carry the start time as a label, so the
+alerts read each start's first event as new and an old count is never taken
+for news. The .prom file stays on stop: Prometheus still reads the last
+counts, and the timestamp in it ages into FaasTetragonBlind.
+
+The read position is held back until an event has been on disk long enough to
+be scraped, so an event counted just before a stop is counted again. A gap,
+lines that were lost or unreadable, is counted and held back the same way.
+
+Each counted event is also one JSON line in the journal: what, who and which
+file, never the program's arguments.
+
+Configuration (environment, from the unit):
+  FAAS_TETRAGON_EXPORT       Tetragon's export file
+  FAAS_TETRAGON_TEXTFILE     output path
+  FAAS_TETRAGON_HOST         the alerts' host label
+  FAAS_TETRAGON_READER_EXES  regular expression, anchored at both ends, of the
+                             programs that may open /etc/faas/secrets
+  STATE_DIRECTORY            set by systemd, holds the read position
+"""
+
+import collections
+import glob
+import gzip
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import time
+import zlib
+
+POLL_SECONDS = 1
+WRITE_SECONDS = 15
+MAX_LINE_BYTES = 1 << 20
+# Prometheus scrapes every 15 seconds; an event this old has been read.
+SCRAPED_SECONDS = 60
+# A backlog is read in parts, so counts and position are written on the way.
+STEP_SECONDS = 5
+
+# pkg/fcvm/alloc.go: each VM's own uid (20000-29999) and its bridge's (+10000).
+JAILED_UID_MIN, JAILED_UID_MAX = 20000, 39999
+
+NO_LOGIN = 4294967295
+# The time in a rotated export's name, which sorts as text.
+STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}\.[0-9]{3}")
+EXECUTOR = re.compile(r"/proc/self/fd/[0-9]+")
+PYTHON = re.compile(r"/usr/bin/python3[0-9.]*")
+
+
+def _uids(probe):
+    """The caller's uids: at the call, from the policy's data, and at exec."""
+    process = probe.get("process") or {}
+    uids = [d.get("uint_arg") for d in probe.get("data") or [] if d.get("label") in ("uid", "euid")]
+    return [u for u in uids + [process.get("uid")] if isinstance(u, int)]
+
+
+def _is_jailed(probe):
+    return any(JAILED_UID_MIN <= u <= JAILED_UID_MAX for u in _uids(probe))
+
+
+def _is_deploy_or_executor(process, parent):
+    """Programs that may open a secret only in the way the platform runs them.
+
+    systemd runs its executor, which loads a unit's credentials, from a file
+    descriptor; any memfd binary has such a path too. Ansible's file and stat
+    modules run lsattr and file; `file -f` would print a secret.
+    """
+    binary = process.get("binary") or ""
+    arguments = process.get("arguments") or ""
+    parent_binary = parent.get("binary") or ""
+    if EXECUTOR.fullmatch(binary):
+        return (process.get("uid") == 0 and process.get("auid") == NO_LOGIN
+                and arguments.startswith("--deserialize ")
+                and (parent.get("pid") == 1 or EXECUTOR.fullmatch(parent_binary) is not None))
+    if binary == "/usr/bin/lsattr":
+        return PYTHON.fullmatch(parent_binary) is not None
+    if binary == "/usr/bin/file":
+        return PYTHON.fullmatch(parent_binary) is not None and arguments.startswith("--mime-type ")
+    return False
+
+
+def classify(event, reader_exes):
+    """The faas_security_events_total event for one export line, or None."""
+    if "rate_limit_info" in event:
+        return "tetragon_events_dropped"
+    probe = event.get("process_kprobe") or {}
+    process = probe.get("process") or {}
+    policy = probe.get("policy_name")
+    if policy == "faas-secret-open":
+        if _is_jailed(probe):
+            return "tetragon_jailed_secret_open"
+        if not reader_exes.fullmatch(process.get("binary") or "") and not _is_deploy_or_executor(process, probe.get("parent") or {}):
+            return "tetragon_secret_open"
+    elif policy == "faas-setuid-root":
+        if _is_jailed(probe):
+            return "tetragon_jailed_setuid_root"
+        if not _uids(probe):
+            return "tetragon_events_dropped"  # nobody can say who asked
+    elif policy == "faas-module-load":
+        return "tetragon_module_load"
+    elif policy == "faas-ptrace":
+        return "tetragon_ptrace"
+    return None
+
+
+def evidence(name, event):
+    probe = event.get("process_kprobe") or {}
+    process = probe.get("process") or {}
+    parent = probe.get("parent") or {}
+    path = ""
+    for arg in probe.get("args") or []:
+        path = path or (arg.get("file_arg") or {}).get("path", "")
+    dropped = (event.get("rate_limit_info") or {}).get("number_of_dropped_process_events")
+    return json.dumps({
+        "event": name,
+        "dropped": dropped,
+        "time": event.get("time"),
+        "function": probe.get("function_name"),
+        "binary": process.get("binary"),
+        "uid": (_uids(probe) or [None])[0],
+        "auid": process.get("auid"),
+        "pid": process.get("pid"),
+        "file": path,
+        "parent_binary": parent.get("binary"),
+        "parent_pid": parent.get("pid"),
+    }, sort_keys=True)
+
+
+def _open_export(path):
+    return gzip.open(path, "rb") if path.endswith(".gz") else open(path, "rb")
+
+
+def _fingerprint(handle):
+    """Names an export by its first line, which holds a time in nanoseconds."""
+    at = handle.tell()
+    handle.seek(0)
+    line = handle.readline(MAX_LINE_BYTES)
+    handle.seek(at)
+    return hashlib.sha256(line).hexdigest() if line.endswith(b"\n") else None
+
+
+UNREADABLE = (OSError, EOFError, zlib.error)
+
+
+class Follower:
+    """Yields the export's lines across rotation and restart.
+
+    Tetragon renames a full export to <name>-<UTC time><ext>, then compresses
+    it and deletes the oldest. A position is (after, offset, fingerprint): it
+    belongs to the first export rotated later than `after`, or to the live one
+    if there is none, and the fingerprint tells whether that is still the same
+    file.
+    """
+
+    def __init__(self, path, state_path):
+        self.path = path
+        self.state_path = state_path
+        self.loaded = False
+        self.saved = None
+        self.after = ""
+        self.offset = 0
+        self.fingerprint = None
+        self.handle = None
+        self.live = False
+        self.gaps = collections.deque()
+
+    def _gap(self, why, position):
+        self.gaps.append((None, why, position))
+
+    def _load(self):
+        self.loaded = True
+        try:
+            with open(self.state_path, encoding="ascii") as f:
+                after, offset, fingerprint = json.load(f)
+            self.after, self.offset, self.fingerprint = str(after), int(offset), fingerprint
+            return
+        except FileNotFoundError:
+            history = True  # first run on this host: its history is not news
+        except (OSError, ValueError, TypeError):
+            history = False
+            # None leaves the file as it is, so a restart reports it again.
+            self._gap("the saved position is unreadable", None)
+        self.after = max([stamp for stamp, _ in self._backups()], default="")
+        if history:
+            try:
+                with open(self.path, "rb") as f:
+                    size = f.seek(0, os.SEEK_END)
+                    tail = max(0, size - MAX_LINE_BYTES)
+                    f.seek(tail)
+                    self.offset = tail + f.read().rfind(b"\n") + 1
+                    self.fingerprint = _fingerprint(f)
+            except OSError:
+                pass
+
+    def _backups(self, after=None):
+        """(stamp, path) of the exports rotated later than `after`, in order."""
+        after = self.after if after is None else after
+        stem, ext = os.path.splitext(self.path)
+        found = {}
+        for path in glob.glob(glob.escape(stem) + "-*" + ext + "*"):
+            stamp = path[len(stem) + 1:].split(ext)[0]
+            if STAMP.fullmatch(stamp) and stamp > after:
+                # While one is being compressed both exist; the plain one is whole.
+                if stamp not in found or not path.endswith(".gz"):
+                    found[stamp] = path
+        return sorted(found.items())
+
+    def _next_file(self, after):
+        self.after, self.offset, self.fingerprint = after, 0, None
+
+    def _open(self):
+        """Opens the export the position belongs to, if there is one."""
+        while self.handle is None:
+            backups = self._backups()
+            stamp, path = backups[0] if backups else (None, self.path)
+            handle = None
+            try:
+                handle = _open_export(path)
+                fingerprint = _fingerprint(handle)
+            except UNREADABLE as err:
+                if handle is not None:
+                    handle.close()
+                if not backups or isinstance(err, FileNotFoundError):
+                    return  # not there yet, or just compressed: look again
+                self._gap("a rotated export could not be read: %s" % type(err).__name__, self.position())
+                self._next_file(stamp)
+                continue
+            if not backups and self._backups():
+                handle.close()  # rotated since we looked
+                continue
+            # The oldest goes first: with the export before the position gone and
+            # newer ones there, the position's own may be gone as well.
+            unsure = self.fingerprint is None and self.after and backups and self.after not in dict(self._backups(""))
+            if unsure or self.fingerprint not in (None, fingerprint):
+                self._gap("the export read last is gone or was emptied", self.position())
+                self.offset = 0
+            self.fingerprint = fingerprint
+            self.live = not backups
+            self.stamp = stamp
+            self.handle = handle
+            try:
+                handle.seek(self.offset)
+            except UNREADABLE:
+                self._unreadable()
+
+    def _unreadable(self):
+        self._gap("a rotated export could not be read to its end", (self.after, self.offset, self.fingerprint))
+        self._close()
+
+    def _close(self):
+        """Done with this export: the position moves to the start of the next."""
+        self.handle.close()
+        self.handle = None
+        after = self.after
+        if not self.live:
+            after = self.stamp
+        else:
+            for stamp, path in self._backups()[:1]:
+                try:
+                    with _open_export(path) as f:
+                        if self.fingerprint and _fingerprint(f) == self.fingerprint:
+                            after = stamp
+                except UNREADABLE:
+                    pass  # it is read once more
+        self._next_file(after)
+
+    def _rotated(self):
+        try:
+            return os.stat(self.path).st_ino != os.fstat(self.handle.fileno()).st_ino
+        except FileNotFoundError:
+            return bool(self._backups())
+        except OSError:
+            return False
+
+    def _check_truncated(self):
+        # Someone emptied the file in place: what it held may be unread.
+        fingerprint = _fingerprint(self.handle)
+        if self.fingerprint not in (None, fingerprint) or os.fstat(self.handle.fileno()).st_size < self.handle.tell():
+            self._gap("the export was truncated", self.position())
+            self.handle.seek(0)
+        self.fingerprint = fingerprint
+
+    def _drain(self, complete):
+        while True:
+            self.offset = self.handle.tell()
+            line = self.handle.readline(MAX_LINE_BYTES)
+            if not line:
+                return
+            if not complete and not line.endswith(b"\n") and len(line) < MAX_LINE_BYTES:
+                self.handle.seek(self.offset)  # still being written
+                return
+            yield line, None, (self.after, self.offset, self.fingerprint)
+
+    def lines(self):
+        """Yields (line, None, position) and, for a gap, (None, why, position).
+
+        The caller may stop at any line; the next call goes on after it.
+        """
+        if not self.loaded:
+            self._load()
+        while True:
+            if self.handle is None:
+                self._open()
+            # Rotation renames first, so what the old file still holds is
+            # complete once the path names another file.
+            complete = self.handle is not None and (not self.live or self._rotated())
+            if self.handle is not None and self.live:
+                self._check_truncated()
+            while self.gaps:
+                yield self.gaps.popleft()
+            if self.handle is None:
+                return
+            try:
+                yield from self._drain(complete)
+            except UNREADABLE:
+                if self.live:
+                    raise
+                self._unreadable()
+                continue
+            if not complete:
+                return
+            self._close()
+
+    def position(self):
+        return self.after, self.handle.tell() if self.handle else self.offset, self.fingerprint
+
+    def save(self, position):
+        if position is not None and position != self.saved:
+            _write(self.state_path, json.dumps(position) + "\n", sync=True)
+            self.saved = position
+
+
+def _write(path, body, sync=False):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(body)
+        if sync:  # or a power loss can leave the new name on an empty file
+            f.flush()
+            os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def _label(value):
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def render(counts, host, start, last_event):
+    out = []
+    if counts:
+        out.append("# HELP faas_security_events_total Host security events Tetragon reported, by event.")
+        out.append("# TYPE faas_security_events_total counter")
+        for event in sorted(counts):
+            out.append('faas_security_events_total{event="%s",host="%s",source="tetragon",start="%d"} %d' % (event, _label(host), start, counts[event]))
+    out.append("# HELP faas_tetragon_last_event_timestamp_seconds Unix time of the last event read from Tetragon, or of the reader's start.")
+    out.append("# TYPE faas_tetragon_last_event_timestamp_seconds gauge")
+    out.append("faas_tetragon_last_event_timestamp_seconds %d" % last_event)
+    return "\n".join(out) + "\n"
+
+
+class Reader:
+    def __init__(self, export, textfile, host, reader_exes, state_path, log=print, now=time.time):
+        self.follower = Follower(export, state_path)
+        self.textfile = textfile
+        self.host = host
+        self.reader_exes = re.compile(reader_exes)
+        self.counts = collections.Counter()
+        self.start = self.last_event = int(now())
+        self.written = None
+        self.unscraped = collections.deque()  # (when counted, position)
+        self.log = log
+
+    def _count(self, name, line, now, position):
+        self.counts[name] += 1
+        # The first position of a step stands for the whole step.
+        if not self.unscraped or self.unscraped[-1][0] != now:
+            self.unscraped.append((now, position))
+        self.log(line)
+
+    def _gap(self, why, now, position):
+        self._count("tetragon_events_dropped", json.dumps({"event": "tetragon_events_dropped", "why": why}), now, position)
+
+    def _parse(self, line, now, position):
+        try:
+            event = json.loads(line)
+            if isinstance(event, dict):
+                return event
+        except ValueError:
+            pass
+        self._gap("a line could not be parsed", now, position)
+        # A write cut short by a full disk or a crash has the next event on the
+        # same line. Inside a string the quotes would be escaped.
+        try:
+            return json.loads(line[max(0, line.rfind(b'{"process_kprobe":')):])
+        except ValueError:
+            return None
+
+    def step(self, now):
+        """Counts what is new. True: there is more, the time was up."""
+        before = sum(self.counts.values())
+        until = time.monotonic() + STEP_SECONDS
+        more = False
+        for line, why, position in self.follower.lines():
+            if why:
+                self._gap(why, now, position)
+            elif line.strip():
+                event = self._parse(line, now, position)
+                if isinstance(event, dict):
+                    if "process_kprobe" in event:
+                        self.last_event = int(now)
+                    name = classify(event, self.reader_exes)
+                    if name:
+                        self._count(name, evidence(name, event), now, position)
+            if time.monotonic() >= until:
+                more = True
+                break
+        counted = sum(self.counts.values()) != before
+        if counted or self.written is None or now - self.written >= WRITE_SECONDS:
+            _write(self.textfile, render(self.counts, self.host, self.start, self.last_event))
+            self.written = now
+            self.save(now)
+        return more
+
+    def save(self, now):
+        while self.unscraped and now - self.unscraped[0][0] >= SCRAPED_SECONDS:
+            self.unscraped.popleft()
+        self.follower.save(self.unscraped[0][1] if self.unscraped else self.follower.position())
+
+
+def _notify_ready():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.connect("\0" + address[1:] if address.startswith("@") else address)
+        s.sendall(b"READY=1")
+
+
+def main():
+    env = os.environ
+    reader = Reader(
+        env["FAAS_TETRAGON_EXPORT"],
+        env["FAAS_TETRAGON_TEXTFILE"],
+        env["FAAS_TETRAGON_HOST"],
+        env["FAAS_TETRAGON_READER_EXES"],
+        os.path.join(env["STATE_DIRECTORY"], "position"),
+        log=lambda line: print(line, flush=True),
+    )
+    # Checked between steps only, so a line is never read and not counted.
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
+    more = reader.step(time.time())
+    _notify_ready()
+    while not stop:
+        if not more:
+            time.sleep(POLL_SECONDS)
+        more = reader.step(time.time())
+    reader.save(time.time())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+# Managed by the tetragon role (ADR-20261110183000, amendment 2).
+[Unit]
+Description=Count Tetragon's guest-escape signals for the host security alerts
+After=local-fs.target
+# At boot the last run's file is replaced before anything scrapes it.
+Before=node_exporter.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/local/sbin/faas-tetragon-events
+Environment="FAAS_TETRAGON_EXPORT={{ tetragon_export_file }}"
+Environment="FAAS_TETRAGON_TEXTFILE={{ tetragon_events_textfile }}"
+Environment="FAAS_TETRAGON_HOST={{ tetragon_events_host_label }}"
+Environment="FAAS_TETRAGON_READER_EXES={{ tetragon_secret_reader_exes }}"
+Restart=always
+RestartSec=5
+TimeoutStartSec=60
+# A transient unprivileged user: adm reads the export, node_exporter's group
+# writes the .prom file.
+DynamicUser=yes
+User=faas-tetragon-events
+SupplementaryGroups=adm node_exporter
+StateDirectory=faas-tetragon-events
+UMask=0022
+Slice=faas-obs.slice
+CPUQuota=10%
+MemoryMax=64M
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/faas
+InaccessiblePaths=-/etc/faas/secrets
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths={{ tetragon_events_textfile | dirname }}
+
+[Install]
+WantedBy=multi-user.target
