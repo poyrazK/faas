@@ -77,8 +77,8 @@ func TestSandboxHandoffCommitStaysHere(t *testing.T) {
 		max     int64
 		says    string
 	}{
-		"holds an ignored file": {says: `holds "kept.log"`, prepare: func(local string, git func(string, ...string) string) {
-			writeFiles(t, local, map[string]string{"kept.log": "secret"})
+		"holds a file .gregaleignore names": {says: `holds "kept.log"`, prepare: func(local string, git func(string, ...string) string) {
+			writeFiles(t, local, map[string]string{"kept.log": "secret", ".gregaleignore": "kept.log\n"})
 			git(local, "add", "-f", "kept.log")
 			git(local, "commit", "-qm", "a log")
 		}},
@@ -98,7 +98,9 @@ func TestSandboxHandoffCommitStaysHere(t *testing.T) {
 			}
 			var got []string
 			for _, e := range entries {
-				got = append(got, e.Name())
+				if e.Name() != ".gregaleignore" {
+					got = append(got, e.Name())
+				}
 			}
 			// The files, without .git and the ignored kept.log and debug.log.
 			if want := []string{".gitignore", "a.txt", "b.txt", "src", "u.txt"}; !slices.Equal(got, want) {

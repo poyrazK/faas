@@ -131,6 +131,76 @@ test('a directory in a Git repository skips what Git skips there', async () => {
   }
 });
 
+test('a rename that changes only letter case or an accent applies', async () => {
+  for (const [from, to] of [['Foo.txt', 'foo.txt'], ['Src/a', 'src/a'], ['caf\u00e9', 'cafe\u0301']]) {
+    const dir = await tmpdir();
+    try {
+      await fsp.mkdir(path.dirname(path.join(dir, from!)), { recursive: true });
+      await fsp.writeFile(path.join(dir, from!), 'one');
+      const [was] = (await w.scan(dir, new w.Matcher([]))).entries;
+      const data = Buffer.from('two');
+      const op: w.StreamOp = { kind: 'put', path: to!, type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+      const want = new Map([[to!, `f:${op.hash}`]]);
+      const pull = (deletes: w.Op[]) => w.applyPull(dir, [op], { want, expect: new Map([[to!, w.ABSENT]]), rename: new Map(), deletes });
+      if (existsSync(path.join(dir, to!))) await assert.rejects(pull([]), /cannot hold apart/);
+      const res = await pull([{ kind: 'delete', path: from!, base: w.version(was) }]);
+      assert.equal(res.applied, true, JSON.stringify(res));
+      assert.deepEqual((await w.scan(dir, new w.Matcher([]))).entries.map((e) => [e.path, e.hash]), [[to, op.hash]]);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a renamed directory that also holds an ignored file takes its new name', async () => {
+  const dir = await tmpdir();
+  try {
+    await fsp.mkdir(path.join(dir, 'Docs', 'Sub'), { recursive: true });
+    await fsp.writeFile(path.join(dir, 'Docs', 'Sub', 'a'), 'one');
+    await fsp.writeFile(path.join(dir, 'Docs', 'Sub', '.DS_Store'), '');
+    const skip = new w.Matcher(['.DS_Store']);
+    const [was] = (await w.scan(dir, skip)).entries;
+    const data = Buffer.from('two');
+    const op: w.StreamOp = { kind: 'put', path: 'docs/sub/b', type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+    await w.applyPull(dir, [op], { want: new Map([[op.path, `f:${op.hash}`]]), expect: new Map(), rename: new Map(), deletes: [{ kind: 'delete', path: 'Docs/Sub/a', base: w.version(was) }] });
+    assert.deepEqual((await w.scan(dir, skip)).entries.map((e) => e.path), ['docs/sub/b']);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a rename to another letter case works beside a hard link', async () => {
+  for (const other of ['a', 'b', 'zed.txt', '1']) {
+    const dir = await tmpdir();
+    try {
+      await fsp.writeFile(path.join(dir, 'Foo.txt'), 'one');
+      await fsp.link(path.join(dir, 'Foo.txt'), path.join(dir, other));
+      const was = (await w.scan(dir, new w.Matcher([]))).entries.find((e) => e.path === 'Foo.txt');
+      const data = Buffer.from('two');
+      const op: w.StreamOp = { kind: 'put', path: 'foo.txt', type: 'file', mode: 0o644, size: 3, force: false, hash: createHash('sha256').update(data).digest('hex'), data };
+      const res = await w.applyPull(dir, [op], { want: new Map([[op.path, `f:${op.hash}`]]), expect: new Map(), rename: new Map(), deletes: [{ kind: 'delete', path: 'Foo.txt', base: w.version(was) }] });
+      assert.equal(res.applied, true);
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a record keeps the CLI's local_id", async () => {
+  const dir = await tmpdir();
+  try {
+    const file = path.join(dir, 'r.json');
+    const record = { sandbox_id: 's', local: '/l', remote: '.', entries: [] };
+    await w.saveBase(file, record);
+    assert.equal('local_id' in JSON.parse(await fsp.readFile(file, 'utf8')), false);
+    await fsp.writeFile(file, JSON.stringify({ version: 1, ...record, local_id: 'd1' }));
+    await w.saveBase(file, record);
+    assert.equal(JSON.parse(await fsp.readFile(file, 'utf8')).local_id, 'd1');
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('an empty core.excludesFile names no file', async () => {
   const saved = { ...process.env };
   const home = await tmpdir();

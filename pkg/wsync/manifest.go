@@ -196,10 +196,27 @@ type ScanResult struct {
 	// when the scan read them (the options' own matcher is left unchanged);
 	// otherwise the options' matcher.
 	Matcher *Matcher
+	// Rules is Matcher without the paths that were left out only because they
+	// could not be read, which may change.
+	Rules *Matcher
 	// Dirs are the directories that hold nothing synced, when the options
 	// asked for them.
 	Dirs Dirs
+	// Skipped are the paths the rules keep but a sync cannot carry.
+	Skipped []Skipped
 }
+
+// Skipped is a path a sync leaves out, and why.
+type Skipped struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// Why a path is Skipped.
+const (
+	SkippedName       = "its name holds a line break or is not UTF-8"
+	SkippedUnreadable = "it cannot be read"
+)
 
 // ScanOptions configure Scan.
 type ScanOptions struct {
@@ -217,6 +234,10 @@ type ScanOptions struct {
 	// Walked, when set, is told every file and directory found, the root
 	// included, once the tree was listed and before any file is read.
 	Walked func(files, dirs []string)
+	// SkipUnreadable leaves out a file or directory this user may not read,
+	// rather than failing. The result's matcher skips it too: a side that
+	// only did not list it would look like it deleted it.
+	SkipUnreadable bool
 	// Workers hash files in parallel; 0 is GOMAXPROCS, at most 8.
 	Workers int
 }
@@ -236,13 +257,21 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		// another goroutine reading it.
 		m = m.clone()
 	}
-	res.Matcher = m
+	res.Matcher, res.Rules = m, m
 	if opts.Dirs {
 		res.Dirs = Dirs{}
 	}
 	var files []pendingHash
 	listed := []string{dir}
 	walkErr := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
+		rel := strings.TrimPrefix(name, dir+"/")
+		if dir == "." {
+			rel = name
+		}
+		if err != nil && opts.SkipUnreadable && name != dir && errors.Is(err, fs.ErrPermission) {
+			res.skipUnreadable(rel)
+			return fs.SkipDir
+		}
 		if err != nil {
 			return err
 		}
@@ -252,11 +281,11 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		if name == dir {
 			return nil
 		}
-		rel := strings.TrimPrefix(name, dir+"/")
-		if dir == "." {
-			rel = name
-		}
-		if m.IgnoredEntry(rel, d.IsDir()) || !syncableName(d.Name()) {
+		ignored := m.IgnoredEntry(rel, d.IsDir())
+		if ignored || !syncableName(d.Name()) {
+			if !ignored {
+				res.Skipped = append(res.Skipped, Skipped{Path: rel, Reason: SkippedName})
+			}
 			if _, ok := res.Dirs[path.Dir(rel)]; ok {
 				res.Dirs[path.Dir(rel)] = true
 			}
@@ -286,6 +315,10 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil // removed while walking
 			}
+			if opts.SkipUnreadable && errors.Is(err, fs.ErrPermission) {
+				res.skipUnreadable(rel)
+				return nil
+			}
 			return err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 || info.Mode().IsRegular() {
@@ -296,6 +329,10 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
 			target, err := root.Readlink(name)
+			if opts.SkipUnreadable && errors.Is(err, fs.ErrPermission) {
+				res.skipUnreadable(rel)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -324,16 +361,47 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		listed[0] = "."
 		opts.Walked(names, listed)
 	}
-	if err := hashFiles(ctx, root, files, opts.Cache, opts.Workers); err != nil {
+	if err := hashFiles(ctx, root, files, opts); err != nil {
 		return res, err
 	}
 	for _, f := range files {
+		if f.unreadable {
+			res.skipUnreadable(f.entry.Path)
+		}
 		if f.entry.Hash != "" {
 			res.Entries = append(res.Entries, f.entry)
 		}
 	}
 	sort.Slice(res.Entries, func(i, j int) bool { return res.Entries[i].Path < res.Entries[j].Path })
-	return res, nil
+	return res, res.excludeUnreadable()
+}
+
+// skipUnreadable leaves out rel, a file or a directory with all it holds.
+func (r *ScanResult) skipUnreadable(rel string) {
+	r.Skipped = append(r.Skipped, Skipped{Path: rel, Reason: SkippedUnreadable})
+	delete(r.Dirs, rel)
+	if _, ok := r.Dirs[path.Dir(rel)]; ok {
+		r.Dirs[path.Dir(rel)] = true
+	}
+}
+
+// excludeUnreadable makes Matcher, but not Rules, skip what could not be read.
+func (r *ScanResult) excludeUnreadable() error {
+	var lines []string
+	for _, s := range r.Skipped {
+		if s.Reason == SkippedUnreadable {
+			lines = append(lines, "/"+escapeLine(s.Path))
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	more, err := NewMatcher(lines)
+	if err != nil {
+		return err
+	}
+	r.Matcher = r.Rules.clone()
+	return r.Matcher.add(more)
 }
 
 // readIgnoreFiles adds the ignore files of the directory name to m.
@@ -362,6 +430,14 @@ func (m *Matcher) addIgnoreFile(rel, base string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path.Join(rel, base), err)
 	}
+	if base == OwnIgnoreFile {
+		m.own = append(m.own, more.patterns...)
+	}
+	return m.add(more)
+}
+
+// add appends the patterns of more, within the limits of a list.
+func (m *Matcher) add(more *Matcher) error {
 	m.patterns = append(m.patterns, more.patterns...)
 	m.raw = append(m.raw, more.raw...)
 	if len(m.raw) > MaxPatterns {
@@ -381,11 +457,14 @@ type pendingHash struct {
 	name  string
 	entry Entry
 	key   StatKey
+	// unreadable: this user may not read it (ScanOptions.SkipUnreadable).
+	unreadable bool
 }
 
 // hashFiles fills each pending entry's hash, from the cache when its stat
 // is unchanged. A file removed since the walk is dropped (empty hash).
-func hashFiles(ctx context.Context, root *os.Root, files []pendingHash, cache Cache, workers int) error {
+func hashFiles(ctx context.Context, root *os.Root, files []pendingHash, opts ScanOptions) error {
+	cache, workers := opts.Cache, opts.Workers
 	if workers <= 0 {
 		workers = min(runtime.GOMAXPROCS(0), 8)
 	}
@@ -406,6 +485,10 @@ func hashFiles(ctx context.Context, root *os.Root, files []pendingHash, cache Ca
 				}
 				h, err := HashFile(root, f.name)
 				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if opts.SkipUnreadable && errors.Is(err, fs.ErrPermission) {
+					f.unreadable = true
 					continue
 				}
 				if err != nil {
@@ -478,7 +561,10 @@ func (idx Index) get(p string) *Entry {
 
 // RootIgnoreFiles are the ignore files read in each directory, in order: a
 // later file's patterns win over an earlier one's.
-var RootIgnoreFiles = []string{".gitignore", ".gregaleignore"}
+var RootIgnoreFiles = []string{".gitignore", OwnIgnoreFile}
+
+// OwnIgnoreFile is Gregale's ignore file, which skips tracked files too.
+const OwnIgnoreFile = ".gregaleignore"
 
 // RootIgnore returns DefaultIgnore followed by the patterns of the root's
 // .gitignore and .gregaleignore, for NewMatcher. A missing file adds none.
