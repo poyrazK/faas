@@ -1,7 +1,7 @@
 # ADR-20261231150500: Agents bring their toolchain, and setup is built once
 
 Date: 2026-12-31
-Status: Proposed (owner decisions D1–D4 below, 2026-12-31). Nothing is built.
+Status: Proposed (owner decisions D1–D4 below, 2026-12-31). Nothing is built; §2 is proven in containers.
 Amends (when accepted):
 
 - [ADR-20261223120000](20261223120000-agents-as-code.md) §6: an image of the
@@ -92,18 +92,30 @@ presets. So nothing is added to the customer's image:
 A preset update then reaches every agent when the base is updated, without
 rebuilding customer images.
 
-- **What it needs of the image:** x86-64 Linux and `/bin/sh`. When `git` is
+- **What it needs of the image:** x86-64 Linux and `/bin/sh`, and `bash` or `zsh`
+  for Claude Code. When `git` is
   missing the agent has none; Gregale does not lend it the base's.
   The check runs once after the image is built, and the release fails with
   `agent_image_unsupported` and the reason.
 - **What works:** all that a preset has today. Validation, agentd and the fan-out
   test for `Harness.Preset`, not for "no image".
-- **To prove first (slice 0):** that each preset runs this way in Debian, Ubuntu
-  and Alpine images, including the programs it starts itself. Claude Code and
-  OpenCode start copies of themselves through `/proc/self/exe`, which is why the
-  loader is put at its real path and not called by name. Codex has its own
-  sandbox, which must start too. If one fails, the fallback is a second harness
-  bundle built for glibc on the base.
+- **Proven in containers on 2026-12-31** (x86-64 test box, harness versions of the
+  present catalog, a fake model that asks for one shell command):
+
+  | | Debian 12 | Ubuntu 24.04 | Go 1.26 (Debian) | Alpine 3.20 |
+  |---|---|---|---|---|
+  | All three harnesses start (`--version`) | yes | yes | yes | yes |
+  | Claude Code calls the model and runs a command of the image | yes | yes | yes, the image's `go` | no: needs `bash` or `zsh` |
+  | OpenCode does the same | yes | not tried | not tried | yes |
+
+  So the plan holds and no glibc bundle is needed. Two rules follow:
+  - Codex is started by its own binary in `@openai/codex-linux-x64`. Its
+    `codex` command is a Node script, and the image need not have Node.
+  - The image check refuses `claude-code` in an image without `bash` or `zsh`, and
+    says so.
+- **Still to prove, in a real VM:** Codex's own sandbox (the test box's AppArmor
+  setting refused it, also in the present agent image), a Codex run with a model,
+  and guest-init's mounts.
 
 ### 3. Named toolchains
 
@@ -205,8 +217,8 @@ is not billed as run time. Free has no hosted agents, so no setup.
 
 Each is off behind the platform flag `agent_environments` and an agentd switch.
 
-0. **Proof in real VMs:** the three presets in Debian, Ubuntu and Alpine images
-   from drive0 (§2). It decides between the plan and the glibc bundle.
+0. **Proof:** done in containers (§2). The part that needs a VM is the first test
+   of slice 1.
 1. **Preset with `build`:** manifest, validation, guest-init, image check.
 2. **`setup`:** key, cache scopes, builder changes, waiting runs, the overlay and
    what follows from it (§4–§6), `agent dev`, docs.
