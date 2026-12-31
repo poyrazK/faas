@@ -115,8 +115,8 @@ func (a *aiAnswerSeen) noteConverse(envelope *aiEnvelope) {
 }
 
 func (a *aiAnswerSeen) noteResponses(envelope *aiEnvelope) {
-	switch kind := envelope.Type; {
-	case kind == "response.output_item.added":
+	switch envelope.Type {
+	case "response.output_item.added":
 		var item aiToolItem
 		_ = json.Unmarshal(envelope.Item, &item)
 		switch item.Type {
@@ -124,8 +124,8 @@ func (a *aiAnswerSeen) noteResponses(envelope *aiEnvelope) {
 		default:
 			a.hidden = true
 		}
-	case kind == "response.output_text.delta", kind == "response.refusal.delta",
-		kind == "response.function_call_arguments.delta", kind == "response.custom_tool_call_input.delta":
+	case "response.output_text.delta", "response.refusal.delta",
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		var text string
 		_ = json.Unmarshal(envelope.Delta, &text)
 		a.add(text)
