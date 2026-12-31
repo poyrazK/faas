@@ -31,8 +31,8 @@ class RequestAnalyticsPreviousPeriod:
     p95_ms: int
     p99_ms: int
     unlisted_requests: int | Unset = UNSET
-    """With a country or consumer filter: requests of the previous window whose country or consumer was not kept; its
-    counts can be short by up to this many. Absent when none."""
+    """With a country or consumer filter: requests of the previous window whose country or consumer was not kept;
+    its counts can be short by up to this many. Absent when none."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
