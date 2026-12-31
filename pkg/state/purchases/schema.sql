@@ -1,4 +1,4 @@
--- Compile-time projection of migration 20261231174926168 and of the columns read
+-- Compile-time projection of migrations 20261231174926168 and 20261231174926268, and of the columns read
 -- from the parent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
 CREATE TABLE orgs (id uuid PRIMARY KEY);
@@ -30,7 +30,9 @@ CREATE INDEX IF NOT EXISTS agent_payment_connections_tenant_idx ON agent_payment
 -- cleared policy keeps its row, so setting it again cannot reset its totals.
 CREATE TABLE IF NOT EXISTS agent_purchase_policies (
     id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    account_id            uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    -- Who owned the organization's bill when it was set. No foreign key: the
+    -- policy of a shared organization outlives a member's account.
+    account_id            uuid NOT NULL,
     org_id                uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     agent_id              uuid REFERENCES agents(id) ON DELETE CASCADE,
     platform_tenant_id    uuid REFERENCES platform_tenants(id) ON DELETE CASCADE,
@@ -124,3 +126,4 @@ CREATE INDEX IF NOT EXISTS agent_purchases_account_idx ON agent_purchases (accou
 CREATE INDEX IF NOT EXISTS agent_purchases_run_idx ON agent_purchases (run_id, created_at);
 CREATE INDEX IF NOT EXISTS agent_purchases_due_idx ON agent_purchases (expires_at)
     WHERE state IN ('awaiting_approval', 'approved', 'reserved', 'signed');
+

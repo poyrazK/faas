@@ -43715,6 +43715,31 @@ COMMENT ON TABLE public.agent_pause_notifications IS 'ADR-20261213183141 §4: em
 
 
 --
+-- Name: agent_payment_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_payment_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    provider text NOT NULL,
+    wallet_address text NOT NULL,
+    network text NOT NULL,
+    livemode boolean NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_payment_connections_check CHECK ((NOT ((provider = 'fake'::text) AND livemode))),
+    CONSTRAINT agent_payment_connections_network_check CHECK (((char_length(network) >= 1) AND (char_length(network) <= 64))),
+    CONSTRAINT agent_payment_connections_provider_check CHECK ((provider = ANY (ARRAY['fake'::text, 'privy'::text, 'coinbase'::text]))),
+    CONSTRAINT agent_payment_connections_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'active'::text, 'paused'::text, 'removed'::text]))),
+    CONSTRAINT agent_payment_connections_wallet_address_check CHECK (((char_length(wallet_address) >= 1) AND (char_length(wallet_address) <= 128)))
+);
+
+
+--
 -- Name: agent_plan_mandates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43915,6 +43940,116 @@ CREATE TABLE public.agent_public_pages (
     CONSTRAINT agent_public_pages_auth_app_check CHECK (((octet_length(auth_app) >= 1) AND (octet_length(auth_app) <= 63))),
     CONSTRAINT agent_public_pages_signups_per_day_check CHECK (((signups_per_day >= 1) AND (signups_per_day <= 1000))),
     CONSTRAINT agent_public_pages_slug_check CHECK ((slug ~ '^[a-z0-9]([a-z0-9-]{1,38}[a-z0-9])$'::text))
+);
+
+
+--
+-- Name: agent_purchase_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_purchase_policies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    agent_id uuid,
+    platform_tenant_id uuid,
+    max_per_purchase_microusd bigint NOT NULL,
+    max_per_day_microusd bigint NOT NULL,
+    max_per_month_microusd bigint NOT NULL,
+    ask_above_microusd bigint DEFAULT 0 NOT NULL,
+    sellers text[] DEFAULT '{}'::text[] NOT NULL,
+    trust_listed_sellers boolean DEFAULT false NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    set_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    cleared_at timestamp with time zone,
+    CONSTRAINT agent_purchase_policies_ask_above_microusd_check CHECK ((ask_above_microusd >= 0)),
+    CONSTRAINT agent_purchase_policies_check CHECK ((ask_above_microusd <= max_per_purchase_microusd)),
+    CONSTRAINT agent_purchase_policies_check1 CHECK (((agent_id IS NOT NULL) OR (platform_tenant_id IS NOT NULL) OR ((max_per_day_microusd > 0) AND (max_per_month_microusd > 0)))),
+    CONSTRAINT agent_purchase_policies_max_per_day_microusd_check CHECK ((max_per_day_microusd >= 0)),
+    CONSTRAINT agent_purchase_policies_max_per_month_microusd_check CHECK ((max_per_month_microusd >= 0)),
+    CONSTRAINT agent_purchase_policies_max_per_purchase_microusd_check CHECK ((max_per_purchase_microusd > 0))
+);
+
+
+--
+-- Name: agent_purchase_totals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_purchase_totals (
+    policy_id uuid NOT NULL,
+    period text NOT NULL,
+    starts_on date NOT NULL,
+    livemode boolean NOT NULL,
+    reserved_microusd bigint DEFAULT 0 NOT NULL,
+    spent_microusd bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_purchase_totals_check CHECK (((period = 'day'::text) OR (EXTRACT(day FROM starts_on) = (1)::numeric))),
+    CONSTRAINT agent_purchase_totals_period_check CHECK ((period = ANY (ARRAY['day'::text, 'month'::text]))),
+    CONSTRAINT agent_purchase_totals_reserved_microusd_check CHECK ((reserved_microusd >= 0)),
+    CONSTRAINT agent_purchase_totals_spent_microusd_check CHECK ((spent_microusd >= 0))
+);
+
+
+--
+-- Name: agent_purchases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_purchases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    platform_tenant_id uuid,
+    connection_id uuid NOT NULL,
+    livemode boolean NOT NULL,
+    run_id uuid NOT NULL,
+    lineage_id uuid NOT NULL,
+    fingerprint text NOT NULL,
+    again boolean DEFAULT false NOT NULL,
+    outside_content boolean NOT NULL,
+    seller text NOT NULL,
+    method text NOT NULL,
+    url text NOT NULL,
+    body_sha256 text NOT NULL,
+    recipient text NOT NULL,
+    network text NOT NULL,
+    asset text NOT NULL,
+    price_microusd bigint NOT NULL,
+    purpose text DEFAULT ''::text NOT NULL,
+    state text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    decided_by uuid,
+    decided_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    policy_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    reserved_on date,
+    signed_payment bytea,
+    nonce text,
+    transaction text,
+    delivered boolean,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    settled_at timestamp with time zone,
+    CONSTRAINT agent_purchases_asset_check CHECK (((char_length(asset) >= 1) AND (char_length(asset) <= 128))),
+    CONSTRAINT agent_purchases_body_sha256_check CHECK ((body_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_purchases_check CHECK (((signed_payment IS NOT NULL) = (state = ANY (ARRAY['signed'::text, 'unknown'::text])))),
+    CONSTRAINT agent_purchases_check1 CHECK (((state <> ALL (ARRAY['reserved'::text, 'signed'::text, 'unknown'::text, 'paid'::text, 'not_paid'::text])) OR ((reserved_on IS NOT NULL) AND (cardinality(policy_ids) > 0)))),
+    CONSTRAINT agent_purchases_check2 CHECK (((settled_at IS NOT NULL) = (state = ANY (ARRAY['paid'::text, 'not_paid'::text])))),
+    CONSTRAINT agent_purchases_check3 CHECK (((delivered IS NULL) OR (state = 'paid'::text))),
+    CONSTRAINT agent_purchases_fingerprint_check CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_purchases_method_check CHECK (((char_length(method) >= 1) AND (char_length(method) <= 16))),
+    CONSTRAINT agent_purchases_network_check CHECK (((char_length(network) >= 1) AND (char_length(network) <= 64))),
+    CONSTRAINT agent_purchases_nonce_check CHECK (((char_length(nonce) >= 1) AND (char_length(nonce) <= 128))),
+    CONSTRAINT agent_purchases_price_microusd_check CHECK ((price_microusd > 0)),
+    CONSTRAINT agent_purchases_purpose_check CHECK ((char_length(purpose) <= 500)),
+    CONSTRAINT agent_purchases_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT agent_purchases_recipient_check CHECK (((char_length(recipient) >= 1) AND (char_length(recipient) <= 256))),
+    CONSTRAINT agent_purchases_seller_check CHECK (((char_length(seller) >= 1) AND (char_length(seller) <= 253))),
+    CONSTRAINT agent_purchases_signed_payment_check CHECK (((octet_length(signed_payment) >= 1) AND (octet_length(signed_payment) <= 16384))),
+    CONSTRAINT agent_purchases_state_check CHECK ((state = ANY (ARRAY['awaiting_approval'::text, 'approved'::text, 'reserved'::text, 'signed'::text, 'unknown'::text, 'paid'::text, 'not_paid'::text, 'refused'::text, 'denied'::text, 'expired'::text]))),
+    CONSTRAINT agent_purchases_transaction_check CHECK ((char_length(transaction) <= 256)),
+    CONSTRAINT agent_purchases_url_check CHECK (((char_length(url) >= 1) AND (char_length(url) <= 8192)))
 );
 
 
@@ -89928,6 +90063,14 @@ ALTER TABLE ONLY public.agent_pause_notifications
 
 
 --
+-- Name: agent_payment_connections agent_payment_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_payment_connections
+    ADD CONSTRAINT agent_payment_connections_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_plan_mandates agent_plan_mandates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90013,6 +90156,38 @@ ALTER TABLE ONLY public.agent_public_pages
 
 ALTER TABLE ONLY public.agent_public_pages
     ADD CONSTRAINT agent_public_pages_slug_key UNIQUE (slug);
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_scope_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_scope_key UNIQUE NULLS NOT DISTINCT (org_id, agent_id, platform_tenant_id);
+
+
+--
+-- Name: agent_purchase_totals agent_purchase_totals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_totals
+    ADD CONSTRAINT agent_purchase_totals_pkey PRIMARY KEY (policy_id, period, starts_on, livemode);
+
+
+--
+-- Name: agent_purchases agent_purchases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchases
+    ADD CONSTRAINT agent_purchases_pkey PRIMARY KEY (id);
 
 
 --
@@ -111154,6 +111329,27 @@ CREATE INDEX agent_pause_notifications_due_idx ON public.agent_pause_notificatio
 
 
 --
+-- Name: agent_payment_connections_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_payment_connections_account_idx ON public.agent_payment_connections USING btree (account_id);
+
+
+--
+-- Name: agent_payment_connections_org_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_payment_connections_org_idx ON public.agent_payment_connections USING btree (org_id, created_at);
+
+
+--
+-- Name: agent_payment_connections_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_payment_connections_tenant_idx ON public.agent_payment_connections USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
 -- Name: agent_platform_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111242,6 +111438,69 @@ CREATE INDEX agent_prompt_fixes_agent_idx ON public.agent_prompt_fixes USING btr
 --
 
 CREATE INDEX agent_prompt_fixes_due_idx ON public.agent_prompt_fixes USING btree (due_at) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: agent_purchase_policies_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchase_policies_account_idx ON public.agent_purchase_policies USING btree (account_id);
+
+
+--
+-- Name: agent_purchase_policies_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchase_policies_agent_idx ON public.agent_purchase_policies USING btree (agent_id) WHERE (agent_id IS NOT NULL);
+
+
+--
+-- Name: agent_purchase_policies_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchase_policies_tenant_idx ON public.agent_purchase_policies USING btree (platform_tenant_id) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
+-- Name: agent_purchases_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchases_account_idx ON public.agent_purchases USING btree (account_id, created_at DESC);
+
+
+--
+-- Name: agent_purchases_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchases_due_idx ON public.agent_purchases USING btree (expires_at) WHERE (state = ANY (ARRAY['awaiting_approval'::text, 'approved'::text, 'reserved'::text, 'signed'::text]));
+
+
+--
+-- Name: agent_purchases_nonce_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_purchases_nonce_idx ON public.agent_purchases USING btree (connection_id, nonce) WHERE (nonce IS NOT NULL);
+
+
+--
+-- Name: agent_purchases_once_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_purchases_once_idx ON public.agent_purchases USING btree (lineage_id, fingerprint) WHERE ((NOT again) AND (state = ANY (ARRAY['awaiting_approval'::text, 'approved'::text, 'reserved'::text, 'signed'::text, 'unknown'::text, 'paid'::text])));
+
+
+--
+-- Name: agent_purchases_org_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchases_org_idx ON public.agent_purchases USING btree (org_id, created_at DESC, id);
+
+
+--
+-- Name: agent_purchases_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_purchases_run_idx ON public.agent_purchases USING btree (run_id, created_at);
 
 
 --
@@ -138717,6 +138976,30 @@ ALTER TABLE ONLY public.agent_pause_notifications
 
 
 --
+-- Name: agent_payment_connections agent_payment_connections_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_payment_connections
+    ADD CONSTRAINT agent_payment_connections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_payment_connections agent_payment_connections_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_payment_connections
+    ADD CONSTRAINT agent_payment_connections_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_payment_connections agent_payment_connections_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_payment_connections
+    ADD CONSTRAINT agent_payment_connections_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_plan_mandates agent_plan_mandates_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -138842,6 +139125,46 @@ ALTER TABLE ONLY public.agent_public_pages
 
 ALTER TABLE ONLY public.agent_public_pages
     ADD CONSTRAINT agent_public_pages_signup_plan_id_fkey FOREIGN KEY (signup_plan_id) REFERENCES public.platform_tenant_plans(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_purchase_policies agent_purchase_policies_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_policies
+    ADD CONSTRAINT agent_purchase_policies_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_purchase_totals agent_purchase_totals_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_purchase_totals
+    ADD CONSTRAINT agent_purchase_totals_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.agent_purchase_policies(id) ON DELETE CASCADE;
 
 
 --

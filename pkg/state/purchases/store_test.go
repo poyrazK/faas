@@ -52,12 +52,13 @@ func open(t *testing.T) *fixture {
 	}
 	var up string
 	for _, n := range names {
-		if strings.HasSuffix(n.Name(), "_agent_purchases.sql") {
+		if strings.HasSuffix(n.Name(), "_agent_payment_connections.sql") || strings.HasSuffix(n.Name(), "_agent_purchases.sql") {
 			raw, err := migrations.FS.ReadFile(n.Name())
 			if err != nil {
 				t.Fatal(err)
 			}
-			up, _, _ = strings.Cut(string(raw), "-- +goose Down")
+			one, _, _ := strings.Cut(string(raw), "-- +goose Down")
+			up += one
 		}
 	}
 	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY); CREATE TABLE orgs (id uuid PRIMARY KEY);
