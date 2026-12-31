@@ -1,4 +1,4 @@
--- filename: 20261231180132200_agent_context_suggestion_fixes.sql
+-- filename: 20261231204851200_agent_context_suggestion_fixes.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 15: the proposals a request for fixes led to.
 -- Apart from the requests' table, so one transaction locks few live tables.

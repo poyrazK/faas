@@ -49,6 +49,20 @@ type SpendingAgentRun struct {
 	Millicents                int64
 }
 
+// AgentRunScores is the average score of the runs scored in a window, and the
+// lowest of them.
+type AgentRunScores struct {
+	Runs    int
+	Average float64
+	Lowest  []ScoredAgentRun
+}
+
+// ScoredAgentRun is one run of AgentRunScores. Value averages its scores.
+type ScoredAgentRun struct {
+	RunID, AgentName string
+	Value            float64
+}
+
 // AgentScheduleFilter selects agent schedules in (agent, schedule) order.
 type AgentScheduleFilter struct {
 	// AppID and AgentName are optional.
@@ -180,6 +194,10 @@ type AgentAlertStore interface {
 	// AgentRunSpend adds up the model spend of the runs that spent in the
 	// window, and returns up to limit of the dearest.
 	AgentRunSpend(ctx context.Context, accountID, appID, agentName string, since, until time.Time, limit int) (AgentRunSpend, error)
+	// AgentRunScoreAverage averages the runs scored in the window, dev and
+	// test runs apart, and returns up to limit of the lowest. A non-empty
+	// scoreName reads only that score (ADR-20261222121500 amendment 8).
+	AgentRunScoreAverage(ctx context.Context, accountID, appID, agentName, scoreName string, since, until time.Time, limit int) (AgentRunScores, error)
 	// AlertAgentTarget reports whether a rule of the app may watch the agent,
 	// and whether an app declares it: only then can it have a schedule. It
 	// returns ErrNotFound for an agent the rule may not watch.
@@ -325,6 +343,23 @@ func (s *PgStore) AgentRunSpend(ctx context.Context, accountID, appID, agentName
 	for _, r := range rows {
 		out.Millicents = r.TotalMillicents
 		out.Runs = append(out.Runs, SpendingAgentRun{RunID: pgUUIDString(r.ID), AgentName: r.AgentName, Trigger: r.Trigger, Millicents: r.SpentMillicents})
+	}
+	return out, nil
+}
+
+// AgentRunScoreAverage runs the sqlc AgentRunScoreAverage query.
+func (s *PgStore) AgentRunScoreAverage(ctx context.Context, accountID, appID, agentName, scoreName string, since, until time.Time, limit int) (AgentRunScores, error) {
+	rows, err := sqlc.New().AgentRunScoreAverage(ctx, s.pool, sqlc.AgentRunScoreAverageParams{
+		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), AgentName: optionalAgentName(agentName), ScoreName: optionalAgentName(scoreName),
+		Since: pgTimestamptzUTC(since), Until: pgTimestamptzUTC(until), RowLimit: int32(limit),
+	})
+	if err != nil {
+		return AgentRunScores{}, fmt.Errorf("state: average agent run scores: %w", err)
+	}
+	var out AgentRunScores
+	for _, r := range rows {
+		out.Runs, out.Average = int(r.Runs), r.Average
+		out.Lowest = append(out.Lowest, ScoredAgentRun{RunID: pgUUIDString(r.ID), AgentName: r.AgentName, Value: r.Value})
 	}
 	return out, nil
 }

@@ -120,6 +120,8 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 				{Argument: "id", Op: "in", Value: json.RawMessage(`["a","b"]`)}}}},
 			Limits: []api.AgentToolLimit{{Tool: "find_order", Calls: 3, Sum: &api.AgentToolSum{Argument: "n", Max: "10.50"}, Over: "approve"}}}
 		a.Version.Memory = &api.AgentMemory{Provider: "openai", Model: "gpt-5-mini"}
+		a.Version.Scoring = &api.AgentScoring{Provider: "openai", Model: "gpt-5-mini", Sample: 25, MonthlyBudgetMillicents: 550_000,
+			Criteria: []api.AgentScoringCriterion{{Name: "accuracy", Rubric: "Is it right?"}}}
 	})
 	if _, err := pullAgents(t.Context(), client, dir, "triage", "", false); err != nil {
 		t.Fatal(err)
@@ -139,6 +141,9 @@ func TestPullKeepsAccessSettings(t *testing.T) {
 	if len(a.Connections) != 2 || a.Connections[0].Integration != "main-openai" || !a.Connections[0].Trusted || !a.Connections[0].Tools[0].ReadOnly ||
 		a.Connections[1].Provider != "linear" || a.Connections[1].Tools[0].Mode != "approve" {
 		t.Errorf("connections are lost:\n%s", body)
+	}
+	if s := a.Scoring; s == nil || s.Model != "gpt-5-mini" || s.Sample != 25 || s.MonthlyBudgetUSD != "5.50" || len(s.Criteria) != 1 || s.Criteria[0].Rubric != "Is it right?" {
+		t.Errorf("scoring is lost:\n%s", body)
 	}
 	if a.Memory == nil || a.Memory.Provider != "openai" || a.Memory.Model != "gpt-5-mini" {
 		t.Errorf("memory is lost:\n%s", body)

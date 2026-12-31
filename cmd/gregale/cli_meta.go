@@ -1839,6 +1839,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
 				{Name: "cron", Short: "with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list)", Value: "CRON_ID"},
 				{Name: "agent", Short: "with an agent_* --metric: watch only this agent", Value: "NAME"},
+				{Name: "score", Short: "with --metric agent_run_score_avg: average only this score", Value: "NAME"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
@@ -1880,6 +1881,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
 				{Name: "cron", Short: "cron_missed_runs or cron failure rule: watch only this cron (--cron= clears)", Value: "CRON_ID"},
 				{Name: "agent", Short: "agent_* rule: watch only this agent (--agent= clears)", Value: "NAME"},
+				{Name: "score", Short: "agent_run_score_avg rule: average only this score (--score= clears)", Value: "NAME"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{
@@ -7976,6 +7978,11 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
+			{Name: "scoring", Short: "Show how a model grades an agent's runs", Subcommands: []cliSub{
+				{Name: "get", Short: "Show the settings, this month's spend and the graded runs", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent scoring get support"}},
+			}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},

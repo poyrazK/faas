@@ -1,4 +1,4 @@
--- filename: 20261231180132100_agent_context_suggestions.sql
+-- filename: 20261231204851100_agent_context_suggestions.sql
 -- migration-compat: expand
 -- ADR-20261218233807 amendment 15: suggested fixes. apid records a request
 -- with the failures and unanswered questions it is about; outboundd asks the
