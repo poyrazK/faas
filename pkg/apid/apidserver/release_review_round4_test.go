@@ -98,13 +98,21 @@ func TestFreezeHoldsOnlyAStagedReleaseThatNeverServed(t *testing.T) {
 	ctx := context.Background()
 	f := newPostReleaseFixture(t, "freeze-staged", false, time.Hour)
 	staged := stagedRelease(t, f)
+	current := func() state.Deployment {
+		t.Helper()
+		d, err := (*f.e.Store()).DeploymentByID(ctx, staged.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
 	problem := func() string {
 		t.Helper()
 		app, err := (*f.e.Store()).AppByID(ctx, staged.AppID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, app, f.read(t, staged.ID)); p != nil {
+		if p := (*f.e.S()).ApprovalTrafficProblemForTest(ctx, app, current()); p != nil {
 			return p.Code
 		}
 		return ""
@@ -127,7 +135,7 @@ func TestFreezeHoldsOnlyAStagedReleaseThatNeverServed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := f.read(t, staged.ID); got.TrafficPercent != 0 {
+	if got := current(); got.TrafficPercent != 0 {
 		t.Fatalf("staged release at %d%%, want it back at 0%%", got.TrafficPercent)
 	}
 	if got := problem(); got != "" {
