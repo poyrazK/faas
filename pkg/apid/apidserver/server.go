@@ -3184,6 +3184,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeletePlanAgent))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-charges", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListCharges))))
 	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.WaiveCharge))))
+	// ADR-20261230092924: a customer disputes a charge and the seller answers.
+	mux.HandleFunc("GET /v1/account/agent-charge-disputes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListDisputes))))
+	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DecideDispute))))
+	mux.HandleFunc("POST /v1/platform-tenant-self/agent-runs/{id}/dispute", s.authLimited(s.requireScope(api.ScopePlatformTenantAgentsRun)(s.agentOffers.OpenSelfDispute)))
 	// Slice 3: a tenant's own model keys. Only the tenant can store one.
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/agent-model-keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOffers.ListModelKeys))))
 	mux.HandleFunc("DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOffers.DeleteModelKey))))

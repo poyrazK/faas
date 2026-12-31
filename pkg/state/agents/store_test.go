@@ -329,6 +329,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
 		// ADR-20261224213000 amendment 7: conversation events.
 		"20261231090227100_agent_conversation_webhooks.sql", "20261231090227200_agent_conversation_webhooks_validate.sql",
+		// ADR-20261230092924: failed checks and charge disputes.
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

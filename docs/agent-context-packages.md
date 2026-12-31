@@ -26,19 +26,59 @@ such as `node_modules`.
 
 A file that `CLAUDE.md` or another root file imports with `@path` comes along,
 whatever its type. Packages hold no hidden files, so `.github/style.md` is kept
-as `github/style.md`. Rules in a subdirectory apply to that part of the tree, so
-they go to `knowledge/`. When two skills share a name, the first one found is
+as `github/style.md`. Rules that name the files they are for go to `rules/`.
+Instructions of a subdirectory apply to that part of the tree, so they go to
+`knowledge/`. When two skills share a name, the first one found is
 taken. Running `init` again with `--force` writes over the package and names
 the files that were already there and that it did not write.
 
 | Directory | What goes there | How the agent gets it |
 |---|---|---|
 | `instructions/` | Rules that always apply | In every model call |
+| `rules/` | Rules for some tasks | In the calls they match |
 | `knowledge/` | Facts, one topic per file | Read on demand |
 | `examples/` | Worked examples | Read on demand |
 | `skills/` | Agent Skills folders | Read on demand |
 
 Keep `instructions/` short: you pay for it in every call.
+
+### Rules for some tasks
+
+A file in `rules/` says in its header when it applies:
+
+```md
+---
+description: How we write SQL migrations
+paths: ["migrations/**", "*.sql"]
+words: [migration, schema change]
+---
+Never drop a column in the release that stops using it.
+```
+
+Gregale adds the rule to a call when one of these is true:
+
+- the user's text or a tool call of the model names a file that matches
+  `paths`. Cursor's `globs` and Copilot's `applyTo` work too. For a directory,
+  write it with a slash: `docs/`, not `docs`. Start a path with `!` for files
+  the rule is not for: `["src/**", "!src/gen/**"]`.
+- the user's text has one of the `words`, whole and in any case.
+- the package has [search by meaning](#6-search-by-meaning), and the rule is one
+  of the texts closest to the first user message. Give the rule a
+  `description` for that.
+
+Every call gets one line for each rule, so the agent knows what exists and can
+read a rule that was not added. What a tool returned does not count, because a
+directory listing would add every rule. When a rule joins a conversation, the
+provider reads the messages without its cache once.
+
+With OpenAI's stored responses (`previous_response_id` or `conversation`), a
+call holds only what is new. Send `X-Gregale-Context-Run` with those
+calls: they then also get the rules their run got before. Without it, only the
+new input decides.
+
+`gregale agent context runs show` lists each added rule as an `inject` event. A
+file in `rules/` without such a header is only read on demand, and `push` tells
+you.
 
 ## 2. Push it
 
@@ -224,8 +264,10 @@ gregale agent package semantic status shop
 ```
 
 - It uses your own OpenAI or Gemini [AI integration](ai-gateway.md). The
-  package's files and your agents' searches are sent to that provider, and
-  the calls count in the integration's spending and limits.
+  package's files and your agents' searches are sent to that provider. If the
+  package has `rules/`, so is the start of each run's first message, without
+  emails, card numbers and secrets. The
+  calls count in the integration's spending and limits.
 - Nothing changes in your agent. Its searches return keyword matches and
   matches by meaning together, best first. At most 10 come from meaning alone.
 - Files are indexed once and again only when their text changes. Until a file
@@ -289,7 +331,9 @@ the same pull request. Answers to your agents' open questions
 ## Limits
 
 A package holds text files only. `instructions/` and other pinned files can
-be at most 128 KB together when they are added to calls. Package counts,
+be at most 128 KB together when they are added to calls. A version has at most
+100 rules of 32 KB each and 256 KB together, and a call gets at most 64 KB of
+them. Package counts,
 sizes and how long runs are kept depend on your plan.
 
 If the package cannot be added to a call that names it with `headers()`, the

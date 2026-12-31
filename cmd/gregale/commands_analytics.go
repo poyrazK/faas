@@ -198,12 +198,20 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 	_, _ = fmt.Fprintf(w, "Window:     %s (%s to %s)\n", response.Since, analyticsWindowTime(response.From), analyticsWindowTime(response.Until))
 	renderAnalyticsTelemetry(w, response.TelemetryComplete, response.TelemetryGaps)
 	renderAnalyticsValueFilter(w, response.Country, response.ConsumerID, response.UnlistedRequests)
+	omitted := response.Omitted
 	if response.Status != "" {
-		// A filtered answer leaves the per-route detail out by design, so it
-		// is not listed as unavailable.
 		_, _ = fmt.Fprintf(w, "Status:     %s only\n", response.Status)
-	} else if response.Country == "" && response.ConsumerID == "" && len(response.Omitted) > 0 {
-		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(response.Omitted, ", "), "_", " "))
+	}
+	if response.Status != "" || response.Country != "" || response.ConsumerID != "" {
+		// A filtered answer leaves the per-route detail out by design, so only
+		// the comparison the caller asked for is listed as unavailable.
+		omitted = nil
+		if slices.Contains(response.Omitted, "previous_period") {
+			omitted = []string{"previous_period"}
+		}
+	}
+	if len(omitted) > 0 {
+		_, _ = fmt.Fprintf(w, "Unavailable: %s\n", strings.ReplaceAll(strings.Join(omitted, ", "), "_", " "))
 	}
 	// Recorded request log, so it can trail the gateway counters that
 	// `gregale metric <app>` reads (Hunt 32 H32-27).
