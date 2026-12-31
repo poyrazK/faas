@@ -2,6 +2,7 @@ package agentcontext
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,11 @@ import (
 
 func ruleFile(path, text string) PinnedFile {
 	return PinnedFile{Package: "shop", Version: 1, Path: path, Text: []byte(text)}
+}
+
+func matched(r Rendered, c Conversation) Chosen {
+	out, _ := r.Match(c)
+	return out
 }
 
 func TestParseRuleConditions(t *testing.T) {
@@ -57,7 +63,7 @@ func TestRulesMatchTheConversation(t *testing.T) {
 		ruleFile("rules/make.md", "---\npaths: [Makefile]\n---\nM"),
 		ruleFile("rules/tone.md", "---\ndescription: Writing to customers\n---\nT"),
 		ruleFile("rules/none.md", "No header"),
-	}))
+	}), 0)
 	if len(rendered.Rules) != 4 {
 		t.Fatalf("rules = %+v", rendered.Rules)
 	}
@@ -78,6 +84,12 @@ func TestRulesMatchTheConversation(t *testing.T) {
 		"route group":                       {FormatOpenAI, chat("web/(auth)/page.tsx"), "rules/ui.md"},
 		"markdown link":                     {FormatOpenAI, chat("[the page](web/app/page.tsx)"), "rules/ui.md"},
 		"in brackets":                       {FormatOpenAI, chat("[web/app/[id]/page.tsx]"), "rules/ui.md"},
+		"shell call":                        {FormatOpenAI, `{"input":[{"type":"local_shell_call","action":{"command":["cat","db/a.sql"]}}]}`, "rules/sql.md"},
+		"patch call":                        {FormatOpenAI, `{"input":[{"type":"apply_patch_call","operation":{"path":"migrations/1.up"}}]}`, "rules/sql.md"},
+		"custom tool":                       {FormatOpenAI, `{"messages":[{"role":"assistant","tool_calls":[{"custom":{"input":"*** Update File: db/a.sql"}}]}]}`, "rules/sql.md"},
+		"legacy function":                   {FormatOpenAI, `{"messages":[{"role":"assistant","function_call":{"arguments":"{\"p\":\"a.sql\"}"}}]}`, "rules/sql.md"},
+		"Gemini snake":                      {FormatGemini, `{"contents":[{"role":"model","parts":[{"function_call":{"args":{"p":"a.sql"}}}]}]}`, "rules/sql.md"},
+		"harness text":                      {FormatAnthropic, `{"messages":[{"role":"user","content":[{"type":"text","text":"<system-reminder>a.sql</system-reminder>"},{"type":"text","text":"fix the Makefile"}]}]}`, "rules/make.md"},
 		"argument names":                    {FormatOpenAI, `{"messages":[{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"a.sql\":1}"}}]}]}`, ""},
 		"directory":                         {FormatOpenAI, chat("look at ./migrations/ please"), "rules/sql.md"},
 		"file without extension":            {FormatOpenAI, chat("fix the Makefile."), "rules/make.md"},
@@ -95,7 +107,7 @@ func TestRulesMatchTheConversation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
-			for p := range rendered.Match(ReadConversation(tc.format, []byte(tc.body))) {
+			for p := range matched(rendered, ReadConversation(tc.format, []byte(tc.body))) {
 				got = append(got, p)
 			}
 			slices.Sort(got)
@@ -109,19 +121,19 @@ func TestRulesMatchTheConversation(t *testing.T) {
 func TestRenderRules(t *testing.T) {
 	pinned := []PinnedFile{ruleFile("instructions/a.md", "Be brief.\n")}
 	rules := ParseRules([]PinnedFile{ruleFile("rules/sql.md", "---\ndescription: SQL style.\npaths: ['*.sql']\nwords: [query]\n---\nUpper case.\n")})
-	r := Render(pinned, rules)
+	r := Render(pinned, rules, 0)
 	if !strings.HasPrefix(r.Stable, InjectMarker) || !strings.Contains(r.Stable, "- shop@1/rules/sql.md: SQL style; files *.sql; words query\n") || strings.Contains(r.Stable, "Upper case") {
 		t.Fatalf("stable = %q", r.Stable)
 	}
-	if got := Render(pinned, nil).Stable; got != RenderPinned(pinned) {
+	if got := Render(pinned, nil, 0).Stable; got != RenderPinned(pinned) {
 		t.Fatalf("without rules = %q", got)
 	}
 	big := []PinnedFile{ruleFile("instructions/a.md", strings.Repeat("x", api.AgentContextInjectMaxBytes-60))}
-	if got := Render(big, rules).Stable; got != RenderPinned(big) {
+	if got := Render(big, rules, 0).Stable; got != RenderPinned(big) {
 		t.Fatal("the list must give way to the pinned files")
 	}
 	half := strings.Repeat("y", api.AgentContextRulesInjectMaxBytes/2)
-	r = Render(nil, []Rule{{PinnedFile: ruleFile("rules/a.md", half)}, {PinnedFile: ruleFile("rules/b.md", half)}, {PinnedFile: ruleFile("rules/c.md", "c")}})
+	r = Render(nil, []Rule{{PinnedFile: ruleFile("rules/a.md", half)}, {PinnedFile: ruleFile("rules/b.md", half)}, {PinnedFile: ruleFile("rules/c.md", "c")}}, 0)
 	text, files := r.RulesBlock(Chosen{"rules/a.md": 1, "rules/b.md": 0, "rules/c.md": 2})
 	if len(files) != 2 || files[0].Path != "rules/b.md" || files[1].Path != "rules/c.md" || len(text) > api.AgentContextRulesInjectMaxBytes {
 		t.Fatalf("%d bytes of %d files", len(text), len(files))
@@ -146,7 +158,7 @@ func TestReplaceVersion(t *testing.T) {
 		for i := 0; i < len(rules); i += 2 {
 			files = append(files, ruleFile(rules[i], rules[i+1]))
 		}
-		return Render([]PinnedFile{ruleFile("instructions/a.md", pin)}, ParseRules(files))
+		return Render([]PinnedFile{ruleFile("instructions/a.md", pin)}, ParseRules(files), 0)
 	}
 	const sql, sqlNew = "---\nwords: [sql]\n---\nUse <upper> case\n", "---\nwords: [sql]\n---\nUse lower case\n"
 	const tone, toneNew = "---\ndescription: tone\n---\nBe kind\n", "---\ndescription: tone\n---\nBe calm\n"
@@ -212,20 +224,52 @@ func TestRulesStay(t *testing.T) {
 		ruleFile("rules/a.md", "---\npaths: ['*.go']\n---\n"+strings.Repeat("a", 30<<10)),
 		ruleFile("rules/m.md", "---\nwords: [mango]\n---\n"+strings.Repeat("m", 30<<10)),
 		ruleFile("rules/z.md", "---\npaths: ['*.sql']\n---\n"+strings.Repeat("z", 30<<10)),
-	}))
+	}), 0)
 	var log strings.Builder
 	for i := range 2 * api.AgentContextRulePathsMax {
 		log.WriteString("w" + strings.Repeat("x", i%300) + string(rune('a'+i%26)) + "/f.log ")
 	}
 	c := Conversation{Said: []Said{{Text: "a mango", User: true}, {Text: "db/x.sql"}}}
-	before, _ := r.RulesBlock(r.Match(c))
+	before, _ := r.RulesBlock(matched(r, c))
 	c.Said = append(c.Said, Said{Text: log.String(), User: true}, Said{Text: "main.go"})
-	after, files := r.RulesBlock(r.Match(c))
+	after, files := r.RulesBlock(matched(r, c))
 	if after != before || len(files) != 2 || files[0].Path != "rules/m.md" || files[1].Path != "rules/z.md" {
 		t.Fatalf("rules after = %d files", len(files))
 	}
-	if _, ok := r.Match(Conversation{Said: []Said{{Text: log.String(), User: true}, {Text: "db/x.sql"}}})["rules/z.md"]; !ok {
+	if _, ok := matched(r, Conversation{Said: []Said{{Text: log.String(), User: true}, {Text: "db/x.sql"}}})["rules/z.md"]; !ok {
 		t.Fatal("a pasted log hid the file of a tool call")
+	}
+}
+
+func TestTaskWithoutHarnessText(t *testing.T) {
+	for in, want := range map[string]string{
+		"<system-reminder>\nx\n</system-reminder>\nWrite <b>it</b><system-reminder>y</system-reminder>": "Write <b>it</b>",
+		"# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>\nGo":                  "Go",
+		"<INSTRUCTIONS>Do it</INSTRUCTIONS>":                                                            "<INSTRUCTIONS>Do it</INSTRUCTIONS>",
+		"what does <system-reminder> mean?":                                                             "what does <system-reminder> mean?",
+		"<environment_context>x</environment_context>":                                                  "",
+	} {
+		if got := strings.TrimSpace(withoutHarnessText(in)); got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Past the work limit nothing more matches, and what matched before stays.
+func TestMatchStopsAtItsLimit(t *testing.T) {
+	files := []PinnedFile{ruleFile("rules/a.md", "---\nwords: [mango]\n---\n"), ruleFile("rules/z.md", "---\npaths: ['*.sql']\n---\n")}
+	for i := range 60 {
+		files = append(files, ruleFile(fmt.Sprintf("rules/m%d.md", i), "---\npaths: ['none*/**/*.go']\n---\nx"))
+	}
+	r := Render(nil, ParseRules(files), 0)
+	c := Conversation{Said: []Said{{Text: "a mango", User: true}}}
+	for i := range api.AgentContextRulePathsMax {
+		c.Said = append(c.Said, Said{Text: fmt.Sprintf("pkg/f%d.go", i)})
+	}
+	c.Said[len(c.Said)-1].Text = "x.sql"
+	got, complete := r.Match(c)
+	if _, late := got["rules/z.md"]; complete || late || len(got) != 1 {
+		t.Fatalf("matched %v, complete %v", got, complete)
 	}
 }
 
@@ -238,7 +282,7 @@ func BenchmarkMatchRules(b *testing.B) {
 			for i := range api.AgentContextRulesMax {
 				files = append(files, ruleFile("rules/"+strings.Repeat("a", i+1)+".md", "---\npaths: ['"+glob+"']\n---\nx"))
 			}
-			r := Render(nil, ParseRules(files))
+			r := Render(nil, ParseRules(files), 0)
 			var text strings.Builder
 			for i := range api.AgentContextRulePathsMax {
 				text.WriteString("pkg/some/dir/" + strings.Repeat("f", i%200+1) + string(rune('a'+i%26)) + ".go ")

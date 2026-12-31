@@ -238,8 +238,8 @@ type rulePinner struct {
 	searches []string
 }
 
-func (f *rulePinner) RuleFiles(context.Context, string, api.AgentContextResolution) ([]agentcontext.PinnedFile, error) {
-	return f.rules, nil
+func (f *rulePinner) RuleFiles(context.Context, string, api.AgentContextResolution) ([]agentcontext.Rule, int, error) {
+	return agentcontext.ParseRules(f.rules), 0, nil
 }
 
 func (f *rulePinner) NearestChunks(_ context.Context, _ string, _ api.AgentContextResolution, query string) (agentcontextstore.Semantic, error) {
@@ -337,6 +337,19 @@ func TestAIGatewayAddsMatchingRules(t *testing.T) {
 	send(`{"role":"user","content":"Mail ann@example.com about it"}`)
 	if got := pinner.searches[2]; strings.Contains(got, "ann@example.com") || !strings.Contains(got, "about it") {
 		t.Fatalf("the lookup got %q", got)
+	}
+
+	// A rule that only a later lookup finds comes after those already sent.
+	pinner.err = context.DeadlineExceeded
+	late := `{"role":"user","content":"Late, see b.sql"}`
+	if got := send(late); len(got) != 3 || strings.Contains(got[1], "BE KIND") {
+		t.Fatalf("without an answer = %q", got)
+	}
+	expire()
+	pinner.err = nil
+	late += `,{"role":"assistant","content":"ok"},{"role":"user","content":"go on"}`
+	if got := send(late); strings.Index(got[1], "BE KIND") < strings.Index(got[1], "UPPER CASE") {
+		t.Fatalf("a late rule = %q", got[1])
 	}
 
 	pinner.near = nil // Search by meaning is off.

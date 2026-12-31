@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -708,17 +709,32 @@ func (s *Store) Pinned(ctx context.Context, accountID, name string, version int)
 	return res, files, nil
 }
 
-// RuleFiles returns the files under rules/ of a resolution that can be added
-// to the calls they apply to (ADR-20261218233807 amendment 16).
-func (s *Store) RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.PinnedFile, error) {
-	var budget agentcontext.RuleBudget
-	var rules []api.AgentContextResolvedFile
+// RuleFiles returns the rules of a resolution for some tasks
+// (ADR-20261218233807 amendment 16), and how many more it has than fit.
+func (s *Store) RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.Rule, int, error) {
+	var candidates []api.AgentContextResolvedFile
 	for _, f := range res.Files {
-		if !f.Pinned && budget.Take(f.Path, f.Size) {
-			rules = append(rules, f)
+		if !f.Pinned && agentcontext.RuleCandidate(f.Path, f.Size) && len(candidates) < api.AgentContextRuleFilesReadMax {
+			candidates = append(candidates, f)
 		}
 	}
-	return s.fileTexts(ctx, accountID, rules)
+	var budget agentcontext.RuleBudget
+	var rules []agentcontext.Rule
+	leftOut := 0
+	for files := range slices.Chunk(candidates, api.AgentContextRulesMax) {
+		texts, err := s.fileTexts(ctx, accountID, files)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, r := range agentcontext.ParseRules(texts) {
+			if budget.Take(len(r.Text)) {
+				rules = append(rules, r)
+			} else {
+				leftOut++
+			}
+		}
+	}
+	return rules, leftOut, nil
 }
 
 // fileTexts reads the text of a resolution's files, in their order.

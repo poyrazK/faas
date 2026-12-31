@@ -7,7 +7,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
@@ -189,15 +188,18 @@ func ParseRules(files []PinnedFile) []Rule {
 	return out
 }
 
-// RuleBudget decides, in order, which files under rules/ can be rules: it
-// bounds their number, the size of each and their total.
+// RuleCandidate reports whether an unpinned file at p of size bytes can be a
+// rule if its header says when it applies.
+func RuleCandidate(p string, size int) bool {
+	return strings.HasPrefix(p, RulesDir) && size <= api.AgentContextRuleMaxBytes
+}
+
+// RuleBudget bounds the number of rules and their total size, in order.
 type RuleBudget struct{ files, bytes int }
 
-// Take reports whether the file at p, which injection does not pin, can be a
-// rule.
-func (b *RuleBudget) Take(p string, size int) bool {
-	if !strings.HasPrefix(p, RulesDir) || size > api.AgentContextRuleMaxBytes ||
-		b.files >= api.AgentContextRulesMax || b.bytes+size > api.AgentContextRulesTotalMaxBytes {
+// Take reports whether another rule fits.
+func (b *RuleBudget) Take(size int) bool {
+	if b.files >= api.AgentContextRulesMax || b.bytes+size > api.AgentContextRulesTotalMaxBytes {
 		return false
 	}
 	b.files++
@@ -215,11 +217,11 @@ func ruleWarnings(m Manifest, files []File) []string {
 			continue
 		}
 		switch {
-		case !budget.Take(f.Path, len(f.Data)):
-			out = append(out, fmt.Sprintf("%s is only read on demand: a package adds at most %d rules of %d bytes each and %d together",
-				f.Path, api.AgentContextRulesMax, api.AgentContextRuleMaxBytes, api.AgentContextRulesTotalMaxBytes))
 		case ParseRuleConditions(f.Data).empty():
 			out = append(out, f.Path+" is only read on demand: its header has no paths, words or description that say when it applies")
+		case !RuleCandidate(f.Path, len(f.Data)) || !budget.Take(len(f.Data)):
+			out = append(out, fmt.Sprintf("%s is only read on demand: a package and those it requires add at most %d rules of %d bytes each and %d together",
+				f.Path, api.AgentContextRulesMax, api.AgentContextRuleMaxBytes, api.AgentContextRulesTotalMaxBytes))
 		}
 	}
 	return out
@@ -235,7 +237,10 @@ type Rendered struct {
 
 // Render renders the pinned files and lists the rules. The list is left out
 // when it would not fit with the pinned files.
-func Render(pinned []PinnedFile, rules []Rule) Rendered {
+//
+// leftOut is how many more rules the package and those it requires have than
+// fit.
+func Render(pinned []PinnedFile, rules []Rule, leftOut int) Rendered {
 	out := Rendered{Stable: RenderPinned(pinned), Rules: rules}
 	if len(rules) == 0 {
 		return out
@@ -245,6 +250,9 @@ func Render(pinned []PinnedFile, rules []Rule) Rendered {
 		"These rules are added in full when they match the task. If one applies and its text is not below, read the file.\n")
 	for _, r := range rules {
 		fmt.Fprintf(&b, "- %s@%d/%s: %s\n", r.Package, r.Version, r.Path, r.when())
+	}
+	if leftOut > 0 {
+		fmt.Fprintf(&b, "- %d more under %s are over the limit and never added; search for them.\n", leftOut, RulesDir)
 	}
 	if len(out.Stable)+b.Len()+1 > api.AgentContextInjectMaxBytes {
 		return out
@@ -304,49 +312,83 @@ func (r Rendered) RulesBlock(chosen Chosen) (string, []PinnedFile) {
 	return RenderPinned(files), files
 }
 
-// Match returns the rules whose files or words the conversation names. A
-// conversation only grows, so a rule that matched once keeps matching at the
-// same place.
-func (r Rendered) Match(c Conversation) Chosen {
+// Match returns the rules whose files or words the conversation names, and
+// whether it read all of it. It goes through the texts in order and stops
+// after api.AgentContextRuleMatchWork, so a longer conversation never changes
+// what an earlier part of it decided.
+func (r Rendered) Match(c Conversation) (Chosen, bool) {
 	out := Chosen{}
-	if len(r.Rules) == 0 {
-		return out
+	type openRule struct {
+		path  string
+		words []string
+		globs []ruleGlob
 	}
-	words := make([]string, len(c.Said))
-	for i, s := range c.Said {
-		if s.User {
-			words[i] = " " + plainWords(s.Text) + " "
-		}
-	}
-	tokens := r.pathTokens(c)
-	// Real packages need a few milliseconds. One made to be slow must not
-	// hold up the gateway: past the deadline nothing more matches.
-	deadline := time.Now().Add(api.AgentContextRuleMatchMaxMS * time.Millisecond)
+	var open []openRule
+	// A word without a slash or dot names a file only if a glob ends in it, as
+	// Makefile does.
+	names := map[string]bool{}
 	for _, rule := range r.Rules {
-		at := -1
-		found := func(i int) {
-			if i >= 0 && (at < 0 || i < at) {
-				at = i
-			}
-		}
 		if rule.Always {
-			found(0)
+			out[rule.Path] = 0
+			continue
 		}
-		for _, w := range rule.Words {
-			if time.Now().Before(deadline) {
-				found(slices.IndexFunc(words, func(s string) bool { return strings.Contains(s, " "+w+" ") }))
-			}
-		}
+		o := openRule{path: rule.Path, words: rule.Words}
 		for _, g := range rule.Paths {
-			if time.Now().Before(deadline) {
-				found(firstMatch(g, tokens))
-			}
+			names[path.Base(g)] = true
+			o.globs = append(o.globs, newRuleGlob(g))
 		}
-		if at >= 0 {
-			out[rule.Path] = at
+		if len(o.words)+len(o.globs) > 0 {
+			open = append(open, o)
 		}
 	}
-	return out
+	work := api.AgentContextRuleMatchWork
+	join := func(i int, matches func(openRule) bool) {
+		open = slices.DeleteFunc(open, func(o openRule) bool {
+			if work <= 0 || !matches(o) {
+				return false
+			}
+			out[o.path] = i
+			return true
+		})
+	}
+	seen := map[string]bool{}
+	count := map[bool]int{}
+	for i, said := range c.Said {
+		if len(open) == 0 {
+			return out, true
+		}
+		if said.User {
+			words := " " + plainWords(said.Text) + " "
+			join(i, func(o openRule) bool {
+				return slices.ContainsFunc(o.words, func(w string) bool {
+					work -= 1 + len(words)/64
+					return strings.Contains(words, " "+w+" ")
+				})
+			})
+		}
+		// Users and tool calls have limits of their own, so a pasted log does
+		// not hide the files the model edits.
+		for word := range strings.FieldsFuncSeq(strings.ReplaceAll(said.Text, "](", " "), notInPath) {
+			if count[said.User] >= api.AgentContextRulePathsMax || work <= 0 {
+				break
+			}
+			for _, p := range spellings(word) {
+				if seen[p] || !strings.ContainsAny(p, "/.") && !names[p] {
+					continue
+				}
+				seen[p] = true
+				count[said.User]++
+				segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+				join(i, func(o openRule) bool {
+					return slices.ContainsFunc(o.globs, func(g ruleGlob) bool { return g.match(segs, &work) })
+				})
+			}
+		}
+		if work <= 0 {
+			return out, false
+		}
+	}
+	return out, true
 }
 
 // plainWords is s in lower case with one space for everything that is not a
@@ -379,9 +421,14 @@ type conversationPart struct {
 	ToolUse struct {
 		Input json.RawMessage `json:"input"`
 	} `json:"toolUse"`
-	FunctionCall struct {
-		Args json.RawMessage `json:"args"`
-	} `json:"functionCall"`
+	FunctionCall      functionCall `json:"functionCall"`
+	FunctionCallSnake functionCall `json:"function_call"`
+}
+
+// functionCall is Gemini's, or the one Chat Completions had before tools.
+type functionCall struct {
+	Args      json.RawMessage `json:"args"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 type conversationItem struct {
@@ -391,10 +438,15 @@ type conversationItem struct {
 	Parts     []conversationPart `json:"parts"`
 	Arguments json.RawMessage    `json:"arguments"`
 	Input     json.RawMessage    `json:"input"`
-	ToolCalls []struct {
-		Function struct {
-			Arguments json.RawMessage `json:"arguments"`
-		} `json:"function"`
+	// Action is a Responses shell call's, Operation a patch call's.
+	Action       json.RawMessage `json:"action"`
+	Operation    json.RawMessage `json:"operation"`
+	FunctionCall functionCall    `json:"function_call"`
+	ToolCalls    []struct {
+		Function functionCall `json:"function"`
+		Custom   struct {
+			Input json.RawMessage `json:"input"`
+		} `json:"custom"`
 	} `json:"tool_calls"`
 }
 
@@ -414,6 +466,7 @@ func ReadConversation(format Format, body []byte) Conversation {
 	}
 	var c Conversation
 	say := func(text string) {
+		text = withoutHarnessText(text)
 		if strings.TrimSpace(text) == "" {
 			return
 		}
@@ -433,8 +486,12 @@ func ReadConversation(format Format, body []byte) Conversation {
 		_ = json.Unmarshal(item, &m)
 		c.call(m.Arguments)
 		c.call(m.Input)
+		c.call(m.Action)
+		c.call(m.Operation)
+		c.call(m.FunctionCall.Arguments)
 		for _, call := range m.ToolCalls {
 			c.call(call.Function.Arguments)
+			c.call(call.Custom.Input)
 		}
 		fromUser := m.Role == "user" || m.Role == "" && format == FormatGemini
 		if fromUser && isString(m.Content) {
@@ -452,12 +509,41 @@ func ReadConversation(format Format, body []byte) Conversation {
 			c.call(p.Input)
 			c.call(p.ToolUse.Input)
 			c.call(p.FunctionCall.Args)
+			c.call(p.FunctionCallSnake.Args)
 			if fromUser {
 				say(p.Text)
 			}
 		}
 	}
 	return c
+}
+
+// harnessTags wrap text that coding agents put into user messages and nobody
+// wrote for the task.
+var harnessTags = []string{"system-reminder", "environment_context", "user_instructions"}
+
+// withoutHarnessText removes what Claude Code and Codex add to a user's text.
+func withoutHarnessText(text string) string {
+	tags := harnessTags
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(text), "# AGENTS.md instructions"); ok {
+		_, text, _ = strings.Cut(rest, "\n")
+		tags = append([]string{"INSTRUCTIONS"}, tags...)
+	}
+	for _, tag := range tags {
+		var b strings.Builder
+		for {
+			before, rest, ok := strings.Cut(text, "<"+tag+">")
+			_, after, closed := strings.Cut(rest, "</"+tag+">")
+			if !ok || !closed {
+				break
+			}
+			b.WriteString(before)
+			text = after
+		}
+		b.WriteString(text)
+		text = b.String()
+	}
+	return text
 }
 
 // call adds the values of a tool call's arguments, which some providers send
@@ -495,46 +581,6 @@ func (c *Conversation) values(v any) {
 	}
 }
 
-// pathToken is a file a conversation names, split at slashes, and the text
-// that names it.
-type pathToken struct {
-	segs []string
-	at   int
-}
-
-// pathTokens are the words of a conversation that can name a file one of the
-// rules is for: at most api.AgentContextRulePathsMax from users and as many
-// from tool calls, so a pasted log does not hide the files the model edits.
-func (r Rendered) pathTokens(c Conversation) []pathToken {
-	// A word without a slash or dot names a file only if a glob ends in it, as
-	// Makefile does.
-	names := map[string]bool{}
-	for _, rule := range r.Rules {
-		for _, g := range rule.Paths {
-			names[path.Base(g)] = true
-		}
-	}
-	var out []pathToken
-	count := map[bool]int{}
-	seen := map[string]bool{}
-	for i, said := range c.Said {
-		for word := range strings.FieldsFuncSeq(strings.ReplaceAll(said.Text, "](", " "), notInPath) {
-			if count[said.User] >= api.AgentContextRulePathsMax {
-				break
-			}
-			for _, p := range spellings(word) {
-				if seen[p] || !strings.ContainsAny(p, "/.") && !names[p] {
-					continue
-				}
-				seen[p] = true
-				count[said.User]++
-				out = append(out, pathToken{segs: strings.Split(strings.TrimPrefix(p, "/"), "/"), at: i})
-			}
-		}
-	}
-	return out
-}
-
 // spellings are the paths a word can stand for: @web/a.ts is a mention or a
 // scope, web/a.ts#L10 a line, (web/a.ts) an aside and web/(auth)/a.ts a route.
 func spellings(word string) []string {
@@ -569,47 +615,63 @@ func notInPath(r rune) bool {
 	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-/@+~#$[]()", r)
 }
 
-// firstMatch returns the first text with a token that matches the glob, or
-// whose end does, and -1 without one: agents name files from the root, from their directory and by absolute path. A long
-// conversation is compared with many globs on every call, so a token is
-// first tested with the glob's last segment and a directory it must have. A
-// directory's glob needs a slash in the token: docs is mostly just a word.
-func firstMatch(glob string, tokens []pathToken) int {
-	segs := strings.Split(glob, "/")
-	last := segs[len(segs)-1]
-	suffix, bySuffix := strings.CutPrefix(last, "*")
-	bySuffix = bySuffix && !strings.ContainsAny(suffix, globMeta)
-	literal := !strings.ContainsAny(last, globMeta)
-	dir := ""
-	for _, s := range segs {
+// ruleGlob is a rule's glob with what cheaply rules out most paths: its last
+// segment and a directory the path must have.
+type ruleGlob struct {
+	segs              []string
+	last, suffix, dir string
+	literal, bySuffix bool
+}
+
+func newRuleGlob(glob string) ruleGlob {
+	g := ruleGlob{segs: strings.Split(glob, "/")}
+	g.last = g.segs[len(g.segs)-1]
+	g.suffix, g.bySuffix = strings.CutPrefix(g.last, "*")
+	g.bySuffix = g.bySuffix && !strings.ContainsAny(g.suffix, globMeta)
+	g.literal = !strings.ContainsAny(g.last, globMeta)
+	for _, s := range g.segs {
 		if !strings.ContainsAny(s, globMeta) {
-			dir = s
+			g.dir = s
 			break
 		}
 	}
-	if segs[0] != "**" {
-		segs = append([]string{"**"}, segs...)
+	// Agents name files from the root, from their directory and by absolute
+	// path, so the end of a path may match too.
+	if g.segs[0] != "**" {
+		g.segs = append([]string{"**"}, g.segs...)
 	}
-	for _, token := range tokens {
-		t := token.segs
-		name := t[len(t)-1]
-		switch {
-		case last == "**":
-			if len(t) < 2 {
-				continue
-			}
-		case literal && name != last, bySuffix && !strings.HasSuffix(name, suffix):
-			continue
-		case !literal && !bySuffix:
-			if ok, err := path.Match(last, name); err != nil || !ok {
-				continue
-			}
+	return g
+}
+
+// match compares a path, split at slashes, and takes the cost from work. A
+// directory's glob needs a slash in the text: docs is mostly just a word.
+func (g ruleGlob) match(segs []string, work *int) bool {
+	*work--
+	name := segs[len(segs)-1]
+	switch {
+	case g.last == "**":
+		if len(segs) < 2 {
+			return false
 		}
-		if (dir == "" || slices.Contains(t, dir)) && matchSegments(segs, t) {
-			return token.at
+	case g.literal:
+		if name != g.last {
+			return false
+		}
+	case g.bySuffix:
+		if !strings.HasSuffix(name, g.suffix) {
+			return false
+		}
+	default:
+		*work -= 10
+		if ok, err := path.Match(g.last, name); err != nil || !ok {
+			return false
 		}
 	}
-	return -1
+	if g.dir != "" && !slices.Contains(segs, g.dir) {
+		return false
+	}
+	*work -= 50
+	return matchSegments(g.segs, segs)
 }
 
 const globMeta = `*?[\`

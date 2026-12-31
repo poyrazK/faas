@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -33,7 +34,7 @@ type AgentContextCanaries interface {
 // (ADR-20261218233807 amendment 16); *agentcontexts.Store implements it. A
 // pinner without it injects pinned files only.
 type AgentContextRules interface {
-	RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.PinnedFile, error)
+	RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) (rules []agentcontext.Rule, leftOut int, err error)
 	// NearestChunks answers ErrNotFound for a package without search by
 	// meaning.
 	NearestChunks(ctx context.Context, accountID string, res api.AgentContextResolution, query string) (agentcontextstore.Semantic, error)
@@ -142,14 +143,13 @@ func (h *Handler) renderVersion(ctx context.Context, accountID, name string, ver
 		return renderedContext{}, err
 	}
 	var rules []agentcontext.Rule
+	leftOut := 0
 	if store, ok := h.AgentContextPins.(AgentContextRules); ok {
-		found, err := store.RuleFiles(ctx, accountID, res)
-		if err != nil {
+		if rules, leftOut, err = store.RuleFiles(ctx, accountID, res); err != nil {
 			return renderedContext{}, err
 		}
-		rules = agentcontext.ParseRules(found)
 	}
-	return renderedContext{res: res, text: agentcontext.Render(files, rules)}, nil
+	return renderedContext{res: res, text: agentcontext.Render(files, rules, leftOut)}, nil
 }
 
 // nearestRules reuses which rules are nearest to a task, so a run's turns ask
@@ -160,7 +160,8 @@ type nearestRules struct {
 }
 
 type nearestEntry struct {
-	paths   []string
+	// paths maps each rule found to its place among the matched rules.
+	paths   map[string]int
 	expires time.Time
 }
 
@@ -173,10 +174,14 @@ func (h *Handler) rulesFor(ctx context.Context, integration Integration, rendere
 		return nil
 	}
 	conversation := agentcontext.ReadConversation(format, body)
-	chosen := rendered.text.Match(conversation)
+	chosen, complete := rendered.text.Match(conversation)
+	if !complete && h.Log != nil {
+		h.Log.Warn("agent context rules: the conversation is too long to compare all of it", "account_id", integration.AccountID,
+			"context", rendered.res.Root.Name, "rules", len(rendered.text.Rules))
+	}
 	described := map[string]bool{}
 	for _, r := range rendered.text.Rules {
-		if _, ok := chosen[r.Path]; r.Description != "" && !ok {
+		if r.Description != "" {
 			described[r.Path] = true
 		}
 	}
@@ -194,35 +199,38 @@ func (h *Handler) rulesFor(ctx context.Context, integration Integration, rendere
 	redacted, _ := airedact.Redact([]byte(truncateUTF8(conversation.Task, 8*api.AgentContextRuleTaskMaxBytes)), airedact.Kinds...)
 	task := truncateUTF8(string(redacted), api.AgentContextRuleTaskMaxBytes)
 	key := fmt.Sprintf("%s\x00%s\x00%x", accountID, rendered.res.ID, sha256.Sum256([]byte(task)))
-	for _, p := range h.nearestRules.get(key, func() ([]string, time.Duration, bool) {
+	for p, at := range h.nearestRules.get(key, len(conversation.Said)-1, func() ([]string, time.Duration) {
 		lookup, cancel := context.WithTimeout(ctx, agentContextNearestTimeout)
 		defer cancel()
 		found, err := store.NearestChunks(lookup, accountID, rendered.res, task)
 		if errors.Is(err, agentcontextstore.ErrNotFound) {
-			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second, true // Search by meaning is off.
+			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second // Search by meaning is off.
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, 0, false
+				return nil, 0
 			}
 			if h.Log != nil {
 				h.Log.Warn("agent context rules by meaning", "account_id", accountID, "context", rendered.res.Root.Name, "error", err)
 			}
 		}
 		if err != nil || !found.Ran {
-			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second, false
+			return nil, api.AgentContextRuleNearestRetrySeconds * time.Second
 		}
 		var paths []string
 		for _, hit := range found.Hits[:min(len(found.Hits), api.AgentContextRuleNearestMax)] {
 			paths = append(paths, hit.Path)
 		}
 		if found.Indexing {
-			return paths, api.AgentContextRuleNearestRetrySeconds * time.Second, true
+			return paths, api.AgentContextRuleNearestRetrySeconds * time.Second
 		}
-		return paths, api.AgentContextRuleNearestCacheSeconds * time.Second, true
+		return paths, api.AgentContextRuleNearestCacheSeconds * time.Second
 	}) {
-		if described[p] {
-			chosen[p] = 0 // The task is the start of the conversation.
+		if !described[p] {
+			continue
+		}
+		if matched, ok := chosen[p]; !ok || at < matched {
+			chosen[p] = at
 		}
 	}
 	return chosen
@@ -232,23 +240,29 @@ func (h *Handler) rulesFor(ctx context.Context, integration Integration, rendere
 // task's vector.
 const agentContextNearestTimeout = (api.AgentContextEmbedQueryWaitMS + 500) * time.Millisecond
 
-// get returns the entry of key, or finds and keeps it. A find that did not
-// work leaves the paths found before, so a rule does not leave a run.
-func (n *nearestRules) get(key string, find func() (paths []string, keep time.Duration, ok bool)) []string {
+// get returns the entry of key, or finds and keeps it. What the first lookup
+// finds belongs to the task and comes first. What a later one adds takes the
+// place at, the conversation's end, behind the rules that were sent without it.
+// Nothing found leaves again: a rule stays in its run.
+func (n *nearestRules) get(key string, at int, find func() (paths []string, keep time.Duration)) map[string]int {
 	now := time.Now()
 	n.mu.Lock()
-	e, ok := n.entries[key]
+	e, later := n.entries[key]
 	n.mu.Unlock()
-	if ok && now.Before(e.expires) {
+	if later && now.Before(e.expires) {
 		return e.paths
 	}
-	paths, keep, ok := find()
-	if !ok {
-		paths = e.paths
-	}
+	found, keep := find()
 	if keep == 0 {
-		return paths
+		return e.paths
 	}
+	paths := make(map[string]int, len(found))
+	for _, p := range found {
+		if paths[p] = 0; later {
+			paths[p] = at
+		}
+	}
+	maps.Copy(paths, e.paths)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.entries == nil || len(n.entries) >= api.AgentContextInjectCacheEntries {

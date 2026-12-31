@@ -15841,22 +15841,24 @@ const (
 	AgentContextInjectCacheSeconds = 15
 	AgentContextInjectCacheEntries = 1024
 	// Rules that apply to some tasks (ADR-20261218233807 amendment 16): the
-	// files under rules/ a resolution takes as rules, the size of each and of
+	// rules a resolution takes and the files under rules/ read for them, the size of each and of
 	// all, the paths and the words one names, its line in the list, the text
 	// of matching rules a call may get besides the pinned text, and the file
-	// names of a conversation they are compared with, and the time for it. By
+	// names of a conversation they are compared with, and the work for it (about
+	// 150 ms when all is used). By
 	// meaning, a rule matches when it is among the AgentContextRuleNearestMax
 	// chunks nearest to the first AgentContextRuleTaskMaxBytes of the task;
 	// the answer is kept for AgentContextRuleNearestCacheSeconds, and for
 	// AgentContextRuleNearestRetrySeconds while vectors are missing.
 	AgentContextRulesMax                = 100
+	AgentContextRuleFilesReadMax        = 400
 	AgentContextRuleMaxBytes            = 32 << 10
 	AgentContextRulesTotalMaxBytes      = 256 << 10
 	AgentContextRuleConditionsMax       = 32
 	AgentContextRuleLineMaxLen          = 300
 	AgentContextRulesInjectMaxBytes     = 64 << 10
 	AgentContextRulePathsMax            = 2000
-	AgentContextRuleMatchMaxMS          = 100
+	AgentContextRuleMatchWork           = 5_000_000
 	AgentContextRuleNearestMax          = 3
 	AgentContextRuleTaskMaxBytes        = 1000
 	AgentContextRuleNearestCacheSeconds = 600
@@ -15995,8 +15997,8 @@ const (
 	// worker claims at once and for how long, how often it tries, when a
 	// failed text is asked for again, how long a search waits for its query's
 	// vector, how long an unused vector is kept, how many of the nearest
-	// chunks a search adds, how long the call for a query may take, and how
-	// many accounts' files and queries an outboundd embeds at once.
+	// chunks a search adds, how long the call for a query may take, how many
+	// packages' vectors a process compares at once, and how many accounts' files and queries an outboundd embeds at once.
 	AgentContextEmbedChunkBytes         = 1500
 	AgentContextEmbedBatchChunks        = 16
 	AgentContextEmbedResponseMaxBytes   = 4 << 20
@@ -16012,6 +16014,7 @@ const (
 	AgentContextEmbedQueryRetentionDays = 7
 	AgentContextSearchSemanticHitsMax   = 10
 	AgentContextEmbedQueryCallTimeoutS  = 5
+	AgentContextComparisonsMax          = 4
 	AgentContextEmbedFileWorkers        = 4
 	AgentContextEmbedQueryWorkers       = 16
 

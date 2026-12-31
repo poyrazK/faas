@@ -51,7 +51,8 @@ const noRulesBlock = InjectMarker + "no rules for this task -->\n"
 // for something else.
 func ReplaceVersion(format Format, body []byte, base, candidate Rendered) ([]byte, error) {
 	conversation := ReadConversation(format, body)
-	was, chosen := base.Match(conversation), candidate.Match(conversation)
+	was, _ := base.Match(conversation)
+	chosen, _ := candidate.Match(conversation)
 	sent := Chosen{}
 	for _, r := range base.Rules {
 		// By its first line: a capture's text is redacted. The rest must be there
