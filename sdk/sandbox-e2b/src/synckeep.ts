@@ -19,6 +19,8 @@ import {
   ABSENT,
   applyPull,
   compareBytes,
+  fileModes,
+  makeLink,
   readLink,
   userCacheDir,
   validPath,
@@ -382,7 +384,12 @@ export class Keeper {
     const from = at(this.#local, f.path);
     const to = at(path.join(dir, 'files'), f.path);
     await fsp.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
-    if (f.type === 'symlink') return fsp.symlink(await readLink(from), to);
+    if (f.type === 'symlink') {
+      const target = await readLink(from);
+      const directory = await fsp.stat(from).then((st) => st.isDirectory(), () => false);
+      // An account that may not make links gets its target in a file, as Git does.
+      return makeLink(target, to, directory).catch(() => writeWhole(to, target));
+    }
     // A sync replaces a file by rename and deletes it by unlink, so a hard link keeps the contents.
     try {
       await fsp.link(from, to);
@@ -450,6 +457,18 @@ async function runsOf(localDir: string, stateDir: string): Promise<KeptRun[]> {
   return (await readRuns(trashOf(stateDir))).filter((r) => r.local === local && Date.now() - Date.parse(r.at) <= TRASH_KEEP_MS);
 }
 
+const keptLink = async (full: string) => ((await fsp.lstat(full)).isSymbolicLink() ? readLink(full) : fsp.readFile(full, 'utf8'));
+
+/**
+ * Which files the kept syncs of localDir replaced were executable, by path
+ * and hash, for a system that cannot say so itself (wsync.ts's recallExecFrom).
+ */
+export async function keptExec(stateDir: string, localDir: string): Promise<Map<string, boolean>> {
+  if (fileModes.keepsExec) return new Map();
+  const runs = (await runsOf(localDir, stateDir)).reverse(); // the newest decides
+  return new Map(runs.flatMap((r) => r.files.map((f) => [`${f.path}\0${f.hash}`, version(f).endsWith(':x')] as const)));
+}
+
 /** The syncs of localDir in the last 7 days that replaced or deleted local files, newest first. */
 export async function keptSyncs(localDir: string, opts: { stateDir?: string } = {}): Promise<KeptSync[]> {
   return (await runsOf(localDir, opts.stateDir ?? defaultStateDir())).map((r) => {
@@ -483,7 +502,7 @@ export async function undoSync(localDir: string, opts: UndoSyncOpts = {}): Promi
   const ops = await Promise.all(
     files.map(async (f): Promise<StreamOp> => {
       const op = { kind: 'put' as const, path: f.path, type: f.type, mode: f.mode ?? 0, size: f.size ?? 0, force: !!opts.force };
-      return f.type === 'symlink' ? { ...op, target: await readLink(at(kept, f.path)) } : { ...op, hash: f.hash, source: at(kept, f.path) };
+      return f.type === 'symlink' ? { ...op, target: await keptLink(at(kept, f.path)) } : { ...op, hash: f.hash, source: at(kept, f.path) };
     }),
   );
   const keeper = new Keeper(stateDir, local, run.sandbox_id);

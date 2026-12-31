@@ -10,7 +10,7 @@
 import * as path from 'node:path';
 import { type ChunkCounts, pullChunks, pushChunks } from './chunks.js';
 import { type Connection } from './connection.js';
-import { Bases, HashFile, Keeper, MERGE_MAX_BYTES, defaultStateDir, isText, mergeable, readEntry, sha256, sortedEntries } from './synckeep.js';
+import { Bases, HashFile, Keeper, MERGE_MAX_BYTES, defaultStateDir, isText, keptExec, mergeable, readEntry, sha256, sortedEntries } from './synckeep.js';
 import { inheritBase } from './syncinherit.js';
 import { mergeText } from './textmerge.js';
 import { InvalidArgumentError, NotFoundError, SyncConflictError } from './errors.js';
@@ -42,6 +42,8 @@ import {
   planSync,
   readStream,
   recallExecFrom,
+  holdLinks,
+  SKIPPED_LINK,
   localMatcher,
   saveBase,
   scan,
@@ -294,7 +296,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const own = await loadBase(stateFile, conn.sandboxId, local, rel);
   const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
   const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
-  recallExecFrom(allLocal, agreed, allRemote);
+  recallExecFrom(allLocal, agreed, allRemote, await keptExec(stateDir, local));
   const tree = treeOf(allLocal, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
   const bases = new Bases(stateFile, inherited && new Bases(basePath(stateDir, inherited.from, local, rel)));
@@ -317,7 +319,9 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     base.set(p, remoteIdx.get(p)!);
     localIdx.set(p, m.entry);
   }
-  const plan = planSync(base, localIdx, remoteIdx, direction, policy);
+  let plan = planSync(base, localIdx, remoteIdx, direction, policy);
+  const heldLinks = await holdLinks(plan, base, localIdx, remoteIdx);
+  if (heldLinks.length > 0) plan = planSync(base, localIdx, remoteIdx, direction, policy);
   let dirs: DirPlan = { pushMake: [], pushRemove: [], pullMake: [], pullRemove: [], base: agreedDirs };
   if (remote.dirs && !only) {
     const after = filesAfter(plan, localIdx, remoteIdx);
@@ -334,7 +338,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     applied: false,
     pushed: emptySide(),
     pulled: emptySide(),
-    inSync: plan.inSync - leftOut.filter((p) => agreed.has(p)).length - heldFiles,
+    inSync: plan.inSync - leftOut.filter((p) => agreed.has(p)).length - heldFiles - heldLinks.filter((p) => base.has(p)).length,
     planned: [
       ...plan.pull.map((op) => ({ side: 'pull' as const, op: op.kind, path: op.path, version: version(remoteIdx.get(op.path)) })),
       ...plan.keepBoth.map((p) => ({ side: 'pull' as const, op: 'put' as const, path: conflictCopy(p), version: version(remoteIdx.get(p)) })),
@@ -349,7 +353,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     leftLocal: plan.leftLocal,
     leftRemote: plan.leftRemote,
     leftOut,
-    skipped: scanned.skipped,
+    skipped: [...scanned.skipped, ...heldLinks.map((p) => ({ path: p, reason: SKIPPED_LINK }))].sort((a, b) => compareBytes(a.path, b.path)),
     ...(inherited ? { inheritedFrom: inherited.from } : {}),
     heldDeletes: opts.allowDeletes ? [] : bulkDeletes(plan, base),
   };
@@ -388,7 +392,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
     }
     // Puts and deletes apply together, so a directory the sandbox replaced
     // with a file (or a file with a directory) converges.
-    const applied = await applyPull(local, ops, { want, expect, rename, deletes, preserve: keeper.keep });
+    const applied = await applyPull(local, ops, { want, expect, rename, deletes, preserve: keeper.keep, makeDirs: dirs.pullMake });
     result.keptAs = keeper.id;
     if (!applied.applied) return { ...result, conflicts: applied.conflicts };
     result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes, ...(chunks?.chunks ? { chunks } : {}) };

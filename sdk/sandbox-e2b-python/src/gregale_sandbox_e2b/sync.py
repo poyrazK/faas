@@ -25,7 +25,7 @@ from .connection import Connection
 from .errors import InvalidArgumentException, NotFoundException, SandboxException, SyncConflictException
 from .syncdirs import DirPlan, DirSide, apply_dirs, files_after, plan_dirs, syncable_remote_dir, tree_of
 from .syncinherit import inherit_base
-from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, mergeable, read_entry, sha256
+from .synckeep import MERGE_MAX_BYTES, Bases, HashFile, Keeper, default_state_dir, is_text, kept_exec, mergeable, read_entry, sha256
 from .textmerge import merge_text
 
 #: The most files a synced tree may hold.
@@ -286,7 +286,7 @@ def sync_workspace(
             record, inherited = found
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
-    wsync.recall_exec_from(all_local, agreed, all_remote)
+    wsync.recall_exec_from(all_local, agreed, all_remote, kept_exec(state_dir, local))
     tree = tree_of(all_local, local_dirs)
     if state:
         state.tree, state.matcher = tree, matcher
@@ -310,6 +310,11 @@ def sync_workspace(
     base = {**agreed, **{p: remote_idx[p] for p in merged}}
     local_idx = {**before, **{p: m.entry for p, m in merged.items()}}
     plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
+    held_links = wsync.hold_links(plan, base, local_idx, remote_idx)
+    if held_links:
+        plan = wsync.plan_sync(base, local_idx, remote_idx, direction, on_conflict)
+        skipped = sorted(skipped + [wsync.Skipped(p, wsync.SKIPPED_LINK) for p in held_links], key=lambda s: s.path)
+        held_files += sum(p in base for p in held_links)
     dirs = DirPlan(base=agreed_dirs)
     if remote_dirs is not None and picked is None:
         local_after, remote_after = files_after(plan, local_idx, remote_idx)
@@ -370,7 +375,7 @@ def sync_workspace(
             counts = pull_chunks(conn, rel, local, ops, lambda p: _is_file(local_idx, p))
         # Puts and deletes apply together, so a directory the sandbox replaced
         # with a file (or a file with a directory) converges.
-        applied = wsync.apply_pull(local, ops, want, expect, rename, deletes, preserve=keeper.keep)
+        applied = wsync.apply_pull(local, ops, want, expect, rename, deletes, preserve=keeper.keep, make_dirs=dirs.pull_make)
         if not applied.applied:
             result.conflicts = applied.conflicts
             return result
