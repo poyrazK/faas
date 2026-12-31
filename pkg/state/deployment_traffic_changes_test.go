@@ -197,9 +197,9 @@ func TestPgFunnelReleaseMonitorDeployments(t *testing.T) {
 	interval("staging", b, 2, 0)
 
 	report, err := store.CreateSavedInsight(ctx, state.SavedInsight{AccountID: account.ID, EnvironmentID: env.ID, Key: "checkout", Name: "Checkout",
-		Kind: api.SavedInsightKindFunnel, Query: []byte(`{"funnel":{"steps":[{"event":"a"},{"event":"b"}]}}`), RangeDays: 1}, 10)
+		Kind: api.SavedInsightKindFunnel, Query: []byte(`{"funnel":{"steps":[{"event":"a"},{"event":"b"}]}}`), RangeDays: 1, CreatedBy: account.ID}, 10)
 	check(err)
-	channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: account.ID, Kind: "slack", Name: "Product", Target: "https://hooks.slack.com/services/T/B/x"}, 10)
+	channel, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: account.ID, Kind: "slack", Name: "product", TargetSealed: []byte("sealed"), TargetHint: "hooks.slack.com/…/abcd"}, 10)
 	check(err)
 	_, err = store.SetFunnelReleaseMonitor(ctx, env.ID, report.ID,
 		state.FunnelReleaseMonitorSettings{ReportKey: report.Key, ChannelID: channel.ID, Threshold: 0.1, MinEntrants: 1}, start)
