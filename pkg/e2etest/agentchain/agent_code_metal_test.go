@@ -319,6 +319,8 @@ func TestMetalAgentInTypeScriptFromDeployToRun(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.Imaged|e2etest.Gatewayd|e2etest.Builderd|
 		e2etest.Agentd|e2etest.Outboundd|e2etest.AgentSecretd, append(egress,
+		// secretd gives a proxy only values that apid bound to their account.
+		"FAAS_RUNTIME_SECRET_BINDING=account",
 		"SSL_CERT_FILE="+bundle, "FAAS_AI_GATEWAY_ENABLED=1", "FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local",
 		"FAAS_VMMD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_BASE_KEY="+base,
 		"FAAS_SCHEDD_AGENT_RUN_LAYER_KEY="+agentLayer(t, t.TempDir()))...)
