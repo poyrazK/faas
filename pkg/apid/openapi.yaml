@@ -82798,7 +82798,7 @@ paths:
             schema: { $ref: '#/components/schemas/IngestEventsRequest' }
       responses:
         '200':
-          description: What happened to each ingested event, and this month's event usage.
+          description: What happened to each ingested event, and this month's event usage unless a browser key sent them.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FlagEventsResponse' }
@@ -119136,9 +119136,9 @@ components:
         subject: { type: string, pattern: '^[!-~]{1,128}$' }
         at: { type: string, format: date-time }
     FlagEventsResponse:
-      description: Accepted and dropped events of a batch, with the month's event usage.
+      description: Accepted and dropped events of a batch, and the month's event usage except to a browser key.
       type: object
-      required: [accepted, dropped, month]
+      required: [accepted, dropped]
       properties:
         accepted: { type: integer }
         exposures: { type: integer, description: "Exposures that matched a running subject experiment of an active customer." }
