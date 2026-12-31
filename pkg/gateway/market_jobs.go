@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/market"
 	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 )
 
@@ -68,10 +69,10 @@ func (h *Handler) acceptMarketJob(w http.ResponseWriter, r *http.Request, call *
 		return
 	}
 	// A repeated idempotency key names the first call. This one is free.
-	call.pending = owner == call.id
+	call.pending = owner.ID == call.id
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(api.MarketCallAccepted{ID: owner, StatusURL: "https://" + api.MarketHostLabel + h.market.suffix + marketCallsPath + owner})
+	_ = json.NewEncoder(w).Encode(api.MarketCallAccepted{ID: owner.ID, StatusURL: "https://" + api.MarketHostLabel + h.market.suffix + marketCallsPath + owner.ID})
 }
 
 // serveMarketStatus answers GET /calls/{id} on the market host.
@@ -137,4 +138,20 @@ func MarketJobMeters(r *http.Request) (map[string]int64, bool) {
 		return nil, false
 	}
 	return guestExecutionEvidenceOf(r).meterUnits(), true
+}
+
+// MarketToolAnswer reads an MCP server's response to a job that called a
+// tool. It returns the tool's result, or what went wrong, which is free.
+func MarketToolAnswer(request, response []byte) (answer []byte, ok bool) {
+	var call struct {
+		ID json.RawMessage `json:"id"`
+	}
+	_ = json.Unmarshal(request, &call)
+	switch result, refusal := market.MCPAnswer(response, call.ID); {
+	case result != nil:
+		return result, market.MCPResultComplete(result)
+	case refusal != nil:
+		return refusal, false
+	}
+	return []byte(`{"message":"the MCP server's response has no result for this call"}`), false
 }
