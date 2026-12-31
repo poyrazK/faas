@@ -50,7 +50,7 @@ class TemplateTest(unittest.TestCase):
         self.dir = tmp.name
         os.makedirs(os.path.join(self.dir, "app/node_modules"))
         for name, text in {"run.py": 'print("hi")\n', ".env": "TOKEN=secret\n", "node_modules/x.js": ""}.items():
-            with open(os.path.join(self.dir, "app", name), "w", encoding="utf-8") as fh:
+            with open(os.path.join(self.dir, "app", name), "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
         os.symlink("/etc/passwd", os.path.join(self.dir, "app/link"))
 

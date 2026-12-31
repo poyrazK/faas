@@ -21,6 +21,7 @@ import shutil
 import stat
 import sys
 import tarfile
+import tempfile
 import time
 import unicodedata
 import uuid
@@ -124,6 +125,44 @@ def new_index(entries: Iterable[Entry]) -> Index:
     return {e.path: e for e in entries}
 
 
+#: Windows has no executable bit. What the sandbox's file has is remembered
+#: there, as Git does with core.fileMode=false, so a pulled script does not
+#: look changed and lose its bit in the next push.
+KEEPS_EXEC = os.name != "nt"
+
+
+def recall_exec(e: Entry, executable: bool) -> None:
+    """Gives a local file's entry the executable bit this system cannot hold."""
+    if not KEEPS_EXEC and e.type == "file":
+        e.mode = 0o755 if executable else 0o644
+
+
+def recall_exec_from(local: Index, base: Index, remote: Index, kept: Dict[Tuple[str, str], bool]) -> None:
+    """recall_exec for a scan. kept says which files a sync replaced here were
+    executable, by path and hash (synckeep.kept_exec): an undo brings them
+    back. Otherwise it is the bit both sides last agreed on; for a file never
+    synced, that of the sandbox's file at the path; and for one the sandbox
+    does not have, that of a file with these contents that is gone from here:
+    it was renamed."""
+    if KEEPS_EXEC:
+        return
+    moved = {e.hash for p, e in base.items() if p not in local and _executable(e)}
+    for p, e in local.items():
+        b = base.get(p)
+        if b is not None and b.hash == e.hash:
+            recall_exec(e, _executable(b))
+        elif (p, e.hash) in kept:
+            recall_exec(e, kept[p, e.hash])
+        elif b is not None or p in remote:
+            recall_exec(e, _executable(b or remote[p]))
+        else:
+            recall_exec(e, e.hash in moved)
+
+
+def _executable(e: Entry) -> bool:
+    return version(e).endswith(":x")
+
+
 def version(e: Optional[Entry]) -> str:
     """What a sync compares: type, contents and the executable bit."""
     if e is None:
@@ -175,6 +214,54 @@ def valid_path(p: str) -> bool:
     if p in ("", ".") or any(c in p for c in "\\\0\n\r") or _not_utf8(p):
         return False
     return all(s not in ("", ".", "..") for s in p.split("/"))
+
+
+def read_link(full: str) -> str:
+    """A link's target with the slashes the sandbox uses: Windows stores backslashes."""
+    target = os.readlink(full)
+    return target.replace("\\", "/") if os.name == "nt" else target
+
+
+def make_link(target: str, full: str, directory: bool) -> None:
+    """Makes a link to target. Windows keeps targets with backslashes, and
+    whether each is a directory."""
+    if os.name != "nt":
+        os.symlink(target, full)
+        return
+    try:
+        os.symlink(target.replace("/", "\\"), full, target_is_directory=directory)
+    except OSError as err:
+        if getattr(err, "winerror", None) != 1314:
+            raise
+        raise PermissionError(err.errno, "this Windows account may not make links; turn on Developer Mode", target) from err
+
+
+def can_link() -> bool:
+    """Whether this account may make links: on Windows it takes Developer Mode or an administrator."""
+    if os.name != "nt":
+        return True
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            make_link("target", os.path.join(d, "link"), False)
+        except OSError:
+            return False
+    return True
+
+
+def hold_links(plan: SyncPlan, base: Index, local: Index, remote: Index) -> List[str]:
+    """The links plan would make here, planned instead as they were after the
+    last sync, on both sides: for an account that may not make them."""
+    pulls = [op.path for op in plan.pull if op.entry is not None and op.entry.type == "symlink"]
+    held = sorted(pulls + [p for p in plan.keep_both if remote[p].type == "symlink"])
+    if not held or can_link():
+        return []
+    for p in held:
+        for side in (local, remote):
+            if p in base:
+                side[p] = base[p]
+            else:
+                side.pop(p, None)
+    return held
 
 
 def hash_link(target: str) -> str:
@@ -604,6 +691,7 @@ class Skipped:
 
 
 SKIPPED_NAME = "its name holds a line break or is not UTF-8"
+SKIPPED_LINK = "it is a link, which this Windows account may not make; turn on Developer Mode"
 SKIPPED_UNREADABLE = "it cannot be read"
 
 
@@ -767,7 +855,7 @@ def scan(
                 continue
             if it.is_symlink():
                 try:
-                    target = os.readlink(it.path)
+                    target = read_link(it.path)
                 except PermissionError:
                     unreadable(r)
                     continue
@@ -991,7 +1079,7 @@ def write_stream(root: str, ops: List[Op], dirs: Sequence[Tuple[str, str]] = ())
             assert e is not None
             full = os.path.join(root, *op.path.split("/"))
             if e.type == "symlink":
-                target = os.readlink(full)
+                target = read_link(full)
                 if hash_link(target) != e.hash:
                     raise ValueError(f"{op.path} changed while syncing; run the sync again")
                 ti.type, ti.mode, ti.linkname, ti.pax_headers = tarfile.SYMTYPE, 0o777, target, records
@@ -1142,7 +1230,7 @@ def _current_entry(full: str, rel: str) -> Union[Entry, str, None]:
     except (FileNotFoundError, NotADirectoryError):
         return None
     if stat.S_ISLNK(st.st_mode):
-        return Entry(path=rel, type="symlink", hash=hash_link(os.readlink(full)))
+        return Entry(path=rel, type="symlink", hash=hash_link(read_link(full)))
     if stat.S_ISREG(st.st_mode):
         return Entry(path=rel, type="file", mode=st.st_mode & 0o777, size=st.st_size, hash=_hash_file(full))
     return "dir"
@@ -1225,6 +1313,33 @@ def _link_climbs_through_link(root: str, rel: str, target: str, links: Set[str],
             except OSError:
                 pass
     return False
+
+
+def _parents(paths: Iterable[str]) -> Set[str]:
+    """Every directory above paths."""
+    out: Set[str] = set()
+    for p in paths:
+        p = posixpath.dirname(p)
+        while p and p not in out:
+            out.add(p)
+            p = posixpath.dirname(p)
+    return out
+
+
+def _links_to_dir(root: str, dest: str, links: Dict[str, str], files: Set[str], dirs: Set[str]) -> bool:
+    """Whether the link the pull makes at dest leads to a directory, counting
+    what else the pull writes: links by target, files, and the dirs above."""
+    target, seen = links[dest], {dest}
+    while True:
+        at = posixpath.normpath(posixpath.join(posixpath.dirname(dest), target))
+        if at in dirs or at in files:
+            return at in dirs
+        if at not in links:
+            return os.path.isdir(os.path.join(root, *dest.split("/")[:-1], target))
+        if at in seen:
+            return False
+        seen.add(at)
+        dest, target = at, links[at]
 
 
 @dataclass
@@ -1328,6 +1443,7 @@ def apply_pull(
     preserve: Optional[Callable[[List[Replaced]], None]] = None,
     force: bool = False,
     own_links: bool = False,
+    make_dirs: Sequence[str] = (),
 ) -> ApplyResult:
     """Applies a fetched stream and the plan's pulled deletes to root
     together, the way the sandbox applies a push: everything staged first,
@@ -1338,8 +1454,12 @@ def apply_pull(
     the sandbox; anything else means it changed. preserve sees every file
     about to be replaced or deleted once nothing else can stop the pull. An
     undo puts back this machine's own files: force skips the destination
-    checks, and own_links allows links that leave the directory."""
+    checks, and own_links allows links that leave the directory. make_dirs are
+    the empty directories to be made after the pull, which a link may lead to."""
     want = dict(want)
+    targets = {rename.get(op.path, op.path): op.target for op in ops if op.type == "symlink"}
+    files = {rename.get(op.path, op.path) for op in ops if op.type != "symlink"}
+    above = _parents([*targets, *files, *(f"{d}/." for d in make_dirs)])
     deletes = deletes or []
     deleted = {op.path for op in deletes}
     staging = os.path.join(root, STAGING_PREFIX + str(uuid.uuid4()))
@@ -1358,7 +1478,7 @@ def apply_pull(
             if op.type == "symlink":
                 if not own_links and not _link_stays_inside(dest, op.target):
                     raise ValueError(f"{dest}: the link points outside the synced directory")
-                os.symlink(op.target, tmp)
+                make_link(op.target, tmp, _links_to_dir(root, dest, targets, files, above))
             else:
                 if (_hash_file(op.source) if op.source else hashlib.sha256(op.data).hexdigest()) != op.hash:
                     raise ValueError(f"{op.path} did not arrive as sent; run the sync again")
@@ -1403,6 +1523,8 @@ def apply_pull(
         for d in deletes:
             refuse_linked_parents(root, d.path, deleted)
             held = _current_entry(os.path.join(root, *d.path.split("/")), d.path)
+            if isinstance(held, Entry):
+                recall_exec(held, d.base.endswith(":x"))
             cur = held if isinstance(held, str) else version(held)
             if isinstance(held, Entry):
                 replaced.append(Replaced(held, ABSENT))
@@ -1412,6 +1534,8 @@ def apply_pull(
         for dest, _, op in staged:
             refuse_linked_parents(root, dest, deleted)
             held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            if isinstance(held, Entry):
+                recall_exec(held, expect.get(dest, ABSENT).endswith(":x"))
             if isinstance(held, Entry) and not force and expect.get(dest, ABSENT) == ABSENT:
                 name = _held_name(root, dest)
                 if name != dest and name not in deleted:
@@ -1457,9 +1581,11 @@ def apply_pull(
         for d in emptied:
             _remove_empty_tree(os.path.join(root, *d.split("/")))
         _rename_held_dirs(root, staging, [dest for dest, _, _ in staged], deleted)
-        for dest, tmp, _ in staged:
+        for dest, tmp, op in staged:
             full = os.path.join(root, *dest.split("/"))
             os.makedirs(os.path.dirname(full), exist_ok=True)
+            if os.name == "nt" and os.path.lexists(full) and (op.type == "symlink" or os.path.islink(full)):
+                os.remove(full)  # a rename there replaces no link to a directory
             os.replace(tmp, full)
             res.written += 1
         res.applied = True
