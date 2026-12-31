@@ -323,3 +323,18 @@ func (m *Manager) AgentRunRelayIdentity(instance string) (accountID string, rela
 	}
 	return inst.AccountID, *inst.AgentRunRelay, nil
 }
+
+// SandboxRelayIdentity returns the account and the sandbox session a VM was
+// booted for. Any other VM has none.
+func (m *Manager) SandboxRelayIdentity(instance string) (accountID, sandboxID string, err error) {
+	if m == nil {
+		return "", "", fmt.Errorf("fcvm: sandbox relay identity %s: not authorized", instance)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.live[instance]
+	if !ok || inst == nil || inst.SandboxID == "" || inst.AccountID == "" {
+		return "", "", fmt.Errorf("fcvm: sandbox relay identity %s: not authorized", instance)
+	}
+	return inst.AccountID, inst.SandboxID, nil
+}

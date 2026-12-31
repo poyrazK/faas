@@ -41,7 +41,7 @@ func (t *connectionTool) invoke(ctx context.Context, run AgentRunIdentity, targe
 	case got.callErr != nil:
 		return t.callFailure(got.callErr, got.sent, target), nil, true
 	case got.result.NeedsInput():
-		return t.Name() + ": the server asked for input, which a run cannot give; the call did not finish", nil, true
+		return t.Name() + ": the server asked for input, which cannot be given here; the call did not finish", nil, true
 	}
 	text, image := connectionResult(got.result, target.authorization)
 	return text, image, got.result.IsError
@@ -307,8 +307,13 @@ func (t *connectionTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	req.Header.Set("Authorization", t.target.authorization)
 	req.Header.Del(api.AgentConnectionRunHeader)
 	req.Header.Del(api.AgentConnectionTenantHeader)
-	// Only the seller's own server learns whose run it is.
-	if t.target.grant == nil {
+	req.Header.Del(api.SandboxMCPSandboxHeader)
+	// Only the seller's own server learns whose run or session it is.
+	switch {
+	case t.target.grant != nil:
+	case t.run.SandboxID != "":
+		req.Header.Set(api.SandboxMCPSandboxHeader, t.run.SandboxID)
+	default:
 		setRunTrace(ctx, req.Header, t.run)
 		req.Header.Set(api.AgentConnectionRunHeader, t.run.RunID)
 	}

@@ -862,6 +862,7 @@ against the run's budget; cancelling the run closes the browser session.
    customer runs inside a sandbox session has no relay identity
    (amendment 1), so it gets no gateway. Until sessions get one, it uses the
    hosted MCP server with an agent key.
+   *Built 2026-12-31 for the account's own MCP servers: ADR-20261231093237.*
 4. **PR #8828 lands by family.** Each of its tool families declares its
    class in the catalog and lands as its own PR, after rollout step 2.
 

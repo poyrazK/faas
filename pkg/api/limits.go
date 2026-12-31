@@ -14834,6 +14834,12 @@ var (
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
 
+	// SandboxMCPCallsPerDayMax is one sandbox session's tool calls through its
+	// MCP gateway in one UTC day (ADR-20261231093237), by plan. It is a day's
+	// count because a persistent session has no end. The servers and tools a
+	// session names are bounded as an agent version's are.
+	SandboxMCPCallsPerDayMax = [4]int{0, 1_000, 5_000, 20_000}
+
 	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
 	// default capability policy (ADR-20261027090016 amendment 4 rollout
 	// step 7): a run whose seller set no policy calls its read-only tools

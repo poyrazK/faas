@@ -44,6 +44,7 @@ class FakeGregale {
   refuseResume = false;
   outcome?: { code: string; message?: string };
   created?: Record<string, unknown>;
+  mcp?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   deleted = 0;
   execs: Exec[] = [];
@@ -304,6 +305,7 @@ class FakeGregale {
       created_at: '2026-11-05T00:00:00Z',
       labels: { team: 'evals' },
       ...(this.outcome ? { outcome: this.outcome } : {}),
+      ...(this.mcp ? { mcp: this.mcp } : {}),
       ...(this.state !== 'ready' && this.state !== 'frozen' && this.state !== 'queued' ? {} : { token: 'sbx-1', token_expires_at: new Date(Date.now() + 900_000).toISOString() }),
     };
   }
@@ -353,6 +355,19 @@ test('createCheckpoint waits until ready; create starts from it and attaches vol
       { volume: 'cache', mount_path: '/cache', mode: 'ro', version: 'v1' },
     ],
   });
+});
+
+test('Sandbox.create names MCP servers and getMcpUrl gives their address', async () => {
+  // adr: 20261231093237
+  const { fake, opts } = setup();
+  const server = { name: 'billing', integration: ID, path: '/mcp', tools: ['lookup'] };
+  const sbx = await Sandbox.create('base', { ...opts, mcp: { servers: [server], callsPerDay: 50 } });
+  assert.deepEqual(fake.created, { preset: 'codex', mcp: { servers: [server], calls_per_day: 50 } });
+  await assert.rejects(sbx.getMcpUrl(), UnsupportedError);
+  fake.mcp = { url: 'http://127.0.0.1:2774/mcp', servers: [server] };
+  assert.equal(await sbx.getMcpUrl(), 'http://127.0.0.1:2774/mcp');
+  // E2B's catalogue: refused before a request is made.
+  await assert.rejects(Sandbox.create('base', { ...opts, mcp: { browserbase: { apiKey: 'x' } } as never }), UnsupportedError);
 });
 
 test('Sandbox.create asks for Docker', async () => {

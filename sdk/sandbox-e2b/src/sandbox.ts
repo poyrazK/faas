@@ -50,6 +50,20 @@ export type Geolocation = {
 
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
+/**
+ * One MCP server of your own (SandboxOpts.mcp). The sandbox sees each tool as
+ * `<name>__<tool>`, and no tool that is not listed.
+ */
+export interface McpServer {
+  /** 1 to 24 lowercase letters, digits and hyphens. */
+  name: string;
+  /** The ID of the outbound integration that holds the origin and credential. */
+  integration: string;
+  /** The server's path on that origin, such as /mcp. */
+  path: string;
+  tools: string[];
+}
+
 export type SandboxOpts = ConnectionOpts & {
   /**
    * Gregale only: names the session among the account's open ones (1-63
@@ -163,6 +177,13 @@ export type SandboxOpts = ConnectionOpts & {
    * password. The key needs the registry_credentials:read scope.
    */
   registryCredentials?: { project: string; registries: string[] };
+  /**
+   * MCP servers of your own that code in the sandbox may call at
+   * getMcpUrl() (ADR-20261231093237). Each one names the outbound integration that
+   * holds its address and credential, which never enters the sandbox, and the
+   * tools to offer. E2B's catalogue of ready-made servers is not available.
+   */
+  mcp?: { servers: McpServer[]; callsPerDay?: number };
   /**
    * The most desktop or browser actions the session runs, below the plan's
    * SandboxBrowserActionsMax; the plan's when omitted.
@@ -927,8 +948,15 @@ export class Sandbox {
     return await deleted(opts, `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, `checkpoint ${name}`);
   }
 
-  async getMcpUrl(): Promise<never> {
-    throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
+  /**
+   * The address of the sandbox's MCP gateway, for a sandbox created with
+   * `mcp`. Unlike E2B's it answers inside the sandbox only and needs no token:
+   * give it to the agent that runs there.
+   */
+  async getMcpUrl(): Promise<string> {
+    const { mcp } = await this.#conn.read();
+    if (!mcp?.url) throw new UnsupportedError('getMcpUrl', 'this sandbox has no MCP servers; create it with mcp: { servers: [...] }');
+    return mcp.url;
   }
 
   get #browser(): browser.BrowserDeps {
@@ -1249,6 +1277,14 @@ function pausedRetentionS(ms: number | null): number {
   return ms / 1000;
 }
 
+function mcpBody(mcp: SandboxOpts['mcp']): Record<string, unknown> | undefined {
+  if (!mcp) return undefined;
+  if (!Array.isArray(mcp.servers)) {
+    throw new UnsupportedError('mcp', "E2B's ready-made MCP servers are not available; name your own with mcp: { servers: [{ name, integration, path, tools }] }");
+  }
+  return { servers: mcp.servers, calls_per_day: mcp.callsPerDay || undefined };
+}
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
@@ -1298,6 +1334,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     registry_credentials: opts.registryCredentials
       ? { project: opts.registryCredentials.project, registries: opts.registryCredentials.registries }
       : undefined,
+    mcp: mcpBody(opts.mcp),
     max_actions: opts.maxActions || undefined,
     locale: opts.locale || undefined,
     timezone: opts.timezone || undefined,

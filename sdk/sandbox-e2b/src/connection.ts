@@ -6,6 +6,7 @@ import { SandboxError, SandboxNotFoundError, TimeoutError, VolumeVersionBehindEr
 
 /** A session as the API shows it. */
 export type SandboxView = {
+  mcp?: { url?: string };
   id: string;
   name?: string;
   /** A get_or_create answered with a session that was already open. */

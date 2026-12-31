@@ -307,3 +307,18 @@ func TestRunAgentStopsAtTheSellerDeadline(t *testing.T) {
 		t.Fatalf("stopped after %v, want the 50 ms deadline, not the 30 s ceiling", took)
 	}
 }
+
+// Only a VM booted for a sandbox session has a session's relay identity.
+func TestSandboxRelayIdentity(t *testing.T) {
+	m := agentRunTestManager(t, &fakeVMM{}, &Instance{ExecutionOnly: true, AccountID: "acct", SandboxID: "session"})
+	if account, sandbox, err := m.SandboxRelayIdentity("agent-vm-1"); err != nil || account != "acct" || sandbox != "session" {
+		t.Fatalf("identity %q %q %v", account, sandbox, err)
+	}
+	m.live["agent-vm-1"].SandboxID = ""
+	if _, _, err := m.SandboxRelayIdentity("agent-vm-1"); err == nil {
+		t.Fatal("a VM without a session got a session's identity")
+	}
+	if _, _, err := m.SandboxRelayIdentity("gone"); err == nil {
+		t.Fatal("an unknown VM got a session's identity")
+	}
+}
