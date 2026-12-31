@@ -88,7 +88,7 @@ func agentCodeDigest(archive, file string) (string, error) {
 }
 
 func agentBuildDigest(archive string) (string, error) {
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +138,7 @@ func (r *agentDevRunner) start(ctx context.Context, req api.CreateAgentDevRunReq
 }
 
 func (r *agentDevRunner) upload(ctx context.Context) error {
-	f, err := os.Open(r.archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(r.archive)
 	if err != nil {
 		return err
 	}

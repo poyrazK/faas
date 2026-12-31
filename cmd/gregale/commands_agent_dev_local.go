@@ -235,7 +235,7 @@ func (r *agentLocalRun) stage(o agentDevOptions, prompt string, inputs []byte) e
 		return err
 	}
 	defer func() { _ = os.Remove(archive) }()
-	f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+	f, err := openCustomerFile(archive)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func (r *agentLocalRun) buildImage(ctx context.Context, dir string) error {
 			return err
 		}
 		defer func() { _ = os.Remove(archive) }()
-		f, err := os.Open(archive) //nolint:forbidigo // the archive this command just wrote.
+		f, err := openCustomerFile(archive)
 		if err != nil {
 			return err
 		}
