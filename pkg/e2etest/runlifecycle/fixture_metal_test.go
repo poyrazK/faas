@@ -26,6 +26,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 	"github.com/onebox-faas/faas/pkg/rootfs"
+	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -84,6 +85,12 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 	}
 	pool := pgtest.OpenMigrated(t)
 	if err := db.MigrateUp(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	// Runs share the free-disk floor of sandboxes, which vmmd reads here; the
+	// test host has less free disk than a production node keeps.
+	if _, err := state.NewPgStore(pool).UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
+		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, Reason: "small test host"}); err != nil {
 		t.Fatal(err)
 	}
 	// The operator runner retires this directory only after physical leakcheck.

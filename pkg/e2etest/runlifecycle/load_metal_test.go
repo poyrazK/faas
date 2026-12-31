@@ -191,7 +191,6 @@ func loadSummary(t *testing.T, name string, runs []loadRun) (p50, p95 time.Durat
 
 func TestSourceLoadMetal(t *testing.T) {
 	f := startRunFixtureWithServices(t, true, []string{"FAAS_EXECUTION_FREE_PLAN_ENABLED=1"}, nil, 0)
-	allowSmallDisk(t, f)
 	waitTemplates(t, f, sched.CurrentRuntimeSnapshotFormatVersion)
 	// Paid lanes stay under the slots, so a paid Run waits only when a Free
 	// one is in its way.

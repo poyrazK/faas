@@ -22,10 +22,8 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/e2etest"
-	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sched"
-	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 )
@@ -241,16 +239,6 @@ func (s *restartSession) close(t *testing.T) {
 	t.Logf("session: ended %s after it was closed", time.Since(asked).Round(100*time.Millisecond))
 }
 
-// allowSmallDisk drops the free-disk floor, which code runs share with sandboxes:
-// the test host has less free disk than production keeps.
-func allowSmallDisk(t *testing.T, f *runFixture) {
-	t.Helper()
-	if _, err := state.NewPgStore(f.h.Pool).UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
-		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot, Reason: "small test host"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // lookups reads a lookupSource Run's result and requires every lookup to have
 // been answered.
 func (f *runFixture) lookups(t *testing.T, name, id string) {
@@ -282,7 +270,6 @@ func TestSourceNetworkPlannedRestartMetal(t *testing.T) {
 			"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_SCHEDD_SANDBOXES=1", "FAAS_AGENTD_SANDBOXES=1",
 			"FAAS_SCHEDD_AGENT_RUN_BASE_KEY=base/runner-node24-amd64.ext4", "FAAS_SCHEDD_SANDBOX_LAYER_KEY=" + stageSandboxLayer(t, storageRoot)}
 	}, e2etest.Gatewayd|e2etest.Agentd)
-	allowSmallDisk(t, f)
 	waitTemplates(t, f, sched.CurrentRuntimeSnapshotFormatVersion, sched.NetworkedRuntimeSnapshotFormatVersion)
 	request := func(ms, timeoutMS int) api.CreateExecutionRequest {
 		r := runRequest(lookupSource)
