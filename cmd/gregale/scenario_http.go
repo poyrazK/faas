@@ -510,6 +510,7 @@ func testHTTPPathTemplateDigest(path string) string {
 }
 
 func testHTTPValues(runID string, captures map[string]string, data map[string]any) map[string]string {
+	// codeql[go/allocation-size-overflow] false-positive: captures is an in-memory map; len+1 cannot overflow int and is only a capacity hint.
 	values := make(map[string]string, len(captures)+1)
 	values["run.id"] = runID
 	for key, value := range data {
