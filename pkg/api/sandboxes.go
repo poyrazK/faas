@@ -1551,7 +1551,8 @@ type SandboxSyncConflict struct {
 // SandboxOutcome says how a session ended, Code one of SandboxEndReasons. On a paused session it says why
 // its last resume did not start (code docker_unavailable: Docker did not
 // start, ADR-20261207161113 §1; private_unavailable: private access did not,
-// ADR-20261223130000 §2); it clears when the session resumes.
+// ADR-20261223130000 §2; bucket_unavailable: a bucket's folder did not,
+// ADR-20261231182920); it clears when the session resumes.
 type SandboxOutcome struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`

@@ -391,6 +391,7 @@ A session that has ended answers `ended_in_error` and an `outcome` with a `code`
 | `browser_profile_unavailable` | `failed` | Its browser profile could not be read. |
 | `docker_unavailable` | `failed` | It asked for Docker, and Docker did not start. |
 | `private_unavailable` | `failed` | It asked for private access, and its node or guest could not give it. |
+| `bucket_unavailable` | `failed` | One of its buckets could not be shown as a folder on its node or in its guest. |
 | `credential_broker_unsupported` | `failed` | Its node could not keep its credentials outside the VM. |
 | `egress_policy_unsupported` | `failed` | Its node could not enforce its network rules. |
 | `egress_proxy_unavailable` | `failed` | Its egress proxy was deleted or could not be used. |

@@ -49,6 +49,7 @@ var SandboxEndReasons = []SandboxEndReason{
 	{"browser_profile_unavailable", SandboxStateFailed, "Its browser profile could not be read."},
 	{"docker_unavailable", SandboxStateFailed, "It asked for Docker, and Docker did not start."},
 	{"private_unavailable", SandboxStateFailed, "It asked for private access, and its node or guest could not give it."},
+	{"bucket_unavailable", SandboxStateFailed, "One of its buckets could not be shown as a folder on its node or in its guest."},
 	{CodeSandboxCredentialBrokerUnsupported, SandboxStateFailed, "Its node could not keep its credentials outside the VM."},
 	{"egress_policy_unsupported", SandboxStateFailed, "Its node could not enforce its network rules."},
 	{"egress_proxy_unavailable", SandboxStateFailed, "Its egress proxy was deleted or could not be used."},
