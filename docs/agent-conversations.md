@@ -149,8 +149,10 @@ state `cancelled`.
 - An agent whose version has deliveries sends the event once they have ended.
 - The event has the whole reply. Your receiver gets what users and the agent say, so
   treat its logs like the conversation.
-- A deleted conversation sends no more events, and what was said in it is removed from the
-  delivery log too.
+- A deleted conversation sends no more events. What was said in it is removed from the
+  delivery log and the failed events at once.
+- A message that still waits when its conversation expires fails with
+  `conversation_expired`. An event not sent by then arrives without the text.
 
 ## Approve a call in the conversation
 

@@ -41,10 +41,18 @@ const (
 	// back in a later release regresses (ADR-20261215205834).
 	RuntimeStrategy        = "runtime-v1"
 	RuntimeGroupingVersion = 5
+	// BrowserStrategy groups errors a page reported. Its own version keeps
+	// them out of every issue the server side reported: anyone holding the
+	// public key can send them.
+	BrowserStrategy        = "browser-v1"
+	BrowserGroupingVersion = 6
 )
 
 // GroupingVersionFor must be called with a successfully normalized event.
 func GroupingVersionFor(in api.IssueEvent) int {
+	if in.GroupingStrategy == BrowserStrategy {
+		return BrowserGroupingVersion
+	}
 	if in.GroupingStrategy == RuntimeStrategy {
 		return RuntimeGroupingVersion
 	}
@@ -112,15 +120,18 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 		in.SourceKind = "exception"
 	}
 	switch in.SourceKind {
-	case "exception", "http", "runtime", "worker":
+	case "exception", "http", "runtime", "worker", api.IssueSourceBrowser:
 	default:
 		return in, "", "", errors.New("invalid source_kind")
+	}
+	if (in.SourceKind == api.IssueSourceBrowser) != (in.GroupingStrategy == BrowserStrategy) || (in.Browser != nil && in.SourceKind != api.IssueSourceBrowser) {
+		return in, "", "", errors.New("browser evidence is accepted only from a browser key")
 	}
 	if in.TraceID != "" && (!traceIDPattern.MatchString(in.TraceID) || strings.Trim(in.TraceID, "0") == "") {
 		return in, "", "", errors.New("invalid trace_id")
 	}
 	switch in.GroupingStrategy {
-	case "", "legacy", FailureSiteStrategy, CauseStrategy:
+	case "", "legacy", FailureSiteStrategy, CauseStrategy, BrowserStrategy:
 	case HTTPStatusStrategy:
 		if in.SourceKind != "http" || in.HTTPStatus < 500 || in.HTTPStatus > 599 {
 			return in, "", "", errors.New("http-status-v1 requires source_kind http and a 5xx http_status")
@@ -197,6 +208,11 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 	}
 	in.FingerprintOverride = sanitize(in.FingerprintOverride, api.IssueMaxTypeBytes)
 	in.ErrorCode = sanitize(strings.TrimSpace(in.ErrorCode), api.IssueMaxTypeBytes)
+	if in.Browser != nil {
+		browser := *in.Browser
+		browser.UserID = boundedContextText(browser.UserID, api.IssueBrowserUserIDMaxBytes, sanitize)
+		in.Browser = &browser
+	}
 	if err := normalizeContext(&in, sanitize); err != nil {
 		return in, "", "", err
 	}

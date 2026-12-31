@@ -468,6 +468,9 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	conv, other := c.start("SECRETWORD"), c.start("")
 	c.end(c.claim(), agents.StateSucceeded, "SECRETWORD", false)
 	c.exec(`UPDATE app_webhook_deliveries SET payload=payload || '{"result":"SECRETWORD","outcome":{"code":"x","message":"SECRETWORD"}}' WHERE event='agent_run.finished'`)
+	// Every delivery so far died, which copies its payload.
+	c.exec(`INSERT INTO dead_letter_events SELECT 'webhook_delivery', id, payload FROM app_webhook_deliveries`)
+	c.exec(`UPDATE app_webhook_deliveries SET status='dead'`)
 	c.send(conv.ID, "SECRETWORD")
 	claim := c.claim()
 	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
@@ -481,8 +484,11 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	}
 	c.end(claim, agents.StateCancelled, "SECRETWORD", true)
 	c.exec(`UPDATE agent_run_outputs SET files='[{"name":"a","size":1,"sha256":"x","key":"agents/outputs/a"}]' WHERE run_id=$1`, claim.RunID)
-	if n := c.count(`SELECT count(*) FROM app_webhook_deliveries WHERE event LIKE 'agent_conversation.%'`); n != 1 {
-		t.Errorf("%d conversation events, want the one from before it was deleted", n)
+	// Nothing said is left to send once the delete returned.
+	const said = `SELECT (SELECT count(*) FROM app_webhook_deliveries WHERE payload::text LIKE '%SECRETWORD%' OR event LIKE 'agent_conversation.%')
+		+ (SELECT count(*) FROM dead_letter_events WHERE event_payload::text LIKE '%SECRETWORD%' OR event_payload ? 'conversation_id')`
+	if n := c.count(said); n != 0 {
+		t.Errorf("%d events still hold what was said", n)
 	}
 	ended, err := c.s.EndedConversations(c.ctx)
 	if err != nil || len(ended) != 1 || ended[0].ID != conv.ID {
@@ -509,7 +515,7 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
 		"memories":   `SELECT count(*) FROM agent_run_memories`,
 		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
-		"webhooks":   `SELECT count(*) FROM app_webhook_deliveries WHERE payload::text LIKE '%SECRETWORD%' OR event LIKE 'agent_conversation.%'`,
+		"webhooks":   said,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,
 	} {

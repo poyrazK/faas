@@ -99,14 +99,49 @@ func TestDeletedConversationIsNotAnnounced(t *testing.T) {
 	c := openConversations(t)
 	c.listen(c.account, api.AgentConversationRepliedWebhookEvent, api.AgentConversationMessageFailedWebhookEvent, api.AgentRunFinishedWebhookEvent)
 	conv := c.start("one")
+	c.end(c.claim(), agents.StateSucceeded, "ONE", false)
+	if got, _ := c.heard(conv.ID); got != "1:replied:done:ONE" {
+		t.Fatalf("heard %s", got)
+	}
 	c.send(conv.ID, "two")
+	c.send(conv.ID, "three")
+	// The reply was not sent yet, and must not be after this.
 	if err := c.s.DeleteConversation(c.ctx, c.account, conv.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := c.heard(conv.ID); got != "" {
 		t.Errorf("heard %s", got)
 	}
-	if n := c.count(`SELECT count(*) FROM app_webhook_deliveries WHERE event='agent_run.finished'`); n != 1 {
-		t.Errorf("the cancelled run was announced %d times", n)
+	if n := c.count(`SELECT count(*) FROM app_webhook_deliveries WHERE event='agent_run.finished' AND NOT payload ? 'result'`); n != 2 {
+		t.Errorf("%d runs announced without their results, want 2", n)
+	}
+}
+
+func TestExpiredConversationFailsWhatWaits(t *testing.T) {
+	c := openConversations(t)
+	c.listen(c.account, api.AgentConversationRepliedWebhookEvent, api.AgentConversationMessageFailedWebhookEvent)
+	conv := c.start("one")
+	c.end(c.claim(), agents.StateSucceeded, "ONE", false)
+	c.exec(`UPDATE app_webhook_deliveries SET status='succeeded'`)
+	c.send(conv.ID, "two")
+	claim := c.claim()
+	c.send(conv.ID, "three")
+	c.exec(`UPDATE agent_conversations SET expires_at=now() - interval '1 second'`)
+	c.end(claim, agents.StateSucceeded, "TWO", false) // starts no turn any more
+	ended, err := c.s.EndedConversations(c.ctx)
+	if err != nil || len(ended) != 1 {
+		t.Fatalf("ended %+v %v", ended, err)
+	}
+	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
+		t.Fatal(err)
+	}
+	// What was sent is gone; what was not says how the message ended, not what
+	// was said.
+	got, payloads := c.heard(conv.ID)
+	if got != "3:replied:done: 5:message_failed:failed:" {
+		t.Fatalf("heard %s", got)
+	}
+	if e := payloads[5].Message.Error; e == nil || e.Code != "conversation_expired" || e.Message == "" {
+		t.Errorf("error %+v", e)
 	}
 }

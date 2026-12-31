@@ -36,6 +36,30 @@ func (s *Store) announceUnanswered(ctx context.Context, tx pgx.Tx, accountID str
 		Agent: c.AgentName, AgentID: c.AgentID, Tenant: c.TenantID, MessageSeq: seq})
 }
 
+// failExpired ends the messages that still wait in a conversation that
+// expired. It reports false for one that was deleted.
+func (s *Store) failExpired(ctx context.Context, tx pgx.Tx, ended EndedConversation) (bool, error) {
+	row, err := s.q.GetExpiredAgentConversation(ctx, tx, ended.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the expired conversation: %w", err)
+	}
+	waiting, err := s.q.FailWaitingAgentConversationMessages(ctx, tx, sqlc.FailWaitingAgentConversationMessagesParams{ErrorCode: "conversation_expired",
+		ConversationID: row.ID})
+	if err != nil {
+		return false, fmt.Errorf("fail the expired conversation's messages: %w", err)
+	}
+	c := Conversation{ID: row.ID, AgentID: row.AgentID, AgentName: row.AgentName, TenantID: row.TenantID}
+	for _, seq := range waiting {
+		if err := s.announceUnanswered(ctx, tx, ended.AccountID, c, seq); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // announceMessage queues the event of the message at seq.
 func (s *Store) announceMessage(ctx context.Context, tx pgx.Tx, accountID string, seq int64, payload api.AgentConversationWebhookPayload) error {
 	found, err := s.messages(ctx, tx, payload.ConversationID, seq-1, 1)
@@ -82,6 +106,7 @@ func (m Message) API() api.AgentConversationMessage {
 var refusedMessages = map[string]string{
 	"limit_reached":               "the account reached an agent run limit of its plan before the message's turn came",
 	"conversation_budget_reached": "the conversation spent its model budget before the message's turn came",
+	"conversation_expired":        "the conversation expired before the message's turn came",
 	"spend_cap_reached":           "the account reached its monthly spend cap before the message's turn came",
 	"agent_not_found":             "the agent was deleted before the message's turn came",
 	"offer_unavailable":           "the agent's offer cannot be billed to the tenant, or the tenant has stored no model key it needs",

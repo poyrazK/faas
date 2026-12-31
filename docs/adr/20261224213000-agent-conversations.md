@@ -267,8 +267,15 @@ names no conversation, holds no reply, and is not sent for a message that got no
 - **Approvals.** `agent_run.approval_requested` already existed; it now has the
   `conversation_id`.
 - **Deleted conversations.** Deleting one sends nothing more. The delivery log keeps
-  deliveries for 90 days, so removing a conversation now deletes its own events there and
-  takes results, file names, arguments and messages out of its runs' events.
+  deliveries for 90 days, and a dead one leaves a copy in the failed events. The delete
+  itself, which must not wait for agentd's hourly sweep while a delivery is retried,
+  removes the conversation's own events from both, and takes results, file names,
+  arguments and messages out of its runs' events. A request already on its way still
+  arrives.
+- **Expired conversations.** A message that still waits then fails with
+  `conversation_expired` and is announced. The sweep removes events that were sent and
+  empties the text of those that were not, so the receiver still learns how each message
+  ended.
 - **Customers of a sold agent** keep `platform_tenant.agent_run.finished`, which has the
   conversation's ID.
 

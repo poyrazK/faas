@@ -86,7 +86,7 @@ count until you delete them.
 Create a volume, then attach it to sessions at create:
 
 ```sh
-gregale sandbox volume create data --size-gb 10
+gregale sandbox volume create data --size-gb 1
 gregale sandbox session create --volume data:/data            # the writer
 gregale sandbox session create --volume data:/data:ro         # a reader
 gregale sandbox session create --volume data:/data:ro@<version>
@@ -112,7 +112,7 @@ gregale sandbox session create --volume data:/data:ro@<version>
 From the API, `POST /v1/sandbox-volumes` creates a volume and
 `POST /v1/sandboxes` takes
 `"volumes": [{"volume": "data", "mount_path": "/data", "mode": "ro"}]`. From
-the Agents SDK, `client.createVolume('data', { sizeGb: 10 })` creates it,
+the Agents SDK, `client.createVolume('data', { sizeGb: 1 })` creates it,
 `options.volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro' }]`
 attaches it, and `client.publishVolumeVersion('data')` publishes.
 
@@ -209,7 +209,7 @@ written again, also with the same content. An answer that reached its limit of
 gregale sandbox volume list
 gregale sandbox volume get data
 gregale sandbox volume version list data
-gregale sandbox volume resize data --size-gb 20
+gregale sandbox volume resize data --size-gb 5
 gregale sandbox volume delete data
 ```
 
@@ -221,10 +221,12 @@ gregale sandbox volume delete data
   automatic backups, only the last of each ten minutes is kept.
 - Stored versions count as sandbox storage. Chunks shared between versions,
   copies and checkpoints count once.
-- Plans hold `SandboxNamedVolumesMax` volumes (Hobby 5, Pro 20, Scale 100), up
-  to `SandboxVolumeMaxGB` each (10, 50 and 200 GB). A session attaches at most
-  `SandboxVolumeAttachMax` of them (2, 4 and 8). Free has neither checkpoints
-  nor named volumes.
+- Plans hold `SandboxNamedVolumesMax` volumes (Hobby 2, Pro 3, Scale 5), up
+  to `SandboxNamedVolumeMaxGB` each (1, 5 and 10 GB). A session attaches at
+  most `SandboxVolumeAttachMax` of them (2, 3 and 4). Free has neither
+  checkpoints nor named volumes. Keep larger data in a bucket.
+- A session starts once a server has disk for its volumes at full size. When
+  none has, the session waits in the queue like any other that finds no room.
 
 ## Pause a session that writes a volume
 
