@@ -226,6 +226,7 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			body += renderCustomDomainEdgeVars(m.PublicEdge.CustomDomains)
 			body += renderScheddListenVars(m)
 			body += renderObjectStorageGatewayVars(m.ObjectStorage)
+			body += renderInternalMailVars(m.InternalMail)
 			if standby := m.PostgreSQL.Standby; standby != nil {
 				// ADR-1344 §8: the primary admits replication from the
 				// standby's address and keeps its slot.
@@ -388,6 +389,21 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 // control_plane_service role, which renders it into both schedd's
 // FAAS_SCHEDD_LISTEN_ADDR and faas-schedd.socket (ADR-1736). The renderer
 // writes the same bind into schedd.toml, so the three cannot disagree.
+// renderInternalMailVars installs and starts maild on the control plane when
+// the manifest manages it (ADR-20261209094951 slice 8). Unmanaged emits
+// nothing, so the role keeps its defaults and maild stays uninstalled.
+func renderInternalMailVars(m manifest.InternalMail) string {
+	if !m.Managed() {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("faas_internal_mail_managed: true\n")
+	b.WriteString("faas_internal_mail_enabled: true\n")
+	fmt.Fprintf(&b, "faas_internal_mail_env_src: %q\n", m.EnvSrc)
+	fmt.Fprintf(&b, "faas_internal_mail_age_identity_src: %q\n", m.AgeIdentitySrc)
+	return b.String()
+}
+
 // renderObjectStorageGatewayVars places s3-gatewayd under the playbooks when
 // the manifest manages it (ADR 20261025111015). Unmanaged emits nothing, so
 // an existing hand-run gateway is never started or stopped by a converge.

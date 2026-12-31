@@ -203,6 +203,11 @@ type Manifest struct {
 	// the gateway unmanaged; strict fleet verify then fails if one runs.
 	ObjectStorage ObjectStorage `yaml:"object_storage,omitempty"`
 
+	// InternalMail installs maild, the customer email service
+	// (ADR-20261209094951), on the control plane. Absent leaves it
+	// uninstalled; feature gates live in the operator env file.
+	InternalMail InternalMail `yaml:"internal_mail,omitempty"`
+
 	// LogArchive is the bucket customer logs are archived to. Absent leaves
 	// each host's archive credential envelope untouched.
 	LogArchive LogArchive `yaml:"log_archive,omitempty"`
@@ -260,6 +265,45 @@ type ObjectStorage struct {
 
 // Managed reports whether the playbooks own s3-gatewayd.
 func (o ObjectStorage) Managed() bool { return o.Gateway == "managed" }
+
+// InternalMail is maild on the control plane (ADR-20261209094951 slice 8).
+// The operator keeps both files on the controller; the internal_mail_service
+// role copies them under /etc/faas/secrets/internal-mail.
+type InternalMail struct {
+	// Service is "managed" (install, enable and start faas-maild) or
+	// empty/"off".
+	Service string `yaml:"service,omitempty"`
+	// EnvSrc is the controller-local maild environment file: tokens, the
+	// FAAS_INTERNAL_MAIL_* gates and the tenant DKIM, test zone, bounce MX
+	// and SPF settings (deploy/internal-mail.env.example).
+	EnvSrc string `yaml:"env_src,omitempty"`
+	// AgeIdentitySrc is the controller-local age identity that seals mail
+	// payloads at rest.
+	AgeIdentitySrc string `yaml:"age_identity_src,omitempty"`
+}
+
+// Managed reports whether the converge installs and runs maild.
+func (m InternalMail) Managed() bool { return m.Service == "managed" }
+
+func (m InternalMail) validate() Errors {
+	var errs Errors
+	switch m.Service {
+	case "", "off", "managed":
+	default:
+		errs = append(errs, Error{"internal_mail.service", fmt.Sprintf("%q must be managed or off", m.Service)})
+	}
+	if m.Managed() {
+		if !filepath.IsAbs(m.EnvSrc) {
+			errs = append(errs, Error{"internal_mail.env_src", "must be an absolute controller path when maild is managed"})
+		}
+		if !filepath.IsAbs(m.AgeIdentitySrc) {
+			errs = append(errs, Error{"internal_mail.age_identity_src", "must be an absolute controller path when maild is managed"})
+		}
+	} else if m.EnvSrc != "" || m.AgeIdentitySrc != "" {
+		errs = append(errs, Error{"internal_mail.service", "must be managed when env_src or age_identity_src is set"})
+	}
+	return errs
+}
 
 func (o ObjectStorage) validate() Errors {
 	var errs Errors
@@ -1631,6 +1675,7 @@ func (m *Manifest) Validate() Errors {
 	errs = append(errs, m.validateServiceTCP()...)
 	errs = append(errs, m.validateSecretd()...)
 	errs = append(errs, m.ObjectStorage.validate()...)
+	errs = append(errs, m.InternalMail.validate()...)
 	errs = append(errs, m.ObjectStorage.validateOnCompute(m.PublicEdge, m.Fleet.Hosts)...)
 	errs = append(errs, m.LogArchive.validate()...)
 	errs = append(errs, m.ServingProbes.validate()...)

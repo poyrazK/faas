@@ -41,6 +41,13 @@ var supportBinaryNames = []string{
 	// Connection-survival ADR P2: forwardd, started by the forwardd_service
 	// role from the active release.
 	"forwardd",
+	// ADR-20261209094951: the control plane's mail service, its operator
+	// CLI and the Postfix report pipe, started by the internal_mail_service
+	// role from the active release. Make built them, but no release carried
+	// them, so the role's unit had no binary.
+	"maild",
+	"mailctl",
+	"mail-report",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",
