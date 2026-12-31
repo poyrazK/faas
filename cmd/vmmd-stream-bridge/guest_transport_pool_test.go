@@ -250,7 +250,7 @@ func TestPersistentH1HandlerWaitsForTheRequestDeadline(t *testing.T) {
 	}
 	pool := newGuestTransportPool("127.0.0.1")
 	defer pool.closeIdleConnections()
-	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Now().Add(time.Minute), pool)
+	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Minute, pool)
 
 	for _, tc := range []struct {
 		deadlineMs string
@@ -299,7 +299,7 @@ func TestPersistentH1HandlerReusesGuestConnection(t *testing.T) {
 	}
 	pool := newGuestTransportPool("127.0.0.1")
 	defer pool.closeIdleConnections()
-	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Now().Add(time.Minute), pool)
+	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Minute, pool)
 
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodGet, "http://unix/", nil)
@@ -359,7 +359,7 @@ func TestPersistentH1HandlerDropsIdleGuestConnectionBeforeAppKeepAlive(t *testin
 	}
 	pool := newGuestTransportPool("127.0.0.1")
 	defer pool.closeIdleConnections()
-	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Now().Add(time.Minute), pool)
+	handler := newHandlerWithPool("127.0.0.1", uint16(port), time.Minute, pool)
 
 	post := func(i int) {
 		t.Helper()
