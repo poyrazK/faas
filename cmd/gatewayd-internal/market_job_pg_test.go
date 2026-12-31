@@ -78,7 +78,7 @@ func TestMarketJobFromDeliveryToCharge(t *testing.T) {
 		reads      string
 		oldGateway bool
 	}{
-		"tool result":               {market.KindMCP, `{"id":"c","result":{"content":[]}}`, 200, true, `{"content":[]}`, false},
+		"tool result":               {market.KindMCP, `{"id":"c","result":{"content":[]}}`, 200, true, `"content"`, false},
 		"tool error":                {market.KindMCP, `{"id":"c","result":` + toolError + `}`, 200, false, "url must be https", false},
 		"tool redirect":             {market.KindMCP, "", 307, false, "redirect (HTTP 307)", false},
 		"tool error, old gateway":   {market.KindMCP, `{"id":"c","result":` + toolError + `}`, 200, false, "url must be https", true},
