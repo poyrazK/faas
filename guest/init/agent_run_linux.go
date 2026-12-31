@@ -86,7 +86,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			}
 		}
 		if req.PresetBase {
-			if err := mountAgentPresetBase(); err != nil {
+			if err := mountAgentPresetBase(req.Command); err != nil {
 				return agentPresetFailure(log, err), nil
 			}
 		}

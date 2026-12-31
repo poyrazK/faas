@@ -3,15 +3,22 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
+	"time"
 )
+
+// muslLoadTimeout bounds one check of a preset's libraries.
+const muslLoadTimeout = 10 * time.Second
 
 // mountAgentPresetBase mounts the shared base beside the agent's own image,
 // read-only, and links the presets into the image. The boot detached the
 // base when it made the image the root; its device is still attached.
-func mountAgentPresetBase() error {
+func mountAgentPresetBase(command []string) error {
 	if err := os.MkdirAll(agentPresetBaseDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", agentPresetBaseDir, err)
 	}
@@ -19,5 +26,18 @@ func mountAgentPresetBase() error {
 	if err := syscall.Mount(baseDevice(), agentPresetBaseDir, "ext4", flags, "noload"); err != nil {
 		return fmt.Errorf("mount the base %s: %w", baseDevice(), err)
 	}
-	return linkAgentPreset("/")
+	return linkAgentPreset("/", command, muslLoads)
+}
+
+// muslLoads has the image's musl loader load program and its libraries
+// without running it. The loader fails on a missing library or symbol.
+func muslLoads(program string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), muslLoadTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, muslLoader, "--list", program)
+	cmd.Env = []string{} // the harness starts without the image's LD_ variables
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out[:min(len(out), 512)]))
+	}
+	return nil
 }

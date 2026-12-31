@@ -349,6 +349,10 @@ func TestPrepareFanoutMembers(t *testing.T) {
 
 	judge := claim
 	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
+	judge.Harness.Image, judge.ImageKey = agentimage.Ref(strings.Repeat("a", 64)), "images/a"
+	if o := overridden(judge); o.Harness.Image != "" || o.ImageKey != "" {
+		t.Errorf("the judge runs in the agent's image: %+v", o.Harness)
+	}
 	if _, req, err = prepare(overridden(judge)); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
 		t.Fatalf("judge %+v %v", req, err)
 	}

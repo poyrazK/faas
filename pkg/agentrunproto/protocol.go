@@ -194,8 +194,9 @@ type Request struct {
 	Changes *Changes `json:"changes,omitempty"`
 	// PresetBase says the VM's root is an image of the agent's own and the
 	// command is a preset's, which guest-init runs from the shared base
-	// (ADR-20261231150500 §2). An older guest refuses the field; versions that
-	// need it are admitted behind the platform flag agent_environments.
+	// (ADR-20261231150500 §2). An older guest refuses the field, but an older
+	// schedd or vmmd drops it; versions that need it are admitted behind the
+	// platform flag agent_environments.
 	PresetBase bool `json:"preset_base,omitempty"`
 }
 

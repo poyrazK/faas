@@ -14,8 +14,7 @@ import (
 )
 
 // archiveWALTimeout bounds one archive or restore transfer; PostgreSQL
-// retries a failed archive_command and treats a failed restore_command as
-// a missing segment.
+// retries a failed archive_command.
 const archiveWALTimeout = 5 * time.Minute
 
 // runArchiveWAL is PostgreSQL's archive_command and restore_command
@@ -23,13 +22,20 @@ const archiveWALTimeout = 5 * time.Minute
 //
 //	archive-wal put <path> <name>   archive one WAL file
 //	archive-wal get <name> <path>   fetch one for recovery
+//	archive-wal restore <name> <path>   fetch one for a restore to the end
 //
 // It returns the process exit code: 0 on success, 1 otherwise. A missing
-// segment on get is a normal non-zero exit; recovery ends its search there.
+// segment is a normal non-zero exit; recovery ends its search there. For a
+// restore to the end that decides which data it has, so restore says it only
+// of a file the archive answered it lacks; for one it could not ask for it
+// waits, then aborts the recovery (archiveUnavailableExit).
 func runArchiveWAL(args []string) int {
 	if len(args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: archive-wal put <path> <name> | get <name> <path>")
+		fmt.Fprintln(os.Stderr, "usage: archive-wal put <path> <name> | get <name> <path> | restore <name> <path>")
 		return 1
+	}
+	if args[0] == "restore" {
+		return runArchiveRestore(args[1], args[2])
 	}
 	conn, err := dialHostArchive()
 	if err != nil {
@@ -53,6 +59,26 @@ func runArchiveWAL(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+func runArchiveRestore(name, path string) int {
+	code := fetchForRestore(func() error {
+		conn, err := dialHostArchive()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		return archiveGet(dbarchive.NewClient(conn), name, path)
+	}, archiveUnavailableWait, time.Sleep, func(err error) {
+		fmt.Fprintf(os.Stderr, "archive-wal restore %s: %v\n", name, err)
+	})
+	if code == archiveUnavailableExit {
+		// Tells guest-init this was not the archive's end.
+		if err := os.WriteFile(archiveUnavailableMarker, nil, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "archive-wal restore: %v\n", err)
+		}
+	}
+	return code
 }
 
 // archiveWALFile archives one WAL file over a stream of its own, as

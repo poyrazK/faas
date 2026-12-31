@@ -18,7 +18,11 @@ import (
 func seedFailureRule(t *testing.T, store *state.MemStore, metric state.AlertMetric, mutate func(*state.AlertRule)) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	ctx := context.Background()
-	base, ident, _ := seedRule(t, store, metric, state.AlertGt, 0)
+	comparison := state.AlertGt
+	if metric == state.AlertMetricAgentRunScore {
+		comparison = state.AlertLt // the only direction a score rule takes
+	}
+	base, ident, _ := seedRule(t, store, metric, comparison, 0)
 	email, err := store.CreateNotificationChannel(ctx, state.NotificationChannel{AccountID: base.AccountID, Name: "me", Kind: "email", Email: "me@example.com"}, api.MaxNotificationChannelsPerAccount)
 	if err != nil {
 		t.Fatal(err)

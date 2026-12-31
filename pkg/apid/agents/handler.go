@@ -176,6 +176,9 @@ type Handler struct {
 	// MemoryEnabled reports whether the account's versions may remember
 	// facts between runs (the agent_memory platform flag).
 	MemoryEnabled func(acct state.Account) bool
+	// ScoringEnabled reports whether a model may grade the account's runs (the
+	// agent_auto_scoring platform flag, with agent_run_scores).
+	ScoringEnabled func(acct state.Account) bool
 	// RunCheckpointsEnabled lets versions keep checkpoints and runs go back
 	// to one (ADR-20261224211500); nil: no.
 	RunCheckpointsEnabled func(state.Account) bool
@@ -367,7 +370,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -442,7 +445,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)

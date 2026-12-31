@@ -8,6 +8,7 @@ package dbsched
 import (
 	"context"
 	"crypto/tls"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"net"
 	"os"
 	"path/filepath"
@@ -72,6 +73,10 @@ func newMetalNode(t *testing.T, workdir string, bases map[int]string, name strin
 	return newMirroredMetalNode(t, workdir, bases, name, capacity, leases, bucket, nil)
 }
 
+// metalNodeDisks, when set, prepares a new node's directory: the failure
+// tests mount small disks for its volumes or archive there.
+var metalNodeDisks func(dir string)
+
 // newMirroredMetalNode is a node whose dbbackupd also mirrors its archive
 // to mirror (nil: none), under the prefix "dr".
 func newMirroredMetalNode(t *testing.T, workdir string, bases map[int]string, name string, capacity int64, leases dbvm.Leaser, bucket, mirror dbarchive.Remote) *metalNode {
@@ -88,6 +93,9 @@ func newMetalNodeWithArchives(t *testing.T, workdir string, bases map[int]string
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if metalNodeDisks != nil {
+		metalNodeDisks(dir)
+	}
 	archiveDir := filepath.Join(dir, "archive")
 	archive, err := dbarchive.NewLocalStore(archiveDir)
 	if err != nil {
@@ -123,8 +131,8 @@ func newMetalNodeWithArchives(t *testing.T, workdir string, bases map[int]string
 	t.Cleanup(func() { _ = os.Remove(filepath.Join("/sys/fs/cgroup", parent)) })
 	rt, err := dbvm.NewRuntime(dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, name+"j"), VolumeRoot: filepath.Join(dir, "volumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: bases, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: leases,
+		KernelPath: dbvmtest.KernelPath(), Bases: bases, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: leases,
 		ArchiveSocket: filepath.Join(dir, "a.sock"),
 		// Import tests trust their own source CA on loopback.
 		ImportRoots: metalImportRoots, ImportAllowPrivate: metalImportRoots != nil,

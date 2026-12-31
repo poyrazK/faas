@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +24,9 @@ const (
 	// agentPresetToolsDir holds what a harness expects of the base and the
 	// image may lack. It goes last, so the image's own tools win.
 	agentPresetToolsDir = "/run/gregale/tools"
+	// agentPresetLibDir holds agentPresetLibraries, when an image needs them
+	// before its own.
+	agentPresetLibDir = "/run/gregale/lib"
 
 	muslLoader = "/lib/ld-musl-x86_64.so.1"
 	muslPath   = "/etc/ld-musl-x86_64.path"
@@ -31,84 +36,159 @@ const (
 	agentPresetModules = "opt/gregale/agents/node_modules"
 )
 
+// agentPresetProgram is a program of the base the image gets a command for.
+type agentPresetProgram struct {
+	path string // in the base; a pattern that matches one file
+	// unset names variables of the image that would load its own libraries,
+	// often glibc ones, into this musl program.
+	unset string
+	args  string // come before the caller's
+}
+
 // agentPresetPrograms are the harnesses in the base, by command name. Codex's
 // npm command is a Node script, and the image need not have Node: its own
-// binary is run.
-var agentPresetPrograms = map[string]string{
-	"claude":   agentPresetModules + "/@anthropic-ai/claude-code/bin/claude.exe",
-	"opencode": agentPresetModules + "/opencode-ai/bin/opencode.exe",
-	"codex":    agentPresetModules + "/@openai/codex-linux-x64/vendor/*/bin/codex",
+// binary is run. It is static, so no variable changes what it loads; left to
+// itself it runs commands in a login shell, whose /etc/profile drops the
+// image's PATH.
+var agentPresetPrograms = map[string]agentPresetProgram{
+	"claude":   {path: agentPresetModules + "/@anthropic-ai/claude-code/bin/claude.exe", unset: "LD_PRELOAD"},
+	"opencode": {path: agentPresetModules + "/opencode-ai/bin/opencode.exe", unset: "LD_PRELOAD LD_LIBRARY_PATH"},
+	"codex":    {path: agentPresetModules + "/@openai/codex-linux-x64/vendor/*/bin/codex", args: "-c allow_login_shell=false"},
 }
 
 // agentPresetTools: Claude Code is told to use the system's ripgrep.
-var agentPresetTools = map[string]string{"rg": "usr/bin/rg"}
+var agentPresetTools = map[string]agentPresetProgram{"rg": {path: "usr/bin/rg", unset: "LD_PRELOAD LD_LIBRARY_PATH"}}
+
+// agentPresetLibraries are what those programs load beside musl itself.
+var agentPresetLibraries = []string{"libstdc++.so.6", "libgcc_s.so.1", "libpcre2-8.so.0"}
 
 // errAgentImageUnsupported is an image a preset cannot run in; its text is
 // shown to the customer.
 var errAgentImageUnsupported = errors.New("the agent's image cannot run this preset")
 
 // linkAgentPreset puts the preset programs of the base mounted at
-// root+agentPresetBaseDir into the image at root. root is "/" in a guest.
-func linkAgentPreset(root string) error {
+// root+agentPresetBaseDir into the image at root, for a run of command. root
+// is "/" in a guest. loads reports whether the image's musl loader can load a
+// program.
+func linkAgentPreset(root string, command []string, loads func(program string) error) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	if _, err := os.Stat(at("/bin/sh")); err != nil {
 		return fmt.Errorf("%w: it has no /bin/sh", errAgentImageUnsupported)
 	}
-	if err := linkMusl(root); err != nil {
-		return err
-	}
-	for dir, programs := range map[string]map[string]string{agentPresetBinDir: agentPresetPrograms, agentPresetToolsDir: agentPresetTools} {
+	found := map[string]string{} // by command name
+	for dir, programs := range map[string]map[string]agentPresetProgram{agentPresetBinDir: agentPresetPrograms, agentPresetToolsDir: agentPresetTools} {
 		if err := os.MkdirAll(at(dir), 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
 		for name, program := range programs {
-			found, err := filepath.Glob(filepath.Join(at(agentPresetBaseDir), program))
-			if err != nil || len(found) != 1 {
-				return fmt.Errorf("the base holds %d files for %s", len(found), name)
+			files, err := filepath.Glob(filepath.Join(at(agentPresetBaseDir), program.path))
+			if err != nil || len(files) != 1 {
+				return fmt.Errorf("the base holds %d files for %s", len(files), name)
 			}
-			target := agentPresetBaseDir + strings.TrimPrefix(found[0], at(agentPresetBaseDir))
-			if err := os.Symlink(target, at(filepath.Join(dir, name))); err != nil && !errors.Is(err, fs.ErrExist) {
-				return fmt.Errorf("link %s: %w", name, err)
+			found[name] = agentPresetBaseDir + strings.TrimPrefix(files[0], at(agentPresetBaseDir))
+			if err := writeAgentPresetCommand(at(filepath.Join(dir, name)), found[name], program); err != nil {
+				return fmt.Errorf("write %s: %w", name, err)
 			}
 		}
 	}
-	return nil
+	return linkMusl(root, command, found, loads)
+}
+
+// writeAgentPresetCommand writes the script at name that starts target.
+func writeAgentPresetCommand(name, target string, program agentPresetProgram) error {
+	script := "#!/bin/sh\n"
+	if program.unset != "" {
+		script += "unset " + program.unset + "\n"
+	}
+	script += "exec " + strings.TrimSpace(target+" "+program.args) + ` "$@"` + "\n"
+	if err := os.WriteFile(name, []byte(script), 0o755); err != nil { //nolint:gosec // the agent's user runs it.
+		return err
+	}
+	return os.Chmod(name, 0o755) //nolint:gosec // whatever the umask.
 }
 
 // linkMusl gives the image the base's musl loader when it has none, and lets
 // musl programs find the base's libraries. An image without the loader is a
 // glibc one, whose folders may hold glibc libraries of the same names, so
 // musl programs then look only in the base.
-func linkMusl(root string) error {
+//
+// An image with a loader keeps it, and its own programs find their libraries
+// first. Those can be too old for the presets, or glibc ones, so the presets'
+// few libraries go before them when a preset does not load otherwise.
+func linkMusl(root string, command []string, programs map[string]string, loads func(program string) error) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	libraries := agentPresetBaseDir + "/lib\n" + agentPresetBaseDir + "/usr/lib\n"
 	linked, _ := os.Readlink(at(muslLoader))
 	lent := linked == agentPresetBaseDir+muslLoader // by an earlier call
-	if _, err := os.Stat(at(muslLoader)); err == nil && !lent {
-		//nolint:forbidigo // guest-init reads the image it runs in.
-		own, err := os.ReadFile(at(muslPath))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			own = []byte(muslDefaultPath)
-		case err != nil:
-			return fmt.Errorf("read %s: %w", muslPath, err)
-		}
-		libraries = strings.TrimRight(string(own), "\n") + "\n" + libraries
-	} else if !lent {
+	if _, err := os.Stat(at(muslLoader)); err != nil && !lent {
 		if err := os.MkdirAll(at("/lib"), 0o755); err != nil {
 			return fmt.Errorf("create /lib: %w", err)
 		}
 		if err := os.Symlink(agentPresetBaseDir+muslLoader, at(muslLoader)); err != nil {
 			return fmt.Errorf("link the musl loader: %w", err)
 		}
+		lent = true
 	}
-	if err := os.MkdirAll(at("/etc"), 0o755); err != nil {
+	if lent {
+		return writeMuslPath(root, libraries)
+	}
+	//nolint:forbidigo // guest-init reads the image it runs in.
+	own, err := os.ReadFile(at(muslPath))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		own = []byte(muslDefaultPath)
+	case err != nil:
+		return fmt.Errorf("read %s: %w", muslPath, err)
+	}
+	libraries = strings.TrimRight(string(own), "\n") + "\n" + libraries
+	if err := writeMuslPath(root, libraries); err != nil {
+		return err
+	}
+	if _, err := unloadable(programs, loads); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(at(agentPresetLibDir), 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", agentPresetLibDir, err)
+	}
+	for _, name := range agentPresetLibraries {
+		if err := os.Symlink(agentPresetBaseDir+"/usr/lib/"+name, at(filepath.Join(agentPresetLibDir, name))); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("link %s: %w", name, err)
+		}
+	}
+	if err := writeMuslPath(root, agentPresetLibDir+"\n"+libraries); err != nil {
+		return err
+	}
+	used := map[string]string{}
+	for _, arg := range command { // the command may start it through sh
+		if program, ok := programs[arg]; ok {
+			used[arg] = program
+		}
+	}
+	if name, err := unloadable(used, loads); err != nil {
+		return fmt.Errorf("%w: its musl C library cannot load %s; use a newer Alpine image (%w)", errAgentImageUnsupported, name, err)
+	}
+	return nil
+}
+
+func writeMuslPath(root, libraries string) error {
+	name := filepath.Join(root, muslPath)
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return fmt.Errorf("create /etc: %w", err)
 	}
-	if err := os.WriteFile(at(muslPath), []byte(libraries), 0o644); err != nil { //nolint:gosec // every user's programs read it.
+	if err := os.WriteFile(name, []byte(libraries), 0o644); err != nil { //nolint:gosec // every user's programs read it.
 		return fmt.Errorf("write %s: %w", muslPath, err)
 	}
 	return nil
+}
+
+// unloadable returns the first program that does not load, by name, and why.
+func unloadable(programs map[string]string, loads func(program string) error) (string, error) {
+	for _, name := range slices.Sorted(maps.Keys(programs)) {
+		if err := loads(programs[name]); err != nil {
+			return name, err
+		}
+	}
+	return "", nil
 }
 
 // agentPresetPath puts the preset programs first and the lent tools last on

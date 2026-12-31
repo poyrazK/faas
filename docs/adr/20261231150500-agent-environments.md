@@ -85,11 +85,19 @@ presets. So nothing is added to the customer's image:
    the musl loader at its fixed path, `/lib/ld-musl-x86_64.so.1`, when the image
    has none, and gives it the base's library folders through
    `/etc/ld-musl-x86_64.path`. glibc uses another loader and never reads either.
-   The musl of an Alpine image is left alone; its path file is extended.
+   An image with a musl loader keeps it, and its own library folders stay first.
+   When its loader cannot load the presets that way (old or glibc libraries), the
+   three libraries they need go before the image's. When that does not help
+   either, the run fails with `agent_image_unsupported`.
 3. A folder with only the three harness commands goes first on `PATH`, so a
    `claude` of the image's own does not replace the preset's. Nothing else of the
    base comes before the image's `node` or `python3`. `rg`, which Claude Code is
    told to take from the system, is lent in a last folder.
+4. The commands are small scripts. They unset the image's `LD_PRELOAD`, and for
+   OpenCode also `LD_LIBRARY_PATH`, which would load glibc libraries into a musl
+   program. They start Codex with `allow_login_shell=false`: in a login shell,
+   Debian's `/etc/profile` drops the image's `PATH`, and with it the Go image's
+   `go`.
 
 A preset update then reaches every agent when the base is updated, without
 rebuilding customer images.
@@ -101,7 +109,10 @@ rebuilding customer images.
   `agent_image_unsupported` and the reason. A check after the build, which would
   fail the release instead, is not built yet.
 - **Rollout.** Versions with both `preset` and `build` are admitted behind the
-  platform flag `agent_environments`: an older guest refuses `preset_base`.
+  platform flag `agent_environments`. It needs agentd, schedd, vmmd and the agent guest of this
+  release: an older guest refuses `preset_base`, and an older schedd or vmmd drops
+  it.
+- **The judge of a fan-out** only compares files and runs in the shared base.
 - **What works:** all that a preset has today. Validation, agentd and the fan-out
   test for `Harness.Preset`, not for "no image".
 - **Proven in containers on 2026-12-31** (x86-64 test box, harness versions of the

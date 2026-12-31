@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -24,6 +23,26 @@ const (
 const browserRunPage = `<!doctype html><title>Sign in</title><form id=f><input id=p type=password aria-label="Password"></form><p id=out></p>` +
 	`<script>document.getElementById('f').addEventListener('submit',(e)=>{e.preventDefault();const v=document.getElementById('p').value;` +
 	`document.getElementById('out').textContent='signed-in:'+v.length+':'+[...v].reduce((n,ch)=>n+ch.charCodeAt(0),0);});</script>`
+
+// signedInText is what browserRunPage shows once value is typed.
+func signedInText(value string) string {
+	sum := 0
+	for _, ch := range value {
+		sum += int(ch)
+	}
+	return fmt.Sprintf("signed-in:%d:%d", len(value), sum)
+}
+
+// signInRules mock browserRunPage, and signInLogin is its password as a typed
+// credential.
+func signInRules() []map[string]any {
+	return []map[string]any{{"id": "page", "url": browserRunPageURL + "*", "action": "mock", "status": 200,
+		"headers": map[string]string{"Content-Type": "text/html"}, "body": browserRunPage}}
+}
+
+func signInLogin(value string) []map[string]any {
+	return []map[string]any{{"use": "type", "name": "e2e-login", "hosts": []string{"example.com"}, "value": value}}
+}
 
 // TestSandboxBrowserRuns gives web pages goals in one call (POST
 // /v1/browser-runs, ADR-20261223230500 §6). The model is the shared probe's
@@ -59,7 +78,9 @@ func TestSandboxBrowserRuns(t *testing.T) {
 
 type browserRunsJourney struct {
 	desktopRunsJourney
-	value    string
+	value string
+	// others are more login values no run may carry.
+	others   []string
 	signedIn browserRunView
 	// request and retryKey are the sign-in run's, to send again.
 	request  map[string]any
@@ -110,7 +131,7 @@ func (j *browserRunsJourney) read(t *testing.T, run browserRunView) browserRunVi
 	if res.err != nil || res.status != http.StatusOK {
 		t.Fatalf("read the run: %s", j.tg.redact(res.String()))
 	}
-	if strings.Contains(string(res.body), j.value) {
+	if carriesAny(res.body, append(j.others, j.value)...) {
 		t.Error("the run carries the credential's value")
 	}
 	return browserRunFrom(t, res.body)
@@ -141,9 +162,7 @@ func (j *browserRunsJourney) closed(t *testing.T, run browserRunView) {
 
 func (j *browserRunsJourney) signIn(t *testing.T) {
 	j.request, j.retryKey = j.body(browserRunSignInModel, browserRunPageURL), j.label+"-signin"
-	j.request["credentials"] = []map[string]any{{"use": "type", "name": "e2e-login", "hosts": []string{"example.com"}, "value": j.value}}
-	j.request["request_rules"] = []map[string]any{{"id": "page", "url": browserRunPageURL + "*", "action": "mock", "status": 200,
-		"headers": map[string]string{"Content-Type": "text/html"}, "body": browserRunPage}}
+	j.request["credentials"], j.request["request_rules"] = signInLogin(j.value), signInRules()
 	began := time.Now()
 	res := j.tg.apiCallWithHeaders(http.MethodPost, "/v1/browser-runs", j.request, j.key, map[string]string{"Idempotency-Key": j.retryKey})
 	if res.err != nil || res.status != http.StatusAccepted {
@@ -158,11 +177,7 @@ func (j *browserRunsJourney) signIn(t *testing.T) {
 	j.closeLater(run)
 	done := j.ended(t, run)
 	t.Logf("metric browser_run_scripted_s=%.1f", time.Since(began).Seconds())
-	sum := 0
-	for _, ch := range j.value {
-		sum += int(ch)
-	}
-	if want := fmt.Sprintf("%s signed-in:%d:%d", j.marker, len(j.value), sum); done.State != "succeeded" || done.Answer != want {
+	if want := j.marker + " " + signedInText(j.value); done.State != "succeeded" || done.Answer != want {
 		t.Fatalf("the run ended %s with %q, want %q; error %+v", done.State, done.Answer, want, done.Error)
 	}
 	j.signedIn = done

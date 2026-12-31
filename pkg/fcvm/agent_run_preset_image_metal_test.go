@@ -19,7 +19,7 @@ import (
 // shell command and then repeats what the command printed.
 const presetImageModel = `import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-CMD = "echo TOOLRAN; . /etc/os-release; echo os-$ID; echo uid-$(id -u)"
+CMD = "echo TOOLRAN; . /etc/os-release; echo os-$ID; echo uid-$(id -u); echo path-$PATH"
 def anthropic(b):
     names = {t["name"].lower(): t["name"] for t in b.get("tools", []) if "name" in t}
     res = [c for m in b["messages"] if isinstance(m["content"], list) for c in m["content"] if c.get("type") == "tool_result"]
@@ -115,6 +115,10 @@ command -v ` + name + `; ` + command + ` </dev/null; code=$?; kill %1; exit $cod
 				}
 				if where.image != "" && !strings.Contains(out, "/run/gregale/bin/"+name) {
 					t.Errorf("the preset's own command is not the first on PATH:\n%s", out)
+				}
+				// A login shell would have replaced PATH with Debian's own.
+				if where.image != "" && !strings.Contains(answer, "/run/gregale/bin:") {
+					t.Errorf("the harness's commands lost the image's PATH:\n%s", answer)
 				}
 			})
 		}
