@@ -1,6 +1,6 @@
 // kafka_broker_health.go — what a Kafka trigger reports about its broker
 // (ADR-20261101104512): consumer lag read from the group's committed offsets,
-// and consumer-group failures kafka-go would otherwise swallow.
+// and the consumer-group failures its client retries on its own.
 
 package sched
 
@@ -24,10 +24,9 @@ const kafkaLagCacheTTL = 10 * time.Second
 // kafkaLagTimeout bounds one lag reading (three broker round trips).
 const kafkaLagTimeout = 5 * time.Second
 
-// kafkaGroupErrorWindow is how long a consumer-group error logged by
-// kafka-go keeps an empty poll failing. While a group cannot join (bad
-// credentials, an unreachable coordinator) kafka-go retries and logs every
-// few seconds, so the error stays fresh; once it joins, the error ages out.
+// kafkaGroupErrorWindow is how long a consumer-group error keeps an empty
+// poll failing. While a group cannot join (bad credentials, an unreachable
+// coordinator) the client retries and reports it every few seconds, so the error stays fresh; once it joins, the error ages out.
 const kafkaGroupErrorWindow = 30 * time.Second
 
 // kafkaLagReader reads a consumer group's lag from the broker. The reader's
@@ -46,6 +45,7 @@ type kafkaLagReader struct {
 
 	mu     sync.Mutex
 	cached BrokerStats
+	err    error
 	at     time.Time
 }
 
@@ -65,7 +65,7 @@ func newKafkaLagReader(cfg kafkaConfig, dialer *kafka.Dialer) *kafkaLagReader {
 		IdleTimeout: 30 * time.Second,
 		TLS:         dialer.TLS,
 		SASL:        dialer.SASLMechanism,
-		ClientID:    "gregale-schedd",
+		ClientID:    kafkaClientID,
 	}
 	return &kafkaLagReader{
 		client:    &kafka.Client{Addr: kafka.TCP(cfg.Brokers...), Timeout: kafkaLagTimeout, Transport: transport},
@@ -88,8 +88,27 @@ func (r *kafkaLagReader) stats(ctx context.Context) BrokerStats {
 	defer cancel()
 	lag, err := r.read(ctx)
 	r.cached = BrokerStats{Lag: lag, Depth: lag, Available: err == nil}
-	r.at = now
+	r.err, r.at = err, now
 	return r.cached
+}
+
+// kafkaSetupErrors are the lag read's failures that mean the trigger reads
+// nothing until its topic or its access is fixed. The group consumer waits
+// through them without an error, so a trigger on a topic that does not exist
+// looked healthy.
+var kafkaSetupErrors = []kafka.Error{kafka.UnknownTopicOrPartition, kafka.TopicAuthorizationFailed, kafka.GroupAuthorizationFailed}
+
+// setupErr is the last lag read's error when it is one of kafkaSetupErrors.
+func (r *kafkaLagReader) setupErr(ctx context.Context) error {
+	r.stats(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, setup := range kafkaSetupErrors {
+		if errors.Is(r.err, setup) {
+			return r.err
+		}
+	}
+	return nil
 }
 
 func (r *kafkaLagReader) read(ctx context.Context) (int64, error) {
@@ -176,11 +195,10 @@ func (k *kafkaPoller) BrokerStats(ctx context.Context, _ sqlc.Trigger) BrokerSta
 	return k.lag.stats(ctx)
 }
 
-// kafkaGroupHealth keeps the consumer-group errors kafka-go logs. kafka-go
-// hands a group failure (bad credentials, an unreachable coordinator) to
-// FetchMessage only when a fetch happens to be waiting as its retries give
-// up, so a poll of a group that cannot join looked like a healthy empty
-// poll and the poll-error alert never fired.
+// kafkaGroupHealth keeps the consumer-group errors the client reports. It
+// retries a group failure (bad credentials, an unreachable coordinator) on
+// its own, so a poll of a group that cannot join would look like a healthy
+// empty poll and the poll-error alert would never fire.
 type kafkaGroupHealth struct {
 	mu   sync.Mutex
 	now  func() time.Time
@@ -190,13 +208,13 @@ type kafkaGroupHealth struct {
 
 func newKafkaGroupHealth() *kafkaGroupHealth { return &kafkaGroupHealth{now: time.Now} }
 
-// logger is the reader's ErrorLogger.
+// logger formats a line into observe.
 func (h *kafkaGroupHealth) logger() kafka.Logger {
 	return kafka.LoggerFunc(func(format string, args ...any) { h.observe(fmt.Sprintf(format, args...)) })
 }
 
-// kafkaBenignLogs are kafka-go error-log lines that do not mean the
-// consumer is failing.
+// kafkaBenignLogs are reported errors that do not mean the consumer is
+// failing.
 var kafkaBenignLogs = []string{
 	"the kafka reader is reading before the first offset",
 	"the kafka reader is reading passed the last offset",
@@ -235,7 +253,7 @@ func (h *kafkaGroupHealth) err() error {
 
 // pollHealth turns an empty poll into the group's error when it has one,
 // and clears the error once a poll brings records.
-func (k *kafkaPoller) pollHealth(res PollResult) PollResult {
+func (k *kafkaPoller) pollHealth(ctx context.Context, res PollResult) PollResult {
 	if k.group == nil || res.Error != nil {
 		return res
 	}
@@ -245,6 +263,11 @@ func (k *kafkaPoller) pollHealth(res PollResult) PollResult {
 	}
 	if err := k.group.err(); err != nil {
 		return PollResult{Error: err}
+	}
+	if k.lag != nil {
+		if err := k.lag.setupErr(ctx); err != nil {
+			return PollResult{Error: err}
+		}
 	}
 	return res
 }

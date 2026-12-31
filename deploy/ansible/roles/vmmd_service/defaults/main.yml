@@ -111,6 +111,11 @@ vmmd_adopt_sandbox_sessions: false
 # volumes whole on an older one.
 vmmd_sandbox_volume_lazy_load: false
 
+# vmmd_volume_read_cache_gb bounds the disk the named volume versions a node's
+# apps read may take (ADR-20261228093500). Empty is 200 GB; 0 boots no app with
+# volumes on the node. The cache always leaves a tenth of the disk free.
+vmmd_volume_read_cache_gb: ""
+
 # vmmd_flat_tenant_cgroups launches new tenant VMs directly under
 # faas-tenant.slice instead of their plan's sub-slice (ADR-20261109172421
 # step 6.5). Turn it on only once every compute node runs a vmmd that reads

@@ -124,6 +124,7 @@ func jobBootRequestFromProto(req *vmmdpb.JobColdBootRequest) (fcvm.JobBootReques
 		MemSizeMiB:       int(req.GetMemSizeMib()),
 		TaskTimeoutSec:   int(req.GetTaskTimeoutSec()),
 		LeaseToken:       req.GetLeaseToken(),
+		Volumes:          jobVolumesFromProto(req.GetVolumes()),
 	}, nil
 }
 
@@ -474,6 +475,7 @@ func toWakeRequest(ctx context.Context, req *vmmdpb.CreateFromSnapshotRequest) (
 		// probe modes target <HostIP>:8080.
 		HealthcheckPath:          app.GetHealthcheckPath(),
 		ProbeHost:                app.GetProbeHost(),
+		ReadVolumes:              readVolumesFromProto(app.GetVolumes()),
 		HealthcheckGRPC:          app.GetHealthcheckGrpc(),
 		HealthcheckGRPCService:   app.GetHealthcheckGrpcService(),
 		ImageHealthcheckRequired: app.GetImageHealthcheckRequired(),
@@ -669,6 +671,7 @@ func toColdBootRequest(ctx context.Context, req *vmmdpb.CreateColdBootRequest) (
 		// semantics on the freshly-deployed app.
 		HealthcheckPath:          app.GetHealthcheckPath(),
 		ProbeHost:                app.GetProbeHost(),
+		ReadVolumes:              readVolumesFromProto(app.GetVolumes()),
 		HealthcheckGRPC:          app.GetHealthcheckGrpc(),
 		HealthcheckGRPCService:   app.GetHealthcheckGrpcService(),
 		ImageHealthcheckRequired: app.GetImageHealthcheckRequired(),

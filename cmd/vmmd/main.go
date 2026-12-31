@@ -1220,6 +1220,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
+	startVolumeReads(mgr, cfg.VolumeReadCacheGB, log)
 	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
 	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
@@ -2402,6 +2403,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left are removed before any session can take one, and after the VMs of
 	// those still loading ended: their load records go with them.
 	impl.RemoveStaleNamedVolumeReads()
+	go sweepJobVolumes(ctx, mgr, log)
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

@@ -23,6 +23,8 @@ func TestApplyAgentOfferFlags(t *testing.T) {
 		Pricing: api.AgentOfferPricing{Model: "per_run", PriceMillicents: n(250_000)}}
 	usage := api.AgentOfferRequest{Title: "Review", ModelKey: "seller",
 		Pricing: api.AgentOfferPricing{Model: "usage", AIMarkupBasisPoints: n(2_000), ComputeMillicentsPerGBHour: n(10_000), ChargeFailedRuns: &yes}}
+	checked := perRun
+	checked.Pricing.ChargeFailedChecks, checked.Pricing.AIMarkupBasisPoints, checked.Pricing.ComputeMillicentsPerGBHour = &yes, n(500), n(10_000)
 	for name, tc := range map[string]struct {
 		from  api.AgentOfferRequest
 		flags agentOfferFlags
@@ -33,7 +35,19 @@ func TestApplyAgentOfferFlags(t *testing.T) {
 		"new without a title": {flags: agentOfferFlags{price: "1", set: map[string]bool{"price": true}}, want: "--title is required", fails: true},
 		"new without a price": {flags: agentOfferFlags{title: "R", set: map[string]bool{"title": true}}, want: "set a price", fails: true},
 		"keeps the price":     {from: perRun, flags: agentOfferFlags{title: "R2", set: map[string]bool{"title": true}}, want: `{"model":"per_run","price_millicents":250000}`},
-		"both models":         {from: perRun, flags: agentOfferFlags{price: "1", computePrice: "1", set: map[string]bool{"price": true, "compute-price": true}}, want: "one or the other", fails: true},
+		"both models":         {from: perRun, flags: agentOfferFlags{price: "1", computePrice: "1", set: map[string]bool{"price": true, "compute-price": true}}, want: "only with --failed-checks charge", fails: true},
+		"charges failed checks": {from: perRun, flags: agentOfferFlags{failedChecks: "charge", computePrice: "0.1", aiMarkup: 500, set: map[string]bool{"failed-checks": true, "compute-price": true, "ai-markup-basis-points": true}},
+			want: `{"model":"per_run","price_millicents":250000,"ai_markup_basis_points":500,"compute_millicents_per_gb_hour":10000,"charge_failed_checks":true}`},
+		"failed checks need prices": {from: perRun, flags: agentOfferFlags{failedChecks: "charge", set: map[string]bool{"failed-checks": true}},
+			want: "--failed-checks charge also needs --compute-price and --ai-markup-basis-points", fails: true},
+		"a new price keeps the failed checks": {from: checked, flags: agentOfferFlags{price: "3", set: map[string]bool{"price": true}},
+			want: `{"model":"per_run","price_millicents":300000,"ai_markup_basis_points":500,"compute_millicents_per_gb_hour":10000,"charge_failed_checks":true}`},
+		"failed checks free again": {from: checked, flags: agentOfferFlags{failedChecks: "free", set: map[string]bool{"failed-checks": true}}, want: `{"model":"per_run","price_millicents":250000}`},
+		"usage, checks charged": {from: usage, flags: agentOfferFlags{failedRuns: "free", failedChecks: "charge", set: map[string]bool{"failed-runs": true, "failed-checks": true}},
+			want: `{"model":"usage","ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":10000,"charge_failed_runs":false,"charge_failed_checks":true}`},
+		"checked price to usage": {from: checked, flags: agentOfferFlags{failedRuns: "free", computePrice: "0.1", aiMarkup: 5, set: map[string]bool{"failed-runs": true, "compute-price": true, "ai-markup-basis-points": true}},
+			want: `{"model":"usage","ai_markup_basis_points":5,"compute_millicents_per_gb_hour":10000,"charge_failed_runs":false}`},
+		"failed checks misspelt": {from: perRun, flags: agentOfferFlags{failedChecks: "yes", set: map[string]bool{"failed-checks": true}}, want: "charge or free", fails: true},
 		"to usage needs every term": {from: perRun, flags: agentOfferFlags{computePrice: "0.1", set: map[string]bool{"compute-price": true}},
 			want: "also needs --ai-markup-basis-points and --failed-runs", fails: true},
 		"to usage": {from: perRun, flags: agentOfferFlags{computePrice: "0.1", aiMarkup: 500, failedRuns: "free", set: map[string]bool{"compute-price": true, "ai-markup-basis-points": true, "failed-runs": true}},
@@ -123,6 +137,10 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"charges --tenant " + tenant + " --month 2026-12 --limit 5", "GET /v1/account/platform-tenants/" + tenant + "/agent-charges?limit=5&month=2026-12"},
 		{"charge-waive r1 --tenant " + tenant + " --reason late", "POST /v1/account/platform-tenants/" + tenant + `/agent-charges/r1/waive {"reason":"late"}`},
 		{"charge-waive r1 --tenant " + tenant, ""},
+		{"disputes --state rejected --limit 5", "GET /v1/account/agent-charge-disputes?limit=5&state=rejected"},
+		{"dispute-accept r1 --tenant " + tenant, "POST /v1/account/platform-tenants/" + tenant + `/agent-charges/r1/dispute {"accept":true}`},
+		{"dispute-reject r1 --tenant " + tenant + " --reply fine", "POST /v1/account/platform-tenants/" + tenant + `/agent-charges/r1/dispute {"accept":false,"reply":"fine"}`},
+		{"dispute-reject r1 --tenant " + tenant, ""},
 		{"key-delete openai --tenant " + tenant, "DELETE /v1/account/platform-tenants/" + tenant + "/agent-model-keys/openai"},
 		{"list --tenant " + tenant, ""},
 		{"set sold --title Renamed", `PUT /v1/agent-offers/sold {"title":"Renamed","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}]}`},

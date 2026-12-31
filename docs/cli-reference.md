@@ -17773,6 +17773,46 @@ gregale job logs nightly-report latest 0
 gregale job logs --interactive
 ```
 
+### job volume
+
+Named volumes a job reads, and the one it writes
+
+#### job volume list
+
+List the volumes a job attaches, or the versions one run had
+
+`gregale job volume list [--run <RUN_ID>] <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--run <RUN_ID>` | the versions this run read and wrote |  |
+
+Examples:
+
+```sh
+gregale job volume list nightly
+gregale job volume list nightly --run RUN_ID
+```
+
+#### job volume set
+
+Replace the volumes a job attaches, from its next run on
+
+`gregale job volume set [--none] <job> [NAME:/path[:ro[@VERSION]|:rw]...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--none` | remove every volume from the job |  |
+
+Examples:
+
+```sh
+gregale job volume set train data:/data models:/models:rw
+gregale job volume set train --none
+```
+
+A job writes one volume at most, with one task per run. Only a run that succeeds publishes what it wrote.
+
 ### job registry
 
 Manage private registry credentials for one job

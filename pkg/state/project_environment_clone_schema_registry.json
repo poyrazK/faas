@@ -22440,6 +22440,67 @@
     "kind": "operational"
   },
   {
+    "table": "app_volume_attachments",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "deployment_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "job_id",
+      "mode",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "output_manifest",
+      "position",
+      "published_version_id",
+      "publishing_instance_id",
+      "run_id",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_named_volumes",
     "columns": [
       "account_id",
@@ -22457,6 +22518,7 @@
       "unsaved_writes",
       "updated_at",
       "version_requested_at",
+      "writer_job_run_id",
       "writer_session_id"
     ],
     "kind": "operational"
@@ -22469,6 +22531,7 @@
       "data_chunks",
       "deleted_at",
       "id",
+      "job_run_id",
       "node_id",
       "reason",
       "session_id",
@@ -26730,6 +26793,7 @@
       "agent_id",
       "agent_version",
       "ai_markup_basis_points",
+      "charge_failed_checks",
       "charge_failed_runs",
       "chat",
       "chat_messages_max",
@@ -26984,6 +27048,19 @@
       "reason",
       "run_id",
       "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_charge_disputes",
+    "columns": [
+      "account_id",
+      "created_at",
+      "decided_at",
+      "reason",
+      "reply",
+      "run_id",
+      "state"
     ],
     "kind": "operational"
   },

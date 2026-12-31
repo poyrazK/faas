@@ -70,6 +70,9 @@ func TestForwardOpenWaitsOutAPlannedVMMDRestart(t *testing.T) {
 		// channel may still be backing off from a vmmd that is back.
 		{name: "no notice: one reconnect", notices: &noticeTable{}, failures: 1, err: unavailable, wantOpens: 2},
 		{name: "no notice fails after one retry", notices: &noticeTable{}, failures: 5, err: unavailable, wantOpens: 2, wantErr: true},
+		{name: "no notice: an open that waited for a connect is not repeated", notices: &noticeTable{}, failures: 5, err: unavailable,
+			at:        func(_ int, _ *noticeTable, moved *atomic.Int64) { moved.Add(int64(5 * time.Second)) },
+			wantOpens: 1, wantErr: true},
 		{name: "notice for another node", notices: &noticeTable{until: map[string]time.Time{"node-2": time.Now().Add(time.Minute)}}, failures: 5, err: unavailable, wantOpens: 2, wantErr: true},
 		{name: "unreadable notices", notices: &noticeTable{err: errors.New("db down")}, failures: 5, err: unavailable, wantOpens: 2, wantErr: true},
 		{name: "held until the successor accepts", notices: noticed(), failures: 3, err: unavailable, wantOpens: 4},

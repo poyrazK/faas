@@ -128,6 +128,17 @@
       </form>
       <p id="rating-note" class="muted" role="status"></p>
     </section>
+    <section id="dispute-section" class="card" hidden>
+      <h2>Dispute the charge</h2>
+      <p id="dispute-note" class="muted" role="status"></p>
+      <dl id="dispute-facts" class="facts"></dl>
+      <form id="dispute-form" hidden>
+        <label>What was wrong
+          <textarea id="dispute-reason" maxlength="1000" required></textarea>
+        </label>
+        <button id="dispute-send" class="quiet">Dispute charge</button>
+      </form>
+    </section>
     <section id="inputs-section" class="card" hidden>
       <h2>What you sent</h2>
       <pre id="inputs"></pre>

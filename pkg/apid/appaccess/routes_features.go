@@ -46,7 +46,11 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/postgres-changes":            authz.OrgActionConfigureApp,
 	"DELETE /v1/apps/{slug}/postgres-changes":         authz.OrgActionConfigureApp,
 	"PUT /v1/apps/{slug}/postgres-changes/connection": authz.OrgActionManageAppSecrets,
-	"POST /v1/apps/{slug}/database-switches":          authz.OrgActionDeployApp,
+	// Volumes apps read (ADR-20261228093500).
+	"GET /v1/apps/{slug}/volumes":            authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/volumes":            authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/volumes/refresh":   authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/database-switches": authz.OrgActionDeployApp,
 	// stored workflows
 	"GET /v1/apps/{slug}/workflows/stored":                                                              authz.OrgActionReadApp,
 	"DELETE /v1/apps/{slug}/workflows/stored/{name}":                                                    authz.OrgActionConfigureApp,

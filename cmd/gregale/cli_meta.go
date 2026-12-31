@@ -1155,6 +1155,20 @@ var cliCommands = []cliCommand{
 			}}},
 	},
 	{
+		// ADR-20261228093500.
+		Name:    "app-volumes",
+		DocSlug: "app-volumes",
+		Short:   "Named volumes an app reads, and deploys that pick up new data",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the volumes an app reads and the versions it has", Positionals: []string{"<app>"},
+				Examples: []string{"gregale app volume list my-app"}},
+			{Name: "refresh", Short: "Deploy the live source again to read the volumes' newest versions", Positionals: []string{"<app>"}, Flags: []cliFlag{
+				{Name: "force", Short: "deploy again even when the app reads the newest versions", Bool: true},
+				{Name: "no-wait", Short: "return before the deployment is live", Bool: true},
+			}, Examples: []string{"gregale app volume refresh my-app"}},
+		},
+	},
+	{
 		Name:        "bindings",
 		DocSlug:     "bindings",
 		Short:       "Inspect an app's resource bindings and credential rotation",
@@ -3343,6 +3357,16 @@ var cliCommands = []cliCommand{
 				{Name: "attempt", Value: "N", Short: "read retained output for a positive attempt number (explicit task only)"},
 				{Name: "interactive", Bool: true, Short: "choose a Job, run, and task to inspect"},
 				{Name: "max-bytes", Short: "maximum log payload size (1..1048576)", Value: "N"},
+			}},
+			// ADR-20261228093500 §4.
+			{Name: "volume", Short: "Named volumes a job reads, and the one it writes", Subcommands: []cliSub{
+				{Name: "list", Short: "List the volumes a job attaches, or the versions one run had", Positionals: []string{"<job>"},
+					Flags:    []cliFlag{{Name: "run", Short: "the versions this run read and wrote", Value: "RUN_ID"}},
+					Examples: []string{"gregale job volume list nightly", "gregale job volume list nightly --run RUN_ID"}},
+				{Name: "set", Short: "Replace the volumes a job attaches, from its next run on", Positionals: []string{"<job>", "[NAME:/path[:ro[@VERSION]|:rw]...]"},
+					Flags:    []cliFlag{{Name: "none", Short: "remove every volume from the job", Bool: true}},
+					Examples: []string{"gregale job volume set train data:/data models:/models:rw", "gregale job volume set train --none"},
+					Notes:    []string{"A job writes one volume at most, with one task per run. Only a run that succeeds publishes what it wrote."}},
 			}},
 			{Name: "registry", Short: "Manage private registry credentials for one job", Subcommands: []cliSub{
 				{Name: "list", Short: "List registry credentials for the job", Positionals: []string{"<job>"}},
@@ -7106,10 +7130,13 @@ var cliCommands = []cliCommand{
 				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
 			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
 				"gregale sandbox volume file download data /results.csv - | head"}},
-			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+			{Name: "upload", Short: "Upload a file or a folder to a volume no session writes", Positionals: []string{"<name>", "<local-file|folder>", "[path]"}, Flags: []cliFlag{
+				{Name: "delete", Short: "with a folder: also delete the files it does not have", Bool: true},
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
-			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			}, Notes: []string{"A folder goes through a short sandbox that writes the volume, billed as any other. Files already there are skipped, and the volume gets one new version."},
+				Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json",
+					"gregale sandbox volume file upload data ./models /models --delete"}},
 			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
 				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},
@@ -8109,6 +8136,7 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Offer an agent, or change its offer", Positionals: []string{"<agent>"},
 					Notes: []string{"Flags you leave out keep the offer's current terms. Each change is a new revision; runs already started keep their price.",
 						"Price by run with --price, or by usage with --compute-price, --ai-markup-basis-points and --failed-runs.",
+						"A run whose outcome checks fail is free with --price. --failed-checks charge takes what it used instead, at --compute-price and --ai-markup-basis-points, and never more than --price.",
 						"Customers start runs only with --customer-start, an --input-schema and a plan that lists the agent."},
 					Flags: []cliFlag{
 						{Name: "title", Short: "what the customer sees the agent called", Value: "TEXT"},
@@ -8118,6 +8146,7 @@ var cliCommands = []cliCommand{
 						{Name: "compute-price", Short: "USD per GB-hour of a run's memory", Value: "USD"},
 						{Name: "ai-markup-basis-points", Short: "markup on what a run's model calls cost you; 10000 = 100%", Value: "N"},
 						{Name: "failed-runs", Short: "whether runs that do not succeed are charged for what they used", Value: "MODE", ClosedSet: []string{"charge", "free"}},
+						{Name: "failed-checks", Short: "whether runs whose outcome checks failed are charged for what they used", Value: "MODE", ClosedSet: []string{"charge", "free"}},
 						{Name: "model-key", Short: "whose provider key runs use", Value: "WHO", ClosedSet: []string{"seller", "customer"}},
 						{Name: "input-schema", Short: "JSON Schema file of the inputs a customer sends", Value: "FILE"},
 						{Name: "customer-start", Short: "let customers whose plan lists the agent start runs", Bool: true},
@@ -8163,6 +8192,16 @@ var cliCommands = []cliCommand{
 				{Name: "charge-waive", Short: "Take a run's charge off the customer's bill", Positionals: []string{"<run-id>"},
 					Notes: []string{"If a finalized statement already bills the run, the customer gets prepaid credit for the amount."},
 					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reason", Short: "why the charge is waived", Value: "TEXT", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				// ADR-20261230092924.
+				{Name: "disputes", Short: "List the charges customers dispute", Flags: []cliFlag{{Name: "state", Short: "open (the default), accepted or rejected", Value: "STATE", ClosedSet: []string{"open", "accepted", "rejected"}},
+					{Name: "limit", Short: "disputes per page", Value: "N"},
+					{Name: "before", Short: "continue after this run ID", Value: "RUN_ID"},
+					{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "dispute-accept", Short: "Accept a customer's dispute, which waives the charge", Positionals: []string{"<run-id>"},
+					Notes: []string{"If a finalized statement already bills the run, the customer gets prepaid credit for the amount."},
+					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reply", Short: "what the customer reads", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "dispute-reject", Short: "Keep a disputed charge and tell the customer why", Positionals: []string{"<run-id>"},
+					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reply", Short: "what the customer reads", Value: "TEXT", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "keys", Short: "List the providers a customer stored a key for", Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "key-delete", Short: "Delete a customer's model key", Positionals: []string{"<provider>"}, Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "page", Short: "Show how your customers see their agents page", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},

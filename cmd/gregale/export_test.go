@@ -1950,6 +1950,9 @@ var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
 var SandboxChargeText = sandboxChargeText
 var UsageAppLabel = usageAppLabel
+
+// UsageRowsCount words the total line of `gregale usage`.
+var UsageRowsCount = usageRowsCount
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
