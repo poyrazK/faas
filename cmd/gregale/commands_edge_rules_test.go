@@ -992,7 +992,7 @@ func TestWarnSingleHostProtectiveRule(t *testing.T) {
 		var stderr bytes.Buffer
 		old := (*main.OsStderr)
 		(*main.OsStderr) = &stderr
-		main.WarnSingleHostProtectiveRule(tc.kind, tc.host, "shop")
+		main.WarnSingleHostProtectiveRule(tc.kind, tc.host, "shop", "shop.gregale.dev")
 		(*main.OsStderr) = old
 		got := strings.Contains(stderr.String(), "--match-host @app")
 		if got != tc.warn {

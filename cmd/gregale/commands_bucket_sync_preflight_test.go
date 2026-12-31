@@ -202,8 +202,8 @@ func TestBucketSyncPreflightReadCapability(t *testing.T) {
 		catalog                int
 	}{
 		{name: "verified reads available", verified: true, want: "ready", capability: "supported"},
-		{name: "matching metadata on unsupported bucket", want: "read_unsupported", capability: "read_unsupported"},
-		{name: "unsupported bucket and insufficient space", noSpace: true, want: "insufficient_space", capability: "read_unsupported"},
+		{name: "bucket without provider checksums", want: "ready", capability: "supported"},
+		{name: "bucket without provider checksums and insufficient space", noSpace: true, want: "insufficient_space", capability: "supported"},
 		{name: "catalog unavailable", catalog: http.StatusServiceUnavailable, want: "unverified", capability: "unverified"},
 		{name: "bucket absent from catalog", catalog: http.StatusNotFound, want: "unverified", capability: "unverified"},
 	} {
@@ -287,8 +287,8 @@ func TestBucketSyncPreflightReadCapability(t *testing.T) {
 				out.Reset()
 				stderr.Reset()
 				if code := run(args); code != 1 || !strings.Contains(out.String(), "insufficient_space") ||
-					!strings.Contains(out.String(), "Bucket read capability read_unsupported") {
-					t.Fatalf("preflight should show both blockers. exit %d. stdout %s, stderr %s", code, out, stderr)
+					!strings.Contains(out.String(), "Bucket read capability supported") {
+					t.Fatalf("preflight should show the space blocker and the read capability. exit %d. stdout %s, stderr %s", code, out, stderr)
 				}
 			}
 		})

@@ -144,11 +144,7 @@ func TestEngineWakeJobWithoutCommandRunsTheImageCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.JobSetImageMaterialization(ctx, job.ID, job.ImageRef, "ready",
-				"sha256:"+strings.Repeat("d", 64), "jobs/"+job.ID+".ext4", ""); err != nil {
-				t.Fatal(err)
-			}
-			store.SetJobImageConfigForTest(job.ID, tc.entrypoint, tc.cmd)
+			publishJobImageForTest(t, store, job, tc.entrypoint, tc.cmd)
 			run, _, err := store.JobRunCreate(ctx, job.ID, acct.ID, "manual", nil, nil, nil, json.RawMessage(`{}`), 1)
 			if err != nil {
 				t.Fatal(err)
@@ -177,5 +173,23 @@ func TestEngineWakeJobWithoutCommandRunsTheImageCommand(t *testing.T) {
 			}
 			waitJobTaskSettled(t, store, run.ID)
 		})
+	}
+}
+
+// publishJobImageForTest records the image's command the way imaged does.
+func publishJobImageForTest(t *testing.T, store *state.MemStore, job state.Job, entrypoint, cmd []string) {
+	t.Helper()
+	ctx := context.Background()
+	claimed, err := store.JobClaimImageMaterialization(ctx, job.ID, "imaged-test", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := claimed.ImageMaterializationAttempts
+	if err := store.JobRecordImageConfig(ctx, job.ID, job.ImageRef, "imaged-test", attempt, entrypoint, cmd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.JobPublishImageMaterialization(ctx, job.ID, job.ImageRef, "imaged-test", attempt,
+		"sha256:"+strings.Repeat("d", 64), "jobs/"+job.ID+".ext4"); err != nil {
+		t.Fatal(err)
 	}
 }

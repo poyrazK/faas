@@ -954,6 +954,8 @@ func StartWithEnv(t *testing.T, pool *pgxpool.Pool, which Which, extraEnv []stri
 		env := append(testEnvCommon(dbURL),
 			"FAAS_APID_LISTEN="+addr,
 			"FAAS_APPS_DOMAIN="+testDomain,
+			"FAAS_TCP_LISTENERS_ENABLED=1",
+			"FAAS_UDP_LISTENERS_ENABLED=1",
 			"FAAS_APID_METRICS_ADDR="+metricsAddrFor(t, "apid"),
 			"FAAS_APID_REQUEST_TELEMETRY_SOCKET="+requestTelemetrySock,
 			"FAAS_APID_OTEL_SPANS_WRITER_SOCKET="+filepath.Join(h.SockDir, "otel_spans_writer.sock"),
@@ -1079,6 +1081,8 @@ func startAPID(t *testing.T, h *Harness, bin, dbURL string, extraEnv ...string) 
 	env := append(testEnvCommon(dbURL),
 		"FAAS_APID_LISTEN="+addr,
 		"FAAS_APPS_DOMAIN="+testDomain,
+		"FAAS_TCP_LISTENERS_ENABLED=1",
+		"FAAS_UDP_LISTENERS_ENABLED=1",
 		// Its own metrics port, like every daemon — see metricsAddrFor.
 		// This is the apid start path Start uses; #2881 stamped only
 		// the other one, and smoke run 35220096082 still lost three

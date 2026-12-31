@@ -323,3 +323,13 @@ cache row immediate (`release.IsManagedCache`; a failed lookup also stays
 immediate), and release gates and approval policies cannot demand a canary
 of a cache's deploy. A customer app that runs the same Valkey image is not a
 managed cache and keeps the default.
+
+## Amendment (2026-12-31): probes never outvote failing requests
+
+Prod hunt r178: a release whose checkout route answered every real request
+with 500 went from 1% to 50% of traffic, because the clean probes of `/`
+satisfied the sample floor while the few real requests were below it. Probe
+evidence no longer advances a stage when real requests alone fail more often
+on the candidate than on its predecessor, by the rates that abort a rollout
+but without their sample floor. The stage holds, and the next requests
+decide. Validation: `TestProbeEvidenceAdvanceAllowed`.

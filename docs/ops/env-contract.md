@@ -1378,7 +1378,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TCPD_VMMD_TLS_CA_PATH` | gatewayd-public | `default` |  |  | `` |  |
 | `FAAS_TCPD_VMMD_TLS_CERT_PATH` | gatewayd-public | `default` |  |  | `` |  |
 | `FAAS_TCPD_VMMD_TLS_KEY_PATH` | gatewayd-public | `default` |  |  | `` |  |
-| `FAAS_TCP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs tcpd (faas_tcpd_enabled); apid lists TCP listeners as available only then. Written by control_plane_service's zz-faas-listeners.conf |
+| `FAAS_TCP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs tcpd (faas_tcpd_enabled); apid offers and creates TCP listeners only then. Written by control_plane_service's zz-faas-listeners.conf |
 | `FAAS_TENANT_EGRESS_IFACE` | vmmd | `dropin` |  |  | `` | ADR-372 vmmd egress drop-in; set only when the manifest declares egress.tenant_gateway, same value the Ansible nftables policy renders |
 | `FAAS_TENANT_ID` | shared | `guest` |  |  | `` | platform-authored workload identity; injected by the scheduler and gateway, never customer-controlled |
 | `FAAS_TENANT_IPV6` | vmmd | `dropin` |  |  | `` | ADR-20261213134629 §6: vmmd egress drop-in; 1 gives VMs leaving from the node IPv6 egress (inner fd00:fa::2/126, NAT66 to the node address) when the uplink holds a global IPv6 address and default route; set only when the manifest declares tenant_ipv6 |
@@ -1423,7 +1423,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_UDPD_VMMD_TLS_CA_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
 | `FAAS_UDPD_VMMD_TLS_CERT_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
 | `FAAS_UDPD_VMMD_TLS_KEY_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
-| `FAAS_UDP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs udpd (faas_udpd_enabled); apid lists UDP listeners as available only then. Written by control_plane_service's zz-faas-listeners.conf |
+| `FAAS_UDP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs udpd (faas_udpd_enabled); apid offers and creates UDP listeners only then. Written by control_plane_service's zz-faas-listeners.conf |
 | `FAAS_UPSTREAM_AFFINITY` | schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |
 | `FAAS_UPSTREAM_AFFINITY_TTL` | schedd | `default` |  |  | `` |  |
 | `FAAS_UPSTREAM_PROBE` | meterd, schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |

@@ -1,6 +1,7 @@
 package projectsetup
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -27,5 +28,32 @@ func TestPlanEnvImportRewritesBareMeshAddress(t *testing.T) {
 	}
 	if h, ok := reposcan.BareServiceAddressHost("10.0.0.1:80"); ok {
 		t.Fatalf("IP accepted as service %q", h)
+	}
+}
+
+// Prod hunt r149, r187: a bare word that is also a service's name is an
+// address only under a key that names one, and `$$` is Compose's escape for a
+// literal dollar sign, not a variable.
+func TestPlanEnvImportKeepsChoicesAndEscapedDollars(t *testing.T) {
+	value := func(s string) *string { return &s }
+	env := reposcan.ComposeEnv{Import: true, Services: map[string]map[string]*string{
+		"web": {
+			"CACHE_DRIVER": value("cache"), "CACHE_HOST": value("cache"), "CACHE": value("cache"), "CACHE_ADDR": value("cache:6379"),
+			"PRICE": value("$$5"), "GREETING": value("hi ${NAME}"), "MIXED": value("$$5 $NAME"),
+		}, "cache": {},
+	}}
+	got := PlanEnvImport(env, "web", []string{"web"}, api.MustLimitsFor(api.PlanPro), true)
+	if want := map[string]string{"CACHE_DRIVER": "cache", "PRICE": "$5"}; !maps.Equal(got.Values, want) {
+		t.Fatalf("imported %v, want %v", got.Values, want)
+	}
+	want := map[string]string{"CACHE_HOST": EnvSkipServiceAddress, "CACHE": EnvSkipServiceAddress, "CACHE_ADDR": EnvSkipServiceAddress,
+		"GREETING": EnvSkipInterpolated, "MIXED": EnvSkipInterpolated}
+	if !maps.Equal(got.Skipped, want) {
+		t.Fatalf("skipped %v, want %v", got.Skipped, want)
+	}
+	// Kubernetes values have no Compose escapes.
+	env.Kubernetes, env.ImportServices = map[string]bool{"web": true}, map[string]bool{"web": true}
+	if k8s := PlanEnvImport(env, "web", []string{"web"}, api.MustLimitsFor(api.PlanPro), true); k8s.Values["PRICE"] == "$5" {
+		t.Fatalf("a Kubernetes value lost a dollar sign: %v", k8s.Values)
 	}
 }
