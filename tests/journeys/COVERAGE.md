@@ -502,6 +502,7 @@ port reachable with its token and 404 without it, and close revoking the data
 plane. It downloads a workspace file through a read file link and uploads one
 through a write link, neither carrying another credential; forwards a local
 port to a guest TCP echo server with `gregale sandbox session port-forward`;
+runs commands over the real ssh with `gregale sandbox session ssh`;
 and reaches that server through a public TCP port (`tcp: true`), which
 survives the port being exposed again without `tcp` and closes once the port
 is removed. Workspace sync (ADR-20261218140941) goes through the CLI: a two-way

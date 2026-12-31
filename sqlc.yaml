@@ -667,6 +667,7 @@ sql:
       - "pkg/state/custom_metric_queries.sql"
       - "pkg/state/log_drain_analytics_queries.sql"
       - "pkg/state/trigger_metrics_queries.sql"
+      - "pkg/state/trigger_record_state_queries.sql"
       - "pkg/state/work_admission_queries.sql"
       - "pkg/state/worker_recovery_queries.sql"
       - "pkg/state/workload_oom_queries.sql"
