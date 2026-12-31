@@ -36,6 +36,11 @@ type SandboxDialer interface {
 // DialSandbox connects to a running guest's sandbox port. The connection
 // carries one sandboxproto operation; the VM outlives it.
 func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn, error) {
+	return v.dialSandboxWithin(ctx, instance, appTaskDialTimeout)
+}
+
+// dialSandboxWithin is DialSandbox with the time the guest has to accept.
+func (v *JailerVMM) dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error) {
 	if v == nil || instance == "" {
 		return nil, errors.New("fcvm: dial sandbox: no vmm or instance")
 	}
@@ -46,7 +51,7 @@ func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn,
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: dial sandbox vsock uds %s: %w", sock, err)
 	}
-	if err := completeVsockConnect(ctx, conn, sandboxproto.VsockPort); err != nil {
+	if err := completeVsockConnectWithin(ctx, conn, sandboxproto.VsockPort, within); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("fcvm: sandbox connect: %w", err)
 	}
@@ -701,6 +706,10 @@ func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance strin
 	return nil
 }
 
+// sandboxPrewarmErrorBytes is how much of a failed prewarm's output its error
+// keeps.
+const sandboxPrewarmErrorBytes = 512
+
 // prewarmSandbox runs one prewarm command in a capture's VM with a plain
 // exec and needs it to exit 0 within timeout.
 func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what string, argv []string, timeout time.Duration) error {
@@ -714,11 +723,19 @@ func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what st
 	var res sandboxproto.ExecResult
 	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv,
 		TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
-	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+	// Only Gregale's own images are prewarmed, before any session, so the
+	// output holds no customer data. Its end, where a failed command says why,
+	// goes in the error.
+	var output []byte
+	if err := sandboxproto.Do(ctx, conn, op, func(_ uint32, b []byte) error {
+		output = append(output, b...)
+		output = output[max(0, len(output)-sandboxPrewarmErrorBytes):]
+		return nil
+	}, &res); err != nil {
 		return fmt.Errorf("fcvm: sandbox %s %s prewarm: %w", instance, what, err)
 	}
 	if res.ExitCode != 0 || res.TimedOut || res.Signal != 0 {
-		return fmt.Errorf("fcvm: sandbox %s %s prewarm exited %d (signal %d, timed out %v)", instance, what, res.ExitCode, res.Signal, res.TimedOut)
+		return fmt.Errorf("fcvm: sandbox %s %s prewarm exited %d (signal %d, timed out %v): %q", instance, what, res.ExitCode, res.Signal, res.TimedOut, output)
 	}
 	return nil
 }

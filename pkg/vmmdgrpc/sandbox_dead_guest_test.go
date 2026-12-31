@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +56,7 @@ func TestSandboxDeadGuestEndsItsVM(t *testing.T) {
 		act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
 		for _, d := range at {
 			s.readDisk(vmm, wake, act, st, t0.Add(d), time.Time{})
+			act.lastCheck.Wait()
 		}
 		return vmm
 	}
@@ -140,6 +142,7 @@ func TestSandboxSilentGuestLogsHostEvidence(t *testing.T) {
 		for i := range api.SandboxGuestProbeMisses + 3 {
 			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
 				t0.Add(time.Duration(i)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+			act.lastCheck.Wait()
 		}
 		return out.String()
 	}
@@ -156,5 +159,178 @@ func TestSandboxSilentGuestLogsHostEvidence(t *testing.T) {
 	}
 	if v := (&evidenceVMM{}); strings.Count(run(v, true), "host view") != 1 {
 		t.Fatal("waited for more readings of a session that ended")
+	}
+}
+
+// lateVMM is a deadGuestVMM asked one last time: ask is what the guest does.
+type lateVMM struct {
+	deadGuestVMM
+	ask    func(ctx context.Context) error
+	asked  int
+	paused atomic.Bool
+}
+
+func (v *lateVMM) SandboxGuestAnswers(ctx context.Context, _, _ string) error {
+	v.asked++
+	return v.ask(ctx)
+}
+
+func (v *lateVMM) QuietPauseReport(string) fcvm.QuietPauseReport {
+	return fcvm.QuietPauseReport{Paused: v.paused.Load()}
+}
+
+// silence reads a session's disk until vmmd takes its guest for dead, which
+// starts the last check, and returns the session's state.
+func silence(v *lateVMM) (*sandboxActivity, *sandboxStats) {
+	v.err = errors.New("no ack")
+	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sandboxDeadGuestKill: true}
+	act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
+	for i := range api.SandboxGuestProbeMisses {
+		s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
+			time.Unix(1_800_000_000, 0).Add(time.Duration(i)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+	}
+	return act, st
+}
+
+func fastLastCheck(t *testing.T) {
+	t.Helper()
+	oldPoll := sandboxLastCheckPoll
+	sandboxLastCheckPoll = time.Millisecond
+	t.Cleanup(func() { sandboxLastCheckPoll = oldPoll })
+}
+
+// A guest that is only overloaded misses the short readings but answers the
+// last check: its VM stays, and its misses start again.
+func TestSandboxLastCheckSparesALiveGuest(t *testing.T) {
+	fastLastCheck(t)
+	alive := &lateVMM{ask: func(context.Context) error { return nil }}
+	act, st := silence(alive)
+	act.lastCheck.Wait()
+	if alive.asked != 1 || len(alive.killed) != 0 || st.guestSilent() || st.misses != 0 {
+		t.Fatalf("a live guest: asked %d times, ended %v, %d misses", alive.asked, alive.killed, st.misses)
+	}
+	dead := &lateVMM{ask: func(context.Context) error { return errors.New("no ack") }}
+	act, _ = silence(dead)
+	act.lastCheck.Wait()
+	if len(dead.killed) != 1 {
+		t.Fatalf("a dead guest's VM ended %v, want once", dead.killed)
+	}
+	// A disk reading it answers meanwhile counts too.
+	late := &lateVMM{}
+	reading, answered := make(chan struct{}), make(chan struct{})
+	late.ask = func(context.Context) error {
+		close(reading)
+		<-answered
+		return errors.New("no ack")
+	}
+	act, st = silence(late)
+	<-reading
+	st.guestAnswered()
+	close(answered)
+	act.lastCheck.Wait()
+	if len(late.killed) != 0 {
+		t.Fatal("ended the VM of a guest that answered a reading")
+	}
+}
+
+// Time the VM is paused is no time the guest was asked: the check goes on
+// once it is awake, and its verdict is about that time alone.
+func TestSandboxLastCheckCountsOnlyAwakeTime(t *testing.T) {
+	fastLastCheck(t)
+	run := func(afterPause error) *lateVMM {
+		v := &lateVMM{}
+		v.ask = func(ctx context.Context) error {
+			if v.asked > 1 {
+				return afterPause
+			}
+			v.paused.Store(true)
+			time.AfterFunc(50*time.Millisecond, func() { v.paused.Store(false) })
+			select {
+			case <-ctx.Done():
+			case <-time.After(10 * time.Second):
+				t.Error("kept asking a paused guest")
+			}
+			return errors.New("no ack")
+		}
+		act, _ := silence(v)
+		act.lastCheck.Wait()
+		return v
+	}
+	if v := run(nil); v.asked != 2 || len(v.killed) != 0 {
+		t.Fatalf("a live guest paused meanwhile: asked %d times, ended %v, want 2 and none", v.asked, v.killed)
+	}
+	if v := run(errors.New("no ack")); v.asked != 2 || len(v.killed) != 1 {
+		t.Fatalf("a dead guest paused meanwhile: asked %d times, ended %v, want 2 and once", v.asked, v.killed)
+	}
+}
+
+// The last check holds up neither a pause nor the sampler, and gives way to
+// a pause or the session's end.
+func TestSandboxLastCheckGivesWay(t *testing.T) {
+	fastLastCheck(t)
+	for name, leave := range map[string]func(*sandboxActivity) bool{
+		"pause": func(act *sandboxActivity) bool { return act.beginPause() },
+		"cutting pause": func(act *sandboxActivity) bool {
+			return act.beginCuttingPause(context.Background(), time.Second)
+		},
+		"end": func(act *sandboxActivity) bool { act.gone.Store(true); close(act.done); return true },
+	} {
+		v := &lateVMM{}
+		asking := make(chan struct{})
+		v.ask = func(ctx context.Context) error {
+			close(asking)
+			select {
+			case <-ctx.Done():
+			case <-time.After(10 * time.Second):
+				t.Errorf("%s: the last check went on", name)
+			}
+			return errors.New("no ack")
+		}
+		act, st := silence(v) // Returns while the check runs.
+		<-asking
+		if !leave(act) {
+			t.Fatalf("%s: refused during the last check", name)
+		}
+		act.lastCheck.Wait()
+		if len(v.killed) != 0 || st.guestSilent() {
+			t.Fatalf("%s: ended %v, silent %v, want neither", name, v.killed, st.guestSilent())
+		}
+	}
+}
+
+// A pause that begins as the last check runs out keeps the VM. When that
+// pause fails, a hung guest is still found dead and its VM ended.
+func TestSandboxLastCheckAfterAFailedPause(t *testing.T) {
+	v := &lateVMM{}
+	v.err = errors.New("no ack")
+	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sandboxDeadGuestKill: true}
+	act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
+	var read chan struct{} // Closed once the reading let go of its hold, which refuses a pause.
+	v.ask = func(context.Context) error {
+		<-read
+		if v.asked == 1 && !act.beginPause() {
+			t.Error("the pause was refused")
+		}
+		return errors.New("no ack")
+	}
+	reads := 0
+	silence := func() {
+		for range api.SandboxGuestProbeMisses {
+			read = make(chan struct{})
+			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
+				time.Unix(1_800_000_000, 0).Add(time.Duration(reads)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+			close(read)
+			act.lastCheck.Wait()
+			reads++
+		}
+	}
+	silence()
+	if v.asked != 1 || len(v.killed) != 0 {
+		t.Fatalf("while pausing: asked %d times, ended %v, want 1 and none", v.asked, v.killed)
+	}
+	act.endPause()
+	silence()
+	if v.asked != 2 || len(v.killed) != 1 {
+		t.Fatalf("after the failed pause: asked %d times, ended %v, want 2 and once", v.asked, v.killed)
 	}
 }
