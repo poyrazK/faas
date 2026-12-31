@@ -29,7 +29,7 @@ var (
 
 // saveSinceCheckout asks the guest to save only what changed since the commit
 // the run started from, and returns that commit's archive. Nothing deletes
-// the archives of commits; a dev run's or a customer's own files expire, so a
+// the archives of commits (markCommit); a dev run's or a customer's own files expire, so a
 // run that got those saves everything.
 func saveSinceCheckout(claim agentstore.Claim, req *agentrunproto.Request) *agentstore.CheckoutArchive {
 	var from *agentstore.CheckoutArchive

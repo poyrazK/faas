@@ -2514,7 +2514,7 @@ type AgentRunOutcomeCheck struct {
 	Advisory  bool
 	AppID     pgtype.UUID
 	Target    string
-	// ADR-20261225110748: the run's values bound to the check's statement; dropped when the check ends.
+	// ADR-20261225110748: the run's values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.
 	Params         []byte
 	State          string
 	Attempts       int32
@@ -2650,6 +2650,9 @@ type AgentRunWorkspace struct {
 	CheckpointsStopped pgtype.Text
 	CheckoutSha256     pgtype.Text
 	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.

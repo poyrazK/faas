@@ -543,9 +543,9 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
-	if claim.Continue != nil && claim.Continue.Rewind != nil {
+	if claim.Continue != nil && (claim.Continue.Rewind != nil || claim.Continue.ChangesKey != "") {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) error {
-			from, err := a.rewindImage(ctx, claim)
+			from, err := a.continuedImage(ctx, claim)
 			claim.Continue = &from
 			return err
 		}); err != nil {
@@ -916,6 +916,10 @@ func (r *run) result(ctx context.Context, body []byte) {
 	if f.Workspace = r.keepWorkspace(ctx, result.Workspace); f.Workspace != nil {
 		f.Workspace.CheckpointsStopped = cmp.Or(stopped, result.CheckpointsStopped)
 	}
+	// The run is over, whatever became of its workspace: a replica that stops
+	// meanwhile still records that, or the run counts as lost and starts again.
+	ctx, cancel := outlive(ctx, resultGrace)
+	defer cancel()
 	if len(result.Files) > 0 && r.a.outputs != nil {
 		files, err := r.a.outputs.Store(ctx, r.claim.AccountID, r.claim.RunID, result.Files)
 		if err != nil && result.Status != agentrunproto.StatusSucceeded {
@@ -1024,8 +1028,18 @@ func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstor
 	return true
 }
 
+// resultGrace and finishGrace are how long a replica that stops still stores
+// a finished run's outputs, and records its end. Together they are less than
+// the two thirds of Config.LeaseTTL that are left of its lease at least.
+const (
+	resultGrace = 10 * time.Second
+	finishGrace = 5 * time.Second
+)
+
 // finish ends the run and, once schedd had placed it, records how long it ran.
 func (r *run) finish(ctx context.Context, f agentstore.Finish) {
+	ctx, cancel := outlive(ctx, finishGrace)
+	defer cancel()
 	r.flushOutput(ctx, true)
 	f.Usage = r.lateUsage
 	r.mu.Lock()

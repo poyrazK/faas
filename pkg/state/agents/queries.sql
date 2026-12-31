@@ -989,21 +989,23 @@ SELECT name,advisory,state,attempts,code,message,finished_at FROM agent_run_outc
 SELECT pg_try_advisory_xact_lock(hashtextextended('agent-outcome-check-claims', 0))::boolean;
 
 -- name: ClaimAgentRunOutcomeChecks :many
--- Due checks, longest waiting first: at most per_account of one account at
--- once, and one per database, which runs one query at a time. Checks due
--- together run in their declared order, the ones a run waits for first.
+-- Due checks of the kinds this apid can run, longest waiting first: at most
+-- per_account of one account at once, and one per database, which runs one
+-- query at a time. Checks due together run in their declared order, the ones
+-- a run waits for first.
 WITH held AS (
- SELECT c.account_id, c.app_id, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
+ SELECT c.account_id, c.app_id, c.kind, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
 ), due AS (
- SELECT c.id, c.account_id, c.next_attempt_at, c.advisory, c.ordinal,
+ SELECT c.id, c.account_id, c.kind, c.next_attempt_at, c.advisory, c.ordinal,
    row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.advisory, c.ordinal, c.id) AS target_rank
   FROM agent_run_outcome_checks c
-  WHERE c.state='pending' AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
-   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id=c.account_id AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
+  WHERE c.state='pending' AND c.kind=ANY(sqlc.arg(kinds)::text[]) AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
+   AND NOT EXISTS (SELECT 1 FROM held h WHERE c.kind='sql' AND h.kind='sql' AND h.account_id=c.account_id
+     AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
 ), ranked AS (
  SELECT d.id, d.next_attempt_at, d.advisory, d.ordinal, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.advisory, d.ordinal, d.id)
    + (SELECT count(*) FROM held h WHERE h.account_id=d.account_id) AS account_rank
-  FROM due d WHERE d.target_rank=1
+  FROM due d WHERE d.target_rank=1 OR d.kind<>'sql'
 )
 UPDATE agent_run_outcome_checks c SET lease_token=sqlc.arg(lease_token)::text, attempts=c.attempts+1, updated_at=now(),
   lease_expires_at=now()+make_interval(secs => sqlc.arg(ttl_seconds)::float8)
@@ -1031,8 +1033,8 @@ UPDATE agent_run_outcome_checks SET state=sqlc.arg(state)::text, code=sqlc.narg(
 -- name: GiveUpAgentRunOutcomeChecks :execrows
 -- Checks nobody could run in time, also when no apid is left to say so. A
 -- try that is still running may finish.
-UPDATE agent_run_outcome_checks SET state='unavailable', code='database_unavailable',
-  message=CASE WHEN code='database_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
+UPDATE agent_run_outcome_checks SET state='unavailable', code='check_unavailable',
+  message=CASE WHEN code='check_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
   params=NULL, finished_at=now(),
   lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state='pending' AND give_up_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<=now());
@@ -10426,7 +10428,8 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 -- expiry: a workspace a queued run needs is not deleted.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
   coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
-  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes
+  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes,
+  coalesce(w.image_key, '')::text AS image_key, coalesce(w.image_sha256, '')::text AS image_sha256, coalesce(w.image_bytes, 0)::bigint AS image_bytes
  FROM agent_run_continuations c
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
@@ -10464,6 +10467,16 @@ UPDATE agent_run_workspaces SET status='kept',
   checkout_sha256=sqlc.narg(checkout_sha256)::text, checkout_bytes=sqlc.narg(checkout_bytes)::bigint
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id;
+
+-- name: ReserveAgentRunWorkspaceImage :execrows
+-- Names the input image of a workspace that holds only changes before it is
+-- written, so that it is deleted with the workspace.
+UPDATE agent_run_workspaces SET image_key=sqlc.arg(image_key)::text
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='kept' AND checkout_sha256 IS NOT NULL;
+
+-- name: KeepAgentRunWorkspaceImage :execrows
+UPDATE agent_run_workspaces SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND image_key IS NOT NULL;
 
 -- name: RefuseAgentRunWorkspace :exec
 -- Records why a run left no workspace. A reserved object keeps its key, so
@@ -10520,7 +10533,7 @@ UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND sq
 -- name: ListExpiredAgentRunWorkspaces :many
 -- Expired workspaces no unfinished run continues. The five minutes cover an
 -- admission that read the workspace just before it expired.
-SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key FROM agent_run_workspaces w
+SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.image_key, '')::text AS image_key FROM agent_run_workspaces w
  WHERE w.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))

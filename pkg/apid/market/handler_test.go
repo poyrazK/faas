@@ -194,12 +194,12 @@ func TestPublishTriesTheExample(t *testing.T) {
 	}
 	var tried api.InvokeRequest
 	var problem *api.Problem
-	h.Try = func(_ context.Context, acct state.Account, app string, req api.InvokeRequest) *api.Problem {
+	h.Try = func(_ context.Context, acct state.Account, app string, req api.InvokeRequest) (json.RawMessage, *api.Problem) {
 		if acct.ID != seller || app != "docs" {
 			t.Errorf("tried %s of %s", app, acct.ID)
 		}
 		tried = req
-		return problem
+		return nil, problem
 	}
 	publish := func(w http.ResponseWriter, r *http.Request) { h.Publish(w, r, state.Account{ID: seller}) }
 	problem = api.NewProblem(http.StatusConflict, api.CodeMarketListingConflict, "The example call failed", "")

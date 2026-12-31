@@ -44725,7 +44725,7 @@ CREATE TABLE public.agent_run_outcome_checks (
     CONSTRAINT agent_run_outcome_checks_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT agent_run_outcome_checks_code_check CHECK (((code IS NULL) OR (code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT agent_run_outcome_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
-    CONSTRAINT agent_run_outcome_checks_kind_check CHECK ((kind = 'sql'::text)),
+    CONSTRAINT agent_run_outcome_checks_kind_v2_check CHECK ((kind = ANY (ARRAY['sql'::text, 'object'::text, 'http'::text]))),
     CONSTRAINT agent_run_outcome_checks_lease_check CHECK ((((lease_token IS NULL) = (lease_expires_at IS NULL)) AND ((lease_token IS NULL) OR (state = 'pending'::text)))),
     CONSTRAINT agent_run_outcome_checks_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
     CONSTRAINT agent_run_outcome_checks_message_check CHECK (((message IS NULL) OR (char_length(message) <= 2048))),
@@ -44750,7 +44750,7 @@ COMMENT ON TABLE public.agent_run_outcome_checks IS 'ADR-20261225110748 the outc
 -- Name: COLUMN agent_run_outcome_checks.params; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values bound to the check''s statement; dropped when the check ends.';
+COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.';
 
 
 --
@@ -45006,8 +45006,12 @@ CREATE TABLE public.agent_run_workspaces (
     checkpoints_stopped text,
     checkout_sha256 text,
     checkout_bytes bigint,
-    CONSTRAINT agent_run_workspaces_checkout_check CHECK ((((checkout_sha256 IS NULL) AND (checkout_bytes IS NULL)) OR ((checkout_sha256 IS NOT NULL) AND (checkout_bytes IS NOT NULL) AND (checkout_sha256 ~ '^[0-9a-f]{64}$'::text) AND (checkout_bytes > 0) AND (size_bytes IS NOT NULL) AND (checkout_bytes < size_bytes)))),
+    image_key text,
+    image_sha256 text,
+    image_bytes bigint,
+    CONSTRAINT agent_run_workspaces_checkout_check CHECK ((((checkout_sha256 IS NULL) AND (checkout_bytes IS NULL)) OR ((checkout_sha256 IS NOT NULL) AND (checkout_bytes IS NOT NULL) AND (checkout_sha256 ~ '^[0-9a-f]{64}$'::text) AND (checkout_bytes > 0)))),
     CONSTRAINT agent_run_workspaces_checkpoints_stopped_check CHECK (((char_length(checkpoints_stopped) >= 1) AND (char_length(checkpoints_stopped) <= 64))),
+    CONSTRAINT agent_run_workspaces_image_check CHECK ((((image_key IS NULL) OR (((char_length(image_key) >= 1) AND (char_length(image_key) <= 512)) AND (checkout_sha256 IS NOT NULL))) AND ((image_sha256 IS NULL) = (image_bytes IS NULL)) AND ((image_sha256 IS NULL) OR ((image_key IS NOT NULL) AND (image_sha256 ~ '^[0-9a-f]{64}$'::text) AND (image_bytes > 0))))),
     CONSTRAINT agent_run_workspaces_kept_check CHECK (((status <> 'kept'::text) OR ((storage_key IS NOT NULL) AND (sha256 IS NOT NULL) AND (size_bytes IS NOT NULL)))),
     CONSTRAINT agent_run_workspaces_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 64))),
     CONSTRAINT agent_run_workspaces_refusal_check CHECK (((status = 'not_kept'::text) = (reason IS NOT NULL))),

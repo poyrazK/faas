@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -84,6 +85,8 @@ func (c *Checkouts) Prepare(ctx context.Context, claim agentstore.Claim) (string
 	refKey := checkoutRefKey(claim.AccountID, co)
 	if ref, ok, err := c.readRef(ctx, refKey); err != nil {
 		return "", agentrunproto.Checkout{}, err
+	} else if ok, err = ok && c.stillStored(ctx, claim.AccountID, ref.SHA256); err != nil {
+		return "", agentrunproto.Checkout{}, err
 	} else if ok {
 		limits.SHA256, limits.Bytes = ref.SHA256, ref.Bytes
 		return inputImageKey(claim.AccountID, ref.SHA256), limits, nil
@@ -156,10 +159,48 @@ func (c *Checkouts) fetch(ctx context.Context, accountID string, co *agentstore.
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return checkoutRef{}, fmt.Errorf("agentd: checkout: rewind archive: %w", err)
 	}
+	if err := c.markCommit(ctx, accountID, ref.SHA256); err != nil {
+		return checkoutRef{}, err
+	}
 	if err := putInputImage(ctx, c.Storage, inputImageKey(accountID, ref.SHA256), tmp, n, sum); err != nil {
 		return checkoutRef{}, fmt.Errorf("agentd: checkout: %w", err)
 	}
 	return ref, nil
+}
+
+// markCommit keeps the image of a commit's archive from being deleted with an
+// upload of the same bytes: what later runs on the commit, and runs that go on
+// from one, need.
+func (c *Checkouts) markCommit(ctx context.Context, accountID, digest string) error {
+	if err := c.Storage.Put(ctx, agentrunproto.CommitMarkKey(accountID, digest), strings.NewReader("1")); err != nil {
+		return fmt.Errorf("agentd: checkout: mark the commit's archive: %w", err)
+	}
+	return nil
+}
+
+// stillStored marks an archive stored before there were marks, and reports
+// whether it is still there: until then an upload could take it along.
+func (c *Checkouts) stillStored(ctx context.Context, accountID, digest string) (bool, error) {
+	mark, err := c.Storage.Get(ctx, agentrunproto.CommitMarkKey(accountID, digest))
+	if err == nil {
+		_ = mark.Close()
+		return true, nil
+	}
+	if !storage.IsNotFound(err) {
+		return false, fmt.Errorf("agentd: checkout: read the mark: %w", err)
+	}
+	if err := c.markCommit(ctx, accountID, digest); err != nil {
+		return false, err
+	}
+	image, err := storage.GetRange(ctx, c.Storage, inputImageKey(accountID, digest), 0, 1)
+	if storage.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("agentd: checkout: read the archive: %w", err)
+	}
+	_ = image.Close()
+	return true, nil
 }
 
 // classifyFetch makes githubd's refusals final and leaves the rest

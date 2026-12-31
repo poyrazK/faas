@@ -11584,6 +11584,10 @@ const (
 	// MaxEdgeWAFExcludedRules bounds the CRS rule IDs one rule may
 	// exclude from scoring.
 	MaxEdgeWAFExcludedRules = 50
+	// MaxEdgeWAFExcludedFields bounds a kind=waf rule's exclude_fields, and
+	// MaxEdgeWAFExclusionPathBytes each entry's path (ADR-831 amendment 30).
+	MaxEdgeWAFExcludedFields     = 50
+	MaxEdgeWAFExclusionPathBytes = 256
 	// EdgeWAFReviewMaxEvents bounds the detection events one WAF review
 	// reads per outcome, newest first, and EdgeWAFReviewMaxGroups the
 	// groups it returns (ADR-831 amendment 13).
@@ -16234,8 +16238,16 @@ const (
 	AgentOutcomeCheckParamMaxBytes = 1024
 	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
 	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
-	AgentOutcomeCheckWorkers           = 8
+	// An HTTP check can wait AgentOutcomeCheckHTTPTimeoutSec for a slow app,
+	// so a few accounts must not hold every worker.
+	AgentOutcomeCheckWorkers           = 16
 	AgentOutcomeCheckWorkersPerAccount = 2
+	// AgentOutcomeCheckHTTPTimeoutSec bounds one request of an HTTP check,
+	// waking the app included.
+	AgentOutcomeCheckHTTPTimeoutSec = 35
+	// AgentOutcomeCheckHTTPSlowSec is how long a running app must have had the
+	// request before no answer counts against the check.
+	AgentOutcomeCheckHTTPSlowSec = 10
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -26313,6 +26325,11 @@ const (
 	MarketMaxUnitsPerCall = 1_000_000_000
 	// MarketToolsPerListing bounds the tools an MCP listing sells.
 	MarketToolsPerListing = 64
+	// MarketToolDefinitionsMaxBytes bounds the names, descriptions and input
+	// schemas of the tools an MCP listing sells, and MarketToolListPages how
+	// much of a server's tool list publishing reads for them.
+	MarketToolDefinitionsMaxBytes = 48 << 10
+	MarketToolListPages           = 10
 	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
 	// ($100,000).
 	MarketMaxMonthlyLimitMillicents = 10_000_000_000

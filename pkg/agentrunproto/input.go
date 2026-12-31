@@ -122,6 +122,13 @@ func InputImageKey(accountID, digest string) string {
 	return InputKeyPrefix + "images/" + accountID + "/" + digest + ".img"
 }
 
+// CommitMarkKey is the storage key of the object that says an account's input
+// image with this digest is a commit's archive. An uploaded archive with the
+// same bytes shares the image, whose owner must not delete it while marked.
+func CommitMarkKey(accountID, digest string) string {
+	return InputKeyPrefix + "commits/" + accountID + "/" + digest
+}
+
 // ValidInputKey reports whether key names one of the account's input images
 // and nothing else, so a start frame can attach neither another artifact
 // nor another account's checkout.

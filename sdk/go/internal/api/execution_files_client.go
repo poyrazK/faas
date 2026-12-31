@@ -10,7 +10,26 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
+
+// executionFileClientTimeout bounds one Run file transfer. It outlasts the
+// server's two-minute transfer budget, so a slow transfer ends with the
+// server's error instead of a bare client timeout.
+const executionFileClientTimeout = 2*time.Minute + 15*time.Second
+
+// executionFileHTTP returns the client for Run file bytes. The default client
+// stops after 30 seconds, body included, which cuts files the server still
+// accepts on a slow or shared link. A timeout the caller chose is kept.
+func (c *PreviewClient) executionFileHTTP() *http.Client {
+	client := c.uploadHTTP()
+	if c.deployHTTP != nil || client.Timeout != defaultClientTimeout {
+		return client
+	}
+	transfer := *client
+	transfer.Timeout = executionFileClientTimeout
+	return &transfer
+}
 
 func (c *PreviewClient) PrepareExecutionFile(ctx context.Context, r CreateExecutionFileRequest) (ExecutionFileResponse, error) {
 	var out ExecutionFileResponse
@@ -43,7 +62,7 @@ func (c *PreviewClient) UploadExecutionFile(ctx context.Context, id string, body
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Content-SHA256", digest)
 	c.addAuthHeader(req)
-	err = c.doReq(c.uploadHTTP(), req, &out)
+	err = c.doReq(c.executionFileHTTP(), req, &out)
 	return out, err
 }
 
@@ -62,7 +81,7 @@ func (c *PreviewClient) DownloadExecutionFile(ctx context.Context, id string, ds
 		return meta, err
 	}
 	c.addAuthHeader(req)
-	response, err := c.uploadHTTP().Do(req)
+	response, err := c.executionFileHTTP().Do(req)
 	if err != nil {
 		return meta, err
 	}

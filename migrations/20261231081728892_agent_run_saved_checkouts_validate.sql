@@ -8,6 +8,7 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE agent_run_checkpoints VALIDATE CONSTRAINT agent_run_checkpoints_checkout_check;
 ALTER TABLE agent_run_workspaces VALIDATE CONSTRAINT agent_run_workspaces_checkout_check;
+ALTER TABLE agent_run_workspaces VALIDATE CONSTRAINT agent_run_workspaces_image_check;
 
 -- +goose Down
 SELECT 1;

@@ -1128,8 +1128,10 @@ type EdgeWAFReviewPageData struct {
 	ErrorMessage string
 }
 
-// EdgeWAFReviewView is one rule's detections by one CRS rule on one path.
+// EdgeWAFReviewView is one rule's detections by one CRS rule in one field on
+// one path.
 type EdgeWAFReviewView struct {
+	Field            string
 	RuleID           string
 	RuleLabel        string
 	RuleMode         string
@@ -1146,6 +1148,11 @@ type EdgeWAFReviewView struct {
 	// CanExclude shows the Exclude button: likely false positives only
 	// (ADR-831 amendment 25).
 	CanExclude bool
+	// ExcludeField and ExcludePath limit the button's exclusion to where the
+	// group matched (amendment 30); empty excludes the CRS rule everywhere
+	// the WAF rule applies.
+	ExcludeField string
+	ExcludePath  string
 }
 
 // EdgeRuleEventsPageData is the filterable security-events table (ADR-964).

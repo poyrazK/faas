@@ -908,8 +908,10 @@ class Sandbox:
         a directory with everything under it, and lists the others that differ
         in left_out; SyncSelected(path, version) with the version a dry run
         planned raises if the sandbox changed the file since. Ignores
-        node_modules/ and the like, the root's .gitignore and .gregaleignore
-        and nested .gitignore files; .git is never synced. An edit to a
+        node_modules/ and the like and what Git ignores there (.gitignore
+        files, also those above local_dir in its repository, and the user's
+        own exclude lists), and .gregaleignore files likewise; .git is never
+        synced. An edit to a
         large file sends only the chunks around it; a sync holds up to
         SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
         sync` for bigger ones and the git fast path.

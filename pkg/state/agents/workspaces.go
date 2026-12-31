@@ -49,6 +49,9 @@ type Continuation struct {
 	// Checkout is the commit's archive the workspace's changes start from,
 	// which the input image begins with; nil: the workspace is whole.
 	Checkout *CheckoutArchive
+	// ChangesKey is the archive of those changes, while no input image was made
+	// of it. Key is then empty, and SHA256 and Bytes are the archive's.
+	ChangesKey string
 	// Rewind is set for a run that goes back to a step. Key, SHA256 and
 	// Bytes are then the step's input image, empty until one is made.
 	Rewind *Rewind
@@ -82,7 +85,8 @@ type SavedWorkspace struct {
 	Bytes   int64
 	Session bool
 	Reason  string
-	// Checkout is the commit's archive the object begins with, if it does.
+	// Checkout is the commit's archive the object's changes start from, if it
+	// holds only those.
 	Checkout *CheckoutArchive
 	// CheckpointsStopped is why the run took or kept no more checkpoints
 	// before it ended; empty: it did not stop, or takes none.
@@ -187,8 +191,40 @@ func (s *Store) continuation(ctx context.Context, tx pgx.Tx, runID string) (*Con
 	if row.FromStep.Valid {
 		return s.rewind(ctx, tx, row.AccountID, row.FromRunID, int(row.FromStep.Int32))
 	}
-	return &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession,
-		Checkout: checkoutArchive(row.CheckoutSha256, row.CheckoutBytes)}, nil
+	c := &Continuation{FromRunID: row.FromRunID, Key: row.StorageKey, SHA256: row.Sha256, Bytes: row.SizeBytes, Session: row.HasSession,
+		Checkout: checkoutArchive(row.CheckoutSha256, row.CheckoutBytes)}
+	switch {
+	case c.Checkout == nil:
+	case row.ImageSha256 != "":
+		c.Key, c.SHA256, c.Bytes = row.ImageKey, row.ImageSha256, row.ImageBytes
+	default:
+		c.Key, c.ChangesKey = "", row.StorageKey
+	}
+	return c, nil
+}
+
+// ReserveWorkspaceImage records the object the input image of a workspace that
+// holds only changes is about to be written to.
+func (s *Store) ReserveWorkspaceImage(ctx context.Context, accountID, runID, key string) error {
+	n, err := s.q.ReserveAgentRunWorkspaceImage(ctx, s.pool, sqlc.ReserveAgentRunWorkspaceImageParams{RunID: runID, AccountID: accountID, ImageKey: key})
+	return oneWorkspace(n, err, "reserve workspace image")
+}
+
+// KeepWorkspaceImage records that a workspace's input image is stored, so the
+// next run that continues it uses it as it is.
+func (s *Store) KeepWorkspaceImage(ctx context.Context, accountID, runID, sha256 string, bytes int64) error {
+	n, err := s.q.KeepAgentRunWorkspaceImage(ctx, s.pool, sqlc.KeepAgentRunWorkspaceImageParams{RunID: runID, AccountID: accountID, Sha256: sha256, SizeBytes: bytes})
+	return oneWorkspace(n, err, "keep workspace image")
+}
+
+func oneWorkspace(n int64, err error, op string) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n != 1 {
+		return fmt.Errorf("%s: %w", op, ErrWorkspaceUnavailable)
+	}
+	return nil
 }
 
 // ReserveWorkspace records the object a run's workspace is about to be
@@ -256,10 +292,10 @@ func planWorkspacesKept(plan string) int32 {
 	return 0
 }
 
-// ExpiredWorkspace is a workspace to delete; Key is empty when it has no
-// object.
+// ExpiredWorkspace is a workspace to delete; Key and ImageKey are empty when
+// it has no such object.
 type ExpiredWorkspace struct {
-	RunID, Key string
+	RunID, Key, ImageKey string
 }
 
 // ExpiredWorkspaces lists up to api.AgentRunWorkspacePruneBatch expired
@@ -271,7 +307,7 @@ func (s *Store) ExpiredWorkspaces(ctx context.Context) ([]ExpiredWorkspace, erro
 	}
 	out := make([]ExpiredWorkspace, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, ExpiredWorkspace{RunID: r.RunID, Key: r.StorageKey})
+		out = append(out, ExpiredWorkspace{RunID: r.RunID, Key: r.StorageKey, ImageKey: r.ImageKey})
 	}
 	return out, nil
 }

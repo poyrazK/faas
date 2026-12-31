@@ -36,7 +36,7 @@ func TestPersistentRequestUsesWireMetadata(t *testing.T) {
 	req.Header.Set(bridgeRequestHostHeader, "wire.example")
 	req.Header.Set("X-Wire", "present")
 	rr := httptest.NewRecorder()
-	newHandler("127.0.0.1", uint16(port), time.Now().Add(5*time.Second)).ServeHTTP(rr, req)
+	newHandler("127.0.0.1", uint16(port), 5*time.Second).ServeHTTP(rr, req)
 	_, _ = io.Copy(io.Discard, rr.Result().Body)
 	_ = rr.Result().Body.Close()
 

@@ -220,50 +220,66 @@ func dropFile(f *os.File) {
 	}
 }
 
-// rewindImage returns the input image that takes the run back to its step,
-// making it when no run went there before. A *CheckoutError fails the run;
-// any other error may pass.
-func (a *Agentd) rewindImage(ctx context.Context, claim agentstore.Claim) (agentstore.Continuation, error) {
+// continuedImage returns the input image of a run that goes back to a step, or
+// that continues a workspace holding only changes. It makes the image when no
+// run needed it before. A *CheckoutError fails the run; any other error may
+// pass.
+func (a *Agentd) continuedImage(ctx context.Context, claim agentstore.Claim) (agentstore.Continuation, error) {
 	c := *claim.Continue
-	if a.workspaces == nil || len(c.Rewind.Checkpoints) == 0 {
-		return c, stepUnavailable(c, errors.New("its checkpoints are gone"))
+	parts := []agentstore.SavedCheckpoint{{Key: c.ChangesKey, SHA256: c.SHA256, Bytes: c.Bytes}}
+	if c.Rewind != nil {
+		parts = c.Rewind.Checkpoints
+	}
+	if a.workspaces == nil || len(parts) == 0 {
+		return c, continuedUnavailable(c, errors.New("its saved files are gone"))
 	}
 	if c.Key != "" {
 		return c, nil
 	}
 	image, err := a.workspaces.spoolImage(ctx, claim.AccountID, c.Checkout)
 	if errors.Is(err, errCheckoutGone) {
-		return c, stepUnavailable(c, err)
+		return c, continuedUnavailable(c, err)
 	}
 	if err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
 	defer dropFile(image.file)
-	for _, cp := range c.Rewind.Checkpoints {
-		if err := a.fetchCheckpoint(ctx, image, cp); err != nil {
+	for _, part := range parts {
+		if err := a.fetchCheckpoint(ctx, image, part); err != nil {
 			if errors.Is(err, errCheckpointDamaged) {
-				return c, stepUnavailable(c, err)
+				return c, continuedUnavailable(c, err)
 			}
 			return c, fmt.Errorf("agentd: %w", err)
 		}
 	}
 	sum, err := image.finish()
 	if errors.Is(err, errImageTooLarge) {
-		return c, stepUnavailable(c, err)
+		return c, continuedUnavailable(c, err)
 	}
 	if err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
-	key := agentrunproto.RewindImageKey(claim.AccountID, c.FromRunID, c.Rewind.Step)
 	store := a.workspaces.Store
-	if err := store.ReserveRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, key); err != nil {
+	key := agentrunproto.WorkspaceImageKey(claim.AccountID, c.FromRunID)
+	if c.Rewind != nil {
+		key = agentrunproto.RewindImageKey(claim.AccountID, c.FromRunID, c.Rewind.Step)
+		err = store.ReserveRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, key)
+	} else {
+		err = store.ReserveWorkspaceImage(ctx, claim.AccountID, c.FromRunID, key)
+	}
+	if err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
 	if err := putInputImage(ctx, a.workspaces.Storage, key, image.file, image.size, sum); err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
 	c.Key, c.SHA256, c.Bytes = key, hex.EncodeToString(sum[:]), image.size
-	if err := store.KeepRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, c.SHA256, c.Bytes); err != nil {
+	if c.Rewind != nil {
+		err = store.KeepRewindImage(ctx, claim.AccountID, c.FromRunID, c.Rewind.Step, c.SHA256, c.Bytes)
+	} else {
+		err = store.KeepWorkspaceImage(ctx, claim.AccountID, c.FromRunID, c.SHA256, c.Bytes)
+	}
+	if err != nil {
 		return c, fmt.Errorf("agentd: %w", err)
 	}
 	return c, nil
@@ -271,7 +287,7 @@ func (a *Agentd) rewindImage(ctx context.Context, claim agentstore.Claim) (agent
 
 // errCheckpointDamaged means a stored checkpoint is missing or not what was
 // stored.
-var errCheckpointDamaged = errors.New("a stored checkpoint is missing or damaged")
+var errCheckpointDamaged = errors.New("a stored archive is missing or damaged")
 
 func (a *Agentd) fetchCheckpoint(ctx context.Context, w io.Writer, cp agentstore.SavedCheckpoint) error {
 	object, err := a.workspaces.Storage.Get(ctx, cp.Key)
@@ -293,9 +309,13 @@ func (a *Agentd) fetchCheckpoint(ctx context.Context, w io.Writer, cp agentstore
 	return nil
 }
 
-func stepUnavailable(c agentstore.Continuation, why error) error {
+func continuedUnavailable(c agentstore.Continuation, why error) error {
+	what := "the workspace"
+	if c.Rewind != nil {
+		what = fmt.Sprintf("step %d", c.Rewind.Step)
+	}
 	return &CheckoutError{Code: outcomeWorkspaceUnavailable,
-		Err: fmt.Errorf("step %d of run %s is no longer available: %w", c.Rewind.Step, c.FromRunID, why)}
+		Err: fmt.Errorf("%s of run %s is no longer available: %w", what, c.FromRunID, why)}
 }
 
 // PruneCheckpointsOnce deletes expired checkpoints, as PruneWorkspacesOnce

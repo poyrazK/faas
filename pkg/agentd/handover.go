@@ -57,9 +57,14 @@ func (a *Agentd) liveContext(ctx context.Context) (context.Context, context.Canc
 	if !a.handsOver() {
 		return ctx, func() {}
 	}
+	return outlive(ctx, api.AgentRunHandoverDrainSec*time.Second)
+}
+
+// outlive returns a context that ends grace after ctx does.
+func outlive(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
 	live, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	unwatch := context.AfterFunc(ctx, func() {
-		timer := time.NewTimer(api.AgentRunHandoverDrainSec * time.Second)
+		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
 		case <-timer.C:

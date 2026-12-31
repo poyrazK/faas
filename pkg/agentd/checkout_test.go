@@ -115,6 +115,39 @@ func TestCheckoutIsFetchedOnceAndRoundTrips(t *testing.T) {
 	}
 }
 
+// A commit's archive is marked, so that the sweep of uploads with the same
+// bytes leaves it. One from before there were marks may be gone already.
+func TestCheckoutIsMarkedAgainstTheUploadSweep(t *testing.T) {
+	source := &fakeSource{archive: repoArchive(t)}
+	c, backend := checkouts(t, source)
+	ctx := context.Background()
+	prepare := func(fetches int) string {
+		t.Helper()
+		key, checkout, err := c.Prepare(ctx, checkoutClaim())
+		if err != nil || source.calls != fetches {
+			t.Fatalf("prepare: %v, fetches %d; want %d", err, source.calls, fetches)
+		}
+		for _, stored := range []string{key, agentrunproto.CommitMarkKey(checkoutClaim().AccountID, checkout.SHA256)} {
+			object, err := backend.Get(ctx, stored)
+			if err != nil {
+				t.Fatalf("%s: %v", stored, err)
+			}
+			_ = object.Close()
+		}
+		return key
+	}
+	key := prepare(1)
+	mark := agentrunproto.CommitMarkKey(checkoutClaim().AccountID, strings.TrimSuffix(filepath.Base(key), ".img"))
+	if err := backend.Delete(ctx, mark); err != nil {
+		t.Fatal(err)
+	}
+	prepare(1) // still there: only marked
+	if err := errors.Join(backend.Delete(ctx, mark), backend.Delete(ctx, key)); err != nil {
+		t.Fatal(err)
+	}
+	prepare(2) // gone: fetched again
+}
+
 func TestCheckoutFailures(t *testing.T) {
 	for name, tc := range map[string]struct {
 		source *fakeSource

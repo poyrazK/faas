@@ -235,7 +235,7 @@ func (m *streamBridgeManager) forgetRegistry(instance string) {
 // unpublish removes the registry entry naming entry's bridge, if it is the
 // one published, when entry closes.
 func (m *streamBridgeManager) unpublish(entry *streamBridgeEntry) {
-	if entry.unit == nil || entry.mapKey() != entry.instance {
+	if entry.unit == nil || entry.target != nil {
 		return
 	}
 	m.mu.Lock()

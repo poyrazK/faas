@@ -1612,6 +1612,9 @@ type AgentRunWorkspace struct {
 	ConversationID     pgtype.UUID
 	CheckoutSha256     pgtype.Text
 	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 type AgentSandboxSpend struct {

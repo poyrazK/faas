@@ -270,13 +270,18 @@ in the workspace it leaves. The size of the repository no longer counts toward
 - **Archive and changes share the input drive's 256 MiB.** agentd lowers both caps when a
   commit leaves less room than that: a 200 MiB commit leaves 56 MiB for changes.
 - **When the image is made.** A step's when a run first goes back there, as before. A
-  workspace's when the run ends, so that continuing it, and each turn of a conversation,
-  starts as fast as before. A kept workspace therefore still takes the repository's
-  size in the store: at most 256 MiB, up from 128 MiB, for repositories that kept none before.
-- **Nothing deletes a commit's archive today.** A retention sweep for them, when it comes,
+  workspace's when a run first continues it: `agents/workspaces/<account>/<run>.tar.gz` holds
+  the changes, `image_*` in its row names the image. Copying a whole commit at the end of
+  every run would hold up its result, and lose the workspace when the store is slow. So a run
+  that continues one, and each turn of a conversation, waits for that copy instead.
+- **Nothing deletes a commit's archive.** Uploaded files with the same bytes share its image,
+  so agentd marks a commit's image (`agents/inputs/commits/<account>/<sha256>`) and the
+  sweep of uploads leaves marked images alone. A retention sweep for commits, when it comes,
   must spare those named by `agent_run_checkpoints.checkout_sha256` and by
   `agent_run_workspaces.checkout_sha256`. Without the archive the new run fails with
   `workspace_unavailable` before it boots.
+- **A replica that stops** while it stores a finished run's workspace gives the workspace up
+  and still records the run's end, within 15 seconds.
 - **Runs on uploaded files** (a dev run's or a customer's) save everything as before:
   those files expire on their own terms, or are deleted when their owner asks.
 - **Old and new components.** agentd asks through the environment variable

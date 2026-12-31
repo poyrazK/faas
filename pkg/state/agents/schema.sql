@@ -2946,7 +2946,10 @@ CREATE TABLE agent_run_workspaces (
  checkpoints_stopped text,
  conversation_id uuid,
  checkout_sha256 text,
- checkout_bytes bigint
+ checkout_bytes bigint,
+ image_key text,
+ image_sha256 text,
+ image_bytes bigint
 );
 CREATE TABLE agent_conversations (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

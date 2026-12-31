@@ -41,6 +41,8 @@ type WorkspaceStore interface {
 	ReserveWorkspace(ctx context.Context, accountID, runID, token, key string) error
 	ExpiredWorkspaces(ctx context.Context) ([]agentstore.ExpiredWorkspace, error)
 	DeleteWorkspace(ctx context.Context, runID string) error
+	ReserveWorkspaceImage(ctx context.Context, accountID, runID, key string) error
+	KeepWorkspaceImage(ctx context.Context, accountID, runID, sha256 string, bytes int64) error
 
 	ReserveCheckpoint(ctx context.Context, accountID, runID, token string, cp agentstore.SavedCheckpoint) error
 	KeepCheckpoint(ctx context.Context, accountID, runID string, attempt, step int) error
@@ -80,11 +82,13 @@ type workspaceCleanup struct {
 	backend storage.StorageBackend
 }
 
-// remove deletes one workspace: the object first, then its record, so a
+// remove deletes one workspace: the objects first, then its record, so a
 // failure is retried and never leaves an unnamed object.
 func (c *workspaceCleanup) remove(ctx context.Context, w agentstore.ExpiredWorkspace) error {
-	if err := c.deleteObject(ctx, w.Key); err != nil {
-		return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
+	for _, key := range []string{w.ImageKey, w.Key} {
+		if err := c.deleteObject(ctx, key); err != nil {
+			return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
+		}
 	}
 	return c.store.DeleteWorkspace(ctx, w.RunID)
 }
@@ -198,8 +202,10 @@ func (r *run) keepWorkspace(ctx context.Context, w *agentrunproto.Workspace) *ag
 	return saved
 }
 
-// storeWorkspace stores the input image of the next run: the archive, after
-// the commit's own when it holds only what changed since.
+// storeWorkspace stores the archive as the input image of the next run. One
+// that holds only what changed since the run's commit is stored as it is, so
+// that the size of the repository does not hold up the run's end;
+// continuedImage makes the image when a run continues this one.
 func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) (*agentstore.SavedWorkspace, error) {
 	s := &r.workspace
 	if s.err != nil {
@@ -212,30 +218,23 @@ func (r *run) storeWorkspace(ctx context.Context, w agentrunproto.Workspace) (*a
 		return nil, fmt.Errorf("rewind: %w", err)
 	}
 	saved := &agentstore.SavedWorkspace{SHA256: w.SHA256, Bytes: w.Bytes, Session: w.Session}
-	image, sum := s.file, [sha256.Size]byte(s.hash.Sum(nil))
+	key := agentrunproto.WorkspaceImageKey(r.claim.AccountID, r.claim.RunID)
 	if w.FromCheckout {
 		if r.checkout == nil {
 			return nil, errNoCheckout
 		}
-		whole, err := r.a.workspaces.spoolImage(ctx, r.claim.AccountID, r.checkout)
-		if err != nil {
-			return nil, err
-		}
-		defer dropFile(whole.file)
-		if _, err := io.Copy(whole, s.file); err != nil {
-			return nil, fmt.Errorf("spool: %w", err)
-		}
-		if sum, err = whole.finish(); err != nil {
-			return nil, err
-		}
-		image = whole.file
-		saved.SHA256, saved.Bytes, saved.Checkout = hex.EncodeToString(sum[:]), whole.size, r.checkout
+		saved.Checkout, key = r.checkout, agentrunproto.WorkspaceChangesKey(r.claim.AccountID, r.claim.RunID)
 	}
-	key := agentrunproto.WorkspaceImageKey(r.claim.AccountID, r.claim.RunID)
 	if err := r.a.workspaces.Store.ReserveWorkspace(ctx, r.claim.AccountID, r.claim.RunID, r.claim.LeaseToken, key); err != nil {
 		return nil, err
 	}
-	return saved, putInputImage(ctx, r.a.workspaces.Storage, key, image, saved.Bytes, sum)
+	if !w.FromCheckout {
+		return saved, putInputImage(ctx, r.a.workspaces.Storage, key, s.file, w.Bytes, [sha256.Size]byte(s.hash.Sum(nil)))
+	}
+	if err := r.a.workspaces.Storage.Put(ctx, key, s.file); err != nil {
+		return nil, fmt.Errorf("store the changes: %w", err)
+	}
+	return saved, nil
 }
 
 // putInputImage stores archive as an input image.

@@ -78,7 +78,7 @@ func TestNewHandler_NodeFetchAbortSignalCancelsPersistentGuestGET(t *testing.T) 
 	}
 	pool := newGuestTransportPool(guestIP)
 	t.Cleanup(pool.closeIdleConnections)
-	inner := newHandlerWithPool(guestIP, uint16(guestPort), time.Now().Add(10*time.Second), pool)
+	inner := newHandlerWithPool(guestIP, uint16(guestPort), 10*time.Second, pool)
 	bridge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ready" {
 			select {
