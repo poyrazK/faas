@@ -772,10 +772,21 @@ converge: new sessions cannot name connectors, and running ones lose them.
 
 ## 16. Private networking
 
-ADR-20261223130000, ADR-20261225075804. Every node's vmmd, schedd, agentd and
-gatewayd-internal must run a release that carries it. apid must run one with
-the account flag `sandbox_private_networking`: an older apid opens private
-networking to every account as soon as a switch is on.
+ADR-20261223130000, ADR-20261225075804. Before turning it on:
+
+- Every node's vmmd, schedd, agentd and gatewayd-internal run a release that
+  carries it, and the agent base image of that release is staged: an older
+  guest refuses to start private access and the session fails with
+  `sandbox_private_unavailable`.
+- apid runs a release with the account flag `sandbox_private_networking`: an
+  older apid opens private networking to every account as soon as a switch is
+  on.
+- For `faas_sandbox_private_callers` only: every compute node has private TCP
+  service addresses on, `gatewayd_service_tcp_dns: true` included
+  ([private-service-tcp](../ops/private-service-tcp.md)). Without it a create
+  with `private.callers` succeeds, but the app cannot resolve
+  `<session id>.sandbox.internal`. App instances that started before then must
+  restart to resolve it.
 
 The flag is off for every account by default. Release it to the owner account
 first:
@@ -789,6 +800,7 @@ Then set `faas_sandbox_private_apps`, `faas_sandbox_private_groups`,
 `faas_sandbox_private_callers`, `faas_sandbox_private_org_apps` and
 `faas_sandbox_private_tenants` to true in
 `group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+Leave `faas_sandbox_private_callers` false until private TCP is on.
 
 Verify: create a session with `private.group` from an account without the
 flag; it answers 422 `sandbox_private_disabled`, "not on for this account".
