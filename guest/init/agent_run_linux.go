@@ -151,7 +151,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			addPartialOutputs(log, &result, req, restored)
 			return result, nil
 		}
-		outputs, err := collectAgentOutputs(agentOutputDir, req, restored, false)
+		outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, false)
 		if err != nil {
 			log.Error("agent run: collect outputs", "err", err)
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, agentrunproto.FailureInfra
@@ -235,7 +235,7 @@ func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agent
 	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
 		return
 	}
-	outputs, err := collectAgentOutputs(agentOutputDir, req, restored, true)
+	outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, true)
 	if err != nil {
 		log.Warn("agent run: collect partial outputs", "err", err)
 		return

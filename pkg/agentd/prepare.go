@@ -78,6 +78,11 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
+		// A conversation holds the files of all its turns, not only of the
+		// one that failed.
+		if claim.Continue.FromUnsuccessful && claim.ConversationID == "" {
+			env[agentrunproto.ReturnKeptOutputsEnv] = "1"
+		}
 	}
 	command = wireCommand(claim, env, command, preset, presetCommand)
 	var notes []string

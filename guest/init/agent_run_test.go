@@ -272,6 +272,51 @@ func TestCollectAgentOutputsLeavesRestoredFiles(t *testing.T) {
 	}
 }
 
+// adr: 20261223080000 amendment 1 — nobody got the files of a run that did
+// not succeed, so the run that continues it returns them, as far as they fit.
+func TestAgentOutputsWithKept(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{"a.md": "kept", "big.md": "0123456789abcdef", "gone.md": "x", "z.md": "last"} {
+		write(name, body)
+	}
+	restored, err := restoredOutputs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	write("new.md", "new")
+	for _, tc := range []struct {
+		env      string
+		maxFiles int
+		want     []string
+	}{
+		{"", 9, []string{"new.md"}},
+		{"1", 9, []string{"new.md", "a.md", "z.md"}}, // big.md does not fit in 16 bytes beside new.md
+		{"1", 2, []string{"new.md", "a.md"}},
+	} {
+		req := agentRequest() // at most 16 bytes
+		req.MaxOutputFiles, req.Env = tc.maxFiles, map[string]string{agentrunproto.ReturnKeptOutputsEnv: tc.env}
+		for _, partial := range []bool{false, true} {
+			out, err := agentOutputsWithKept(dir, req, restored, partial)
+			var got []string
+			for _, f := range out.files {
+				got = append(got, f.Name)
+			}
+			if err != nil || out.failureCode != "" || !slices.Equal(got, tc.want) {
+				t.Errorf("env %q, %d files, partial %v: %v, %q, %v; want %v", tc.env, tc.maxFiles, partial, got, out.failureCode, err, tc.want)
+			}
+		}
+	}
+}
+
 func TestAgentRunDeadline(t *testing.T) {
 	now := time.Unix(1000, 0)
 	if got := agentRunDeadline(nil, map[string]string{api.AgentRunTimeoutEnv: "90"}, now); len(got) != 1 || got[0] != "GREGALE_RUN_DEADLINE=1090" {
