@@ -178,6 +178,9 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
+	if !s.appVolumesOn() {
+		hidden = append(hidden, appVolumesCapability)
+	}
 	// ADR-20261027090013 step 14: the preset needs its published image.
 	if h == nil || h.CodeInterpreterImage == "" {
 		hidden = append(hidden, sandboxCodeInterpreterCapability)

@@ -98,6 +98,9 @@ type JobManifest struct {
 	ImageProcess bool   `json:"image_process,omitempty"`
 	User         string `json:"user,omitempty"`
 	Workdir      string `json:"workdir,omitempty"`
+	// Volumes is how many named volumes the kernel command line lists for
+	// the job (ADR-20261228093500 §4). Mirrors pkg/fcvm/job_vmm.go.
+	Volumes int `json:"volumes,omitempty"`
 }
 
 // JobInteractive holds the command until one attached session arrives on the
