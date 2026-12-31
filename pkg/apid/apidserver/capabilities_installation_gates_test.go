@@ -210,6 +210,21 @@ func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
 	}
 }
 
+// ADR-20261027090013 step 14: the code interpreter is hidden until the
+// operator names its published image.
+func TestCodeInterpreterFollowsItsImage(t *testing.T) {
+	for image, hidden := range map[string]bool{"": true, "ghcr.io/onebox-faas/sandbox-code-interpreter@sha256:ab": false} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithCodeInterpreterImage(image)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-code-interpreter"); got != hidden {
+			t.Errorf("image %q: sandbox-code-interpreter hidden = %t, want %t", image, got, hidden)
+		}
+	}
+}
+
 // Desktop runs (ADR-20261215080439 amendment 4) are hidden while apid's
 // FAAS_SANDBOX_DESKTOP_RUNS switch is off, so the CLI drops `sandbox-desktop
 // run` and the MCP server its start tool, and are listed as unavailable.
