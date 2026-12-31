@@ -177,6 +177,17 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	main := &api.AgentCheckout{Repository: "octo/api", Branch: "main"}
+	event, err := api.NewAgentEventTrigger("triage", 1, api.IssueEventSource, []string{"issue.created"}, nil, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What looks like a template in the file's inputs reaches the agent as
+	// written, with a checkout too.
+	schedule, err := api.NewAgentScheduleTrigger("triage", 1, "0 6 * * *", "", "", json.RawMessage(`{"note":"{{input.id}}"}`), main)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		trigger      api.AgentTrigger
 		source, kind string
@@ -190,6 +201,9 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 			"comment": map[string]any{"id": 9.0, "author": "ada", "request": request}}},
 		{webhook, "gregale.inbound.generic.x", "deal.won", json.RawMessage(`{"deal":{"id":7}}`), map[string]any{"event_id": "evt-1", "event_type": "deal.won",
 			"data": map[string]any{"deal": map[string]any{"id": 7.0}}}},
+		{event, api.IssueEventSource, "issue.created", json.RawMessage(`{"issue_id":"i-1"}`), map[string]any{"event_id": "evt-1", "event_type": "issue.created",
+			"event_source": api.IssueEventSource, "data": map[string]any{"issue_id": "i-1"}}},
+		{schedule, "", api.AgentTriggerSchedule, nil, map[string]any{"note": "{{input.id}}"}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			store := state.NewMemStore()
@@ -202,6 +216,9 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc.trigger.Kind == api.AgentTriggerSchedule {
+				input = tc.trigger.Workflow.Trigger.Input // as schedd admits it
+			}
 			run := &state.WorkflowRun{AppID: app.ID, WorkflowName: tc.trigger.Workflow.Name, Input: input, DefinitionSnapshot: workflow}
 			if err := store.CreateWorkflowRun(context.Background(), run); err != nil {
 				t.Fatal(err)
@@ -211,12 +228,15 @@ func TestGeneratedAgentTriggersRender(t *testing.T) {
 			if err := json.Unmarshal(a.Inputs, &inputs); err != nil || !reflect.DeepEqual(inputs, tc.inputs) {
 				t.Fatalf("inputs %s %v", a.Inputs, err)
 			}
-			if a.Agent != "triage" || !a.InputUntrusted {
+			if a.Agent != "triage" || a.InputUntrusted != (tc.trigger.Kind != api.AgentTriggerSchedule) {
 				t.Fatalf("admission %+v", a)
 			}
 			if asked := tc.kind == api.GitHubPullRequestCommentEventType; a.FollowUp != asked || asked && (a.Prompt == nil ||
 				*a.Prompt != "@ada asked this in a comment on the pull request:\n\n"+request) {
 				t.Fatalf("follow up %v, prompt %v", a.FollowUp, a.Prompt)
+			}
+			if fixed := tc.trigger.Kind == api.AgentTriggerSchedule || tc.trigger.Kind == api.AgentTriggerEvent; fixed && (a.Checkout == nil || a.Checkout.Branch != "main" || a.Checkout.Commit != "") {
+				t.Fatalf("checkout %+v", a.Checkout)
 			}
 			if github := tc.trigger.Kind == api.AgentTriggerGitHub; github != (a.GitHub != nil) || github && (a.GitHub.Number != 42 || a.Checkout.Commit != head) {
 				t.Fatalf("github %+v checkout %+v", a.GitHub, a.Checkout)

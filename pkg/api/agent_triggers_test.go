@@ -53,6 +53,75 @@ func TestAgentTriggerWorkflows(t *testing.T) {
 	}
 }
 
+// adr: 20261231160000 — filters on a pull request become one event filter.
+func TestAgentPullRequestFilter(t *testing.T) {
+	only := api.AgentPullRequestFilter{Branches: []string{"main", "release/*"}, Labels: []string{"security"}, Authors: []string{"dependabot[bot]"}, SkipDrafts: true}
+	pull, err := api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, only)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(pull.Workflow.Trigger.Filter); got != `{"data":{"pull_request":{"author":{"$or":["dependabot[bot]"]},`+
+		`"base":{"ref":{"$or":["main",{"$prefix":"release/"}]}},"draft":false,"fork":false,"labels":{"$has":{"$or":["security"]}}},"repository":{"full_name":"acme/shop"}}}` {
+		t.Errorf("filter %s", got)
+	}
+	comment, err := api.NewAgentCommentTrigger("triage", 1, "acme/shop", api.AgentPullRequestFilter{Labels: []string{"ai"}})
+	if err != nil || string(comment.Workflow.Trigger.Filter) != `{"data":{"comment":{"agent":"triage"},"pull_request":{"fork":false,"labels":{"$has":{"$or":["ai"]}}},"repository":{"full_name":"acme/shop"}}}` {
+		t.Errorf("comment %v %s", err, comment.Workflow.Trigger.Filter)
+	}
+	for name, bad := range map[string]api.AgentPullRequestFilter{
+		"empty list": {Branches: []string{}}, "bare star": {Branches: []string{"*"}}, "inner star": {Branches: []string{"a*b"}},
+		"blank label": {Labels: []string{" "}}, "too many": {Authors: make([]string, api.AgentTriggerFilterValuesMax+1)},
+	} {
+		if _, err := api.NewAgentPullRequestTrigger("triage", 1, "acme/shop", []string{"opened"}, bad); err == nil {
+			t.Errorf("%s is accepted", name)
+		}
+	}
+}
+
+// adr: 20261231160000 — an event of the account's bus starts the agent.
+func TestAgentEventTrigger(t *testing.T) {
+	checkout := &api.AgentCheckout{Repository: "acme/shop", Branch: "main"}
+	filter := json.RawMessage(`{"data":{"level":"error"}}`)
+	trigger, err := api.NewAgentEventTrigger("fixer", 2, api.IssueEventSource, []string{"issue.created", "issue.regressed"}, filter, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := trigger.Workflow
+	if w.Name != "gregale.agent.fixer.event-2" || w.Trigger.Source != api.IssueEventSource || string(w.Trigger.Filter) != string(filter) ||
+		!slices.Equal(trigger.EventTypes, []string{"issue.created", "issue.regressed"}) {
+		t.Errorf("trigger %+v of %+v", trigger, w.Trigger)
+	}
+	if got := string(w.Steps[0].Input); got != `{"checkout":{"branch":"main","repository":"acme/shop"},"input_untrusted":true,`+
+		`"inputs":{"data":"{{input.data}}","event_id":"{{input.id}}","event_source":"{{input.source}}","event_type":"{{input.type}}"}}` {
+		t.Errorf("input %s", got)
+	}
+	if _, err := api.ValidateWorkflowDAG(w, api.PlanHobby); err != nil {
+		t.Error(err)
+	}
+	if _, err := api.NewAgentEventTrigger("fixer", 1, "shop.orders", nil, nil, nil); err != nil {
+		t.Errorf("the customer's own source: %v", err)
+	}
+	for _, source := range []string{"", "*", "gregale.*", "shop.*", api.GitHubEventSource, "gregale.inbound.crm", "gregale.nothing"} {
+		if _, err := api.NewAgentEventTrigger("fixer", 1, source, nil, nil, nil); err == nil {
+			t.Errorf("source %q is accepted", source)
+		}
+	}
+	if _, err := api.NewAgentEventTrigger("fixer", 1, api.IssueEventSource, nil, json.RawMessage(`{"data":{"$regex":"x"}}`), nil); err == nil {
+		t.Error("an unknown filter operator is accepted")
+	}
+}
+
+func TestParseAgentCheckoutBranch(t *testing.T) {
+	if got, err := api.ParseAgentCheckoutBranch("acme/shop@release/2.1"); err != nil || got.Repository != "acme/shop" || got.Branch != "release/2.1" {
+		t.Errorf("checkout %+v %v", got, err)
+	}
+	for _, bad := range []string{"", "acme/shop", "acme/shop@", "acme@main", "acme/shop@a..b", "acme/shop@-x", "acme/shop@{{input}}", "acme/shop@a b", "acme/..@main", "acme/shop@x.lock"} {
+		if _, err := api.ParseAgentCheckoutBranch(bad); err == nil {
+			t.Errorf("%q is accepted", bad)
+		}
+	}
+}
+
 // adr: 20261229103500 §4 — only Gregale writes a step that starts a team.
 func TestAgentTeamTrigger(t *testing.T) {
 	base, err := api.NewAgentWebhookTrigger("notes", 2, "crm", nil, nil)

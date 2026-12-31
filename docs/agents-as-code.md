@@ -133,9 +133,76 @@ uses it instead of its own, and it does not start in a container.
 | `github: pull_request` | for the `actions` of a `repository`; not for forks, unless `forks: true` |
 | `github: comment` | when someone writes `@gregale <agent> <request>` on a pull request of a `repository` |
 | `webhook: crm-events` | for events of one of the app's inbound endpoints |
+| `event: gregale.issues` | for events of one source of your account's event bus |
 
 Only production releases have triggers. A pull request preview gets the new
 version of the agent, but no trigger starts it.
+
+### Give a run your code
+
+```yaml
+    triggers:
+      - schedule: "0 3 * * *"
+        checkout: acme/shop@main
+```
+
+The run gets the branch's newest commit, unpacked at `/input/repo`. The commit
+is fixed when the run starts, so all runs of a [fan-out](#try-a-task-several-times)
+work on the same code. With `deliver: [{ type: github_pull_request }]` the agent
+opens its pull request against that branch.
+
+`checkout` works with `schedule`, `webhook` and `event`. A `github` trigger
+checks out the pull request itself. If the branch does not exist, the run fails
+with `checkout_failed`.
+
+### Choose which pull requests start a run
+
+```yaml
+      - github: pull_request
+        repository: acme/shop
+        actions: [opened, synchronize]
+        branches: [main, "release/*"]     # the branch it will be merged into
+        labels: [needs-review, security]
+        authors: ["dependabot[bot]"]
+        skip_drafts: true
+```
+
+Every list needs one value that matches. A pull request that does not match
+starts nothing and costs nothing. `github: comment` takes the same fields.
+
+- `*` works at the end of a branch name only.
+- Labels and authors must be spelled as on GitHub.
+- Adding a label starts nothing by itself. The labels count when one of the
+  `actions` happens.
+
+### Start on an event
+
+```yaml
+      - event: gregale.issues
+        events: [issue.created, issue.regressed]
+        checkout: acme/shop@main
+      - event: shop.orders                # published by your own code
+        events: [order.*]
+        filter: { data: { total: { $gt: 1000 } } }
+```
+
+The run's inputs are `event_id`, `event_source`, `event_type` and `data`. Treat
+`data` as text a stranger may have written.
+
+| Source | For example |
+|---|---|
+| `gregale.issues` | a new error in your app |
+| `gregale.deployments`, `gregale.builds` | a failed deploy or build |
+| `gregale.alerts`, `gregale.budgets` | an alert that opened, a budget that is nearly used |
+| `gregale.storage` | a file added to a bucket |
+| `gregale.jobs`, `gregale.postgres`, `gregale.domains`, `gregale.secrets` | a finished job, a certificate that failed |
+| `gregale.customers`, `gregale.product`, `gregale.analytics`, `gregale.email` | a customer who joins a cohort, a bounced email |
+
+`filter` has the same rules as an [event subscription](events.md). Name one
+source per trigger; `*` is refused there.
+
+An agent that also delivers to a bucket needs a `$prefix` filter on `data.key`
+that its own files do not match. Otherwise it would start itself again.
 
 ### Ask an agent in a comment
 

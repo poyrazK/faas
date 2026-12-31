@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -452,6 +453,34 @@ func TestAdmitCheckout(t *testing.T) {
 	claim, found, err := s.ClaimRun(ctx, "agentd-1", "tok-1", ttl, maxLive(5))
 	if err != nil || !found || claim.Checkout == nil || claim.Checkout.Repository != "acme/app" {
 		t.Fatalf("claim %+v %v %v", claim, found, err)
+	}
+}
+
+// adr: 20261231160000 §1 — only the holder of a starting run's lease fixes
+// its commit, once.
+func TestPinCheckout(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	head, later := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id, sealed_at) VALUES ($1, 7, now())`, account); err != nil {
+		t.Fatal(err)
+	}
+	run := admit(t, s, agents.Admission{Checkout: &agents.Checkout{Repository: "acme/app", Branch: "main"}})
+	claim, found, err := s.ClaimRun(ctx, "agentd-1", "tok-1", ttl, maxLive(5))
+	if err != nil || !found || claim.Checkout == nil || claim.Checkout.Branch != "main" || claim.Checkout.Commit != "" {
+		t.Fatalf("claim %+v %v %v", claim.Checkout, found, err)
+	}
+	if _, err := s.PinCheckout(ctx, run.ID, "tok-2", head); !errors.Is(err, agents.ErrLeaseLost) {
+		t.Fatalf("another replica: %v", err)
+	}
+	if got, err := s.PinCheckout(ctx, run.ID, "tok-1", head); err != nil || got != head {
+		t.Fatalf("pin %q %v", got, err)
+	}
+	if _, err := s.PinCheckout(ctx, run.ID, "tok-1", later); !errors.Is(err, agents.ErrLeaseLost) {
+		t.Fatalf("second pin: %v", err)
+	}
+	if got := runState(t, s, run.ID); got.Checkout.Commit != head || got.Checkout.Branch != "main" {
+		t.Fatalf("run %+v", got.Checkout)
 	}
 }
 

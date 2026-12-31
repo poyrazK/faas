@@ -378,6 +378,14 @@ subscriptions in place. Update `gregale.yaml` to the new name.
 Numbers in filters are kept exactly, so a filter
 on an integer ID larger than 2^53 matches only that ID.
 
+Besides `$eq`, `$prefix`, `$suffix`, `$gt`, `$gte`, `$lt` and `$lte`, a filter
+can use `$or`, which takes a list of alternatives, and `$has`, which matches a
+list with an element that matches:
+
+```json
+{ "data": { "region": { "$or": ["eu", { "$prefix": "us-" }] }, "tags": { "$has": "vip" } } }
+```
+
 ### Filter limits
 
 Each event is stored with a copy of the filter of every subscription that may

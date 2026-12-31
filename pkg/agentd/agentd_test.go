@@ -919,6 +919,33 @@ func TestRunWithCheckout(t *testing.T) {
 	}
 }
 
+// adr: 20261231160000 §1 — a run that names a branch gets the branch's head
+// when it starts, and fails at once when the repository has no such branch.
+func TestRunWithABranchCheckout(t *testing.T) {
+	_, store := openStore(t)
+	source := &fakeSource{archive: repoArchive(t)}
+	c, _ := checkouts(t, source)
+	for _, tc := range []struct{ script, branch, state, code string }{
+		{"ok", "gone", agentstore.StateFailed, "checkout_failed"}, {"ok-checkout", "main", agentstore.StateSucceeded, ""},
+	} {
+		fake := &fakeSchedd{}
+		id := queueRunWith(t, store, tc.script, &agentstore.Checkout{Repository: "acme/app", Branch: tc.branch})
+		if run := runState(t, store, id); run.Checkout == nil || run.Checkout.Commit != "" || run.Checkout.Branch != tc.branch {
+			t.Fatalf("queued %+v", run.Checkout)
+		}
+		if claimed, err := newAgentd(t, store, fake).WithCheckouts(c).ClaimOnce(context.Background()); err != nil || !claimed {
+			t.Fatalf("claim %v %v", claimed, err)
+		}
+		run := runState(t, store, id)
+		if run.State != tc.state || run.OutcomeCode != tc.code {
+			t.Fatalf("%s: run %+v", tc.branch, run)
+		}
+		if tc.state == agentstore.StateSucceeded && (run.Checkout.Commit != commit || run.Checkout.Branch != "main" || fake.run.Checkout == nil || source.calls != 1) {
+			t.Fatalf("checkout %+v, fetches %d", run.Checkout, source.calls)
+		}
+	}
+}
+
 // An explanation whose source can never be fetched goes on with the issue's
 // evidence; one whose issue was deleted while it waited never boots.
 func TestIssueExplanationWithoutSourceOrIssue(t *testing.T) {
