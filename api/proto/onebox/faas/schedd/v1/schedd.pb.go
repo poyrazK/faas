@@ -5529,7 +5529,11 @@ type SandboxRunDesktopAction struct {
 	Triple bool `protobuf:"varint,17,opt,name=triple,proto3" json:"triple,omitempty"`
 	// steps are a desktop_steps action's steps, in order (ADR-20261124075005
 	// amendment 23); settle_ms is the last step's wait before the screenshot.
-	Steps         []*SandboxRunDesktopStep `protobuf:"bytes,18,rep,name=steps,proto3" json:"steps,omitempty"`
+	Steps []*SandboxRunDesktopStep `protobuf:"bytes,18,rep,name=steps,proto3" json:"steps,omitempty"`
+	// until_quiet has a desktop_wait step end once the screen has stopped
+	// changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+	// older than the field pauses for all of settle_ms.
+	UntilQuiet    bool `protobuf:"varint,19,opt,name=until_quiet,json=untilQuiet,proto3" json:"until_quiet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5688,6 +5692,13 @@ func (x *SandboxRunDesktopAction) GetSteps() []*SandboxRunDesktopStep {
 		return x.Steps
 	}
 	return nil
+}
+
+func (x *SandboxRunDesktopAction) GetUntilQuiet() bool {
+	if x != nil {
+		return x.UntilQuiet
+	}
+	return false
 }
 
 // SandboxRunDesktopStep is one step of a desktop_steps action: a step kind,
@@ -15022,7 +15033,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"errorsOnly\x12\x14\n" +
 	"\x05level\x18\x05 \x01(\tR\x05level\x12\x14\n" +
 	"\x05entry\x18\x06 \x01(\x03R\x05entry\x12\x12\n" +
-	"\x04path\x18\a \x01(\tR\x04path\"\xe1\x03\n" +
+	"\x04path\x18\a \x01(\tR\x04path\"\x82\x04\n" +
 	"\x17SandboxRunDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -15042,7 +15053,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
 	"\x05scope\x18\x10 \x01(\tR\x05scope\x12\x16\n" +
 	"\x06triple\x18\x11 \x01(\bR\x06triple\x12B\n" +
-	"\x05steps\x18\x12 \x03(\v2,.onebox.faas.schedd.v1.SandboxRunDesktopStepR\x05steps\"\xa7\x01\n" +
+	"\x05steps\x18\x12 \x03(\v2,.onebox.faas.schedd.v1.SandboxRunDesktopStepR\x05steps\x12\x1f\n" +
+	"\vuntil_quiet\x18\x13 \x01(\bR\n" +
+	"untilQuiet\"\xa7\x01\n" +
 	"\x15SandboxRunDesktopStep\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +

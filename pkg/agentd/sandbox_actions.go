@@ -354,7 +354,7 @@ func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopA
 			if st.Kind == api.SandboxDesktopStepWait {
 				// ADR-20261215080439 amendment 5: settle_ms carries the pause.
 				d.Steps = append(d.Steps, &scheddpb.SandboxRunDesktopStep{Kind: st.Kind,
-					Desktop: &scheddpb.SandboxRunDesktopAction{SettleMs: int32(st.WaitMS)}}) //nolint:gosec // G115: validated wait.
+					Desktop: &scheddpb.SandboxRunDesktopAction{SettleMs: int32(st.WaitMS), UntilQuiet: st.UntilQuiet}}) //nolint:gosec // G115: validated wait.
 				continue
 			}
 			step := desktopActionFrame(agentstore.SandboxAction{Kind: st.Kind, Args: st.Args()})

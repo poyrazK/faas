@@ -144,6 +144,14 @@ SETTLE_BEFORE_TIMEOUT_S = 0.2
 # and every action but a launch draw within 450 ms. A click or drag can start
 # something slower (a menu, a dialog, a page), so it gets the longer wait.
 SETTLE_POINTER_IDLE_S = {"click": 0.45, "click-text": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
+# wait-quiet, a computer-use run's wait before its screenshot
+# (ADR-20261215080439 amendment 11): it ends when the screen has not changed
+# for WAIT_QUIET_S, after WAIT_QUIET_LEAST_S at least. A blinking text cursor
+# changes about every 0.5 s and a loading page's spinner every 0.04 s, so the
+# first ends the wait and the second does not.
+WAIT_QUIET_S = 0.4
+WAIT_QUIET_LEAST_S = 0.8
+WAIT_QUIET_MAX_MS = 30000
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text", "choose-file",
@@ -2288,7 +2296,8 @@ class Parser(argparse.ArgumentParser):
 # command itself, as before.
 SERVER_SOCKET = "gregale-desktop.sock"
 SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
-                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text", "choose-file"}
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text", "choose-file",
+                   "wait-quiet"}
 SERVER_REQUEST_MAX = 1 << 20
 SERVER_REQUEST_TIMEOUT_S = 2.0
 
@@ -2545,6 +2554,8 @@ def parser():
     s.add_argument("--action-id")
     s.add_argument("--wait", action="store_true")
     s.add_argument("command", nargs=argparse.REMAINDER)
+    s = sub.add_parser("wait-quiet")
+    s.add_argument("--max-ms", type=int, required=True)
     s = sub.add_parser("record-on")
     s.add_argument("flags", nargs=argparse.REMAINDER)
     s = sub.add_parser("recording-take")
@@ -2641,7 +2652,8 @@ def screen_crc(timeout):
             scr.sock.close()
 
 
-def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, opened=None):
+def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, opened=None,
+           quiet=SETTLE_QUIET_S, least=0.0):
     """Waits for the screen to settle after an action, bound seconds at most,
     and returns the last frame it read (x_capture_raw's bytes), or None when
     it read none. before is the screen's CRC32 from before the action, when
@@ -2653,6 +2665,8 @@ def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, op
     that prints late, a dialog that opens after a moment) is still in the
     screenshot; with idle (amendment 16) it waits idle seconds at most for
     that first change. A screen that keeps changing gets the whole bound.
+    quiet is how long the screen must hold still, and least how long the wait
+    takes at any rate (wait-quiet).
     opened(scr) is called once the screen is open, before the first read.
     When the screen cannot be read, for any reason, it waits out the bound; a
     stuck X server costs no more than the bound."""
@@ -2676,7 +2690,7 @@ def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, op
             changed = now()
         while True:
             t = now()
-            if t >= deadline or (changed is not None and t - changed >= SETTLE_QUIET_S):
+            if t >= deadline or (changed is not None and t - changed >= quiet and t - start >= least):
                 return raw
             if changed is None and idle is not None and t - start >= idle:
                 return raw
@@ -2693,6 +2707,14 @@ def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, op
     finally:
         if scr is not None:
             scr.sock.close()
+
+
+def cmd_wait_quiet(args):
+    """Waits until the screen has stopped changing, max-ms at most. A screen
+    that cannot be read waits out max-ms."""
+    if not 0 <= args.max_ms <= WAIT_QUIET_MAX_MS:
+        raise UsageError(f"max-ms must be 0-{WAIT_QUIET_MAX_MS}; got {args.max_ms}")
+    settle(args.max_ms / 1000, idle=WAIT_QUIET_LEAST_S, quiet=WAIT_QUIET_S, least=WAIT_QUIET_LEAST_S)
 
 
 class SettledImage:
@@ -3304,7 +3326,7 @@ INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"
 COMMANDS = {
     "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
     "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
-    "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
+    "act": cmd_act, "wait-quiet": cmd_wait_quiet, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
     "view": cmd_view, "tree": cmd_tree, "element": cmd_element, "find-text": cmd_find_text, "click-text": cmd_click_text,
     "choose-file": cmd_choose_file, "request-help": cmd_request_help, "help-status": cmd_help_status,

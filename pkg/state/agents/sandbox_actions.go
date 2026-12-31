@@ -149,6 +149,9 @@ type SandboxDesktopStep struct {
 	ElementAction string   `json:"element_action,omitempty"`
 	// WaitMS is how long an api.SandboxDesktopStepWait step pauses.
 	WaitMS int `json:"wait_ms,omitempty"`
+	// UntilQuiet ends that pause early once the screen has stopped changing
+	// (ADR-20261215080439 amendment 11).
+	UntilQuiet bool `json:"until_quiet,omitempty"`
 }
 
 // Args is the step's fields as a desktop action's.

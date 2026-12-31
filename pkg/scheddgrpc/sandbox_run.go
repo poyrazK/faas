@@ -350,7 +350,8 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 	}
 	out := &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
 		Button: d.GetButton(), Double: d.GetDouble(), Triple: d.GetTriple(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
-		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
+		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope(),
+		UntilQuiet: d.GetUntilQuiet()}
 	// A desktop_steps action's steps (ADR-20261124075005 amendment 23); a
 	// step's own steps are dropped, as vmmd refuses them.
 	for _, st := range d.GetSteps() {

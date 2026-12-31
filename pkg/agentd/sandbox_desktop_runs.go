@@ -231,6 +231,9 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 		}
 		if s.scfg.DesktopRunSteps && !browser {
 			if g, ok := planDesktopRunGroup(uses, i, answered, w, h, s.scfg.DesktopRunWaitSteps); ok {
+				if s.scfg.DesktopRunQuietWaits {
+					g.untilQuiet()
+				}
 				group := s.runDesktopRunGroup(ctx, work, uses, g)
 				if group == nil {
 					return

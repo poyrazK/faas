@@ -1606,3 +1606,6 @@ var (
 	AgentTriggerOutcome   = agentTriggerOutcome
 	AgentAdmissionFailure = agentAdmissionFailure
 )
+
+// DesktopActionToVMMD is a desktop action's fields on vmmd's stream.
+var DesktopActionToVMMD = desktopActionToVMMD

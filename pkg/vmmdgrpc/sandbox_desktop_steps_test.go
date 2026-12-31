@@ -7,6 +7,7 @@ package vmmdgrpc_test
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -328,5 +329,54 @@ func TestDesktopStepsWait(t *testing.T) {
 	}, stepsAction(0, click, waitStep(int32(api.SandboxDesktopStepsWaitMaxMS)), waitStep(1), enter))
 	if !strings.Contains(over.GetActionDone().GetError(), "wait at most") {
 		t.Errorf("waits past the cap: %+v", over.GetActionDone())
+	}
+}
+
+// adr: 20261215080439 amendment 11 — a wait step that ends once the screen
+// is quiet asks the guest; a guest that cannot answer costs the whole wait,
+// never the action, and a short wait is slept through.
+func TestDesktopStepsWaitUntilQuiet(t *testing.T) {
+	quiet := func(ms int32) *vmmdpb.RunSandboxDesktopStep {
+		st := waitStep(ms)
+		st.Desktop.UntilQuiet = true
+		return st
+	}
+	for _, tc := range []struct {
+		name  string
+		step  *vmmdpb.RunSandboxDesktopStep
+		guest fcvm.SandboxTaskResult
+		err   error
+		asks  bool
+		full  bool
+	}{
+		{"the guest ends it", quiet(1_200), fcvm.SandboxTaskResult{}, nil, true, false},
+		{"an older image", quiet(1_200), fcvm.SandboxTaskResult{ExitCode: 2, Stderr: []byte("invalid choice")}, nil, true, true},
+		{"the guest runs out of time", quiet(1_200), fcvm.SandboxTaskResult{TimedOut: true}, nil, true, true},
+		{"the guest cannot be reached", quiet(1_200), fcvm.SandboxTaskResult{}, errors.New("no guest"), true, true},
+		{"a short wait", quiet(1_000), fcvm.SandboxTaskResult{}, nil, false, true},
+		{"a fixed wait", waitStep(1_200), fcvm.SandboxTaskResult{}, nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			began := time.Now()
+			done, answer := stepsEnd(t, vmmdgrpc.RunDesktopSteps(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+				if argv[1] != "wait-quiet" {
+					return fcvm.SandboxTaskResult{}, nil
+				}
+				asked++
+				if !slices.Equal(argv, []string{"gregale-desktop", "wait-quiet", "--max-ms", "1200"}) {
+					t.Errorf("asked %v", argv)
+				}
+				return tc.guest, tc.err
+			}, stepsAction(0, click, tc.step)))
+			took := time.Since(began)
+			if done.GetExitCode() != 0 || answer.StepsDone != 2 || (asked == 1) != tc.asks {
+				t.Errorf("end %+v, answer %+v, asked %d", done, answer, asked)
+			}
+			if ms := time.Duration(tc.step.Desktop.SettleMs) * time.Millisecond; tc.full != (took >= ms) {
+				t.Errorf("took %s of %s", took, ms)
+			}
+		})
 	}
 }

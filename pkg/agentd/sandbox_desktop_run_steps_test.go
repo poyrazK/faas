@@ -191,3 +191,35 @@ func TestDesktopRunGroupPlanWaits(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261215080439 amendment 11 — only the wait right before the
+// screenshot ends once the screen is quiet.
+func TestDesktopRunGroupQuietWaits(t *testing.T) {
+	click := use("c", "left_click", `{"coordinate":[10,10]}`)
+	typ := use("t", "type", `{"text":"hello"}`)
+	shot := use("s", "screenshot", "")
+	wait := use("w", "wait", `{"duration":3}`)
+	for _, tc := range []struct {
+		name  string
+		uses  []desktoprun.ToolUse
+		quiet []bool
+	}{
+		{"before a screenshot", []desktoprun.ToolUse{click, wait, shot}, []bool{false, true}},
+		{"at the end of the turn", []desktoprun.ToolUse{click, wait}, []bool{false, true}},
+		{"only the last of several", []desktoprun.ToolUse{click, wait, typ, wait, shot}, []bool{false, false, false, true}},
+		{"between steps", []desktoprun.ToolUse{click, wait, typ, shot}, []bool{false, false, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []bool
+			for _, st := range agentd.DesktopRunGroupQuiet(tc.uses, 1280, 800) {
+				got = append(got, st.UntilQuiet)
+				if st.UntilQuiet && st.WaitMS != 3000 {
+					t.Errorf("the wait lost its time: %+v", st)
+				}
+			}
+			if !slices.Equal(got, tc.quiet) {
+				t.Errorf("until quiet = %v, want %v", got, tc.quiet)
+			}
+		})
+	}
+}

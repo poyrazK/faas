@@ -840,6 +840,47 @@ class Act(unittest.TestCase):
         waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S["move"])
         self.assertGreaterEqual(waited, 0.2 + gd.SETTLE_QUIET_S)
 
+    def wait_quiet(self, max_ms, changes):
+        """The seconds wait-quiet takes on a fake clock when the screen
+        changes at changes, seconds from its start."""
+        clock = [0.0]
+        settle = gd.settle
+
+        def sleep(d):
+            clock[0] += d
+
+        gd.settle = lambda bound, **kw: settle(bound, now=lambda: clock[0], sleep=sleep, **kw,
+                                               capture=lambda: b"%d" % sum(1 for c in changes if c <= clock[0]))
+        try:
+            self.assertEqual(gd.main(["wait-quiet", "--max-ms", str(max_ms)]), 0)
+        finally:
+            gd.settle = settle
+        return clock[0]
+
+    def test_wait_quiet(self):
+        # ADR-20261215080439 amendment 11.
+        slack = 3 * gd.SETTLE_POLL_S
+        for name, changes, want in (
+                ("a still screen", [], gd.WAIT_QUIET_LEAST_S),
+                ("a change at once", [0.1], gd.WAIT_QUIET_LEAST_S),
+                ("a change late in the least time", [0.7], 0.7 + gd.WAIT_QUIET_S),
+                ("a page that loads for 3 s", [i * 0.04 for i in range(76)], 3.0 + gd.WAIT_QUIET_S),
+                ("a blinking text cursor", [0.3 + i * 0.5 for i in range(20)], 1.2),
+                ("a screen that never holds still", [i * 0.1 for i in range(100)], 5.0)):
+            with self.subTest(name):
+                waited = self.wait_quiet(5000, changes)
+                self.assertGreaterEqual(waited, want - 1e-6)
+                self.assertLess(waited, want + slack)
+        self.assertAlmostEqual(self.wait_quiet(300, []), 0.3, places=6)
+
+    def test_wait_quiet_without_the_x_server_waits_it_all(self):
+        self.assertEqual(gd.main(["wait-quiet", "--max-ms", "3000"]), 0)
+        self.assertEqual(self.ran, [["sleep", 3.0]])
+
+    def test_wait_quiet_bounds_its_time(self):
+        for ms in ("-1", "30001"):
+            self.assertEqual(gd.main(["wait-quiet", "--max-ms", ms]), 2)
+
     def test_settle_answers_its_last_frame(self):
         clock, frames = [0.0], [b"a", b"b", b"c"]
 
