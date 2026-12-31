@@ -46,6 +46,10 @@ func TestCutAIStreamSettlesAtTheAnswerReceived(t *testing.T) {
 			start, 125, 32000},
 		{"gpt-4o", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-4o", `"n":1`,
 			repeatEvent(chat("gpt-4o"), 50), 0, 500},
+		{"a background response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"background":true,"max_output_tokens":9000`,
+			repeatEvent(`{"type":"response.output_text.delta","delta":"`+cutText+`"}`, 50), 0, 9000},
+		{"a response", api.OutboundAIProviderOpenAI, "/v1/responses", "gpt-4o", `"max_output_tokens":9000`,
+			repeatEvent(`{"type":"response.output_text.delta","delta":"`+cutText+`"}`, 50), 0, 500},
 		{"a model that may think", api.OutboundAIProviderOpenAI, "/v1/chat/completions", "gpt-5", `"max_completion_tokens":9000`,
 			repeatEvent(chat("gpt-5"), 50), 0, 9000},
 	} {
@@ -118,7 +122,19 @@ func TestCutAIUsage(t *testing.T) {
 	}{
 		{"Claude finished", aiFormatAnthropic, []string{claudeStart, claudeText, `{"type":"message_delta","delta":{},"usage":{"output_tokens":9}}`}, false, -1},
 		{"Claude tool call", aiFormatAnthropic, []string{claudeStart, `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"run"}}`,
-			`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"` + cutText + `"}}`}, false, 11},
+			`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"` + cutText + `"}}`,
+			`{"type":"content_block_stop","index":0}`}, false, 11},
+		{"Claude still writing a tool call", aiFormatAnthropic, []string{claudeStart, claudeText,
+			`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"write_file"}}`}, false, reserved},
+		{"Bedrock converse tool call", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`,
+			`{"contentBlockIndex":0,"delta":{"toolUse":{"input":"` + cutText + `"}}}`, `{"contentBlockIndex":0}`}, false, 11},
+		{"Bedrock converse still writing a tool call", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"t","name":"run"}}}`}, false, -1},
+		{"Bedrock invoke exception at once", aiFormatBedrockInvoke, append(awsChunk(claudeStart), "exception"), true, 1},
+		{"Bedrock converse exception", aiFormatBedrockConverse, []string{`{"contentBlockIndex":0,"delta":{"text":"` + cutText + `"}}`, "exception"}, true, 10},
+		{"another Bedrock model's exception", aiFormatBedrockInvoke, append(awsChunk(`{"generation":"text"}`), "exception"), true, -1},
+		{"Responses error", aiFormatOpenAI, []string{responsesText, `{"type":"error","code":"server_error","message":"failed","param":null}`}, true, 10},
+		{"older function call, then an error", aiFormatOpenAI, []string{`{"model":"gpt-4o","choices":[{"delta":{"function_call":{"arguments":"` + cutText + `"}}}]}`, `{"error":{}}`}, true, 10},
+		{"Gemini error without usage", aiFormatGemini, []string{`{"candidates":[{"content":{"parts":[{"text":"x"}]}}]}`, `{"error":{"code":500}}`}, true, -1},
 		{"Claude web search", aiFormatAnthropic, []string{claudeStart, `{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","name":"web_search"}}`, claudeText}, false, reserved},
 		{"Claude overloaded at once", aiFormatAnthropic, []string{claudeStart, `{"type":"error","error":{"type":"overloaded_error"}}`}, true, 1},
 		{"Claude closed without usage", aiFormatAnthropic, []string{claudeStart, claudeText}, true, 10},
@@ -135,11 +151,18 @@ func TestCutAIUsage(t *testing.T) {
 		{"nothing", aiFormatAnthropic, nil, false, -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := newAIUsageObserverFormat(tc.format, "text/event-stream", nil)
+			contentType := "text/event-stream"
+			if tc.format == aiFormatBedrockInvoke || tc.format == aiFormatBedrockConverse {
+				contentType = awsEventStreamMediaType
+			}
+			o := newAIUsageObserverFormat(tc.format, contentType, nil)
 			for _, event := range tc.events {
 				if tc.format == aiFormatBedrockInvoke || tc.format == aiFormatBedrockConverse {
-					o.mode = aiBodyAWSEventStream
-					o.applyAWSEventPayload([]byte(event))
+					headers, payload := awsEventStreamStringHeader(":message-type", "event"), event
+					if event == "exception" {
+						headers, payload = awsEventStreamStringHeader(":message-type", "exception"), `{"message":"throttled"}`
+					}
+					_, _ = o.Write(encodeAWSEventMessage(headers, []byte(payload)))
 					continue
 				}
 				_, _ = o.Write([]byte(cutEvents(event)))
@@ -158,5 +181,17 @@ func TestCutAIUsage(t *testing.T) {
 				t.Fatalf("estimated %+v, want %d output tokens", usage, tc.output)
 			}
 		})
+	}
+}
+
+// A search model has searched by the time it answers.
+func TestCutAIUsageKeepsTheSearchFee(t *testing.T) {
+	o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", nil)
+	o.chatSearch = true
+	_, _ = o.Write([]byte(cutEvents(`{"model":"gpt-4o-search-preview","choices":[{"delta":{"content":"a"}}]}`)))
+	usage, cut := o.cutAIUsage(aiSettlement{status: http.StatusOK, billable: true,
+		reserve: aiReservation{estimate: AIUsage{InputTokens: 40, OutputTokens: 5000, WebSearches: 1}}}, o.Finish())
+	if !cut || usage.OutputTokens != 1 || usage.WebSearches != 1 {
+		t.Fatalf("settled at %+v, estimated %v; want one token and one search", usage, cut)
 	}
 }

@@ -1169,6 +1169,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settlement.videoSeconds, settlement.videoResolution = aiPlan.facts.videoSeconds, aiPlan.facts.videoResolution
 			settlement.codeGB = aiPlan.facts.tools.codeGB
 			settlement.requestModel = aiPlan.facts.model
+			settlement.outlivesCaller = aiPlan.facts.background || aiPlan.bodyUnread
 		}
 		return settlement
 	}

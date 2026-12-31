@@ -28,11 +28,16 @@ streamed before the caller left:
    one, or else the reservation's.
 2. **It settles at the reserved output when the stream does not show
    everything billed:** nothing arrived yet; the model thought (Claude shows
-   only a summary of it); the provider ran a tool; or a Chat Completions model
-   may think, which that stream does not say. Only the `gpt-4`, `gpt-3.5` and
-   `chatgpt-4o` families count as not thinking.
+   only a summary of it); Claude was still writing a tool call, whose
+   arguments it sends late; the provider ran a tool; the provider finishes the
+   call after the caller leaves (a Responses call with `background`, or a body
+   too large to tell); or a Chat Completions model may think, which that stream
+   does not say. Only the `gpt-4`, `gpt-3.5` and `chatgpt-4o` families count as
+   not thinking.
 3. **A stream the provider ends with an error before any text** settles
-   without output, unless rule 2 says it may have thought.
+   without output, unless rule 2 says it may have thought. This holds only for
+   formats whose text the gateway reads; Gemini and the other Bedrock models
+   keep the reservation. A search model keeps its search fee in every case.
 4. These calls keep the outcome `unknown`, and the span attribute
    `gregale.ai.usage_estimated`.
 

@@ -221,9 +221,10 @@ provider may still bill it.
 
 A streamed answer that is cut before the provider reports its usage counts at
 an estimate of the text you received, never above the call's output ceiling.
-If no text arrived yet, or the model may have been thinking or running a
-provider tool, the call counts at its full output ceiling. Set `max_tokens`
-to limit what a cut call can count.
+If no text arrived yet, or the model may have been thinking, writing a tool
+call or running a provider tool, the call counts at its full output ceiling.
+So does a Responses call with `background`, which the provider finishes
+without you. Set `max_tokens` to limit what a cut call can count.
 
 ## Caps and policies
 

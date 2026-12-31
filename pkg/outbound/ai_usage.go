@@ -1030,6 +1030,7 @@ func newAIUsageObserverFormat(format aiWireFormat, contentType string, now func(
 	case mediaType == awsEventStreamMediaType:
 		o.mode = aiBodyAWSEventStream
 		o.frames.onPayload = o.applyAWSEventPayload
+		o.frames.onMessage = o.noteAWSMessage
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		o.mode = aiBodyJSON
 	}
@@ -1091,6 +1092,9 @@ func (o *aiUsageObserver) Write(p []byte) (int, error) {
 		o.writeEventStream(p)
 	case aiBodyAWSEventStream:
 		o.frames.write(p)
+		if o.frames.skip > 0 {
+			o.answer.hidden = true // What a skipped event held is not known.
+		}
 	}
 	return len(p), nil
 }
@@ -1223,7 +1227,8 @@ func (o *aiUsageObserver) applyJSON(data []byte) {
 		return
 	}
 	var envelope aiEnvelope
-	if json.Unmarshal(trimmed, &envelope) != nil {
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		o.noteMalformed(err, &envelope)
 		return
 	}
 	o.applyEnvelope(envelope)
@@ -1255,7 +1260,7 @@ func (o *aiUsageObserver) applyImageCount(body []byte) {
 }
 
 func (o *aiUsageObserver) applyEnvelope(envelope aiEnvelope) {
-	if o.mode == aiBodyEventStream || o.mode == aiBodyAWSEventStream {
+	if o.streams() {
 		o.answer.note(o.format, &envelope)
 		o.responsesStream = o.responsesStream || strings.HasPrefix(envelope.Type, "response.")
 	}
