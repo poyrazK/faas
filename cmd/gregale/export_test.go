@@ -4052,3 +4052,5 @@ func ParseSandboxRemoteControl(args []string) error {
 	_, err := parseSandboxRemoteControl(args)
 	return err
 }
+
+var CmdAppVolumes = cmdAppVolumes

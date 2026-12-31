@@ -11,6 +11,83 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentRunScoreAverage = `-- name: AgentRunScoreAverage :many
+WITH scored AS (
+  SELECT r.id, g.name AS agent_name, avg(s.value)::double precision AS value
+    FROM agent_run_scores s
+    JOIN agent_runs r ON r.id = s.run_id
+    JOIN agents g ON g.id = r.agent_id
+   WHERE g.account_id = $2::uuid AND g.state = 'active'
+     AND (g.app_id = $3::uuid OR (g.app_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM apps a JOIN orgs o ON o.id = a.org_id WHERE a.id = $3::uuid AND NOT o.personal_org)))
+     AND ($4::text IS NULL OR g.name = $4::text)
+     AND s.account_id = $2::uuid AND r.trigger NOT IN ('dev', 'test')
+     AND ($5::text IS NULL OR s.name = $5::text)
+     AND s.updated_at >= $6::timestamptz AND s.updated_at <= $7::timestamptz
+   GROUP BY r.id, g.name)
+SELECT id, agent_name, value, (count(*) OVER ())::bigint AS runs, (avg(value) OVER ())::double precision AS average
+  FROM scored
+ ORDER BY value, id
+ LIMIT $1::integer
+`
+
+type AgentRunScoreAverageParams struct {
+	RowLimit  int32
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	AgentName pgtype.Text
+	ScoreName pgtype.Text
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type AgentRunScoreAverageRow struct {
+	ID        pgtype.UUID
+	AgentName string
+	Value     float64
+	Runs      int64
+	Average   float64
+}
+
+// The agent_run_score_avg alert metric (ADR-20261222121500 amendment 8): the
+// runs scored in a window, the lowest first, with how many there are and their
+// average on each row. A run with several scores counts once, with their
+// average. It reads the agents agent_run_failures reads, and no dev or test
+// runs.
+func (q *Queries) AgentRunScoreAverage(ctx context.Context, db DBTX, arg AgentRunScoreAverageParams) ([]AgentRunScoreAverageRow, error) {
+	rows, err := db.Query(ctx, agentRunScoreAverage,
+		arg.RowLimit,
+		arg.AccountID,
+		arg.AppID,
+		arg.AgentName,
+		arg.ScoreName,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRunScoreAverageRow{}
+	for rows.Next() {
+		var i AgentRunScoreAverageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentName,
+			&i.Value,
+			&i.Runs,
+			&i.Average,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentRunSpend = `-- name: AgentRunSpend :many
 SELECT r.id, g.name AS agent_name, r.trigger, s.spent_millicents, (sum(s.spent_millicents) OVER ())::bigint AS total_millicents
   FROM agents g

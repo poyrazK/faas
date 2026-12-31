@@ -313,12 +313,16 @@ const AIUsageCallerSandboxExtract = "sandbox_extract"
 // runs for facts to remember (ADR-20261224201500).
 const AIUsageCallerAgentMemory = "agent_memory"
 
+// AIUsageCallerAgentScoring aggregates the calls that grade finished agent
+// runs (ADR-20261222121500 amendment 8).
+const AIUsageCallerAgentScoring = "agent_scoring"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerContextSearch, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerAgentScoring, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true

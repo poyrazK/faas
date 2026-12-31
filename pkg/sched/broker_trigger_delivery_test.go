@@ -311,12 +311,47 @@ func TestBrokerFilterDeadLettersUndecidedRecords(t *testing.T) {
 						t.Fatalf("record keep lost its payload: %s", row.Payload)
 					}
 				case "text":
-					if string(row.Payload) != "{}" || !strings.Contains(string(row.Metadata), "payload_omitted_bytes") {
+					if string(row.Payload) != `"cGxhaW4gdGV4dA=="` || !strings.Contains(string(row.Metadata), `"payload_encoding":"base64"`) {
 						t.Fatalf("record text stored payload %s metadata %s", row.Payload, row.Metadata)
 					}
 				}
 			}
 		})
+	}
+}
+
+// adr: 20261231180000 — a record its broker no longer has goes on from
+// storage when it is stored, and is dead-lettered when it is not. Neither is
+// delivered as an empty one.
+func TestBrokerRecordsGoneFromTheBroker(t *testing.T) {
+	gone := func(item string) sched.SourceRecord {
+		return sched.SourceRecord{ItemIdentifier: item, StableIdentifier: item, Missing: true}
+	}
+	broker := newScriptedBroker(gone("stored"), gone("lost"), payloadRecord("here", 1))
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	f.seed(t, "stored", "retry", nil)
+	f.dispatch(t)
+	if got := broker.takeCalls(); !slices.Equal(got, []string{"ack here", "ack stored", "nack poison_record lost"}) {
+		t.Fatalf("broker calls = %q", got)
+	}
+	states := f.states(t, "stored", "lost", "here")
+	if states["stored"].State != "retry" || states["here"].State != "succeeded" ||
+		states["lost"].State != "dead_letter" || states["lost"].DeadLetterReason != sched.TriggerReasonPoisonRecord {
+		t.Fatalf("states = %+v", states)
+	}
+	if got := f.dispatched(); len(got) != 1 || !slices.Equal(got[0], []string{"here"}) {
+		t.Fatalf("dispatched = %v, want only the record the broker still has", got)
+	}
+	// The next tick of a real broker kind delivers it from storage
+	// (TestBrokerE2ERedisTrimmedRetryIsDeliveredFromStorage).
+	rows, err := f.store.ListTriggerRecordsForTrigger(context.Background(), f.trigger.ID.String(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.OperatorReplay != (row.ItemIdentifier == "stored") {
+			t.Fatalf("record %s from storage = %t", row.ItemIdentifier, row.OperatorReplay)
+		}
 	}
 }
 

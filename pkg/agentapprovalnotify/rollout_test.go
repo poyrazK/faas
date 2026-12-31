@@ -78,6 +78,13 @@ func TestRolloutNotices(t *testing.T) {
 		t.Errorf("spend mail:\n%s", mail.bodies[1])
 	}
 
+	graded := notice("7", "a", api.AgentRolloutReasonScore, 1)
+	graded.Old.Scores = []api.AgentRolloutScore{{Name: "tone", Runs: 9, Average: 0.9}, {Name: "accuracy", Runs: 9, Average: 0.8}}
+	graded.New.Scores = []api.AgentRolloutScore{{Name: "tone", Runs: 5, Average: 0.9}, {Name: "accuracy", Runs: 5, Average: 0.6}}
+	if _, body := rolloutMessage(graded); !strings.Contains(body, "scored lower on accuracy than version 1 (average 0.60, was 0.80)") || !strings.Contains(body, "accuracy: average 0.60 of 5 graded runs") {
+		t.Errorf("score mail:\n%s", body)
+	}
+
 	// A mail that cannot be sent is tried again, and then given up.
 	mail.err = errors.New("down")
 	n.finished, n.due = nil, []agentstore.RolloutNotice{notice("5", "a", api.AgentRolloutReasonFailures, 1), notice("6", "a", api.AgentRolloutReasonFailures, api.AgentRolloutNoticeAttempts)}
