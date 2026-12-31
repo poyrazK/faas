@@ -161,11 +161,12 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 // (ADR-20261223230500 §6) while FAAS_SANDBOX_BROWSER_RUNS is. The view hides them then too, so
 // the CLI and the MCP server drop their commands and tools.
 const (
-	sandboxCheckpointsCapability  = "sandbox-checkpoints"
-	sandboxNamedVolumesCapability = "sandbox-named-volumes"
-	desktopRunsCapability         = "desktop-runs"
-	browserRunsCapability         = "browser-runs"
-	sandboxToolsCapability        = "sandbox-tools"
+	sandboxCheckpointsCapability     = "sandbox-checkpoints"
+	sandboxNamedVolumesCapability    = "sandbox-named-volumes"
+	sandboxCodeInterpreterCapability = "sandbox-code-interpreter"
+	desktopRunsCapability            = "desktop-runs"
+	browserRunsCapability            = "browser-runs"
+	sandboxToolsCapability           = "sandbox-tools"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -176,6 +177,10 @@ func (s *server) sandboxSwitchesHidden() []string {
 	}
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
+	}
+	// ADR-20261027090013 step 14: the preset needs its published image.
+	if h == nil || h.CodeInterpreterImage == "" {
+		hidden = append(hidden, sandboxCodeInterpreterCapability)
 	}
 	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
