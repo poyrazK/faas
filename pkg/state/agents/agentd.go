@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -816,6 +817,12 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	if row.GithubRepository.Valid {
 		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
 			InstallationID: row.GithubInstallationID.Int64}
+	} else {
+		// A team that no pull request started skips these.
+		c.Deliveries = slices.DeleteFunc(c.Deliveries, func(d Delivery) bool { return api.AgentDeliveryNeedsGitHubTarget(d.Type) })
+	}
+	if c.Checkout == nil {
+		c.Deliveries = slices.DeleteFunc(c.Deliveries, func(d Delivery) bool { return d.Type == api.AgentDeliveryGitHubPullRequest })
 	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
