@@ -1044,6 +1044,12 @@ func (s *server) cancelAgentRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 }
 
+func (s *server) chooseAgentRunWinner(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChooseWinner(w, r, acct)
+	}
+}
+
 // deliverGitHubSubscriptions publishes a GitHub event githubd forwarded to
 // the agent threads subscribed to it with gregale_github_subscribe
 // (ADR-20261030125501 §4).

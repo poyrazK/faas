@@ -512,7 +512,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
 		}
-		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.State == StateSucceeded, f.Workspace); err != nil {
 			return err
 		}
 		// A member of a fan-out delivers nothing: the winner's outputs are

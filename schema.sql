@@ -44544,6 +44544,8 @@ CREATE TABLE public.agent_run_fanouts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
     workflow_event text,
+    chosen_run_id uuid,
+    chosen_at timestamp with time zone,
     CONSTRAINT agent_run_fanouts_ai_budget_millicents_check CHECK ((ai_budget_millicents > 0)),
     CONSTRAINT agent_run_fanouts_decided_check CHECK (((winner_run_id IS NULL) OR (decided_at IS NOT NULL))),
     CONSTRAINT agent_run_fanouts_picked_by_check CHECK ((picked_by = ANY (ARRAY['only'::text, 'first'::text, 'cheapest'::text, 'judge'::text]))),

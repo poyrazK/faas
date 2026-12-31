@@ -13733,6 +13733,10 @@ var (
 	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
 	AgentFanoutTestMaxBytes              = 4 << 10
 	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+	// AgentFanoutLoserWorkspaceHours is how long the files of candidates that
+	// did not win are kept, so that a person can choose another winner and
+	// continue from it (amendment 3). They count toward no plan limit.
+	AgentFanoutLoserWorkspaceHours = 24
 
 	// ReleaseNotesSummariesPerDay bounds the AI release summaries an account
 	// asks for per UTC day (ADR-20261225190000). The model calls are paid from
