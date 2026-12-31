@@ -153,6 +153,7 @@
         "/v1/account/platform-tenants/{}/agent-charges",
         "/v1/account/platform-tenants/{}/agent-model-keys",
         "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-charge-disputes",
         "/v1/account/agent-customer-settings",
         "/v1/account/platform-tenants/{}/agent-settings",
         "/v1/platform-tenant-self/agents",

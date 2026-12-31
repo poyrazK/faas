@@ -657,6 +657,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer link revoke", "agents offers link-revoke"},
 	{"agent offer charge list", "agents offers charges"},
 	{"agent offer charge waive", "agents offers charge-waive"},
+	{"agent offer dispute list", "agents offers disputes"}, // ADR-20261230092924
+	{"agent offer dispute accept", "agents offers dispute-accept"},
+	{"agent offer dispute reject", "agents offers dispute-reject"},
 	{"agent offer key list", "agents offers keys"},
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},

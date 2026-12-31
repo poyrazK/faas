@@ -1861,6 +1861,7 @@ type AgentOfferRevision struct {
 	Chat                       bool
 	ChatPricing                string
 	ChatMessagesMax            pgtype.Int4
+	ChargeFailedChecks         pgtype.Bool
 }
 
 type AgentPageSession struct {
@@ -2333,6 +2334,16 @@ type AgentRunCharge struct {
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	ConversationID   pgtype.UUID
+}
+
+type AgentRunChargeDispute struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+	State     string
+	Reason    string
+	Reply     string
+	CreatedAt pgtype.Timestamptz
+	DecidedAt pgtype.Timestamptz
 }
 
 type AgentRunChargeQueue struct {

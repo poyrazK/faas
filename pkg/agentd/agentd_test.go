@@ -291,6 +291,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261229103500 §4: a checkout and files on one run.
 		"20261230215024480_agent_run_checkout_with_files.sql",
 		"20261231090000100_agent_outcome_check_kinds.sql",
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231140021100_agent_run_scoring.sql", "20261231140021200_agent_rollout_scores.sql",
 	} {
