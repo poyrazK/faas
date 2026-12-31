@@ -16237,8 +16237,16 @@ const (
 	AgentOutcomeCheckParamMaxBytes = 1024
 	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
 	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
-	AgentOutcomeCheckWorkers           = 8
+	// An HTTP check can wait AgentOutcomeCheckHTTPTimeoutSec for a slow app,
+	// so a few accounts must not hold every worker.
+	AgentOutcomeCheckWorkers           = 16
 	AgentOutcomeCheckWorkersPerAccount = 2
+	// AgentOutcomeCheckHTTPTimeoutSec bounds one request of an HTTP check,
+	// waking the app included.
+	AgentOutcomeCheckHTTPTimeoutSec = 35
+	// AgentOutcomeCheckHTTPSlowSec is how long a running app must have had the
+	// request before no answer counts against the check.
+	AgentOutcomeCheckHTTPSlowSec = 10
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
