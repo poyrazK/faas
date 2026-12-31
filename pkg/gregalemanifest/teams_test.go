@@ -2,7 +2,6 @@ package gregalemanifest
 
 // adr: 20261229103500
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -54,10 +53,7 @@ func TestTeamDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var def api.AgentTeamDefinition
-	if err := json.Unmarshal(teams["release-notes"], &def); err != nil {
-		t.Fatal(err)
-	}
+	def := teams["release-notes"]
 	if def.BudgetCents != 500 || def.DeadlineSeconds != 6*3600 || def.Result != "write" || len(def.Members) != 3 || !def.Members[2].Shared ||
 		def.Members[0].MaxRuns != 1 || def.Members[1].MaxRuns != 3 {
 		t.Fatalf("team: %+v", def)
@@ -104,7 +100,6 @@ func TestTeamRefusals(t *testing.T) {
 		"brief outside":         {replace("teams/plan.md", "../plan.md"), "brief"},
 		"key twice":             {replace("key: write", "key: plan"), "used twice"},
 		"outside roles later":   {replace("{agent: lead}", "{agent: lead, outside: true}"), "outside"},
-		"triggers later":        {replace("    deadline: 6h\n", "    triggers: []\n"), "triggers"},
 		"result file":           {teamYAML + task("needs: [check], output_files: [result.json]"), "output_files"},
 		"unknown result":        {replace("    deadline: 6h\n", "    result: nothing\n"), `no task "nothing"`},
 		"schema is not one":     {teamYAML + task("needs: [check], result_schema: {type: 5}"), "result_schema"},
@@ -142,6 +137,79 @@ func TestTeamBriefFiles(t *testing.T) {
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "teams.release-notes.plan") {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// withTriggers is the sample team with the given lines under triggers.
+func withTriggers(lines ...string) string {
+	return strings.Replace(teamYAML, "    deadline: 6h\n", "    triggers:\n      - "+strings.Join(lines, "\n      - ")+"\n", 1)
+}
+
+func TestTeamTriggers(t *testing.T) {
+	m, err := parseTeams(t, withTriggers(
+		`{schedule: "0 6 * * 1", timezone: Europe/Istanbul, inputs: {tag: "{{x}}"}}`,
+		`{schedule: "0 7 * * *", overlap: allow}`,
+		`{github: pull_request, repository: acme/app, actions: [opened, synchronize]}`,
+		`{webhook: crm, events: [deal.won], overlap: skip}`), api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := m.Teams[0].Definition(m.Agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ workflow, overlap string }{
+		{"gregale.team.release-notes.schedule", "skip"}, {"gregale.team.release-notes.schedule-2", "allow"},
+		{"gregale.team.release-notes.github", "replace"}, {"gregale.team.release-notes.webhook", "skip"},
+	}
+	if len(def.Triggers) != len(want) {
+		t.Fatalf("triggers: %+v", def.Triggers)
+	}
+	for i, w := range want {
+		wf := def.Triggers[i].Workflow
+		if wf.Name != w.workflow || len(wf.Steps) != 1 || wf.Steps[0].Agent != "" || wf.Steps[0].Team == nil ||
+			*wf.Steps[0].Team != (api.WorkflowTeamStep{Name: "release-notes", Overlap: w.overlap}) {
+			t.Errorf("trigger %d: %+v, want %+v", i, wf, w)
+		}
+	}
+	if got := string(def.Triggers[0].Workflow.Trigger.Input); got != `{"tag":"{{x}}"}` {
+		t.Errorf("schedule inputs %s", got)
+	}
+	if def.Triggers[3].Endpoint != "crm" {
+		t.Errorf("webhook: %+v", def.Triggers[3])
+	}
+	if without := m.WithoutTeamTriggers(); without.Teams[0].Triggers != nil || len(m.Teams[0].Triggers) != 4 {
+		t.Error("WithoutTeamTriggers must change only its copy")
+	}
+}
+
+func TestTeamTriggerRefusals(t *testing.T) {
+	hourly := `{schedule: "0 * * * *"}`
+	webhook := `{webhook: crm}`
+	many := make([]string, api.AgentTriggersPerTeam+1)
+	for i := range many {
+		many[i] = hourly
+	}
+	agentHook := strings.Replace(withTriggers(webhook), "timeout: 5m, models: {openai: ai}}", "timeout: 5m, models: {openai: ai}, triggers: [{webhook: crm}]}", 1)
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"two kinds":              {withTriggers(`{schedule: "0 * * * *", webhook: crm}`), "triggers[0]"},
+		"no kind":                {withTriggers(`{overlap: skip}`), "triggers[0]"},
+		"comment":                {withTriggers(`{github: comment, repository: acme/app}`), "a comment starts an agent, not a team"},
+		"replace of a schedule":  {withTriggers(`{schedule: "0 * * * *", overlap: replace}`), "triggers[0]"},
+		"replace of a webhook":   {withTriggers(`{webhook: crm, overlap: replace}`), "only a github trigger can replace"},
+		"unknown overlap":        {withTriggers(`{webhook: crm, overlap: queue}`), "must be skip, replace or allow"},
+		"inputs too large":       {withTriggers(`{schedule: "0 * * * *", inputs: {a: ` + strings.Repeat("x", api.AgentTeamInputsMaxBytes) + `}}`), "inputs have"},
+		"too many":               {withTriggers(many...), "exceed the limit"},
+		"endpoint twice":         {withTriggers(webhook, webhook), "already starts team release-notes"},
+		"endpoint of an agent":   {agentHook, "already starts agent lead"},
+		"bad cron":               {withTriggers(`{schedule: "never"}`), "triggers[0]"},
+		"github without actions": {withTriggers(`{github: pull_request, repository: acme/app}`), "actions is required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseTeams(t, tc.yaml, api.PlanPro); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
 	}
