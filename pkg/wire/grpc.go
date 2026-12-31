@@ -176,6 +176,13 @@ func FastReconnect() grpc.DialOption {
 // (e.g. WithBlock, KeepaliveParams) without breaking the legacy Dial
 // signature used by tests.
 func DialContext(ctx context.Context, target string, tlsCfg *tls.Config, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	dialer := &net.Dialer{}
+	return dialWith(ctx, target, tlsCfg, dialer.DialContext, opts...)
+}
+
+// dialWith is DialContext with the function that opens a tcp target's
+// connections.
+func dialWith(ctx context.Context, target string, tlsCfg *tls.Config, dialTCP dialTCPFunc, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("wire: dial cancelled: %w", err)
 	}
@@ -236,9 +243,8 @@ func DialContext(ctx context.Context, target string, tlsCfg *tls.Config, opts ..
 	case SchemeTCP:
 		// grpc-go has no built-in "tcp" resolver. Map it to passthrough
 		// and install a context-aware TCP dialer.
-		dialer := &net.Dialer{}
 		tcpDialer := func(dialCtx context.Context, _ string) (net.Conn, error) {
-			return dialer.DialContext(dialCtx, "tcp", t.Address)
+			return dialTCP(dialCtx, "tcp", t.Address)
 		}
 		dialOpts = append(dialOpts, grpc.WithContextDialer(tcpDialer))
 		conn, err := grpc.NewClient("passthrough:///"+t.Address, dialOpts...) //nolint:forbidigo // ADR-190: wire.DialContext is the one sanctioned constructor

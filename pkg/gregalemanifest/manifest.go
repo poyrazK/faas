@@ -1646,6 +1646,10 @@ type Manifest struct {
 	// Caches binds managed Redis caches (ADR-20261116192126 amendment 3).
 	Caches []CacheDependency `yaml:"caches,omitempty"`
 	Worker *WorkerSpec       `yaml:"worker,omitempty"`
+	// Volumes are the named volumes the app reads (ADR-20261228093500). An
+	// omitted key leaves the app's volumes alone and an empty list removes
+	// them.
+	Volumes []VolumeMount `yaml:"volumes,omitempty"`
 	// PostgresChanges captures Postgres row changes into one of the app's
 	// queue bindings (ADR-20261112140000).
 	PostgresChanges *PostgresChangesSpec `yaml:"postgres_changes,omitempty"`
@@ -2583,6 +2587,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		if err := m.Worker.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := validateVolumes(m.Volumes); err != nil {
+		return err
 	}
 	if m.PostgresChanges != nil {
 		if err := m.PostgresChanges.Validate(m.QueueBindings); err != nil {

@@ -4960,6 +4960,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
 				return printErr("Manifest Redis caches failed", err)
 			}
+			if err := deployManifestVolumes(ctx, client, slug, sourceDir, *environment); err != nil {
+				return printErr("Manifest volumes failed", err)
+			}
 			if jsonOutput {
 				return jsonOut(writeJSON(map[string]any{
 					"slug":   slug,
@@ -4992,6 +4995,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if err := deployManifestRedisCaches(ctx, client, slug, sourceDir, *environment); err != nil {
 		return printErr("Manifest Redis caches failed", err)
+	}
+	if err := deployManifestVolumes(ctx, client, slug, sourceDir, *environment); err != nil {
+		return printErr("Manifest volumes failed", err)
 	}
 	// ADR-20261122220000: gregale.verify.yaml gates this deployment, so it
 	// is stored before the deployment is created. The contract is app-wide,

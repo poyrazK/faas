@@ -455,6 +455,9 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		return err
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
+	if err := m.volumeReads.AdoptProcess(id, r.Process.PID); err != nil {
+		slog.Warn("vmmd: volumes an adopted guest reads are not known", "instance", id, "err", err)
+	}
 
 	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
