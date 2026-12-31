@@ -718,8 +718,9 @@ func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what st
 	var res sandboxproto.ExecResult
 	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv,
 		TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
-	// A capture VM holds no customer data, so the end of its output, where a
-	// failed command says why, can go in the error.
+	// Only Gregale's own images are prewarmed, before any session, so the
+	// output holds no customer data. Its end, where a failed command says why,
+	// goes in the error.
 	var output []byte
 	if err := sandboxproto.Do(ctx, conn, op, func(_ uint32, b []byte) error {
 		output = append(output, b...)

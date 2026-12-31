@@ -3029,22 +3029,46 @@ test('actions by position act where the screenshot shows', { skip: !CHROME && 'n
   assert.equal(await ev('n.value'), '');
 });
 
-// A Chromium helper that outlives the browser and keeps writing used to fail
-// the capture's prewarm with ENOTEMPTY.
-test('the prewarm removes the profile while a Chromium helper still writes to it', async () => {
+// A Chromium helper that outlives the browser would be in the snapshot, and in
+// every session restored from it.
+test('the prewarm stops the Chromium helpers that outlive it and removes the profile', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'gb-prewarm-'));
   const profile = join(dir, 'profile');
   const chromium = join(dir, 'chromium');
-  const helper = `const fs = require('fs'), d = process.argv[1]; const end = Date.now() + 1200; let i = 0;
-    fs.mkdirSync(d + '/Default', { recursive: true });
-    while (Date.now() < end) { try { fs.writeFileSync(d + '/Default/' + i++, 'x'); } catch {} }`;
+  const pids = join(dir, 'pids');
+  const helper = `const fs = require('fs'), d = process.argv[1]; const end = Date.now() + 30000; let i = 0;
+    fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    (function write() { try { fs.mkdirSync(d + '/Default', { recursive: true }); fs.writeFileSync(d + '/Default/' + i++, 'x'); } catch {}
+      if (Date.now() < end) setImmediate(write); })();`;
+  // One helper in Chromium's session and, where /proc can find it, one that left it.
+  const helpers = existsSync('/proc/self/stat') ? [false, true] : [false];
   writeFileSync(chromium, `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('Chromium 140.0.0.0'); process.exit(0); }
+const fs = require('fs');
 const arg = (n) => process.argv.find((a) => a.startsWith(n + '=')).slice(n.length + 1);
-require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, arg('--user-data-dir')], { stdio: 'ignore' });
-require('http').createServer((q, r) => r.end('{}')).listen(Number(arg('--remote-debugging-port')), '127.0.0.1');
+for (const detached of ${JSON.stringify(helpers)}) {
+  require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, arg('--user-data-dir')], { stdio: 'ignore', detached });
+}
+const ready = () => { try { return fs.readFileSync(${JSON.stringify(pids)}, 'utf8').trim().split('\\n').length === ${helpers.length}; } catch { return false; } };
+const poll = setInterval(() => { if (ready()) { clearInterval(poll);
+  require('http').createServer((q, r) => r.end('{}')).listen(Number(arg('--remote-debugging-port')), '127.0.0.1'); } }, 20);
 process.on('SIGTERM', () => process.exit(0));
 `, { mode: 0o755 });
+  const started = () => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []);
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return !existsSync('/proc/self/stat') || !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'latin1'));
+    } catch {
+      return false;
+    }
+  };
+  t.after(() => {
+    for (const pid of started().filter(running)) {
+      process.kill(pid, 'SIGKILL');
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
   const child = spawn(process.execPath, [new URL('./gregale-browser.mjs', import.meta.url).pathname, '--prewarm'],
     { env: { ...process.env, GREGALE_BROWSER_CHROMIUM: chromium, GREGALE_BROWSER_PROFILE: profile } });
   let output = '';
@@ -3052,6 +3076,7 @@ process.on('SIGTERM', () => process.exit(0));
   child.stderr.on('data', (b) => { output += b; });
   const code = await new Promise((r) => child.on('close', r));
   assert.equal(code, 0, output);
+  assert.equal(started().length, helpers.length, 'the helpers did not start');
+  assert.deepEqual(started().filter(running), [], 'a helper outlived the prewarm');
   assert.equal(existsSync(profile), false, 'the profile is left behind');
-  rmSync(dir, { recursive: true, force: true });
 });
