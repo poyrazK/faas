@@ -30,7 +30,7 @@ var sandboxHandoffSnapshotMaxBytes = api.SandboxHandoffSnapshotMaxBytes
 // parts under $2 into the empty directory $1, as sandboxGitFetchScript does
 // from origin $3 (which may be empty), and cleans up the same way. The
 // commit's parents were not sent, so it is marked shallow.
-const sandboxHandoffSnapshotScript = `set -e
+const sandboxHandoffSnapshotScript = sandboxGitLineEndings + `set -e
 dir=$1 staged=$2 url=$3 commit=$4
 ok=
 own=
@@ -46,6 +46,7 @@ command -v git >/dev/null || { echo "git is not installed in the sandbox" >&2; e
 own=1
 git init -q .
 : > .git/gregale-sync-fetch
+line_endings "$5" "$6"
 printf '%s\n' /lost+found/ '` + wsync.StagingPrefix + `*' >> .git/info/exclude
 cat -- "$staged"/part-* | git index-pack --stdin >/dev/null
 rm -rf -- "$staged"
@@ -90,7 +91,8 @@ func sendSandboxGitSnapshot(ctx context.Context, client *Client, session api.San
 	if err := sendSandboxHandoffParts(ctx, client, session, staging, io.NewSectionReader(pack, 0, size)); err != nil {
 		return "", "could not send the last commit (" + gitFirstLine(err.Error()) + ")", true
 	}
-	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffSnapshotScript, dir, staging, repo.origin, head)
+	autocrlf, eol := repo.lineEndings()
+	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffSnapshotScript, dir, staging, repo.origin, head, autocrlf, eol)
 	if err != nil {
 		cleanup := context.WithoutCancel(ctx)
 		_, _ = sandboxGitExec(cleanup, client, session, sandboxGitFetchCleanupScript, dir)

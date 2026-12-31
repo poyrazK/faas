@@ -101,6 +101,8 @@ gregale sandbox session sync $SANDBOX_ID . --commits
 
 - Commits on the branch checked out in the sandbox come to a branch here,
   `gregale/SANDBOX_ID`. Your own branch, index and remotes do not change.
+- Git in the sandbox uses your `core.autocrlf` and `core.eol` settings, so files
+  with Windows line endings do not show up as changed there.
 - When the sandbox cannot fetch `origin`, as with a private repository, your
   last commit is sent from this computer, without the older history. Your Git
   login is not sent. If that commit holds a file your ignore files keep out of
