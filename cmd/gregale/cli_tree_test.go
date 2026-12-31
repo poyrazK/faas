@@ -17,7 +17,7 @@ var cliTreeVerbs = []string{
 	"pause", "resume", "cancel", "retry", "wait", "watch", "logs", "diff", "doctor", "status",
 	"promote", "rollback", "purge", "rotate", "approve", "reject", "join", "leave", "explain",
 	"replay", "recover", "scale", "park", "wake", "wake-ahead", "restart", "rename", "restore",
-	"exec", "cp", "port-forward", "run", "publish", "send", "deliver", "receive", "peek", "ack",
+	"exec", "cp", "port-forward", "ssh", "run", "publish", "send", "deliver", "receive", "peek", "ack",
 	"apply", "check", "verify", "setup", "sync", "connect", "disconnect", "link", "advance",
 	"simulate", "hide", "prune", "reorder", "serve", "call", "complete", "read", "render", "respond",
 	"resolve", "audit", "accept", "deploy", "suppress",
@@ -118,6 +118,8 @@ var cliTreeReadNouns = []string{
 	"questions",
 	// `release notes` lists what a release brought (ADR-20261225190000).
 	"notes",
+	// `release notes-delivery` shows where notes go (ADR-20261229180000).
+	"notes-delivery",
 	// `release migrations` shows what a release's SQL migrations can break
 	// (ADR-20261227090000).
 	"migrations",
@@ -126,7 +128,7 @@ var cliTreeReadNouns = []string{
 // Rule 6: hyphens only inside these compound words.
 var cliTreeCompoundWords = []string{
 	"data-api", "secret-group", "rule-list", "egress-allowlist", "egress-ports", "static-egress-ip",
-	"open-pr", "port-forward", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
+	"open-pr", "port-forward", "remote-control", "wake-ahead", "wake-timeline", "streaming-cap", "spend-cap", "upload-cache",
 	"object-lock", "subscription-version", "subscription-retry", "subscription-circuit",
 	"subscription-capacity", "lock-policy", "deploy-token", "tool-connection", "tool-grant", "tool-publication",
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
@@ -135,6 +137,7 @@ var cliTreeCompoundWords = []string{
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
+	"notes-delivery",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's

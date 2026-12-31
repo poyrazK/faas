@@ -546,6 +546,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
 	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
 	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute": true,
+	"GET /v1/account/agent-charge-disputes":                                 true,
 	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
 	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
@@ -570,6 +572,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
 	"DELETE /v1/account/platform-tenants/{id}/agents-link":                   true,
 	"GET /v1/platform-tenant-self/agent-schedules":                           true,
@@ -649,13 +652,20 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-checkpoints/{id}":        true,
 	"DELETE /v1/sandbox-checkpoints/{id}":     true,
 	"POST /v1/sandbox-checkpoints/{id}/start": true,
-	"POST /v1/sandbox-volumes":                true,
-	"GET /v1/sandbox-volumes":                 true,
-	"GET /v1/sandbox-volumes/{id}":            true,
-	"GET /v1/sandbox-volumes/{id}/versions":   true,
-	"POST /v1/sandbox-volumes/{id}/versions":  true,
-	"PATCH /v1/sandbox-volumes/{id}":          true,
-	"DELETE /v1/sandbox-volumes/{id}":         true,
+	// ADR-20261228093500: volumes of apps and jobs, off until launch.
+	"GET /v1/apps/{slug}/volumes":            true,
+	"PUT /v1/apps/{slug}/volumes":            true,
+	"POST /v1/apps/{slug}/volumes/refresh":   true,
+	"GET /v1/jobs/{name}/volumes":            true,
+	"PUT /v1/jobs/{name}/volumes":            true,
+	"GET /v1/jobs/{name}/runs/{id}/volumes":  true,
+	"POST /v1/sandbox-volumes":               true,
+	"GET /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes/{id}":           true,
+	"GET /v1/sandbox-volumes/{id}/versions":  true,
+	"POST /v1/sandbox-volumes/{id}/versions": true,
+	"PATCH /v1/sandbox-volumes/{id}":         true,
+	"DELETE /v1/sandbox-volumes/{id}":        true,
 	// ADR-20261228053000, dark behind FAAS_SANDBOX_VOLUME_FILES.
 	"POST /v1/sandbox-volumes/{id}/rollback":           true,
 	"GET /v1/sandbox-volumes/{id}/files:list":          true,
@@ -2323,6 +2333,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
+		filepath.Join(root, "pkg/apid/apidserver", "release_notes_delivery.go"),  // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "migration_check.go"),         // ADR-20261227090000
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
@@ -2548,7 +2559,7 @@ var previewFieldExclude = map[string]map[string]bool{
 	// stages are previews behind the agents capability. Sandbox pipelines
 	// additionally require an opt-in on apid and schedd.
 	"WorkflowSpec":         {"budget": true, "supersession": true, "regression_gate": true, "usage_policy": true},
-	"WorkflowStepSpec":     {"agent": true, "sandbox": true, "changes": true, "reuse": true},
+	"WorkflowStepSpec":     {"agent": true, "team": true, "sandbox": true, "changes": true, "reuse": true},
 	"CreateTriggerRequest": {"agent": true},
 	"Trigger":              {"agent": true},
 	// ADR-20261031100025: labels on apps, databases, crons and jobs, behind the
@@ -3131,6 +3142,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
 		filepath.Join(root, "pkg", "api", "release_notes.go"),
+		filepath.Join(root, "pkg", "api", "release_notes_delivery.go"),
 		filepath.Join(root, "pkg", "api", "migration_check.go"),
 		filepath.Join(root, "pkg", "api", "release_report.go"),
 		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
@@ -3583,6 +3595,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
+		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)

@@ -77,7 +77,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
 		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
-			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
+			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid,
+			status text NOT NULL DEFAULT 'pending');
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
 			name text NOT NULL DEFAULT '', scope text NOT NULL DEFAULT 'default');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
@@ -96,12 +97,16 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+		CREATE TABLE job_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), job_id uuid NOT NULL, account_id uuid NOT NULL,
+			tasks integer NOT NULL DEFAULT 1, aggregate_status text NOT NULL DEFAULT 'queued');
+		CREATE TABLE job_tasks (run_id uuid NOT NULL, task_index integer NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'queued', instance_id uuid,
+			lease_token text, lease_expires_at timestamptz, PRIMARY KEY (run_id, task_index));
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
-			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false, service_address_index integer, deleted_at timestamptz);
+			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false, service_address_index integer, deleted_at timestamptz, delete_grace_until timestamptz);
 		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			error text, rootfs_key text NOT NULL DEFAULT '', serving_ended_at timestamptz, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
 			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
 		CREATE TABLE inbound_webhook_endpoints (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, name text NOT NULL, provider text NOT NULL);
 		CREATE TABLE workflow_webhook_bindings (endpoint_id uuid PRIMARY KEY, workflow_name text NOT NULL);
@@ -197,6 +202,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261228053000: rollback and file uploads.
 		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
 		"20261230105348100_sandbox_volume_file_edits.sql", "20261230105348200_sandbox_volume_file_edits_validate.sql",
+		// ADR-20261228093500: volumes of apps, deployments and jobs.
+		"20261231120532100_app_volumes.sql", "20261231120532200_deployment_volumes.sql",
+		"20261231120532300_job_volumes.sql", "20261231120532400_job_run_volumes.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -319,6 +327,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
 		// ADR-20261225110748: outcome checks.
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
+		// ADR-20261224213000 amendment 7: conversation events.
+		"20261231090227100_agent_conversation_webhooks.sql", "20261231090227200_agent_conversation_webhooks_validate.sql",
+		// ADR-20261230092924: failed checks and charge disputes.
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

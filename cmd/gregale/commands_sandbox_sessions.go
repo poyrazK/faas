@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|preview-token|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|events|service|stack|workspace|doctor|attach|import|export|folder|sync|undo|list|get|usage|stats|update|pause|resume|fork|transfer|compare|network|port-forward|ssh|remote-control|preview-token|rm> [args]"
 	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--name NAME [--get-or-create]] [--count N] [--preset P | --template T] [--kind ephemeral|persistent [--paused-retention DURATION]] [--cli-app SLUG] [--identity NAME] [--private-app APP[@ENV]]... [--private-caller APP[@ENV]]... [--connector NAME:SERVICE[,SERVICE]]... [--private-group GROUP --private-name NAME] [--ram-mb N] [--network MODE] [--egress-proxy NAME | --static-egress shared] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--allow-payment-frames] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N] | --name NAME"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--mode full|filesystem] [--no-wait] [--wait-timeout D]"
@@ -98,6 +98,10 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionTraffic(args[1:])
 	case "port-forward":
 		return cmdSandboxSessionPortForward(args[1:])
+	case "ssh":
+		return cmdSandboxSessionSSH(args[1:])
+	case "remote-control":
+		return cmdSandboxSessionRemoteControl(args[1:])
 	case "watch":
 		return cmdSandboxSessionWatch(args[1:])
 	case "sync":

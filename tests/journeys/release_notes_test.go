@@ -30,6 +30,26 @@ func TestReleaseNotes(t *testing.T) {
 			t.Fatalf("notes of the second release: %s", compact(notes))
 		}
 	})
+	s.step("the_next_release_is_announced_once", func(t *testing.T) {
+		hook := object(t, tg.ok(t, time.Minute, "webhook", "create", "--app", slug, "--target-url", tg.appURL(slug)+"/journey/release-notes",
+			"--event", "release.notes.ready", "--retry-policy", "none").stdout)
+		if secret := str(hook, "webhook_secret"); secret != "" {
+			tg.addSensitive(secret)
+		}
+		on := object(t, tg.ok(t, time.Minute, "release", "notes-delivery", "--app", slug, "--webhooks").stdout)
+		if on["enabled"] != true || on["last"] != nil {
+			t.Fatalf("delivery: %s; want it on, with no earlier release announced", compact(on))
+		}
+		tg.deployVersion(t, slug, "v3", "--rollout", "immediate")
+		eventually(t, "the release was announced", 3*time.Minute, 5*time.Second, func() (bool, string) {
+			now := object(t, tg.ok(t, time.Minute, "release", "notes-delivery", "--app", slug).stdout)
+			return field(now, "last.state") == "sent" && field(now, "last.revision") == float64(3), compact(now)
+		})
+		deliveries, _ := object(t, tg.ok(t, time.Minute, "webhook", "deliveries", "--app", slug, str(hook, "id"), "--all").stdout)["deliveries"].([]any)
+		if len(deliveries) != 1 {
+			t.Fatalf("release.notes.ready was queued %d times, want once", len(deliveries))
+		}
+	})
 	s.check("no_summary_without_commits", func(t *testing.T) {
 		res := tg.run(t, time.Minute, "release", "notes", "v2", "--app", slug, "--summary")
 		if res.exit == 0 || res.problemCode() != "release_notes_commits_unavailable" {

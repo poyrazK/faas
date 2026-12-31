@@ -101,7 +101,9 @@ class FinishInstallTest(unittest.TestCase):
 class BrowserRelayTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_relay(self) -> None:
-        out = subprocess.run(["node", "--test", str(BROWSER_TEST)], capture_output=True, text=True, timeout=120)
+        # The file takes about 100 s on a CI runner. Each test in it has its own
+        # limit, which names the one that hangs; this one is only a backstop.
+        out = subprocess.run(["node", "--test", "--test-timeout=120000", str(BROWSER_TEST)], capture_output=True, text=True, timeout=600)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
 

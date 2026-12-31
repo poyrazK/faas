@@ -463,6 +463,7 @@ async function callAI(maxTokens, customer, context, run, model, variant, mission
   }
   const request = { model: model || "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  if (variant === "sql") request.messages[0].content = "tidy up db/orders.sql";
   if (variant === "store") request.store = true;
   if (variant === "stream") {
     request.stream = true;

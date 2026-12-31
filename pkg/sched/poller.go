@@ -60,6 +60,9 @@ import (
 type SourceRecord struct {
 	ItemIdentifier string `json:"item_identifier"`
 	StoredReplay   bool   `json:"-"`
+	// Missing marks a record the broker handed Gregale and has since
+	// removed, as a trimmed Redis stream entry: only its identifier is left.
+	Missing bool `json:"-"`
 	// InvocationID and InvocationAttempt are set only by the durable queue
 	// poller. Broker metadata and headers cannot select an invocation identity.
 	InvocationID               string `json:"-"`
