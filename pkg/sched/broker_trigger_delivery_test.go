@@ -320,6 +320,33 @@ func TestBrokerFilterDeadLettersUndecidedRecords(t *testing.T) {
 	}
 }
 
+// adr: 20261231180000 — a record its broker no longer has goes on from
+// storage when it is stored, and is dead-lettered when it is not. Neither is
+// delivered as an empty one.
+func TestBrokerRecordsGoneFromTheBroker(t *testing.T) {
+	gone := func(item string) sched.SourceRecord {
+		return sched.SourceRecord{ItemIdentifier: item, StableIdentifier: item, Missing: true}
+	}
+	broker := newScriptedBroker(gone("stored"), gone("lost"), payloadRecord("here", 1))
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	f.seed(t, "stored", "retry", nil)
+	f.dispatch(t)
+	f.dispatch(t)
+	if got := broker.takeCalls(); !slices.Equal(got, []string{"ack here", "ack stored", "nack poison_record lost"}) {
+		t.Fatalf("broker calls = %q", got)
+	}
+	states := f.states(t, "stored", "lost", "here")
+	if states["stored"].State != "succeeded" || states["here"].State != "succeeded" ||
+		states["lost"].State != "dead_letter" || states["lost"].DeadLetterReason != sched.TriggerReasonPoisonRecord {
+		t.Fatalf("states = %+v", states)
+	}
+	for _, items := range f.dispatched() {
+		if slices.Contains(items, "lost") {
+			t.Fatal("a record without its payload reached the app")
+		}
+	}
+}
+
 // adr: 20261231100000 — after a downgrade a broker trigger the plan no longer
 // includes kept consuming. It is not polled, and its health says why.
 func TestBrokerTriggerOffPlanIsNotPolled(t *testing.T) {
