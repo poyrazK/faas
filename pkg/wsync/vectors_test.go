@@ -295,7 +295,7 @@ func buildVectors(t *testing.T) vectors {
 			for _, p := range patterns {
 				found = append(found, foundPattern{pattern: p, below: f.Below})
 			}
-			f.Lines = linesBeneath(found, len(f.Below))
+			f.Lines, _ = linesBeneath(found, len(f.Below))
 		} else {
 			for _, p := range patterns {
 				f.Lines = append(f.Lines, rebase(f.Dir, p))

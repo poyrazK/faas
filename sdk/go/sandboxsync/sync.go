@@ -247,6 +247,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 		return Result{}, fmt.Errorf("open the local directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	localID, _ := wsync.DirID(root)
 	matcher, err := wsync.LocalMatcher(ctx, local)
 	if err != nil {
 		return Result{}, fmt.Errorf("read the ignore files: %w", err)
@@ -359,7 +360,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 			return nil
 		}
 		pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, here, remoteIdx)
-		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
+		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
 			Entries: sortedIndex(pulled), Dirs: kept.Dirs, GitHead: gitHead}); err != nil {
 			return fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
 		}
@@ -412,7 +413,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	res.Applied = true
 	next := plan.NextBase(base, localIdx, remoteIdx)
-	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
+	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
 		Entries: sortedIndex(next), Dirs: dirs.Base, GitHead: gitHead}); err != nil {
 		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync compares the trees afresh): %w", err)
 	}
@@ -777,6 +778,9 @@ type baseFile struct {
 	// Dirs are the empty directories both sides had.
 	Dirs    []string `json:"dirs,omitempty"`
 	GitHead string   `json:"git_head,omitempty"`
+	// LocalID is the local directory's wsync.DirID, by which the CLI knows it
+	// again after it was moved.
+	LocalID string `json:"local_id,omitempty"`
 	// SyncedAt is when the record was saved, in Unix milliseconds.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
 }

@@ -22,6 +22,7 @@ import stat
 import sys
 import tarfile
 import time
+import unicodedata
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -1128,6 +1129,68 @@ class ApplyResult:
     conflicts: List[Conflict] = field(default_factory=list)
 
 
+def _held_name(root: str, rel: str) -> str:
+    """The name the filesystem holds the existing rel under, which is another
+    one where letter case or the way an accent is written does not tell names
+    apart (macOS and Windows by default)."""
+    held = ""
+    for part in rel.split("/"):
+        held = posixpath.join(held, _held_part(os.path.join(root, held), part))
+    return held
+
+
+def _alike(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _held_part(d: str, part: str) -> str:
+    """_held_name for the entry part of d. Two entries can be one file (hard
+    links), so the name must be alike too."""
+    names = os.listdir(d)
+    if part in names:
+        return part
+    want = os.lstat(os.path.join(d, part))
+    for other in names:
+        if _alike(other) != _alike(part):
+            continue
+        try:
+            if os.path.samestat(os.lstat(os.path.join(d, other)), want):
+                return other
+        except FileNotFoundError:
+            pass
+    return part
+
+
+def _rename_held_dirs(root: str, staging: str, dests: List[str], deleted: Set[str]) -> None:
+    """Gives a directory whose files the pull moves to the same name in
+    another letter case that name. The deletes leave it when it also holds
+    files a sync skips, and the files would land in it under its old name,
+    which the next sync would take for a rename back."""
+    left = set()
+    for p in deleted:
+        parent = posixpath.dirname(p)
+        while parent:
+            left.add(parent)
+            parent = posixpath.dirname(parent)
+    if not left or not _case_insensitive(staging):
+        return
+    was = {"": ""}  # the name each directory seen had
+    for dest in dests:
+        at = ""
+        for part in dest.split("/")[:-1]:
+            nxt = posixpath.join(at, part)
+            if nxt not in was:
+                full = os.path.join(root, nxt)
+                if os.path.islink(full) or not os.path.isdir(full):
+                    break
+                held = _held_part(os.path.join(root, at), part)
+                old = posixpath.join(was[at], held)
+                if held != part and old in left:
+                    os.rename(os.path.join(root, at, held), full)
+                was[nxt] = old
+            at = nxt
+
+
 def _case_insensitive(d: str) -> bool:
     """Whether the filesystem holding d opens a name in another letter case
     as the same file."""
@@ -1234,6 +1297,14 @@ def apply_pull(
         for dest, _, op in staged:
             refuse_linked_parents(root, dest, deleted)
             held = _current_entry(os.path.join(root, *dest.split("/")), dest)
+            if isinstance(held, Entry) and not force and expect.get(dest, ABSENT) == ABSENT:
+                name = _held_name(root, dest)
+                if name != dest and name not in deleted:
+                    raise ValueError(f"{name} and {dest} have names this filesystem cannot hold apart (letter case or accents); rename one")
+                if name != dest:
+                    # A rename to another letter case: the file found here is
+                    # the one this pull deletes under its old name.
+                    held = None
             cur = held if isinstance(held, str) else version(held)
             now = stream_op_version(op)
             if isinstance(held, Entry) and cur != now:
@@ -1270,6 +1341,7 @@ def apply_pull(
         # What is left of a directory a file replaces is empty directories.
         for d in emptied:
             _remove_empty_tree(os.path.join(root, *d.split("/")))
+        _rename_held_dirs(root, staging, [dest for dest, _, _ in staged], deleted)
         for dest, tmp, _ in staged:
             full = os.path.join(root, *dest.split("/"))
             os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -1333,6 +1405,8 @@ def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agre
 
 
 def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
+    """Saves the pair's record. local_id, by which the CLI knows a directory
+    that was moved, is kept from the one before."""
     d = os.path.dirname(file)
     os.makedirs(d, mode=0o700, exist_ok=True)
     body: Dict[str, object] = {"version": 1, "sandbox_id": sandbox_id, "local": local, "remote": rel, "entries": [e.to_json() for e in entries]}
@@ -1340,6 +1414,13 @@ def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[En
         body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
+    try:
+        with open(file, "rb") as old:
+            local_id = json.loads(old.read()).get("local_id")
+        if isinstance(local_id, str):
+            body["local_id"] = local_id
+    except (OSError, ValueError, AttributeError):
+        pass
     body["synced_at_ms"] = int(time.time() * 1000)
     tmp = os.path.join(d, f".sync-{uuid.uuid4()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

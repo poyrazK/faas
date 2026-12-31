@@ -32,7 +32,11 @@ func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 	fold := false
 	var found []foundPattern
 	read := func(file string, below []string) (err error) {
+		had := len(found)
 		found, err = appendIgnoreFile(found, file, below, fold)
+		for i := had; i < len(found); i++ {
+			found[i].own = filepath.Base(file) == OwnIgnoreFile
+		}
 		return err
 	}
 	if repo.top != "" {
@@ -57,11 +61,17 @@ func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 			return nil, err
 		}
 	}
-	m, err := NewMatcher(append(slices.Clone(DefaultIgnore), linesBeneath(found, len(inside))...))
+	lines, ownLines := linesBeneath(found, len(inside))
+	m, err := NewMatcher(append(slices.Clone(DefaultIgnore), lines...))
 	if err != nil {
 		return nil, err
 	}
 	m.fold = fold
+	own, err := NewMatcher(ownLines)
+	if err != nil {
+		return nil, err
+	}
+	m.own = own.patterns
 	return m, nil
 }
 
@@ -70,6 +80,7 @@ func LocalMatcher(ctx context.Context, dir string) (*Matcher, error) {
 type foundPattern struct {
 	pattern
 	below []string
+	own   bool // from a .gregaleignore
 }
 
 // appendIgnoreFile adds the patterns of file. One that is missing or no
@@ -129,15 +140,18 @@ func keepNamed(found []foundPattern, depth int) []foundPattern {
 }
 
 // linesBeneath writes what found does beneath the synced directory, depth
-// segments below the repository's top, as lines.
-func linesBeneath(found []foundPattern, depth int) []string {
-	var lines []string
+// segments below the repository's top, as lines; own are those of
+// .gregaleignore files.
+func linesBeneath(found []foundPattern, depth int) (lines, own []string) {
 	for _, p := range keepNamed(found, depth) {
 		for _, q := range p.beneath(p.below) {
-			lines = append(lines, rebase(".", q))
+			line := rebase(".", q)
+			if lines = append(lines, line); p.own {
+				own = append(own, line)
+			}
 		}
 	}
-	return lines
+	return lines, own
 }
 
 // beneath are the patterns that do in the directory below what p does in the
