@@ -218,7 +218,7 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort} {
+	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort, sandboxproto.DockerMirrorHostPort} {
 		if err := v.registerGuestVsockLeaseHandler(port, 0, func(l Lease, _ net.Conn) (string, error) {
 			callers <- l.Instance
 			return "", nil
@@ -227,7 +227,7 @@ func TestMetalSandboxReachesNoHostServiceOrNeighbour(t *testing.T) {
 		}
 	}
 	// Neither session runs Docker, so the mirror stays closed to both.
-	channels := []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}
+	channels := []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}
 
 	web := webMetalWake(t, base, "sbx-iso-web")
 	web.EgressAllow = []string{"v6.example.com"}

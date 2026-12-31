@@ -2927,7 +2927,7 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListenersForWake(ctx context.Cont
 // §10).
 func (l Lease) opensHostPort(port uint32) bool {
 	switch port {
-	case sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort:
+	case sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort:
 		return l.sandboxCLI != nil
 	case sandboxproto.DockerMirrorHostPort:
 		return l.sandboxDocker

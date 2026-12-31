@@ -134,7 +134,7 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 		}
 	}
 	const leaseAddedLater = 2000
-	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort, leaseAddedLater} {
+	for _, port := range []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort, sandboxproto.DockerMirrorHostPort, leaseAddedLater} {
 		if err := v.registerGuestVsockLeaseHandler(port, 0, func(Lease, net.Conn) (string, error) { return "", nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -144,8 +144,8 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 		want  []uint32
 	}{
 		"app":            {Lease{}, append(slices.Clone(apps), leaseAddedLater)},
-		"session":        {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}},
-		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort}},
+		"session":        {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}},
+		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort, sandboxproto.DockerMirrorHostPort}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := tc.lease
