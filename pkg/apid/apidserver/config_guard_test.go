@@ -326,7 +326,7 @@ func TestConfigGuardRestoresAChangeThatStopsTheAppStarting(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := (*f.e.Store()).AppendEvent(ctx, "schedd", failed.Kind(), nil, raw); err != nil {
+				if err := (*f.e.Store()).AppendEventAt(ctx, "schedd", failed.Kind(), nil, raw, at); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -106,7 +106,7 @@ func TestConsumerKeyNameConflictSaysWhereTheNameIsTaken(t *testing.T) {
 		if err := json.Unmarshal(r.Body.Bytes(), &consumer); err != nil || r.Code != http.StatusCreated {
 			t.Fatalf("create consumer = %d %s", r.Code, r.Body)
 		}
-		return e.Do(t, http.MethodPost, "/v1/apps/key-names/consumers/"+consumer.ID+"/keys", api.CreateConsumerKeyRequest{Name: "primary"}, nil)
+		return e.Do(t, http.MethodPost, "/v1/apps/key-names/consumers/"+consumer.ID+"/keys", api.CreateConsumerKeyRequest{Name: "primary", Scopes: []string{"read"}}, nil)
 	}
 	if r := create("one"); r.Code != http.StatusCreated {
 		t.Fatalf("first key = %d %s", r.Code, r.Body)
