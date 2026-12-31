@@ -102,6 +102,16 @@ func TestProjectDeployAdoptsPersonalAppWithoutCompose(t *testing.T) {
 	if refused.Code != http.StatusConflict || problem.Code != projectapps.CodeAdoptionRequired {
 		t.Fatalf("scan without adopt = %d %s, want 409 %s", refused.Code, refused.Body.String(), projectapps.CodeAdoptionRequired)
 	}
+	if fix := "gregale deploy --project --project-slug solo-web --adopt"; len(problem.FixCommands) != 1 || problem.FixCommands[0] != fix {
+		t.Fatalf("fix commands = %q, want %q", problem.FixCommands, fix)
+	}
+	services := filesTarGz(t, map[string]string{"Procfile": "web: node a.js\nworker: node b.js\n", "package.json": "{}"})
+	unmatched := localImagesRequest(t, e, "/v1/projects/scan", services, map[string]string{"project_slug": "solo-web", "adopt": "true"})
+	problem = api.Problem{}
+	_ = json.Unmarshal(unmatched.Body.Bytes(), &problem)
+	if unmatched.Code != http.StatusConflict || problem.Code != projectapps.CodeAdoptionUnsupported {
+		t.Fatalf("scan with adopt and no service of that name = %d %s, want 409 %s", unmatched.Code, unmatched.Body.String(), projectapps.CodeAdoptionUnsupported)
+	}
 	scan := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": "solo-web", "adopt": "true"})
 	var plan api.PlanResponse
 	if err := json.Unmarshal(scan.Body.Bytes(), &plan); err != nil || scan.Code != http.StatusOK {

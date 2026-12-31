@@ -51,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/buildimagepins"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
+	"github.com/onebox-faas/faas/pkg/apid/projectapps"
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
 	"github.com/onebox-faas/faas/pkg/apid/projectselection"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
@@ -1924,6 +1925,9 @@ func (s *server) scanService(
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
 	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, ownerOrgID, appSlugs)
+	if adoptProblem == nil && req.Adopt && !req.Migration && projectID == "" {
+		adoptProblem = projectapps.UnmatchedAdoptionProblem(req.ProjectSlug, result.Workloads, acctApps, acct.ID, ownerOrgID, adoptions)
+	}
 	if adoptProblem == nil {
 		adoptProblem = s.checkProjectAdoptions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: ownerOrgID, Slug: req.ProjectSlug}, req.RepoFullName, adoptions)
 	}

@@ -377,7 +377,8 @@ func needsProjectUsage(command, project, extra string) string {
 	usage := fmt.Sprintf("gregale %s needs --project (or a linked checkout)%s", command, extra)
 	if project == "" {
 		usage += "\nNo project yet? In your app's directory, run `gregale deploy --project --project-slug APP --adopt`. " +
-			"It creates project APP, moves your app APP into it and deploys it again."
+			"It creates project APP, moves your app APP into it and deploys it again. " +
+			"If the directory has several services, one of them must be named APP."
 	}
 	return usage
 }

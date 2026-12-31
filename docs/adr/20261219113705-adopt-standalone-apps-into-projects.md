@@ -341,3 +341,17 @@ affected. The scan now compares with the account's personal organization.
 `deploy --project` in the directory of a standalone app of the same name
 therefore answers `project_app_adoption_required` in a personal account too,
 where it used to create the second app.
+
+Three rules make that move safe for an app without a Compose file:
+
+- **The owner's start command stays.** Joining a project records the app's
+  start command in its manifest (`owner_start_command`). Project deploys use it
+  while the source declares none; a command Gregale only inferred from the
+  framework does not replace it.
+- **A plain Go app starts its compiled binary.** The scan inferred `go run .`,
+  which is for local runs, and the project deploy stored it as the start
+  command. It now stores none. An atomic release keeps a stored `go run .`;
+  the next plain deploy clears it.
+- **`--adopt` never leaves the named app behind.** When a new project has the
+  name of a standalone app and no service takes that app over, the deploy
+  stops with `project_app_adoption_unsupported`.

@@ -21,7 +21,10 @@ gregale deploy --project --project-slug APP --adopt
 ```
 
 This creates project `APP`, moves the app into it and deploys it again. The
-app keeps its URL, custom domains, secrets, variables and deployment history.
+app keeps its URL, custom domains, secrets, variables, start command and
+deployment history. If the directory has several services (a Compose file, or a
+Procfile with more than one process), one of them must be named `APP`;
+otherwise the deploy stops before it changes anything.
 Then add `--project APP` to the commands on this page. To put another app in
 the same project, run `gregale project add-app PROJECT APP`. An app in a
 project cannot leave it yet.
