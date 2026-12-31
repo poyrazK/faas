@@ -220,6 +220,18 @@ func (s *stubVmmdClient) SandboxVolumeRoom(context.Context, *vmmdpb.SandboxVolum
 	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
 }
 
+func (s *stubVmmdClient) PrepareAppVolumes(context.Context, *vmmdpb.PrepareAppVolumesRequest, ...grpc.CallOption) (*vmmdpb.PrepareAppVolumesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) PublishJobVolume(context.Context, *vmmdpb.PublishJobVolumeRequest, ...grpc.CallOption) (*vmmdpb.PublishJobVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) DropJobVolume(context.Context, *vmmdpb.DropJobVolumeRequest, ...grpc.CallOption) (*vmmdpb.DropJobVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
 func (s *stubVmmdClient) CreateFromSnapshot(context.Context, *vmmdpb.CreateFromSnapshotRequest, ...grpc.CallOption) (*vmmdpb.WakeResponse, error) {
 	panic("CreateFromSnapshot: not stubbed in handler integration test")
 }
