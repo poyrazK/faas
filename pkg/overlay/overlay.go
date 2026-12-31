@@ -94,6 +94,15 @@ func Dial(ctx context.Context, t Target, tlsCfg *tls.Config) (*grpc.ClientConn, 
 	return wire.DialContext(ctx, t.raw, tlsCfg)
 }
 
+// DialNode is Dial for customer traffic to another machine: when that machine
+// disappears, its calls fail within wire.NodeUnackedLimit.
+func DialNode(ctx context.Context, t Target, tlsCfg *tls.Config) (*grpc.ClientConn, error) {
+	if t.raw == "" {
+		return nil, ErrEmptyTarget
+	}
+	return wire.DialNode(ctx, t.raw, tlsCfg)
+}
+
 // ErrEmptyTarget is the sentinel for "Target{} constructed with no
 // raw string". Exported so callers (e.g. schedd's heartbeat
 // goroutine) can `errors.Is(err, overlay.ErrEmptyTarget)` to
