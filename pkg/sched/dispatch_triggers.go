@@ -485,6 +485,7 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	// health error too, so the customer sees it, not only the scheduler log.
 	var poller triggerSource
 	var err error
+	l.rescueOverdueTriggerRecords(ctx, store, t)
 	if replays, ok := store.(state.ExternalTriggerReplayStore); ok {
 		records, replayErr := replays.ListDueExternalTriggerReplays(ctx, t.ID.String(), min(100, max(1, int(t.BatchSizeMax))))
 		if replayErr != nil {
@@ -2717,6 +2718,7 @@ func (l *Loop) forgetTriggerPollerLocked(id string) triggerSource {
 	p := l.triggerPollers[id]
 	delete(l.triggerPollers, id)
 	delete(l.triggerPollerConfigs, id)
+	delete(l.triggerRescues, id)
 	return p
 }
 

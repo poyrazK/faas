@@ -81,6 +81,10 @@ func (d *natsEgressDialer) Dial(network, address string) (net.Conn, error) {
 type natsBroker struct {
 	conn *nats.Conn
 	js   jetstream.JetStream
+
+	// positions is where a consumer that is deleted goes on (poller_nats_consumer.go).
+	positionsMu sync.Mutex
+	positions   map[string]natsPosition
 }
 
 // NewNATSBroker connects to the NATS cluster URL pinned in the
@@ -173,6 +177,9 @@ type natsPoller struct {
 	// the dispatch tick treats them as the same record.
 	seqFallback uint64
 	missing     bool
+	// open holds the stream sequences not settled yet, last the highest read.
+	open map[string]uint64
+	last uint64
 }
 
 // natsMsg is the minimal interface we need from a JetStream
@@ -283,21 +290,11 @@ func newNATSPoller(broker *natsBroker, t sqlc.Trigger) (triggerSource, error) {
 	if cfg.Durable == "" {
 		cfg.Durable = "faas-" + t.ID.String()
 	}
-	consumer, err := broker.js.CreateOrUpdateConsumer(context.Background(), cfg.Stream, natsConsumerConfig(cfg))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	consumer, err := openNATSConsumer(ctx, broker, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("nats_poller: create consumer %s/%s: %w", cfg.Stream, cfg.Durable, err)
-	}
-	// JetStream applies the ephemeral default using the old consumer's
-	// durability during promotion. A second update clears that inherited
-	// expiry after the durable flag has taken effect, retaining the ack floor.
-	if consumer.CachedInfo().Config.InactiveThreshold > 0 {
-		consumer, err = broker.js.UpdateConsumer(context.Background(), cfg.Stream, natsConsumerConfig(cfg))
-		if err != nil {
-			return nil, fmt.Errorf("nats_poller: clear consumer expiry %s/%s: %w", cfg.Stream, cfg.Durable, err)
-		}
-		if consumer.CachedInfo().Config.InactiveThreshold > 0 {
-			return nil, fmt.Errorf("nats_poller: stream %s consumer inactivity limit must be disabled for durable triggers", cfg.Stream)
-		}
+		return nil, err
 	}
 	return &natsPoller{
 		broker:   broker,
@@ -307,6 +304,7 @@ func newNATSPoller(broker *natsBroker, t sqlc.Trigger) (triggerSource, error) {
 		durable:  cfg.Durable,
 		batchMax: 100,
 		inFlight: map[string]natsMsg{},
+		last:     consumer.CachedInfo().AckFloor.Stream,
 	}, nil
 }
 
@@ -317,8 +315,8 @@ func newNATSPoller(broker *natsBroker, t sqlc.Trigger) (triggerSource, error) {
 // retry's backoff used up the deliveries around attempt 5 and the server
 // dropped the message while its record stayed `retry` with no dead letter.
 // The dispatcher dead-letters at the trigger's max_attempts and terminates
-// the message then (ADR-20261101093512). An existing consumer is updated in
-// place; its deliver policy is unchanged.
+// the message then (ADR-20261101093512). An existing consumer keeps its own
+// settings but these (openNATSConsumer).
 func natsConsumerConfig(cfg natsConfig) jetstream.ConsumerConfig {
 	return jetstream.ConsumerConfig{
 		Name:          cfg.Durable,
@@ -354,12 +352,12 @@ func (n *natsPoller) Closed() bool {
 }
 
 func (n *natsPoller) observeConsumerError(ctx context.Context, err error) {
-	missing := errors.Is(err, jetstream.ErrConsumerDeleted) || errors.Is(err, jetstream.ErrConsumerNotFound)
+	missing := errors.Is(err, jetstream.ErrConsumerDeleted) || natsConsumerGone(err)
 	if !missing {
 		check, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		_, infoErr := n.consumer.Info(check)
-		missing = errors.Is(infoErr, jetstream.ErrConsumerNotFound)
+		missing = natsConsumerGone(infoErr)
 	}
 	if missing {
 		n.mu.Lock()
@@ -375,6 +373,11 @@ func (n *natsPoller) Poll(ctx context.Context, t sqlc.Trigger) PollResult {
 	limit := n.batchMax
 	if t.BatchSizeMax > 0 && t.BatchSizeMax < int32(limit) {
 		limit = int(t.BatchSizeMax)
+	}
+	// A fetch on a lost connection returns nothing and no error, so the
+	// trigger of a server that is down looked healthy.
+	if n.broker != nil && n.broker.conn != nil && !n.broker.conn.IsConnected() {
+		return PollResult{Error: fmt.Errorf("nats_poller: not connected: %w", natsConnError(n.broker.conn))}
 	}
 	batch, err := n.consumer.Fetch(limit, jetstream.FetchMaxWait(250*time.Millisecond))
 	if err != nil {
@@ -450,11 +453,16 @@ func (n *natsPoller) Poll(ctx context.Context, t sqlc.Trigger) PollResult {
 		// Stash the message handle so Ack/Nack can find it.
 		n.mu.Lock()
 		n.inFlight[seqStr] = msg
+		n.readLocked(seqStr, stableID, meta)
 		n.mu.Unlock()
 	}
 	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) {
 		n.observeConsumerError(ctx, err)
-		return PollResult{Error: fmt.Errorf("nats_poller: batch: %w", err)}
+		// The messages read before the error still go out: dropped here they
+		// came back only after the ack wait. The next poll reports the error.
+		if len(out) == 0 {
+			return PollResult{Error: fmt.Errorf("nats_poller: batch: %w", err)}
+		}
 	}
 	if out == nil {
 		out = []SourceRecord{}
@@ -477,7 +485,9 @@ func (n *natsPoller) Ack(_ context.Context, _ sqlc.Trigger, ids []string) error 
 		}
 		delete(n.inFlight, id)
 		delete(n.due, id)
+		delete(n.open, id)
 	}
+	n.rememberPositionLocked()
 	return firstErr
 }
 
@@ -556,9 +566,11 @@ func (n *natsPoller) Nack(_ context.Context, _ sqlc.Trigger, ids []string, reaso
 		case triggerReasonMaxAttempts:
 			err = msg.TermWithReason("max_attempts")
 			delete(n.due, id)
+			delete(n.open, id)
 		case triggerReasonPoisonRecord:
 			err = msg.TermWithReason("poison")
 			delete(n.due, id)
+			delete(n.open, id)
 		default:
 			delay := api.TriggerBrokerEarlyRedeliveryDelay
 			if rest := time.Until(n.due[id]); rest > delay {
@@ -571,6 +583,7 @@ func (n *natsPoller) Nack(_ context.Context, _ sqlc.Trigger, ids []string, reaso
 		}
 		delete(n.inFlight, id)
 	}
+	n.rememberPositionLocked()
 	return firstErr
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -32,6 +33,7 @@ const (
 	payloadMissingKey = "payload_missing"
 	recordKeyKey      = "key"
 	recordKeyB64Key   = "key_base64"
+	recordSubjectKey  = "subject"
 )
 
 // storeTriggerRecord passes insert the jsonb columns of rec. A payload that
@@ -114,14 +116,18 @@ func setRecordKey(metadata map[string]any, key []byte) {
 
 // recordDeliveryHeaders are the request headers of a broker record delivered
 // on its own. A record header HTTP cannot carry is left out: with it every
-// delivery failed before it reached the app. The record's key, which only
-// batch delivery shows in the metadata, is added.
+// delivery failed before it reached the app. The record's key and a NATS
+// message's subject, which only batch delivery shows in the metadata, are
+// added.
 func recordDeliveryHeaders(rec SourceRecord) map[string]string {
 	headers := make(map[string]string, len(rec.Headers)+1)
 	for k, v := range rec.Headers {
 		if httpguts.ValidHeaderFieldName(k) && httpguts.ValidHeaderFieldValue(v) {
 			headers[k] = v
 		}
+	}
+	if subject, ok := rec.Metadata[recordSubjectKey].(string); ok && printableASCII(subject) {
+		headers[api.TriggerRecordSubjectHeader] = subject
 	}
 	if key, ok := rec.Metadata[recordKeyKey].(string); ok {
 		if printableASCII(key) {
@@ -232,4 +238,46 @@ func missingRecordsFromStorage(ctx context.Context, store storeLike, t sqlc.Trig
 		return nil, fmt.Errorf("redeliver from storage: %w", err)
 	}
 	return stored, nil
+}
+
+const (
+	// triggerRecordOverdue is how long after a record was due its broker has
+	// to hand it over again before it goes on from storage.
+	triggerRecordOverdue = 2 * time.Minute
+	// triggerRescueInterval is how often a trigger looks for such records.
+	triggerRescueInterval = time.Minute
+)
+
+// rescueOverdueTriggerRecords has the records of a customer's broker that are
+// long overdue delivered from storage (ADR-20261231200000). The broker lost
+// them: a stream dropped the message, a topic's retention removed it while
+// the scheduler restarted, or its consumer was deleted. They used to stay in
+// retry forever.
+func (l *Loop) rescueOverdueTriggerRecords(ctx context.Context, store storeLike, t sqlc.Trigger) {
+	rescuer, ok := store.(state.TriggerRecordStorageRedeliverer)
+	if !ok || !brokerRecordKind(t.Kind) {
+		return
+	}
+	id, now := t.ID.String(), time.Now()
+	l.triggerPollersMu.Lock()
+	last, seen := l.triggerRescues[id]
+	due := !seen || now.Sub(last) >= triggerRescueInterval
+	if due {
+		if l.triggerRescues == nil {
+			l.triggerRescues = map[string]time.Time{}
+		}
+		l.triggerRescues[id] = now
+	}
+	l.triggerPollersMu.Unlock()
+	if !due {
+		return
+	}
+	n, err := rescuer.RescueOverdueTriggerRecords(ctx, id, now.Add(-triggerRecordOverdue))
+	if err != nil {
+		l.log.Warn("sched trigger tick: rescue overdue records", "trigger_id", id, "err", err)
+		return
+	}
+	if n > 0 {
+		l.log.Info("sched trigger tick: overdue records go on from storage", "trigger_id", id, "records", n)
+	}
 }

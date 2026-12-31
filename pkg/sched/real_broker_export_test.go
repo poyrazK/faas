@@ -52,3 +52,10 @@ func SetNATSProgressInterval(t interface{ Cleanup(func()) }, every time.Duration
 	natsProgressInterval = every
 	t.Cleanup(func() { natsProgressInterval = before })
 }
+
+// RescueOverdueTriggerRecordsNow has the next tick look for overdue records.
+func (l *Loop) RescueOverdueTriggerRecordsNow() {
+	l.triggerPollersMu.Lock()
+	defer l.triggerPollersMu.Unlock()
+	clear(l.triggerRescues)
+}

@@ -132,6 +132,10 @@ func TestBrokerE2ENATSRemovedRetryIsDeliveredFromStorage(t *testing.T) {
 	if err := s.DeleteMsg(context.Background(), seq); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(context.Background(), `update trigger_records set next_fire_at = now() - interval '10 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	f.loop.RescueOverdueTriggerRecordsNow()
 	f.until("retry of the removed message", 20*time.Second, func() bool { return f.count("succeeded") == 1 })
 }
 
@@ -251,5 +255,26 @@ func TestBrokerE2ENATSLag(t *testing.T) {
 	f.until("drained stream", 30*time.Second, func() bool { return f.count("succeeded") == 20 })
 	if got := f.stats(); !got.Available || got.Lag != 0 {
 		t.Fatalf("stats of a drained stream = %+v, want 0", got)
+	}
+}
+
+// A durable consumer its owner created keeps where it starts.
+func TestBrokerE2ENATSUsesAnExistingConsumer(t *testing.T) {
+	url, stream := natsE2EURL(t), e2eName("orders")
+	js := natsClient(t, url)
+	natsStream(t, js, stream)
+	natsPublish(t, js, stream+".a", "old", nil)
+	if _, err := js.CreateConsumer(context.Background(), stream, jetstream.ConsumerConfig{Durable: "faas", FilterSubject: stream + ".>",
+		AckPolicy: jetstream.AckExplicitPolicy, DeliverPolicy: jetstream.DeliverNewPolicy, MaxAckPending: 50}); err != nil {
+		t.Fatal(err)
+	}
+	f := newBrokerE2E(t, "nats", map[string]any{"url": url, "stream": stream, "subject": stream + ".>", "durable": "faas"}, 10, 5)
+	natsPublish(t, js, stream+".a", "new", nil)
+	f.until("new message", 10*time.Second, f.hasBody("new"))
+	if got := f.bodies(); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("delivered %q, want only what came after the consumer", got)
+	}
+	if cfg := natsConsumer(t, js, stream).Config; cfg.DeliverPolicy != jetstream.DeliverNewPolicy || cfg.MaxAckPending != 50 || cfg.MaxDeliver != -1 {
+		t.Fatalf("consumer config = %+v", cfg)
 	}
 }
