@@ -7,6 +7,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="RequestAnalyticsPreviousPeriod")
 
 
@@ -28,6 +30,9 @@ class RequestAnalyticsPreviousPeriod:
     p50_ms: int
     p95_ms: int
     p99_ms: int
+    unlisted_requests: int | Unset = UNSET
+    """With a country or consumer filter: requests of the previous window whose country or consumer was not kept;
+    its counts can be short by up to this many. Absent when none."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +54,8 @@ class RequestAnalyticsPreviousPeriod:
 
         p99_ms = self.p99_ms
 
+        unlisted_requests = self.unlisted_requests
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -64,6 +71,8 @@ class RequestAnalyticsPreviousPeriod:
                 "p99_ms": p99_ms,
             }
         )
+        if unlisted_requests is not UNSET:
+            field_dict["unlisted_requests"] = unlisted_requests
 
         return field_dict
 
@@ -88,6 +97,8 @@ class RequestAnalyticsPreviousPeriod:
 
         p99_ms = d.pop("p99_ms")
 
+        unlisted_requests = d.pop("unlisted_requests", UNSET)
+
         request_analytics_previous_period = cls(
             from_=from_,
             until=until,
@@ -98,6 +109,7 @@ class RequestAnalyticsPreviousPeriod:
             p50_ms=p50_ms,
             p95_ms=p95_ms,
             p99_ms=p99_ms,
+            unlisted_requests=unlisted_requests,
         )
 
         request_analytics_previous_period.additional_properties = d

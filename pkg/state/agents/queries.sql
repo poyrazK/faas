@@ -989,21 +989,23 @@ SELECT name,advisory,state,attempts,code,message,finished_at FROM agent_run_outc
 SELECT pg_try_advisory_xact_lock(hashtextextended('agent-outcome-check-claims', 0))::boolean;
 
 -- name: ClaimAgentRunOutcomeChecks :many
--- Due checks, longest waiting first: at most per_account of one account at
--- once, and one per database, which runs one query at a time. Checks due
--- together run in their declared order, the ones a run waits for first.
+-- Due checks of the kinds this apid can run, longest waiting first: at most
+-- per_account of one account at once, and one per database, which runs one
+-- query at a time. Checks due together run in their declared order, the ones
+-- a run waits for first.
 WITH held AS (
- SELECT c.account_id, c.app_id, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
+ SELECT c.account_id, c.app_id, c.kind, c.target FROM agent_run_outcome_checks c WHERE c.state='pending' AND c.lease_expires_at>now()
 ), due AS (
- SELECT c.id, c.account_id, c.next_attempt_at, c.advisory, c.ordinal,
+ SELECT c.id, c.account_id, c.kind, c.next_attempt_at, c.advisory, c.ordinal,
    row_number() OVER (PARTITION BY c.account_id, c.app_id, c.kind, c.target ORDER BY c.next_attempt_at, c.advisory, c.ordinal, c.id) AS target_rank
   FROM agent_run_outcome_checks c
-  WHERE c.state='pending' AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
-   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.account_id=c.account_id AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
+  WHERE c.state='pending' AND c.kind=ANY(sqlc.arg(kinds)::text[]) AND c.next_attempt_at<=now() AND c.give_up_at>now() AND (c.lease_expires_at IS NULL OR c.lease_expires_at<=now())
+   AND NOT EXISTS (SELECT 1 FROM held h WHERE c.kind='sql' AND h.kind='sql' AND h.account_id=c.account_id
+     AND h.app_id IS NOT DISTINCT FROM c.app_id AND h.target=c.target)
 ), ranked AS (
  SELECT d.id, d.next_attempt_at, d.advisory, d.ordinal, row_number() OVER (PARTITION BY d.account_id ORDER BY d.next_attempt_at, d.advisory, d.ordinal, d.id)
    + (SELECT count(*) FROM held h WHERE h.account_id=d.account_id) AS account_rank
-  FROM due d WHERE d.target_rank=1
+  FROM due d WHERE d.target_rank=1 OR d.kind<>'sql'
 )
 UPDATE agent_run_outcome_checks c SET lease_token=sqlc.arg(lease_token)::text, attempts=c.attempts+1, updated_at=now(),
   lease_expires_at=now()+make_interval(secs => sqlc.arg(ttl_seconds)::float8)
@@ -1031,8 +1033,8 @@ UPDATE agent_run_outcome_checks SET state=sqlc.arg(state)::text, code=sqlc.narg(
 -- name: GiveUpAgentRunOutcomeChecks :execrows
 -- Checks nobody could run in time, also when no apid is left to say so. A
 -- try that is still running may finish.
-UPDATE agent_run_outcome_checks SET state='unavailable', code='database_unavailable',
-  message=CASE WHEN code='database_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
+UPDATE agent_run_outcome_checks SET state='unavailable', code='check_unavailable',
+  message=CASE WHEN code='check_unavailable' AND message IS NOT NULL THEN message ELSE 'Gregale could not run the check in time' END,
   params=NULL, finished_at=now(),
   lease_token=NULL, lease_expires_at=NULL, updated_at=now()
  WHERE state='pending' AND give_up_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<=now());
@@ -12031,9 +12033,72 @@ SELECT f.id::text AS id, f.object_key FROM agent_conversation_files f
 UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
  WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND seq=sqlc.arg(seq)::bigint AND run_id IS NULL AND error_code IS NULL;
 
--- name: CancelWaitingAgentConversationMessages :exec
-UPDATE agent_conversation_messages SET error_code='cancelled'
- WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL;
+-- name: FailWaitingAgentConversationMessages :many
+UPDATE agent_conversation_messages SET error_code=sqlc.arg(error_code)::text
+ WHERE conversation_id=sqlc.arg(conversation_id)::text::uuid AND role='user' AND run_id IS NULL AND error_code IS NULL
+ RETURNING seq;
+
+-- name: AgentRunConversationReply :one
+-- The saved reply of a conversation's run, unless the conversation was deleted.
+SELECT c.id::text AS conversation_id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id,
+  u.seq AS message_seq, m.seq AS reply_seq
+ FROM agent_conversation_messages u JOIN agent_conversation_messages m ON m.run_id=u.run_id AND m.role='assistant'
+ JOIN agent_conversations c ON c.id=u.conversation_id JOIN agents a ON a.id=c.agent_id
+ WHERE u.run_id=sqlc.arg(run_id)::text::uuid AND u.role='user' AND c.deleted_at IS NULL;
+
+-- name: InsertAgentConversationWebhookDeliveries :exec
+-- ADR-20261224213000 amendment 7: source_event_id names the user's message, so
+-- a receiver hears of its end once, and removing the conversation finds it.
+INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+SELECT w.id, NULL, w.account_id, sqlc.arg(event)::text, sqlc.arg(payload)::jsonb,
+  md5('agent_conversation:'||sqlc.arg(conversation_id)::text||':'||sqlc.arg(message_seq)::bigint)::uuid FROM app_webhooks w
+ WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.scope='account' AND w.enabled AND sqlc.arg(event)::text=ANY(w.event_filter)
+ON CONFLICT DO NOTHING;
+
+-- name: EraseAgentConversationRunWebhooks :exec
+-- The log of webhooks outlives the runs' own records: what was said goes from
+-- it too, and from the copy that a dead delivery leaves in the failed events.
+-- The events stay, so one that was not sent yet still is.
+WITH erased AS (
+ UPDATE app_webhook_deliveries d SET payload=(d.payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+  WHERE d.source_event_id IN (SELECT s.id FROM agent_conversation_messages m CROSS JOIN LATERAL (SELECT m.run_id AS id
+    UNION ALL SELECT p.id FROM agent_run_approvals p WHERE p.run_id=m.run_id
+    UNION ALL SELECT l.id FROM agent_run_caller_calls l WHERE l.run_id=m.run_id) s
+   WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' AND m.run_id IS NOT NULL)
+ RETURNING d.id
+)
+UPDATE dead_letter_events e SET event_payload=(e.event_payload - ARRAY['result','files','arguments','arguments_summary','detail']) #- '{outcome,message}'
+ FROM erased WHERE e.source='webhook_delivery' AND e.source_id=erased.id;
+
+-- name: EraseAgentConversationWebhookDeliveries :exec
+-- The conversation's own events, with their copies in the failed events.
+WITH erased AS (
+ DELETE FROM app_webhook_deliveries d USING agent_conversation_messages m
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user'
+  AND d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid
+ RETURNING d.id
+)
+DELETE FROM dead_letter_events e USING erased WHERE e.source='webhook_delivery' AND e.source_id=erased.id;
+
+-- name: EraseAgentConversationSentWebhooks :exec
+-- For a conversation that expired: events that were not sent yet still are,
+-- without what was said.
+WITH events AS (
+ SELECT d.id, d.status IN ('succeeded','dead') AS ended FROM app_webhook_deliveries d JOIN agent_conversation_messages m
+   ON d.source_event_id=md5('agent_conversation:'||m.conversation_id::text||':'||m.seq)::uuid
+  WHERE m.conversation_id=sqlc.arg(conversation_id)::text::uuid AND m.role='user' FOR UPDATE OF d
+), kept AS (
+ UPDATE app_webhook_deliveries d SET payload=jsonb_set(d.payload #- '{message,question}' #- '{message,files}', '{message,content}', '""')
+  FROM events WHERE d.id=events.id AND NOT events.ended
+), erased AS (
+ DELETE FROM app_webhook_deliveries d USING events WHERE d.id=events.id AND events.ended
+)
+DELETE FROM dead_letter_events e USING events WHERE e.source='webhook_delivery' AND e.source_id=events.id;
+
+-- name: GetExpiredAgentConversation :one
+SELECT c.id::text AS id, c.agent_id::text AS agent_id, a.name AS agent_name, coalesce(c.tenant_id::text, '')::text AS tenant_id
+ FROM agent_conversations c JOIN agents a ON a.id=c.agent_id
+ WHERE c.id=sqlc.arg(conversation_id)::text::uuid AND c.deleted_at IS NULL AND c.expires_at < now();
 
 -- name: AgentConversationWorkspaceRun :one
 -- The newest turn whose workspace is kept, for the next turn to continue. A

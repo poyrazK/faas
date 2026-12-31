@@ -494,12 +494,10 @@ func TestFilterBatch_MatchKeepsAckDrops(t *testing.T) {
 		{ItemIdentifier: "match-1", Payload: []byte(`{}`), Headers: map[string]string{"x-tenant": "acme"}},
 		{ItemIdentifier: "drop-1", Payload: []byte(`{}`), Headers: map[string]string{"x-tenant": "globex"}},
 	}
-	filtered, errCount, err := l.filterBatch(context.Background(), t1, batch)
-	if err != nil {
-		t.Fatalf("filterBatch err = %v, want nil", err)
-	}
-	if errCount != 0 {
-		t.Errorf("errCount = %d, want 0", errCount)
+	result := l.filterBatch(context.Background(), t1, batch)
+	filtered := result.matched
+	if result.problem != "" || len(result.undecided) != 0 {
+		t.Errorf("problem = %q, undecided = %v, want none", result.problem, batchItemIDs(result.undecided))
 	}
 	if got, want := len(filtered), 1; got != want {
 		t.Fatalf("filtered len = %d, want %d", got, want)
@@ -515,39 +513,39 @@ func TestFilterBatch_MatchKeepsAckDrops(t *testing.T) {
 	}
 }
 
-// TestFilterBatch_PerRecordParseErrorIsCountedNotFatal verifies
-// that a record with a malformed JSONPath is Ack'd silently
-// (broker commits the offset; re-poll would loop) and the
-// error count rises by 1 — the whole batch is NOT dropped
-// because one record had a bad path.
-func TestFilterBatch_PerRecordParseErrorIsCountedNotFatal(t *testing.T) {
+// A record the filter cannot decide used to be acknowledged and lost. It is
+// now handed back for the dead-letter path, and one a later $or clause
+// matches is delivered (ADR-20261231100000).
+func TestFilterBatch_UndecidedRecordIsNotAcknowledged(t *testing.T) {
 	triggerID := "00000000-0000-0000-0000-000000000002"
 	poller := &fakePollerForFilter{}
 	l := makeLoopForFilter(t, triggerID, poller)
 	t1 := sqlc.Trigger{
 		Kind: "kafka",
 		FilterCriteria: marshalFilter(t, &FilterCriteria{
-			Payload: []FilterClause{
+			OR: []FilterClause{
 				{Op: FilterOpJsonPath, Path: "$.items[?(@.price>100)]"}, // unsupported form
+				{Op: FilterOpExists, Field: "x-keep"},
 			},
 		}),
 		ID: pgtypeUUIDFromString(t, triggerID),
 	}
 	batch := []SourceRecord{
-		{ItemIdentifier: "bad-1", Payload: []byte(`{"items": [{"price": 200}]}`)},
+		{ItemIdentifier: "undecided", Payload: []byte(`{}`)},
+		{ItemIdentifier: "kept", Payload: []byte(`{}`), Headers: map[string]string{"x-keep": "1"}},
 	}
-	filtered, errCount, err := l.filterBatch(context.Background(), t1, batch)
-	if err != nil {
-		t.Fatalf("filterBatch err = %v, want nil (per-record error must not propagate)", err)
+	result := l.filterBatch(context.Background(), t1, batch)
+	if got := batchItemIDs(result.matched); !equalSlices(got, []string{"kept"}) {
+		t.Errorf("matched = %v, want [kept]", got)
 	}
-	if errCount != 1 {
-		t.Errorf("errCount = %d, want 1 (one record with a malformed path)", errCount)
+	if got := batchItemIDs(result.undecided); !equalSlices(got, []string{"undecided"}) {
+		t.Errorf("undecided = %v, want [undecided]", got)
 	}
-	if len(filtered) != 0 {
-		t.Errorf("filtered len = %d, want 0 (the bad record was Ack'd + dropped)", len(filtered))
+	if result.problem == "" {
+		t.Error("problem is empty, want the failed clauses reported")
 	}
-	if got, want := len(poller.ackCalls), 1; got != want {
-		t.Errorf("poller.Ack call count = %d, want %d", got, want)
+	if len(poller.ackCalls) != 0 {
+		t.Errorf("Ack calls = %v, want none", poller.ackCalls)
 	}
 }
 
@@ -555,33 +553,22 @@ func TestFilterBatch_PerRecordParseErrorIsCountedNotFatal(t *testing.T) {
 // case: the batch is returned unchanged with zero work.
 func TestFilterBatch_NilFilterPassesThrough(t *testing.T) {
 	l := makeLoopForFilter(t, "trig-3", &fakePollerForFilter{})
-	t1 := sqlc.Trigger{Kind: "kafka", FilterCriteria: nil}
-	batch := []SourceRecord{
-		{ItemIdentifier: "a"},
-		{ItemIdentifier: "b"},
-	}
-	filtered, errCount, err := l.filterBatch(context.Background(), t1, batch)
-	if err != nil {
-		t.Fatalf("filterBatch err = %v", err)
-	}
-	if errCount != 0 {
-		t.Errorf("errCount = %d, want 0", errCount)
-	}
-	if got, want := len(filtered), 2; got != want {
-		t.Errorf("filtered len = %d, want %d (no filter → pass-through)", got, want)
+	result := l.filterBatch(context.Background(), sqlc.Trigger{Kind: "kafka"},
+		[]SourceRecord{{ItemIdentifier: "a"}, {ItemIdentifier: "b"}})
+	if len(result.matched) != 2 || len(result.undecided) != 0 || result.problem != "" {
+		t.Errorf("result = %+v, want both records matched", result)
 	}
 }
 
-// TestFilterBatch_MalformedJSONTreeIsFatal verifies the
-// catastrophic path: a malformed JSONB column on the trigger
-// row returns a non-nil error so the dispatch tick drops the
-// whole batch (half-wired filters would be silently confusing).
-func TestFilterBatch_MalformedJSONTreeIsFatal(t *testing.T) {
-	l := makeLoopForFilter(t, "trig-4", &fakePollerForFilter{})
-	t1 := sqlc.Trigger{Kind: "kafka", FilterCriteria: []byte(`{"not": valid json`)}
-	_, _, err := l.filterBatch(context.Background(), t1, []SourceRecord{{ItemIdentifier: "x"}})
-	if err == nil {
-		t.Errorf("err = nil, want non-nil (malformed JSONB column → caller drops the tick)")
+// A stored filter that does not decode decides nothing, so every record is
+// undecided and none is acknowledged.
+func TestFilterBatch_MalformedJSONTreeDecidesNothing(t *testing.T) {
+	poller := &fakePollerForFilter{}
+	l := makeLoopForFilter(t, "trig-4", poller)
+	result := l.filterBatch(context.Background(), sqlc.Trigger{Kind: "kafka", FilterCriteria: []byte(`{"not": valid json`)},
+		[]SourceRecord{{ItemIdentifier: "x"}})
+	if len(result.undecided) != 1 || len(result.matched) != 0 || result.problem == "" || len(poller.ackCalls) != 0 {
+		t.Errorf("result = %+v, acks = %v, want one undecided record", result, poller.ackCalls)
 	}
 }
 

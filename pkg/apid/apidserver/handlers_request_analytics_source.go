@@ -27,17 +27,20 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 	if !covered && window.Status.Active() {
 		return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, analyticsrollup.ErrStatusFilterUncovered
 	}
+	if !covered && window.Value.Active() {
+		return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, analyticsrollup.ErrValueFilterUncovered
+	}
 	if covered {
-		q := analyticsrollup.Query{
+		q := window.Value.Apply(analyticsrollup.Query{
 			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit,
 			StatusMin: window.Status.Min, StatusMax: window.Status.Max,
-		}
+		})
 		groups, err := analyticsrollup.Read(ctx, reader, q)
 		if err != nil {
 			return sqlc.RequestTelemetryAnalyticsSummaryRow{}, nil, false, err
 		}
 		totals := groups
-		if groupBy != "route" {
+		if groupBy != "route" && !window.Value.Active() {
 			// Each request is in one route row, so the route rows folded
 			// into a single group are the window's totals.
 			q.GroupBy, q.Limit = "route", 0
@@ -46,8 +49,8 @@ func (s *server) requestAnalyticsTotals(ctx context.Context, app state.App, acct
 			}
 		}
 		summary := analyticsrollup.Summary(totals)
-		if window.Status.Active() {
-			// The sampled measures are read over every status.
+		if window.Status.Active() || window.Value.Active() {
+			// The sampled measures are read over every request.
 			return summary, analyticsrollup.ByDimension(groups, nil), false, nil
 		}
 		raw, ok := s.requestAnalyticsSampledMeasures(ctx, byDimension)
@@ -110,17 +113,20 @@ func (s *server) requestAnalyticsTimeseriesRows(ctx context.Context, app state.A
 	if !covered && window.Status.Active() {
 		return nil, nil, analyticsrollup.ErrStatusFilterUncovered
 	}
+	if !covered && window.Value.Active() {
+		return nil, nil, analyticsrollup.ErrValueFilterUncovered
+	}
 	if covered {
-		groups, err := analyticsrollup.Read(ctx, reader, analyticsrollup.Query{
+		groups, err := analyticsrollup.Read(ctx, reader, window.Value.Apply(analyticsrollup.Query{
 			AppID: app.ID, AccountID: acct.ID, From: window.From, Until: window.Until,
 			GroupBy: "route", Route: route, Method: method, Hourly: true, BucketMinutes: bucketMinutes,
 			StatusMin: window.Status.Min, StatusMax: window.Status.Max,
-		})
+		}))
 		if err != nil {
 			return nil, nil, err
 		}
 		var total *sqlc.RequestTelemetryAnalyticsSummaryRow
-		if route != "" || window.Status.Active() {
+		if route != "" || window.Status.Active() || window.Value.Active() {
 			summary := analyticsrollup.Summary(groups)
 			total = &summary
 		}
