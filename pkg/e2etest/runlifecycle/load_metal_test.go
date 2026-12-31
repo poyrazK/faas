@@ -161,6 +161,16 @@ func hostAvailableMB(t *testing.T) int {
 	return 0
 }
 
+// hostLoad is the host's load average, so a wait measured on a busy host can
+// be told from a slow queue.
+func hostLoad() string {
+	data, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return err.Error()
+	}
+	return strings.TrimSpace(string(data))
+}
+
 func loadSummary(t *testing.T, name string, runs []loadRun) (p50, p95 time.Duration, succeeded int) {
 	t.Helper()
 	var waits []time.Duration
@@ -206,7 +216,8 @@ func TestSourceLoadMetal(t *testing.T) {
 	}
 	check := func(t *testing.T, name string, watch loadWatch) {
 		t.Helper()
-		t.Logf("%s: most_live=%d most_free_live=%d most_queued=%d least_free_memory=%dMB", name, watch.mostLive, watch.mostFree, watch.mostQueued, watch.leastFreeMB)
+		t.Logf("%s: most_live=%d most_free_live=%d most_queued=%d least_free_memory=%dMB host_load=%q", name,
+			watch.mostLive, watch.mostFree, watch.mostQueued, watch.leastFreeMB, hostLoad())
 		if watch.mostLive > loadSlots {
 			t.Errorf("%d Runs held a slot, the node has %d", watch.mostLive, loadSlots)
 		}
