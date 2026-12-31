@@ -123,11 +123,11 @@ type slowDialVMM struct {
 	got  chan sandboxproto.Request
 }
 
-func (v *slowDialVMM) dialSandboxWithin(context.Context, string, time.Duration) (net.Conn, error) {
+func (v *slowDialVMM) dialSandboxWithin(ctx context.Context, _ string, _ time.Duration) (net.Conn, error) {
 	time.Sleep(v.wait)
 	host, guest := net.Pipe()
 	go func() {
-		_ = sandboxproto.Serve(context.Background(), guest, func(_ context.Context, req sandboxproto.Request, _ *sandboxproto.Call) (any, error) {
+		_ = sandboxproto.Serve(context.WithoutCancel(ctx), guest, func(_ context.Context, req sandboxproto.Request, _ *sandboxproto.Call) (any, error) {
 			v.got <- req
 			return sandboxproto.ExecResult{}, nil
 		})
