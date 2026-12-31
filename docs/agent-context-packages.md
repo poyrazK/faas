@@ -59,7 +59,8 @@ Gregale adds the rule to a call when one of these is true:
 
 - the user's text or a tool call of the model names a file that matches
   `paths`. Cursor's `globs` and Copilot's `applyTo` work too. For a directory,
-  write it with a slash: `docs/`, not `docs`.
+  write it with a slash: `docs/`, not `docs`. Start a path with `!` for files
+  the rule is not for: `["src/**", "!src/gen/**"]`.
 - the user's text has one of the `words`, whole and in any case.
 - the package has [search by meaning](#6-search-by-meaning), and the rule is one
   of the texts closest to the first user message. Give the rule a
@@ -69,6 +70,11 @@ Every call gets one line for each rule, so the agent knows what exists and can
 read a rule that was not added. What a tool returned does not count, because a
 directory listing would add every rule. When a rule joins a conversation, the
 provider reads the messages without its cache once.
+
+With OpenAI's stored responses (`previous_response_id` or `conversation`), a
+call holds only what is new. Send `X-Gregale-Context-Run` with those
+calls: they then also get the rules their run got before. Without it, only the
+new input decides.
 
 `gregale agent context runs show` lists each added rule as an `inject` event. A
 file in `rules/` without such a header is only read on demand, and `push` tells

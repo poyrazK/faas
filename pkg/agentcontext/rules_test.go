@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -33,14 +34,25 @@ func TestParseRuleConditions(t *testing.T) {
 		"copilot always":   {header: "applyTo: '**'", always: true},
 		"cursor always":    {header: "alwaysApply: true", always: true},
 		"words":            {header: "words: [Migration, schema change, c]", words: "migration,schema change"},
-		"exclusions":       {header: "paths: ['!vendor/**']"},
+		"only exclusions":  {header: "paths: ['!vendor/**']"},
+		"exclusions":       {header: "paths: ['src/**', '!src/gen/']", paths: "src/** !src/gen/**"},
+		"all but some":     {header: "paths: ['**', '!src/gen/**']", paths: "**/* !src/gen/**"},
+		"comments":         {header: "globs: *.ts # TS\nalwaysApply: true # all", paths: "*.ts", always: true},
+		"no comments":      {header: "globs: *.ts,\"a # b\"\ndescription: C# isn't #1", paths: "*.ts a # b", desc: "C# isn't"},
+		"aliases":          {header: "a: &a [x, y]\npaths: *a\nwords: [ok]", words: "ok"},
 		"list not YAML":    {header: "paths:\n  - **/*.ts\n  - \"web/**\"\ndescription: T", paths: "**/*.ts web/**", desc: "T"},
 		"nothing":          {header: "title: x"},
 		"words not a list": {header: "words: 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := ParseRuleConditions([]byte("---\n" + tc.header + "\n---\nText"))
-			if strings.Join(c.Paths, " ") != tc.paths || strings.Join(c.Words, ",") != tc.words || c.Description != tc.desc || c.Always != tc.always {
+			paths := c.Paths
+			for _, g := range c.Not {
+				if len(c.Paths) > 0 {
+					paths = append(paths, "!"+g)
+				}
+			}
+			if strings.Join(paths, " ") != tc.paths || strings.Join(c.Words, ",") != tc.words || c.Description != tc.desc || c.Always != tc.always {
 				t.Errorf("got %+v", c)
 			}
 			if c.empty() != (tc.paths == "" && tc.words == "" && tc.desc == "" && !tc.always) {
@@ -51,8 +63,9 @@ func TestParseRuleConditions(t *testing.T) {
 	if c := ParseRuleConditions([]byte("No header.\n---\npaths: x\n---\n")); !c.empty() {
 		t.Errorf("text without a header has conditions %+v", c)
 	}
-	if n := len(expandBraces(strings.Repeat("{a,b}", 30), 32)); n > 32 {
-		t.Errorf("nested braces made %d globs", n)
+	steps := api.AgentContextRuleGlobSteps
+	if globs, all := expandBraces(strings.Repeat("{a,b}", 30), 32, &steps); len(globs) > 32 || all {
+		t.Errorf("nested braces made %d globs, all %v", len(globs), all)
 	}
 }
 
@@ -118,6 +131,83 @@ func TestRulesMatchTheConversation(t *testing.T) {
 	}
 }
 
+func TestRulesExcludeFiles(t *testing.T) {
+	r := Render(nil, ParseRules([]PinnedFile{
+		ruleFile("rules/src.md", "---\npaths: ['src/**', '*.go', '!src/gen/**']\n---\nx"),
+		ruleFile("rules/all.md", "---\npaths: ['**', '!src/gen/**']\n---\nx"),
+	}), 0)
+	if !strings.Contains(r.Stable, "files src/**, *.go; not src/gen/**") {
+		t.Errorf("list = %s", r.Stable)
+	}
+	for text, want := range map[string]int{
+		"src/gen/a.go": 0, "@src/gen/a.go": 0, "/home/me/src/gen/a.go#L3": 0, "src/gen/(x)/a.go": 0,
+		"src/a.go": 2, "src/gen/a.go then src/a.go": 2, "src/gen/(x)/a.go then /a.go": 2, "just words": 0,
+	} {
+		if got := matched(r, Conversation{Said: []Said{{Text: text, User: true}}}); len(got) != want {
+			t.Errorf("%q matched %v, want %d", text, got, want)
+		}
+	}
+}
+
+// Headers and conversations made to be expensive cost no more than others.
+func TestCraftedRulesAreCheap(t *testing.T) {
+	const limit = 10 * time.Second // For a slow machine with -race; without the bounds it takes minutes.
+	big := api.AgentContextRuleMaxBytes - 100
+	for name, header := range map[string]string{
+		"braces":      `paths: "` + strings.Repeat("{a,b}", 5) + strings.Repeat("{}", big/2-20) + `"`,
+		"many braces": `paths: "` + strings.Repeat("{a,b}{a,b}{a,b}"+strings.Repeat("{}", 200)+",", big/420) + `"`,
+		"entries":     `paths: "` + strings.Repeat("!a,", big/3) + `"`,
+		"aliases":     "a: &a [x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c]\npaths: [" + strings.Repeat("*d,", 5000) + "]",
+		"nested":      "paths: " + strings.Repeat("[", 9000) + strings.Repeat("]", 9000),
+	} {
+		start := time.Now()
+		for range 20 {
+			ParseRuleConditions([]byte("---\n" + header + "\n---\n"))
+		}
+		t.Logf("%s: %v each", name, time.Since(start)/20)
+		if d := time.Since(start); d > limit {
+			t.Errorf("%s: 20 headers took %v", name, d)
+		}
+	}
+	n := api.AgentContextPathMaxLen
+	for name, tc := range map[string]struct{ glob, path string }{
+		"class":    {"*[" + strings.Repeat("b", n-10) + "]x*", strings.Repeat("a", 240)},
+		"segments": {strings.Repeat("?/", n/2-2) + "*", strings.Repeat("a/", 240) + "a"},
+		"stars":    {strings.Repeat("**/", n/3-2) + "z*", strings.Repeat("a/", 240) + "z"},
+		"parens":   {"*.go", strings.Repeat("(a)", 160)},
+	} {
+		var files []PinnedFile
+		for i := range api.AgentContextRulesMax {
+			files = append(files, ruleFile(fmt.Sprintf("rules/%d.md", i), "---\npaths: ['none', '"+tc.glob+"']\n---\nx"))
+		}
+		var c Conversation
+		for i := range api.AgentContextRulePathsMax {
+			c.Said = append(c.Said, Said{Text: fmt.Sprintf("d%d/%s", i, tc.path), User: true})
+		}
+		r := Render(nil, ParseRules(files), 0)
+		start := time.Now()
+		_, complete := r.Match(c)
+		t.Logf("%s: %v, complete %v", name, time.Since(start), complete)
+		if d := time.Since(start); d > limit {
+			t.Errorf("%s: matching took %v", name, d)
+		}
+	}
+}
+
+func TestReadStoredResponses(t *testing.T) {
+	for body, want := range map[string][2]bool{
+		`{"input":"x"}`: {true, false},
+		`{"input":"x","previous_response_id":null}`:  {true, false},
+		`{"input":"x","previous_response_id":"r"}`:   {true, true},
+		`{"input":"x","conversation":{"id":"c"}}`:    {true, true},
+		`{"messages":[],"previous_response_id":"r"}`: {false, false},
+	} {
+		if c := ReadConversation(FormatOpenAI, []byte(body)); c.Stored != want[0] || c.Continues != want[1] {
+			t.Errorf("%s: %+v", body, c)
+		}
+	}
+}
+
 func TestRenderRules(t *testing.T) {
 	pinned := []PinnedFile{ruleFile("instructions/a.md", "Be brief.\n")}
 	rules := ParseRules([]PinnedFile{ruleFile("rules/sql.md", "---\ndescription: SQL style.\npaths: ['*.sql']\nwords: [query]\n---\nUpper case.\n")})
@@ -143,6 +233,9 @@ func TestRenderRules(t *testing.T) {
 func TestRuleWarnings(t *testing.T) {
 	files := []File{newFile("rules/a.md", []byte("x")), newFile("rules/b.md", []byte("---\nwords: [bb]\n---\n")),
 		newFile("rules/c.md", []byte("---\nwords: [cc]\n---\n"+strings.Repeat("c", api.AgentContextRuleMaxBytes))), newFile("knowledge/d.md", []byte("d"))}
+	if got := ruleWarnings(Manifest{}, []File{newFile("rules/a.md", []byte("---\nwords: [ok]\npaths: ['"+strings.Repeat("a", api.AgentContextPathMaxLen+1)+"']\n---\n"))}); len(got) != 1 || !strings.Contains(got[0], "left out") {
+		t.Fatalf("a path that is too long: %q", got)
+	}
 	got := ruleWarnings(Manifest{}, files)
 	if len(got) != 2 || !strings.HasPrefix(got[0], "rules/a.md") || !strings.HasPrefix(got[1], "rules/c.md") {
 		t.Fatalf("warnings = %q", got)

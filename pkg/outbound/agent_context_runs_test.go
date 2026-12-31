@@ -318,9 +318,8 @@ func TestAIGatewayAddsMatchingRules(t *testing.T) {
 
 	// A refresh that fails keeps the rule, and is not made again at once.
 	expire := func() {
-		for key, e := range g.handler.nearestRules.entries {
-			e.expires = time.Time{}
-			g.handler.nearestRules.entries[key] = e
+		for _, e := range g.handler.nearestRules.entries {
+			e.value.expires = time.Time{}
 		}
 	}
 	expire()
@@ -352,9 +351,110 @@ func TestAIGatewayAddsMatchingRules(t *testing.T) {
 		t.Fatalf("a late rule = %q", got[1])
 	}
 
+	// Each run keeps its own places: this one finds the rule late, another with
+	// the same task finds it first.
+	pinner.err = context.DeadlineExceeded
+	send(`{"role":"user","content":"Plan it"}`)
+	expire()
+	pinner.err = nil
+	plan := `{"role":"user","content":"Plan it"},{"role":"assistant","content":"ok"},{"role":"user","content":"see b.sql"}`
+	for run, toneFirst := range map[string]bool{"task-1": false, "task-2": true} {
+		headers[api.AgentContextRunHeader] = run
+		if got := send(plan); strings.Index(got[1], "BE KIND") < strings.Index(got[1], "UPPER CASE") != toneFirst {
+			t.Fatalf("%s: the rule by meaning first = %v, want %v: %q", run, !toneFirst, toneFirst, got[1])
+		}
+	}
+
 	pinner.near = nil // Search by meaning is off.
 	if got := send(`{"role":"user","content":"Something else"}`); len(got) != 2 || !strings.Contains(got[0], "rules/tone.md") {
 		t.Fatalf("a call no rule matches = %q", got)
+	}
+}
+
+// adr: 20261218233807 amendment 16 — a call that continues a stored response
+// does not hold the conversation, so it gets the rules its run got before.
+func TestAIGatewayKeepsRulesOfStoredResponses(t *testing.T) {
+	rule := func(path, header, text string) agentcontext.PinnedFile {
+		return agentcontext.PinnedFile{Package: "frontend", Version: 3, Path: path, Text: []byte("---\n" + header + "\n---\n" + text + "\n")}
+	}
+	pinner := &rulePinner{near: []string{"rules/tone.md"}, rules: []agentcontext.PinnedFile{
+		rule("rules/go.md", "paths: ['*.go']", "GOFMT"), rule("rules/sql.md", "paths: ['*.sql']", "UPPER CASE"), rule("rules/tone.md", "description: Tone", "BE KIND"),
+	}}
+	g := newContextGateway(t, nil)
+	g.handler.AgentContextPins, g.handler.AgentContextTurns = pinner, &fakeContextRecorder{}
+	send := func(run, rest string) string {
+		t.Helper()
+		headers := map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: run}
+		if got := g.call("/v1/responses", `{"model":"gpt-4o","max_output_tokens":5,`+rest+`}`, headers); got.Code != http.StatusOK {
+			t.Fatalf("call = %d %s", got.Code, got.Body.String())
+		}
+		return (*g.bodies)[len(*g.bodies)-1]
+	}
+	inOrder := func(body string, texts ...string) bool {
+		at := 0
+		for _, s := range texts {
+			i := strings.Index(body[at:], s)
+			if i < 0 {
+				return false
+			}
+			at += i
+		}
+		return true
+	}
+	if got := send("r1", `"input":"fix db/a.sql"`); !inOrder(got, "BE KIND", "UPPER CASE") && !inOrder(got, "UPPER CASE", "BE KIND") {
+		t.Fatalf("first call = %s", got)
+	}
+	got := send("r1", `"previous_response_id":"resp_1","input":[{"type":"function_call_output","call_id":"c","output":"x"}]`)
+	if !inOrder(got, "UPPER CASE", "BE KIND") || strings.Contains(got, "GOFMT") {
+		t.Fatalf("second call = %s", got)
+	}
+	got = send("r1", `"previous_response_id":"resp_2","input":"now main.go"`)
+	if !inOrder(got, "UPPER CASE", "BE KIND", "GOFMT") {
+		t.Fatalf("a rule that joins later = %s", got)
+	}
+	if len(pinner.searches) != 1 {
+		t.Fatalf("searches = %q; a later message is not the task", pinner.searches)
+	}
+	if got := send("r2", `"previous_response_id":"resp_2","input":"go on"`); strings.Contains(got, "UPPER CASE") {
+		t.Fatalf("another run = %s", got)
+	}
+}
+
+func TestContextRendersAreBoundedInBytes(t *testing.T) {
+	var c contextRenders
+	big := renderedContext{text: agentcontext.Rendered{Stable: strings.Repeat("x", api.AgentContextInjectMaxBytes)}, expires: time.Now().Add(time.Hour)}
+	for i := range api.AgentContextInjectCacheEntries {
+		c.put(fmt.Sprint(i), big)
+		sum := 0
+		for _, e := range c.entries {
+			sum += e.size()
+		}
+		if sum != c.bytes || sum > api.AgentContextInjectCacheBytes {
+			t.Fatalf("after %d: %d bytes held, %d counted", i, sum, c.bytes)
+		}
+	}
+	if _, ok := c.get(fmt.Sprint(api.AgentContextInjectCacheEntries-1), time.Now()); !ok {
+		t.Fatal("the last render is not cached")
+	}
+	c.put("same", big)
+	before := c.bytes
+	if c.put("same", big); c.bytes != before {
+		t.Fatalf("a replaced render counts twice: %d, %d", before, c.bytes)
+	}
+}
+
+func TestRunMemoryDropsTheLongestUnused(t *testing.T) {
+	var m runMemory[int]
+	for i := range api.AgentContextRuleRunsMax {
+		m.update(fmt.Sprint(i), func(int) int { return i })
+	}
+	for _, e := range m.entries {
+		e.used = e.used.Add(-time.Hour)
+	}
+	m.entries["7"].used = time.Time{}
+	m.update("new", func(int) int { return 1 })
+	if _, ok := m.get("7"); ok || len(m.entries) != api.AgentContextRuleRunsMax {
+		t.Fatalf("%d entries, 7 kept: %v", len(m.entries), ok)
 	}
 }
 

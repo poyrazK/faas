@@ -127,6 +127,7 @@ type Handler struct {
 	AgentContextPins AgentContextPinner
 	contextRenders   contextRenders
 	nearestRules     nearestRules
+	storedRuns       runMemory[storedRun]
 	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).

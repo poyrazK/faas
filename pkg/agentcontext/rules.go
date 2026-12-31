@@ -24,11 +24,15 @@ const RulesDir = "rules/"
 
 // RuleConditions is when a rule applies.
 type RuleConditions struct {
-	Paths       []string
+	Paths []string
+	// Not are globs of files the rule is not for (!src/gen/**).
+	Not         []string
 	Words       []string
 	Description string
 	// Always is a rule whose header matches every task.
 	Always bool
+	// Dropped reports conditions left out because they are over a limit.
+	Dropped bool
 }
 
 // empty reports a header that names no condition.
@@ -44,25 +48,49 @@ func ParseRuleConditions(data []byte) RuleConditions {
 	if d, ok := fm["description"].(string); ok {
 		c.Description = clip(strings.Join(strings.Fields(d), " "), api.AgentContextDescriptionMaxLen)
 	}
+	steps, everyFile := api.AgentContextRuleGlobSteps, false
 	for _, key := range []string{"paths", "globs", "applyTo"} {
 		for _, entry := range listOf(fm[key]) {
-			for _, g := range expandBraces(entry, api.AgentContextRuleConditionsMax) {
+			if len(entry) > api.AgentContextPathMaxLen {
+				c.Dropped = true
+				continue
+			}
+			globs, all := expandBraces(entry, api.AgentContextRuleConditionsMax, &steps)
+			c.Dropped = c.Dropped || !all
+			for _, g := range globs {
+				g, not := strings.CutPrefix(g, "!")
 				g = strings.TrimPrefix(strings.TrimPrefix(g, "./"), "/")
 				if strings.HasSuffix(g, "/") {
 					g += "**"
 				}
+				into := &c.Paths
+				if not {
+					into = &c.Not
+				}
 				switch {
-				case g == "**" || g == "**/*" || g == "*":
-					c.Always = true
-				case g == "" || strings.HasPrefix(g, "!") || len(c.Paths) >= api.AgentContextRuleConditionsMax || slices.Contains(c.Paths, g):
+				case g == "" || slices.Contains(*into, g):
+				case !not && (g == "**" || g == "**/*" || g == "*"):
+					everyFile = true
+				case len(*into) >= api.AgentContextRuleConditionsMax:
+					c.Dropped = true
 				default:
-					c.Paths = append(c.Paths, g)
+					*into = append(*into, g)
 				}
 			}
 		}
 	}
+	switch {
+	case everyFile && len(c.Not) == 0:
+		c.Always = true
+	case everyFile:
+		c.Paths = []string{"**/*"} // Every file but some: a file must be named.
+	}
 	for _, w := range listOf(fm["words"]) {
-		if w = plainWords(w); len(w) > 1 && len(c.Words) < api.AgentContextRuleConditionsMax && !slices.Contains(c.Words, w) {
+		switch w = plainWords(w); {
+		case len(w) < 2 || slices.Contains(c.Words, w):
+		case len(c.Words) >= api.AgentContextRuleConditionsMax:
+			c.Dropped = true
+		default:
 			c.Words = append(c.Words, w)
 		}
 	}
@@ -80,16 +108,18 @@ func frontMatter(data []byte) map[string]any {
 	if front, _, ok = strings.Cut(front, "\n---"); !ok {
 		return nil
 	}
-	var fm map[string]any
-	if yaml.Unmarshal([]byte(front), &fm) == nil {
-		return fm
+	// A node, because decoding into values expands aliases, which a few bytes
+	// can make expensive.
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(front), &doc) == nil {
+		return topLevel(doc)
 	}
-	fm = map[string]any{}
+	fm := map[string]any{}
 	last := ""
 	for _, line := range strings.Split(front, "\n") {
 		if item, ok := strings.CutPrefix(strings.TrimSpace(line), "- "); ok {
 			if list, isList := fm[last].([]any); isList {
-				fm[last] = append(list, unquote(item))
+				fm[last] = append(list, unquote(uncomment(item)))
 			}
 			continue
 		}
@@ -98,7 +128,7 @@ func frontMatter(data []byte) map[string]any {
 			continue
 		}
 		last = strings.TrimSpace(key)
-		switch value = unquote(value); value {
+		switch value = unquote(uncomment(value)); value {
 		case "":
 			fm[last] = []any{} // The list's items follow.
 		case "true", "false":
@@ -111,6 +141,56 @@ func frontMatter(data []byte) map[string]any {
 		}
 	}
 	return fm
+}
+
+// topLevel reads the keys of a YAML mapping. A value that is no string, bool
+// or list of strings is kept as a node, so the key still counts as set.
+func topLevel(doc yaml.Node) map[string]any {
+	fm := map[string]any{}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fm
+	}
+	pairs := doc.Content[0].Content
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key, v := pairs[i].Value, pairs[i+1]
+		switch {
+		case v.Kind == yaml.SequenceNode:
+			list := make([]any, 0, len(v.Content))
+			for _, e := range v.Content {
+				if e.Kind == yaml.ScalarNode && e.Tag == "!!str" {
+					list = append(list, e.Value)
+				}
+			}
+			fm[key] = list
+		case v.Kind == yaml.ScalarNode && v.Tag == "!!str":
+			fm[key] = v.Value
+		case v.Kind == yaml.ScalarNode && v.Tag == "!!bool":
+			fm[key] = strings.EqualFold(v.Value, "true")
+		case v.Kind == yaml.ScalarNode && v.Tag == "!!null":
+		default:
+			fm[key] = v
+		}
+	}
+	return fm
+}
+
+// uncomment removes a YAML comment from the end of a line.
+func uncomment(s string) string {
+	quote, before := rune(0), ' '
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case (r == '"' || r == '\'') && strings.ContainsRune(" \t,[{", before):
+			quote = r
+		case r == '#' && (before == ' ' || before == '\t'):
+			return s[:i]
+		}
+		before = r
+	}
+	return s
 }
 
 func unquote(s string) string { return strings.Trim(strings.TrimSpace(s), `"'`) }
@@ -147,10 +227,17 @@ func listOf(v any) []string {
 	return out
 }
 
-// expandBraces expands {a,b} in a glob into at most limit globs.
-func expandBraces(g string, limit int) []string {
-	queue, out := []string{g}, []string(nil)
-	for len(queue) > 0 && len(out) < limit {
+// expandBraces expands {a,b} in a glob into at most limit globs and reports
+// whether those are all. Each step costs a copy of the glob and is taken from
+// steps.
+func expandBraces(g string, limit int, steps *int) (out []string, all bool) {
+	queue := []string{g}
+	all = true
+	for len(queue) > 0 {
+		if *steps <= 0 || len(out) >= limit {
+			return out, false
+		}
+		*steps--
 		g = queue[0]
 		queue = queue[1:]
 		end := strings.IndexByte(g, '}')
@@ -162,13 +249,15 @@ func expandBraces(g string, limit int) []string {
 			out = append(out, g)
 			continue
 		}
-		for _, alt := range strings.Split(g[start+1:end], ",") {
-			if len(queue) < limit {
-				queue = append(queue, g[:start]+strings.TrimSpace(alt)+g[end+1:])
+		for alt := range strings.SplitSeq(g[start+1:end], ",") {
+			if len(queue) >= limit {
+				all = false
+				break
 			}
+			queue = append(queue, g[:start]+strings.TrimSpace(alt)+g[end+1:])
 		}
 	}
-	return out
+	return out, all
 }
 
 // Rule is a rule file with its conditions.
@@ -216,12 +305,21 @@ func ruleWarnings(m Manifest, files []File) []string {
 		if !strings.HasPrefix(f.Path, RulesDir) || MatchAny(pins, f.Path) {
 			continue
 		}
+		// The size first: a header is only read when the file can be a rule.
+		fits := RuleCandidate(f.Path, len(f.Data))
+		var c RuleConditions
+		if fits {
+			c = ParseRuleConditions(f.Data)
+		}
 		switch {
-		case ParseRuleConditions(f.Data).empty():
+		case fits && c.empty():
 			out = append(out, f.Path+" is only read on demand: its header has no paths, words or description that say when it applies")
-		case !RuleCandidate(f.Path, len(f.Data)) || !budget.Take(len(f.Data)):
+		case !fits || !budget.Take(len(f.Data)):
 			out = append(out, fmt.Sprintf("%s is only read on demand: a package and those it requires add at most %d rules of %d bytes each and %d together",
 				f.Path, api.AgentContextRulesMax, api.AgentContextRuleMaxBytes, api.AgentContextRulesTotalMaxBytes))
+		case c.Dropped:
+			out = append(out, fmt.Sprintf("%s: some of its paths or words are left out: a rule has at most %d of each, and a path at most %d characters",
+				f.Path, api.AgentContextRuleConditionsMax, api.AgentContextPathMaxLen))
 		}
 	}
 	return out
@@ -233,6 +331,20 @@ type Rendered struct {
 	// for each rule. It does not depend on the call, so providers can cache it.
 	Stable string
 	Rules  []Rule
+}
+
+// Size is about how many bytes of memory the rendered version takes.
+func (r Rendered) Size() int {
+	size := len(r.Stable)
+	for _, rule := range r.Rules {
+		size += len(rule.Text) + len(rule.Description) + 512
+		for _, list := range [][]string{rule.Paths, rule.Not, rule.Words} {
+			for _, s := range list {
+				size += len(s) + 16
+			}
+		}
+	}
+	return size
 }
 
 // Render renders the pinned files and lists the rules. The list is left out
@@ -276,6 +388,9 @@ func (r Rule) when() string {
 	default:
 		if len(r.Paths) > 0 {
 			parts = append(parts, "files "+strings.Join(r.Paths, ", "))
+			if len(r.Not) > 0 {
+				parts = append(parts, "not "+strings.Join(r.Not, ", "))
+			}
 		}
 		if len(r.Words) > 0 {
 			parts = append(parts, "words "+strings.Join(r.Words, ", "))
@@ -292,16 +407,9 @@ type Chosen map[string]int
 // api.AgentContextRulesInjectMaxBytes, and returns those that fit. They are in
 // the order they joined, so a new one neither moves nor displaces the others.
 func (r Rendered) RulesBlock(chosen Chosen) (string, []PinnedFile) {
-	var rules []Rule
-	for _, rule := range r.Rules {
-		if _, ok := chosen[rule.Path]; ok {
-			rules = append(rules, rule)
-		}
-	}
-	slices.SortStableFunc(rules, func(a, b Rule) int { return chosen[a.Path] - chosen[b.Path] })
 	var files []PinnedFile
 	size := 0
-	for _, rule := range rules {
+	for _, rule := range r.InOrder(chosen) {
 		n := len(RenderPinned([]PinnedFile{rule.PinnedFile})) + 1
 		if size+n > api.AgentContextRulesInjectMaxBytes {
 			continue
@@ -312,6 +420,18 @@ func (r Rendered) RulesBlock(chosen Chosen) (string, []PinnedFile) {
 	return RenderPinned(files), files
 }
 
+// InOrder returns the chosen rules in the order they joined.
+func (r Rendered) InOrder(chosen Chosen) []Rule {
+	var rules []Rule
+	for _, rule := range r.Rules {
+		if _, ok := chosen[rule.Path]; ok {
+			rules = append(rules, rule)
+		}
+	}
+	slices.SortStableFunc(rules, func(a, b Rule) int { return chosen[a.Path] - chosen[b.Path] })
+	return rules
+}
+
 // Match returns the rules whose files or words the conversation names, and
 // whether it read all of it. It goes through the texts in order and stops
 // after api.AgentContextRuleMatchWork, so a longer conversation never changes
@@ -319,9 +439,9 @@ func (r Rendered) RulesBlock(chosen Chosen) (string, []PinnedFile) {
 func (r Rendered) Match(c Conversation) (Chosen, bool) {
 	out := Chosen{}
 	type openRule struct {
-		path  string
-		words []string
-		globs []ruleGlob
+		path       string
+		words      []string
+		globs, not []ruleGlob
 	}
 	var open []openRule
 	// A word without a slash or dot names a file only if a glob ends in it, as
@@ -336,6 +456,9 @@ func (r Rendered) Match(c Conversation) (Chosen, bool) {
 		for _, g := range rule.Paths {
 			names[path.Base(g)] = true
 			o.globs = append(o.globs, newRuleGlob(g))
+		}
+		for _, g := range rule.Not {
+			o.not = append(o.not, newRuleGlob(g))
 		}
 		if len(o.words)+len(o.globs) > 0 {
 			open = append(open, o)
@@ -372,17 +495,27 @@ func (r Rendered) Match(c Conversation) (Chosen, bool) {
 			if count[said.User] >= api.AgentContextRulePathsMax || work <= 0 {
 				break
 			}
+			if seen[word] {
+				continue
+			}
+			var paths [][]string
+			named := false
 			for _, p := range spellings(word) {
-				if seen[p] || !strings.ContainsAny(p, "/.") && !names[p] {
-					continue
-				}
-				seen[p] = true
-				count[said.User]++
-				segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
-				join(i, func(o openRule) bool {
-					return slices.ContainsFunc(o.globs, func(g ruleGlob) bool { return g.match(segs, &work) })
+				named = named || strings.ContainsAny(p, "/.") || names[p]
+				paths = append(paths, strings.Split(strings.TrimPrefix(p, "/"), "/"))
+			}
+			if !named {
+				continue
+			}
+			seen[word] = true
+			count[said.User]++
+			// An exclusion holds for the word, however it is spelled.
+			anyPath := func(globs []ruleGlob) bool {
+				return slices.ContainsFunc(globs, func(g ruleGlob) bool {
+					return slices.ContainsFunc(paths, func(segs []string) bool { return g.match(segs, &work) })
 				})
 			}
+			join(i, func(o openRule) bool { return anyPath(o.globs) && !anyPath(o.not) && work > 0 })
 		}
 		if work <= 0 {
 			return out, false
@@ -406,6 +539,9 @@ type Conversation struct {
 	Task string
 	// Said holds the texts in the order of the conversation.
 	Said []Said
+	// Stored is a Responses call, which a later one can continue. Continues is
+	// one that does: the provider holds what was said before it.
+	Stored, Continues bool
 }
 
 // Said is a text a user wrote, or a value in a tool call's arguments.
@@ -465,6 +601,14 @@ func ReadConversation(format Format, body []byte) Conversation {
 		raw = top["input"]
 	}
 	var c Conversation
+	if format == FormatOpenAI && top["messages"] == nil {
+		c.Stored = true
+		for _, key := range []string{"previous_response_id", "conversation"} {
+			if v := string(top[key]); v != "" && v != "null" && v != `""` {
+				c.Continues = true
+			}
+		}
+	}
 	say := func(text string) {
 		text = withoutHarnessText(text)
 		if strings.TrimSpace(text) == "" {
@@ -590,7 +734,8 @@ func spellings(word string) []string {
 	}
 	words := []string{word}
 	if strings.ContainsAny(word, "()") {
-		words = append(words, strings.FieldsFunc(word, func(r rune) bool { return r == '(' || r == ')' })...)
+		parts := strings.FieldsFunc(word, func(r rune) bool { return r == '(' || r == ')' })
+		words = append(words, parts[:min(len(parts), 8)]...)
 	}
 	var out []string
 	add := func(p string) {
@@ -621,6 +766,8 @@ type ruleGlob struct {
 	segs              []string
 	last, suffix, dir string
 	literal, bySuffix bool
+	// wild is the length of the segments with wildcards.
+	wild int
 }
 
 func newRuleGlob(glob string) ruleGlob {
@@ -630,9 +777,13 @@ func newRuleGlob(glob string) ruleGlob {
 	g.bySuffix = g.bySuffix && !strings.ContainsAny(g.suffix, globMeta)
 	g.literal = !strings.ContainsAny(g.last, globMeta)
 	for _, s := range g.segs {
-		if !strings.ContainsAny(s, globMeta) {
+		switch {
+		case strings.ContainsAny(s, globMeta):
+			if s != "**" {
+				g.wild += len(s)
+			}
+		case g.dir == "":
 			g.dir = s
-			break
 		}
 	}
 	// Agents name files from the root, from their directory and by absolute
@@ -645,7 +796,11 @@ func newRuleGlob(glob string) ruleGlob {
 
 // match compares a path, split at slashes, and takes the cost from work. A
 // directory's glob needs a slash in the text: docs is mostly just a word.
+// Without work left nothing matches.
 func (g ruleGlob) match(segs []string, work *int) bool {
+	if *work <= 0 {
+		return false
+	}
 	*work--
 	name := segs[len(segs)-1]
 	switch {
@@ -662,15 +817,20 @@ func (g ruleGlob) match(segs []string, work *int) bool {
 			return false
 		}
 	default:
-		*work -= 10
+		*work -= 10 + len(g.last)*len(name)/3
 		if ok, err := path.Match(g.last, name); err != nil || !ok {
 			return false
 		}
 	}
+	size := 0
+	for _, s := range segs {
+		size += len(s)
+	}
+	*work -= len(segs) / 16
 	if g.dir != "" && !slices.Contains(segs, g.dir) {
 		return false
 	}
-	*work -= 50
+	*work -= 50 + len(g.segs)*len(segs)/4 + g.wild*size/3
 	return matchSegments(g.segs, segs)
 }
 

@@ -15840,6 +15840,7 @@ const (
 	AgentContextInjectMaxBytes     = 128 << 10
 	AgentContextInjectCacheSeconds = 15
 	AgentContextInjectCacheEntries = 1024
+	AgentContextInjectCacheBytes   = 64 << 20
 	// Rules that apply to some tasks (ADR-20261218233807 amendment 16): the
 	// rules a resolution takes and the files under rules/ read for them, the size of each and of
 	// all, the paths and the words one names, its line in the list, the text
@@ -15855,7 +15856,9 @@ const (
 	AgentContextRuleMaxBytes            = 32 << 10
 	AgentContextRulesTotalMaxBytes      = 256 << 10
 	AgentContextRuleConditionsMax       = 32
+	AgentContextRuleGlobSteps           = 256 // Copies of a glob made to expand a header's {a,b}.
 	AgentContextRuleLineMaxLen          = 300
+	AgentContextRuleRunsMax             = 8192 // Runs whose rules a gateway remembers.
 	AgentContextRulesInjectMaxBytes     = 64 << 10
 	AgentContextRulePathsMax            = 2000
 	AgentContextRuleMatchWork           = 5_000_000
