@@ -61,6 +61,10 @@ func IndexPreviousGroups(groups []Group) PreviousGroups {
 	return out
 }
 
+// MarkFolded records that the previous window folded values away although
+// its rows do not show it: a read of one value leaves __other__ out.
+func (p *PreviousGroups) MarkFolded() { p.folded = true }
+
 // Lookup returns the group's previous-window counts. known is false when
 // the group is not among the previous window's top groups and that window
 // folded the rest into __other__, so its count there is unknown; a group

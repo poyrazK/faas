@@ -103,7 +103,8 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		// ADR-20261225110748: a run counts as live while it is verified.
-		"20261230081624100_agent_outcome_checks.sql", "20261230100526100_agent_run_fanout_chosen.sql", "20261231090000100_agent_outcome_check_kinds.sql"} {
+		"20261230081624100_agent_outcome_checks.sql", "20261230100526100_agent_run_fanout_chosen.sql", "20261231090000100_agent_outcome_check_kinds.sql",
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

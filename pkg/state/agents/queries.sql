@@ -9950,13 +9950,13 @@ UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
 -- The agent's offer, withdrawn or not, at its latest revision or the one
 -- named (ADR-20261222164500 §1).
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=coalesce(sqlc.narg(revision)::integer, o.latest_revision)
  WHERE o.agent_id=sqlc.arg(agent_id)::text::uuid AND o.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListAgentOffers :many
 SELECT a.name AS agent_name,o.agent_id::text AS agent_id,o.state,r.revision,r.title,r.description,coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
+  r.pricing_model,r.price_millicents,r.ai_markup_basis_points,r.compute_millicents_per_gb_hour,r.charge_failed_runs,r.charge_failed_checks,r.model_key,r.input_schema,r.customer_start,r.trial_runs,r.connections,r.files,r.chat,r.chat_pricing,coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,coalesce(o.managed_version, 0)::integer AS managed_version,o.created_at,r.created_at AS revised_at
  FROM agent_offers o JOIN agents a ON a.id=o.agent_id JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
  WHERE o.account_id=sqlc.arg(account_id)::text::uuid AND o.state='active' AND a.state='active'
  ORDER BY a.name;
@@ -9983,10 +9983,10 @@ INSERT INTO agent_offers (agent_id,account_id,managed_version)
 
 -- name: InsertAgentOfferRevision :exec
 INSERT INTO agent_offer_revisions (agent_id,revision,title,description,agent_version,pricing_model,price_millicents,
-  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
+  ai_markup_basis_points,compute_millicents_per_gb_hour,charge_failed_runs,charge_failed_checks,model_key,input_schema,customer_start,trial_runs,connections,files,chat,chat_pricing,chat_messages_max)
  VALUES (sqlc.arg(agent_id)::text::uuid,sqlc.arg(revision)::integer,sqlc.arg(title)::text,sqlc.arg(description)::text,
   sqlc.narg(agent_version)::integer,sqlc.arg(pricing_model)::text,sqlc.arg(price_millicents)::bigint,
-  sqlc.arg(ai_markup_basis_points)::integer,sqlc.arg(compute_millicents_per_gb_hour)::bigint,sqlc.arg(charge_failed_runs)::boolean,sqlc.arg(model_key)::text,
+  sqlc.arg(ai_markup_basis_points)::integer,sqlc.arg(compute_millicents_per_gb_hour)::bigint,sqlc.arg(charge_failed_runs)::boolean,sqlc.narg(charge_failed_checks)::boolean,sqlc.arg(model_key)::text,
   sqlc.narg(input_schema)::json,sqlc.arg(customer_start)::boolean,sqlc.arg(trial_runs)::integer,sqlc.narg(connections)::json,sqlc.arg(files)::text,sqlc.arg(chat)::boolean,
   sqlc.arg(chat_pricing)::text,sqlc.narg(chat_messages_max)::integer);
 
@@ -10339,7 +10339,7 @@ INSERT INTO agent_customer_settings (account_id,tenant_id,starts_paused,monthly_
 -- The offered agents the tenant's plan lists, and how many of this UTC
 -- month's included runs it used.
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
   r.model_key, r.input_schema, r.customer_start, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max,
   p.included_runs_per_month, p.max_runs_per_day, p.max_concurrent,
   (SELECT count(*) FROM agent_run_charges c WHERE c.tenant_id=sqlc.arg(tenant_id)::text::uuid AND c.agent_id=a.id AND c.reason='included'
@@ -10360,6 +10360,8 @@ SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0
 SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
   r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
   EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived,
+  coalesce(d.state, '')::text AS dispute_state, coalesce(d.reason, '')::text AS dispute_reason, coalesce(d.reply, '')::text AS dispute_reply,
+  d.created_at AS disputed_at, d.decided_at AS dispute_decided_at, coalesce(checks.status, '')::text AS check_status,
   coalesce((SELECT c2.id::text FROM agent_conversation_messages m JOIN agent_conversations c2 ON c2.id=m.conversation_id
     WHERE m.run_id=r.id AND m.role='user' AND c2.customer_started AND c2.deleted_at IS NULL AND c2.expires_at>now()), '')::text AS conversation_id,
   f.files
@@ -10367,6 +10369,10 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
   LEFT JOIN agent_customer_files f ON f.account_id=r.account_id AND f.tenant_id=r.tenant_id AND f.sha256=r.source_sha256
   JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
   LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_disputes d ON d.run_id=r.id
+  LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(k.state='failed') THEN 'failed' WHEN bool_or(k.state='unavailable') THEN 'unavailable'
+     WHEN bool_and(k.state='passed') THEN 'passed' ELSE '' END AS status
+    FROM agent_run_outcome_checks k WHERE k.run_id=r.id AND NOT k.advisory) checks ON true
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListCustomerAgentRuns :many
@@ -10374,6 +10380,8 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
 SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_started, r.dedupe_key, r.inputs, r.outcome_code,
   r.cancel_requested_at, r.queued_at, r.started_at, r.finished_at, c.reason AS charge_reason, c.amount_millicents AS charge_millicents,
   EXISTS (SELECT 1 FROM agent_run_charge_waivers w WHERE w.run_id=r.id)::boolean AS charge_waived,
+  coalesce(d.state, '')::text AS dispute_state, coalesce(d.reason, '')::text AS dispute_reason, coalesce(d.reply, '')::text AS dispute_reply,
+  d.created_at AS disputed_at, d.decided_at AS dispute_decided_at, coalesce(checks.status, '')::text AS check_status,
   coalesce((SELECT c2.id::text FROM agent_conversation_messages m JOIN agent_conversations c2 ON c2.id=m.conversation_id
     WHERE m.run_id=r.id AND m.role='user' AND c2.customer_started AND c2.deleted_at IS NULL AND c2.expires_at>now()), '')::text AS conversation_id,
   f.files
@@ -10381,6 +10389,10 @@ SELECT r.id::text AS id, a.name AS agent_name, o.title, r.state, r.customer_star
   LEFT JOIN agent_customer_files f ON f.account_id=r.account_id AND f.tenant_id=r.tenant_id AND f.sha256=r.source_sha256
   JOIN agent_offer_revisions o ON o.agent_id=r.agent_id AND o.revision=r.offer_revision
   LEFT JOIN agent_run_charges c ON c.run_id=r.id
+  LEFT JOIN agent_run_charge_disputes d ON d.run_id=r.id
+  LEFT JOIN LATERAL (SELECT CASE WHEN bool_or(k.state='failed') THEN 'failed' WHEN bool_or(k.state='unavailable') THEN 'unavailable'
+     WHEN bool_and(k.state='passed') THEN 'passed' ELSE '' END AS status
+    FROM agent_run_outcome_checks k WHERE k.run_id=r.id AND NOT k.advisory) checks ON true
  WHERE r.tenant_id=sqlc.arg(tenant_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid AND r.offer_revision IS NOT NULL
   AND (sqlc.narg(agent)::text IS NULL OR a.name=sqlc.narg(agent)::text)
   AND (sqlc.narg(before)::text IS NULL OR (r.queued_at, r.id)<(SELECT b.queued_at, b.id FROM agent_runs b
@@ -12852,7 +12864,7 @@ UPDATE platform_tenants SET external_ref=sqlc.arg(stripe_customer)::text,updated
 -- What strangers see of the plan's agents. The input schema, the markup and
 -- the seller's own names stay out.
 SELECT a.name AS agent_name, r.title, r.description, coalesce(r.agent_version, 0)::integer AS agent_version,
-  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs,
+  r.pricing_model, r.price_millicents, r.ai_markup_basis_points, r.compute_millicents_per_gb_hour, r.charge_failed_runs, r.charge_failed_checks,
   r.model_key, r.trial_runs, r.connections, r.files, r.chat, r.chat_pricing, coalesce(r.chat_messages_max, 0)::integer AS chat_messages_max
  FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
   JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision

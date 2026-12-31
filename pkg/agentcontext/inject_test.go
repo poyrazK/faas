@@ -138,18 +138,18 @@ func TestMarkInjectedBreakpoint(t *testing.T) {
 	}
 }
 
-func TestMarkInjectedSegment(t *testing.T) {
+func TestMarkInjectedSegments(t *testing.T) {
 	body, err := Inject(FormatAnthropic, []byte(`{"system":"Be terse.","messages":[{"role":"user","content":"hi"}]}`), InjectMarker+"p@1/a.md -->\nX\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	segs := SegmentRequest(FormatAnthropic, body)
-	MarkInjectedSegment(FormatAnthropic, body, segs)
+	MarkInjectedSegments(FormatAnthropic, body, segs, 1)
 	if len(segs) != 3 || segs[0].Kind != api.AgentContextSegmentInjected || segs[1].Kind != api.AgentContextSegmentSystem {
 		t.Fatalf("segments = %+v", segs)
 	}
 	responses := []RawSegment{{Kind: api.AgentContextSegmentSystem}}
-	MarkInjectedSegment(FormatOpenAI, []byte(`{"input":"x"}`), responses)
+	MarkInjectedSegments(FormatOpenAI, []byte(`{"input":"x"}`), responses, 1)
 	if responses[0].Kind != api.AgentContextSegmentSystem {
 		t.Fatal("a Responses call's instructions were relabelled")
 	}
