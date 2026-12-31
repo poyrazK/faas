@@ -278,7 +278,7 @@ func (j *webAgentJourney) tests(t *testing.T) {
 	run := object(t, r.stdout)
 	results, _ := field(run, "results").([]any)
 	if r.exit != 1 || str(run, "state") != "error" || len(results) != 2 {
-		t.Fatalf("a run without a working key: %s", r)
+		t.Fatalf("a run without a working key: exit %d: %s", r.exit, r.stdout)
 	}
 	for _, result := range results {
 		if str(result, "state") != "error" || str(result, "reason") == "" {
