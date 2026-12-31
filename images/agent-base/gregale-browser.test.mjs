@@ -2932,10 +2932,19 @@ test('actions do not wait for a load event that never comes', { skip: !CHROME &&
       <button id=same onclick="const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f)">s</button>
       <button id=other onclick="const f = document.createElement('iframe'); f.src = 'https://other.example/'; document.body.append(f)">o</button>
       <button id=gone onclick="const f = document.createElement('iframe'); f.src = 'https://slow.example/'; document.body.append(f); setTimeout(() => f.remove(), 200)">g</button>
+      <button id=pay onclick="const f = document.createElement('iframe'); f.src = 'https://pay.example/'; document.body.append(f)">y</button>
+      <button id=hang onclick="const f = document.createElement('iframe'); f.src = 'https://hang.example/'; document.body.append(f)">h</button>
       <a id=real href="https://app.example/three">r</a>
+      <a id=tab href="https://app.example/tab" target=_blank>t</a>
       <script>onpopstate = () => { document.querySelector('h1').textContent = 'one'; }</script>`,
     'https://app.example/three': '<h1>three</h1><img src="https://app.example/slow.png">',
+    // A frame comes and goes while the opened page still loads.
+    'https://app.example/tab': `<h1>opening</h1><img src="https://app.example/slow.png">
+      <script>setTimeout(() => { const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f); }, 900);
+      onload = () => { document.querySelector('h1').textContent = 'opened'; }</script>`,
     'https://other.example/': 'other',
+    'https://pay.example/': `<button id=b>wait</button><img src="https://pay.example/slow.png"><script>onload = () => { b.textContent = 'Pay now'; }</script>`,
+    'https://hang.example/': '<img src="https://slow.example/">',
   };
   const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
     '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
@@ -2986,10 +2995,19 @@ test('actions do not wait for a load event that never comes', { skip: !CHROME &&
   quick(await act('click', '--selector-b64', b64('#same')), 'a frame on the page\'s site');
   quick(await act('click', '--selector-b64', b64('#other')), 'a frame on another site');
   quick(await act('click', '--selector-b64', b64('#gone')), 'a frame removed while it loads');
-  // A real load is still waited for.
+  const pay = await act('click', '--selector-b64', b64('#pay'));
+  assert.match(JSON.stringify(pay), /Pay now/, 'a frame on another site is read once it has loaded');
+  quick(pay, 'a slow frame on another site');
+  const hung = await act('click', '--selector-b64', b64('#hang'));
+  assert.ok(hung.ms < 9_000, `a frame on another site that never loads took ${hung.ms} ms`);
+  // Real loads are still waited for.
   const real = await act('click', '--selector-b64', b64('#real'));
   assert.match(real.text, /three/);
   assert.ok(real.ms >= 1_500, `the page's load was not waited for: ${real.ms} ms`);
+  await act('navigate', '--', 'https://app.example/');
+  const opened = await act('click', '--selector-b64', b64('#tab'));
+  assert.match(opened.text, /opened/, 'the page of a new tab is read once it has loaded');
+  quick(opened, 'a new tab');
 });
 
 test('actions by position act where the screenshot shows', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
