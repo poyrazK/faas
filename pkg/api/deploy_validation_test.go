@@ -116,6 +116,13 @@ func TestValidateExistingAppShape(t *testing.T) {
 	if _, problem := ValidateExistingAppShape("app", "", "app", ""); problem != nil {
 		t.Fatalf("unchanged app shape rejected: %+v", problem)
 	}
+	// adr: 20261223120000 §9 — the second deploy of an app that only releases agents.
+	if _, problem := ValidateExistingAppShape("agents", "", "app", ""); problem != nil {
+		t.Fatalf("redeploy of an agents app rejected: %+v", problem)
+	}
+	if field, problem := ValidateExistingAppShape("agents", "", "function", "node22"); problem == nil || field != "app.class" {
+		t.Fatalf("function deploy to an agents app = (%q, %+v)", field, problem)
+	}
 	if field, problem := ValidateExistingAppShape("app", "", "function", "node22"); problem == nil || field != "app.class" || problem.Code != CodeValidation {
 		t.Fatalf("class mismatch = (%q, %+v)", field, problem)
 	}
