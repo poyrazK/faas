@@ -139,6 +139,8 @@ const (
 	// FailureWorkspace: the workspace the run continues from could not be
 	// restored.
 	FailureWorkspace = "workspace"
+	// FailureImageUnsupported: the agent's own image cannot run its preset.
+	FailureImageUnsupported = "agent_image_unsupported"
 )
 
 var (
@@ -190,6 +192,11 @@ type Request struct {
 	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
 	Repair  *Repair  `json:"repair,omitempty"`
 	Changes *Changes `json:"changes,omitempty"`
+	// PresetBase says the VM's root is an image of the agent's own and the
+	// command is a preset's, which guest-init runs from the shared base
+	// (ADR-20261231150500 §2). An older guest refuses the field; versions that
+	// need it are admitted behind the platform flag agent_environments.
+	PresetBase bool `json:"preset_base,omitempty"`
 }
 
 // CheckoutDir is where a checkout lands, under the input directory.

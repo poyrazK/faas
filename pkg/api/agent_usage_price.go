@@ -69,6 +69,7 @@ var agentRunOutcomes = map[string]bool{
 	"checkout_too_large":        false,
 	"context_unavailable":       false,
 	"image_unavailable":         false,
+	"agent_image_unsupported":   false, // its own image cannot run the preset (ADR-20261231150500)
 	"invalid_run":               false,
 	"no_candidate_passed":       false, // every try of a fan-out failed (ADR-20261224162000)
 	"delivery_failed":           false,

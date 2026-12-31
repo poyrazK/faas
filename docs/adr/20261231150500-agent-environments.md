@@ -78,16 +78,18 @@ An image of the agent's own is a full root filesystem and replaces the shared
 base as the root. **The base stays attached as drive0**, and it holds the
 presets. So nothing is added to the customer's image:
 
-1. Before it pivots, guest-init keeps drive0 mounted, read-only, and moves it to
-   `/run/gregale/base`.
+1. When agentd says that the command is a preset's (`preset_base` in the run
+   request), guest-init mounts drive0 again, read-only, at `/run/gregale/base`.
+   The boot of other images does not change.
 2. The presets are musl programs, and the image may use glibc. guest-init puts
    the musl loader at its fixed path, `/lib/ld-musl-x86_64.so.1`, when the image
    has none, and gives it the base's library folders through
    `/etc/ld-musl-x86_64.path`. glibc uses another loader and never reads either.
    The musl of an Alpine image is left alone; its path file is extended.
-3. The preset's command goes on the harness's `PATH`, after the image's own
-   folders, so that the image's `node` or `python3` is the one the agent finds.
-   The harness itself is started by its full path.
+3. A folder with only the three harness commands goes first on `PATH`, so a
+   `claude` of the image's own does not replace the preset's. Nothing else of the
+   base comes before the image's `node` or `python3`. `rg`, which Claude Code is
+   told to take from the system, is lent in a last folder.
 
 A preset update then reaches every agent when the base is updated, without
 rebuilding customer images.
@@ -95,8 +97,11 @@ rebuilding customer images.
 - **What it needs of the image:** x86-64 Linux and `/bin/sh`, and `bash` or `zsh`
   for Claude Code. When `git` is
   missing the agent has none; Gregale does not lend it the base's.
-  The check runs once after the image is built, and the release fails with
-  `agent_image_unsupported` and the reason.
+  guest-init checks it when a run starts, and the run fails with
+  `agent_image_unsupported` and the reason. A check after the build, which would
+  fail the release instead, is not built yet.
+- **Rollout.** Versions with both `preset` and `build` are admitted behind the
+  platform flag `agent_environments`: an older guest refuses `preset_base`.
 - **What works:** all that a preset has today. Validation, agentd and the fan-out
   test for `Harness.Preset`, not for "no image".
 - **Proven in containers on 2026-12-31** (x86-64 test box, harness versions of the
@@ -111,7 +116,7 @@ rebuilding customer images.
   So the plan holds and no glibc bundle is needed. Two rules follow:
   - Codex is started by its own binary in `@openai/codex-linux-x64`. Its
     `codex` command is a Node script, and the image need not have Node.
-  - The image check refuses `claude-code` in an image without `bash` or `zsh`, and
+  - The check refuses `claude-code` in an image without `bash` or `zsh`, and
     says so.
 - **Still to prove, in a real VM:** Codex's own sandbox (the test box's AppArmor
   setting refused it, also in the present agent image), a Codex run with a model,

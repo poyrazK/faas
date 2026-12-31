@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -323,6 +324,15 @@ func TestPrepareFanoutMembers(t *testing.T) {
 	_, req, err := prepare(overridden(variant))
 	if err != nil || req.Command[0] != claude.Run[0] || req.Env[claude.Models["anthropic"]] == "" || req.Env[codex.Models["openai"]] != "" {
 		t.Fatalf("variant %+v %v", req, err)
+	}
+
+	// A variant runs in the agent's own image too, from the shared base.
+	variant.Harness.Image = agentimage.Ref(strings.Repeat("a", 64))
+	if _, req, err := prepare(overridden(variant)); err != nil || !req.PresetBase {
+		t.Fatalf("variant in the agent's image %+v %v", req, err)
+	}
+	if req.PresetBase {
+		t.Fatal("a preset without an image asks for the base")
 	}
 
 	test := claim

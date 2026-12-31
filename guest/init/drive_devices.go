@@ -38,5 +38,13 @@ var bootRootOnPmem = sync.OnceValue(func() bool {
 	return err == nil && rootOnPmem(string(cmdline))
 })
 
+// baseDevice is the shared base's device on this boot.
+func baseDevice() string {
+	if bootRootOnPmem() {
+		return "/dev/pmem0"
+	}
+	return blkDriveDevice(0, false)
+}
+
 // layerDevice is the app layer's device on this boot.
 func layerDevice() string { return blkDriveDevice(1, bootRootOnPmem()) }
