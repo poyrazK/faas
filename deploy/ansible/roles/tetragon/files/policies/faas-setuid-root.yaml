@@ -2,6 +2,8 @@
 # to become root (uid or effective uid 0). The jailer drops each VM to its own
 # uid in 20000-29999 and never asks for root back, so Alloy pages when a
 # process with such a uid makes one of these calls.
+# data: the caller's uids at the call. Tetragon's own process record holds the
+# ones at exec, and none at all for a process whose exec it missed.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
@@ -13,6 +15,17 @@ spec:
       args:
         - index: 0
           type: int
+      data:
+        - index: 0
+          type: uint32
+          source: current_task
+          resolve: cred.uid.val
+          label: uid
+        - index: 1
+          type: uint32
+          source: current_task
+          resolve: cred.euid.val
+          label: euid
       selectors:
         - matchArgs:
             - index: 0
@@ -26,6 +39,17 @@ spec:
           type: int
         - index: 1
           type: int
+      data:
+        - index: 0
+          type: uint32
+          source: current_task
+          resolve: cred.uid.val
+          label: uid
+        - index: 1
+          type: uint32
+          source: current_task
+          resolve: cred.euid.val
+          label: euid
       selectors:
         - matchArgs:
             - index: 1
@@ -41,6 +65,17 @@ spec:
           type: int
         - index: 2
           type: int
+      data:
+        - index: 0
+          type: uint32
+          source: current_task
+          resolve: cred.uid.val
+          label: uid
+        - index: 1
+          type: uint32
+          source: current_task
+          resolve: cred.euid.val
+          label: euid
       selectors:
         - matchArgs:
             - index: 1

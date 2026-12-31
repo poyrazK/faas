@@ -18000,7 +18000,11 @@ type RunSandboxDesktopAction struct {
 	// amendment 23): vmmd runs each under act, the screen settling after
 	// it, stops at the first that fails, and answers JSON of how far they
 	// got. settle_ms is the last step's wait before the screenshot.
-	Steps         []*RunSandboxDesktopStep `protobuf:"bytes,18,rep,name=steps,proto3" json:"steps,omitempty"`
+	Steps []*RunSandboxDesktopStep `protobuf:"bytes,18,rep,name=steps,proto3" json:"steps,omitempty"`
+	// until_quiet has a desktop_wait step end once the screen has stopped
+	// changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+	// older than the field pauses for all of settle_ms.
+	UntilQuiet    bool `protobuf:"varint,19,opt,name=until_quiet,json=untilQuiet,proto3" json:"until_quiet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18159,6 +18163,13 @@ func (x *RunSandboxDesktopAction) GetSteps() []*RunSandboxDesktopStep {
 		return x.Steps
 	}
 	return nil
+}
+
+func (x *RunSandboxDesktopAction) GetUntilQuiet() bool {
+	if x != nil {
+		return x.UntilQuiet
+	}
+	return false
 }
 
 // RunSandboxDesktopStep is one step of a desktop_steps action: a step
@@ -31701,7 +31712,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"errorsOnly\x12\x14\n" +
 	"\x05level\x18\x05 \x01(\tR\x05level\x12\x14\n" +
 	"\x05entry\x18\x06 \x01(\x03R\x05entry\x12\x12\n" +
-	"\x04path\x18\a \x01(\tR\x04path\"\xdf\x03\n" +
+	"\x04path\x18\a \x01(\tR\x04path\"\x80\x04\n" +
 	"\x17RunSandboxDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -31721,7 +31732,9 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
 	"\x05scope\x18\x10 \x01(\tR\x05scope\x12\x16\n" +
 	"\x06triple\x18\x11 \x01(\bR\x06triple\x12@\n" +
-	"\x05steps\x18\x12 \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxDesktopStepR\x05steps\"\xa5\x01\n" +
+	"\x05steps\x18\x12 \x03(\v2*.onebox.faas.vmmd.v1.RunSandboxDesktopStepR\x05steps\x12\x1f\n" +
+	"\vuntil_quiet\x18\x13 \x01(\bR\n" +
+	"untilQuiet\"\xa5\x01\n" +
 	"\x15RunSandboxDesktopStep\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +

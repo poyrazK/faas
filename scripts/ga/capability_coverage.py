@@ -537,6 +537,9 @@ INFRA_RULES = [
     r"^binhttp$",
     # ADR-20261102081618: the records that send Cloudflare to the compute edges.
     r"^edgednsd?(-.*)?$",
+    # ADR-20261110183000 amendment 2: the compute node's guest-escape event
+    # reader, configured through FAAS_TETRAGON_*.
+    r"^tetragon-(export|host|reader-exes|textfile)$",
     # ADR-20261109170000: the control plane's artifact signer.
     r"^signd$",
     # ADR-20261112160000: the control plane's holder of the Neon API keys.

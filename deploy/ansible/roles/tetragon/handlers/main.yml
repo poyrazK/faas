@@ -5,3 +5,10 @@
     state: restarted
     daemon_reload: true
   when: faas_tetragon_enabled | bool
+
+- name: restart tetragon event reader
+  ansible.builtin.systemd_service:
+    name: faas-tetragon-events
+    state: restarted
+    daemon_reload: true
+  when: faas_tetragon_enabled | bool
