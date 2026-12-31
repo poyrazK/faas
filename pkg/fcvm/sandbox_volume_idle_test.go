@@ -304,7 +304,7 @@ func TestIdleVolumeEvictionClosesItsLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mustClaim(t, v, claimOf("other", api.LargestSandboxVolumeSessionGB()))()
-	if got, err := v.ReclaimIdle(ctx, held); err != nil || got.Evicted != 1 {
+	if got, err := v.ReclaimIdle(ctx, held.StorageBackend); err != nil || got.Evicted != 1 {
 		t.Fatalf("reclaim = %+v, %v", got, err)
 	}
 	if _, err := load.file.Stat(); !errors.Is(err, os.ErrClosed) || v.loader.at(path) != nil {
