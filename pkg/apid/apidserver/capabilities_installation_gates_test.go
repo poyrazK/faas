@@ -225,6 +225,24 @@ func TestCodeInterpreterFollowsItsImage(t *testing.T) {
 	}
 }
 
+// ADR-20261128180407: Ubuntu is hidden until the operator names its image or
+// turns its platform base on.
+func TestUbuntuSandboxFollowsItsSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		image        string
+		base, hidden bool
+	}{{"", false, true}, {"ghcr.io/onebox-faas/sandbox-ubuntu@sha256:ab", false, false}, {"", true, false}} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithUbuntu(tc.image, tc.base)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-ubuntu"); got != tc.hidden {
+			t.Errorf("%+v: sandbox-ubuntu hidden = %t", tc, got)
+		}
+	}
+}
+
 // Desktop runs (ADR-20261215080439 amendment 4) are hidden while apid's
 // FAAS_SANDBOX_DESKTOP_RUNS switch is off, so the CLI drops `sandbox-desktop
 // run` and the MCP server its start tool, and are listed as unavailable.
