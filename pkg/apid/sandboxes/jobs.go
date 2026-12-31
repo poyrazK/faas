@@ -294,7 +294,7 @@ func (h *Handler) jobAdmission(ctx context.Context, acct state.Account, lifetime
 	if req.Template == "" {
 		body.Preset = "codex"
 	}
-	if prob := h.platformImage(&body); prob != nil {
+	if prob := h.platformImage(nil, acct, &body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	a, prob := h.admission(ctx, acct, body)

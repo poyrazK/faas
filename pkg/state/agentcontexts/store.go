@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -687,42 +688,83 @@ func (s *Store) Pinned(ctx context.Context, accountID, name string, version int)
 	if err != nil {
 		return res, nil, err
 	}
-	var shas []string
+	var pinned []api.AgentContextResolvedFile
 	size := 0
 	for _, f := range res.Files {
 		if f.Pinned {
 			size += f.Size
-			shas = append(shas, f.SHA256)
+			pinned = append(pinned, f)
 		}
 	}
 	if size > api.AgentContextInjectMaxBytes {
 		return res, nil, ErrPinnedTooLarge
 	}
-	acct, err := id(accountID)
+	files, err := s.fileTexts(ctx, accountID, pinned)
 	if err != nil {
 		return res, nil, err
-	}
-	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
-	if err != nil {
-		return res, nil, err
-	}
-	bodies := make(map[string][]byte, len(rows))
-	for _, r := range rows {
-		bodies[r.Sha256] = r.Body
-	}
-	var files []agentcontext.PinnedFile
-	for _, f := range res.Files {
-		if !f.Pinned {
-			continue
-		}
-		body, ok := bodies[f.SHA256]
-		if !ok {
-			return res, nil, ErrFileGone
-		}
-		files = append(files, agentcontext.PinnedFile{Package: f.Package, Version: f.Version, Path: f.Path, Text: body})
 	}
 	if agentcontext.PinnedBytes(files) > api.AgentContextInjectMaxBytes {
 		return res, nil, ErrPinnedTooLarge
 	}
 	return res, files, nil
+}
+
+// RuleFiles returns the rules of a resolution for some tasks
+// (ADR-20261218233807 amendment 16), and how many more it has than fit.
+func (s *Store) RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.Rule, int, error) {
+	var candidates []api.AgentContextResolvedFile
+	for _, f := range res.Files {
+		if !f.Pinned && agentcontext.RuleCandidate(f.Path, f.Size) && len(candidates) < api.AgentContextRuleFilesReadMax {
+			candidates = append(candidates, f)
+		}
+	}
+	var budget agentcontext.RuleBudget
+	var rules []agentcontext.Rule
+	leftOut := 0
+	for files := range slices.Chunk(candidates, api.AgentContextRulesMax) {
+		texts, err := s.fileTexts(ctx, accountID, files)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, r := range agentcontext.ParseRules(texts) {
+			if budget.Take(len(r.Text)) {
+				rules = append(rules, r)
+			} else {
+				leftOut++
+			}
+		}
+	}
+	return rules, leftOut, nil
+}
+
+// fileTexts reads the text of a resolution's files, in their order.
+func (s *Store) fileTexts(ctx context.Context, accountID string, files []api.AgentContextResolvedFile) ([]agentcontext.PinnedFile, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	acct, err := id(accountID)
+	if err != nil {
+		return nil, err
+	}
+	shas := make([]string, len(files))
+	for i, f := range files {
+		shas[i] = f.SHA256
+	}
+	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
+	if err != nil {
+		return nil, err
+	}
+	bodies := make(map[string][]byte, len(rows))
+	for _, r := range rows {
+		bodies[r.Sha256] = r.Body
+	}
+	out := make([]agentcontext.PinnedFile, 0, len(files))
+	for _, f := range files {
+		body, ok := bodies[f.SHA256]
+		if !ok {
+			return nil, ErrFileGone
+		}
+		out = append(out, agentcontext.PinnedFile{Package: f.Package, Version: f.Version, Path: f.Path, Text: body})
+	}
+	return out, nil
 }

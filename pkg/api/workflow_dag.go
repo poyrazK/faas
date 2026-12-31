@@ -219,6 +219,8 @@ type WorkflowStepSpec struct {
 	// rendered like any step input, is the run request, and the step waits
 	// for the run to end. Agent steps are a preview behind the agents capability.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty" toml:"agent,omitempty"`
+	// Team starts an agent team. It is set only in generated workflows.
+	Team *WorkflowTeamStep `json:"team,omitempty" yaml:"-" toml:"-"`
 	// Sandbox selects an app-bound saved job in a sequential preview workflow.
 	Sandbox *WorkflowSandboxStep  `json:"sandbox,omitempty" yaml:"sandbox,omitempty" toml:"sandbox,omitempty"`
 	Changes *SandboxChanges       `json:"changes,omitempty" yaml:"changes,omitempty" toml:"changes,omitempty"`
@@ -325,7 +327,7 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		"name": {}, "run": {}, "input": {}, "path": {}, "method": {},
 		"managed_operation": {},
 		"depends_on":        {}, "wait_for_event": {}, "wait_for_callback": {}, "wait_for_duration": {}, "wait_for_condition": {}, "timeout": {},
-		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {}, "sandbox": {}, "changes": {}, "reuse": {},
+		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {}, "team": {}, "sandbox": {}, "changes": {}, "reuse": {},
 	}
 	for key := range fields {
 		if _, ok := allowed[key]; !ok {
@@ -354,6 +356,7 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		OnFailure        string                 `json:"on_failure"`
 		Retry            *WorkflowRetrySpec     `json:"retry"`
 		Agent            string                 `json:"agent"`
+		Team             *WorkflowTeamStep      `json:"team"`
 		Sandbox          *WorkflowSandboxStep   `json:"sandbox"`
 		Changes          *SandboxChanges        `json:"changes"`
 		Reuse            *SandboxPipelineReuse  `json:"reuse"`
@@ -377,7 +380,7 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		WaitForDuration:  waitForDuration,
 		WaitForCondition: w.WaitForCondition,
 		Timeout:          timeout, OnTimeout: w.OnTimeout, OnFailure: w.OnFailure,
-		Retry: w.Retry, Agent: w.Agent, Sandbox: w.Sandbox, Changes: w.Changes, Reuse: w.Reuse,
+		Retry: w.Retry, Agent: w.Agent, Team: w.Team, Sandbox: w.Sandbox, Changes: w.Changes, Reuse: w.Reuse,
 	}
 	return nil
 }
@@ -414,6 +417,7 @@ func (s WorkflowStepSpec) MarshalJSON() ([]byte, error) {
 		OnFailure        string                 `json:"on_failure,omitempty"`
 		Retry            *WorkflowRetrySpec     `json:"retry,omitempty"`
 		Agent            string                 `json:"agent,omitempty"`
+		Team             *WorkflowTeamStep      `json:"team,omitempty"`
 		Sandbox          *WorkflowSandboxStep   `json:"sandbox,omitempty"`
 		Changes          *SandboxChanges        `json:"changes,omitempty"`
 		Reuse            *SandboxPipelineReuse  `json:"reuse,omitempty"`
@@ -422,7 +426,7 @@ func (s WorkflowStepSpec) MarshalJSON() ([]byte, error) {
 		ForEach: s.ForEach, Join: s.Join, When: s.When, DependsOn: s.DependsOn, WaitForEvent: s.WaitForEvent,
 		WaitForCallback: s.WaitForCallback,
 		WaitForDuration: waitForDuration, WaitForCondition: s.WaitForCondition, Timeout: timeout,
-		OnTimeout: s.OnTimeout, OnFailure: s.OnFailure, Retry: s.Retry, Agent: s.Agent, Sandbox: s.Sandbox, Changes: s.Changes, Reuse: s.Reuse,
+		OnTimeout: s.OnTimeout, OnFailure: s.OnFailure, Retry: s.Retry, Agent: s.Agent, Team: s.Team, Sandbox: s.Sandbox, Changes: s.Changes, Reuse: s.Reuse,
 	})
 }
 
@@ -564,7 +568,7 @@ func ValidateWorkflowDAG(spec WorkflowSpec, plan Plan) ([]string, error) {
 		hasTimer := step.WaitForDuration != 0
 		hasCondition := step.WaitForCondition != nil
 		hasAgent := step.Agent != ""
-		if boolCount(hasRun, hasPath, hasEvent, step.WaitForCallback, hasTimer, hasCondition, step.Outbound != nil, step.Join != nil, step.ForEach != nil, hasAgent, step.Sandbox != nil) != 1 {
+		if boolCount(hasRun, hasPath, hasEvent, step.WaitForCallback, hasTimer, hasCondition, step.Outbound != nil, step.Join != nil, step.ForEach != nil, hasAgent, step.Team != nil, step.Sandbox != nil) != 1 {
 			return nil, fmt.Errorf("%w in step %q", ErrWorkflowInvalidStepTarget, step.Name)
 		}
 		if step.Sandbox != nil && (WorkflowSandboxTimeout(step) < time.Minute || WorkflowSandboxTimeout(step) > min(maxWaitDuration, WorkflowAgentStepMaxTimeout)) {
@@ -894,6 +898,9 @@ func ValidateWorkflowAuthoredPaths(spec WorkflowSpec) error {
 		}
 	}
 	for _, step := range spec.Steps {
+		if step.Team != nil {
+			return fmt.Errorf("%w in step %q", ErrWorkflowInvalidStepTarget, step.Name)
+		}
 		if err := check(fmt.Sprintf("step %q", step.Name), step.Path); err != nil {
 			return err
 		}

@@ -383,6 +383,21 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			if err := s.call("true", 30*time.Second); err != nil {
 				t.Fatalf("a call after the stall: %v", err)
 			}
+			// A call made during a short stall waits for the guest, and its
+			// command runs once.
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "1")
+			called := make(chan error, 1)
+			begun := time.Now()
+			go func() { called <- s.call("echo x >> /workspace/once", 30*time.Second) }()
+			time.Sleep(3 * time.Second)
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "0")
+			if err := <-called; err != nil {
+				t.Fatalf("a call during a 3 s stall: %v", err)
+			}
+			t.Logf("a call during a 3 s stall took %s", time.Since(begun).Round(10*time.Millisecond))
+			if err := s.call(`[ "$(wc -l < /workspace/once)" -eq 1 ]`, 30*time.Second); err != nil {
+				t.Fatalf("that call's command did not run exactly once: %v", err)
+			}
 		})
 		t.Run("switch on, busy guest", func(t *testing.T) {
 			t.Parallel()

@@ -2,10 +2,21 @@
 
 A broker trigger consumes records from a message broker you run and invokes
 your app with them: Kafka, NATS JetStream or Redis Streams. Create one with
-`gregale trigger create --kind kafka|nats|redis_streams`, `POST /v1/triggers`,
-or a `triggers:` entry in `gregale.yaml`. Broker triggers are in beta on
-Pro and Scale; Hobby has the in-platform `queue` and `realtime` kinds
-([events](events.md), [realtime](realtime.md)).
+`gregale trigger create --kind kafka|nats|redis_streams` or `POST /v1/triggers`.
+Broker triggers are in beta on Pro and Scale; Hobby has the in-platform
+`queue` and `realtime` kinds ([events](events.md), [realtime](realtime.md)).
+They work for apps of a personal account; an app that belongs to a team
+organization answers `404`.
+
+A Git deployment also creates the `triggers:` entries of `gregale.yaml` that
+name the app with `app:`. It does not change a trigger that already exists:
+use `PATCH /v1/triggers/{id}` for that. `gregale deploy` refuses a manifest
+with a broker trigger; pass `--no-triggers` and create it with
+`gregale trigger create`.
+
+After a downgrade to a plan without broker triggers, a trigger is no longer
+polled. Its records stay at your broker, `gregale trigger metrics` shows the
+reason, and an upgrade resumes it.
 
 This page states what Gregale guarantees about the records it takes from
 your broker.
@@ -13,7 +24,8 @@ your broker.
 ## Delivery guarantee: at least once
 
 Every record your broker hands Gregale reaches your app at least once, or
-ends in the trigger's dead-letter store. A record can reach your app more
+ends in the trigger's dead-letter store, unless the trigger's
+[filter](#filters) rules it out. A record can reach your app more
 than once: after a retry, after a scheduler restart, or when the broker
 redelivers a record whose acknowledgement was lost. Make handlers
 idempotent; each record carries a stable identity (`item_identifier`,
@@ -38,10 +50,46 @@ the records you list in `{"batchItemFailures": [{"itemIdentifier": "…"}]}`,
 which are retried; an error or non-2xx response retries the whole batch.
 The [realtime page](realtime.md) shows the batch body and the SDK helpers.
 
-Deliveries arrive as `POST /_triggers/<kind>/<trigger-id>`. That path is
+Deliveries arrive as `POST /_triggers/esm/<trigger-id>`. That path is
 reserved: Gregale answers `404` to any request there it did not deliver
 itself, and drops `X-Gregale-Batch-Size` from every other request, so a
 public client cannot post records that look like a broker batch.
+
+## Filters
+
+`filter_criteria` picks the records your app receives. Set it when you create
+the trigger, or with `PATCH /v1/triggers/{id}`:
+
+```yaml
+filter_criteria:
+  $or:
+    - {op: eq, field: x-region, value: eu}
+    - {op: eq, field: x-region, value: us}
+  payload:
+    - {op: eq, path: $.event.type, value: order.created}
+    - {op: exists, path: "$.items[0].sku"}
+```
+
+- `$or` passes when any clause matches, `$and` and `payload` when all do.
+  Every list you set must pass.
+- In `$or` and `$and`, `eq`, `neq` and `exists` compare the header in `field`,
+  and `jsonpath` compares the payload value at `path`. A clause may hold
+  `clauses` instead, which must all match.
+- In `payload`, `eq`, `neq`, `exists` and `jsonpath` (the same as `eq`) compare
+  the value at `path`.
+- A path uses `$`, `.key` and `[n]`. Wildcards, `..` and filter expressions are
+  refused when you save the trigger.
+- A header or value the record does not have never matches `eq` or `exists`,
+  and always matches `neq`. A record without a payload matches no payload
+  clause.
+
+A record that does not match is acknowledged at the broker and not kept. A
+record the filter cannot decide, such as one whose payload is not JSON when
+the filter reads the payload, is dead-lettered as `poison_record`. The entry
+keeps the payload, except one that is not JSON: then only its size is kept.
+
+A filter applies to records polled after you save it. Patch it to `{}` to
+remove it.
 
 ## Retries and dead letters
 
@@ -50,8 +98,8 @@ to 10 on Pro, 25 on Scale), 2 seconds apart unless the trigger or the app
 sets a retry policy. Then it moves to the trigger's dead-letter store
 with the reason, and is acknowledged at the broker as above. A record your
 app cannot be given at all (larger than the trigger's `payload_max_bytes`,
-or without a stable identity under a work policy) is dead-lettered without
-a delivery.
+without a stable identity under a work policy, or undecided by the trigger's
+filter) is dead-lettered without a delivery.
 
 Inspect and recover them with `gregale trigger records <id> --state
 dead_letter`, `gregale trigger dlq <id>`, `gregale trigger retry <id>
@@ -66,7 +114,7 @@ When the group or consumer is new:
 | Broker | Starts at |
 |--------|-----------|
 | Kafka | the earliest offset still in the topic (`group` names the consumer group) |
-| NATS JetStream | the start of the stream (`durable` names the consumer, `faas-<trigger id>` by default) |
+| NATS JetStream | the start of the stream (`durable` names the consumer and is required) |
 | Redis Streams | new entries only: the group is created at `$` if it does not exist |
 
 Deleting a trigger does not delete its consumer group, durable consumer or
