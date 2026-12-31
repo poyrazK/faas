@@ -160,11 +160,16 @@ func (e *Engine) JobReaperTick(ctx context.Context) (int, error) {
 	reaped, reapErr := e.ReapStuckJobTasks(ctx, cfg)
 	reconciled, reconcileErr := e.ReconcileOrphanedJobInstances(ctx, cfg.BatchSize)
 	stopped, stopErr := e.StopInactiveAccountJobRuns(ctx)
+	// Before the re-arm: a VM that still runs has nothing more to report.
+	resumed, resumeErr := e.ResumeJobVolumePublishes(ctx, cfg.BatchSize)
+	if resumed > 0 {
+		e.log.Info("sched: resumed storing job volumes", "tasks", resumed)
+	}
 	rearmed, rearmErr := e.RearmJobExitWatches(ctx, cfg.BatchSize)
 	if rearmed > 0 {
 		e.log.Info("sched: re-armed job exit supervision", "tasks", rearmed)
 	}
-	return reaped + reconciled + stopped, errors.Join(reapErr, reconcileErr, stopErr, rearmErr)
+	return reaped + reconciled + stopped, errors.Join(reapErr, reconcileErr, stopErr, resumeErr, rearmErr)
 }
 
 // jobExitRearmFloor bounds the wait of a re-armed supervisor whose original

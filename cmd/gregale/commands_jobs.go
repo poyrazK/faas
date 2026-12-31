@@ -126,6 +126,8 @@ func cmdJobs(args []string) int {
 		return cmdJobsLogs(rest)
 	case "registry":
 		return cmdJobsRegistry(rest)
+	case "volume":
+		return cmdJobsVolume(rest)
 	}
 	printCommandValidation(os.Stderr, "unknown jobs subcommand %q\n", subcommand)
 	return unknownSubcommandChoices(os.Stderr, "jobs", parent, subcommand)
