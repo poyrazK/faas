@@ -257,12 +257,15 @@ type taskPromptFile struct {
 // promptFiles says where a run finds the files. A run that continues task
 // goes on in the workspace of the runs that made the task's own agent files,
 // so those get no path. It is 0 for a run that starts afresh.
-func promptFiles(files []agentstore.MissionFile, continues int) []taskPromptFile {
+func promptFiles(files []agentstore.MissionFile, continues int, checkout bool) []taskPromptFile {
 	out := make([]taskPromptFile, 0, len(files))
 	for _, f := range files {
 		p := taskPromptFile{Task: f.Task, Name: f.Name, Bytes: f.Bytes}
 		if !madeByRunOf(f, continues) {
 			p.Path = "/input/" + agentrunproto.CheckoutDir + "/" + runFilePath(f)
+			if checkout { // the repository is there; agentd puts the files next to it
+				p.Path = "/input/" + runFilePath(f)
+			}
 		}
 		out = append(out, p)
 	}
@@ -278,12 +281,21 @@ func madeByRunOf(f agentstore.MissionFile, task int) bool {
 // gathered with, so what was decided about its run no longer holds.
 var errTaskFilesChanged = errors.New("the task's files changed while its run was started")
 
+// runFilesLimits bound the files a run gets, which are fewer next to a
+// checkout.
+func runFilesLimits(checkout bool) (count int, bytes int64) {
+	if checkout {
+		return api.AgentMissionCheckoutFilesMax, api.AgentMissionCheckoutFilesMaxBytes
+	}
+	return runFilesMax, api.AgentMissionRunFilesMaxBytes
+}
+
 // runFilesMax bounds how many files a run is told of.
 const runFilesMax = 64
 
 // taskRunFiles picks the files a run gets: its task's first, then those of
 // the tasks it needed, as far as they fit.
-func taskRunFiles(d agentstore.MissionTaskDetail) (files []agentstore.MissionFile, left []string) {
+func taskRunFiles(d agentstore.MissionTaskDetail, checkout bool) (files []agentstore.MissionFile, left []string) {
 	ordered := slices.Clone(d.Files)
 	slices.SortStableFunc(ordered, func(a, b agentstore.MissionFile) int {
 		switch {
@@ -296,9 +308,10 @@ func taskRunFiles(d agentstore.MissionTaskDetail) (files []agentstore.MissionFil
 		}
 		return a.Task - b.Task
 	})
+	count, bytes := runFilesLimits(checkout)
 	var total int64
 	for _, f := range ordered {
-		if total+f.Bytes > api.AgentMissionRunFilesMaxBytes || len(files) == runFilesMax {
+		if total+f.Bytes > bytes || len(files) == count {
 			left = append(left, fmt.Sprintf("the file %s of #%d", f.Name, f.Task))
 			continue
 		}

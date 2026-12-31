@@ -11383,8 +11383,10 @@ UPDATE agent_mission_task_claims SET run_open = false WHERE run_id = sqlc.arg(ru
 -- name: AgentMissionTaskTaint :one
 -- Whether a run that reads the task reads text Gregale can't vouch for: a
 -- brief, message, file or needed result by anyone but a person or a hosted
--- run that read nothing untrusted.
+-- run that read nothing untrusted, or inputs of a team that an event started.
 SELECT (EXISTS (
+  SELECT 1 FROM agent_mission_teams g WHERE g.mission_id = sqlc.arg(mission_id) AND g.untrusted)
+ OR EXISTS (
   SELECT 1 FROM agent_mission_tasks t JOIN agent_mission_participants p ON p.id = t.created_by
    WHERE t.mission_id = sqlc.arg(mission_id) AND (t.number = sqlc.arg(number) OR t.number = ANY(sqlc.arg(needs)::integer[]))
    AND p.kind IN ('profile', 'key', 'app'))
@@ -11432,9 +11434,28 @@ SELECT v.name, v.version, v.definition, coalesce(d.agents, '{}'::jsonb)::jsonb A
  ORDER BY v.name;
 
 -- name: InsertAgentMissionTeam :exec
-INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at)
+INSERT INTO agent_mission_teams (mission_id, account_id, app_id, app, name, version, result_task, inputs, idempotency_key, created_at,
+ trigger, workflow_run_id, triggered_at, untrusted, github_repository, github_number, checkout_commit)
 VALUES (sqlc.arg(mission_id), sqlc.arg(account_id), sqlc.arg(app_id), sqlc.arg(app), sqlc.arg(name), sqlc.arg(version), sqlc.arg(result_task),
- sqlc.narg(inputs)::jsonb, sqlc.narg(idempotency_key), sqlc.arg(created_at));
+ sqlc.narg(inputs)::jsonb, sqlc.narg(idempotency_key), sqlc.arg(created_at),
+ sqlc.narg(trigger), sqlc.narg(workflow_run_id), sqlc.narg(triggered_at), sqlc.arg(untrusted), sqlc.narg(github_repository), sqlc.narg(github_number), sqlc.narg(checkout_commit));
+
+-- name: AgentMissionTeamByWorkflowRun :one
+SELECT mission_id FROM agent_mission_teams WHERE workflow_run_id = sqlc.arg(workflow_run_id)::uuid;
+
+-- name: OpenAgentMissionTeams :many
+-- The open missions of a team, newest first. One past its deadline is over,
+-- though the sweep has not closed it yet.
+SELECT g.mission_id, g.trigger, g.github_repository, g.github_number FROM agent_missions m JOIN agent_mission_teams g ON g.mission_id = m.id
+ WHERE m.account_id = sqlc.arg(account_id) AND m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)
+ AND g.app_id = sqlc.arg(app_id) AND g.name = sqlc.arg(name)
+ ORDER BY g.created_at DESC, g.mission_id;
+
+-- name: AgentMissionTeamStartedAfter :one
+-- Whether a later event of the same pull request already started the team.
+SELECT EXISTS (SELECT 1 FROM agent_mission_teams WHERE app_id = sqlc.arg(app_id) AND name = sqlc.arg(name) AND trigger IS NOT NULL
+ AND triggered_at > sqlc.arg(triggered_at)::timestamptz
+ AND github_repository = sqlc.arg(repository)::text AND github_number = sqlc.arg(number)::bigint)::boolean;
 
 -- name: AgentMissionTeam :one
 SELECT * FROM agent_mission_teams WHERE mission_id = $1;

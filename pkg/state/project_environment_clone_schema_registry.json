@@ -32698,13 +32698,20 @@
       "account_id",
       "app",
       "app_id",
+      "checkout_commit",
       "created_at",
+      "github_number",
+      "github_repository",
       "idempotency_key",
       "inputs",
       "mission_id",
       "name",
       "result_task",
-      "version"
+      "trigger",
+      "triggered_at",
+      "untrusted",
+      "version",
+      "workflow_run_id"
     ],
     "kind": "operational"
   },

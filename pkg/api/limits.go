@@ -13618,6 +13618,11 @@ var (
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
+	// AgentTriggersPerTeam caps the triggers of one agent team, which count
+	// toward WorkflowMaxPerApp too. A trigger starts nothing while its team
+	// has AgentTeamMissionsOpenMax open missions (ADR-20261229103500).
+	AgentTriggersPerTeam     = 5
+	AgentTeamMissionsOpenMax = 20
 
 	// AgentTestsPerAgent caps the test cases one agent declares, and
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
@@ -15748,6 +15753,10 @@ const (
 	AgentMissionFileUploadSeconds    = 600
 	AgentMissionFileSweepBatch       = 100
 	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// With a checkout, a run gets its task's files in its start frame, within
+	// the allowance of a conversation's files (ADR-20261229103500 §4).
+	AgentMissionCheckoutFilesMax      = AgentConversationTurnFilesMax
+	AgentMissionCheckoutFilesMaxBytes = AgentConversationTurnFileBytesMax
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
