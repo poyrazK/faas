@@ -44722,7 +44722,7 @@ CREATE TABLE public.agent_run_outcome_checks (
     CONSTRAINT agent_run_outcome_checks_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT agent_run_outcome_checks_code_check CHECK (((code IS NULL) OR (code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT agent_run_outcome_checks_finished_check CHECK (((state = 'pending'::text) = (finished_at IS NULL))),
-    CONSTRAINT agent_run_outcome_checks_kind_check CHECK ((kind = 'sql'::text)),
+    CONSTRAINT agent_run_outcome_checks_kind_v2_check CHECK ((kind = ANY (ARRAY['sql'::text, 'object'::text, 'http'::text]))),
     CONSTRAINT agent_run_outcome_checks_lease_check CHECK ((((lease_token IS NULL) = (lease_expires_at IS NULL)) AND ((lease_token IS NULL) OR (state = 'pending'::text)))),
     CONSTRAINT agent_run_outcome_checks_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
     CONSTRAINT agent_run_outcome_checks_message_check CHECK (((message IS NULL) OR (char_length(message) <= 2048))),
@@ -44747,7 +44747,7 @@ COMMENT ON TABLE public.agent_run_outcome_checks IS 'ADR-20261225110748 the outc
 -- Name: COLUMN agent_run_outcome_checks.params; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values bound to the check''s statement; dropped when the check ends.';
+COMMENT ON COLUMN public.agent_run_outcome_checks.params IS 'ADR-20261225110748: the run''s values as the check uses them: the params of a statement, the key and start time of an object, or the path of a request; dropped when the check ends.';
 
 
 --

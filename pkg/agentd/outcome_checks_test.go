@@ -65,7 +65,7 @@ func TestVerifyingRunIsSettled(t *testing.T) {
 	if err := off.SettleVerifiedOnce(ctx); err != nil || runState(t, store, id).State != agentstore.StateVerifying {
 		t.Fatalf("moved on with an open check: %v", err)
 	}
-	claims, err := store.ClaimOutcomeChecks(ctx, "apid-1", time.Minute, 10, 10)
+	claims, err := store.ClaimOutcomeChecks(ctx, "apid-1", time.Minute, []string{api.AgentOutcomeCheckSQL}, 10, 10)
 	if err != nil || len(claims) != 1 {
 		t.Fatalf("claims %+v %v", claims, err)
 	}

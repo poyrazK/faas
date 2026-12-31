@@ -71,9 +71,11 @@ func verify(t *testing.T, s *agents.Store) agents.Run {
 	return finished(t, s, admit(t, s, agents.Admission{Agent: "reviewer", GitHub: pr7}), true)
 }
 
+var allKinds = []string{api.AgentOutcomeCheckSQL, api.AgentOutcomeCheckObject, api.AgentOutcomeCheckHTTP}
+
 func claimChecks(t *testing.T, s *agents.Store, limit, perAccount int) []agents.OutcomeCheckClaim {
 	t.Helper()
-	claims, err := s.ClaimOutcomeChecks(context.Background(), uuid.NewString(), time.Minute, limit, perAccount)
+	claims, err := s.ClaimOutcomeChecks(context.Background(), uuid.NewString(), time.Minute, allKinds, limit, perAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ const deliveriesOfRun = `SELECT count(*) FROM agent_deliveries WHERE run_id = $1
 var (
 	holds  = agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckPassed}
 	broken = agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckFailed, Code: api.AgentOutcomeCodeNotMet, Message: "query returned 0 rows, expected 1"}
-	down   = agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckPending, Code: api.AgentOutcomeCodeDatabaseUnavailable, Message: "the database is not ready"}
+	down   = agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckPending, Code: api.AgentOutcomeCodeUnavailable, Message: "the database is not ready"}
 )
 
 // Nothing is delivered, and nobody is told, before every required check holds.
@@ -395,6 +397,46 @@ func TestCheckClaimLimits(t *testing.T) {
 	}
 }
 
+// Only a database takes one check at a time, a worker gets the kinds it can
+// run, and each kind keeps the run's values as it uses them.
+func TestCheckKinds(t *testing.T) {
+	object := func(name string) api.AgentOutcomeCheck {
+		return api.AgentOutcomeCheck{Name: name, WithinSec: 60, Object: &api.AgentOutcomeObjectCheck{Bucket: "main", Key: "out/{{run.id}}/" + name, MinBytes: 1}}
+	}
+	request := func(name string) api.AgentOutcomeCheck {
+		return api.AgentOutcomeCheck{Name: name, WithinSec: 60, HTTP: &api.AgentOutcomeHTTPCheck{Path: "/runs/{{run.id}}?check=" + name,
+			Expect: api.AgentOutcomeHTTPExpect{Status: []int{200}, JSON: map[string]json.RawMessage{"/state": json.RawMessage(`"done"`)}}}}
+	}
+	_, s := checkFixture(t, rowCheck("sql-a"), rowCheck("sql-b"), object("object-a"), object("object-b"), request("http-a"), request("http-b"))
+	run := verify(t, s)
+	claim := func(want []string, kinds ...string) []agents.OutcomeCheckClaim {
+		t.Helper()
+		claims, err := s.ClaimOutcomeChecks(context.Background(), uuid.NewString(), time.Minute, kinds, 10, 10)
+		var names []string
+		for _, c := range claims {
+			names = append(names, c.Check.Name)
+		}
+		slices.Sort(names)
+		if err != nil || !slices.Equal(names, want) {
+			t.Fatalf("claimed %v %v, want %v", names, err, want)
+		}
+		return claims
+	}
+	claim(nil)
+	for _, c := range claim([]string{"object-a", "object-b"}, api.AgentOutcomeCheckObject) {
+		started, err := time.Parse(time.RFC3339Nano, c.Params[1])
+		if err != nil || c.Params[0] != "out/"+run.ID+"/"+c.Check.Name || run.StartedAt == nil || !started.Equal(*run.StartedAt) || c.Check.Object.MinBytes != 1 {
+			t.Errorf("%s: %q %v, the run started at %v", c.Check.Name, c.Params, err, run.StartedAt)
+		}
+	}
+	for _, c := range claim([]string{"http-a", "http-b", "sql-a"}, allKinds...) {
+		if c.Check.HTTP != nil && (!slices.Equal(c.Params, []string{"/runs/" + run.ID + "?check=" + c.Check.Name}) || string(c.Check.HTTP.Expect.JSON["/state"]) != `"done"`) {
+			t.Errorf("%s: %q", c.Check.Name, c.Params)
+		}
+	}
+	claim(nil, allKinds...)
+}
+
 // A run that proves nothing about the agent's work says why its checks did
 // not run, and never shows them as passed.
 func TestRunsThatSkipChecks(t *testing.T) {
@@ -577,7 +619,7 @@ func TestFanoutIsCheckedOnce(t *testing.T) {
 // What the checks of a fan-out say decides whether its version failed and
 // whether the winner teaches the agent, as for any run.
 func TestCheckedFanoutJudgesItsVersion(t *testing.T) {
-	unavailable := agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckUnavailable, Code: api.AgentOutcomeCodeDatabaseUnavailable}
+	unavailable := agents.OutcomeCheckVerdict{State: api.AgentOutcomeCheckUnavailable, Code: api.AgentOutcomeCodeUnavailable}
 	for name, c := range map[string]struct {
 		verdict                agents.OutcomeCheckVerdict
 		finished, failed, jobs int
