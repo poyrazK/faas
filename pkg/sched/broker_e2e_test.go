@@ -317,6 +317,9 @@ func TestBrokerE2ERedisLag(t *testing.T) {
 		t.Fatalf("stats after deleting an unread entry = %+v, want 19", got)
 	}
 	f.until("drained stream", 30*time.Second, func() bool { return f.count("succeeded") == 19 })
+	if os.Getenv("FAAS_TEST_REDIS_ADDR") == "" {
+		return // miniredis reports the stream's length as every group's lag
+	}
 	if got := f.stats(); !got.Available || got.Lag != 0 {
 		t.Fatalf("stats of a drained stream = %+v, want 0", got)
 	}
