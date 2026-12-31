@@ -101,8 +101,13 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 		t.Fatalf("prewarm ran %+v; want one exec of gregale-browser --prewarm and no template_start", ops)
 	}
 	vmm.exitCode = 1
-	if err := prewarmSandboxBrowser(t.Context(), vmm, "sbx-capture"); err == nil {
+	vmm.stderr = strings.Repeat("x", 2*sandboxPrewarmErrorBytes) + "ENOTEMPTY: directory not empty"
+	err := prewarmSandboxBrowser(t.Context(), vmm, "sbx-capture")
+	if err == nil {
 		t.Fatal("a failed prewarm was accepted")
+	}
+	if !strings.Contains(err.Error(), "ENOTEMPTY: directory not empty") || len(err.Error()) > sandboxPrewarmErrorBytes+200 {
+		t.Fatalf("a failed prewarm's error %q; want the end of its output, bounded", err)
 	}
 }
 

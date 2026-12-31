@@ -1274,6 +1274,7 @@ export type { EdgeRuleWAFAction } from './models/EdgeRuleWAFAction.js';
 export type { EdgeWAFEmergencyAppResponse } from './models/EdgeWAFEmergencyAppResponse.js';
 export type { EdgeWAFEmergencyAppRule } from './models/EdgeWAFEmergencyAppRule.js';
 export type { EdgeWAFExclusionsRequest } from './models/EdgeWAFExclusionsRequest.js';
+export type { EdgeWAFFieldExclusion } from './models/EdgeWAFFieldExclusion.js';
 export type { EdgeWAFPromotion } from './models/EdgeWAFPromotion.js';
 export type { EdgeWAFReviewGroup } from './models/EdgeWAFReviewGroup.js';
 export type { EdgeWAFReviewResponse } from './models/EdgeWAFReviewResponse.js';

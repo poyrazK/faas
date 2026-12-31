@@ -7164,13 +7164,14 @@ gregale sandbox job definition set ci --file sandbox-job.json
 
 Turn a GitHub Actions job into a job file, and list what does not carry over
 
-`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--out <PATH>]`
+`gregale sandbox job definition import <name> --file <PATH> [--job <ID>] [--repo <OWNER/REPO>] [--secrets <PROJECT/ENVIRONMENT>] [--out <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--file <PATH>` | GitHub Actions workflow file | required |
 | `--job <ID>` | job to convert (default the only one) |  |
 | `--repo <OWNER/REPO>` | GitHub repository for the printed trigger command |  |
+| `--secrets <PROJECT/ENVIRONMENT>` | keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT |  |
 | `--out <PATH>` | new job file to write (default sandbox-job.json) |  |
 
 Examples:
@@ -9505,21 +9506,28 @@ Detections are sampled, so counts are lower bounds.
 
 Add or remove CRS rule IDs on a kind=waf rule&#39;s exclusions
 
-`gregale edge rule waf update [--add <IDS>] [--remove <IDS>] <rule-id>`
+`gregale edge rule waf update [--add <IDS>] [--remove <IDS>] [--field <ARGS:NAME>] [--path </PATH>] <rule-id>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--add <IDS>` | CRS rule IDs to exclude, comma-separated |  |
 | `--remove <IDS>` | CRS rule IDs to stop excluding, comma-separated |  |
+| `--field <ARGS:NAME>` | limit --add and --remove to one request field, as detections name it |  |
+| `--path </PATH>` | with --field, only on this request path |  |
 
 Examples:
 
 ```sh
 gregale edge rule waf update RULE_ID --add 942190
+gregale edge rule waf update RULE_ID --add 932230,932250 --field ARGS:json.body --path /api/posts
 gregale edge rule waf update RULE_ID --remove 942100
 ```
 
 Keeps the rest of the rule&#39;s WAF action and its penalty.
+
+--field and --path keep a CRS rule on everywhere else: with them, --add and --remove change exclusions for that one field, on that one path. `gregale edge rule waf review` prints the field and path to use.
+
+In a field name, * stands for an array index (ARGS:json.items.*.note); in a path, {id} stands for a number, UUID or other id.
 
 #### edge rule attack-mode
 

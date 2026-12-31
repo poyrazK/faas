@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EdgeWAFFieldExclusion } from './EdgeWAFFieldExclusion.js';
 /**
- * One edge rule's detections by one CRS rule on one path.
+ * One edge rule's detections by one CRS rule in one field on one path.
  */
 export type EdgeWAFReviewGroup = {
   rule_id: string;
@@ -18,6 +19,14 @@ export type EdgeWAFReviewGroup = {
    * Request path with id-like segments (numbers, UUIDs, long hex or tokens) read as {id}.
    */
   path: string;
+  /**
+   * The one request field every detection of the group matched, for example ARGS:json.body. Omitted when a detection matched several fields or none is named.
+   */
+  field?: string;
+  /**
+   * The exclusion limited to this group's field and path; send it in add_fields. Omitted when either is not known.
+   */
+  suggested_exclusion?: EdgeWAFFieldExclusion;
   events: number;
   /**
    * Detections in sampled requests.
@@ -42,7 +51,7 @@ export type EdgeWAFReviewGroup = {
    */
   networks: number;
   /**
-   * Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL).
+   * Clients that also tripped, in the window, a CRS rule outside the false-positive catalog or catalog rules of another kind (SQL text, HTML, GraphQL, shell commands).
    */
   other_signature_clients: number;
   first_seen: string;

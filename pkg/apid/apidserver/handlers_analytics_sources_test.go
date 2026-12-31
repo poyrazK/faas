@@ -100,9 +100,15 @@ func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
 		got.Accepted != 2 || got.Dropped.UnknownCustomer != 1 || got.Dropped.Invalid != 1 {
 		t.Fatalf("server ingest = %d %s; want 2 accepted, 1 unknown, 1 reserved", res.Code, res.Body.String())
 	}
+	if got.Month.Limit != api.PlanPro.FlagEventsPerMonth() || got.Month.Accepted != 2 {
+		t.Fatalf("server ingest month = %+v; want the account's usage", got.Month)
+	}
 	res = e.Do(t, http.MethodPost, "/v1/events", batch, bearer(browser.Key, "Origin", "https://shop.example"))
 	if res.Code != http.StatusOK || res.Header().Get("Access-Control-Allow-Origin") != "https://shop.example" {
 		t.Fatalf("browser ingest = %d %s %v", res.Code, res.Body.String(), res.Header())
+	}
+	if strings.Contains(res.Body.String(), `"month"`) {
+		t.Fatalf("browser ingest = %s; the account's monthly usage is not for a public key", res.Body.String())
 	}
 
 	// A device whose clock is two hours fast keeps its events.
