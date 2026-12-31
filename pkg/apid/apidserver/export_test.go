@@ -3321,3 +3321,11 @@ func NewPromptRepositoryForTest(bindings interface {
 	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
 	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
 }
+
+// WithWebAgentsForTest returns the fixture with agents for websites, over its
+// database. As in production they are set up before the routes, which they call.
+func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
+	e.s.configureWebAgents(e.pool)
+	e.h = e.s.handler()
+	return e
+}
