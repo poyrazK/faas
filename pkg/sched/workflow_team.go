@@ -54,6 +54,7 @@ func (o *WorkflowOrchestrator) executeTeamStep(ctx context.Context, run *state.W
 			Untrusted: request.InputUntrusted}
 		if request.GitHub != nil && request.Checkout != nil {
 			trigger.GitHub, trigger.Commit = agentGitHub(request.GitHub), request.Checkout.Commit
+			trigger.At = pullRequestEventTime(run)
 		}
 		out, err = o.teams.TriggerTeam(ctx, trigger, time.Now().UTC().Truncate(time.Microsecond))
 	}
@@ -73,6 +74,28 @@ func (o *WorkflowOrchestrator) executeTeamStep(ctx context.Context, run *state.W
 	o.emitAudit(ctx, events.WorkflowStepSucceeded, map[string]any{"run_id": run.ID, "app_id": run.AppID, "workflow_name": run.WorkflowName,
 		"step_name": step.StepName, "status": state.WorkflowStepStatusSucceeded, "team": spec.Team.Name, "mission_id": out.MissionID, "skipped": out.Skipped})
 	return true, nil
+}
+
+// pullRequestEventTime is when the pull request changed. An event can arrive
+// late or be replayed, so when its workflow run was made says nothing about
+// which commit is newer.
+func pullRequestEventTime(run *state.WorkflowRun) time.Time {
+	var event struct {
+		Time time.Time `json:"time"`
+		Data struct {
+			PullRequest struct {
+				UpdatedAt time.Time `json:"updated_at"`
+			} `json:"pull_request"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(run.Input, &event); err == nil {
+		for _, at := range []time.Time{event.Data.PullRequest.UpdatedAt, event.Time} {
+			if !at.IsZero() {
+				return at
+			}
+		}
+	}
+	return run.CreatedAt
 }
 
 // teamStartFailure explains a refusal that trying again cannot fix; it is

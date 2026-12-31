@@ -15,9 +15,18 @@ func runFanoutSwitch(flags *platformflags.Set) func(accountID string, plan api.P
 }
 
 // teamsSwitch reports whether an app's agent teams may start from a trigger.
-// apid asks the same flag, and the ones it needs, for a start by hand.
+// It needs the flags a start by hand needs, and the one that lets the
+// mission's hosted agents work: without it nobody would.
 func teamsSwitch(flags *platformflags.Set) func(acct state.Account, app state.App) bool {
 	return func(acct state.Account, app state.App) bool {
-		return flags.Enabled(platformflags.AgentTeams, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID})
+		subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}
+		for _, flag := range []string{platformflags.AgentMissions, platformflags.AgentMissionTasks, platformflags.AgentTeams} {
+			if !flags.Enabled(flag, subject) {
+				return false
+			}
+		}
+		// Whose runs may take tasks is asked about the account alone, as in apid.
+		subject.OrgID = ""
+		return flags.Enabled(platformflags.AgentMissionWorkers, subject)
 	}
 }

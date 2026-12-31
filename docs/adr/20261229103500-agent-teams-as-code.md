@@ -255,16 +255,24 @@ it admits agent runs today. New tables are left out of environment clones.
   request that a trigger of the team started; for a schedule or webhook, at
   those of the same trigger. `replace` works only for pull requests. Workflow
   runs can start out of order, so an event older than one that already started
-  the team for its pull request starts nothing.
+  the team for its pull request starts nothing. GitHub's `updated_at` orders
+  them, which `pull_request` events now carry, because an event can arrive late
+  or be replayed.
 - A team has at most 20 open missions through triggers, counting those people
   started. Then the workflow run fails and says so. A start by hand has no such
   limit.
 - A workflow run starts one mission at most, however often its step is tried.
+- **Large events:** a trigger's inputs can have 256 KiB, as an agent's can.
+  Above the 16 KiB of a start by hand they are not in the prompt: runs get them
+  as `team-inputs.json`, next to their tasks' files.
+- A comment request (`@gregale <agent>`) never goes on from a mission task's
+  run. It did other work, and leaves no changes to deliver.
 - One endpoint starts one trigger, across the agents and teams of a file. Each
   trigger counts as a workflow of the app. A schedule's `inputs` have the
   16 KiB limit of a start by hand.
 - Previews release their teams without triggers.
-- While `agent_teams` is off for the account, a trigger's workflow run ends
+- While `agent_teams`, or a flag missions with hosted agents need, is off for
+  the account, a trigger's workflow run ends
   without a mission and says why.
 - The mission's actor is the app's account. What the trigger read stays
   untrusted, which `agent_mission_teams.untrusted` records.

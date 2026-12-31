@@ -3,6 +3,7 @@ package agents_test
 // ADR-20261229103500 §4, against migrated Postgres: a schedule, a pull request
 // or a webhook starts a released team.
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -180,4 +181,56 @@ func TestTeamWebhookTriggerDeploy(t *testing.T) {
 	if source := teams[0].Definition.Triggers[0].Workflow.Trigger.Source; source == api.AgentWebhookSourcePending || source == "" {
 		t.Fatalf("the endpoint was not looked up: %q", source)
 	}
+}
+
+// A webhook's event can be larger than a prompt may be. Runs then get it as a
+// file, next to the repository's files or the checkout.
+func TestTeamOfALargeEvent(t *testing.T) {
+	f := newTeamFixture(t)
+	f.withFiles(t)
+	f.sql(t, `INSERT INTO github_installations (account_id, installation_id, default_branch, sealed_install_token, token_expires_at, audit_github_login)
+	 VALUES ($1, 7, 'main', '\x01', now() + interval '1 hour', 'acme')`, callbackAccount)
+	f.deploy(t, teamYAML)
+	inputs := func(size int) json.RawMessage {
+		return json.RawMessage(`{"data":"` + strings.Repeat("x", size-len(`{"data":""}`)) + `"}`)
+	}
+	run := func(e agentstore.TeamTrigger, size int) teamRun {
+		t.Helper()
+		e.Inputs = inputs(size)
+		f.mission = f.starts(t, e)
+		r := f.next(t, "lead")[0]
+		f.sql(t, `UPDATE agent_runs SET state='cancelled', finished_at=now() WHERE id=$1`, r.id)
+		f.sql(t, `UPDATE agent_missions SET state='cancelled', finished_at=now() WHERE id=$1`, f.mission)
+		return r
+	}
+	webhook := func() agentstore.TeamTrigger { return f.event("gregale.team.notes.webhook", "allow", 0) }
+	if r := run(webhook(), api.AgentTeamInputsMaxBytes); strings.Contains(r.prompt, "inputs_file") || !strings.Contains(r.prompt, "xxxx") {
+		t.Fatal("inputs that fit are not in the prompt")
+	}
+	for name, tc := range map[string]struct {
+		event agentstore.TeamTrigger
+		path  string
+	}{
+		"webhook":      {webhook(), "/input/repo/files/team-inputs.json"},
+		"pull request": {f.pullRequest(7, "allow", 0), "/input/files/team-inputs.json"},
+	} {
+		r := run(tc.event, api.AgentRunInputsMaxBytes)
+		if strings.Contains(r.prompt, "xxxx") || !strings.Contains(r.prompt, `"inputs_file":"`+tc.path+`"`) {
+			t.Errorf("%s: prompt of %d bytes without the file's path", name, len(r.prompt))
+		}
+		var sha string
+		if err := f.pool.QueryRow(t.Context(), `SELECT coalesce(source_sha256,'') FROM agent_runs WHERE id=$1`, r.id).Scan(&sha); err != nil || sha == "" {
+			t.Fatalf("%s: the run has no files: %v", name, err)
+		}
+		if got := f.source(t)["mission/files/team-inputs.json"]; got != string(inputs(api.AgentRunInputsMaxBytes)) {
+			t.Errorf("%s: the file has %d bytes", name, len(got))
+		}
+		f.sql(t, `UPDATE agent_runs SET queued_at=queued_at-interval '1 hour'`)
+	}
+	tooLarge := webhook()
+	tooLarge.Inputs = inputs(api.AgentRunInputsMaxBytes + 1)
+	if _, err := f.store.TriggerTeam(t.Context(), tooLarge, time.Now()); !errors.Is(err, agentstore.ErrMissionInput) {
+		t.Fatalf("too large: %v", err)
+	}
+	f.start(t, owner, "", api.StartAgentTeamRequest{Inputs: inputs(api.AgentTeamInputsMaxBytes + 1)}, 400)
 }

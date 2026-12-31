@@ -26441,6 +26441,7 @@ SELECT r.id::text AS id
  AND r.checkout_commit=$7::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
    WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_task_claims c WHERE c.run_id=r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1
 `
 
@@ -26457,7 +26458,8 @@ type LastAgentRunToFollowUpParams struct {
 // The newest finished run about the same GitHub target and commit that a
 // follow-up can continue (ADR-20261225190000). Kept workspaces are few per
 // account, so the search starts from them. Of a fan-out's runs only the
-// winner counts.
+// winner counts. A mission task's run is no answer to a comment: it did
+// another task, and a team's leaves no changes to deliver.
 func (q *Queries) LastAgentRunToFollowUp(ctx context.Context, db DBTX, arg LastAgentRunToFollowUpParams) (string, error) {
 	row := db.QueryRow(ctx, lastAgentRunToFollowUp,
 		arg.AccountID,

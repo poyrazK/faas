@@ -313,6 +313,8 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
   commit in `/input/repo`, and its task's files in `/input/files`: 40 files and
   10 MiB at most. Changes to the repository stay in that run, so an agent hands
   them over as a patch file.
+- **Large events:** a webhook event over 16 KiB is not in the agents' prompts.
+  They get it as a file, `team-inputs.json`.
 - **End:** the mission finishes when no task is left. Its result is the last
   task's, or that of the work its last check approved. Name another with
   `result` on the team.

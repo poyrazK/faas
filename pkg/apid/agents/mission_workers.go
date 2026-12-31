@@ -161,7 +161,8 @@ func (h *Handler) startWorkerRuns(ctx context.Context, store missionWorkerStore,
 
 func (h *Handler) startTaskRun(ctx context.Context, acct state.Account, w agentstore.MissionWorker, t agentstore.MissionTaskRun) error {
 	checkout := t.Checkout != nil
-	files, left := taskRunFiles(t.Task, checkout)
+	teamInputs := teamInputsFile(t.Team)
+	files, left := taskRunFiles(t.Task, checkout, teamInputs)
 	inputs, err := json.Marshal(map[string]any{"mission_id": t.MissionID, "task": t.Task.Number, "labels": t.Task.Labels})
 	if err != nil {
 		return err
@@ -173,7 +174,7 @@ func (h *Handler) startTaskRun(ctx context.Context, acct state.Account, w agents
 	// Next to a checkout every run gets its task's files again, also one that
 	// goes on in an earlier run's workspace, which holds the repository only.
 	if checkout {
-		if a.Source, err = h.runFilesSource(ctx, acct, t.MissionID, files); err != nil {
+		if a.Source, err = h.runFilesSource(ctx, acct, t.MissionID, files, teamInputs); err != nil {
 			return fmt.Errorf("files of the task: %w", err)
 		}
 	}
@@ -202,7 +203,7 @@ func (h *Handler) startTaskRun(ctx context.Context, acct state.Account, w agents
 		}
 		a.Prompt, a.ContinueFrom = &prompt, ""
 		if !checkout {
-			if a.Source, err = h.runFilesSource(ctx, acct, t.MissionID, files); err != nil {
+			if a.Source, err = h.runFilesSource(ctx, acct, t.MissionID, files, teamInputs); err != nil {
 				return fmt.Errorf("files of the task: %w", err)
 			}
 		}

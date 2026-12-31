@@ -18,6 +18,20 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// Without GitHub's own time the event's counts, and last the workflow run's.
+func TestPullRequestEventTime(t *testing.T) {
+	made := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	for input, want := range map[string]int{
+		`{"time":"2026-12-31T09:00:00Z","data":{"pull_request":{"updated_at":"2026-12-31T08:00:00Z"}}}`: 8,
+		`{"time":"2026-12-31T09:00:00Z","data":{"pull_request":{}}}`:                                    9,
+		`{"data":[]}`: 10,
+	} {
+		if got := sched.PullRequestEventTime(&state.WorkflowRun{Input: json.RawMessage(input), CreatedAt: made}); got.Hour() != want {
+			t.Errorf("%s: %s, want hour %d", input, got, want)
+		}
+	}
+}
+
 type fakeTeams struct {
 	got []agentstore.TeamTrigger
 	out agentstore.TeamTriggered
@@ -52,7 +66,7 @@ func teamStepRun(t *testing.T, store state.Store) *state.WorkflowRun {
 		t.Fatal(err)
 	}
 	run := &state.WorkflowRun{AppID: app.ID, WorkflowName: trigger.Workflow.Name, DefinitionSnapshot: snapshot, ScheduledFor: time.Now().UTC().Add(-time.Second),
-		Input: json.RawMessage(`{"data":{"action":"opened","repository":{"full_name":"acme/app"},"pull_request":{"number":7,"title":"Fix {{it}}","draft":false,
+		Input: json.RawMessage(`{"time":"2026-12-31T09:00:00Z","data":{"action":"opened","repository":{"full_name":"acme/app"},"pull_request":{"updated_at":"2026-12-31T08:00:05Z","number":7,"title":"Fix {{it}}","draft":false,
 		 "head":{"ref":"fix","sha":"0123456789abcdef0123456789abcdef01234567"},"base":{"ref":"main","sha":"1123456789abcdef0123456789abcdef01234567"}}}}`)}
 	if err := store.CreateWorkflowRun(ctx, run); err != nil {
 		t.Fatal(err)
@@ -102,7 +116,7 @@ func TestWorkflowTeamStep(t *testing.T) {
 			}
 			for _, e := range tc.teams.got {
 				if e.RunID != run.ID || e.Team != "notes" || e.Overlap != "replace" || !e.Untrusted || e.GitHub == nil || e.GitHub.Repository != "acme/app" ||
-					e.GitHub.Number != 7 || !strings.HasPrefix(e.Commit, "0123") || !strings.Contains(string(e.Inputs), "Fix {{it}}") || e.At.IsZero() {
+					e.GitHub.Number != 7 || !strings.HasPrefix(e.Commit, "0123") || !strings.Contains(string(e.Inputs), "Fix {{it}}") || !e.At.Equal(time.Date(2026, 12, 31, 8, 0, 5, 0, time.UTC)) {
 					t.Fatalf("trigger %+v", e)
 				}
 			}

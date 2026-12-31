@@ -18,7 +18,8 @@ import (
 // TeamTrigger is one event of a trigger that starts a team.
 type TeamTrigger struct {
 	// Workflow is the generated workflow's name, RunID its run, which starts
-	// one mission at most, and At when that run was made.
+	// one mission at most. At orders the events of a pull request: when it
+	// changed, or for other triggers when that run was made.
 	Workflow, RunID string
 	At              time.Time
 	Overlap         string

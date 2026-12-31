@@ -136,10 +136,14 @@ type TeamStart struct {
 
 // check normalizes the inputs, which must be a JSON object or nothing.
 func (in *TeamStart) check() error {
+	limit := api.AgentTeamInputsMaxBytes
+	if in.trigger != nil { // a webhook's inputs hold its whole event, as an agent's do
+		limit = api.AgentRunInputsMaxBytes
+	}
 	if in.Inputs = omitNull(in.Inputs); in.Inputs != nil {
-		if len(in.Inputs) > api.AgentTeamInputsMaxBytes || !strings.HasPrefix(strings.TrimSpace(string(in.Inputs)), "{") || !json.Valid(in.Inputs) ||
+		if len(in.Inputs) > limit || !strings.HasPrefix(strings.TrimSpace(string(in.Inputs)), "{") || !json.Valid(in.Inputs) ||
 			!plainText(string(in.Inputs)) || strings.Contains(string(in.Inputs), `\u0000`) {
-			return fmt.Errorf("%w: inputs must be a JSON object of at most %d bytes", ErrMissionInput, api.AgentTeamInputsMaxBytes)
+			return fmt.Errorf("%w: inputs must be a JSON object of at most %d bytes", ErrMissionInput, limit)
 		}
 	}
 	return nil
