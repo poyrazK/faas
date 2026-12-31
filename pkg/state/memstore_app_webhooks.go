@@ -161,7 +161,7 @@ func releaseWebhookMatchesSource(hook AppWebhook, app App, event AppWebhookEvent
 
 func appWebhookMatches(filter []string, event AppWebhookEvent) bool {
 	if len(filter) == 0 {
-		return event != AppWebhookEventAppHealthChanged && event != AppWebhookEventDataAPIChange
+		return event != AppWebhookEventAppHealthChanged && event != AppWebhookEventDataAPIChange && event != AppWebhookEventReleaseNotesReady
 	}
 	for _, candidate := range filter {
 		if candidate == string(event) {
