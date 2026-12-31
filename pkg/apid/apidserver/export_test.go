@@ -482,6 +482,8 @@ var ClientIPFromRequest = clientIPFromRequest
 var CloneCaptureBarrierFixture = cloneCaptureBarrierFixture
 var CloneConfigurationFenceMatches = cloneConfigurationFenceMatches
 var ClosePoolAfterCancel = closePoolAfterCancel
+
+var StartFinalFlusher = startFinalFlusher
 var CompletePromotionProbe = completePromotionProbe
 var CompleteVerificationTask = completeVerificationTask
 var CompletenessWindow = completenessWindow
@@ -919,6 +921,7 @@ var SetupAlerts = setupAlerts
 var SetupChangePlan = setupChangePlan
 var SetupMW = setupMW
 var SetupPGHandler = setupPGHandler
+var IssueHasBrowserEvidence = issueHasBrowserEvidence
 var SetupWithMFA = setupWithMFA
 var SetupWithScopes = setupWithScopes
 var SourceDeltaLimits = sourceDeltaLimits
@@ -3319,4 +3322,12 @@ func NewPromptRepositoryForTest(bindings interface {
 }, head func(context.Context, string, int64, string, string) (string, bool, error),
 	read func(context.Context, string, int64, string, string, int64) (io.ReadCloser, func() bool, error), open githubdgrpc.AgentResultService) agents.PromptRepository {
 	return &promptRepository{bindings: bindings, head: head, read: read, open: open}
+}
+
+// WithWebAgentsForTest returns the fixture with agents for websites, over its
+// database. As in production they are set up before the routes, which they call.
+func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
+	e.s.configureWebAgents(e.pool)
+	e.h = e.s.handler()
+	return e
 }

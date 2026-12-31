@@ -61,6 +61,10 @@ export type SourceTarballDeployRequest = {
    */
   mcp_task_migration_override?: boolean;
   /**
+   * Preview. Deploy although the app's migration_check is block and the source brings risky SQL migrations.
+   */
+  accept_migration_risks?: boolean;
+  /**
    * Release this source tarball to production while a deploy freeze is active; the reason is audited.
    */
   override_freeze?: string;

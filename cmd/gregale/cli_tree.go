@@ -115,6 +115,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release resume", "deploy resume"},
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
+	{"release notes", "deployment notes"},
+	{"release report", "deployment report"},
+	{"release migrations", "deployment migrations"},
 	{"release timeline", "deployment timeline"},
 	{"release diagnose", "deployment diagnose"},
 	{"release repair", "deployment repair"},
@@ -557,6 +560,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent knowledge", "web-agents knowledge"},
 	{"agent connect", "web-agents connect"},
 	{"agent questions", "web-agents questions"},
+	{"agent settings", "web-agents settings"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -577,6 +581,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run start", "agents runs start"},
 	{"agent run list", "agents runs list"},
 	{"agent run get", "agents runs get"},
+	{"agent run compare", "agents runs compare"}, // ADR-20261224162000
+	{"agent run choose", "agents runs choose"},
 	{"agent run trace", "agents runs trace"}, // ADR-20261222121500
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
@@ -1025,6 +1031,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
 	{"api tenant ranking list", "platform-tenants ranking"},
+	{"api tenant outreach get", "platform-tenants outreach"},
+	{"api tenant outreach set", "platform-tenants outreach-set"},
+	{"api tenant outreach connect", "platform-tenants outreach-connect"},
+	{"api tenant outreach disconnect", "platform-tenants outreach-disconnect"},
+	{"api tenant outreach list", "platform-tenants outreach-messages"},
+	{"api tenant outreach read", "platform-tenants outreach-message"},
+	{"api tenant outreach approve", "platform-tenants outreach-approve"},
+	{"api tenant outreach dismiss", "platform-tenants outreach-dismiss"},
+	{"api tenant outreach stop", "platform-tenants outreach-stop"},
+	{"api tenant outreach allow", "platform-tenants outreach-allow"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},

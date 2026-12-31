@@ -1674,8 +1674,8 @@ export class EdgeRulesService {
     });
   }
   /**
-   * Add or remove CRS rule IDs on a kind=waf rule's exclusions.
-   * Changes exclude_rule_ids and keeps the rest of
+   * Add or remove a kind=waf rule's exclusions.
+   * Changes exclude_rule_ids and exclude_fields and keeps the rest of
    * the rule's action and its penalty, so silencing a false positive does
    * not mean restating the whole action. Recorded as a new rule-set
    * version like any PATCH.
