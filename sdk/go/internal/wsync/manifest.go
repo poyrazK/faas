@@ -193,10 +193,10 @@ var ErrScanLimit = errors.New("wsync: the tree is over the sync limits")
 type ScanResult struct {
 	Entries []Entry
 	Bytes   int64
-	// IgnoreFiles are the .gitignore files found, root-relative, when the
+	// IgnoreFiles are the nested ignore files found, root-relative, when the
 	// scan read them.
 	IgnoreFiles []string
-	// Matcher is the options' matcher with the .gitignore files found added
+	// Matcher is the options' matcher with the ignore files found added
 	// when the scan read them (the options' own matcher is left unchanged);
 	// otherwise the options' matcher.
 	Matcher *Matcher
@@ -210,11 +210,10 @@ type ScanOptions struct {
 	Matcher *Matcher
 	Cache   Cache
 	Limits  ScanLimits
-	// ReadIgnoreFiles adds every .gitignore found in a directory below the
+	// ReadIgnoreFiles adds every ignore file found in a directory below the
 	// root to the matcher as the walk reaches it (the local side does; the
 	// guest gets the client's patterns instead). The root's own ignore files
-	// are the caller's to load first (RootIgnore), so its .gregaleignore
-	// can come after its .gitignore.
+	// are the caller's to load first (LocalMatcher, RootIgnore).
 	ReadIgnoreFiles bool
 	// Dirs lists the directories that hold nothing synced; they count
 	// toward Limits.MaxEntries.
@@ -282,7 +281,7 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 				res.Dirs[rel] = false
 			}
 			if opts.ReadIgnoreFiles {
-				return readIgnoreFile(root, name, rel, m, &res)
+				return readIgnoreFiles(root, name, rel, m, &res)
 			}
 			return nil
 		}
@@ -341,23 +340,31 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 	return res, nil
 }
 
-func readIgnoreFile(root *os.Root, name, rel string, m *Matcher, res *ScanResult) error {
-	file := path.Join(name, ".gitignore")
-	data, err := root.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
-		return nil
+// readIgnoreFiles adds the ignore files of the directory name to m.
+func readIgnoreFiles(root *os.Root, name, rel string, m *Matcher, res *ScanResult) error {
+	for _, base := range RootIgnoreFiles {
+		data, err := root.ReadFile(path.Join(name, base))
+		if err != nil {
+			// One that is missing, a directory or unreadable is skipped, as
+			// git does.
+			continue
+		}
+		if err := m.addIgnoreFile(rel, base, data); err != nil {
+			return err
+		}
+		res.IgnoreFiles = append(res.IgnoreFiles, path.Join(rel, base))
 	}
-	if err != nil {
-		// A .gitignore that is a directory or unreadable is skipped, as git does.
-		return nil //nolint:nilerr // see above
-	}
-	lines, err := ParseIgnoreFile(rel, data)
+	return nil
+}
+
+func (m *Matcher) addIgnoreFile(rel, base string, data []byte) error {
+	lines, err := parseIgnoreFile(rel, data, m.fold)
 	if err != nil {
 		return err
 	}
 	more, err := NewMatcher(lines)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path.Join(rel, ".gitignore"), err)
+		return fmt.Errorf("%s: %w", path.Join(rel, base), err)
 	}
 	m.patterns = append(m.patterns, more.patterns...)
 	m.raw = append(m.raw, more.raw...)
@@ -369,9 +376,8 @@ func readIgnoreFile(root *os.Root, name, rel string, m *Matcher, res *ScanResult
 		total += len(l)
 	}
 	if total > MaxPatternListBytes {
-		return fmt.Errorf("%w: the .gitignore patterns total more than %d bytes once rewritten from the synced directory; sync a deeper directory", ErrScanLimit, MaxPatternListBytes)
+		return fmt.Errorf("%w: the ignore patterns total more than %d bytes once rewritten from the synced directory; sync a deeper directory", ErrScanLimit, MaxPatternListBytes)
 	}
-	res.IgnoreFiles = append(res.IgnoreFiles, path.Join(rel, ".gitignore"))
 	return nil
 }
 
@@ -474,12 +480,13 @@ func (idx Index) get(p string) *Entry {
 	return nil
 }
 
-// RootIgnoreFiles are the ignore files read at a sync root, in order: a
+// RootIgnoreFiles are the ignore files read in each directory, in order: a
 // later file's patterns win over an earlier one's.
 var RootIgnoreFiles = []string{".gitignore", ".gregaleignore"}
 
 // RootIgnore returns DefaultIgnore followed by the patterns of the root's
 // .gitignore and .gregaleignore, for NewMatcher. A missing file adds none.
+// A directory on a user's computer has more to skip: LocalMatcher.
 func RootIgnore(root *os.Root, dir string) ([]string, error) {
 	lines := append([]string(nil), DefaultIgnore...)
 	for _, name := range RootIgnoreFiles {

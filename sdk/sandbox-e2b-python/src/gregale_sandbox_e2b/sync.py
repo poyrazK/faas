@@ -263,7 +263,7 @@ def sync_workspace(
     rel = wsync.workspace_rel(to)
     picked = None if only is None else [_selected(o) for o in only]
     local = os.path.abspath(local_dir)
-    matcher = wsync.Matcher(wsync.root_ignore(local))
+    matcher = wsync.local_matcher(local)
     state_dir = state_dir or default_state_dir()
     hashes = state.hashes if state else HashFile(state_dir, local)
     hashes.begin()

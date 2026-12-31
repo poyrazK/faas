@@ -158,8 +158,7 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 	}
 	defer func() { _ = response.Body.Close() }()
 	markers := response.Header.Values("X-Amz-Delete-Marker")
-	if response.StatusCode == http.StatusNotFound ||
-		response.StatusCode == http.StatusMethodNotAllowed && len(markers) == 1 && markers[0] == "true" {
+	if objectMissing(response) {
 		result.Status = api.ObjectSyncHeadMissing
 		return result
 	}
