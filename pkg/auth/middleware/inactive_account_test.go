@@ -151,7 +151,7 @@ func TestSuspendedRefusalNamesTheQuotaStop(t *testing.T) {
 				acct: state.Account{ID: "acct-1", Email: "x@y", Status: state.AccountSuspended},
 				key:  mkKey("key-1"),
 			}
-			mw := newMW(t, quotaStoppedAuthn{fakeAuthn: base, quota: tc.quota}, nil, nil, nil)
+			mw := newMWWith(t, quotaStoppedAuthn{fakeAuthn: base, quota: tc.quota}, nil, nil)
 			h := mw.RequireSession(func(http.ResponseWriter, *http.Request, state.Account) {
 				t.Fatal("a suspended account reached the handler")
 			})
