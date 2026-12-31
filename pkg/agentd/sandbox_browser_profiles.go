@@ -116,6 +116,9 @@ func bootsNewBrowser(claim agentstore.SandboxClaim) bool {
 	return claim.Reattach == nil && claim.Resume == nil
 }
 
+// profileSave is a reserved save: its row and its archive.
+type profileSave struct{ id, key string }
+
 // grantProfileSave answers a profile save's persist request with a
 // reservation or a refusal.
 func (s *Sandboxes) grantProfileSave(ctx context.Context, ss *session, requestID string, send func(*scheddpb.SandboxRunRequest) error) {
@@ -125,7 +128,7 @@ func (s *Sandboxes) grantProfileSave(ctx context.Context, ss *session, requestID
 		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.profileSaves[requestID] = save.ID
+		ss.profileSaves[requestID] = profileSave{save.ID, save.StorageKey}
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = save.ID, save.StorageKey, save.ReservedBytes
 	}
@@ -178,7 +181,8 @@ func profileSaveOwner(claim agentstore.SandboxClaim, p *agentstore.SessionBrowse
 // the request was a profile save's.
 func (s *Sandboxes) recordProfileSave(ctx context.Context, ss *session, done *scheddpb.SandboxRunPersistDone, send func(*scheddpb.SandboxRunRequest) error) bool {
 	ss.mu.Lock()
-	id, ok := ss.profileSaves[done.GetRequestId()]
+	save, ok := ss.profileSaves[done.GetRequestId()]
+	id := save.id
 	delete(ss.profileSaves, done.GetRequestId())
 	ss.mu.Unlock()
 	if !ok {
@@ -189,7 +193,7 @@ func (s *Sandboxes) recordProfileSave(ctx context.Context, ss *session, done *sc
 	switch {
 	case id != done.GetSnapshotId() || store == nil:
 	case done.GetFailed():
-		if err := store.DropBrowserProfileSave(ctx, id); err != nil {
+		if err := s.dropFailedArchive(ctx, save.key, func() error { return store.DropBrowserProfileSave(ctx, id) }); err != nil {
 			s.log.Warn("agentd: drop browser profile save failed", "sandbox_id", ss.claim.ID, "save_id", id, "err", err)
 		}
 	default:
