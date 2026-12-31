@@ -40,8 +40,9 @@ test('the settings are written with the names of gregale.yaml', () => {
     model: anthropic({ model: 'claude-sonnet-5-5' }), system: 'be brief', timeout: '5m', budgetUsd: '0.50', ramMb: 1024,
     tools: [defineTool({ name: 'lookup', description: 'Looks up.', inputSchema: idSchema(), readOnly: true, run: () => 'x' }),
       defineTool({ name: 'refund', description: 'Pays back.', inputSchema: schema, requiresApproval: true, untrusted: true, run: () => 'x' })],
-    taintMode: 'deny', network: { allow: ['docs.example.com'] },
-    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', testFrom: 'payments/STRIPE_KEY_TEST', hosts: ['api.stripe.com'] } },
+    taintMode: 'deny', network: { allow: ['docs.example.com', { host: 'db.example.com', port: 5432 }] },
+    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', testFrom: 'payments/STRIPE_KEY_TEST', hosts: ['api.stripe.com'] },
+      DATABASE_URL: { from: 'payments/DATABASE_URL', exposed: true } },
     platformTools: ['sandbox', 'browse'], output: idSchema(),
     triggers: [{ schedule: '0 7 * * 1' }],
     tests: [{ name: 'one', inputs: { q: 1 }, allowTools: ['lookup'], expect: [{ pointer: '/id', equals: '7' }] }],
@@ -51,8 +52,9 @@ test('the settings are written with the names of gregale.yaml', () => {
     version: 1, model: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
     agent_tools: [{ name: 'lookup', description: 'Looks up.', read_only: true },
       { name: 'refund', description: 'Pays back.', untrusted: true, requires_approval: true }],
-    taint_mode: 'deny', network: { allow: ['docs.example.com'] },
-    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', test_from: 'payments/STRIPE_KEY_TEST', hosts: ['api.stripe.com'] } },
+    taint_mode: 'deny', network: { allow: ['docs.example.com', 'db.example.com:5432'] },
+    secrets: { STRIPE_KEY: { from: 'payments/STRIPE_KEY', test_from: 'payments/STRIPE_KEY_TEST', hosts: ['api.stripe.com'] },
+      DATABASE_URL: { from: 'payments/DATABASE_URL', exposed: true } },
     tools: { gregale_sandbox: 'allow', gregale_browse: 'allow' },
     result_schema: schema, ram_mb: 1024, timeout: '5m', budget_usd: '0.50',
     triggers: [{ schedule: '0 7 * * 1' }],
@@ -76,7 +78,10 @@ test('mistakes in a definition are refused by name', () => {
   assert.throws(() => defineAgent({ model, tools: [tool('gregale_admit')] }), /taken by Gregale/);
   assert.throws(() => defineAgent({ model, taintMode: 'allow' } as any), /taintMode must be/);
   assert.throws(() => defineAgent({ model, network: ['a.com'] } as any), /network must be/);
+  assert.throws(() => defineAgent({ model, network: { allow: [{ host: 'a.com' }] } } as any), /network\.allow takes/);
   assert.throws(() => defineAgent({ model, secrets: { K: 'sk_live' } } as any), /secrets\.K needs from/);
+  assert.throws(() => defineAgent({ model, secrets: { K: { from: 'p/K' } } } as any), /secrets\.K needs from/);
+  assert.throws(() => defineAgent({ model, secrets: { K: { from: 'p/K', exposed: true, hosts: ['a.com'] } } } as any), /secrets\.K is exposed/);
 });
 
 test('the run ends when the model submits a valid result', async () => {
@@ -255,6 +260,34 @@ test('a failed tool is reported, and a lost report keeps the result', async () =
     const { agent, answer } = refundAgent(() => 'paid');
     await runHosted(agent, (await guest('', {})).paths, env);
     assert.equal(answer().content, 'paid');
+  });
+});
+
+test('the value of an exposed secret stays in the tool', async () => {
+  const url = 'postgres://app:"pw"@db/x', key = 'line one\nline two';
+  const secrets = { DATABASE_URL: { from: 'p/DB', exposed: true }, KEY: { from: 'p/KEY', exposed: true }, SHORT: { from: 'p/SHORT', exposed: true } } as const;
+  const results: [unknown, string][] = [
+    [`at ${url} and x`, 'at *** and x'],
+    [{ url, list: [key, 7], when: new Date(0) }, '{"url":"***","list":["***",7],"when":"1970-01-01T00:00:00.000Z"}'],
+    [JSON.stringify({ key }), '{"key":"***"}'],
+  ];
+  for (const [value, want] of results) {
+    await withGateway(() => ({ text: '{"call_id":"c1"}' }), async (env, calls) => {
+      const { paths } = await guest('', {});
+      const { agent, answer } = refundAgent(() => value, { secrets, recordContent: true });
+      await runHosted(agent, paths, { ...env, DATABASE_URL: url, KEY: key, SHORT: 'x' });
+      assert.equal(answer().content, want);
+      assert.equal(calls[1]!.args.result, want);
+      assert.ok(!(await readFile(path.join(paths.work, '.gregale', 'messages.json'), 'utf8')).includes('pw'));
+    });
+  }
+  await withGateway(() => ({ text: '{"call_id":"c1"}' }), async (env, calls) => {
+    let tries = 0;
+    const { agent, answer } = refundAgent(() => { tries++; throw new NonRetryableError(`cannot reach ${url}`); }, { secrets, recordContent: true });
+    await runHosted(agent, (await guest('', {})).paths, { ...env, DATABASE_URL: url });
+    assert.match(answer().content, /cannot reach \*\*\*/);
+    assert.equal(tries, 1, 'the kind of the error is kept');
+    assert.ok(!JSON.stringify(calls).includes('pw'));
   });
 });
 

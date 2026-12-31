@@ -302,9 +302,14 @@ func agentRunEnv(home string, image, requested map[string]string) []string {
 }
 
 // agentRunTrustEnv installs the CA of the run's broker under root and returns
-// the request's variables with the placeholders beneath them
-// (ADR-20261226200000 §6).
+// the request's variables with the exposed secrets and the placeholders
+// beneath them (ADR-20261226200000 §6).
 func agentRunTrustEnv(root string, req agentrunproto.Request) (map[string]string, error) {
+	if len(req.SecretEnv) > 0 {
+		env := maps.Clone(req.SecretEnv)
+		maps.Copy(env, req.Env)
+		req.Env = env
+	}
 	if req.EgressTrust == nil {
 		return req.Env, nil
 	}

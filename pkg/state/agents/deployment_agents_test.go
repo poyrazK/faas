@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -369,5 +370,13 @@ func TestResolveDeploymentSecrets(t *testing.T) {
 	v, err := s.Version(ctx, account, "triage", 1)
 	if err != nil || v.Egress == nil || v.Egress.AppID != shopApp || len(v.Egress.Secrets) != 1 || v.Egress.Allow[0] != "docs.example.com" {
 		t.Fatalf("stored egress %+v %v", v.Egress, err)
+	}
+	dep := deployment(t, pool, `{"triage":1}`, "snapshotting", "pending", 0)
+	if exposed, err := s.DeploymentExposedSecrets(ctx, dep); err != nil || len(exposed) != 0 {
+		t.Fatalf("a brokered secret is listed as exposed: %+v %v", exposed, err)
+	}
+	exec(`UPDATE agent_versions SET egress=jsonb_set(egress,'{secrets,0,exposed}','true') WHERE egress IS NOT NULL`)
+	if exposed, err := s.DeploymentExposedSecrets(ctx, dep); err != nil || len(exposed) != 1 || exposed[0].Agent != "triage" || !slices.Equal(exposed[0].Secrets, []string{"KEY (payments/KEY)"}) {
+		t.Fatalf("exposed %+v %v", exposed, err)
 	}
 }

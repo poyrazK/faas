@@ -258,22 +258,35 @@ have:
   exposed: true }` puts the value itself in the environment of the agent's
   process. `hosts` cannot be set next to it. A database's address is opened with
   `network: { allow: [{ host: 'db.example.com', port: 5432 }] }`, under the
-  rules sandbox sessions have for other TCP ports. The deploy prints which
-  secrets are exposed. The value never goes to the second machine (§4), the
-  timeline, recorded content or a kept workspace, and Gregale replaces it in
-  results and logs. A tool can still leak it, for example in what it returns to
-  the model, and the guide says so.
+  rules sandbox sessions have for other TCP ports: a public name with one port,
+  no mail or DNS port, and a paid plan. The deploy log and `gregale agent
+  validate` name the secrets that are exposed. An agent whose secrets are all
+  exposed and that lists no names has no network device.
+- **Where an exposed value is replaced.** The value never goes to the second
+  machine (§4). The SDK replaces it with `***` in what a tool returns or throws,
+  so it does not reach the model, the timeline, recorded content or the saved
+  conversation. vmmd replaces it in the log, the result and the output files,
+  also when a log line arrives in pieces. Both look for the value as it is and
+  as JSON writes it, so it must have at least 8 bytes. What this does not
+  catch: a value the code encodes or takes apart, a file the code writes into a
+  kept workspace, and whatever the code sends to a host it may reach. The guide
+  says so.
+- **An exposed secret without a value is not set.** A run that may not have the
+  live value and has no `testFrom` finds the variable missing, and its log
+  names it. A stand-in value would only fail later and less clearly.
 - **Previews, `agent dev`, test cases and replays never get the live value.** A
   secret group holds one value per key, so the definition names a second one:
   `testFrom: 'payments/STRIPE_KEY_TEST'`. The key's name differs because two
   groups that are linked to one app cannot both have a key of the same name. Without it, such a run has no value
-  for that secret, and its host answers as it does to a wrong key.
+  for that secret, and the host of a brokered one answers as it does to a wrong
+  key.
 - **Operators must bind secrets to accounts first.** secretd gives a proxy only
   values that apid bound to their account (`FAAS_RUNTIME_SECRET_BINDING=account`,
   ADR-20261023173624). A value that was stored before that is refused, and the
   run fails with `secrets_unavailable`, until it is saved again or migrated.
-- **Cost:** a VM with a network device cannot be paused while it waits for the
-  model, as pausing is built for runs without one, and it always cold boots.
+- **Cost:** a VM with a network device or secrets is not paused while it waits
+  for the model, as pausing is built for runs without them, and it always cold
+  boots.
   Such a run is billed for those seconds. The guide states the cost.
 
 ### 7. Developing

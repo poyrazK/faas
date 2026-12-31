@@ -100,7 +100,8 @@ type AgentRunWakeRequest struct {
 }
 
 // AgentRunEgress is what a run may reach: a web-mode sandbox session's network
-// with Allow as its policy, and the secrets secretd sealed for the run.
+// with Allow as its policy, and the secrets secretd sealed for the run. Allow
+// is empty for a run whose secrets are all exposed and that has no network.
 type AgentRunEgress struct {
 	Allow             []string
 	CredentialsSealed []byte
@@ -210,6 +211,9 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	m.mu.Lock()
 	inst.AgentRunDeadline = req.Deadline
 	inst.agentRunTrust = agentRunTrust(creds)
+	if creds != nil {
+		inst.agentRunSecrets = creds.exposed
+	}
 	m.mu.Unlock()
 	return inst, nil
 }
@@ -221,17 +225,21 @@ func (m *Manager) agentRunEgress(req AgentRunWakeRequest) (network string, allow
 	if e == nil {
 		return "", nil, nil, nil
 	}
-	if len(e.Allow) == 0 {
-		// An empty policy would open every public name.
-		return "", nil, nil, errors.New("fcvm: an agent run's network needs its domain names")
-	}
 	if req.Snapshot != nil || req.ModelWaitPauseAfter != 0 {
-		return "", nil, nil, errors.New("fcvm: an agent run with a network cold boots and is never paused")
+		return "", nil, nil, errors.New("fcvm: an agent run with a network or secrets cold boots and is never paused")
 	}
-	creds, err = m.openSandboxCredentials(SandboxWakeRequest{Network: api.SandboxNetworkWeb,
+	creds, err = m.openSandboxCredentials(SandboxWakeRequest{agentRun: true, Network: api.SandboxNetworkWeb,
 		CredentialsSealed: e.CredentialsSealed, CredentialsSet: e.CredentialSet})
 	if err != nil {
 		return "", nil, nil, err
+	}
+	if len(e.Allow) == 0 {
+		// An empty policy would open every public name, so such a run has no
+		// network device.
+		if creds == nil || creds.broker != nil {
+			return "", nil, nil, errors.New("fcvm: an agent run's network needs its domain names")
+		}
+		return "", nil, creds, nil
 	}
 	return api.SandboxNetworkWeb, e.Allow, creds, nil
 }
@@ -239,7 +247,7 @@ func (m *Manager) agentRunEgress(req AgentRunWakeRequest) (network string, allow
 // agentRunTrust is what the guest gets of the run's secrets: the broker's CA
 // certificate and the placeholders.
 func agentRunTrust(creds *sandboxCredentials) *agentrunproto.EgressTrust {
-	if creds == nil {
+	if creds == nil || creds.broker == nil {
 		return nil
 	}
 	return &agentrunproto.EgressTrust{CA: creds.caPEM, Env: creds.env}
@@ -280,8 +288,8 @@ func (m *Manager) RunAgent(ctx context.Context, instance string, req agentrunpro
 	var deadline time.Duration
 	if ok && inst != nil {
 		deadline = inst.AgentRunDeadline
-		// Only vmmd knows it: what the caller sent does not count.
-		req.EgressTrust = inst.agentRunTrust
+		// Only vmmd knows them: what the caller sent does not count.
+		req.EgressTrust, req.SecretEnv = inst.agentRunTrust, inst.agentRunSecrets
 	}
 	m.mu.Unlock()
 	if !ok || inst == nil || !inst.AgentRunOnly {
@@ -317,14 +325,19 @@ func (m *Manager) agentRunExchange(ctx context.Context, instance string, inst *I
 		return agentrunproto.Result{}, fmt.Errorf("fcvm: dial agent run: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	mask := newAgentSecretMask(req.SecretEnv)
+	receive, flush := mask.receiver(receive)
 	// ADR-20261027090012: the VM may be paused while it waits on the model.
 	receive, cancel, stopWait := m.agentWaitRun(runCtx, instance, inst, time.Duration(req.TimeoutSec)*time.Second, receive, cancel)
 	defer stopWait()
 	result, err := agentrunproto.Run(runCtx, conn, req, receive, cancel)
+	if flushErr := flush(runCtx); err == nil {
+		err = flushErr
+	}
 	if err != nil {
 		return agentrunproto.Result{}, fmt.Errorf("fcvm: agent run exchange: %w", err)
 	}
-	return result, nil
+	return mask.result(result), nil
 }
 
 // DialAgentRun connects to the agent run listener of one live lease through

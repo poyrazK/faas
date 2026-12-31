@@ -122,6 +122,38 @@ func TestSealAgentRunCredentials(t *testing.T) {
 		}
 	}
 
+	// Exposed secrets need no broker, may hold line breaks, and are left out
+	// of a run that may not have them.
+	brokered := store.run.Egress.Secrets
+	const pem = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n"
+	store.values[sandboxAccount+"/payments/SIGNING_KEY"] = f.seal(t, sandboxAccount, secretbox.Envelope{"SIGNING_KEY": pem})
+	store.values[sandboxAccount+"/payments/SHORT"] = f.seal(t, sandboxAccount, secretbox.Envelope{"SHORT": "abc"})
+	store.run.Egress.Secrets = []api.AgentSecret{{Env: "SIGNING_KEY", From: api.SandboxCredentialSecret{Group: "payments", Key: "SIGNING_KEY"}, Exposed: true}}
+	store.run.Live, store.audit = true, nil
+	resp, code := seal(agentRunID, "lease")
+	if code != codes.OK || len(store.audit) != 1 {
+		t.Fatalf("an exposed secret: %v, audit %v", code, store.audit)
+	}
+	_, plain, err := secretbox.OpenBytesMulti([]*agekey.Identity{fleet}, resp.GetSealed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle api.SandboxCredentialsSealed
+	if err := json.Unmarshal(plain, &bundle); err != nil || len(bundle.Exposed) != 1 || bundle.Exposed[0] != (api.SandboxExposedValue{Env: "SIGNING_KEY", Value: pem}) ||
+		bundle.CAKeyPEM != "" || len(bundle.Credentials) != 0 {
+		t.Fatalf("exposed bundle = %+v, %v", bundle, err)
+	}
+	store.run.Live, store.audit = false, nil
+	if resp, code = seal(agentRunID, "lease"); code != codes.OK || len(resp.GetSealed()) != 0 || resp.GetCredentialSet() != "" ||
+		!slices.Equal(resp.GetMissing(), []string{"SIGNING_KEY"}) || len(store.audit) != 0 {
+		t.Fatalf("a test run of an exposed secret: %v %v, audit %v", code, resp, store.audit)
+	}
+	store.run.Live, store.run.Egress.Secrets[0].From.Key = true, "SHORT"
+	if _, code = seal(agentRunID, "lease"); code != codes.FailedPrecondition {
+		t.Fatalf("a value too short to mask = %v", code)
+	}
+	store.run.Egress.Secrets = brokered
+
 	store.run.Live, store.audit = true, nil
 	if _, code := seal(agentRunID, "stale"); code != codes.NotFound {
 		t.Fatalf("a lost lease = %v", code)

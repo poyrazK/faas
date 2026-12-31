@@ -78,6 +78,8 @@ func (m *Manager) DialSandboxSession(ctx context.Context, instance, sandboxID st
 // /etc/faas/sandbox.json, and the size admission chose. No tenant data is in
 // the image; every operation arrives later over SandboxCall.
 type SandboxWakeRequest struct {
+	// agentRun marks the credentials of an agent run, not of a session.
+	agentRun      bool
 	Instance      string
 	SandboxID     string
 	AccountID     string

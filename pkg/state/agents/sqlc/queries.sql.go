@@ -13853,6 +13853,41 @@ func (q *Queries) DeploymentAgentCode(ctx context.Context, db DBTX, deploymentID
 	return items, nil
 }
 
+const deploymentAgentExposedSecrets = `-- name: DeploymentAgentExposedSecrets :many
+SELECT g.name AS agent_name,v.egress::jsonb AS egress
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer AND v.egress @> '{"secrets":[{"exposed":true}]}'::jsonb
+ WHERE d.id=$1::text::uuid ORDER BY g.name
+`
+
+type DeploymentAgentExposedSecretsRow struct {
+	AgentName string
+	Egress    []byte
+}
+
+// The network settings of the pinned versions whose code gets a secret's value.
+func (q *Queries) DeploymentAgentExposedSecrets(ctx context.Context, db DBTX, deploymentID string) ([]DeploymentAgentExposedSecretsRow, error) {
+	rows, err := db.Query(ctx, deploymentAgentExposedSecrets, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeploymentAgentExposedSecretsRow{}
+	for rows.Next() {
+		var i DeploymentAgentExposedSecretsRow
+		if err := rows.Scan(&i.AgentName, &i.Egress); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deploymentAgentImages = `-- name: DeploymentAgentImages :many
 SELECT DISTINCT ON (g.name) g.name AS agent_name, coalesce(b.status,'')::text AS build_status, coalesce(b.error,'')::text AS build_error,
   coalesce(b.status='live' AND b.deleted_at IS NULL AND b.rootfs_key<>''

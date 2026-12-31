@@ -34,6 +34,8 @@ type validatedAgent struct {
 	// Warnings how one could pass without the run having done the work.
 	OutcomeChecks int      `json:"outcome_checks,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
+	// ExposedSecrets are the secrets whose values the agent's code gets.
+	ExposedSecrets []string `json:"exposed_secrets,omitempty"`
 	// Workflows are the workflows the agent's triggers generate.
 	Workflows []string `json:"workflows,omitempty"`
 }
@@ -68,6 +70,9 @@ func cmdAgentValidate(args []string) int {
 		}
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
+		}
+		for _, secret := range a.ExposedSecrets {
+			_, _ = fmt.Fprintf(osStdout, "  its code can read the secret %s\n", terminalSafe(secret))
 		}
 		for _, warning := range a.Warnings {
 			PrintWarn(osStdout, "%s: %s", a.Name, warning)
@@ -139,6 +144,9 @@ func validateAgentSource(ctx context.Context, dir string, plan api.Plan) (agentV
 		validated := validatedAgent{Name: a.Name, Code: code, Preset: a.Harness.Preset, Build: a.Harness.Build, Prompt: a.Prompt, PromptBytes: len(a.PromptText), Tests: len(a.Tests)}
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
+		}
+		for _, s := range a.Egress.Exposed() {
+			validated.ExposedSecrets = append(validated.ExposedSecrets, s.String())
 		}
 		checks, err := a.AgentOutcomeChecks()
 		if err != nil {

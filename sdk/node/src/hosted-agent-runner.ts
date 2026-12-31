@@ -31,7 +31,8 @@ export interface RunnerPaths { input: string; work: string }
 const GUEST: RunnerPaths = { input: '/input', work: '/work' };
 
 /** Runs `agent` on a run's files and leaves its result where Gregale reads it. */
-export async function runHosted(agent: HostedAgent, paths: RunnerPaths = GUEST, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function runHosted(hosted: HostedAgent, paths: RunnerPaths = GUEST, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const agent = maskExposed(hosted, env);
   const inputs = JSON.parse(await readOr(path.join(paths.input, 'event.json'), '{}')) as Record<string, unknown>;
   const prompt = (await readOr(path.join(paths.input, 'prompt.txt'), '')).trim();
   const provider = agent.options.model.name;
@@ -51,6 +52,43 @@ export async function runHosted(agent: HostedAgent, paths: RunnerPaths = GUEST, 
   const value = agent.options.output ? result.output : { reply: result.text };
   await writeWhole(path.join(paths.work, 'output', 'result.json'), JSON.stringify(value));
   if (result.text) console.log(result.text);
+}
+
+/** A shorter value would be found in ordinary text; Gregale gives a run none. */
+const MASKED_MIN_CHARS = 8;
+
+/**
+ * The agent with its exposed secrets replaced in what its tools return, so
+ * that no value reaches the model, the timeline or the saved conversation.
+ */
+function maskExposed(agent: HostedAgent, env: NodeJS.ProcessEnv): HostedAgent {
+  const values = Object.entries(agent.options.secrets ?? {}).filter(([, secret]) => secret.exposed)
+    .map(([name]) => env[name] ?? '').filter((value) => value.length >= MASKED_MIN_CHARS)
+    .flatMap((value) => [...new Set([value, JSON.stringify(value).slice(1, -1)])]) // a tool may return JSON as text
+    .sort((a, b) => b.length - a.length);
+  if (!values.length) return agent;
+  const mask = (text: string) => values.reduce((masked, value) => masked.replaceAll(value, '***'), text);
+  const deep = (value: unknown): unknown => {
+    if (typeof value === 'string') return mask(value);
+    if (typeof value === 'number' || typeof value === 'bigint') return mask(String(value)) === String(value) ? value : '***';
+    if (Array.isArray(value)) return value.map(deep);
+    if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([key, item]) => [mask(key), deep(item)]));
+    return value;
+  };
+  const wrap = (tool: Tool<any>): Tool<any> => ({ ...tool, async run(input, context) {
+    let result: unknown;
+    try {
+      result = await tool.run(input, context);
+    } catch (error) {
+      const message = mask(error instanceof Error ? error.message || error.name : String(error));
+      throw error instanceof NonRetryableError ? new NonRetryableError(message) : new Error(message);
+    }
+    if (typeof result === 'string') return mask(result);
+    // What the model gets is JSON, so what JSON makes of the result is masked.
+    const text = JSON.stringify(result);
+    return text === undefined ? result : deep(JSON.parse(text));
+  } });
+  return { ...agent, options: { ...agent.options, tools: (agent.options.tools ?? []).map(wrap) } };
 }
 
 async function readOr(file: string, missing: string): Promise<string> {

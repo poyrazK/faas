@@ -21,6 +21,7 @@ type AgentTestStore interface {
 	DeploymentCode(ctx context.Context, deploymentID string) ([]agentstore.CodeSettings, error)
 	SetImageDefinition(ctx context.Context, appID string, d agentcode.Definition) error
 	QueueReleaseTests(ctx context.Context, deploymentID string) ([]api.DeploymentAgentTest, error)
+	DeploymentExposedSecrets(ctx context.Context, deploymentID string) ([]agentstore.ExposedSecrets, error)
 }
 
 // WithAgentTests makes an activation wait for the images and the test cases of
@@ -70,9 +71,22 @@ func (h *Handler) gateAgentTests(ctx context.Context, dep state.Deployment) (sto
 		return true, &db.DeferredNotificationError{Cause: fmt.Errorf("%d agent tests are not finished", pending), Delay: api.AgentTestGatePoll}
 	}
 	if failed == "" {
-		return false, nil
+		return false, h.logExposedSecrets(ctx, dep.ID)
 	}
 	return true, h.failOnAgents(ctx, dep, failed, detail)
+}
+
+// logExposedSecrets tells the deploy which secrets its agents' code gets as
+// values (ADR-20261226200000 §6): nothing limits where that code sends them.
+func (h *Handler) logExposedSecrets(ctx context.Context, deploymentID string) error {
+	agents, err := h.agentTests.DeploymentExposedSecrets(ctx, deploymentID)
+	if err != nil {
+		return fmt.Errorf("imaged: read exposed agent secrets: %w", err)
+	}
+	for _, a := range agents {
+		imageProgressf(withImageProgress(ctx, h.store, deploymentID, "agent "+a.Agent), "its code can read these secrets: %s", strings.Join(a.Secrets, ", "))
+	}
+	return nil
 }
 
 // readAgentDefinition records what the build of an agent in code wrote about

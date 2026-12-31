@@ -99,6 +99,15 @@ type SandboxCredentialsSealed struct {
 	// Typed are the session's typed credentials (ADR-20261124075005
 	// amendment 27 §2); vmmd opens one when a type_secret action asks.
 	Typed []SandboxTypedCredential `json:"typed,omitempty"`
+	// Exposed are the values an agent run's process gets
+	// (ADR-20261226200000 §6). A session has none.
+	Exposed []SandboxExposedValue `json:"exposed,omitempty"`
+}
+
+// SandboxExposedValue is one of them, by the name of its variable.
+type SandboxExposedValue struct {
+	Env   string `json:"env"`
+	Value string `json:"value"`
 }
 
 // SandboxTypedCredential is one typed credential inside the sealed blob.

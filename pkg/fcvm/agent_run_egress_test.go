@@ -131,6 +131,66 @@ func TestAgentRunSecretsStayOutsideTheGuest(t *testing.T) {
 	}
 }
 
+// adr: 20261226200000 §6 — a run whose secrets are all exposed gets the values
+// in its process and no network device, on a node without a broker too; and
+// what the run writes has them replaced. A session never gets such a value.
+func TestAgentRunExposedSecrets(t *testing.T) {
+	fleet, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const set, value = "4f0c8a52-6a8e-4f2e-9a43-1d2c3b4a5f61", "postgres://app:p\"w@db.example.com:5432/x"
+	plain, _ := json.Marshal(api.SandboxCredentialsSealed{Exposed: []api.SandboxExposedValue{{Env: "DATABASE_URL", Value: value}}})
+	blob, err := secretbox.SealBytes(fleet.Recipient(), api.SandboxCredentialsNamespace(set), plain, api.SandboxCredentialsSealedPlainMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(&fakeInputRunner{}, &fakeVMM{})
+	m.SetHostIdentities([]*agekey.Identity{fleet})
+	if _, err := m.openSandboxCredentials(SandboxWakeRequest{Network: api.SandboxNetworkWeb, CredentialsSealed: blob, CredentialsSet: set}); !errors.Is(err, ErrCredentialBrokerUnsupported) {
+		t.Fatalf("a session took an exposed value: %v", err)
+	}
+	inst, err := m.WakeAgentRun(t.Context(), egressAgentWake("agent-exposed", &AgentRunEgress{CredentialsSealed: blob, CredentialSet: set}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "agent-exposed") })
+	if !inst.Lease.Networkless || inst.agentRunTrust != nil || inst.agentRunSecrets["DATABASE_URL"] != value {
+		t.Fatalf("networkless %t, trust %v, %d secrets", inst.Lease.Networkless, inst.agentRunTrust, len(inst.agentRunSecrets))
+	}
+
+	escaped, _ := json.Marshal(value)
+	var got agentrunproto.Request
+	guest := &agentRunTestVMM{fakeVMM: &fakeVMM{}, handler: func(_ context.Context, req agentrunproto.Request, stdout, stderr io.Writer, _ <-chan struct{}) (agentrunproto.Result, error) {
+		got = req
+		_, _ = io.WriteString(stdout, "url "+value[:12])
+		_, _ = io.WriteString(stdout, value[12:]+" end\n")
+		_, _ = io.WriteString(stderr, "cut "+value[:20])
+		return agentrunproto.Result{Status: agentrunproto.StatusSucceeded, Result: json.RawMessage(`{"n":12345678901234567890,"url":` + string(escaped) + `}`),
+			Files: []agentrunproto.OutputFile{agentrunproto.NewOutputFile("notes.txt", []byte("a "+value+" b "+string(escaped)))}}, nil
+	}}
+	runner := agentRunTestManager(t, guest, &Instance{ExecutionOnly: true, AgentRunOnly: true, agentRunSecrets: inst.agentRunSecrets})
+	req := agentRunTestRequest()
+	req.SecretEnv = map[string]string{"OTHER": "from the caller"}
+	streamed := map[string]string{}
+	result, _, err := runner.RunAgent(context.Background(), "agent-vm-1", req, func(_ context.Context, stream string, chunk []byte) error {
+		streamed[stream] += string(chunk)
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.SecretEnv) != 1 || got.SecretEnv["DATABASE_URL"] != value {
+		t.Fatalf("the guest got %v", got.SecretEnv)
+	}
+	if streamed["stdout"] != "url *** end\n" || streamed["stderr"] != "cut ***" || string(result.Stdout) != "url *** end\n" || string(result.Stderr) != "cut ***" {
+		t.Errorf("log %q, stdout %q, stderr %q", streamed, result.Stdout, result.Stderr)
+	}
+	if string(result.Result) != `{"n":12345678901234567890,"url":"***"}` || string(result.Files[0].Content) != `a *** b "***"` || result.Validate(req) != nil {
+		t.Errorf("result %s, file %q, %v", result.Result, result.Files[0].Content, result.Validate(req))
+	}
+}
+
 func TestAgentRunEgressIsRefused(t *testing.T) {
 	withTenantEgressGateway(t, "wg-tenant")
 	m := newTestManager(&fakeInputRunner{}, &fakeVMM{})

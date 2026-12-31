@@ -75,12 +75,16 @@ export type AgentDelivery =
   | { type: 'bucket'; bucket: string; prefix?: string }
   | { type: string; field?: string };
 
-/** A secret group value that Gregale puts into requests to `hosts`. The agent's code sees a placeholder. */
-export interface AgentSecret {
+interface AgentSecretSource {
   /** `group/KEY`. The group must be linked to the agent's app. */
   from: string;
   /** What previews, dev runs, tests and replays get, such as `group/KEY_TEST`. Without it they have no value. */
   testFrom?: string;
+}
+
+/** A secret group value that Gregale puts into requests to `hosts`. The agent's code sees a placeholder. */
+export interface BrokeredAgentSecret extends AgentSecretSource {
+  exposed?: false;
   /** The only hosts the value may go to, over HTTPS. The agent may reach them. */
   hosts: string[];
   /** Headers that carry the value, besides `authorization`. */
@@ -88,6 +92,24 @@ export interface AgentSecret {
   /** Query parameters that carry the value. */
   query?: string[];
 }
+
+/**
+ * A secret group value that the agent's code gets itself, for what a request
+ * header cannot do: a database password, or a key that signs. Gregale masks
+ * it in tool results, logs and results, but cannot limit where the code sends
+ * it. Without a value for a run, the variable is not set.
+ */
+export interface ExposedAgentSecret extends AgentSecretSource {
+  exposed: true;
+  hosts?: never;
+  headers?: never;
+  query?: never;
+}
+
+export type AgentSecret = BrokeredAgentSecret | ExposedAgentSecret;
+
+/** A public domain name, with every name below it: its ports 80 and 443, or the TCP port given. */
+export type AgentNetworkRule = string | { host: string; port: number };
 
 export interface HostedAgentOptions<Inputs = Record<string, unknown>, Output = unknown> {
   description?: string;
@@ -107,8 +129,8 @@ export interface HostedAgentOptions<Inputs = Record<string, unknown>, Output = u
    * a person is asked (`approve`, the default), or the call is refused.
    */
   taintMode?: 'approve' | 'deny';
-  /** Public domain names the agent's tools may reach, with every name below them. Without `network` and `secrets` there is no network. */
-  network?: { allow: string[] };
+  /** What the agent's tools may reach. Without `network` and secrets with `hosts` there is no network. */
+  network?: { allow: AgentNetworkRule[] };
   /** Secrets by the name of the variable the code reads. */
   secrets?: Record<string, AgentSecret>;
   /** What a run's result must look like. The model answers through a tool of this shape. */
@@ -158,13 +180,23 @@ export function defineAgent<Inputs = Record<string, unknown>, Output = unknown>(
   if (options.taintMode !== undefined && options.taintMode !== 'approve' && options.taintMode !== 'deny') throw new Error("taintMode must be 'approve' or 'deny'");
   if (options.network !== undefined && !Array.isArray(options.network?.allow)) throw new Error("network must be { allow: ['api.example.com'] }");
   for (const [name, secret] of Object.entries(options.secrets ?? {})) {
-    if (typeof secret?.from !== 'string' || !Array.isArray(secret.hosts)) throw new Error(`secrets.${name} needs from: 'group/KEY' and hosts: ['api.example.com']`);
+    if (typeof secret?.from !== 'string' || (!secret.exposed && !Array.isArray(secret.hosts))) {
+      throw new Error(`secrets.${name} needs from: 'group/KEY', and hosts: ['api.example.com'] or exposed: true`);
+    }
+    if (secret.exposed && (secret.hosts || secret.headers || secret.query)) throw new Error(`secrets.${name} is exposed, so hosts, headers and query cannot limit it; remove them`);
   }
+  (options.network?.allow ?? []).forEach(networkRule);
   if (options.output !== undefined) toJSONSchema(options.output, 'output');
   platformPolicy(options.platformTools);
   // The loop's own checks of tool names, limits and duplicates.
   defineLoop({ name: 'agent', model: options.model, tools: options.tools, maxTurns: options.maxTurns });
   return { kind: 'gregale.agent/v1', options };
+}
+
+function networkRule(rule: AgentNetworkRule): string {
+  if (typeof rule === 'string') return rule;
+  if (typeof rule?.host !== 'string' || !Number.isInteger(rule.port)) throw new Error("network.allow takes 'api.example.com' or { host: 'db.example.com', port: 5432 }");
+  return `${rule.host}:${rule.port}`;
 }
 
 export function isHostedAgent(value: unknown): value is HostedAgent {
@@ -199,7 +231,7 @@ export function agentDefinition(agent: HostedAgent): Record<string, unknown> {
     tools: platformPolicy(o.platformTools),
     tool_calls: o.toolCalls,
     taint_mode: o.taintMode,
-    network: o.network,
+    network: o.network && { allow: o.network.allow.map(networkRule) },
     secrets: o.secrets && Object.fromEntries(Object.entries(o.secrets).map(([name, { testFrom, ...secret }]) => [name, { ...secret, test_from: testFrom }])),
     result_schema: o.output && toJSONSchema(o.output, 'output'),
     ram_mb: o.ramMb,

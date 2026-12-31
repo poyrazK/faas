@@ -3,6 +3,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentcode"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -130,6 +132,34 @@ func (s *Store) RefuseCodeVersion(ctx context.Context, v CodeVersion, reason str
 		return fmt.Errorf("refuse version in code: %w", err)
 	}
 	return nil
+}
+
+// ExposedSecrets are the secrets whose values an agent's code gets, named as
+// api.AgentSecret.String does.
+type ExposedSecrets struct {
+	Agent   string
+	Secrets []string
+}
+
+// DeploymentExposedSecrets lists them for the versions a deployment pins.
+func (s *Store) DeploymentExposedSecrets(ctx context.Context, deploymentID string) ([]ExposedSecrets, error) {
+	rows, err := s.q.DeploymentAgentExposedSecrets(ctx, s.pool, deploymentID)
+	if err != nil {
+		return nil, fmt.Errorf("list exposed secrets of agents: %w", err)
+	}
+	out := make([]ExposedSecrets, 0, len(rows))
+	for _, r := range rows {
+		var egress api.AgentEgress
+		if err := json.Unmarshal(r.Egress, &egress); err != nil {
+			return nil, fmt.Errorf("read the network settings of agent %s: %w", r.AgentName, err)
+		}
+		exposed := ExposedSecrets{Agent: r.AgentName}
+		for _, secret := range egress.Exposed() {
+			exposed.Secrets = append(exposed.Secrets, secret.String())
+		}
+		out = append(out, exposed)
+	}
+	return out, nil
 }
 
 // DeploymentCode lists the versions a deployment pins whose settings are not

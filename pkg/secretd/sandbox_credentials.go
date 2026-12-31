@@ -106,6 +106,19 @@ func (s *Server) SealSandboxCredential(ctx context.Context, req *secretdpb.SealS
 // brokeredValue opens a secret group value that a proxy will put into
 // requests. The refusal it returns names no value.
 func (s *Server) brokeredValue(ciphertext []byte, accountID, key string) (value, reason string, err error) {
+	if value, reason, err = s.groupValue(ciphertext, accountID, key); err != nil {
+		return "", reason, err
+	}
+	if !api.ValidSandboxCredentialValue(value) {
+		// The proxy could not put it in a request: refuse it now, not at boot.
+		return "", ReasonNotAuthorized, fmt.Errorf("a sandbox credential's value is %d to %d bytes of printable ASCII, without line breaks",
+			api.SandboxCredentialValueMinBytes, api.SandboxCredentialValueMaxBytes)
+	}
+	return value, "", nil
+}
+
+// groupValue opens a secret group value that is bound to the account.
+func (s *Server) groupValue(ciphertext []byte, accountID, key string) (value, reason string, err error) {
 	inner, binding, err := secretbox.OpenMultiBound(s.identities, ciphertext)
 	if err != nil {
 		return "", envelopeReason(err), errors.New("secretd refused the value's envelope")
@@ -117,11 +130,6 @@ func (s *Server) brokeredValue(ciphertext []byte, accountID, key string) (value,
 	value, ok := inner[key]
 	if !ok || len(inner) != 1 {
 		return "", ReasonNotAuthorized, errors.New("the envelope does not hold exactly the key")
-	}
-	if !api.ValidSandboxCredentialValue(value) {
-		// The proxy could not put it in a request: refuse it now, not at boot.
-		return "", ReasonNotAuthorized, fmt.Errorf("a sandbox credential's value is %d to %d bytes of printable ASCII, without line breaks",
-			api.SandboxCredentialValueMinBytes, api.SandboxCredentialValueMaxBytes)
 	}
 	return value, "", nil
 }

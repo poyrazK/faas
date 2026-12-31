@@ -46,7 +46,8 @@ type AgentCodeTool struct {
 type AgentCodeSecret struct {
 	From     string   `yaml:"from"`
 	TestFrom string   `yaml:"test_from,omitempty"`
-	Hosts    []string `yaml:"hosts"`
+	Exposed  bool     `yaml:"exposed,omitempty"`
+	Hosts    []string `yaml:"hosts,omitempty"`
 	Headers  []string `yaml:"headers,omitempty"`
 	Query    []string `yaml:"query,omitempty"`
 }
@@ -154,6 +155,9 @@ func ParseAgentDefinition(name, file string, raw []byte, plan api.Plan) (AgentCo
 	if err == nil {
 		err = a.validateSettings(plan)
 	}
+	if err == nil && a.Egress != nil && api.SandboxEgressRulesExtended(a.Egress.Allow) && !api.SandboxEgressAddressRules[plan.PlanIndex()] {
+		err = fmt.Errorf("network.allow: the %s plan opens ports 80 and 443 only; other ports need a paid plan", plan)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -193,7 +197,7 @@ func (d *AgentDefinition) egress() (*api.AgentEgress, error) {
 	e := &api.AgentEgress{Allow: d.Network.Allow}
 	for _, env := range slices.Sorted(maps.Keys(d.Secrets)) {
 		in := d.Secrets[env]
-		s := api.AgentSecret{Env: env, Hosts: in.Hosts, Headers: in.Headers, Query: in.Query}
+		s := api.AgentSecret{Env: env, Exposed: in.Exposed, Hosts: in.Hosts, Headers: in.Headers, Query: in.Query}
 		var err error
 		if s.From, err = api.ParseAgentSecretRef(in.From); err != nil {
 			return nil, fmt.Errorf("secrets.%s.from: %w", env, err)

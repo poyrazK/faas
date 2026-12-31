@@ -79,6 +79,21 @@ func TestRunWithNetworkAndSecrets(t *testing.T) {
 		t.Fatalf("log %q %v; want a note about the missing value", log, err)
 	}
 
+	exposed := &api.AgentEgress{AppID: account, Secrets: []api.AgentSecret{{Env: "DATABASE_URL",
+		From: api.SandboxCredentialSecret{Group: "payments", Key: "DB"}, Exposed: true}}}
+	fake = &fakeSchedd{}
+	queue("ok-exposed", exposed)
+	replica := newAgentd(t, store, fake).WithRunSecrets(&fakeRunSecrets{resp: &secretdpb.SealAgentRunCredentialsResponse{Sealed: []byte("sealed"), CredentialSet: "set-2"}})
+	if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed || len(fake.start.GetEgress().GetAllow()) != 0 || fake.start.GetEgress().GetCredentialSet() != "set-2" {
+		t.Fatalf("exposed secrets alone: %v %v %v", claimed, err, fake.start.GetEgress())
+	}
+	fake = &fakeSchedd{}
+	id = queue("ok-exposed-test", exposed)
+	replica = newAgentd(t, store, fake).WithRunSecrets(&fakeRunSecrets{resp: &secretdpb.SealAgentRunCredentialsResponse{Missing: []string{"DATABASE_URL"}}})
+	if claimed, err := replica.ClaimOnce(ctx); err != nil || !claimed || fake.start == nil || fake.start.GetEgress() != nil {
+		t.Fatalf("an exposed secret without a value: %v %v %v", claimed, err, fake.start.GetEgress())
+	}
+
 	for name, tc := range map[string]struct {
 		secrets agentstoreSecrets
 		state   string

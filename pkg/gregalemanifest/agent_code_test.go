@@ -56,12 +56,12 @@ func TestParseAgentDefinition(t *testing.T) {
 		t.Fatalf("tests = %v, %v", tests, err)
 	}
 	for raw, want := range map[string]string{
-		`{` + model + `,"harness":{"preset":"codex"}}`:                                "field harness not found",
-		`{` + model + `,"code":"x.ts"}`:                                               "field code not found",
-		`{` + model + `} hello`:                                                       "followed by other output",
-		`{` + model + "}\n---\nhello":                                                 "followed by other output",
-		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`: "another @gregale/sdk-node version",
-		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:    "provider \"custom\"",
+		`{` + model + `,"harness":{"preset":"codex"}}`: "field harness not found",
+		`{` + model + `,"code":"x.ts"}`:                "field code not found",
+		`{` + model + `} hello`:                        "followed by other output",
+		`{` + model + "}\n---\nhello":                  "followed by other output",
+		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:                                                         "another @gregale/sdk-node version",
+		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                                                            "provider \"custom\"",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"web_fetch","description":""}]}`:                       "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"gregale_admit","description":""}]}`:                   "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a b","description":""}]}`:                             "letters, digits",
@@ -99,7 +99,15 @@ func TestAgentDefinitionEgress(t *testing.T) {
 		!slices.Equal(e.AllowRules(), []string{"api.stripe.com", "docs.example.com"}) {
 		t.Fatalf("egress = %+v, rules %v", e, e.AllowRules())
 	}
+	const exposed = `,"network":{"allow":["db.example.com:5432"]},"secrets":{"DATABASE_URL":{"from":"payments/DB","exposed":true}}`
+	if e, err = parse(exposed); err != nil || !e.Secrets[0].Exposed || !slices.Equal(e.AllowRules(), []string{"db.example.com:5432"}) {
+		t.Fatalf("exposed = %+v, %v", e, err)
+	}
+	if _, _, err := ParseAgentDefinition("support", "agents/support.ts", []byte(`{`+model+exposed+`}`), api.PlanFree); err == nil || !strings.Contains(err.Error(), "paid plan") {
+		t.Fatalf("a database port on the free plan: %v", err)
+	}
 	for more, want := range map[string]string{
+		`,"secrets":{"K":{"from":"p/K","exposed":true,"hosts":["a.com"]}}`:    "is exposed",
 		`,"network":{"allow":["10.0.0.1"]}`:                                   "public domain name",
 		`,"network":{"allow":["*"]}`:                                          "public domain name",
 		`,"network":{"deny":["a.com"]}`:                                       "field deny not found",

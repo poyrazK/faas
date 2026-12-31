@@ -188,10 +188,16 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 	return wake, run, nil
 }
 
+// validAgentRunEgress takes public domain names, each alone or with a TCP
+// port, and none only beside secrets, which then can only be exposed ones.
 func validAgentRunEgress(e *vmmdpb.RunAgentEgress) bool {
-	return len(e.GetAllow()) > 0 && len(e.GetAllow()) <= api.SandboxEgressRulesMax &&
-		(len(e.GetCredentialsSealed()) > 0) == (e.GetCredentialSet() != "") &&
-		!slices.ContainsFunc(e.GetAllow(), func(name string) bool { return !api.ValidSandboxEgressRule(name) })
+	sealed := len(e.GetCredentialsSealed()) > 0
+	return (len(e.GetAllow()) > 0 || sealed) && sealed == (e.GetCredentialSet() != "") &&
+		fcvm.ValidSandboxEgressRules(e.GetAllow(), nil) == "" &&
+		!slices.ContainsFunc(e.GetAllow(), func(rule string) bool {
+			r, err := api.ParseSandboxEgressRule(rule)
+			return err != nil || r.Domain == ""
+		})
 }
 
 // agentRunOutputSender forwards guest output; the protocol reader calls it

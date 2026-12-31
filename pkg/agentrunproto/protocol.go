@@ -193,6 +193,9 @@ type Request struct {
 	// EgressTrust is set by vmmd for a run with secrets (ADR-20261226200000
 	// §6). A guest-init that does not know it refuses the run.
 	EgressTrust *EgressTrust `json:"egress_trust,omitempty"`
+	// SecretEnv holds the secrets the agent's code exposes to itself, by
+	// variable. vmmd sets it too. Env wins over it.
+	SecretEnv map[string]string `json:"secret_env,omitempty"`
 }
 
 // EgressTrust lets the run's requests carry secrets it never sees: the run
@@ -293,6 +296,14 @@ func (r Request) Validate() error {
 	if r.Checkpoints != nil {
 		if err := r.Checkpoints.validate(r.KeepWorkspace); err != nil {
 			return err
+		}
+	}
+	if len(r.SecretEnv) > api.SandboxCredentialsMax {
+		return fmt.Errorf("%w: at most %d secrets", ErrInvalidRequest, api.SandboxCredentialsMax)
+	}
+	for name, value := range r.SecretEnv {
+		if !envName.MatchString(name) || !api.ValidAgentExposedValue(value) {
+			return fmt.Errorf("%w: secret_env entry %q is invalid", ErrInvalidRequest, name)
 		}
 	}
 	if r.EgressTrust != nil {

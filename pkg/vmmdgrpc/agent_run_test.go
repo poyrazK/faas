@@ -499,7 +499,11 @@ func TestRunAgentGivesItsNetwork(t *testing.T) {
 	}{
 		"none":            {nil, codes.OK},
 		"names":           {&vmmdpb.RunAgentEgress{Allow: []string{"api.example.com"}, CredentialsSealed: []byte("sealed"), CredentialSet: "set-1"}, codes.OK},
+		"a database port": {&vmmdpb.RunAgentEgress{Allow: []string{"db.example.com:5432"}}, codes.OK},
+		"secrets alone":   {&vmmdpb.RunAgentEgress{CredentialsSealed: []byte("sealed"), CredentialSet: "set-1"}, codes.OK},
 		"empty":           {&vmmdpb.RunAgentEgress{}, codes.InvalidArgument},
+		"an open range":   {&vmmdpb.RunAgentEgress{Allow: []string{"203.0.113.0/24"}}, codes.InvalidArgument},
+		"a mail port":     {&vmmdpb.RunAgentEgress{Allow: []string{"mail.example.com:25"}}, codes.InvalidArgument},
 		"an address":      {&vmmdpb.RunAgentEgress{Allow: []string{"10.0.0.1"}}, codes.InvalidArgument},
 		"secrets, no set": {&vmmdpb.RunAgentEgress{Allow: []string{"api.example.com"}, CredentialsSealed: []byte("sealed")}, codes.InvalidArgument},
 	} {

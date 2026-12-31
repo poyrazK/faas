@@ -37,6 +37,11 @@ func TestAgentRunTrustEnv(t *testing.T) {
 	}
 	empty := t.TempDir()
 	req.EgressTrust = nil
+	req.SecretEnv = map[string]string{"DATABASE_URL": "postgres://db", "ANTHROPIC_BASE_URL": "http://elsewhere"}
+	if env, err := agentRunTrustEnv(empty, req); err != nil || len(env) != 2 || env["DATABASE_URL"] != "postgres://db" || env["ANTHROPIC_BASE_URL"] != "http://relay" {
+		t.Fatalf("with an exposed secret: %v, %v", env, err)
+	}
+	req.SecretEnv = nil
 	if env, err := agentRunTrustEnv(empty, req); err != nil || len(env) != 1 {
 		t.Fatalf("without secrets: %v, %v", env, err)
 	}

@@ -85,7 +85,7 @@ func (s *Server) SealAgentRunCredentials(ctx context.Context, req *secretdpb.Sea
 	return resp, nil
 }
 
-// sealAgentRun makes the run's bundle. A reason comes with an error that the
+// sealAgentRun makes the run's bundle, or none when the run gets no value. A reason comes with an error that the
 // customer can act on; it names no value.
 func (s *Server) sealAgentRun(ctx context.Context, store AgentRunCredentialStore, runID string, run AgentRunEgress) (*secretdpb.SealAgentRunCredentialsResponse, string, error) {
 	resp := &secretdpb.SealAgentRunCredentialsResponse{CredentialSet: uuid.NewString()}
@@ -102,9 +102,16 @@ func (s *Server) sealAgentRun(ctx context.Context, store AgentRunCredentialStore
 		} else {
 			var reason string
 			var err error
-			if value, reason, err = s.agentSecretValue(ctx, store, runID, resp.CredentialSet, run, *ref); err != nil {
+			if value, reason, err = s.agentSecretValue(ctx, store, runID, resp.CredentialSet, run, *ref, secret.Exposed); err != nil {
 				return nil, reason, err
 			}
+		}
+		if secret.Exposed {
+			// Without a value the variable stays unset, which code can check.
+			if ref != nil {
+				bundle.Exposed = append(bundle.Exposed, api.SandboxExposedValue{Env: secret.Env, Value: value})
+			}
+			continue
 		}
 		placeholder, err := api.NewSandboxCredentialPlaceholder()
 		if err != nil {
@@ -114,16 +121,25 @@ func (s *Server) sealAgentRun(ctx context.Context, store AgentRunCredentialStore
 			Value: value, Hosts: secret.Hosts, Headers: secret.Headers, Query: secret.Query})
 		hosts = append(hosts, secret.Hosts...)
 	}
+	if len(bundle.Credentials)+len(bundle.Exposed) == 0 {
+		resp.CredentialSet = ""
+		return resp, "", nil
+	}
 	var err error
-	if bundle.CACertPEM, bundle.CAKeyPEM, err = agentproxy.NewSessionCA(resp.CredentialSet, hosts, time.Now(),
-		time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour); err != nil {
-		return nil, "", err
+	if len(hosts) > 0 {
+		if bundle.CACertPEM, bundle.CAKeyPEM, err = agentproxy.NewSessionCA(resp.CredentialSet, hosts, time.Now(),
+			time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour); err != nil {
+			return nil, "", err
+		}
 	}
 	plain, err := json.Marshal(bundle)
 	if err != nil {
 		return nil, "", fmt.Errorf("encode the bundle: %w", err)
 	}
 	defer clear(plain)
+	if len(plain) > api.SandboxCredentialsSealedPlainMaxBytes {
+		return nil, ReasonNotAuthorized, fmt.Errorf("the agent's secrets are larger than %d KiB together", api.SandboxCredentialsSealedPlainMaxBytes>>10)
+	}
 	if resp.Sealed, err = secretbox.SealBytes(s.sandboxRecipient, api.SandboxCredentialsNamespace(resp.CredentialSet), plain, api.SandboxCredentialsSealedPlainMaxBytes); err != nil {
 		return nil, "", fmt.Errorf("seal the bundle: %w", err)
 	}
@@ -132,7 +148,7 @@ func (s *Server) sealAgentRun(ctx context.Context, store AgentRunCredentialStore
 
 // agentSecretValue opens one value and records that it goes to the run. The
 // record comes first: a value that cannot be recorded does not leave.
-func (s *Server) agentSecretValue(ctx context.Context, store AgentRunCredentialStore, runID, set string, run AgentRunEgress, ref api.SandboxCredentialSecret) (value, reason string, err error) {
+func (s *Server) agentSecretValue(ctx context.Context, store AgentRunCredentialStore, runID, set string, run AgentRunEgress, ref api.SandboxCredentialSecret, exposed bool) (value, reason string, err error) {
 	groupID, ciphertext, err := store.LinkedSecretGroupValueSealed(ctx, run.AccountID, run.Egress.AppID, ref.Group, ref.Key)
 	if errors.Is(err, ErrUnknownGroupValue) {
 		return "", ReasonNotAuthorized, fmt.Errorf("secret %s/%s is missing, or its group is not linked to the agent's app", ref.Group, ref.Key)
@@ -140,7 +156,11 @@ func (s *Server) agentSecretValue(ctx context.Context, store AgentRunCredentialS
 	if err != nil {
 		return "", "", err
 	}
-	value, reason, err = s.brokeredValue(ciphertext, run.AccountID, ref.Key)
+	if !exposed {
+		value, reason, err = s.brokeredValue(ciphertext, run.AccountID, ref.Key)
+	} else if value, reason, err = s.groupValue(ciphertext, run.AccountID, ref.Key); err == nil && !api.ValidAgentExposedValue(value) {
+		reason, err = ReasonNotAuthorized, fmt.Errorf("an exposed value is %d to %d bytes of text", api.SandboxCredentialValueMinBytes, api.SandboxCredentialValueMaxBytes)
+	}
 	if err != nil {
 		return "", reason, fmt.Errorf("secret %s/%s: %w", ref.Group, ref.Key, err)
 	}

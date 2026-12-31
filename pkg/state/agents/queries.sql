@@ -213,6 +213,15 @@ SELECT g.name AS agent_name,c.state,coalesce(c.error,'')::text AS error
  JOIN agent_code_versions c ON c.agent_id=g.id AND c.version=pin.value::integer AND c.state<>'ready'
  WHERE d.id=sqlc.arg(deployment_id)::text::uuid ORDER BY g.name;
 
+-- name: DeploymentAgentExposedSecrets :many
+-- The network settings of the pinned versions whose code gets a secret's value.
+SELECT g.name AS agent_name,v.egress::jsonb AS egress
+ FROM deployments d JOIN apps a ON a.id=d.app_id
+ CROSS JOIN LATERAL jsonb_each_text(coalesce(d.agents,'{}'::jsonb)) pin
+ JOIN agents g ON g.account_id=a.account_id AND g.name=pin.key AND g.state='active'
+ JOIN agent_versions v ON v.agent_id=g.id AND v.version=pin.value::integer AND v.egress @> '{"secrets":[{"exposed":true}]}'::jsonb
+ WHERE d.id=sqlc.arg(deployment_id)::text::uuid ORDER BY g.name;
+
 -- name: AgentVersionByDigest :one
 SELECT version FROM agent_versions
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND spec_digest=sqlc.arg(spec_digest)::text;

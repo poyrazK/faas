@@ -2,6 +2,7 @@ package agentd
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -44,7 +46,14 @@ func (a *Agentd) runEgress(ctx context.Context, claim agentstore.Claim) (egress 
 	if claim.Egress == nil {
 		return nil, "", true
 	}
-	egress = &scheddpb.AgentRunEgress{Allow: claim.Egress.AllowRules()}
+	allow := claim.Egress.AllowRules()
+	if !api.SandboxEgressAddressRules[api.Plan(claim.Plan).PlanIndex()] {
+		// The account's plan changed after the deploy checked it.
+		allow = slices.DeleteFunc(allow, func(rule string) bool { return api.SandboxEgressRulesExtended([]string{rule}) })
+	}
+	if len(allow) > 0 {
+		egress = &scheddpb.AgentRunEgress{Allow: allow}
+	}
 	if len(claim.Egress.Secrets) == 0 {
 		return egress, "", true
 	}
@@ -66,7 +75,9 @@ func (a *Agentd) runEgress(ctx context.Context, claim agentstore.Claim) (egress 
 		a.requeue(ctx, claim, err)
 		return nil, "", false
 	}
-	egress.CredentialsSealed, egress.CredentialSet = sealed.GetSealed(), sealed.GetCredentialSet()
+	if len(sealed.GetSealed()) > 0 {
+		egress = &scheddpb.AgentRunEgress{Allow: allow, CredentialsSealed: sealed.GetSealed(), CredentialSet: sealed.GetCredentialSet()}
+	}
 	if len(sealed.GetMissing()) > 0 {
 		missing = "gregale: no value for " + strings.Join(sealed.GetMissing(), ", ") +
 			": this run does not serve customers, and the agent names no testFrom\n"

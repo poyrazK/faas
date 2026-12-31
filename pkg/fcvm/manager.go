@@ -490,6 +490,9 @@ type Instance struct {
 	// agentRunTrust is the CA and placeholders the run's request carries to
 	// the guest; nil for a run without secrets.
 	agentRunTrust *agentrunproto.EgressTrust
+	// agentRunSecrets are the values the run's process gets, by variable.
+	// They are kept in memory only, and masked in what the run writes.
+	agentRunSecrets map[string]string
 	// SandboxID is the sandbox session a VM was booted for
 	// (ADR-20261027090013); empty for every other VM. Only a VM that carries
 	// it serves sandbox calls, and only for that session. WakeSandbox sets

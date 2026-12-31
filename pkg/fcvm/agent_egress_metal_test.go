@@ -43,16 +43,21 @@ const (
 
 var agMetalSlice = netip.MustParsePrefix("10.79.4.0/22")
 
-// agMetalServer accepts on the "internet" address and prints each peer.
+// agMetalServer accepts on the "internet" address, on the web and on a
+// database port, and prints each peer.
 const agMetalServer = `
-import socket, sys
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind((sys.argv[1], 443)); s.listen(64)
+import select, socket, sys
+def listen(port):
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((sys.argv[1], port)); s.listen(64)
+    return s
+servers = [listen(443), listen(5432)]
 print("ready", flush=True)
 while True:
-    c, peer = s.accept()
-    print(peer[0], flush=True)
-    c.close()
+    for s in select.select(servers, [], [])[0]:
+        c, peer = s.accept()
+        print(peer[0], flush=True)
+        c.close()
 `
 
 // recordingProxy is the gateway proxy's registration API, recording calls.

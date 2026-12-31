@@ -72,6 +72,11 @@ type fakeAgentTests struct {
 	code   []agentstore.CodeSettings
 	queued bool
 	set    map[string]agentcode.Definition
+	expose []agentstore.ExposedSecrets
+}
+
+func (f *fakeAgentTests) DeploymentExposedSecrets(context.Context, string) ([]agentstore.ExposedSecrets, error) {
+	return f.expose, nil
 }
 
 func (f *fakeAgentTests) DeploymentImages(context.Context, string) ([]agentstore.DeploymentImage, error) {
@@ -109,6 +114,21 @@ func TestGateWaitsForAgentSettings(t *testing.T) {
 	}
 	if got := refusedAgentCode([]agentstore.CodeSettings{{Agent: "a"}, {Agent: "b", Error: "agents.b: ram_mb"}}); got != "agents.b: ram_mb" {
 		t.Fatalf("refused %q", got)
+	}
+}
+
+// adr: 20261226200000 §6 — the deploy says which secrets the agents' code gets,
+// once its agents are ready.
+func TestGateNamesExposedSecrets(t *testing.T) {
+	logs := state.NewMemStore()
+	store := &fakeAgentTests{expose: []agentstore.ExposedSecrets{{Agent: "support", Secrets: []string{"DATABASE_URL (payments/DB)", "KEY (payments/KEY)"}}}}
+	h := (&Handler{store: logs}).WithAgentTests(store)
+	if stop, err := h.gateAgentTests(context.Background(), state.Deployment{ID: "dep", Status: state.DeploySnapshotting}); stop || err != nil {
+		t.Fatalf("stop %v, %v", stop, err)
+	}
+	rows, _, err := logs.ListDeploymentLogs(context.Background(), "dep", 0, 10)
+	if err != nil || len(rows) != 1 || rows[0].Line != "[image] agent support: its code can read these secrets: DATABASE_URL (payments/DB), KEY (payments/KEY)\n" {
+		t.Fatalf("log %+v, %v", rows, err)
 	}
 }
 
