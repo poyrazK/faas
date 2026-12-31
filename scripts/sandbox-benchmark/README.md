@@ -55,6 +55,8 @@ service that refuses because of your plan counts as failed, so choose a
 - The default sandboxes differ in CPU and memory. The report shows both.
 - Vercel resumes a sandbox from its saved files, so its processes are gone; the
   others bring back a running process. The report shows which kept it.
+- Vercel's sandboxes are persistent by default. Only the resume test uses that;
+  the others turn it off, as Vercel's documentation advises for one-off work.
 - Vercel couples memory to CPUs (2 GB each) and may refuse `--memory-mb`.
 - It is one moment. Repeat it on several days before you publish numbers.
 - It does not measure price, disk, or how fast the sandbox computes.
