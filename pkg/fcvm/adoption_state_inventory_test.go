@@ -141,6 +141,8 @@ var adoptionInstanceInventory = map[string]string{
 	"ExecutionOutboundIntegrationIDs": "refused",
 	"AppTaskOnly":                     "refused", // app-task kind
 	"AgentRunOnly":                    "refused", // agent runs record the execution kind and are killed
+	"agentRunTrust":                   "refused", // agent runs only
+	"agentRunSecrets":                 "refused", // agent runs only; the values are never written down
 	"AgentRunRelay":                   "refused", // agent-run guests only
 	"AgentWaitPauseAfter":             "refused", // agent-run guests only
 	"AgentRunDeadline":                "refused", // agent-run guests only

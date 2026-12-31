@@ -97,7 +97,7 @@ func TestValidateAgentTeams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report, err := validateAgentSource(dir, api.PlanPro)
+	report, err := validateAgentSource(t.Context(), dir, api.PlanPro, "")
 	if err != nil || len(report.Teams) != 1 || report.Teams[0].Name != "notes" || report.Teams[0].Tasks != 2 || report.Teams[0].Result != "write" ||
 		strings.Join(report.Teams[0].Triggers, " ") != "schedule" ||
 		strings.Join(report.Teams[0].Members, " ") != "writer editor" {
@@ -106,7 +106,7 @@ func TestValidateAgentTeams(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "teams/check.md")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := validateAgentSource(dir, api.PlanPro); err == nil || !strings.Contains(err.Error(), "teams.notes") {
+	if _, err := validateAgentSource(t.Context(), dir, api.PlanPro, ""); err == nil || !strings.Contains(err.Error(), "teams.notes") {
 		t.Fatal(err)
 	}
 }

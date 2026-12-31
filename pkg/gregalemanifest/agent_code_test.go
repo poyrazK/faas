@@ -56,12 +56,12 @@ func TestParseAgentDefinition(t *testing.T) {
 		t.Fatalf("tests = %v, %v", tests, err)
 	}
 	for raw, want := range map[string]string{
-		`{` + model + `,"harness":{"preset":"codex"}}`: "field harness not found",
-		`{` + model + `,"code":"x.ts"}`:                "field code not found",
-		`{` + model + `} hello`:                        "followed by other output",
-		`{` + model + "}\n---\nhello":                  "followed by other output",
-		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`:                                                         "another @gregale/sdk-node version",
-		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:                                                            "provider \"custom\"",
+		`{` + model + `,"harness":{"preset":"codex"}}`:                                "field harness not found",
+		`{` + model + `,"code":"x.ts"}`:                                               "field code not found",
+		`{` + model + `} hello`:                                                       "followed by other output",
+		`{` + model + "}\n---\nhello":                                                 "followed by other output",
+		`{"version":2,"model":{"provider":"anthropic","model":"m"},"agent_tools":[]}`: "another @gregale/sdk-node version",
+		`{"version":1,"model":{"provider":"custom","model":"m"},"agent_tools":[]}`:    "provider \"custom\"",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"web_fetch","description":""}]}`:                       "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"gregale_admit","description":""}]}`:                   "name of a Gregale tool",
 		`{"version":1,"model":{"provider":"openai","model":"m"},"agent_tools":[{"name":"a b","description":""}]}`:                             "letters, digits",
