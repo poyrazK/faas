@@ -71,6 +71,9 @@ A Kafka record's key arrives in `X-Gregale-Record-Key`, or in
 `X-Gregale-Record-Key-Base64` when it is not printable ASCII. With batch delivery
 it is `key` or `key_base64` in the record's metadata.
 
+A NATS message's subject arrives in `X-Gregale-Record-Subject`, unless it is not
+printable ASCII. With batch delivery it is `subject` in the record's metadata.
+
 `gregale trigger records` and the API show a payload that is not JSON as base64,
 with `payload_encoding: base64` in the record's metadata.
 
@@ -89,6 +92,24 @@ dead-lettered as `poison_record`, with `payload_missing` in its metadata.
 
 If the stream or the consumer group is deleted, the trigger creates it again and
 goes on after the last entry it had read.
+
+## Records your broker no longer has
+
+A record that waits for a retry can disappear from your broker: a stream limit or
+topic retention removes it, or someone deletes it. Gregale then retries it from
+its own copy, two to three minutes after it was due. A record under a work policy
+is not retried this way.
+
+## Existing and deleted NATS consumers
+
+You can create the `durable` consumer yourself, for example to start with new
+messages only. The trigger keeps its settings, except the subject filter, the ack
+wait (30 seconds), the delivery limit (none) and the inactivity limit (none).
+
+If the consumer is deleted, the trigger creates it again and goes on after the
+last message it handled. If the stream was created again too, or the consumer was
+deleted while Gregale's scheduler was restarting, it reads the stream from the
+start.
 
 ## Filters
 

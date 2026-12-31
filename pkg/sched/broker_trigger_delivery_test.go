@@ -355,6 +355,39 @@ func TestBrokerRecordsGoneFromTheBroker(t *testing.T) {
 	}
 }
 
+// adr: 20261231200000 — a record its broker never hands over again goes on
+// from storage once it is long overdue; one that is merely due does not.
+func TestOverdueBrokerRecordsGoOnFromStorage(t *testing.T) {
+	broker := newScriptedBroker()
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	sched.InstallPollerFactory(t, string(api.TriggerKindNATS), func(sqlc.Trigger) (sched.TriggerSource, error) { return broker, nil })
+	f.trigger.Kind = string(api.TriggerKindNATS)
+	ctx := context.Background()
+	for item, due := range map[string]time.Duration{"overdue": -10 * time.Minute, "due": -time.Second} {
+		id, err := f.store.InsertTriggerRecord(ctx, f.trigger.ID.String(), item, []byte(`{}`), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := f.store.ClaimTriggerRecordsByItems(ctx, f.trigger.ID.String(), []string{item})
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("claim %s = %+v, %v", item, claimed, err)
+		}
+		if err := f.store.RetryClaimedTriggerRecord(ctx, id, claimed[0].ClaimGeneration, "earlier failure", time.Now().Add(due)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.dispatch(t)
+	rows, err := f.store.ListTriggerRecordsForTrigger(ctx, f.trigger.ID.String(), 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("records = %d, %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.OperatorReplay != (row.ItemIdentifier == "overdue") {
+			t.Errorf("record %s from storage = %t", row.ItemIdentifier, row.OperatorReplay)
+		}
+	}
+}
+
 // adr: 20261231100000 — after a downgrade a broker trigger the plan no longer
 // includes kept consuming. It is not polled, and its health says why.
 func TestBrokerTriggerOffPlanIsNotPolled(t *testing.T) {

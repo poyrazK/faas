@@ -228,10 +228,7 @@ func TestBrokerReliabilityRedisRenewalCannotStealChangedOwner(t *testing.T) {
 }
 
 func TestBrokerReliabilityNATSRebuildsDeletedConsumer(t *testing.T) {
-	raw := os.Getenv("NATS_TEST_URL")
-	if raw == "" {
-		t.Skip("set NATS_TEST_URL to a local JetStream test server")
-	}
+	raw := natsE2EURL(t)
 	ctx := context.Background()
 	connection, err := nats.Connect(raw)
 	if err != nil {
@@ -286,10 +283,7 @@ func TestBrokerReliabilityNATSRebuildsDeletedConsumer(t *testing.T) {
 }
 
 func TestBrokerReliabilityNATSUpgradesEphemeralConsumer(t *testing.T) {
-	raw := os.Getenv("NATS_TEST_URL")
-	if raw == "" {
-		t.Skip("set NATS_TEST_URL to a local JetStream test server")
-	}
+	raw := natsE2EURL(t)
 	ctx := context.Background()
 	connection, err := nats.Connect(raw)
 	if err != nil {
