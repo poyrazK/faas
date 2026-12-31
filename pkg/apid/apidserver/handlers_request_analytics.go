@@ -176,7 +176,15 @@ func (s *server) getAppRequestAnalytics(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	groupBy, err := parseRequestAnalyticsGroupBy(r.URL.Query().Get("group_by"), "route")
+	if window.Value, err = parseRequestAnalyticsValueFilter(r); err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	defaultGroupBy := "route"
+	if window.Value.Active() {
+		defaultGroupBy = window.Value.Kind
+	}
+	groupBy, err := parseRequestAnalyticsGroupBy(r.URL.Query().Get("group_by"), defaultGroupBy)
 	if err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
@@ -219,6 +227,10 @@ func (s *server) getAppRequestAnalyticsTimeseries(w http.ResponseWriter, r *http
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
 	window, err := parseRequestAnalyticsWindow(r, time.Now().UTC(), retention)
 	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	if window.Value, err = parseRequestAnalyticsValueFilter(r); err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
@@ -278,10 +290,13 @@ func parseRequestAnalyticsStatus(r *http.Request, groupBy string) (analyticsroll
 }
 
 // requestAnalyticsProblem is routeAnalyticsProblem, plus the answer for a
-// status filter over a window the rollups do not cover.
+// status, country or consumer filter over a window the rollups do not cover.
 func requestAnalyticsProblem(err error, what string) *api.Problem {
 	if errors.Is(err, analyticsrollup.ErrStatusFilterUncovered) {
 		return api.ErrValidation("the status filter is not available for this window; retry with a shorter ?since")
+	}
+	if errors.Is(err, analyticsrollup.ErrValueFilterUncovered) {
+		return api.ErrValidation("the country and consumer_id filters are not available for this window; retry with a shorter ?since")
 	}
 	return routeAnalyticsProblem(err, what)
 }
@@ -326,6 +341,8 @@ type requestAnalyticsWindow struct {
 	WindowClamped  bool
 	// Status narrows the read to requests answered with these statuses.
 	Status analyticsrollup.StatusFilter
+	// Value narrows the read to one country or one API consumer.
+	Value analyticsrollup.ValueFilter
 	// Retention is the plan's telemetry retention the window was clamped to.
 	Retention time.Duration
 	// ComparePrevious adds the previous window of the same length.
@@ -685,8 +702,15 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 			omitted = append(omitted, "previous_period")
 		}
 	}
+	unlisted, err := s.requestAnalyticsUnlisted(ctx, app, acct, window)
+	if err != nil {
+		return api.RequestAnalyticsResponse{}, err
+	}
 	telemetryComplete, telemetryGaps := s.requestAnalyticsCompleteness(ctx, app.ID, window)
 	return api.RequestAnalyticsResponse{
+		Country:               window.Value.Country(),
+		ConsumerID:            window.Value.ConsumerID(),
+		UnlistedRequests:      unlisted,
 		Previous:              previous,
 		Omitted:               omitted,
 		SampledMeasures:       requestAnalyticsSampledMeasuresState(sampledOK),
@@ -1265,7 +1289,7 @@ func requestAnalyticsDependencyPercentile(samples []requestAnalyticsDependencySa
 }
 
 func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy, route, method string, bucket time.Duration) (api.RequestAnalyticsTimeseriesResponse, error) {
-	if groupBy != "" {
+	if groupBy != "" && !window.Value.Active() {
 		return s.requestAnalyticsGroupedTimeseriesResponse(ctx, app, acct, window, groupBy, route, method)
 	}
 	rows, total, err := s.requestAnalyticsTimeseriesRows(ctx, app, acct, window, route, method, bucket)
@@ -1297,6 +1321,10 @@ func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app sta
 			P50MS:        int(total.P50Ms), P95MS: int(total.P95Ms), P99MS: int(total.P99Ms),
 		}
 	}
+	unlisted, err := s.requestAnalyticsUnlisted(ctx, app, acct, window)
+	if err != nil {
+		return api.RequestAnalyticsTimeseriesResponse{}, err
+	}
 	telemetryComplete, telemetryGaps := s.requestAnalyticsCompleteness(ctx, app.ID, window)
 	return api.RequestAnalyticsTimeseriesResponse{
 		TelemetryComplete: telemetryComplete,
@@ -1305,6 +1333,9 @@ func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app sta
 		Route:             route,
 		Method:            method,
 		Status:            window.Status.Label,
+		Country:           window.Value.Country(),
+		ConsumerID:        window.Value.ConsumerID(),
+		UnlistedRequests:  unlisted,
 		Since:             echoDebugSince(window.RequestedSince, window.Since),
 		From:              window.From.Format(time.RFC3339Nano),
 		Until:             window.Until.Format(time.RFC3339Nano),

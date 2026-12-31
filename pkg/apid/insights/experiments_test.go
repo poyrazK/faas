@@ -1,6 +1,7 @@
 package insights_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,47 @@ func TestExperimentsIgnoreBrowserEvents(t *testing.T) {
 	for _, x := range []state.FlagExperiment{funnel, retention} {
 		if n := conversions(x); n != 1 {
 			t.Errorf("%s conversions on server events = %d; want 1", x.MetricKind, n)
+		}
+	}
+}
+
+// Cohort members decide flag rules, so events sent with a publishable
+// browser key must neither add a customer to a cohort nor remove one
+// (ADR-20261205221000 §1).
+func TestCohortsIgnoreBrowserEvents(t *testing.T) {
+	f := newFixture(t)
+	page, backend, mixed := f.customer(t, "page"), f.customer(t, "backend"), f.customer(t, "mixed")
+	h := time.Hour
+	send := func(source, customer, name string, ago time.Duration) {
+		t.Helper()
+		res, err := f.store.IngestFlagEvents(f.ctx, state.FlagEventIngest{Scope: f.scope, Quota: 1000, MaxNames: 10, Now: f.now, Source: source,
+			Events: []state.FlagConversionEvent{f.ev(customer, name, ago, nil)}, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment})
+		if err != nil || res.Accepted != 1 {
+			t.Fatalf("ingest = %+v, %v", res, err)
+		}
+	}
+	send(state.AnalyticsSourceBrowser, page, "signup", 9*h)
+	send(state.AnalyticsSourceBrowser, page, "paid", 8*h)
+	send(state.AnalyticsSourceServer, backend, "signup", 9*h)
+	send(state.AnalyticsSourceServer, backend, "paid", 8*h)
+	// Active, but only the page says it paid.
+	send(state.AnalyticsSourceServer, mixed, "signup", 9*h)
+	send(state.AnalyticsSourceBrowser, mixed, "paid", 8*h)
+
+	steps := []flags.MetricStep{{Event: "signup"}, {Event: "paid"}}
+	for _, tc := range []struct {
+		name string
+		def  state.AnalyticsCohortDefinition
+		want []string
+	}{
+		{"did", state.AnalyticsCohortDefinition{Kind: state.CohortDid, Event: "paid", WithinDays: 7}, []string{backend}},
+		{"did_not", state.AnalyticsCohortDefinition{Kind: state.CohortDidNot, Event: "paid", WithinDays: 7}, []string{mixed}},
+		{"funnel", state.AnalyticsCohortDefinition{Kind: state.CohortFunnel, Steps: steps, Window: "24h", WithinDays: 7}, []string{backend}},
+		{"funnel first step", state.AnalyticsCohortDefinition{Kind: state.CohortFunnel, Steps: []flags.MetricStep{{Event: "paid"}, {Event: "signup"}}, Window: "24h", WithinDays: 7}, nil},
+	} {
+		got, truncated, err := insights.CohortMembers(f.ctx, f.store, f.store, state.AnalyticsCohort{EnvironmentID: f.scope.EnvironmentID, Definition: tc.def}, f.now, 100)
+		if err != nil || truncated || !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, %v, %v; want %v", tc.name, got, truncated, err, tc.want)
 		}
 	}
 }

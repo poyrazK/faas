@@ -32,6 +32,7 @@ const (
 type sandboxExecRequest struct {
 	Command        []string                  `json:"cmd"`
 	Workdir        string                    `json:"workdir,omitempty"`
+	RunAs          string                    `json:"run_as,omitempty"`
 	Background     bool                      `json:"background,omitempty"`
 	IdempotencyKey string                    `json:"idempotency_key,omitempty"`
 	TimeoutMillis  int64                     `json:"timeout_ms"`
