@@ -80,6 +80,7 @@ func TestMetalSandboxNamedVolumeIdleWriter(t *testing.T) {
 	w.end(t)
 
 	// The volume's next writer starts from the pause's version.
+	recorded := version.GetBackupId()
 	w.start(ctx, t, "sbx-idle-writer-b", version.GetBackupId())
 	if out := w.exec(ctx, t, "cat /data/note.txt"); out != "two\n" {
 		t.Errorf("the next writer reads %q, want %q", out, "two\n")
@@ -90,6 +91,34 @@ func TestMetalSandboxNamedVolumeIdleWriter(t *testing.T) {
 		t.Errorf("the close's version is not marked final: %v", version)
 	}
 	w.wantNote(ctx, t, version.GetBackupId(), "three")
+	w.end(t)
+
+	// Another session is promised the whole budget, so the copy goes: the
+	// close's version holds all of it (ADR-20261231023000).
+	budget := api.LargestSandboxVolumeSessionGB()
+	if err := w.volumes.SetNodeBudgetGB(budget); err != nil {
+		t.Fatal(err)
+	}
+	release, err := w.volumes.Claim([]fcvm.SandboxVolumeClaim{{AccountID: w.account, Key: uuid.NewString(), SizeGB: budget}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.volumes.ReclaimIdle(ctx, store)
+	release()
+	if err != nil || got.Evicted != 1 || got.Kept != 0 || w.volumes.Exists(w.account, w.volumeID) {
+		t.Fatalf("reclaim after the close = %+v, %v; the idle copy must go", got, err)
+	}
+	// agentd never recorded the close's version: the next writer still
+	// starts from it, as it would have from the copy.
+	w.start(ctx, t, "sbx-idle-writer-c", recorded)
+	if out := w.exec(ctx, t, "cat /data/note.txt"); out != "three\n" {
+		t.Errorf("after its copy went, the next writer reads %q, want %q", out, "three\n")
+	}
+	// A copy a session has open never goes.
+	if got, err := w.volumes.ReclaimIdle(ctx, store); err != nil || got.Evicted != 0 || !w.volumes.Exists(w.account, w.volumeID) {
+		t.Errorf("reclaim under a live session = %+v, %v", got, err)
+	}
+	w.send(t, &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Close{Close: &vmmdpb.RunSandboxClose{}}})
 	w.end(t)
 }
 

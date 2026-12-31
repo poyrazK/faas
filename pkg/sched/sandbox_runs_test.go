@@ -25,6 +25,11 @@ type sandboxRouter struct {
 	// volumeBusy nodes answer busy that many times; volumeHung never do.
 	volumeBusy map[string]int
 	volumeHung string
+	// volumeFull nodes say a session's volumes do not fit; roomAsked are the
+	// ones asked.
+	volumeFull []string
+	roomMu     sync.Mutex
+	roomAsked  []string
 	// copyAnswers are what the nodes asked to copy a capture answer.
 	copyMu      sync.Mutex
 	copyAsked   []string

@@ -2402,6 +2402,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left are removed before any session can take one, and after the VMs of
 	// those still loading ended: their load records go with them.
 	impl.RemoveStaleNamedVolumeReads()
+	// After the adoption, which claims the volumes of the VMs it keeps.
+	go impl.RunSandboxVolumeReclaim(ctx)
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

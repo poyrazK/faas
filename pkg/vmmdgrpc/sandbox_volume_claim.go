@@ -13,6 +13,15 @@ func (s *Server) claimVolumes(accountID, sandboxID string, gb int, named []*vmmd
 		// Preparing them says that this vmmd keeps none.
 		return func() {}, nil
 	}
+	release, err = s.sandboxVolumes.Claim(sessionVolumeClaims(accountID, sandboxID, gb, named))
+	if err != nil {
+		s.log.Warn("sandbox: no disk for the session's volumes", "sandbox_id", sandboxID, "err", err)
+	}
+	return release, err
+}
+
+// sessionVolumeClaims names the files a session's volumes are on this node.
+func sessionVolumeClaims(accountID, sandboxID string, gb int, named []*vmmdpb.RunSandboxNamedVolume) []fcvm.SandboxVolumeClaim {
 	claims := make([]fcvm.SandboxVolumeClaim, 0, len(named)+1)
 	if gb > 0 {
 		claims = append(claims, fcvm.SandboxVolumeClaim{AccountID: accountID, Key: sandboxID, SizeGB: gb})
@@ -24,11 +33,7 @@ func (s *Server) claimVolumes(accountID, sandboxID string, gb int, named []*vmmd
 		}
 		claims = append(claims, fcvm.SandboxVolumeClaim{AccountID: accountID, Key: key, SizeGB: int(v.GetSizeGb())})
 	}
-	release, err = s.sandboxVolumes.Claim(claims)
-	if err != nil {
-		s.log.Warn("sandbox: no disk for the session's volumes", "sandbox_id", sandboxID, "err", err)
-	}
-	return release, err
+	return claims
 }
 
 // claimAdoptedVolumes counts the volumes an adopted session's VM has open.

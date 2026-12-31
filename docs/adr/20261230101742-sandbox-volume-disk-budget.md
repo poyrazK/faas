@@ -7,6 +7,9 @@ Date: 2026-12-30
 Amends: ADR-20261122132055 (persistent sessions: `SandboxVolumeMaxGB`),
 ADR-20261209094558 §2.6 (named volumes: limits).
 
+Amended by: ADR-20261231023000 (the scheduler sees the budget, and idle copies
+are removed when their disk is needed).
+
 ## Context
 
 A volume is a sparse file on the compute node that runs its session. The plan
