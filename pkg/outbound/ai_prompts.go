@@ -227,6 +227,7 @@ func renderPromptRequest(version AIPromptVersion, req api.OutboundAIPromptCallRe
 	if missing != "" {
 		return nil, missing, nil
 	}
+	// codeql[go/allocation-size-overflow] false-positive: both slices are already in memory, so the sum of their lengths cannot overflow int; it is only a capacity hint.
 	messages := make([]json.RawMessage, 0, len(rendered)+len(req.Messages))
 	for _, message := range rendered {
 		encoded, err := json.Marshal(message)
