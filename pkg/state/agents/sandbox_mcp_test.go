@@ -83,7 +83,7 @@ func TestSandboxMCP(t *testing.T) {
 		{"revoked key", `UPDATE api_keys SET status='revoked'`, `UPDATE api_keys SET status='active'`},
 		{"key that lost deploy:write", `UPDATE api_keys SET scopes=ARRAY['apps:read','sandboxes:write']`, `UPDATE api_keys SET scopes=ARRAY['deploy:write']`},
 		{"closing", `UPDATE sandbox_sessions SET close_requested_at=now()`, `UPDATE sandbox_sessions SET close_requested_at=NULL`},
-		{"expired lease", `UPDATE sandbox_sessions SET lease_expires_at=now()-interval '1 second'`, `UPDATE sandbox_sessions SET lease_expires_at=now()+interval '1 minute'`},
+		{"expired lease", `UPDATE sandbox_sessions SET lease_expires_at=now()-interval '1 second' WHERE lease_token IS NOT NULL`, `UPDATE sandbox_sessions SET lease_expires_at=now()+interval '1 minute' WHERE lease_token IS NOT NULL`},
 	} {
 		exec(tc.change)
 		live(tc.name, caller, false)
