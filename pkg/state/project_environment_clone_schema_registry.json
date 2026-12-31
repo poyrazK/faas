@@ -22441,6 +22441,67 @@
     "kind": "operational"
   },
   {
+    "table": "app_volume_attachments",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
+    "table": "deployment_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deployment_id",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "job_id",
+      "mode",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "output_manifest",
+      "position",
+      "published_version_id",
+      "publishing_instance_id",
+      "run_id",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_named_volumes",
     "columns": [
       "account_id",
@@ -22458,6 +22519,7 @@
       "unsaved_writes",
       "updated_at",
       "version_requested_at",
+      "writer_job_run_id",
       "writer_session_id"
     ],
     "kind": "operational"
@@ -22470,6 +22532,7 @@
       "data_chunks",
       "deleted_at",
       "id",
+      "job_run_id",
       "node_id",
       "reason",
       "session_id",

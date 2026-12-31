@@ -820,6 +820,27 @@
       ]
     },
     {
+      "id": "app-volumes",
+      "name": "Volumes for apps, functions and jobs",
+      "category": "runtime",
+      "description": "Apps and functions read stored versions of named volumes, fixed at each deploy; jobs read them and write new ones. Needs apid's FAAS_APP_VOLUMES switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261228093500-volumes-for-functions-and-jobs",
+      "acceptance_test": "pkg/state/agents/app_volumes_test.go::TestDeploymentsKeepTheVolumeVersionsTheyRead",
+      "routes": [
+        "/v1/apps/{}/volumes",
+        "/v1/jobs/{}/runs/{}/volumes",
+        "/v1/jobs/{}/volumes"
+      ],
+      "settings": [
+        "manifest.volumes"
+      ],
+      "cli": [
+        "app-volumes"
+      ]
+    },
+    {
       "id": "application-auth",
       "name": "Application Auth",
       "category": "data",

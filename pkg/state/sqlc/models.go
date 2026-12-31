@@ -5269,6 +5269,17 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+// ADR-20261228093500 §1: named volumes an app attaches read-only.
+type AppVolumeAttachment struct {
+	AppID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWafEmergencyExclusion struct {
 	AppID     pgtype.UUID
 	RuleID    string
@@ -8594,6 +8605,17 @@ type DeploymentVerificationQuery struct {
 	ClaimedAt    pgtype.Timestamptz
 	CompletedAt  pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+}
+
+// ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.
+type DeploymentVolumeAttachment struct {
+	DeploymentID pgtype.UUID
+	VolumeID     pgtype.UUID
+	AccountID    pgtype.UUID
+	VersionID    pgtype.UUID
+	MountPath    string
+	Position     int16
+	CreatedAt    pgtype.Timestamptz
 }
 
 type DevBridgeSession struct {
@@ -12851,6 +12873,21 @@ type JobRunObject struct {
 	LastModified pgtype.Timestamptz
 }
 
+// ADR-20261228093500 §4: the volume versions a job run reads or writes over.
+type JobRunVolumeAttachment struct {
+	RunID                pgtype.UUID
+	VolumeID             pgtype.UUID
+	AccountID            pgtype.UUID
+	Mode                 string
+	VersionID            pgtype.UUID
+	MountPath            string
+	Position             int16
+	PublishingInstanceID pgtype.UUID
+	OutputManifest       []byte
+	PublishedVersionID   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+}
+
 type JobTask struct {
 	RunID           pgtype.UUID
 	TaskIndex       int32
@@ -12893,6 +12930,18 @@ type JobTaskAttempt struct {
 	OutputManifest []byte
 	WorkDecision   []byte
 	OutcomeCode    string
+}
+
+// ADR-20261228093500 §4: named volumes a job attaches.
+type JobVolumeAttachment struct {
+	JobID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type LayerArtifactRetention struct {
@@ -23722,6 +23771,7 @@ type SandboxNamedVolume struct {
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
 	UnsavedWrites  bool
+	WriterJobRunID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -23739,6 +23789,7 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+	JobRunID      pgtype.UUID
 }
 
 type SandboxPipelineAppPolicy struct {
