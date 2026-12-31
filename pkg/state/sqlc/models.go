@@ -2423,6 +2423,8 @@ type AgentRunFanout struct {
 	CreatedAt          pgtype.Timestamptz
 	DecidedAt          pgtype.Timestamptz
 	WorkflowEvent      pgtype.Text
+	ChosenRunID        pgtype.UUID
+	ChosenAt           pgtype.Timestamptz
 }
 
 // ADR-20261224162000: the runs of a fan-out. A test run has the ordinal of the candidate it tests.
@@ -12087,6 +12089,18 @@ type IssueApplicationTriageActivity struct {
 	Reason       string
 }
 
+type IssueBrowserKey struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Environment    string
+	Name           string
+	PublicKey      string
+	AllowedOrigins []string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
 type IssueCompoundAlertReceipt struct {
 	AppID       pgtype.UUID
 	RuleKey     string
@@ -12126,12 +12140,14 @@ type IssueEvent struct {
 	HttpTimeBuckets          []byte
 	// End user digest copied from the request audit row that verified the tenant (ADR-20261209093623).
 	VerifiedSubjectDigest []byte
+	Browser               bool
 }
 
 type IssueEventUsage struct {
 	AppID         pgtype.UUID
 	RetainedCount int64
 	Initialized   bool
+	BrowserCount  int64
 }
 
 type IssueFrequencyAlertReceipt struct {
@@ -16920,6 +16936,19 @@ type OutboundAiAccessToken struct {
 	CreatedAt      pgtype.Timestamptz
 	LastUsedAt     pgtype.Timestamptz
 	RevokedAt      pgtype.Timestamptz
+}
+
+type OutboundAiAgentAllowanceLease struct {
+	LeaseID   pgtype.UUID
+	AccountID pgtype.UUID
+	UsageDate pgtype.Date
+	ExpiresAt pgtype.Timestamptz
+}
+
+type OutboundAiAgentAllowanceUsage struct {
+	AccountID    pgtype.UUID
+	UsageDate    pgtype.Date
+	RequestCount int64
 }
 
 type OutboundAiAgentTrial struct {
@@ -26041,6 +26070,38 @@ type WarmHint struct {
 	AppID     pgtype.UUID
 	NodeID    pgtype.UUID
 	WrittenAt pgtype.Timestamptz
+}
+
+type WebAgent struct {
+	AppID         pgtype.UUID
+	Hosted        bool
+	Revision      int64
+	Settings      []byte
+	PagesRevision int64
+	SiteUrl       string
+	SiteMore      bool
+	SiteReadAt    pgtype.Timestamptz
+	ReadsHour     pgtype.Timestamptz
+	Reads         int32
+	SeenRevision  pgtype.Int8
+	SeenAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type WebAgentPage struct {
+	AppID    pgtype.UUID
+	Position int32
+	Url      string
+	Title    string
+	Text     string
+}
+
+type WebAgentVersion struct {
+	AppID     pgtype.UUID
+	Revision  int64
+	Settings  []byte
+	CreatedAt pgtype.Timestamptz
 }
 
 type WebhookDelivery struct {

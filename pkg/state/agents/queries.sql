@@ -1096,6 +1096,26 @@ UPDATE agent_runs SET state=sqlc.arg(state)::text, outcome_code=sqlc.narg(outcom
   outcome_message=sqlc.narg(outcome_message)::text, finished_at=now(), updated_at=now()
  WHERE id=sqlc.arg(run_id)::text::uuid AND state='delivering';
 
+-- name: SupersedeReplacedFanoutDeliveries :exec
+-- What still waits of the candidates that are not the winner any more.
+UPDATE agent_deliveries d SET state='superseded', outcome_code='superseded', outcome_message='another winner was chosen', finished_at=now(), updated_at=now()
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND m.run_id<>sqlc.arg(chosen_run_id)::text::uuid
+  AND d.run_id=m.run_id AND d.state IN ('pending','reconciling');
+
+-- name: ReplacedFanoutDeliverySending :one
+SELECT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_deliveries d ON d.run_id=m.run_id
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND m.run_id<>sqlc.arg(chosen_run_id)::text::uuid
+  AND d.state='sending')::boolean;
+
+-- name: ClearAgentRunCancel :exec
+-- A candidate may succeed although its fan-out asked it to stop. Deliveries
+-- never start for a run with a cancel request.
+UPDATE agent_runs SET cancel_requested_at=NULL, updated_at=now() WHERE id=sqlc.arg(run_id)::text::uuid AND state='succeeded';
+
+-- name: DeleteAgentRunDeliveries :exec
+DELETE FROM agent_deliveries WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
 -- name: ListAgentRunDeliveries :many
 SELECT destination,state,attempts,external_url,outcome_code,outcome_message,body_truncated,finished_at FROM agent_deliveries
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid ORDER BY ordinal;
@@ -10394,7 +10414,7 @@ SELECT r.id::text AS id
  AND lower(r.github_repository)=lower(sqlc.arg(repository)::text) AND r.github_number=sqlc.arg(number)::bigint
  AND r.checkout_commit=sqlc.arg(commit)::text AND r.trigger NOT IN ('dev','test') AND r.finished_at IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-   WHERE m.run_id=r.id AND f.winner_run_id IS DISTINCT FROM r.id)
+   WHERE m.run_id=r.id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM r.id)
  ORDER BY r.finished_at DESC, r.id DESC LIMIT 1;
 
 -- name: InsertAgentRunContinuation :exec
@@ -10454,20 +10474,23 @@ ON CONFLICT (run_id) DO UPDATE SET status='not_kept', reason=excluded.reason, ch
 -- name: ExpireExtraAgentRunWorkspaces :exec
 -- Expires the account's oldest kept workspaces past what its plan holds.
 -- Of a fan-out's candidates only the winner's files count: a follow-up may
--- continue those.
+-- continue those. One a person chose is as new as the choice.
 UPDATE agent_run_workspaces w SET expires_at=now()
  WHERE w.run_id IN (
   SELECT k.run_id FROM agent_run_workspaces k
    WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.status='kept' AND k.expires_at > now()
     AND k.conversation_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
-      WHERE m.run_id=k.run_id AND f.winner_run_id IS DISTINCT FROM k.run_id)
-   ORDER BY k.created_at DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
+      WHERE m.run_id=k.run_id AND coalesce(f.chosen_run_id, f.winner_run_id) IS DISTINCT FROM k.run_id)
+   ORDER BY greatest(k.created_at, (SELECT f.chosen_at FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+      WHERE m.run_id=k.run_id)) DESC, k.run_id DESC OFFSET sqlc.arg(kept)::integer);
 
 -- name: ExpireFanoutWorkspaces :exec
--- A decided fan-out needs only the winner's files.
-UPDATE agent_run_workspaces w SET expires_at=now()
- FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
+-- A decided fan-out needs only the winner's files, and for a while those of the
+-- candidates a person may still choose.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND r.state='succeeded' AND sqlc.arg(choosable)::boolean
+    THEN least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) ELSE now() END
+ FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id JOIN agent_runs r ON r.id=m.run_id
  WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND w.run_id=m.run_id AND w.expires_at > now();
 
 -- name: ExpireFanoutCheckpoints :exec
@@ -10475,10 +10498,21 @@ UPDATE agent_run_checkpoints c SET expires_at=now()
  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id
  WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND f.winner_run_id IS DISTINCT FROM m.run_id AND c.run_id=m.run_id AND c.expires_at > now();
 
+-- name: KeepChosenFanoutWorkspace :exec
+-- Files that expired stay expired: they may be deleted already.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN w.run_id=sqlc.arg(chosen_run_id)::text::uuid
+    THEN greatest(w.expires_at, w.created_at+make_interval(days=>sqlc.arg(retention_days)::integer))
+    ELSE least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) END
+ FROM agent_run_fanout_members m
+ WHERE m.fanout_run_id=sqlc.arg(fanout_run_id)::text::uuid AND m.role='candidate' AND w.run_id=m.run_id AND w.status='kept' AND w.expires_at > now();
+
 -- name: ExpireLateFanoutWorkspace :exec
--- The same for a candidate that ended after the decision.
-UPDATE agent_run_workspaces w SET expires_at=now()
+-- The same for a candidate that ends after the decision, in the transaction
+-- that ends it: its row does not say yet how.
+UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND sqlc.arg(succeeded)::boolean AND p.state<>'cancelled'
+    THEN least(w.expires_at, now()+make_interval(hours=>sqlc.arg(loser_hours)::integer)) ELSE now() END
  FROM agent_run_fanout_members m JOIN agent_run_fanouts f ON f.run_id=m.fanout_run_id AND f.decided_at IS NOT NULL
+  JOIN agent_runs p ON p.id=f.run_id
  WHERE m.run_id=sqlc.arg(run_id)::text::uuid AND w.run_id=m.run_id AND w.expires_at > now();
 
 -- name: ListExpiredAgentRunWorkspaces :many
@@ -10526,7 +10560,8 @@ UPDATE agent_run_checkpoints SET status='kept'
 
 -- name: ExpireExtraAgentRunCheckpoints :exec
 -- Expires the checkpoints of all but the account's newest runs that have any.
--- Those of a fan-out's candidates count as their workspaces do.
+-- Of a fan-out's candidates those of the winner it picked count: the others'
+-- expired with the decision, also when a person chose one of them since.
 UPDATE agent_run_checkpoints c SET expires_at=now()
  WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.expires_at > now() AND c.run_id IN (
   SELECT k.run_id FROM agent_run_checkpoints k
@@ -10650,7 +10685,7 @@ SELECT fanout_run_id::text AS fanout_run_id, role, ordinal FROM agent_run_fanout
 
 -- name: GetAgentRunFanout :one
 SELECT spec, coalesce(winner_run_id::text, '')::text AS winner_run_id, coalesce(picked_by, '')::text AS picked_by,
-  coalesce(reason, '')::text AS reason
+  coalesce(reason, '')::text AS reason, coalesce(chosen_run_id::text, '')::text AS chosen_run_id
  FROM agent_run_fanouts WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: ListOpenAgentRunFanouts :many
@@ -10707,6 +10742,17 @@ UPDATE agent_run_fanout_members SET verdict=sqlc.arg(verdict)::text, reason=sqlc
 UPDATE agent_run_fanouts SET winner_run_id=sqlc.narg(winner_run_id)::text::uuid, picked_by=sqlc.narg(picked_by)::text,
   reason=sqlc.narg(reason)::text, decided_at=now()
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND decided_at IS NULL;
+
+-- name: ChooseAgentRunFanoutWinner :exec
+-- Choosing the winner the fan-out had takes the choice back.
+UPDATE agent_run_fanouts SET chosen_run_id=nullif(sqlc.arg(chosen_run_id)::text::uuid, winner_run_id), chosen_at=now()
+ WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: CopyAgentRunOutputs :execrows
+INSERT INTO agent_run_outputs (run_id, account_id, result, files, log_tail, log_truncated)
+SELECT sqlc.arg(run_id)::text::uuid, o.account_id, o.result, o.files, o.log_tail, o.log_truncated
+ FROM agent_run_outputs o WHERE o.run_id=sqlc.arg(from_run_id)::text::uuid
+ON CONFLICT (run_id) DO UPDATE SET result=excluded.result, files=excluded.files, log_tail=excluded.log_tail, log_truncated=excluded.log_truncated;
 
 -- name: EnterAgentRunFanoutDelivering :execrows
 UPDATE agent_runs SET state='delivering', exit_code=sqlc.narg(exit_code)::integer, updated_at=now()

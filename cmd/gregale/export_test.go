@@ -801,6 +801,7 @@ var CmdAdd = cmdAdd
 
 var (
 	CmdWebAgents       = cmdWebAgents
+	AddAIEnv           = addAIEnv
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
 	ReadWebAgentSite   = &readWebAgentSite
