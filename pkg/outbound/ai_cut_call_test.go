@@ -19,7 +19,9 @@ import (
 
 const cutText = "word word word word word word " // 30 bytes, 10 tokens by the estimate
 
-func cutEvents(events ...string) string { return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n" }
+func cutEvents(events ...string) string {
+	return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n"
+}
 
 func repeatEvent(event string, n int) string { return strings.Repeat(cutEvents(event), n) }
 
