@@ -714,6 +714,47 @@ syncing. The repository is found without the `git` binary; the two settings
 need it, and without it have their defaults. A sync of a directory outside any
 repository reads the same files as before.
 
+### Tracked files, resets and subdirectories (amendment 24, owner 2026-12-30)
+
+- **Tracked files sync.** A file added with `git add -f` was skipped, so the
+  sandbox's checkout showed it as deleted and an agent's `git commit -a`
+  deleted it in the branch that came back. The CLI now lists the tracked files
+  its matcher skips (`git ls-files`) and appends lines that keep exactly those
+  (`Matcher.KeepTracked`), after all others. The lines use the grammar guests
+  already read. A file `.gregaleignore` names stays out, also when that
+  `.gregaleignore` stands in a skipped directory. Over 4,096 lines the
+  files stay out as before and the first sync says so. The SDKs do not do this:
+  they sync no Git state. The record names these files (`tracked`), so one
+  removed with `git rm` is deleted in the sandbox too, although no rule keeps it
+  any more; one that only left the index becomes an ignored file.
+- **A reset to an older commit** left the sandbox ahead, with an error about an
+  empty bundle. Nothing is sent now; HEAD moves back, and a commit older than
+  the sandbox's shallow history is fetched from origin.
+- **Subdirectories.** `--commits` in one is refused with the directory to sync
+  instead, as it is outside a repository. Without it the report says that the
+  sandbox has no history.
+
+### Syncs that could not finish (amendment 25, owner 2026-12-30)
+
+- **A rename to the same name.** `Foo.txt` to `foo.txt` in the sandbox, or the
+  same accent written another way, met its own old file on macOS and was a
+  conflict no policy could clear. An apply now sees that the file it finds is
+  the one it deletes under the old name (all SDKs). Two files the local file
+  system cannot hold apart are named in an error. A directory renamed that way
+  takes its new name although files a sync skips keep it from being pruned.
+- **A moved directory.** The record is keyed by the local path. A sync without
+  one now takes the record of the same session and sandbox directory whose own
+  directory is gone and was this one: `local_id` holds the inode and, on macOS,
+  the creation time. Linux can reuse an inode, so there most of the files must
+  be here as recorded. A file missing here gets no base, so it comes back
+  instead of being deleted there. The old record is removed, so a directory
+  moved back does not start from it. The SDKs do not look for a moved
+  directory, but keep `local_id` in the record.
+- **Unreadable files** are left out on both sides and named, instead of failing
+  the sync (`skipped` in `--json`; CLI only). Files whose name holds a line
+  break or is not UTF-8 were already left out; they are named now too. A watch
+  syncs an unreadable file or directory once it can be read.
+
 ### Tool surfaces (slice 5b)
 
 `gregale_sync_sandbox_workspace` in the management MCP server runs the

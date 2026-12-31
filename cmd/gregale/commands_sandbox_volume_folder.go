@@ -186,3 +186,12 @@ func sendSandboxVolumeSync(ctx context.Context, client *Client, session api.Sand
 }
 
 var errVolumeUploadFolderFlags = errors.New("--delete goes with a folder: it removes the files the folder does not have")
+
+// scanSandboxVolumeFolder reads the folder of a volume upload. All of it is
+// data: no ignore file counts, and a file that cannot be read fails the upload
+// rather than stay out of the version.
+func scanSandboxVolumeFolder(ctx context.Context, root *os.Root, matcher *wsync.Matcher, hashes *wsync.FileCache, maxBytes int64) (wsync.ScanResult, error) {
+	hashes.Begin()
+	return wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, Cache: hashes, Dirs: true,
+		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: maxBytes}})
+}

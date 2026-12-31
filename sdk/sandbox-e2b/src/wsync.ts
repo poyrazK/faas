@@ -1126,6 +1126,63 @@ async function linkClimbsThroughLink(root: string, rel: string, target: string, 
   return false;
 }
 
+/**
+ * The name the filesystem holds the existing rel under, which is another one
+ * where letter case or the way an accent is written does not tell names apart
+ * (macOS and Windows by default).
+ */
+async function heldName(root: string, rel: string): Promise<string> {
+  let held = '';
+  for (const part of rel.split('/')) {
+    const name = await heldPart(path.join(root, held), part);
+    held = held ? `${held}/${name}` : name;
+  }
+  return held;
+}
+
+const alike = (name: string) => name.normalize('NFC').toLowerCase();
+
+/** heldName for the entry part of dir. Two entries can be one file (hard links), so the name must be alike too. */
+async function heldPart(dir: string, part: string): Promise<string> {
+  const names = await fsp.readdir(dir);
+  if (names.includes(part)) return part;
+  const want = await fsp.lstat(path.join(dir, part));
+  for (const other of names) {
+    if (alike(other) !== alike(part)) continue;
+    const st = await fsp.lstat(path.join(dir, other)).catch(() => undefined);
+    if (st && st.ino === want.ino && st.dev === want.dev) return other;
+  }
+  return part;
+}
+
+/**
+ * Gives a directory whose files the pull moves to the same name in another
+ * letter case that name. The deletes leave it when it also holds files a sync
+ * skips, and the files would land in it under its old name, which the next
+ * sync would take for a rename back.
+ */
+async function renameHeldDirs(root: string, staging: string, dests: string[], deleted: Set<string>): Promise<void> {
+  const left = new Set<string>();
+  for (const p of deleted) for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) left.add(p.slice(0, i));
+  if (left.size === 0 || !(await caseInsensitive(staging))) return;
+  const was = new Map<string, string>([['', '']]); // the name each directory seen had
+  for (const dest of dests) {
+    let at = '';
+    for (const part of dest.split('/').slice(0, -1)) {
+      const next = at ? `${at}/${part}` : part;
+      if (!was.has(next)) {
+        const full = path.join(root, next);
+        if (!(await fsp.lstat(full).catch(() => undefined))?.isDirectory()) break;
+        const held = await heldPart(path.join(root, at), part);
+        const old = was.get(at) ? `${was.get(at)}/${held}` : held;
+        if (held !== part && left.has(old)) await fsp.rename(path.join(root, at, held), full);
+        was.set(next, old);
+      }
+      at = next;
+    }
+  }
+}
+
 /** Whether the filesystem holding dir opens a name in another letter case as the same file. */
 async function caseInsensitive(dir: string): Promise<boolean> {
   const probe = path.join(dir, 'case-probe');
@@ -1238,7 +1295,16 @@ export async function applyPull(
     const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
-      const held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      let held = await currentEntry(path.join(root, ...s.dest.split('/')), s.dest);
+      if (held && held !== 'dir' && !args.force && (args.expect.get(s.dest) ?? ABSENT) === ABSENT) {
+        const name = await heldName(root, s.dest);
+        if (name !== s.dest && !deleted.has(name)) {
+          throw new Error(`${name} and ${s.dest} have names this filesystem cannot hold apart (letter case or accents); rename one`);
+        }
+        // A rename to another letter case: the file found here is the one
+        // this pull deletes under its old name.
+        if (name !== s.dest) held = undefined;
+      }
       let cur = held === 'dir' ? held : version(held);
       const now = streamOpVersion(s.op);
       if (held && held !== 'dir' && cur !== now) replaced.push({ ...held, now });
@@ -1271,6 +1337,7 @@ export async function applyPull(
     }
     // What is left of a directory a file replaces is empty directories.
     for (const d of emptied) await removeEmptyTree(path.join(root, ...d.split('/')));
+    await renameHeldDirs(root, staging, staged.map((s) => s.dest), deleted);
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });
@@ -1306,7 +1373,7 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; synced_at_ms?: number };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1328,10 +1395,12 @@ export async function loadBase(file: string, sandboxId: string, local: string, r
   }
 }
 
-export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'synced_at_ms'>): Promise<void> {
+/** Saves the pair's record. local_id, by which the CLI knows a directory that was moved, is kept from the one before. */
+export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'local_id' | 'synced_at_ms'>): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
-  const body: BaseFile = { version: 1, ...b, synced_at_ms: Date.now() };
+  const localId = await fsp.readFile(file, 'utf8').then((s) => (JSON.parse(s) as BaseFile).local_id, () => undefined).catch(() => undefined);
+  const body: BaseFile = { version: 1, ...b, ...(typeof localId === 'string' ? { local_id: localId } : {}), synced_at_ms: Date.now() };
   if (!body.git_head) delete body.git_head;
   if (!body.dirs?.length) delete body.dirs;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });
