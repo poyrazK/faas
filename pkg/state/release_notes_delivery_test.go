@@ -162,6 +162,9 @@ func TestReleaseNotesDelivery(t *testing.T) {
 			if done := claim(time.Now().UTC().Add(time.Second)); len(done) != 1 || done[split].Attempts != 1 {
 				t.Fatalf("a split that reached 100%% = %+v", done)
 			}
+			if err := s.SkipReleaseNotesSend(ctx, state.ReleaseNotesSend{DeploymentID: split, Attempts: 1}, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
 			canary := staged(state.Deployment{ImageDigest: "sha256:r", TrafficPercent: 10, CanaryPreset: "custom", CanaryTotalSteps: 2, CanaryStages: json.RawMessage(`[10,100]`)})
 			again()
 			if early := claim(time.Now().UTC().Add(time.Second)); len(early) != 0 {
@@ -173,6 +176,9 @@ func TestReleaseNotesDelivery(t *testing.T) {
 			}
 			if done := claim(time.Now().UTC().Add(time.Second)); len(done) != 1 || done[canary].Attempts != 1 {
 				t.Fatalf("a completed canary = %+v", done)
+			}
+			if err := s.SkipReleaseNotesSend(ctx, state.ReleaseNotesSend{DeploymentID: canary, Attempts: 1}, time.Now().UTC()); err != nil {
+				t.Fatal(err)
 			}
 			if err := s.DeleteReleaseNotesDelivery(ctx, app.ID); err != nil {
 				t.Fatal(err)
