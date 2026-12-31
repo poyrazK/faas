@@ -1010,6 +1010,8 @@ type AgentConversationMessage struct {
 	ErrorCode      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
 	Question       []byte
+	Replaces       pgtype.Int8
+	ReplacedBy     pgtype.Int8
 }
 
 // ADR-20261224213000 §10: short-lived tokens a web page uses to talk in one conversation.
