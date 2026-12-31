@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,11 +13,12 @@ import (
 // (the image's own runs): a nil one reached the not-null column as NULL and
 // the create failed (prod hunt r147).
 func testJobWithoutCommand(t *testing.T, fx *Fixture) {
-	scheduler, ok := fx.Store.(interface {
+	quota, ok := fx.Store.(interface {
+		JobCreateIfUnderQuota(ctx context.Context, accountID, name, kind, imageRef string, command []string, ramMB, taskTimeoutSec, maxParallelism, retryMax int, envOverrides json.RawMessage, limit int) (state.Job, error)
 		JobCreateScheduledIfUnderQuota(context.Context, state.Job, int) (state.Job, error)
 	})
 	if !ok {
-		t.Fatal("store does not implement scheduled job creation")
+		t.Fatal("store does not implement job creation under a quota")
 	}
 	const image = "ghcr.io/onebox-faas/conformance:latest"
 	name := func() string { return "no-command-" + uuid.NewString()[:8] }
@@ -26,10 +28,10 @@ func testJobWithoutCommand(t *testing.T, fx *Fixture) {
 			return fx.Store.JobCreate(fx.Ctx, fx.Account.ID, name(), "batch", image, nil, 128, 60, 1, 0, nil)
 		},
 		"JobCreateIfUnderQuota": func() (state.Job, error) {
-			return fx.Store.JobCreateIfUnderQuota(fx.Ctx, fx.Account.ID, name(), "batch", image, nil, 128, 60, 1, 0, nil, limit)
+			return quota.JobCreateIfUnderQuota(fx.Ctx, fx.Account.ID, name(), "batch", image, nil, 128, 60, 1, 0, nil, limit)
 		},
 		"JobCreateScheduledIfUnderQuota": func() (state.Job, error) {
-			return scheduler.JobCreateScheduledIfUnderQuota(fx.Ctx, state.Job{AccountID: fx.Account.ID, Name: name(), Kind: "batch", ImageRef: image,
+			return quota.JobCreateScheduledIfUnderQuota(fx.Ctx, state.Job{AccountID: fx.Account.ID, Name: name(), Kind: "batch", ImageRef: image,
 				RAMMB: 128, TaskTimeoutS: 60, MaxParallelism: 1, CronSchedule: "0 3 * * *", CronTimezone: "UTC"}, limit)
 		},
 	} {

@@ -66,14 +66,14 @@ func previewAppDeletion(ctx context.Context, client *Client, slug string) (destr
 		p.Resources = append(p.Resources, previewResource(dep))
 	}
 	// The server refuses to delete an app that still owns buckets, so the
-	// preview names them. Buckets another app granted are not this app's.
+	// preview names them. The listing holds only buckets the app owns.
 	buckets, err := client.ListObjectBuckets(ctx, slug)
 	if err != nil && !isNotFound(err) {
 		p.Note += " Buckets could not be listed, so any bucket the app owns is missing here."
 	}
 	owned := 0
 	for _, bucket := range buckets.Items {
-		if bucket.State == "deleted" || (bucket.AppID != "" && bucket.AppID != app.ID) {
+		if bucket.State == "deleted" {
 			continue
 		}
 		owned++
