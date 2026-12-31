@@ -128,7 +128,9 @@ func (s *server) failConfigGuard(ctx context.Context, store state.ConfigRevision
 }
 
 // judgeConfigGuardBoots judges a change by the live deployment's failed
-// boots. Another deployment's boots are its own release's evidence.
+// boots. Another deployment's boots are its own release's evidence, and so are
+// those of a deployment that went live after the guard opened: it has no baseline,
+// and its release may be what broke it.
 func (s *server) judgeConfigGuardBoots(ctx context.Context, g state.ConfigGuard, now time.Time) (configguard.Decision, bool, error) {
 	boots, ok := s.store.(state.FailureAlertDetailer)
 	if !ok {
@@ -148,7 +150,9 @@ func (s *server) judgeConfigGuardBoots(ctx context.Context, g state.ConfigGuard,
 		if err != nil {
 			return configguard.Decision{}, false, fmt.Errorf("read guarded deployment: %w", err)
 		}
-		live[deployment.ID] = true
+		if !deploymentLiveAfter(deployment, g.OpenedAt) {
+			live[deployment.ID] = true
+		}
 	}
 	count := func(since, until time.Time) (int, error) {
 		rows, err := boots.ListAppBootFailures(ctx, g.AppID, since, until, configGuardBootRows)
@@ -173,6 +177,13 @@ func (s *server) judgeConfigGuardBoots(ctx context.Context, g state.ConfigGuard,
 	}
 	decision, failed := configguard.JudgeBoots(before, after)
 	return decision, failed, nil
+}
+
+// deploymentLiveAfter reports whether d was created, finished its rollout or
+// was promoted after at.
+func deploymentLiveAfter(d state.Deployment, at time.Time) bool {
+	return d.CreatedAt.After(at) || d.RolloutCompletedAt != nil && d.RolloutCompletedAt.After(at) ||
+		d.PromotedAt != nil && d.PromotedAt.After(at)
 }
 
 func (s *server) closeConfigGuard(ctx context.Context, store state.ConfigRevisionStore, g state.ConfigGuard, status string, decision configguard.Decision, now time.Time) error {

@@ -677,20 +677,21 @@ func compareBucketSyncRemote(row *bucketSyncPreflightEntry, observed *bucketSync
 	}
 }
 
-// Current-object restores need a checksum-enabled, ETag-bound read. The
+// Current-object restores need an ETag-bound read, checksum-enabled where the
+// storage offers it. The
 // multipart planner also requires this capability. Version-pinned reads use
 // their own selector, and verified local stages bypass remote checks.
 func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferClient, plan bucketSyncPlan, rows []bucketSyncPreflightEntry) *bucketSyncPreflightReadCapability {
-	needsVerifiedRead := false
+	var probe *bucketSyncPreflightEntry
 	for i := range rows {
 		row := &rows[i]
 		if row.Expected.VersionID == "" && (row.Status == "ready" && row.Observed != nil ||
 			row.Status == "insufficient_space" || row.Status == "space_unverified") {
-			needsVerifiedRead = true
+			probe = row
 			break
 		}
 	}
-	if !needsVerifiedRead {
+	if probe == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, bucketSyncPreflightTimeout)
@@ -709,9 +710,19 @@ func checkBucketSyncReadCapability(ctx context.Context, client bucketTransferCli
 		case catalog.Items[index].VerifiedDownloadSHA256:
 			return &bucketSyncPreflightReadCapability{Status: "supported"}
 		default:
-			return &bucketSyncPreflightReadCapability{
-				Status: "supported",
-				Detail: "this bucket's storage serves no SHA-256 checksums; downloads are checked by ETag and size",
+			// The pull falls back to a read selected by the planned ETag. Some
+			// storage refuses to sign that too; signing reads no data.
+			_, err := signBucketDownload(ctx, client, bucketTransferOptions{app: plan.App, bucket: plan.Bucket},
+				api.ObjectSignRequest{Method: http.MethodGet, Key: probe.Key, IfMatch: probe.Expected.ETag})
+			switch {
+			case err == nil:
+				return &bucketSyncPreflightReadCapability{
+					Status: "supported",
+					Detail: "this bucket's storage serves no SHA-256 checksums; downloads are checked by ETag and size",
+				}
+			case objectStorageUnsupported(err):
+				result.Status = "read_unsupported"
+				result.Detail = "the planned bucket's storage serves neither checksum-enabled nor ETag-bound reads, which current-object restores need"
 			}
 		}
 	}

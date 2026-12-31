@@ -199,11 +199,13 @@ func TestBucketSyncPreflightReadCapability(t *testing.T) {
 	for _, tc := range []struct {
 		name, want, capability string
 		verified, noSpace      bool
-		catalog                int
+		catalog, sign          int
 	}{
 		{name: "verified reads available", verified: true, want: "ready", capability: "supported"},
 		{name: "bucket without provider checksums", want: "ready", capability: "supported"},
 		{name: "bucket without provider checksums and insufficient space", noSpace: true, want: "insufficient_space", capability: "supported"},
+		{name: "bucket without checksums or ETag-bound reads", sign: http.StatusNotImplemented, want: "read_unsupported", capability: "read_unsupported"},
+		{name: "ETag-bound read not confirmed", sign: http.StatusInternalServerError, want: "unverified", capability: "unverified"},
 		{name: "catalog unavailable", catalog: http.StatusServiceUnavailable, want: "unverified", capability: "unverified"},
 		{name: "bucket absent from catalog", catalog: http.StatusNotFound, want: "unverified", capability: "unverified"},
 	} {
@@ -246,6 +248,20 @@ func TestBucketSyncPreflightReadCapability(t *testing.T) {
 						})
 					}
 					_ = json.NewEncoder(w).Encode(response)
+				case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/demo/buckets/"+bucket+"/signed-url" && !tc.verified:
+					var request api.ObjectSignRequest
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.IfMatch != etag || request.ChecksumMode != "" {
+						t.Errorf("unexpected read probe %+v (%v)", request, err)
+					}
+					switch tc.sign {
+					case 0:
+						_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{URL: "https://objects.example/first", Method: request.Method,
+							Headers: map[string]string{"If-Match": etag}, ExpiresAt: time.Now().Add(time.Minute)})
+					case http.StatusNotImplemented:
+						api.WriteProblem(w, api.NewProblem(tc.sign, "object_storage_unsupported", "", ""))
+					default:
+						api.WriteProblem(w, api.NewProblem(tc.sign, "internal", "", ""))
+					}
 				default:
 					t.Errorf("unexpected preflight request %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)

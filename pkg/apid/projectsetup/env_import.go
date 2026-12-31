@@ -290,13 +290,20 @@ var hostKeyParts = []string{
 	"NODE", "NODES", "PEER", "PEERS", "UPSTREAM", "TARGET", "SERVICE", "BACKEND", "PROXY", "MASTER", "PRIMARY", "REPLICA",
 }
 
+// hostKeySuffixes end a key part that runs the service and the word together:
+// PGHOST, MYSQLHOST, DATABASEURL.
+var hostKeySuffixes = []string{"HOST", "HOSTNAME", "ADDR", "URL"}
+
 // namesHost reports whether a bare word that is also a service's name is that
 // service's address under key. CACHE_DRIVER=redis beside a redis service is a
 // choice, not an address, and the app needs it (prod hunt r149).
 func namesHost(key, service string) bool {
 	key = strings.ToUpper(key)
 	return strings.EqualFold(key, strings.ReplaceAll(service, "-", "_")) ||
-		slices.ContainsFunc(strings.Split(key, "_"), func(part string) bool { return slices.Contains(hostKeyParts, part) })
+		slices.ContainsFunc(strings.Split(key, "_"), func(part string) bool {
+			return slices.Contains(hostKeyParts, part) ||
+				slices.ContainsFunc(hostKeySuffixes, func(suffix string) bool { return strings.HasSuffix(part, suffix) })
+		})
 }
 
 // composeLiteral is a Compose value with its `$$` escapes read as `$`. ok is

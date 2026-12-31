@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -299,18 +300,33 @@ func TestConfigGuardRestoresAChangeThatStopsTheAppStarting(t *testing.T) {
 		name          string
 		before, after int
 		otherRelease  bool
+		laterRelease  bool
 		want          string
 	}{
 		{name: "restart crashed", after: 2, want: state.ConfigGuardRestored},
 		{name: "one failure may be a node fault", after: 1, want: state.ConfigGuardWatching},
 		{name: "app was already failing to boot", before: 1, after: 3, want: state.ConfigGuardWatching},
 		{name: "another release's boots", after: 3, otherRelease: true, want: state.ConfigGuardWatching},
+		{name: "a release after the change", after: 3, laterRelease: true, want: state.ConfigGuardWatching},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newConfigGuardFixture(t, "cfg-boot", true)
 			ctx := context.Background()
 			f.write(http.MethodPut, "/env/MODE?guard=false", api.PutAppEnvRequest{Value: "good"}, http.StatusOK)
 			f.write(http.MethodPut, "/env/MODE", api.PutAppEnvRequest{Value: "bad"}, http.StatusOK)
+			if tc.laterRelease {
+				next, err := (*f.e.Store()).CreateDeployment(ctx, state.Deployment{AppID: f.app.ID, Kind: state.DeploymentKindImage,
+					ImageDigest: "sha256:" + strings.Repeat("b", 64), Status: state.DeployBuilding, CreatedAt: time.Now().UTC()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := (*f.e.Store()).SetDeploymentRootfs(ctx, next.ID, "/srv/fc/apps/next.ext4", "apps/next.ext4", 1); err != nil {
+					t.Fatal(err)
+				}
+				if err := (*f.e.Store()).MarkDeploymentLive(ctx, next.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			live, err := (*f.e.Store()).LiveDeploymentForScope(ctx, f.app.ID, "default")
 			if err != nil {
 				t.Fatal(err)

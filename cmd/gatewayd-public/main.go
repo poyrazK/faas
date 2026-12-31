@@ -1025,14 +1025,21 @@ func installPublicStaticRoutes(mux *http.ServeMux, platformDomain string, tenant
 // and broke clients that do not follow one on POST (prod hunt r166). Every
 // check on this edge therefore still sees the cleaned path. Platform hosts
 // keep the redirect.
+//
+// Only the escaped path is cleaned, as the mux's redirect did: an encoded
+// dot segment or slash stays as sent, for the WAF's traversal signatures and
+// for bucket keys that hold "//".
 func normalizeAppPaths(next http.Handler, platformDomain string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL != nil && r.Method != http.MethodConnect && !apid.IsPlatformHost(r.Host, platformDomain) {
-			if normalized := api.NormalizeEdgeRequestPath(r.URL.Path); normalized != r.URL.Path {
-				clone, target := *r, *r.URL
-				target.Path, target.RawPath = normalized, ""
-				clone.URL = &target
-				r = &clone
+			escaped := r.URL.EscapedPath()
+			if cleaned := api.NormalizeEdgeRequestPath(escaped); cleaned != escaped {
+				if path, err := url.PathUnescape(cleaned); err == nil {
+					clone, target := *r, *r.URL
+					target.Path, target.RawPath = path, cleaned
+					clone.URL = &target
+					r = &clone
+				}
 			}
 		}
 		next.ServeHTTP(w, r)

@@ -39,6 +39,7 @@ func TestPlanEnvImportKeepsChoicesAndEscapedDollars(t *testing.T) {
 	env := reposcan.ComposeEnv{Import: true, Services: map[string]map[string]*string{
 		"web": {
 			"CACHE_DRIVER": value("cache"), "CACHE_HOST": value("cache"), "CACHE": value("cache"), "CACHE_ADDR": value("cache:6379"),
+			"PGHOST": value("cache"), "CACHEURL": value("cache"),
 			"PRICE": value("$$5"), "GREETING": value("hi ${NAME}"), "MIXED": value("$$5 $NAME"),
 		}, "cache": {},
 	}}
@@ -47,6 +48,7 @@ func TestPlanEnvImportKeepsChoicesAndEscapedDollars(t *testing.T) {
 		t.Fatalf("imported %v, want %v", got.Values, want)
 	}
 	want := map[string]string{"CACHE_HOST": EnvSkipServiceAddress, "CACHE": EnvSkipServiceAddress, "CACHE_ADDR": EnvSkipServiceAddress,
+		"PGHOST": EnvSkipServiceAddress, "CACHEURL": EnvSkipServiceAddress,
 		"GREETING": EnvSkipInterpolated, "MIXED": EnvSkipInterpolated}
 	if !maps.Equal(got.Skipped, want) {
 		t.Fatalf("skipped %v, want %v", got.Skipped, want)

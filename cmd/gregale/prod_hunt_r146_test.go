@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -286,5 +287,50 @@ func TestPostgresScriptLostConnectionSaysWhatMayHaveRun(t *testing.T) {
 	refused := &pgconn.PgError{Code: "23505", Message: "duplicate key"}
 	if err := postgresSQLError(refused, postgresSQLOptions{write: true}); strings.Contains(err.Error(), "may have run") {
 		t.Errorf("a refused statement is not a lost connection: %v", err)
+	}
+}
+
+// r155: the binding is read with the runtime base's debug tools, and with the
+// image's own printenv where the deployment's base predates them.
+func TestReadAppTaskEnvFallsBackToTheImagesPrintenv(t *testing.T) {
+	var commands [][]string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/apps/demo/tasks", func(w http.ResponseWriter, r *http.Request) {
+		var request api.CreateAppTaskRequest
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		commands = append(commands, request.Command)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(api.AppTaskResponse{ID: "t1", Status: api.AppTaskStatusQueued, Interactive: true,
+			Attach: &api.AppTaskAttachInfo{Token: "tok", Path: api.AppTaskAttachPath("demo", "t1"), Subprotocol: api.AppTaskAttachSubprotocol}})
+	})
+	mux.HandleFunc("GET /v1/apps/demo/tasks/t1/attach", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{Subprotocols: []string{api.AppTaskAttachSubprotocol}}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		exit := 126
+		terminal := api.AppTaskAttachTerminalMessage{Status: api.AppTaskStatusFailed, ExitCode: &exit,
+			Failure: &api.AppTaskFailure{Code: "debug_tools_unavailable", Message: "no debug tools"}}
+		if len(commands) == 2 {
+			_ = conn.WriteMessage(websocket.BinaryMessage, append([]byte{api.AppTaskAttachStdout}, "postgres://db\n"...))
+			exit = 0
+			terminal.Status, terminal.Failure = api.AppTaskStatusSucceeded, nil
+		}
+		raw, err := api.EncodeAppTaskAttachTerminal(terminal)
+		if err != nil {
+			t.Error(err)
+		}
+		_ = conn.WriteMessage(websocket.BinaryMessage, raw)
+		_, _, _ = conn.ReadMessage()
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	value, err := readAppTaskEnv(t.Context(), api.NewClient(server.URL, "token"), "demo", "DATABASE_URL", 10*time.Second)
+	if err != nil || value != "postgres://db" {
+		t.Fatalf("value %q, %v", value, err)
+	}
+	if want := [][]string{{api.AppTaskDebugCommand, "printenv", "DATABASE_URL"}, {"printenv", "DATABASE_URL"}}; !reflect.DeepEqual(commands, want) {
+		t.Fatalf("commands %q, want %q", commands, want)
 	}
 }

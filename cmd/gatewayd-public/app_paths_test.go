@@ -36,3 +36,28 @@ func TestNormalizeAppPathsAvoidsTheMuxRedirect(t *testing.T) {
 		}
 	}
 }
+
+// An encoded traversal or an encoded double slash reaches the gateway as the
+// client sent it, also when the rest of the path needed cleaning.
+func TestNormalizeAppPathsKeepsEncodedSegments(t *testing.T) {
+	var seen string
+	mux := http.NewServeMux()
+	mux.Handle("/", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.URL.EscapedPath() }))
+	h := normalizeAppPaths(mux, "gregale.example")
+	for target, want := range map[string]string{
+		"/static/%2e%2e/%2e%2e/etc/passwd": "/static/%2e%2e/%2e%2e/etc/passwd",
+		"/static/..%2f..%2fetc/passwd":     "/static/..%2f..%2fetc/passwd",
+		"/files/a%2F%2Fb.png":              "/files/a%2F%2Fb.png",
+		"/files//a%2F%2Fb.png":             "/files/a%2F%2Fb.png",
+		"/a//%2e%2e/b":                     "/a/%2e%2e/b",
+		"/a%20b//c":                        "/a%20b/c",
+		"/a/../b":                          "/b",
+	} {
+		seen = ""
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://shop.gregale.example"+target, nil))
+		if rec.Code != http.StatusOK || seen != want {
+			t.Errorf("%s: %d seen %q, want %q", target, rec.Code, seen, want)
+		}
+	}
+}
