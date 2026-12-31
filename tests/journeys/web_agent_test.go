@@ -272,9 +272,9 @@ func (j *webAgentJourney) released(t *testing.T) {
 func (j *webAgentJourney) tests(t *testing.T) {
 	j.released(t)
 	before := str(j.config(t), "greeting")
-	j.tg.ok(t, time.Minute, "agent", "tests", "add", "Do you ship abroad?", "--expect", "Yes, to all of Europe", "--path", j.dir)
-	j.tg.ok(t, time.Minute, "agent", "tests", "add", "Where are you?", "--path", j.dir)
-	r := j.tg.run(t, 5*time.Minute, "agent", "tests", "run", "--greeting", "Never published", "--publish", "--path", j.dir)
+	j.tg.ok(t, time.Minute, "agent", "checks", "create", "Do you ship abroad?", "--expect", "Yes, to all of Europe", "--path", j.dir)
+	j.tg.ok(t, time.Minute, "agent", "checks", "create", "Where are you?", "--path", j.dir)
+	r := j.tg.run(t, 5*time.Minute, "agent", "checks", "run", "--greeting", "Never published", "--publish", "--path", j.dir)
 	run := object(t, r.stdout)
 	results, _ := field(run, "results").([]any)
 	if r.exit != 1 || str(run, "state") != "error" || len(results) != 2 {
@@ -288,7 +288,7 @@ func (j *webAgentJourney) tests(t *testing.T) {
 	if got := str(j.config(t), "greeting"); got != before {
 		t.Errorf("visitors get %q, which was not tested", got)
 	}
-	j.tg.ok(t, time.Minute, "agent", "tests", "remove", "2", "--path", j.dir)
+	j.tg.ok(t, time.Minute, "agent", "checks", "delete", "2", "--path", j.dir)
 }
 
 // liveSettings changes the running agent, then takes the change back.

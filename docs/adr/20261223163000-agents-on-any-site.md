@@ -478,7 +478,7 @@ ChatGPT or Cursor can do the whole setup for their user.
    starter. Internal capability `web-agents`, released to nobody. The dashboard
    screen belongs to the frontend.
 
-12. **Tests and assistants** (built, decisions 16 and 17): `gregale agent tests`,
+12. **Tests and assistants** (built, decisions 16 and 17): `gregale agent checks`,
    the runs in the starter, the `web-agents` MCP toolset and the key page.
    Internal capability `web-agents`.
 

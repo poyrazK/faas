@@ -1,6 +1,6 @@
 package main
 
-// `gregale agent tests` (dispatched as `web-agents tests`; ADR-20261223163000
+// `gregale agent checks` (dispatched as `web-agents tests`; ADR-20261223163000
 // decision 16): ask the agent your own questions with changed settings before
 // visitors get them.
 
@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	webAgentTestsUsage    = "usage: gregale agent tests <list|add|remove|run|get> [args]"
-	webAgentTestsAddUsage = "usage: gregale agent tests create <question> [--expect TEXT] [--app NAME|--path DIR], or gregale agent tests create --missed"
-	webAgentTestsRunUsage = "usage: gregale agent tests run [--name TEXT] [--greeting TEXT] [--color #RRGGBB] [--instructions TEXT|--instructions-file PATH] " +
+	webAgentTestsUsage    = "usage: gregale agent checks <list|create|delete|run|get> [args]"
+	webAgentTestsAddUsage = "usage: gregale agent checks create <question> [--expect TEXT] [--app NAME|--path DIR], or gregale agent checks create --missed"
+	webAgentTestsRunUsage = "usage: gregale agent checks run [--name TEXT] [--greeting TEXT] [--color #RRGGBB] [--instructions TEXT|--instructions-file PATH] " +
 		"[--model NAME] [--site ORIGIN]... [--answers-file PATH] [--clear SETTING]... [--publish] [--no-wait] [--app NAME|--path DIR]"
 )
 
@@ -47,7 +47,7 @@ func cmdWebAgentTestsList(args []string) int {
 	fs := newFlagSet("web-agents tests list", flag.ContinueOnError)
 	target := webAgentTargetFlags(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
-		return printErr("Invalid agent tests list arguments", errors.New("usage: gregale agent tests list [--app NAME|--path DIR]"))
+		return printErr("Invalid agent checks list arguments", errors.New("usage: gregale agent checks list [--app NAME|--path DIR]"))
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -77,7 +77,7 @@ func showWebAgentTests(tests api.WebAgentTestList, done string) int {
 		PrintOK(osStdout, "%s", done)
 	}
 	if len(tests.Items) == 0 {
-		_, _ = fmt.Fprintln(osStdout, `No tests yet. Add one: gregale agent tests create "Do you ship abroad?" --expect "Yes, to all of Europe"`)
+		_, _ = fmt.Fprintln(osStdout, `No tests yet. Add one: gregale agent checks create "Do you ship abroad?" --expect "Yes, to all of Europe"`)
 	}
 	for i, test := range tests.Items {
 		_, _ = fmt.Fprintf(osStdout, "%2d. %s\n", i+1, webAgentLine(test.Question, 200))
@@ -94,7 +94,7 @@ func cmdWebAgentTestsAdd(args []string) int {
 	expect := fs.String("expect", "", "what a good answer says")
 	missed := fs.Bool("missed", false, "add what visitors asked and the agent could not answer")
 	if err := parseInterspersed(fs, args); err != nil || *missed == (fs.NArg() == 1) || fs.NArg() > 1 || *missed && *expect != "" {
-		return printErr("Invalid agent tests create arguments", errors.New(webAgentTestsAddUsage))
+		return printErr("Invalid agent checks create arguments", errors.New(webAgentTestsAddUsage))
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -167,7 +167,7 @@ func cmdWebAgentTestsRemove(args []string) int {
 	err := parseInterspersed(fs, args)
 	number, numErr := strconv.Atoi(fs.Arg(0))
 	if err != nil || fs.NArg() != 1 || numErr != nil || number < 1 {
-		return printErr("Invalid agent tests delete arguments", errors.New("usage: gregale agent tests delete <number> [--app NAME|--path DIR]"))
+		return printErr("Invalid agent checks delete arguments", errors.New("usage: gregale agent checks delete <number> [--app NAME|--path DIR]"))
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -179,7 +179,7 @@ func cmdWebAgentTestsRemove(args []string) int {
 		return printErr("Could not read the tests", err)
 	}
 	if number > len(tests.Items) {
-		return printErr("No such test", fmt.Errorf("%s has %d tests; see gregale agent tests list", slug, len(tests.Items)))
+		return printErr("No such test", fmt.Errorf("%s has %d tests; see gregale agent checks list", slug, len(tests.Items)))
 	}
 	question := webAgentLine(tests.Items[number-1].Question, 80)
 	tests.Items = slices.Delete(tests.Items, number-1, number)
@@ -196,7 +196,7 @@ func cmdWebAgentTestsRun(args []string) int {
 	publish := fs.Bool("publish", false, "give visitors the settings when every test passes")
 	noWait := fs.Bool("no-wait", false, "print the run without waiting for results")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
-		return printErr("Invalid agent tests run arguments", errors.New(webAgentTestsRunUsage))
+		return printErr("Invalid agent checks run arguments", errors.New(webAgentTestsRunUsage))
 	}
 	change, err := f.change(fs)
 	if errors.Is(err, errNoWebAgentSetting) {
@@ -205,7 +205,7 @@ func cmdWebAgentTestsRun(args []string) int {
 		}
 	}
 	if err != nil {
-		return printErr("Invalid agent tests run arguments", err)
+		return printErr("Invalid agent checks run arguments", err)
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -232,7 +232,7 @@ func waitWebAgentTestRun(ctx context.Context, client *api.Client, slug string, r
 		latest, err := client.GetWebAgentTestRun(ctx, slug, id)
 		if err != nil {
 			if misses++; misses == 5 {
-				return printErr("Could not follow the tests", fmt.Errorf("they go on; see gregale agent tests get %s --app %s: %w", id, slug, err))
+				return printErr("Could not follow the tests", fmt.Errorf("they go on; see gregale agent checks get %s --app %s: %w", id, slug, err))
 			}
 			continue
 		}
@@ -245,7 +245,7 @@ func cmdWebAgentTestsGet(args []string) int {
 	fs := newFlagSet("web-agents tests get", flag.ContinueOnError)
 	target := webAgentTargetFlags(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() > 1 {
-		return printErr("Invalid agent tests get arguments", errors.New("usage: gregale agent tests get [<run>] [--app NAME|--path DIR]"))
+		return printErr("Invalid agent checks get arguments", errors.New("usage: gregale agent checks get [<run>] [--app NAME|--path DIR]"))
 	}
 	slug, client, err := target.client()
 	if err != nil {
@@ -258,7 +258,7 @@ func cmdWebAgentTestsGet(args []string) int {
 			return printErr("Could not read the runs", err)
 		}
 		if len(runs.Items) == 0 {
-			return printErr("No runs yet", errors.New("start one with gregale agent tests run"))
+			return printErr("No runs yet", errors.New("start one with gregale agent checks run"))
 		}
 		id = runs.Items[0].ID
 	}
@@ -305,7 +305,7 @@ func printWebAgentTestRun(out io.Writer, run api.WebAgentTestRun) {
 	case run.PublishedRevision != 0:
 		_, _ = fmt.Fprintf(out, " Visitors get these settings within seconds (revision %d).\n", run.PublishedRevision)
 	case run.FinishedAt == nil:
-		_, _ = fmt.Fprintf(out, " The run is not finished; see it again with gregale agent tests get %s\n", run.ID)
+		_, _ = fmt.Fprintf(out, " The run is not finished; see it again with gregale agent checks get %s\n", run.ID)
 	case run.Publish:
 		_, _ = fmt.Fprintln(out, " The settings were not published; visitors get what they got before.")
 	default:

@@ -7703,7 +7703,7 @@ var cliCommands = []cliCommand{
 				{Name: "list", Short: "Show the questions", Flags: []cliFlag{
 					{Name: "app", Short: "the agent's app", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
-				}, Examples: []string{"gregale agent tests list"}},
+				}, Examples: []string{"gregale agent checks list"}},
 				{Name: "add", Short: "Add a question", Positionals: []string{"[<question>]"},
 					Notes: []string{
 						"Without --expect the agent must answer the question instead of saying that it does not know. A question that is there already gets the new --expect.",
@@ -7716,11 +7716,11 @@ var cliCommands = []cliCommand{
 						{Name: "app", Short: "the agent's app", Value: "NAME"},
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
-					Examples: []string{"gregale agent tests create \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent tests create --missed"}},
+					Examples: []string{"gregale agent checks create \"Do you ship abroad?\" --expect \"Yes, to all of Europe\"", "gregale agent checks create --missed"}},
 				{Name: "remove", Short: "Remove a question", Positionals: []string{"<number>"}, Flags: []cliFlag{
 					{Name: "app", Short: "the agent's app", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
-				}, Examples: []string{"gregale agent tests delete 2"}},
+				}, Examples: []string{"gregale agent checks delete 2"}},
 				{Name: "run", Short: "Ask every question, with changed settings if you name some",
 					Notes: []string{
 						"Takes the settings of gregale agent settings set. Visitors do not get them, unless you pass --publish and every test passes. It exits 1 when one does not.",
@@ -7743,11 +7743,11 @@ var cliCommands = []cliCommand{
 						{Name: "app", Short: "the agent's app", Value: "NAME"},
 						{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					},
-					Examples: []string{"gregale agent tests run", "gregale agent tests run --instructions-file agent.md --publish", "gregale agent tests run --model claude-haiku-5-5"}},
+					Examples: []string{"gregale agent checks run", "gregale agent checks run --instructions-file agent.md --publish", "gregale agent checks run --model claude-haiku-5-5"}},
 				{Name: "get", Short: "Show the latest run, or one you name", Positionals: []string{"[<run>]"}, Flags: []cliFlag{
 					{Name: "app", Short: "the agent's app", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
-				}, Examples: []string{"gregale agent tests get"}},
+				}, Examples: []string{"gregale agent checks get"}},
 			}},
 			{Name: "questions", Short: "What visitors asked that the agent could not answer",
 				Notes: []string{

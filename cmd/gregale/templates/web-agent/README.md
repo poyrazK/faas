@@ -276,8 +276,8 @@ reached are answered with the settings it has.
 answer them with new settings before visitors get those:
 
 ```sh
-gregale agent tests create "Do you ship abroad?" --expect "Yes, to all of Europe"
-gregale agent tests run --instructions-file agent.md --publish
+gregale agent checks create "Do you ship abroad?" --expect "Yes, to all of Europe"
+gregale agent checks run --instructions-file agent.md --publish
 ```
 
 `--publish` gives visitors the settings if every test passes. The agent's model

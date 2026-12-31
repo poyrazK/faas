@@ -5,8 +5,8 @@ answer them with the new settings, and give visitors the change only if every
 answer is right.
 
 ```bash
-gregale agent tests create "Do you ship abroad?" --expect "Yes, to all of Europe"
-gregale agent tests run --instructions-file agent.md --publish
+gregale agent checks create "Do you ship abroad?" --expect "Yes, to all of Europe"
+gregale agent checks run --instructions-file agent.md --publish
 ```
 
 Run these in the agent's directory, or name the agent with `--app`. You need
@@ -15,9 +15,9 @@ Hobby or a higher plan.
 ## Add questions
 
 ```bash
-gregale agent tests create "What does shipping cost?" --expect "Free above 50 dollars, otherwise 5"
-gregale agent tests list
-gregale agent tests delete 2
+gregale agent checks create "What does shipping cost?" --expect "Free above 50 dollars, otherwise 5"
+gregale agent checks list
+gregale agent checks delete 2
 ```
 
 `--expect` says in your words what a good answer has. The agent may word it
@@ -28,7 +28,7 @@ If your agent [saves questions](add-agent-to-site.md), add the ones it could
 not answer:
 
 ```bash
-gregale agent tests create --missed
+gregale agent checks create --missed
 ```
 
 An agent has at most 20 tests.
@@ -36,8 +36,8 @@ An agent has at most 20 tests.
 ## Run them
 
 ```bash
-gregale agent tests run
-gregale agent tests run --model claude-haiku-5-5
+gregale agent checks run
+gregale agent checks run --model claude-haiku-5-5
 ```
 
 A run takes the same flags as
@@ -56,7 +56,7 @@ FAIL  Do you ship abroad?
 ```
 
 The command exits 1 when a test does not pass, so you can use it in CI. See the
-last run again with `gregale agent tests get`.
+last run again with `gregale agent checks get`.
 
 ## Good to know
 
