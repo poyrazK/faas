@@ -13,6 +13,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const buyer = `-- name: Buyer :one
+WITH RECURSIVE line AS (
+  SELECT $1::uuid AS run_id, 0 AS depth
+  UNION ALL
+  SELECT COALESCE((SELECT m.fanout_run_id FROM agent_run_fanout_members m WHERE m.run_id=line.run_id),
+                  (SELECT c.from_run_id FROM agent_run_continuations c WHERE c.run_id=line.run_id)), line.depth+1
+    FROM line WHERE line.run_id IS NOT NULL AND line.depth<10000)
+SELECT o.id AS org_id, run.agent_id, run.tenant_id,
+       (SELECT l.run_id FROM line l WHERE l.run_id IS NOT NULL ORDER BY l.depth DESC LIMIT 1)::uuid AS lineage_id,
+       (run.input_untrusted OR run.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS outside_content,
+       (run.trigger IN ('test','dev') OR COALESCE(run.outcome_checks_skip='release_test',false))::boolean AS test_only
+  FROM agent_runs run
+  JOIN agents a ON a.id=run.agent_id
+  LEFT JOIN apps app ON app.id=a.app_id
+  JOIN orgs o ON NOT o.deleted_pending AND (o.id=app.org_id OR (app.org_id IS NULL AND o.personal_org AND o.personal_owner_account_id=run.account_id))
+  LEFT JOIN agent_run_capability_summaries s ON s.run_id=run.id
+ WHERE run.id=$1::uuid AND run.account_id=$2 AND run.lease_token=$3::text
+   AND run.state='running' AND run.lease_expires_at>clock_timestamp() AND run.cancel_requested_at IS NULL
+`
+
+type BuyerParams struct {
+	RunID      uuid.UUID
+	AccountID  uuid.UUID
+	LeaseToken string
+}
+
+type BuyerRow struct {
+	OrgID          uuid.UUID
+	AgentID        uuid.UUID
+	TenantID       uuid.NullUUID
+	LineageID      uuid.UUID
+	OutsideContent bool
+	TestOnly       bool
+}
+
+// What the purchase of a live run depends on. The lineage walks a run's
+// fan-out and the runs it continues back to the first one. A version's owner
+// is its app's organization, or else the account's own.
+func (q *Queries) Buyer(ctx context.Context, db DBTX, arg BuyerParams) (BuyerRow, error) {
+	row := db.QueryRow(ctx, buyer, arg.RunID, arg.AccountID, arg.LeaseToken)
+	var i BuyerRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.TenantID,
+		&i.LineageID,
+		&i.OutsideContent,
+		&i.TestOnly,
+	)
+	return i, err
+}
+
 const changeOffer = `-- name: ChangeOffer :one
 UPDATE agent_purchases SET connection_id=$1, livemode=$2, recipient=$3, network=$4, asset=$5,
   price_microusd=$6, outside_content=$7, run_id=$8, state=$9, reason=$10,
@@ -1081,4 +1133,52 @@ func (q *Queries) UsableConnection(ctx context.Context, db DBTX, arg UsableConne
 	var i UsableConnectionRow
 	err := row.Scan(&i.Livemode, &i.Network)
 	return i, err
+}
+
+const wallets = `-- name: Wallets :many
+SELECT id, account_id, org_id, platform_tenant_id, provider, wallet_address, network, livemode, state, created_by, created_at, updated_at FROM agent_payment_connections
+ WHERE org_id=$1 AND state='active' AND NOT (livemode AND $2::boolean)
+   AND (platform_tenant_id IS NULL OR platform_tenant_id=$3::uuid)
+ ORDER BY platform_tenant_id NULLS LAST, created_at, id
+`
+
+type WalletsParams struct {
+	OrgID            uuid.UUID
+	TestOnly         bool
+	PlatformTenantID uuid.NullUUID
+}
+
+// The wallets a run can pay with, the tenant's own first. A run that must not
+// spend real money sees only test networks.
+func (q *Queries) Wallets(ctx context.Context, db DBTX, arg WalletsParams) ([]AgentPaymentConnection, error) {
+	rows, err := db.Query(ctx, wallets, arg.OrgID, arg.TestOnly, arg.PlatformTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPaymentConnection{}
+	for rows.Next() {
+		var i AgentPaymentConnection
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.PlatformTenantID,
+			&i.Provider,
+			&i.WalletAddress,
+			&i.Network,
+			&i.Livemode,
+			&i.State,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

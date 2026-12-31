@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,6 +112,11 @@ func (p Policy) lists(seller string) bool {
 	})
 }
 
+// Listed reports whether every policy lists the seller. No policy lists none.
+func Listed(policies []Policy, seller string) bool {
+	return len(policies) > 0 && !slices.ContainsFunc(policies, func(p Policy) bool { return !p.lists(seller) })
+}
+
 // Offer is one exact thing to buy, at one price.
 type Offer struct {
 	// Seller is the host of the URL, never a name the seller gave itself.
@@ -120,14 +126,30 @@ type Offer struct {
 	MicroUSD                  int64
 }
 
-// NewOffer reads the seller from the URL.
-func NewOffer(method, rawURL string, body []byte, recipient, network, asset string, microUSD int64) (Offer, error) {
+// Address reads the address of something to buy and gives it one spelling.
+func Address(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || !validHost(strings.ToLower(u.Hostname())) {
-		return Offer{}, errors.New("purchase: the address must be https, with a host name and without credentials or a fragment")
+		return nil, errors.New("purchase: the address must be https, with a host name and without credentials or a fragment")
 	}
 	if u.Port() != "" && u.Port() != "443" {
-		return Offer{}, errors.New("purchase: the address must use port 443")
+		return nil, errors.New("purchase: the address must use port 443")
+	}
+	u.Host = strings.ToLower(u.Hostname())
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	if len(u.String()) > api.AgentPurchaseURLMaxBytes {
+		return nil, fmt.Errorf("purchase: the address is longer than %d bytes", api.AgentPurchaseURLMaxBytes)
+	}
+	return u, nil
+}
+
+// NewOffer reads the seller from the URL.
+func NewOffer(method, rawURL string, body []byte, recipient, network, asset string, microUSD int64) (Offer, error) {
+	u, err := Address(rawURL)
+	if err != nil {
+		return Offer{}, err
 	}
 	if microUSD < 1 {
 		return Offer{}, errors.New("purchase: the price must be positive")
@@ -135,7 +157,6 @@ func NewOffer(method, rawURL string, body []byte, recipient, network, asset stri
 	if recipient == "" || network == "" || asset == "" {
 		return Offer{}, errors.New("purchase: the offer names no recipient, network or asset")
 	}
-	u.Host = strings.ToLower(u.Hostname())
 	sum := sha256.Sum256(body)
 	return Offer{Seller: u.Host, Method: strings.ToUpper(method), URL: u.String(), BodySHA256: hex.EncodeToString(sum[:]),
 		Recipient: recipient, Network: network, Asset: asset, MicroUSD: microUSD}, nil
@@ -210,4 +231,28 @@ func Decide(policies []Policy, o Offer, c Circumstances, now time.Time) (Verdict
 		}
 	}
 	return Allow, ""
+}
+
+// ParseUSD reads an amount such as "0.05" exactly, in millionths of a dollar.
+func ParseUSD(s string) (int64, error) {
+	whole, part, _ := strings.Cut(s, ".")
+	digits := func(s string) bool { return !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' }) }
+	if whole == "" || len(whole) > 9 || len(part) > 6 || !digits(whole) || !digits(part) || strings.HasSuffix(s, ".") {
+		return 0, fmt.Errorf("purchase: %q is not an amount in US dollars such as 0.05", s)
+	}
+	n, err := strconv.ParseInt(whole+part+strings.Repeat("0", 6-len(part)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("purchase: read amount: %w", err)
+	}
+	return n, nil
+}
+
+// FormatUSD writes an amount for a person: at least cents, and every digit
+// that is not zero.
+func FormatUSD(microUSD int64) string {
+	s := fmt.Sprintf("%d.%06d", microUSD/1_000_000, microUSD%1_000_000)
+	for strings.HasSuffix(s, "0") && len(s)-strings.IndexByte(s, '.') > 3 {
+		s = s[:len(s)-1]
+	}
+	return "$" + s
 }

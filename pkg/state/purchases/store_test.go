@@ -5,7 +5,6 @@ package purchases_test
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,11 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/purchase"
 	"github.com/onebox-faas/faas/pkg/state/purchases"
+	"github.com/onebox-faas/faas/pkg/state/purchases/purchasestest"
 )
 
 var (
@@ -45,29 +43,10 @@ type fixture struct {
 
 func open(t *testing.T) *fixture {
 	t.Helper()
-	pool := pgtest.Open(t)
-	names, err := migrations.FS.ReadDir(".")
-	if err != nil {
+	pool := purchasestest.Open(t)
+	if _, err := pool.Exec(t.Context(), fmt.Sprintf(`INSERT INTO accounts VALUES ('%s'); INSERT INTO orgs VALUES ('%s',true,'%s');
+		INSERT INTO agents VALUES ('%s'),('%s'); INSERT INTO platform_tenants VALUES ('%s'),('%s');`, account, org, account, agent, agent2, tenant, tenant2)); err != nil {
 		t.Fatal(err)
-	}
-	var up string
-	for _, n := range names {
-		if strings.HasSuffix(n.Name(), "_agent_payment_connections.sql") || strings.HasSuffix(n.Name(), "_agent_purchases.sql") {
-			raw, err := migrations.FS.ReadFile(n.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			one, _, _ := strings.Cut(string(raw), "-- +goose Down")
-			up += one
-		}
-	}
-	for _, q := range []string{`CREATE TABLE accounts (id uuid PRIMARY KEY); CREATE TABLE orgs (id uuid PRIMARY KEY);
-		CREATE TABLE agents (id uuid PRIMARY KEY); CREATE TABLE platform_tenants (id uuid PRIMARY KEY);`, up, up, // the second run proves replay
-		fmt.Sprintf(`INSERT INTO accounts VALUES ('%s'); INSERT INTO orgs VALUES ('%s'); INSERT INTO agents VALUES ('%s'),('%s');
-		INSERT INTO platform_tenants VALUES ('%s'),('%s');`, account, org, agent, agent2, tenant, tenant2)} {
-		if _, err := pool.Exec(t.Context(), q); err != nil {
-			t.Fatal(err)
-		}
 	}
 	f := &fixture{T: t, Store: purchases.New(pool), pool: pool}
 	f.wallet = f.connect(uuid.NullUUID{})
@@ -541,4 +520,87 @@ func TestWalletsPayOnlyForTheirOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	is(t, f.SetConnectionState(t.Context(), org, f.wallet, purchases.ConnectionActive), purchases.ErrNotFound)
+}
+
+// A run buys for its app's organization, under the first run of its line, and
+// a test or development run sees no wallet with real money.
+func TestBuyer(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	first, again, fanned, candidate := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	shared, sharedAgent, app := uuid.New(), uuid.New(), uuid.New()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(id, agent uuid.UUID, tenant uuid.NullUUID, trigger string) {
+		t.Helper()
+		exec(`INSERT INTO agent_runs (id,account_id,agent_id,tenant_id,trigger,lease_token) VALUES ($1,$2,$3,$4,$5,'lease')`, id, account, agent, tenant, trigger)
+	}
+	run(candidate, agent, some(tenant), "api")
+	exec(`INSERT INTO agent_run_fanout_members VALUES ($1,$2)`, candidate, fanned)
+	exec(`INSERT INTO agent_run_continuations VALUES ($1,$2),($3,$4)`, fanned, again, again, first)
+	theirs := f.connect(some(tenant))
+	f.connect(some(tenant2))
+	b, err := f.Buyer(t.Context(), account, candidate, "lease")
+	if err != nil || b.Org != org || b.Agent != agent || b.Lineage != first || b.Tenant != some(tenant) || b.OutsideContent || b.TestOnly || len(b.Policies) != 1 {
+		t.Fatalf("buyer %+v, %v", b, err)
+	}
+	if len(b.Wallets) != 2 || b.Wallets[0].ID != theirs || b.Wallets[1].ID != f.wallet {
+		t.Fatalf("wallets %+v, want the tenant's, then the owner's", b.Wallets)
+	}
+	exec(`INSERT INTO agent_run_capability_summaries VALUES ($1,'web_fetch')`, candidate)
+	if b, err = f.Buyer(t.Context(), account, candidate, "lease"); err != nil || !b.OutsideContent {
+		t.Fatalf("after outside content: %+v, %v", b, err)
+	}
+
+	live, err := f.Connect(t.Context(), purchases.NewConnection{Account: account, Org: org, Provider: "privy", Wallet: "0xlive", Network: "eip155:8453", Livemode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetConnectionState(t.Context(), org, live.ID, purchases.ConnectionActive); err != nil {
+		t.Fatal(err)
+	}
+	for trigger, wallets := range map[string]int{"api": 2, "test": 1, "dev": 1} {
+		id := uuid.New()
+		run(id, agent, uuid.NullUUID{}, trigger)
+		if b, err := f.Buyer(t.Context(), account, id, "lease"); err != nil || len(b.Wallets) != wallets || b.Lineage != id {
+			t.Fatalf("%s run: %d wallets, %v", trigger, len(b.Wallets), err)
+		}
+	}
+
+	exec(`INSERT INTO orgs VALUES ($1)`, shared)
+	exec(`INSERT INTO apps VALUES ($1,$2)`, app, shared)
+	exec(`INSERT INTO agents VALUES ($1,$2)`, sharedAgent, app)
+	inShared := uuid.New()
+	run(inShared, sharedAgent, uuid.NullUUID{}, "api")
+	if b, err := f.Buyer(t.Context(), account, inShared, "lease"); err != nil || b.Org != shared || len(b.Policies) != 0 || len(b.Wallets) != 0 {
+		t.Fatalf("a shared organization's run: %+v, %v", b, err)
+	}
+
+	_, err = f.Buyer(t.Context(), account, candidate, "old lease")
+	is(t, err, purchases.ErrNotFound)
+	exec(`UPDATE agent_runs SET cancel_requested_at=now() WHERE id=$1`, candidate)
+	_, err = f.Buyer(t.Context(), account, candidate, "lease")
+	is(t, err, purchases.ErrNotFound)
+}
+
+func TestReleaseOnlyBeforeAPaymentIsStored(t *testing.T) {
+	f := open(t)
+	f.policy(purchases.Scope{}, nil)
+	p := f.ask(f.want("a", 10), now, purchase.Approved, "")
+	if _, err := f.Reserve(t.Context(), p.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.Release(t.Context(), p.ID, now); err != nil || out.State != string(purchase.NotPaid) {
+		t.Fatalf("release: %s, %v", out.State, err)
+	}
+	f.total("day", 0, 0)
+	q := f.ask(f.want("b", 10), now, purchase.Approved, "")
+	f.buy(q, &signer{})
+	_, err := f.Release(t.Context(), q.ID, now)
+	is(t, err, purchases.ErrState)
+	f.total("day", 10, 0)
 }

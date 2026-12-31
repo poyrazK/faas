@@ -156,3 +156,32 @@ func callMode(policy *api.AgentCapabilityPolicy, tool string, raw json.RawMessag
 	d := DecideCall(policy, tool, raw, tainted)
 	return d.Mode, d.Reason == api.AgentRunApprovalReasonTaint
 }
+
+// adr: 20261231203032 — the customer's purchase policy decides what paid_fetch
+// may do after outside content, unless the version is stricter.
+func TestPaidFetchTaint(t *testing.T) {
+	policy := func(taintMode string, sensitive ...string) *api.AgentCapabilityPolicy {
+		return &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityPaidFetch, Mode: api.AgentCapabilityAllow}},
+			TaintMode: taintMode, Sensitive: sensitive}
+	}
+	args := json.RawMessage(`{"url":"https://example.com"}`)
+	for _, tc := range []struct {
+		policy *api.AgentCapabilityPolicy
+		want   string
+		holds  bool
+	}{
+		{policy(""), api.AgentCapabilityAllow, false},
+		{policy(api.AgentCapabilityDeny), api.AgentCapabilityDeny, false},
+		{policy("", api.AgentCapabilityPaidFetch), api.AgentCapabilityApprove, true},
+	} {
+		if mode, _ := callMode(tc.policy, api.AgentCapabilityPaidFetch, args, true); mode != tc.want {
+			t.Errorf("after outside content: %s, want %s", mode, tc.want)
+		}
+		if got := MayHoldForTaint(tc.policy, api.AgentCapabilityPaidFetch); got != tc.holds {
+			t.Errorf("may hold: %v, want %v", got, tc.holds)
+		}
+	}
+	if !Taints(policy(""), api.AgentCapabilityPaidFetch, args) || ReadsOnly(policy(""), api.AgentCapabilityPaidFetch, args) {
+		t.Error("what paid_fetch returns is outside content, and calling it acts")
+	}
+}

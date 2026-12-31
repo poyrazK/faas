@@ -346,6 +346,11 @@ const (
 // (ADR-20261027090018 tier 1).
 const AgentCapabilityWebFetch = "web_fetch"
 
+// AgentCapabilityPaidFetch is the capability gateway's paid_fetch tool
+// (ADR-20261231203032 §6). No version policy can name it yet: it joins
+// AgentCapabilityTools with the first wallet provider.
+const AgentCapabilityPaidFetch = "paid_fetch"
+
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
 

@@ -125,3 +125,33 @@ SELECT t.policy_id, t.period, t.starts_on, t.reserved_microusd, t.spent_microusd
       AND ((t.period='day' AND a.reserved_on=t.starts_on) OR (t.period='month' AND date_trunc('month',a.reserved_on)::date=t.starts_on))) p
  WHERE t.reserved_microusd<>p.held OR t.spent_microusd<>p.paid
  ORDER BY t.policy_id LIMIT sqlc.arg(max_rows);
+
+-- name: Buyer :one
+-- What the purchase of a live run depends on. The lineage walks a run's
+-- fan-out and the runs it continues back to the first one. A version's owner
+-- is its app's organization, or else the account's own.
+WITH RECURSIVE line AS (
+  SELECT sqlc.arg(run_id)::uuid AS run_id, 0 AS depth
+  UNION ALL
+  SELECT COALESCE((SELECT m.fanout_run_id FROM agent_run_fanout_members m WHERE m.run_id=line.run_id),
+                  (SELECT c.from_run_id FROM agent_run_continuations c WHERE c.run_id=line.run_id)), line.depth+1
+    FROM line WHERE line.run_id IS NOT NULL AND line.depth<10000)
+SELECT o.id AS org_id, run.agent_id, run.tenant_id,
+       (SELECT l.run_id FROM line l WHERE l.run_id IS NOT NULL ORDER BY l.depth DESC LIMIT 1)::uuid AS lineage_id,
+       (run.input_untrusted OR run.github_repository IS NOT NULL OR s.taint_source IS NOT NULL)::boolean AS outside_content,
+       (run.trigger IN ('test','dev') OR COALESCE(run.outcome_checks_skip='release_test',false))::boolean AS test_only
+  FROM agent_runs run
+  JOIN agents a ON a.id=run.agent_id
+  LEFT JOIN apps app ON app.id=a.app_id
+  JOIN orgs o ON NOT o.deleted_pending AND (o.id=app.org_id OR (app.org_id IS NULL AND o.personal_org AND o.personal_owner_account_id=run.account_id))
+  LEFT JOIN agent_run_capability_summaries s ON s.run_id=run.id
+ WHERE run.id=sqlc.arg(run_id)::uuid AND run.account_id=sqlc.arg(account_id) AND run.lease_token=sqlc.arg(lease_token)::text
+   AND run.state='running' AND run.lease_expires_at>clock_timestamp() AND run.cancel_requested_at IS NULL;
+
+-- name: Wallets :many
+-- The wallets a run can pay with, the tenant's own first. A run that must not
+-- spend real money sees only test networks.
+SELECT * FROM agent_payment_connections
+ WHERE org_id=sqlc.arg(org_id) AND state='active' AND NOT (livemode AND sqlc.arg(test_only)::boolean)
+   AND (platform_tenant_id IS NULL OR platform_tenant_id=sqlc.narg(platform_tenant_id)::uuid)
+ ORDER BY platform_tenant_id NULLS LAST, created_at, id;

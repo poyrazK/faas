@@ -26403,6 +26403,18 @@ const (
 	AgentPurchaseValiditySeconds = 60
 	// AgentPurchaseSignedMaxBytes bounds a stored signed payment.
 	AgentPurchaseSignedMaxBytes = 16 << 10
+	// AgentPurchaseURLMaxBytes, AgentPurchaseBodyMaxBytes and
+	// AgentPurchasePurposeMaxRunes bound what a run sends to buy something
+	// and the reason it gives.
+	AgentPurchaseURLMaxBytes     = 8192
+	AgentPurchaseBodyMaxBytes    = 64 << 10
+	AgentPurchasePurposeMaxRunes = 500
+	// AgentPurchaseAskTimeout bounds the request that learns the price,
+	// AgentPurchaseSignTimeout the wallet's signature, and
+	// AgentPurchasePayTimeout the request that carries the payment.
+	AgentPurchaseAskTimeout  = 15 * time.Second
+	AgentPurchaseSignTimeout = 10 * time.Second
+	AgentPurchasePayTimeout  = 30 * time.Second
 )
 
 // Service marketplace (ADR-20261224104108). Amounts are USD millicents:

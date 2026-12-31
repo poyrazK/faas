@@ -16,7 +16,8 @@ type Account struct {
 }
 
 type Agent struct {
-	ID uuid.UUID
+	ID    uuid.UUID
+	AppID uuid.NullUUID
 }
 
 type AgentPaymentConnection struct {
@@ -100,8 +101,46 @@ type AgentPurchaseTotal struct {
 	SpentMicrousd    int64
 }
 
+type AgentRun struct {
+	ID                uuid.UUID
+	AccountID         uuid.UUID
+	AgentID           uuid.UUID
+	TenantID          uuid.NullUUID
+	Trigger           string
+	State             string
+	LeaseToken        pgtype.Text
+	LeaseExpiresAt    pgtype.Timestamptz
+	CancelRequestedAt pgtype.Timestamptz
+	InputUntrusted    bool
+	GithubRepository  pgtype.Text
+	OutcomeChecksSkip pgtype.Text
+}
+
+type AgentRunCapabilitySummary struct {
+	RunID       uuid.UUID
+	TaintSource pgtype.Text
+}
+
+type AgentRunContinuation struct {
+	RunID     uuid.UUID
+	FromRunID uuid.UUID
+}
+
+type AgentRunFanoutMember struct {
+	RunID       uuid.UUID
+	FanoutRunID uuid.UUID
+}
+
+type App struct {
+	ID    uuid.UUID
+	OrgID uuid.NullUUID
+}
+
 type Org struct {
-	ID uuid.UUID
+	ID                     uuid.UUID
+	PersonalOrg            bool
+	PersonalOwnerAccountID uuid.NullUUID
+	DeletedPending         bool
 }
 
 type PlatformTenant struct {

@@ -140,6 +140,48 @@ func (s *Store) ClearPolicy(ctx context.Context, scope Scope) error {
 	return found(n, err, "clear purchase policy")
 }
 
+// Buyer is a live run as its purchases see it.
+type Buyer struct {
+	Org, Agent, Lineage uuid.UUID
+	Tenant              uuid.NullUUID
+	// OutsideContent: the run has read content somebody else may have written.
+	OutsideContent bool
+	// TestOnly: the run is a test or a development run, so it has no wallet
+	// that holds real money.
+	TestOnly bool
+	// Policies cover the run's purchases, and are empty without the
+	// organization's own.
+	Policies []purchase.Policy
+	Wallets  []Connection
+}
+
+// Buyer reads what a run can buy with while it runs under the lease;
+// otherwise it returns ErrNotFound.
+func (s *Store) Buyer(ctx context.Context, account, run uuid.UUID, lease string) (Buyer, error) {
+	var out Buyer
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row, err := s.q.Buyer(ctx, tx, sqlc.BuyerParams{RunID: run, AccountID: account, LeaseToken: lease})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read buyer: %w", err)
+		}
+		policies, err := s.policies(ctx, tx, row.OrgID, row.AgentID, row.TenantID)
+		if err != nil {
+			return err
+		}
+		wallets, err := s.q.Wallets(ctx, tx, sqlc.WalletsParams{OrgID: row.OrgID, TestOnly: row.TestOnly, PlatformTenantID: row.TenantID})
+		if err != nil {
+			return fmt.Errorf("list wallets: %w", err)
+		}
+		out = Buyer{Org: row.OrgID, Agent: row.AgentID, Lineage: row.LineageID, Tenant: row.TenantID, OutsideContent: row.OutsideContent,
+			TestOnly: row.TestOnly, Policies: policies.rules, Wallets: wallets}
+		return nil
+	})
+	return out, err
+}
+
 // Request is what a run wants to buy.
 type Request struct {
 	Account, Org, Agent, Connection, Run uuid.UUID
@@ -378,6 +420,17 @@ func (s *Store) RecordSigned(ctx context.Context, id uuid.UUID, sig Signed, now 
 		}
 		out, err := s.q.SignPurchase(ctx, tx, sqlc.SignPurchaseParams{ID: id, SignedPayment: sig.Sealed, Nonce: sig.Nonce, ExpiresAt: sig.ValidUntil, AsOf: now})
 		return out, wrap(err, "store signed payment")
+	})
+}
+
+// Release gives back the price of a purchase whose payment was not stored,
+// and so not sent, such as when the wallet's provider refuses to sign.
+func (s *Store) Release(ctx context.Context, id uuid.UUID, now time.Time) (Purchase, error) {
+	return s.step(ctx, id, func(tx pgx.Tx, p Purchase) (Purchase, error) {
+		if p.State != string(purchase.Reserved) {
+			return p, ErrState
+		}
+		return s.settle(ctx, tx, p, purchase.NotPaid, sqlc.SettlePurchaseParams{}, now)
 	})
 }
 

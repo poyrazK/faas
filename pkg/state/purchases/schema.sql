@@ -1,8 +1,14 @@
 -- Compile-time projection of migrations 20261231174926168 and 20261231174926268, and of the columns read
 -- from the parent tables. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY);
-CREATE TABLE orgs (id uuid PRIMARY KEY);
-CREATE TABLE agents (id uuid PRIMARY KEY);
+CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, personal_owner_account_id uuid, deleted_pending boolean NOT NULL);
+CREATE TABLE apps (id uuid PRIMARY KEY, org_id uuid);
+CREATE TABLE agents (id uuid PRIMARY KEY, app_id uuid);
+CREATE TABLE agent_runs (id uuid PRIMARY KEY, account_id uuid NOT NULL, agent_id uuid NOT NULL, tenant_id uuid, trigger text NOT NULL, state text NOT NULL,
+    lease_token text, lease_expires_at timestamptz, cancel_requested_at timestamptz, input_untrusted boolean NOT NULL, github_repository text, outcome_checks_skip text);
+CREATE TABLE agent_run_continuations (run_id uuid PRIMARY KEY, from_run_id uuid NOT NULL);
+CREATE TABLE agent_run_fanout_members (run_id uuid PRIMARY KEY, fanout_run_id uuid NOT NULL);
+CREATE TABLE agent_run_capability_summaries (run_id uuid PRIMARY KEY, taint_source text);
 CREATE TABLE platform_tenants (id uuid PRIMARY KEY);
 -- A wallet at the customer's own provider. platform_tenant_id is set when the
 -- wallet belongs to one of the account's customers. The provider's credential

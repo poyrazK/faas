@@ -120,3 +120,39 @@ func TestNewOffer(t *testing.T) {
 		t.Error("a free purchase was accepted")
 	}
 }
+
+func TestAmounts(t *testing.T) {
+	for in, want := range map[string]int64{"0.05": 50_000, "1": 1_000_000, "0.000001": 1, "12.5": 12_500_000, "0": 0} {
+		if got, err := ParseUSD(in); err != nil || got != want {
+			t.Errorf("%q is %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", ".5", "1.", "-1", "+1", "1e3", "0.0000001", "1,5", "$1", "1.2.3", "1234567890", " 1"} {
+		if got, err := ParseUSD(in); err == nil {
+			t.Errorf("%q was read as %d", in, got)
+		}
+	}
+	for in, want := range map[int64]string{50_000: "$0.05", 1: "$0.000001", 1_000_000: "$1.00", 12_500_000: "$12.50", 1_230: "$0.00123"} {
+		if got := FormatUSD(in); got != want {
+			t.Errorf("%d is %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestListed(t *testing.T) {
+	wide, narrow := Policy{Sellers: []string{"*.example.com"}}, Policy{Sellers: []string{"api.example.com"}}
+	if !Listed([]Policy{wide, narrow}, "api.example.com") || Listed([]Policy{wide, narrow}, "www.example.com") || Listed(nil, "api.example.com") {
+		t.Fatal("a seller is listed only when every policy lists it")
+	}
+}
+
+func TestAddressHasOneSpelling(t *testing.T) {
+	for _, in := range []string{"https://API.example.com", "https://api.example.com:443/"} {
+		if u, err := Address(in); err != nil || u.String() != "https://api.example.com/" {
+			t.Errorf("%s is %v, %v", in, u, err)
+		}
+	}
+	if _, err := Address("https://api.example.com/" + strings.Repeat("a", 9000)); err == nil {
+		t.Error("a very long address was accepted")
+	}
+}
