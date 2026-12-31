@@ -46,6 +46,7 @@ import (
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsrollup"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/appevents"
 	"github.com/onebox-faas/faas/pkg/apid/billingruns"
@@ -811,6 +812,7 @@ var ParseImageDigest = parseImageDigest
 var ParseIssueListFilter = parseIssueListFilter
 var ParseRequestAnalyticsGroupBy = parseRequestAnalyticsGroupBy
 var ParseRequestAnalyticsRouteFilter = parseRequestAnalyticsRouteFilter
+var ParseRequestAnalyticsValueFilter = parseRequestAnalyticsValueFilter
 var ParseRequestAnalyticsWindow = parseRequestAnalyticsWindow
 
 // RequestAnalyticsCompleteness judges the window [from, until) read at asOf.
@@ -2874,6 +2876,17 @@ var AppLogDrainAnalyticsResponseForTest = appLogDrainAnalyticsResponse
 
 func RequestAnalyticsResponseForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time) (api.RequestAnalyticsResponse, error) {
 	return (&server{store: store}).requestAnalyticsResponse(ctx, app, acct, requestAnalyticsWindow{From: from, Until: until, AsOf: until, Since: until.Sub(from), RequestedSince: "1h"}, "route")
+}
+
+// RequestAnalyticsPreviousForTest reads the previous period of a window that
+// keeps one country.
+func RequestAnalyticsPreviousForTest(ctx context.Context, store state.Store, app state.App, acct state.Account, from, until time.Time, country string) (*api.RequestAnalyticsPreviousPeriod, error) {
+	filter, err := analyticsrollup.ParseValueFilter(country, "")
+	if err != nil {
+		return nil, err
+	}
+	window := requestAnalyticsWindow{From: from, Until: until, AsOf: until, Value: filter}
+	return (&server{store: store}).attachRequestAnalyticsPrevious(ctx, app, acct, window, filter.Kind, nil)
 }
 
 var KeyApprovalCategories = keyApprovalCategories
