@@ -49,8 +49,9 @@ const (
 	// connection.
 	sandboxSSHDir   = "/dev/shm/.gregale-ssh"
 	sandboxSSHGrace = 30
-	// sandboxSSHMissing is sandboxSSHStart's exit code without an sshd.
-	sandboxSSHMissing = 42
+	// sandboxSSHUnprepared is sandboxSSHStart's exit code when
+	// sandboxSSHPrepare has to run first.
+	sandboxSSHUnprepared = 42
 )
 
 // sandboxSSHStart makes the session's sshd accept the key $1 on loopback port
@@ -70,9 +71,14 @@ const (
 // file too.
 const sandboxSSHStart = `set -eu
 umask 077
-key=$1 dir=$2 port=$3 grace=$4
+key=$1 dir=$2 port=$3 grace=$4 prepared=${5:-}
 PATH=$PATH:/usr/sbin:/sbin
 sshd=$(command -v sshd) || exit 42
+# sshd gives each terminal to the group tty. Without root it can do that only
+# when they are mounted with that group, and otherwise drops the connection.
+tty=$(sed -n 's/^tty:[^:]*:\([0-9]*\):.*/\1/p' /etc/group)
+if [ -z "$prepared" ] && [ -n "$tty" ] && grep -q ' /dev/pts devpts ' /proc/mounts 2>/dev/null &&
+  ! grep -qE " /dev/pts devpts ([^ ]*,)?gid=$tty[, ]" /proc/mounts; then exit 42; fi
 login=$(getent passwd "$(id -u)" 2>/dev/null | cut -d : -f 6) || :
 login=${login:-$HOME}
 mkdir -p "$dir" "$login/.ssh"
@@ -90,7 +96,7 @@ turn="$$ $(date +%s)"
 echo "$turn" >"$dir/turn"
 nl=$(printf '\001')
 env -0 | tr '\n\000' '\001\n' | grep -v "$nl" | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' |
-  grep -vE '^(USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|TERM|MAIL|_|SSH_[A-Z_]*)=' >"$dir/environment.new" || :
+  grep -vE '^(USER|LOGNAME|SHELL|PWD|OLDPWD|SHLVL|TERM|MAIL|_|SSH_(AUTH_SOCK|CLIENT|CONNECTION|ORIGINAL_COMMAND|TTY|USER_AUTH))=' >"$dir/environment.new" || :
 mv "$dir/environment.new" "$dir/environment"
 rm -f "$login/.ssh/environment"
 ln -s "$dir/environment" "$login/.ssh/environment"
@@ -157,10 +163,15 @@ for f in /lib/ld-musl-*; do [ -e "$f" ] && libc=musl; done
 printf 'user %s\nlibc %s\nhostkey %s\n' "$(id -un)" "$libc" "$(cut -d ' ' -f 1,2 "$dir/host_key.pub")"
 `
 
-// sandboxSSHInstall adds an SSH server to an image without one. It runs as
-// root through the API, because not every image has sudo.
-const sandboxSSHInstall = `set -e
+// sandboxSSHPrepare does what needs root: it adds an SSH server to an image
+// without one and mounts terminals with the group tty. It runs through the
+// API, because not every image has sudo.
+const sandboxSSHPrepare = `set -e
 PATH=$PATH:/usr/sbin:/sbin
+tty=$(sed -n 's/^tty:[^:]*:\([0-9]*\):.*/\1/p' /etc/group)
+[ -z "$tty" ] || mount -o "remount,gid=$tty,mode=620" /dev/pts >&2 || echo "Could not prepare terminals; only commands will work over SSH." >&2
+if command -v sshd >/dev/null; then exit 0; fi
+echo "Installing an SSH server..." >&2
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=50 update -qq
@@ -401,9 +412,9 @@ func startSandboxSSH(ctx context.Context, client *Client, files sandboxSSHFiles,
 	}
 	start := []string{sandboxSSHStart, "sh", key, sandboxSSHDir, strconv.Itoa(sandboxSSHPort), strconv.Itoa(sandboxSSHGrace)}
 	res, err := runSandboxSSHScript(ctx, client, session, "", start...)
-	if err == nil && res.ExitCode == sandboxSSHMissing {
-		if err = installSandboxSSH(ctx, client, session); err == nil {
-			res, err = runSandboxSSHScript(ctx, client, session, "", start...)
+	if err == nil && res.ExitCode == sandboxSSHUnprepared {
+		if err = prepareSandboxSSH(ctx, client, session); err == nil {
+			res, err = runSandboxSSHScript(ctx, client, session, "", append(start, "prepared")...)
 		}
 	}
 	if err != nil {
@@ -422,9 +433,9 @@ func startSandboxSSH(ctx context.Context, client *Client, files sandboxSSHFiles,
 	return server, files.trust(id, server.hostKey)
 }
 
-func installSandboxSSH(ctx context.Context, client *Client, session api.Sandbox) error {
-	_, _ = fmt.Fprintln(osStderr, "Installing an SSH server in the sandbox...")
-	res, err := runSandboxSSHScript(ctx, client, session, "root", sandboxSSHInstall)
+func prepareSandboxSSH(ctx context.Context, client *Client, session api.Sandbox) error {
+	_, _ = fmt.Fprintln(osStderr, "Preparing the sandbox for SSH...")
+	res, err := runSandboxSSHScript(ctx, client, session, "root", sandboxSSHPrepare)
 	if err != nil {
 		return err
 	}
