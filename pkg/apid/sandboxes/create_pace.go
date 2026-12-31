@@ -4,8 +4,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -19,9 +17,11 @@ type createPacer struct {
 	accounts map[string]*accountPace
 }
 
+// accountPace is a bucket of perMinute sessions that refills evenly.
 type accountPace struct {
 	perMinute int
-	limiter   *rate.Limiter
+	left      float64
+	at        time.Time
 }
 
 // take admits n new sessions for the account now, or says how long until
@@ -34,24 +34,38 @@ func (p *createPacer) take(id string, perMinute, n int, now time.Time) (time.Dur
 	}
 	a := p.accounts[id]
 	if a == nil || a.perMinute != perMinute {
-		a = &accountPace{perMinute: perMinute, limiter: rate.NewLimiter(rate.Limit(float64(perMinute)/60), perMinute)}
+		a = &accountPace{perMinute: perMinute, left: float64(perMinute), at: now}
 		p.accounts[id] = a
 	}
-	res := a.limiter.ReserveN(now, n)
-	if !res.OK() {
+	if since := now.Sub(a.at); since > 0 {
+		a.left = min(float64(perMinute), a.left+since.Minutes()*float64(perMinute))
+		a.at = now
+	}
+	need := float64(n)
+	switch {
+	case n > perMinute:
 		// More than a whole minute's sessions in one request.
 		return time.Minute, false
+	case a.left < need:
+		return time.Duration((need - a.left) / float64(perMinute) * float64(time.Minute)), false
 	}
-	if wait := res.DelayFrom(now); wait > 0 {
-		res.CancelAt(now)
-		return wait, false
-	}
+	a.left -= need
 	return 0, true
 }
 
+// giveBack returns n sessions the store did not start.
+func (p *createPacer) giveBack(id string, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if a := p.accounts[id]; a != nil {
+		a.left = min(float64(a.perMinute), a.left+float64(n))
+	}
+}
+
 // createPace refuses n new sessions that would pass the account's pace. It
-// is the last check before the store, so a request refused for another
-// reason, or a get_or_create that finds its session, uses none of it.
+// is the last check before the store, so a request refused earlier, or a
+// get_or_create that finds its session, uses none of it; a caller whose
+// store then starts nothing calls unpace.
 func (h *Handler) createPace(acct state.Account, n int) *api.Problem {
 	perMinute := api.SandboxCreatesPerMinute[acct.Plan.PlanIndex()]
 	if wait, ok := h.creates.take(acct.ID, perMinute, n, h.now()); !ok {
@@ -59,3 +73,7 @@ func (h *Handler) createPace(acct state.Account, n int) *api.Problem {
 	}
 	return nil
 }
+
+// unpace gives back the pace of n sessions the store refused: a cap on open
+// sessions, a taken name or a store fault started no VM.
+func (h *Handler) unpace(acct state.Account, n int) { h.creates.giveBack(acct.ID, n) }

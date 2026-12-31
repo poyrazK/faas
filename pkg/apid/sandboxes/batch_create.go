@@ -73,6 +73,7 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 	admission.Name = body.Name
 	created, err := store.CreateSandboxes(r.Context(), admission, body.Count)
 	if err != nil {
+		h.unpace(acct, body.Count)
 		api.WriteProblem(w, h.problem(acct, "sandbox.batch_create", err))
 		return
 	}

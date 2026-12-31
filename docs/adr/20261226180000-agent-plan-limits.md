@@ -76,10 +76,15 @@ opens and closes. On 2026-12-26 a Free account opened and closed 25 sessions
 in 23 s. Each create is a VM start on a compute node, and a session that ends
 within seconds bills almost nothing.
 
-**What counts.** Every session an account starts: create, batch create (its
+**What counts.** The sessions an account starts by create, batch create (its
 `count`), fork (its `count`) and a start from a checkpoint. A `get_or_create`
-that finds its session, and a request refused for another reason, count
-nothing. Hosted agent runs and context suites are not paced by it.
+that finds its session, and a request refused for another reason (a cap on
+open sessions, a taken name), count nothing.
+
+**What does not.** Sandbox jobs, browser and desktop runs, hosted agent runs,
+context suites and resuming a paused session. Jobs and runs have their own
+caps; a job per request is still a VM start, and pacing it is left for a
+follow-up because job submits replay by idempotency key.
 
 **Shape.** A whole minute's sessions may start at once, then the pace refills
 evenly (Free: one every 6 s). Each plan's number is at least its largest batch

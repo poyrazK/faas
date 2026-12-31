@@ -290,6 +290,7 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	a.CreatedByKeyID = creatorKeyID(ctx)
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
+		h.unpace(acct, a.Count)
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
 	}
 	return sessions, nil

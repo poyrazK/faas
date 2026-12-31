@@ -51,6 +51,23 @@ func TestCreatePaceBoundsChurn(t *testing.T) {
 	}
 }
 
+// A create the store refuses started no VM, so it uses none of the pace: a
+// client retrying at a cap on open sessions is not then refused for pace.
+func TestCreatePaceGivesBackWhatTheStoreRefused(t *testing.T) {
+	f := newFixture(t)
+	idx := api.PlanPro.PlanIndex()
+	f.store.queued = api.AgentRunQueuedPerAccount[idx]
+	for range api.SandboxCreatesPerMinute[idx] + 1 {
+		if code, p, _ := createWith(t, f, pro(), `{"preset":"codex"}`); code != http.StatusTooManyRequests || strings.Contains(p.Detail, "SandboxCreatesPerMinute") {
+			t.Fatalf("a create at the queued cap = %d %+v", code, p)
+		}
+	}
+	f.store.queued = 0
+	if code, p, _ := createWith(t, f, pro(), `{"preset":"codex"}`); code != http.StatusCreated {
+		t.Fatalf("a create after the refusals = %d %+v", code, p)
+	}
+}
+
 func TestCreatePaceAnswersWhenToRetry(t *testing.T) {
 	p := api.ErrSandboxCreateRate(api.PlanFree, 10, 5500*time.Millisecond)
 	if p.Status != http.StatusTooManyRequests || len(p.HasHeader("Retry-After")) != 1 || p.HasHeader("Retry-After")[0] != "6" || !strings.Contains(p.Detail, "retry after 6 s") {

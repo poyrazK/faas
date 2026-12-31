@@ -520,6 +520,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	admission.Name = body.Name
 	sb, err := h.Store.CreateSandbox(r.Context(), admission)
+	if err != nil {
+		h.unpace(acct, 1)
+	}
 	if errors.Is(err, agentstore.ErrSandboxNameTaken) {
 		// Another create took the name after the lookup.
 		if body.GetOrCreate && h.answerNamed(w, r, acct, body, body.Tenant) {
