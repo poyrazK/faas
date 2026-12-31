@@ -218,7 +218,47 @@ CREATE TABLE sandbox_sessions (
     pinned_template_rootfs_key text,
     pinned_registry_rootfs_key text,
     close_requested_at timestamptz,
-    lease_expires_at timestamptz
+    lease_expires_at timestamptz,
+    browser_profile_id uuid,
+    browser_profile_mode text
+);
+
+-- Projections of the tables that place a profile's, an agent run's and an
+-- agent context's files on a node (ADR-20261117190000 amendment 4).
+CREATE TABLE sandbox_browser_profiles (
+    id         uuid NOT NULL PRIMARY KEY,
+    account_id uuid NOT NULL
+);
+
+CREATE TABLE agent_runs (
+    id            uuid    NOT NULL PRIMARY KEY,
+    account_id    uuid    NOT NULL,
+    agent_id      uuid    NOT NULL,
+    agent_version integer NOT NULL,
+    state         text    NOT NULL,
+    node_id       text
+);
+
+CREATE TABLE agent_versions (
+    agent_id      uuid    NOT NULL,
+    version       integer NOT NULL,
+    harness_image text,
+    PRIMARY KEY (agent_id, version)
+);
+
+CREATE TABLE agent_images (
+    account_id uuid NOT NULL,
+    digest     text NOT NULL,
+    app_id     uuid NOT NULL,
+    PRIMARY KEY (account_id, digest)
+);
+
+CREATE TABLE agent_context_versions (
+    id                uuid NOT NULL PRIMARY KEY,
+    account_id        uuid NOT NULL,
+    status            text NOT NULL,
+    build_owner       text NOT NULL,
+    build_lease_until timestamptz
 );
 
 -- Projection of sandbox_volume_uploads: the nodes writing an account's volume
