@@ -97,6 +97,9 @@ type Matcher struct {
 	patterns []pattern
 	raw      []string
 	reserved string
+	// fold: ignore files the scan finds match in any letter case, as Git's
+	// core.ignorecase makes them.
+	fold bool
 }
 
 // Reserve skips the top-level name whatever the patterns say (an image's
@@ -132,7 +135,7 @@ func NewMatcher(lines []string) (*Matcher, error) {
 
 // clone copies m, so patterns added to the copy leave m as it is.
 func (m *Matcher) clone() *Matcher {
-	return &Matcher{patterns: append([]pattern(nil), m.patterns...), raw: append([]string(nil), m.raw...), reserved: m.reserved}
+	return &Matcher{patterns: append([]pattern(nil), m.patterns...), raw: append([]string(nil), m.raw...), reserved: m.reserved, fold: m.fold}
 }
 
 // Patterns are the matcher's lines, without blanks and comments, in the
@@ -141,7 +144,7 @@ func (m *Matcher) clone() *Matcher {
 func (m *Matcher) Patterns() []string { return append([]string(nil), m.raw...) }
 
 func parsePattern(line string) (pattern, bool, error) {
-	line = strings.TrimRight(line, " \t")
+	line = trimPattern(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return pattern{}, false, nil
 	}
@@ -169,15 +172,28 @@ func parsePattern(line string) (pattern, bool, error) {
 		p.anchored = true
 	}
 	p.segments = strings.Split(line, "/")
-	for _, s := range p.segments {
+	for i, s := range p.segments {
 		if s == "" {
 			return pattern{}, false, fmt.Errorf("ignore pattern %q has an empty path segment", line)
 		}
+		s = canonicalSegment(s)
+		p.segments[i] = s
 		if _, err := path.Match(s, ""); err != nil {
 			return pattern{}, false, fmt.Errorf("ignore pattern %q: %w", line, err)
 		}
 	}
 	return p, true, nil
+}
+
+// trimPattern drops the blanks a line ends with. A last space written "\ " is
+// part of the pattern and becomes "[ ]", which no reader trims.
+func trimPattern(line string) string {
+	cut := strings.TrimRight(line, " \t")
+	escapes := len(cut) - len(strings.TrimRight(cut, `\`))
+	if escapes%2 == 0 || len(cut) == len(line) || line[len(cut)] != ' ' {
+		return cut
+	}
+	return cut[:len(cut)-1] + "[ ]"
 }
 
 // Ignored reports whether the slash-separated root-relative path rel is
@@ -290,20 +306,42 @@ func escapeGlob(p string) string {
 // the root) and returns its patterns rewritten relative to the root, as a
 // nested .gitignore applies only beneath its own directory.
 func ParseIgnoreFile(dir string, data []byte) ([]string, error) {
+	return parseIgnoreFile(dir, data, false)
+}
+
+func parseIgnoreFile(dir string, data []byte, fold bool) ([]string, error) {
+	patterns, err := readPatterns(data, fold)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path.Join(dir, ".gitignore"), err)
+	}
 	var out []string
-	sc := bufio.NewScanner(bytes.NewReader(data))
+	for _, p := range patterns {
+		out = append(out, rebase(dir, p))
+	}
+	return out, nil
+}
+
+// readPatterns reads an ignore file's patterns, for letters in any case with
+// fold.
+func readPatterns(data []byte, fold bool) ([]pattern, error) {
+	var out []pattern
+	sc := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff"))))
 	sc.Buffer(make([]byte, 0, 4096), MaxPatternBytes+1)
 	for sc.Scan() {
-		line := strings.TrimRight(sc.Text(), "\r")
-		p, ok, err := parsePattern(line)
+		p, ok, err := parsePattern(strings.TrimRight(sc.Text(), "\r"))
 		if err != nil || !ok {
 			continue // git skips a line it cannot read; so does sync
 		}
-		out = append(out, rebase(dir, p))
+		for i, s := range p.segments {
+			if fold {
+				p.segments[i] = foldSegment(s)
+			}
+		}
+		out = append(out, p)
 	}
 	if err := sc.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, fmt.Errorf("%s: an ignore line is over %d bytes", path.Join(dir, ".gitignore"), MaxPatternBytes)
+			return nil, fmt.Errorf("an ignore line is over %d bytes", MaxPatternBytes)
 		}
 		return nil, err
 	}
