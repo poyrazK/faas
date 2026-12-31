@@ -34256,6 +34256,25 @@ $$;
 
 
 --
+-- Name: release_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ UPDATE sandbox_named_volumes v SET writer_job_run_id=NULL, updated_at=now()
+  FROM job_run_volume_attachments a
+  WHERE a.run_id=OLD.id AND a.mode='rw' AND v.id=a.volume_id AND v.writer_job_run_id=OLD.id;
+ IF TG_OP='DELETE' THEN
+  RETURN OLD;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: app_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -34949,6 +34968,29 @@ $$;
 
 
 --
+-- Name: require_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+BEGIN
+ FOR a IN SELECT x.version_id, x.volume_id FROM deployment_volume_attachments x WHERE x.deployment_id=NEW.id ORDER BY x.version_id LOOP
+  PERFORM 1 FROM sandbox_named_volume_versions r WHERE r.id=a.version_id AND r.state='stored' FOR SHARE;
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'a volume version deployment % reads is gone', NEW.id
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_gone',
+     DETAIL=coalesce((SELECT v.name FROM sandbox_named_volumes v WHERE v.id=a.volume_id), a.volume_id::text);
+  END IF;
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: require_environment_qualification_restore_guest_config(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35073,6 +35115,70 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: resolve_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mount_path, x.position, p.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM app_volume_attachments x JOIN apps p ON p.id=x.app_id JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.app_id=NEW.app_id ORDER BY x.position LOOP
+  SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+   WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+  IF resolved IS NULL THEN
+   RAISE EXCEPTION 'volume % has no stored version to deploy with', a.name
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_missing', DETAIL=a.name;
+  END IF;
+  INSERT INTO deployment_volume_attachments (deployment_id, volume_id, account_id, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: resolve_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mode, x.mount_path, x.position, x.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM job_volume_attachments x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.job_id=NEW.job_id ORDER BY x.position LOOP
+  resolved := NULL;
+  IF a.mode='rw' THEN
+   IF NEW.tasks > 1 THEN
+    RAISE EXCEPTION 'a run that writes volume % has one task', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_writer_tasks', DETAIL=a.name;
+   END IF;
+  ELSE
+   SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+    WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+   IF resolved IS NULL THEN
+    RAISE EXCEPTION 'volume % has no stored version to run with', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_version_missing', DETAIL=a.name;
+   END IF;
+  END IF;
+  INSERT INTO job_run_volume_attachments (run_id, volume_id, account_id, mode, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, a.mode, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -49481,6 +49587,30 @@ COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.ya
 
 
 --
+-- Name: app_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_volume_attachments (
+    app_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT app_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE app_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.app_volume_attachments IS 'ADR-20261228093500 §1: named volumes an app attaches read-only.';
+
+
+--
 -- Name: app_waf_emergency_exclusions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -55613,6 +55743,30 @@ CREATE TABLE public.deployment_verification_queries (
 --
 
 COMMENT ON TABLE public.deployment_verification_queries IS 'Read-only SQL checks imaged hands to apid during candidate verification; result is row count and first value only (ADR-20261122220000).';
+
+
+--
+-- Name: deployment_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_volume_attachments (
+    deployment_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT deployment_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE deployment_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_volume_attachments IS 'ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.';
 
 
 --
@@ -63546,6 +63700,36 @@ COMMENT ON TABLE public.job_run_objects IS 'Objects selected by a prefix run (AD
 
 
 --
+-- Name: job_run_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_run_volume_attachments (
+    run_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    publishing_instance_id uuid,
+    output_manifest jsonb,
+    published_version_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_run_volume_attachments_check CHECK (((mode = 'rw'::text) OR (version_id IS NOT NULL))),
+    CONSTRAINT job_run_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_run_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_run_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_run_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_run_volume_attachments IS 'ADR-20261228093500 §4: the volume versions a job run reads or writes over.';
+
+
+--
 -- Name: job_runs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63679,6 +63863,33 @@ CREATE TABLE public.job_tasks (
     CONSTRAINT job_tasks_task_index_check CHECK ((task_index >= 0)),
     CONSTRAINT job_tasks_terminal_pair_chk CHECK ((((finished_at IS NULL) AND (status = ANY (ARRAY['queued'::text, 'claimed'::text]))) OR ((finished_at IS NOT NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timeout'::text, 'cancelled'::text, 'oom'::text])))))
 );
+
+
+--
+-- Name: job_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_volume_attachments (
+    job_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
+    CONSTRAINT job_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_volume_attachments IS 'ADR-20261228093500 §4: named volumes a job attaches.';
 
 
 --
@@ -83065,6 +83276,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     stored_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    job_run_id uuid,
     CONSTRAINT sandbox_named_volume_versions_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
@@ -83104,6 +83316,7 @@ CREATE TABLE public.sandbox_named_volumes (
     private_session_id uuid,
     fork_of_volume_id uuid,
     unsaved_writes boolean DEFAULT false NOT NULL,
+    writer_job_run_id uuid,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -92428,6 +92641,22 @@ ALTER TABLE ONLY public.app_verification_contracts
 
 
 --
+-- Name: app_volume_attachments app_volume_attachments_app_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_mount_path_key UNIQUE (app_id, mount_path);
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_pkey PRIMARY KEY (app_id, volume_id);
+
+
+--
 -- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95361,6 +95590,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_mount_path_key UNIQUE (deployment_id, mount_path);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_pkey PRIMARY KEY (deployment_id, volume_id);
 
 
 --
@@ -99028,6 +99273,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_pkey PRIMARY KEY (run_id, volume_id);
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_mount_path_key UNIQUE (run_id, mount_path);
+
+
+--
 -- Name: job_runs job_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99049,6 +99310,22 @@ ALTER TABLE ONLY public.job_task_attempts
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_pkey PRIMARY KEY (run_id, task_index);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_mount_path_key UNIQUE (job_id, mount_path);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_pkey PRIMARY KEY (job_id, volume_id);
 
 
 --
@@ -113555,6 +113832,13 @@ CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_c
 
 
 --
+-- Name: app_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_volume_attachments_volume ON public.app_volume_attachments USING btree (volume_id);
+
+
+--
 -- Name: app_wake_transitions_pending_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -116048,6 +116332,20 @@ CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_ve
 --
 
 CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: deployment_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_version ON public.deployment_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: deployment_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_volume ON public.deployment_volume_attachments USING btree (volume_id);
 
 
 --
@@ -118991,6 +119289,27 @@ CREATE INDEX job_run_objects_task_idx ON public.job_run_objects USING btree (run
 
 
 --
+-- Name: job_run_volume_attachments_publishing; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_publishing ON public.job_run_volume_attachments USING btree (run_id) WHERE (publishing_instance_id IS NOT NULL);
+
+
+--
+-- Name: job_run_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_version ON public.job_run_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: job_run_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_volume ON public.job_run_volume_attachments USING btree (volume_id);
+
+
+--
 -- Name: job_runs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -119079,6 +119398,20 @@ CREATE INDEX job_tasks_run_idx ON public.job_tasks USING btree (run_id, task_ind
 --
 
 CREATE UNIQUE INDEX job_tasks_run_input_id_unique ON public.job_tasks USING btree (run_id, input_id) WHERE (input_id IS NOT NULL);
+
+
+--
+-- Name: job_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_volume_attachments_volume ON public.job_volume_attachments USING btree (volume_id);
+
+
+--
+-- Name: job_volume_attachments_writer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX job_volume_attachments_writer ON public.job_volume_attachments USING btree (job_id) WHERE (mode = 'rw'::text);
 
 
 --
@@ -131108,6 +131441,20 @@ CREATE TRIGGER deployment_registry_verification_immutable BEFORE INSERT OR DELET
 
 
 --
+-- Name: deployments deployment_require_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_require_volumes BEFORE UPDATE OF status ON public.deployments FOR EACH ROW WHEN (((old.status = 'superseded'::text) AND (new.status <> ALL (ARRAY['superseded'::text, 'failed'::text, 'cancelled'::text])))) EXECUTE FUNCTION public.require_deployment_volumes();
+
+
+--
+-- Name: deployments deployment_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_resolve_volumes AFTER INSERT ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.resolve_deployment_volumes();
+
+
+--
 -- Name: project_release_sets deployment_rollout_stage_graph; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -133040,10 +133387,31 @@ CREATE TRIGGER issue_split_rule_guard BEFORE INSERT OR UPDATE ON public.issue_sp
 
 
 --
+-- Name: job_runs job_run_delete_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_delete_volumes BEFORE DELETE ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
 -- Name: jobs job_run_image_snapshot_binding; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER job_run_image_snapshot_binding AFTER UPDATE OF image_storage_key ON public.jobs FOR EACH ROW EXECUTE FUNCTION public.bind_job_run_image_snapshot();
+
+
+--
+-- Name: job_runs job_run_release_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_release_volumes AFTER UPDATE OF aggregate_status ON public.job_runs FOR EACH ROW WHEN (((new.aggregate_status <> ALL (ARRAY['queued'::text, 'running'::text])) AND (old.aggregate_status IS DISTINCT FROM new.aggregate_status))) EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
+-- Name: job_runs job_run_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_resolve_volumes AFTER INSERT ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.resolve_job_run_volumes();
 
 
 --
@@ -142289,6 +142657,30 @@ ALTER TABLE ONLY public.app_verification_contracts
 
 
 --
+-- Name: app_volume_attachments app_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -145790,6 +146182,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -149729,6 +150137,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: job_runs job_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -149790,6 +150214,30 @@ ALTER TABLE ONLY public.job_tasks
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --

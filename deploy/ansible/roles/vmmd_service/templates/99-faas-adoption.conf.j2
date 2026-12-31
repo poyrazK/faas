@@ -12,5 +12,7 @@ Environment=FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD={{ 'true' if (vmmd_sandbox_volume
 Environment=FAAS_SANDBOX_MCP={{ '1' if (vmmd_sandbox_mcp | bool) else '0' }}
 # Seconds between named volume backups (ADR-20261227150000 §2); empty: 600.
 Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
+# Volume versions kept for apps, in GB (ADR-20261228093500 §3); empty: 200.
+Environment=FAAS_VMMD_VOLUME_READ_CACHE_GB={{ vmmd_volume_read_cache_gb }}
 # Flat tenant cgroups (ADR-20261109172421 step 6.5); see defaults/main.yml.
 Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | bool) else '' }}

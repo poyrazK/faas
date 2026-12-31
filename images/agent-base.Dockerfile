@@ -116,6 +116,12 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
         -o /usr/local/bin/git-lfs ./git-lfs.go) && \
     rm -rf "/tmp/git-lfs-${GIT_LFS_VERSION}" /tmp/git-lfs-mod /tmp/git-lfs-build /tmp/git-lfs.tar.gz && \
     apk del .git-lfs-build && \
+    # PEP 668: without this marker gone, `pip install` in a session answers
+    # "externally-managed-environment". The session is the user's own machine
+    # (sandbox-ubuntu.Dockerfile removes it too). The second path is where
+    # this Python's pip looks, whatever the directory is called.
+    rm -f /usr/lib/python3*/EXTERNALLY-MANAGED \
+      "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')/EXTERNALLY-MANAGED" && \
     git lfs install --system --skip-repo && \
     chmod 0755 /opt/gregale /opt/gregale/agents /opt/gregale/browser /usr/share/faas && \
     cd /opt/gregale/agents && \

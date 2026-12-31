@@ -190,6 +190,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"app wake-ahead", "wake-ahead"},
 	{"app wake-timeline", "wake-timeline"},
 	{"app binding", "bindings"},
+	// ADR-20261228093500: the named volumes an app reads.
+	{"app volume", "app-volumes"},
 	{"app deploy-token", "deploy-tokens"},
 	{"app streaming-cap", "apps streaming-cap"},
 	// Gregale Run preview commands (#7747) under tree names.
