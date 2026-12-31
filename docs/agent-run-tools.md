@@ -654,6 +654,8 @@ replaced winner as `automatic_winner_run_id`.
   check is updated in place. An email, review or pull request is a new one, and
   files in a bucket are written again; what the first winner sent stays. The
   deliveries are listed on the try's own run.
+- Over the API, repeat a request that got no answer with the same
+  `Idempotency-Key`, or its result is sent twice.
 - The run's `state` does not change, and neither its webhook nor a workflow step
   that waited for it hears of the new winner. A run where no try passed stays
   `failed`, with the chosen try's result.
@@ -672,8 +674,10 @@ Over MCP, in the opt-in `sandbox` toolset:
 | `gregale_compare_agent_run_tries` | Each try's verdict, time, cost, result, files and changed paths |
 | `gregale_choose_agent_run_winner` | Makes try `try` the winner, and sends its result with `deliver` |
 
-Starting and choosing need write access with `deploy:write`. A result over 8 KiB is
-cut to its start.
+Starting and choosing need write access with `deploy:write`, on a connection to
+your own account that covers every app. `deliver` needs a `dedupe_key`: the same
+call with the same key sends the result once. A result over 8 KiB is cut to its
+start, and earlier when many long tries would not fit one answer.
 
 ### Compare presets
 

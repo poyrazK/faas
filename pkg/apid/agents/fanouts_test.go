@@ -119,6 +119,10 @@ func TestChooseWinner(t *testing.T) {
 		if rec.Code < 400 || rec.Code >= 500 || !strings.Contains(rec.Body.String(), want) || len(store.audits) != 0 {
 			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
 		}
+		// What can clear is not stored for its Idempotency-Key.
+		if waits := errors.Is(err, agentstore.ErrFanoutOpen) || errors.Is(err, agentstore.ErrDelivering); waits != (rec.Header().Get("Retry-After") != "") {
+			t.Errorf("%v: Retry-After %q", err, rec.Header().Get("Retry-After"))
+		}
 	}
 }
 

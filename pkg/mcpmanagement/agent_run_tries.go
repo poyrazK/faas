@@ -24,9 +24,12 @@ const (
 	chooseAgentRunWinnerTool = "gregale_choose_agent_run_winner"
 
 	// agentRunTryResultBytes bounds each try's result, and
-	// agentRunTryNames its files and changes, so that eight fit one answer.
+	// agentRunTryNames its files and changes. Many long tries get less, until
+	// all fit in agentRunTriesBytes.
 	agentRunTryResultBytes = 8 << 10
 	agentRunTryNames       = 100
+	agentRunTriesBytes     = maxResultBytes * 3 / 4
+	agentRunWinnerKeyBytes = 200
 )
 
 func registerAgentRunTries(s *mcp.Server, m *management) {
@@ -35,7 +38,7 @@ func registerAgentRunTries(s *mcp.Server, m *management) {
 		return
 	}
 	registerTool(s, m, startAgentRunTool, "Start a hosted agent run. It spends money on models, and its result is delivered where the agent delivers. Returns at once: follow it with gregale_get_agent_run_trace. For a hard task set tries or presets: it is tried several times and the best result is kept. Each try is paid for; test, a shell command that must exit 0 on a try's files, tells good from bad. Pass the same dedupe_key again after an uncertain reply, or a second run may start.", false, m.startAgentRun)
-	registerTool(s, m, chooseAgentRunWinnerTool, "Make another try the winner of a hosted agent run that has ended: the run gets its result and files, and a follow-up continues from them. Compare the tries first with gregale_compare_agent_run_tries. Any try that succeeded can be chosen, also one that failed the test. Set deliver only when the user asks to send its result: that may post a comment, email or open a pull request, without the agent's outcome checks.", false, m.chooseAgentRunWinner)
+	registerTool(s, m, chooseAgentRunWinnerTool, "Make another try the winner of a hosted agent run that has ended: the run gets its result and files, and a follow-up continues from them. Compare the tries first with gregale_compare_agent_run_tries. Any try that succeeded can be chosen, also one that failed the test. Set deliver only when the user asks to send its result: that may post a comment, email or open a pull request, without the agent's outcome checks. It needs a dedupe_key: pass the same one again after an uncertain reply, or the result may be sent twice.", false, m.chooseAgentRunWinner)
 }
 
 type startAgentRunArgs struct {
@@ -57,7 +60,13 @@ type startAgentRunArgs struct {
 }
 
 func (m *management) startAgentRun(ctx context.Context, a startAgentRunArgs) (any, error) {
+	if err := m.agentImprovementWrite(); err != nil {
+		return nil, err
+	}
 	if err := validateSegment(a.Agent, "agent"); err != nil {
+		return nil, err
+	}
+	if err := a.exactNumbers(ctx); err != nil {
 		return nil, err
 	}
 	fanout, err := a.fanout()
@@ -70,6 +79,24 @@ func (m *management) startAgentRun(ctx context.Context, a startAgentRunArgs) (an
 		req.Prompt = &a.Prompt
 	}
 	return m.client.CreateAgentRun(ctx, a.Agent, req)
+}
+
+// exactNumbers takes the inputs and checks from the call itself: applying the
+// tool's schema decoded them once, which rounds integers over 2^53.
+func (a *startAgentRunArgs) exactNumbers(ctx context.Context) error {
+	call, ok := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
+	if !ok || call.Params == nil || len(call.Params.Arguments) == 0 {
+		return nil
+	}
+	var sent struct {
+		Inputs json.RawMessage       `json:"inputs"`
+		Checks []api.AgentTestExpect `json:"checks"`
+	}
+	if err := json.Unmarshal(call.Params.Arguments, &sent); err != nil {
+		return invalid("invalid_argument", "inputs or checks are not valid JSON")
+	}
+	a.Inputs, a.Checks = sent.Inputs, sent.Checks
+	return nil
 }
 
 // fanout is nil when nothing about tries is set, which leaves the agent's own.
@@ -128,27 +155,35 @@ func (m *management) compareAgentRunTries(ctx context.Context, a compareAgentRun
 	if err != nil {
 		return nil, err
 	}
-	out := agentRunTries{Run: run, Tries: make([]agentRunTry, 0, len(tries))}
-	for _, t := range tries {
-		out.Tries = append(out.Tries, boundedTry(t))
+	out := agentRunTries{Run: run, Tries: make([]agentRunTry, len(tries))}
+	for resultBytes, names := agentRunTryResultBytes, agentRunTryNames; ; resultBytes, names = resultBytes/2, names/2 {
+		for i, t := range tries {
+			out.Tries[i] = boundedTry(t, resultBytes, names)
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= agentRunTriesBytes || resultBytes == 0 {
+			return out, nil
+		}
 	}
-	return out, nil
 }
 
-func boundedTry(t agenttries.Try) agentRunTry {
+func boundedTry(t agenttries.Try, resultBytes, names int) agentRunTry {
 	out := agentRunTry{Try: t}
-	if n := len(t.Result); n > agentRunTryResultBytes {
-		start := t.Result[:agentRunTryResultBytes]
+	if n := len(t.Result); n > resultBytes {
+		start := t.Result[:resultBytes]
 		for len(start) > 0 && !utf8.Valid(start) {
 			start = start[:len(start)-1]
 		}
 		out.Result, out.ResultStart, out.ResultBytes = nil, string(start), n
 	}
-	if n := len(t.Files) - agentRunTryNames; n > 0 {
-		out.Files, out.MoreFiles = t.Files[:agentRunTryNames], n
+	if n := len(t.Files) - names; n > 0 {
+		out.Files, out.MoreFiles = t.Files[:names], n
 	}
-	if n := len(t.Changes) - agentRunTryNames; n > 0 {
-		out.Changes, out.MoreChanges = t.Changes[:agentRunTryNames], n
+	if n := len(t.Changes) - names; n > 0 {
+		out.Changes, out.MoreChanges = t.Changes[:names], n
 	}
 	return out
 }
@@ -168,12 +203,21 @@ func (m *management) fannedOutRun(ctx context.Context, id string) (api.AgentRun,
 }
 
 type chooseAgentRunWinnerArgs struct {
-	Run     string `json:"run" jsonschema:"ID of the run that made the tries"`
-	Try     int    `json:"try" jsonschema:"Number of the try to choose, from 1"`
-	Deliver bool   `json:"deliver,omitempty" jsonschema:"Also send its result to where the agent delivers"`
+	Run       string `json:"run" jsonschema:"ID of the run that made the tries"`
+	Try       int    `json:"try" jsonschema:"Number of the try to choose, from 1"`
+	Deliver   bool   `json:"deliver,omitempty" jsonschema:"Also send its result to where the agent delivers; needs dedupe_key"`
+	DedupeKey string `json:"dedupe_key,omitempty" jsonschema:"Your own ID of this choice; the same call with the same key sends the result once"`
 }
 
 func (m *management) chooseAgentRunWinner(ctx context.Context, a chooseAgentRunWinnerArgs) (any, error) {
+	switch err := m.agentImprovementWrite(); {
+	case err != nil:
+		return nil, err
+	case a.Deliver && a.DedupeKey == "":
+		return nil, invalid("invalid_argument", "deliver needs a dedupe_key, so that repeating the call does not send the result twice")
+	case !requestFilterText(a.DedupeKey, agentRunWinnerKeyBytes):
+		return nil, invalid("invalid_argument", "dedupe_key must be text of at most 200 bytes")
+	}
 	run, err := m.fannedOutRun(ctx, a.Run)
 	if err != nil {
 		return nil, err
@@ -181,6 +225,9 @@ func (m *management) chooseAgentRunWinner(ctx context.Context, a chooseAgentRunW
 	n, err := agenttries.Find(run.Fanout.Candidates, strconv.Itoa(a.Try))
 	if err != nil {
 		return nil, invalid("invalid_argument", err.Error())
+	}
+	if a.DedupeKey != "" {
+		ctx = api.ContextWithIdempotencyKey(ctx, "mcp-agent-winner-"+a.DedupeKey)
 	}
 	return m.client.ChooseAgentRunWinner(ctx, run.ID, api.ChooseAgentRunWinnerRequest{RunID: run.Fanout.Candidates[n-1].RunID, Deliver: a.Deliver})
 }
