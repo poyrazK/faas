@@ -27,7 +27,7 @@ func cachedKeys(t *testing.T, c *LocalCacheBackend) int {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entries, err := c.snapshotCacheLocked()
+	entries, err := c.walkCache()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,7 @@ func TestBudgetScanCoversInstalls(t *testing.T) {
 	}
 	now = now.Add(cacheBudgetScanMaxAge + time.Second)
 	put("c", 4096)
+	cache.WaitDeferred()
 	if !cache.budgetScan.at.Equal(now) {
 		t.Fatal("an install after the scan aged out did not walk")
 	}
@@ -70,7 +71,7 @@ func TestBudgetScanCoversInstalls(t *testing.T) {
 		put(fmt.Sprintf("fill-%d", i), 64<<10)
 	}
 	cache.mu.Lock()
-	entries, err := cache.snapshotCacheLocked()
+	entries, err := cache.walkCache()
 	cache.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func TestBudgetScanStillSeesLowDisk(t *testing.T) {
 		}
 	}
 	free = 1 << 20
-	if cache.budgetScanCoversLocked("b") {
+	if cache.budgetScanCoversLocked() {
 		t.Fatal("a scan covered an install on a low disk")
 	}
 }

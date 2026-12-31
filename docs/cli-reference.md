@@ -6815,7 +6815,7 @@ gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test
 gregale sandbox session sync $SANDBOX_ID . --commits
 ```
 
-Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory&#39;s .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
+Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and what Git ignores are skipped, with the .gitignore files above the directory in the same repository; .gregaleignore files work the same way. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program&#39;s, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program&#39;s output (the last 48 KiB of each stream) and the changed files.
 
 #### sandbox session undo
 
@@ -6856,6 +6856,65 @@ gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432
 ```
 
 Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one.
+
+#### sandbox session ssh
+
+Open a shell, a command or an editor in a session over SSH
+
+`gregale sandbox session ssh [--editor <NAME>] [--folder <DIR>] [--setup] [--proxy <HOST>] [id] [-- command...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--editor <NAME>` | open the sandbox in this editor on your computer | one of `code` · `cursor` · `zed` |
+| `--folder <DIR>` | the directory --editor opens (default /workspace) |  |
+| `--setup` | add sandboxes to your SSH configuration, so ssh, scp, rsync and editors reach &lt;id&gt;.gregale |  |
+| `--proxy <HOST>` | carry one SSH connection; ssh runs this itself |  |
+
+Examples:
+
+```sh
+gregale sandbox session ssh $SANDBOX_ID
+gregale sandbox session ssh $SANDBOX_ID -- git status
+gregale sandbox session ssh $SANDBOX_ID --editor code --folder /workspace/app
+```
+
+Connections travel through Gregale with your account&#39;s access. No port of the sandbox is opened to the internet. A paused persistent sandbox resumes, and it stays awake, and billed, while you are connected.
+
+--setup and --editor add one Include line to ~/.ssh/config. VS Code and Cursor need a sandbox made with --preset ubuntu.
+
+The first connection installs an SSH server if the sandbox&#39;s image has none, which needs internet access.
+
+#### sandbox session remote-control
+
+Use Claude Code in a session from the Claude app
+
+`gregale sandbox session remote-control <start|stop>`
+
+##### sandbox session remote-control start
+
+Run Claude Code&#39;s Remote Control, or go back to its terminal
+
+`gregale sandbox session remote-control start [--folder <DIR>] <id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--folder <DIR>` | the directory Claude Code works in (default /workspace) |  |
+
+Needs a persistent sandbox with --preset claude-code and --network web, and a Claude subscription: Remote Control does not work with an API key. You sign in to Claude in the sandbox once; Gregale does not store the login.
+
+The sandbox stays awake, and billed, until you stop it or it reaches the limit, also while nobody uses it.
+
+##### sandbox session remote-control stop
+
+Stop Remote Control, so the sandbox can pause again
+
+`gregale sandbox session remote-control stop <id>`
+
+Examples:
+
+```sh
+gregale sandbox session remote-control stop $SANDBOX_ID
+```
 
 #### sandbox session delete
 
@@ -19992,7 +20051,7 @@ Show app metrics, request breakdowns and the service map
 
 Break down past requests by route, country, referrer or status
 
-`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
+`gregale metric requests [--since <WINDOW>] [--until <TIMESTAMP>] [--by <DIMENSION>] [--status <STATUS>] [--country <COUNTRY>] [--consumer <ID>] [--compare] [--series] [--range <WINDOW>] [<slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20000,6 +20059,8 @@ Break down past requests by route, country, referrer or status
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `status_class` · `consumer_id` |
 | `--status <STATUS>` | only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class) |  |
+| `--country <COUNTRY>` | only requests from this two-letter country code, such as US |  |
+| `--consumer <ID>` | only requests of this API consumer |  |
 | `--compare` | compare with the previous window of the same length |  |
 | `--series` | show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |

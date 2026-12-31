@@ -15379,6 +15379,10 @@ const (
 	// guest before it calls it dead: one that is only overloaded misses the
 	// short readings, but answers within this.
 	SandboxGuestLastCheckSec = 20
+	// SandboxCallConnectSec is how long a customer's sandbox call keeps
+	// trying to connect to an overloaded guest before it fails. The request
+	// is sent only once connected, so no try can run it twice.
+	SandboxCallConnectSec = 8
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -16237,8 +16241,16 @@ const (
 	AgentOutcomeCheckParamMaxBytes = 1024
 	// AgentOutcomeCheckWorkers is the checks one apid runs at once, and
 	// AgentOutcomeCheckWorkersPerAccount those of one account over all apids.
-	AgentOutcomeCheckWorkers           = 8
+	// An HTTP check can wait AgentOutcomeCheckHTTPTimeoutSec for a slow app,
+	// so a few accounts must not hold every worker.
+	AgentOutcomeCheckWorkers           = 16
 	AgentOutcomeCheckWorkersPerAccount = 2
+	// AgentOutcomeCheckHTTPTimeoutSec bounds one request of an HTTP check,
+	// waking the app included.
+	AgentOutcomeCheckHTTPTimeoutSec = 35
+	// AgentOutcomeCheckHTTPSlowSec is how long a running app must have had the
+	// request before no answer counts against the check.
+	AgentOutcomeCheckHTTPSlowSec = 10
 	// AgentResultRepairMinSec is the time a run must have left for the turn
 	// that fixes a result its schema refuses.
 	AgentResultRepairMinSec = 20
@@ -26316,6 +26328,11 @@ const (
 	MarketMaxUnitsPerCall = 1_000_000_000
 	// MarketToolsPerListing bounds the tools an MCP listing sells.
 	MarketToolsPerListing = 64
+	// MarketToolDefinitionsMaxBytes bounds the names, descriptions and input
+	// schemas of the tools an MCP listing sells, and MarketToolListPages how
+	// much of a server's tool list publishing reads for them.
+	MarketToolDefinitionsMaxBytes = 48 << 10
+	MarketToolListPages           = 10
 	// MarketMaxMonthlyLimitMillicents bounds a subscription's monthly limit
 	// ($100,000).
 	MarketMaxMonthlyLimitMillicents = 10_000_000_000

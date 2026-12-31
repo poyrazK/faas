@@ -240,16 +240,26 @@ func (s *server) migrationSnapshot(ctx context.Context, account, appID string) (
 	}
 	return migrationverify.Snapshot{App: app, Deployment: dep, ChangedAt: stamp, RuntimeCurrent: fresh, BlockedReason: blocked}, nil
 }
+
+// publishDeploymentChallenge lets the gateways route requests that carry token
+// to exactly one deployment of an app until expires.
+func (s *server) publishDeploymentChallenge(ctx context.Context, appID, deploymentID, token string, expires time.Time) error {
+	payload, err := json.Marshal(struct {
+		AppID        string    `json:"app_id"`
+		DeploymentID string    `json:"deployment_id"`
+		Token        string    `json:"token"`
+		ExpiresAt    time.Time `json:"expires_at"`
+	}{appID, deploymentID, token, expires})
+	if err != nil {
+		return err
+	}
+	return s.notif.Notify(ctx, db.NotifyDeploymentSmokeChallenge, string(payload))
+}
+
 func (s *server) migrationSmoke(ctx context.Context, app state.App, run api.MigrationVerification) (api.MigrationVerificationCheck, error) {
 	verifier := apihostingreceipt.Verifier{BaseURL: appURLForDomain(app.Slug, s.domain), Required: true, Timeout: 20 * time.Second, RequestTimeout: 5 * time.Second, RetryInterval: time.Second,
 		Authorize: func(ctx context.Context, dep, token string, expires time.Time) error {
-			payload, _ := json.Marshal(struct {
-				AppID        string    `json:"app_id"`
-				DeploymentID string    `json:"deployment_id"`
-				Token        string    `json:"token"`
-				ExpiresAt    time.Time `json:"expires_at"`
-			}{app.ID, dep, token, expires})
-			return s.notif.Notify(ctx, db.NotifyDeploymentSmokeChallenge, string(payload))
+			return s.publishDeploymentChallenge(ctx, app.ID, dep, token, expires)
 		}}
 	result, err := verifier.VerifyDeployment(ctx, app.Slug, run.Request.SmokePath, run.DeploymentID)
 	check := api.MigrationVerificationCheck{Status: "failed", Detail: "The selected route did not return a proven successful response. Check the path, application logs and dependencies."}

@@ -83,7 +83,7 @@ func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, 
 	if err != nil {
 		return "", fmt.Errorf("%w: load account: %w", ErrSuiteSessionRetry, err)
 	}
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	if !h.capabilityOn(nil, acct, checkpointsCapability) {
 		return "", errors.New("sandbox checkpoints are not available to this account")
 	}
 	k, err := store.SandboxCheckpoint(ctx, acct.ID, ref)
