@@ -1,10 +1,10 @@
 // poller_kafka.go — Kafka consumer-group poller
 // (issue #757 / ADR-0NN, commit #10 of feat-triggers-mega).
 //
-// One segmentio/kafka-go Reader per kind=kafka trigger. Pulls
-// messages via Reader.FetchMessage (non-committing read; commit
-// is a separate explicit CommitMessages call) and hands them to
-// the dispatch tick as SourceRecord slices.
+// One consumer-group reader (kafka_reader.go) per kind=kafka trigger. Pulls
+// messages via FetchMessage (non-committing read; commit is a separate
+// explicit CommitMessages call) and hands them to the dispatch tick as
+// SourceRecord slices.
 //
 // Ack settles a record; a terminal Nack (attempts exhausted, a poison
 // record under the "commit" strategy) settles it too. A consumer group
@@ -24,10 +24,9 @@
 // keep a new topic or a recreated one from reusing an old record's ID
 // (ADR-20261101093512). Records stored before that used partition-offset.
 //
-// Connection sharing: one Reader per trigger (NOT one Reader
-// per partition — segmentio/kafka-go handles partition assignment
-// internally when you give it GroupID). Many kind=kafka triggers
-// → many Readers → many connections. The connection budget is
+// Connection sharing: one reader per trigger, which follows the group's
+// partition assignment. Many kind=kafka triggers → many readers → many
+// connections. The connection budget is
 // bounded by the per-account trigger cap (Hobby 2, Pro 10,
 // Scale 50 — see pkg/api/limits.go TriggerLimitPerAccount).
 
@@ -49,6 +48,7 @@ import (
 	kafkaSASL "github.com/segmentio/kafka-go/sasl"
 	kafkaSASLPlain "github.com/segmentio/kafka-go/sasl/plain"
 	kafkaSASLScram "github.com/segmentio/kafka-go/sasl/scram"
+	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -56,12 +56,9 @@ import (
 
 // kafkaBrokerOp is the minimal broker-side surface the poller's
 // Ack/Nack methods need. Defined as an interface so unit tests
-// can drive fetch, retry and commit without a real
-// segmentio/kafka-go Reader — the test injects a stub that
-// records the commits and the test asserts on them.
-//
-// Production wires the concrete *kafka.Reader (which satisfies
-// every method below) in newKafkaPoller.
+// can drive fetch, retry and commit without a broker — the test
+// injects a stub that records the commits and asserts on them.
+// Production wires a *kafkaGroupReader in newKafkaPoller.
 type kafkaBrokerOp interface {
 	FetchMessage(ctx context.Context) (kafka.Message, error)
 	CommitMessages(ctx context.Context, msgs ...kafka.Message) error
@@ -69,7 +66,7 @@ type kafkaBrokerOp interface {
 	Close() error
 }
 
-// kafkaPoller wraps a segmentio/kafka-go Reader. One per
+// kafkaPoller wraps a consumer-group reader. One per
 // kind=kafka trigger.
 //
 // inFlight holds the records handed to the dispatcher, by record ID.
@@ -306,25 +303,10 @@ func kafkaSASLMechanism(s *kafkaSASLConfig) (kafkaSASL.Mechanism, error) {
 	}
 }
 
-// newKafkaPoller resolves the trigger's per-kind config and
-// constructs a Reader with the consumer-group machinery.
-//
-// Reader config knobs that matter:
-//
-//   - GroupID: enables consumer-group coordination. The trigger's
-//     `group` field becomes the kafka group.id; offsets are
-//     persisted server-side keyed by this id.
-//   - StartOffset: FirstOffset — start at the earliest message on
-//     first run. Existing groups resume from their committed
-//     offset (segmentio/kafka-go reads that automatically).
-//   - MaxWait: 250ms — matches the NATS poller's coalesce window
-//     so the dispatch tick treats brokers uniformly.
-//   - CommitInterval: 0 — disables auto-commit. We want explicit
-//     CommitMessages only after the function returns 2xx.
-//   - Dialer: carries the per-trigger TLS + SASL config. Plain
-//     TCP + no-SASL is the implicit default — Dialer.TLS nil +
-//     Dialer.SASLMechanism nil triggers the no-auth code path in
-//     kafka-go.
+// newKafkaPoller resolves the trigger's per-kind config and joins its
+// consumer group (kafka_reader.go). An existing group resumes from its
+// committed offsets; a new one starts at the earliest record. Offsets are
+// committed only by Ack and Nack.
 func newKafkaPoller(t sqlc.Trigger) (triggerSource, error) {
 	cfg, err := decodeKafkaConfig(t)
 	if err != nil {
@@ -334,22 +316,16 @@ func newKafkaPoller(t sqlc.Trigger) (triggerSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newKafkaPollerWithDialer(cfg, dialer)
+}
+
+// newKafkaPollerWithDialer joins the consumer group through dialer.
+func newKafkaPollerWithDialer(cfg kafkaConfig, dialer *kafka.Dialer, extra ...kgo.Opt) (triggerSource, error) {
 	group := newKafkaGroupHealth()
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:        cfg.Brokers,
-		GroupID:        cfg.Group,
-		Topic:          cfg.Topic,
-		StartOffset:    kafka.FirstOffset,
-		MinBytes:       1,
-		MaxBytes:       10e6,
-		MaxWait:        250 * time.Millisecond,
-		MaxAttempts:    3,
-		ReadBackoffMin: 100 * time.Millisecond,
-		ReadBackoffMax: 5 * time.Second,
-		CommitInterval: 0, // explicit commits only
-		Dialer:         dialer,
-		ErrorLogger:    group.logger(),
-	})
+	reader, err := newKafkaGroupReader(cfg, dialer, group, extra...)
+	if err != nil {
+		return nil, err
+	}
 	return &kafkaPoller{
 		reader:   reader,
 		brokers:  cfg.Brokers,
@@ -389,20 +365,20 @@ func (k *kafkaPoller) Poll(ctx context.Context, t sqlc.Trigger) PollResult {
 	out := make([]SourceRecord, 0, limit)
 	// Records a retryable Nack or Defer kept come back first, once due.
 	k.mu.Lock()
+	k.followReaderLocked()
 	// Bound fetched-but-uncommitted work to one natural poll batch. A poison
 	// offset or failed commit must exert backpressure instead of retaining an
 	// unbounded read-ahead queue. Settlements need no message bodies.
 	if err := k.commitSettledLocked(ctx); err != nil {
 		k.mu.Unlock()
-		return k.pollHealth(PollResult{Error: err})
+		return k.pollHealth(ctx, PollResult{Error: err})
 	}
 	// Open records carry payloads (in flight or waiting to retry), so they
 	// stay within one batch. Settled records waiting for a lower offset of
 	// their partition to settle keep only topic/partition/offset; they get a
 	// separate, larger bound, so one record cooling in retry (or held by
 	// seek-to-offset) does not stop every other partition after one batch
-	// (ADR-20261101093512 amendment 2026-11-13). kafka-go's group reader
-	// cannot pause a single partition, so the settled bound is the backstop.
+	// (ADR-20261101093512 amendment 2026-11-13).
 	open, settled := 0, 0
 	for _, offsets := range k.open {
 		open += len(offsets)
@@ -458,6 +434,7 @@ func (k *kafkaPoller) Poll(ctx context.Context, t sqlc.Trigger) PollResult {
 		fetchBudget--
 		out = append(out, kafkaSourceRecord(msg))
 		k.mu.Lock()
+		k.followReaderLocked()
 		k.inFlight[kafkaRecordID(msg)] = msg
 		if k.open == nil {
 			k.open = map[int]map[int64]bool{}
@@ -468,7 +445,51 @@ func (k *kafkaPoller) Poll(ctx context.Context, t sqlc.Trigger) PollResult {
 		k.open[msg.Partition][msg.Offset] = true
 		k.mu.Unlock()
 	}
-	return k.pollHealth(PollResult{Records: out})
+	return k.pollHealth(ctx, PollResult{Records: out})
+}
+
+// followReaderLocked applies what the reader learned since the last call: it
+// forgets the partitions the group took away and settles transaction
+// markers. A record of such a partition still being delivered keeps running;
+// its Ack then finds nothing to commit. Caller holds k.mu.
+func (k *kafkaPoller) followReaderLocked() {
+	tracker, ok := k.reader.(kafkaPartitionTracker)
+	if !ok {
+		return
+	}
+	for _, partition := range tracker.takeRevoked() {
+		delete(k.open, partition)
+		delete(k.settled, partition)
+		for id, msg := range k.inFlight {
+			if msg.Partition == partition {
+				delete(k.inFlight, id)
+			}
+		}
+		for _, msg := range k.retry {
+			if msg.Partition == partition {
+				delete(k.heldUntil, kafkaRecordID(msg))
+			}
+		}
+		k.retry = withoutKafkaPartition(k.retry, partition)
+	}
+	for _, marker := range tracker.takeMarkers() {
+		k.settled[marker.Partition] = append(k.settled[marker.Partition], marker)
+	}
+}
+
+// kafkaRecordMetadata names the record's place in its topic and its key, when
+// it has one: as text, or as base64 when it is not text.
+func kafkaRecordMetadata(msg kafka.Message) map[string]any {
+	meta := map[string]any{
+		"topic":           msg.Topic,
+		"partition":       msg.Partition,
+		"offset":          msg.Offset,
+		"high_water_mark": msg.HighWaterMark,
+	}
+	if msg.Key != nil {
+		setRecordKey(meta, msg.Key)
+	}
+	return meta
 }
 
 func kafkaSourceRecord(msg kafka.Message) SourceRecord {
@@ -486,13 +507,8 @@ func kafkaSourceRecord(msg kafka.Message) SourceRecord {
 		LegacyIdentifiers: kafkaLegacyRecordIDs(msg),
 		Payload:           msg.Value,
 		Headers:           hdrs,
-		Metadata: map[string]any{
-			"topic":           msg.Topic,
-			"partition":       msg.Partition,
-			"offset":          msg.Offset,
-			"high_water_mark": msg.HighWaterMark,
-		},
-		ReceivedAt: msg.Time,
+		Metadata:          kafkaRecordMetadata(msg),
+		ReceivedAt:        msg.Time,
 	}
 }
 
@@ -501,6 +517,7 @@ func kafkaSourceRecord(msg kafka.Message) SourceRecord {
 func (k *kafkaPoller) Ack(commitCtx context.Context, _ sqlc.Trigger, ids []string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.followReaderLocked()
 	for _, id := range ids {
 		if msg, ok := k.inFlight[id]; ok {
 			delete(k.inFlight, id)
@@ -523,6 +540,7 @@ func (k *kafkaPoller) Ack(commitCtx context.Context, _ sqlc.Trigger, ids []strin
 func (k *kafkaPoller) Nack(commitCtx context.Context, t sqlc.Trigger, ids []string, reason string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.followReaderLocked()
 	for _, id := range ids {
 		msg, ok := k.inFlight[id]
 		if !ok {
@@ -626,7 +644,7 @@ func (k *kafkaPoller) commitSettledLocked(ctx context.Context) error {
 	return nil
 }
 
-// Close closes the Reader. After Close, the Reader can't be
+// Close leaves the group. After Close, the reader can't be
 // reused — the dispatcher must construct a new poller if the
 // trigger is unpaused.
 func (k *kafkaPoller) Close() error {

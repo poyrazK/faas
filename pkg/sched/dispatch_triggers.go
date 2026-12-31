@@ -577,6 +577,8 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 		defer keeper.keepLeases(ctx, batchItemIDs(res.Records))()
 	}
 
+	res.Records = l.settleMissingTriggerRecords(ctx, store, t, poller, res.Records)
+
 	// 3. Batch close: batch_size_max / payload_max_bytes. A broker record
 	// left out goes back for the next batch; one larger than the payload cap
 	// is dead-lettered as payload_too_large (ADR-20261101093512).
@@ -726,9 +728,12 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 			if rec.StableIdentifier == "" {
 				// A delivery tag or receipt handle alone cannot identify a
 				// redelivery. Give the malformed record a durable DLQ receipt.
-				_, _, poisonErr := workPoisoner.RejectInvalidTriggerWorkRecord(ctx, t.ID.String(),
-					rec.ItemIdentifier, rec.Payload, marshalJSON(rec.Headers), marshalJSON(rec.Metadata),
-					"work policy requires stable broker message identity")
+				poisonErr := storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+					_, _, err := workPoisoner.RejectInvalidTriggerWorkRecord(ctx, t.ID.String(),
+						rec.ItemIdentifier, payload, headers, metadata,
+						"work policy requires stable broker message identity")
+					return err
+				})
 				if poisonErr != nil {
 					l.log.Warn("sched trigger tick: invalid broker identity", "trigger_id", t.ID.String(), "err", poisonErr)
 					_ = poller.Nack(ctx, t, []string{rec.ItemIdentifier}, triggerReasonBrokerError)
@@ -753,15 +758,16 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	// to the DLQ. ON CONFLICT makes a re-poll reuse the same record.
 	admitted := make([]SourceRecord, 0, len(batch))
 	for _, rec := range batch {
-		payload := rec.Payload
-		if payload == nil {
-			payload = []byte("{}")
+		if rec.Payload == nil && !externalBrokerPoller(poller) {
+			rec.Payload = []byte("{}")
 		}
-		headers := marshalJSON(rec.Headers)
-		metadata := marshalJSON(rec.Metadata)
+		payload := rec.Payload
 		var insertErr error
 		if workBinding == nil {
-			_, insertErr = store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+			insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+				_, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+				return err
+			})
 		} else {
 			var existingID string
 			existingID, insertErr = store.TriggerRecordIDByItemIdentifier(ctx, t.ID.String(), rec.ItemIdentifier)
@@ -777,8 +783,12 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 				}
 				if keyErr != nil {
 					var priorState string
-					_, priorState, insertErr = workPoisoner.RejectInvalidTriggerWorkRecord(ctx,
-						t.ID.String(), rec.ItemIdentifier, payload, headers, metadata, keyErr.Error())
+					insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+						var err error
+						_, priorState, err = workPoisoner.RejectInvalidTriggerWorkRecord(ctx,
+							t.ID.String(), rec.ItemIdentifier, payload, headers, metadata, keyErr.Error())
+						return err
+					})
 					if insertErr != nil {
 						l.log.Warn("sched trigger tick: reject invalid work key", "trigger_id", t.ID.String(), "err", insertErr)
 						_ = poller.Nack(ctx, t, []string{rec.ItemIdentifier}, triggerReasonBrokerError)
@@ -793,8 +803,11 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 					admitted = append(admitted, rec)
 					continue
 				}
-				_, insertErr = keyedRecords.InsertKeyedTriggerRecord(ctx, t.ID.String(),
-					rec.ItemIdentifier, payload, headers, metadata, workPolicy, key, fairness...)
+				insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+					_, err := keyedRecords.InsertKeyedTriggerRecord(ctx, t.ID.String(),
+						rec.ItemIdentifier, payload, headers, metadata, workPolicy, key, fairness...)
+					return err
+				})
 			}
 		}
 		if insertErr != nil {
@@ -1418,13 +1431,18 @@ func (l *Loop) nackTerminalItems(ctx context.Context, t sqlc.Trigger, poller tri
 // the gateway expects.
 func buildDispatchEnvelope(t sqlc.Trigger, batch []SourceRecord) triggerDispatchRequest {
 	recs := make([]triggerDispatchRecord, 0, len(batch))
+	alone := t.Delivery != api.TriggerDeliveryBatch && brokerRecordKind(t.Kind)
 	for _, r := range batch {
+		headers := r.Headers
+		if alone {
+			headers = recordDeliveryHeaders(r)
+		}
 		recs = append(recs, triggerDispatchRecord{
 			ItemIdentifier: r.ItemIdentifier,
 			InvocationID:   r.InvocationID, InvocationAttempt: r.InvocationAttempt,
 			InvocationReplayGeneration: r.InvocationReplayGeneration,
 			PayloadB64:                 base64.StdEncoding.EncodeToString(r.Payload),
-			Headers:                    r.Headers,
+			Headers:                    headers,
 			Metadata:                   r.Metadata,
 		})
 	}
@@ -2255,7 +2273,7 @@ func (l *Loop) recordTriggerConsumerHealth(ctx context.Context, store storeLike,
 		if poller, _, err := l.pollerForTrigger(ctx, t); err == nil && poller != nil {
 			if ss, ok := poller.(triggerStatsSource); ok {
 				stats := ss.BrokerStats(ctx, t)
-				if stats.Available {
+				if stats.Available && stats.Lag >= 0 {
 					lag := stats.Lag
 					observation.LagMessages = &lag
 				}

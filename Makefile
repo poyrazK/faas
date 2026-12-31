@@ -959,13 +959,8 @@ e2e-sandbox: ## Live Paddle sandbox walk (operator-only; PR-P3). Reads secrets f
 	FAAS_PADDLE_SANDBOX_E2E=1 $(GO) test -tags paddle_sandbox_e2e -race -count=1 -run=PaddleSandbox -timeout=10m ./cmd/e2e/...
 
 .PHONY: e2e-kafka
-e2e-kafka: ## Issue #757 / ADR-118: real-broker Kafka poller e2e (testcontainers). Requires Docker on host.
-	# Build tag: kafka_e2e keeps this out of the default `make test`
-	# surface. The test is in pkg/sched/poller_kafka_e2e_test.go
-	# (whitebox â€” `newKafkaPoller` is unexported). Runs against a
-	# `confluentinc/confluent-local:7.5.0` container by default;
-	# override with KAFKA_TEST_IMAGE=...
-	$(GO) test -tags kafka_e2e -race -count=1 -run TestKafkaPollerE2E -timeout=5m ./pkg/sched/...
+e2e-kafka: ## ADR-20261231180000: broker trigger e2e. Set FAAS_TEST_KAFKA_ADDR, FAAS_TEST_REDIS_ADDR and DATABASE_URL for real brokers.
+	$(GO) test -count=1 -run TestBrokerE2E -timeout=15m ./pkg/sched
 
 .PHONY: doctor-paddle
 doctor-paddle: ## PR-P4 operator smoke: run `gregale billing status --watch` for 60s + tail faas-apid journal for paddle_webhook.verify_failed lines. Operator-only.
@@ -1322,6 +1317,10 @@ serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 Â
 .PHONY: cgroup-metrics-test
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
 	python3 scripts/ops/faas_cgroup_metrics_test.py
+
+.PHONY: tetragon-events-test
+tetragon-events-test: ## Test the guest-escape event reader (ADR-20261110183000)
+	python3 scripts/ops/faas_tetragon_events_test.py
 
 .PHONY: postgres-activity-metrics-test
 postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity collector
