@@ -123,9 +123,13 @@ func TestBucketSessionIsNotCheckpointedOrPublished(t *testing.T) {
 	f, _ := checkpointFixture(t, readyCheckpoint())
 	sb, _ := f.create(t, pro(), `{"preset":"codex"}`)
 	f.store.sessions[0].State, f.store.sessions[0].Buckets = agentstore.SandboxReady, buckets
+	r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes/"+sb.ID+"/checkpoints", strings.NewReader(`{"name":"warm"}`))
+	r.SetPathValue("id", sb.ID)
+	w := httptest.NewRecorder()
+	f.h.CreateCheckpoint(w, r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil)), pro())
 	var p api.Problem
-	if code := f.call(t, f.h.CreateCheckpoint, pro(), http.MethodPost, "", `{"name":"warm"}`, sb.ID, &p); code != http.StatusConflict || p.Code != api.CodeSandboxBucketAttached {
-		t.Errorf("checkpoint = %d %+v", code, p)
+	if _ = json.Unmarshal(w.Body.Bytes(), &p); w.Code != http.StatusConflict || p.Code != api.CodeSandboxBucketAttached {
+		t.Errorf("checkpoint = %d %s", w.Code, w.Body)
 	}
 	f, ts := toolFixture(t, &guest{})
 	f.store.sessions[len(f.store.sessions)-1].Buckets = buckets
