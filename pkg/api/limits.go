@@ -11584,6 +11584,10 @@ const (
 	// MaxEdgeWAFExcludedRules bounds the CRS rule IDs one rule may
 	// exclude from scoring.
 	MaxEdgeWAFExcludedRules = 50
+	// MaxEdgeWAFExcludedFields bounds a kind=waf rule's exclude_fields, and
+	// MaxEdgeWAFExclusionPathBytes each entry's path (ADR-831 amendment 30).
+	MaxEdgeWAFExcludedFields     = 50
+	MaxEdgeWAFExclusionPathBytes = 256
 	// EdgeWAFReviewMaxEvents bounds the detection events one WAF review
 	// reads per outcome, newest first, and EdgeWAFReviewMaxGroups the
 	// groups it returns (ADR-831 amendment 13).
