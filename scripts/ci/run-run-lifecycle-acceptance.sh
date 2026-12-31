@@ -6,7 +6,7 @@ umask 077
 die() { echo "Run lifecycle acceptance: $*" >&2; exit 1; }
 cohort=${FAAS_RUN_LIFECYCLE_COHORT:-baseline}
 case "$cohort" in
-  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
+  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|load|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
   *) die 'unknown qualification cohort' ;;
 esac
 [[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'root on Linux x86_64 is required'
@@ -364,6 +364,17 @@ if [[ $cohort == network ]]; then
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'
+  exit 0
+fi
+if [[ $cohort == load ]]; then
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: many accounts at once; paid Runs go first and the queue empties'
+  set +e
+  # No race detector: it would slow the daemons whose queue this measures.
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -ldflags=-w -count=1 -timeout=15m -run '^TestSourceLoadMetal$' ./pkg/e2etest/runlifecycle >"$output/load.jsonl" 2>"$output/load.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'load journey failed; inspect retained logs'
   exit 0
 fi
 if [[ $cohort == python-data ]]; then
