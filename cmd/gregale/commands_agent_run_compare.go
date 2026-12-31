@@ -3,17 +3,14 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
-	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/agenttries"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -24,27 +21,6 @@ const (
 	agentRunCompareWidth = 400
 	agentRunCompareNames = 10
 )
-
-// agentRunTry is one try of a run that fans out, with what it left.
-type agentRunTry struct {
-	Try int `json:"try"`
-	api.AgentRunFanoutCandidate
-	Winner     bool                  `json:"winner,omitempty"`
-	Took       string                `json:"took,omitempty"`
-	ModelCalls int64                 `json:"model_calls"`
-	Result     json.RawMessage       `json:"result,omitempty"`
-	Files      []api.AgentOutputFile `json:"files"`
-	// Changes are the paths it changed in the checkout, which only an agent
-	// that opens pull requests returns.
-	Changes      []agentRunChange `json:"changes,omitempty"`
-	ChangesError string           `json:"changes_error,omitempty"`
-	Kept         bool             `json:"files_kept"`
-}
-
-type agentRunChange struct {
-	Path    string `json:"path"`
-	Deleted bool   `json:"deleted,omitempty"`
-}
 
 func cmdAgentRunCompare(args []string) int {
 	fs := newFlagSet("agents runs compare", flag.ContinueOnError)
@@ -64,19 +40,14 @@ func cmdAgentRunCompare(args []string) int {
 	if err != nil {
 		return printErr("Could not read the run", err)
 	}
-	tries := make([]agentRunTry, 0, len(run.Fanout.Candidates))
-	for i, c := range run.Fanout.Candidates {
-		try, err := readAgentRunTry(ctx, client, i+1, c)
-		if err != nil {
-			return printErr(fmt.Sprintf("Could not read try %d", i+1), err)
-		}
-		try.Winner = c.RunID == run.Fanout.WinnerRunID
-		tries = append(tries, try)
+	tries, err := agenttries.Read(ctx, client, run)
+	if err != nil {
+		return printErr("Could not compare the tries", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(struct {
-			Run   api.AgentRun  `json:"run"`
-			Tries []agentRunTry `json:"tries"`
+			Run   api.AgentRun     `json:"run"`
+			Tries []agenttries.Try `json:"tries"`
 		}{run, tries}))
 	}
 	printAgentRunTries(osStdout, run, tries)
@@ -85,68 +56,15 @@ func cmdAgentRunCompare(args []string) int {
 
 func fannedOutRun(ctx context.Context, client *Client, id string) (api.AgentRun, error) {
 	run, err := client.GetAgentRun(ctx, id)
-	if err == nil && run.Fanout == nil {
-		if run.FanoutMember != nil {
-			return run, fmt.Errorf("it is one part of run %s; use that ID", terminalSafe(run.FanoutMember.RunID))
-		}
-		err = errors.New("it tried its task once, so there is nothing to compare")
+	if err == nil {
+		err = agenttries.Check(run)
 	}
 	return run, err
 }
 
-func readAgentRunTry(ctx context.Context, client *Client, n int, c api.AgentRunFanoutCandidate) (agentRunTry, error) {
-	try := agentRunTry{Try: n, AgentRunFanoutCandidate: c, Files: []api.AgentOutputFile{}}
-	run, err := client.GetAgentRun(ctx, c.RunID)
-	if err != nil {
-		return try, err
-	}
-	try.Kept = run.Workspace != nil && run.Workspace.Status == api.AgentRunWorkspaceKept
-	if run.Usage != nil {
-		try.ModelCalls = run.Usage.ModelCalls
-	}
-	if run.FinishedAt == nil {
-		return try, nil // it has no outputs yet
-	}
-	try.Took = agentRunTook(run)
-	out, err := client.GetAgentRunOutputs(ctx, c.RunID)
-	if err != nil {
-		return try, err
-	}
-	try.Result = out.Result
-	for _, f := range out.Files {
-		if f.Name != api.AgentRepositoryChangesFile {
-			try.Files = append(try.Files, f)
-			continue
-		}
-		if try.Changes, err = readAgentRunChanges(ctx, client, c.RunID); err != nil {
-			try.ChangesError = err.Error() // the rest can still be compared
-		}
-	}
-	return try, nil
-}
-
-func readAgentRunChanges(ctx context.Context, client *Client, runID string) ([]agentRunChange, error) {
-	raw, err := client.GetAgentRunOutputFile(ctx, runID, api.AgentRepositoryChangesFile)
-	if err != nil {
-		return nil, err
-	}
-	var changes agentrunproto.RepositoryChanges
-	if err := json.Unmarshal(raw, &changes); err != nil {
-		return nil, errors.New("the list of changes is unreadable")
-	}
-	if changes.Error != "" {
-		return nil, errors.New(changes.Error)
-	}
-	out := make([]agentRunChange, 0, len(changes.Files))
-	for _, f := range changes.Files {
-		out = append(out, agentRunChange{Path: f.Path, Deleted: f.Deleted})
-	}
-	return out, nil
-}
-
 // printAgentRunTries prints a table and then what each try left. Everything
 // but the numbers is text that agents wrote.
-func printAgentRunTries(w io.Writer, run api.AgentRun, tries []agentRunTry) {
+func printAgentRunTries(w io.Writer, run api.AgentRun, tries []agenttries.Try) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "TRY\tPRESET\tSTATE\tVERDICT\tTOOK\tSPEND\tMODEL CALLS\tRUN")
 	for _, t := range tries {
@@ -192,7 +110,7 @@ func dash(s string) string {
 	return terminalSafe(terminalSafeLine(s, 40))
 }
 
-func changedPaths(changes []agentRunChange) string {
+func changedPaths(changes []agenttries.Change) string {
 	names := make([]string, 0, len(changes))
 	for _, c := range changes {
 		if c.Deleted {
@@ -237,7 +155,7 @@ func cmdAgentRunChoose(args []string) int {
 	if err != nil {
 		return printErr("Could not read the run", err)
 	}
-	n, err := chosenTry(run.Fanout.Candidates, fs.Arg(1))
+	n, err := agenttries.Find(run.Fanout.Candidates, fs.Arg(1))
 	if err != nil {
 		return printErr("Could not choose that try", err)
 	}
@@ -258,14 +176,4 @@ func cmdAgentRunChoose(args []string) int {
 		_, _ = fmt.Fprintln(osStdout, "Nothing was delivered again. To send its result too, repeat this with --deliver.")
 	}
 	return 0
-}
-
-// chosenTry finds a try by its number or run ID.
-func chosenTry(candidates []api.AgentRunFanoutCandidate, arg string) (int, error) {
-	for i, c := range candidates {
-		if arg == c.RunID || arg == strconv.Itoa(i+1) {
-			return i + 1, nil
-		}
-	}
-	return 0, fmt.Errorf("the run has tries 1 to %d; give a number or a try's run ID", len(candidates))
 }
