@@ -43,6 +43,10 @@ const DataAPIBudgetAudience = "gregale:data-api:budget"
 // keyless email binding (ADR-20261209094951 §6).
 const EmailAudience = "gregale:email"
 
+// WebAgentsAudience authenticates a web agent that reads its live settings
+// (ADR-20261223163000 decision 15).
+const WebAgentsAudience = "gregale:web-agents"
+
 // AgentsAudience fences a stateless agent's callback URL issuance
 // (ADR-20261030125501) from other token uses.
 const AgentsAudience = "gregale:agents"

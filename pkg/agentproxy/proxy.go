@@ -180,12 +180,14 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		return OutcomeBrokerReplaced
 	}
 	defer untrack()
-	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain)
+	// A customer's proxy connects by name, wherever the VM dialed.
+	ownEdge := reg.Upstream == nil && reg.Edge.reaches(dst.Addr())
+	release, refused := p.limiter.acquire(reg.Addr, reg.AccountID, domain, ownEdge)
 	if refused != "" {
 		return refused
 	}
 	defer release()
-	rec.Egress = p.egressFor(reg.Addr, dst.Addr())
+	rec.Egress = reg.sourceFor(p.egressFor(reg.Addr, dst.Addr()), dst.Addr())
 	if reg.Upstream != nil {
 		// A customer's proxy is reached over IPv4 whatever family the
 		// agent used (upstreamAddr).
@@ -218,7 +220,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 	} else {
 		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		upstream, err = p.Dial(dialCtx, rec.Egress, dst)
+		upstream, err = p.dialDirect(dialCtx, reg, rec.Egress, dst)
 		cancel()
 		if err != nil {
 			return OutcomeUpstream
