@@ -332,7 +332,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261230092924: failed checks and charge disputes.
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
-		"20261231140021100_agent_run_scoring.sql", "20261231140021200_agent_rollout_scores.sql",
+		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

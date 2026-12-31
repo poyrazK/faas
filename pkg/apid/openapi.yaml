@@ -119427,6 +119427,14 @@ components:
         oldest_pending_at: { type: string, format: date-time }
         capture_id: { type: string, format: uuid, description: Marker of the active capture. }
         pending_install: { $ref: '#/components/schemas/PostgresChangesPendingInstall' }
+        delivery_issue: { $ref: '#/components/schemas/PostgresChangesDeliveryIssue' }
+    PostgresChangesDeliveryIssue:
+      description: Why captured changes cannot be delivered now, apart from the relay's own health. Absent when nothing stands in the way.
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'Stable code. queue_consumer_missing: the app has no enabled, app-wide consumer of the queue.' }
+        message: { type: string, description: What is wrong and how to fix it. }
     CreateCommitSourceRequest:
       description: Register an immutable database source bound to managed Operations or application-event publication. Event destinations require version 3, no operation policy and no customer selection.
       type: object

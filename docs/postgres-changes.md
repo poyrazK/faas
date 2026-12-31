@@ -195,6 +195,11 @@ gregale dlq orders-worker                               # changes your handler f
 gregale postgres-changes uninstall --app orders-worker  # stop and remove capture
 ```
 
+If the app has no enabled consumer for the queue, `status` includes a
+`delivery_issue` with the code `queue_consumer_missing`. Changes are still
+captured and wait in your database. Add the consumer and deploy; Gregale then
+delivers the waiting changes.
+
 After uninstalling, apply the capture configuration again to reinstall and
 reconnect the relay. If you run the database, complete the local installation
 with its owner URL. Use `gregale commit resume` to resume installed capture

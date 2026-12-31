@@ -197,3 +197,10 @@ open production qualification items (docs/gregale-commit.md).
   on managed and BYO Postgres.
 - Commit's relay becomes customer-reachable for the first time; its
   qualification items move onto the GA path of this feature.
+
+## Amendment: native databases (2026-12-26)
+
+On Gregale's own PostgreSQL (ADR-1027) the managed install of §4 goes through
+`ChangeCaptureProvider` instead of `WithPipelineSQL`: the provider creates and
+drops the relay's login, and the rest of the install is the same. See
+ADR-1027's amendment of the same date.

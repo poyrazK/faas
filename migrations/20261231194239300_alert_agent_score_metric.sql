@@ -1,4 +1,4 @@
--- filename: 20261231140021300_alert_agent_score_metric.sql
+-- filename: 20261231194239300_alert_agent_score_metric.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 8: agent_run_score_avg is the average score, from
 -- 0 to 1, of the hosted agent runs scored in the window. It fires when the

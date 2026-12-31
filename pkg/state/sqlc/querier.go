@@ -1775,6 +1775,10 @@ type Querier interface {
 	CustomerOperationWorkflowTenantStatus(ctx context.Context, db DBTX, arg CustomerOperationWorkflowTenantStatusParams) (string, error)
 	CutoverCheckedRollbackTarget(ctx context.Context, db DBTX, targetID pgtype.UUID) error
 	DataRepairHealthSnapshot(ctx context.Context, db DBTX, arg DataRepairHealthSnapshotParams) ([]byte, error)
+	// The compute intervals that touch [from, to], oldest first. An interval
+	// ending exactly at from is included: a resize closes one and opens the next
+	// at the same instant, and the pair is one run.
+	DatabaseComputeIntervals(ctx context.Context, db DBTX, arg DatabaseComputeIntervalsParams) ([]DatabaseComputeIntervalsRow, error)
 	DatabaseHasUsage(ctx context.Context, db DBTX, databaseID pgtype.UUID) (bool, error)
 	// A moving database's volume counts on its node and on the node it is
 	// moving to; its memory only where it can run. A replicated database's
@@ -11148,6 +11152,7 @@ type Querier interface {
 	SetDatabaseVMAlwaysOn(ctx context.Context, db DBTX, arg SetDatabaseVMAlwaysOnParams) (int64, error)
 	SetDatabaseVMComputeQuota(ctx context.Context, db DBTX, arg SetDatabaseVMComputeQuotaParams) (int64, error)
 	SetDatabaseVMHeld(ctx context.Context, db DBTX, arg SetDatabaseVMHeldParams) (int64, error)
+	SetDatabaseVMIdleTimeout(ctx context.Context, db DBTX, arg SetDatabaseVMIdleTimeoutParams) (int64, error)
 	// imaged records whether it stamped a before_checkpoint hook into the
 	// deployment's guest manifest; NULL stays for deployments built earlier.
 	SetDeploymentBeforeCheckpointHook(ctx context.Context, db DBTX, arg SetDeploymentBeforeCheckpointHookParams) (int64, error)

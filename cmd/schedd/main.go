@@ -104,6 +104,7 @@ func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
 	serviceVerifier := wire.NewInmemNodeVerifier()
 	serviceVerifier.Set([]string{
 		"agentd.faas", // ADR-20261027090013: agent runs and sandbox sessions (pkg/pki FeatureAgentd)
+		"apid.faas",   // ADR-1027: provisions databases when schedd listens on TCP
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas", // ADR-1027: wakes databases, records activity

@@ -1,7 +1,7 @@
--- filename: 20261231140021100_agent_run_scoring.sql
+-- filename: 20261231194239100_agent_run_scoring.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 8: a model grades a sample of an agent's
--- succeeded runs. 20261231140021200 has a gradual rollout compare the grades.
+-- succeeded runs. 20261231194239200 has a gradual rollout compare the grades.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

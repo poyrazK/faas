@@ -1,4 +1,4 @@
--- filename: 20261231140021200_agent_rollout_scores.sql
+-- filename: 20261231194239200_agent_rollout_scores.sql
 -- migration-compat: expand
 -- ADR-20261222121500 amendment 8, ADR-20261223120000 §11: a model's grades are
 -- scores with source auto, and a rollout may go back because of them. Each
