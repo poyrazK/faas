@@ -89,10 +89,7 @@ type sandboxActivity struct {
 	// paused, or its freeze ran out of reclaim budget. It counts the
 	// compression passes the session may still get.
 	compressPassesLeft atomic.Int32
-	// readBack is set once such a pass ran on the current freeze: the next
-	// thaw may read the session's memory back in parallel (amendment 8).
-	readBack   atomic.Bool
-	brokerLive atomic.Bool
+	brokerLive         atomic.Bool
 	// askedToLeave is set once a stopping vmmd asked the owner to move the
 	// session; it is not handed off then.
 	askedToLeave atomic.Bool
@@ -900,7 +897,6 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				ev, rep, reclaimed = s.freezeSandbox(ctx, instance)
 				finishCompress = nil
 				act.compressPassesLeft.Store(0)
-				act.readBack.Store(false)
 				if ev.GetFrozen() != nil && s.sandboxFreezeReclaim && (!reclaimed || rep.Unfinished) {
 					act.compressPassesLeft.Store(sandboxCompressPasses)
 				}
@@ -1148,10 +1144,8 @@ func (s *Server) compressPass(ctx context.Context, instance string, act *sandbox
 	switch s.compressFrozenSandbox(ctx, instance) {
 	case compressMore:
 		left--
-		act.readBack.Store(true)
 	case compressDone:
 		left = 0
-		act.readBack.Store(true)
 	case compressRetry:
 	}
 	act.compressPassesLeft.Store(left)
@@ -1388,11 +1382,7 @@ func (s *Server) thawSandbox(ctx context.Context, instance string, act *sandboxA
 	if !ok {
 		return errors.New("vmmd cannot thaw")
 	}
-	var opts fcvm.ThawOptions
-	if act.readBack.Load() {
-		opts.ReadBackRoom = s.sandboxReadBackRoom()
-	}
-	if err := t.ThawWith(ctx, instance, opts); err != nil {
+	if err := t.ThawWith(ctx, instance, fcvm.ThawOptions{}); err != nil {
 		return err
 	}
 	select {

@@ -97,68 +97,6 @@ func TestSandboxFinishGate(t *testing.T) {
 	}
 }
 
-// frozenSession is a frozen VM that records how it was thawed.
-type frozenSession struct {
-	VMM
-	thaw fcvm.ThawOptions
-}
-
-func (v *frozenSession) AwaitFrozen(context.Context, string) (bool, error) { return true, nil }
-
-func (v *frozenSession) CompressFrozen(context.Context, string) (fcvm.FreezeReport, bool, error) {
-	return fcvm.FreezeReport{}, true, nil
-}
-
-func (v *frozenSession) ThawWith(_ context.Context, _ string, opts fcvm.ThawOptions) error {
-	v.thaw = opts
-	return nil
-}
-
-// TestSandboxReadBackRoom (amendment 8): a thaw may read memory back only
-// after an extra compression pass, and only up to the node's stop for new
-// sessions.
-func TestSandboxReadBackRoom(t *testing.T) {
-	saved := tenantMemoryStatPath
-	t.Cleanup(func() { tenantMemoryStatPath = saved })
-	path := filepath.Join(t.TempDir(), "memory.stat")
-	if err := os.WriteFile(path, []byte("anon 314572800\nshmem 0\nfile_mapped 0\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name       string
-		reclaim    bool
-		ceilingMB  int
-		unreadable bool
-		passes     int32
-		wantMB     int64
-	}{
-		{"half full node", true, 500, false, 1, 150},
-		{"no extra pass ran", true, 500, false, 0, 0},
-		{"node at the stop for new sessions", true, 333, false, 1, 0},
-		{"no ceiling", true, 0, false, 1, 0},
-		{"unreadable node", true, 500, true, 1, 0},
-		{"reclaim off", false, 500, false, 1, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tenantMemoryStatPath = path // 300 MiB charged
-			if tc.unreadable {
-				tenantMemoryStatPath = path + ".missing"
-			}
-			vmm := &frozenSession{}
-			s := (&Server{vmm: vmm}).WithSandboxFreezeReclaim(tc.reclaim).WithSandboxReclaimWatermark(0, tc.ceilingMB)
-			act := &sandboxActivity{thawed: make(chan struct{}, 1)}
-			act.compressPassesLeft.Store(tc.passes)
-			s.compressPass(t.Context(), "i", act)
-			if err := s.thawSandbox(t.Context(), "i", act); err != nil {
-				t.Fatal(err)
-			}
-			if got := vmm.thaw.ReadBackRoom >> 20; got != tc.wantMB {
-				t.Fatalf("read-back room %d MB, want %d", got, tc.wantMB)
-			}
-		})
-	}
-}
-
 // scriptedCompressor answers CompressFrozen with a scripted report.
 type scriptedCompressor struct {
 	rep    fcvm.FreezeReport
