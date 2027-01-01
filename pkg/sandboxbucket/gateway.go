@@ -27,6 +27,8 @@ const (
 	recordTimeout     = 5 * time.Second
 	// renewBefore replaces a credential this long before it expires.
 	renewBefore = 2 * time.Minute
+	// renewRetry is the wait after a renewal failed while the credential works.
+	renewRetry = 5 * time.Second
 	// writeStall ends an answer the guest has not taken a byte of for this
 	// long: a paused VM keeps its connections open.
 	writeStall     = 60 * time.Second

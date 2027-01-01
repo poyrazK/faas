@@ -30,7 +30,9 @@ func (s *Service) IssueSandboxBucketCredential(ctx context.Context, req SandboxB
 	if !ok || !s.ObjectStorageEnabled() || !s.ObjectStorageSecretSealReady() {
 		return sandboxbucket.Credential{}, objectstorage.ErrUnavailable
 	}
-	live, err := store.CountLiveObjectWorkloadCredentials(ctx, req.InstanceID, req.BucketID)
+	// Counted per folder: the node's gateway holds one for each, only in
+	// memory, and asks again when it restarts.
+	live, err := store.CountLiveSandboxBucketCredentials(ctx, req.SandboxID, req.InstanceID, req.BucketID, req.KeyPrefix)
 	if err != nil {
 		return sandboxbucket.Credential{}, objectstorage.ErrUnavailable
 	}

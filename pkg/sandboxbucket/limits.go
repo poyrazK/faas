@@ -2,6 +2,7 @@ package sandboxbucket
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -118,7 +119,12 @@ type credentials struct {
 	group singleflight.Group
 
 	mu   sync.Mutex
-	held map[agentstore.SandboxBucketRead]Credential
+	held map[agentstore.SandboxBucketRead]heldCredential
+}
+
+type heldCredential struct {
+	Credential
+	renewAt time.Time
 }
 
 func (c *credentials) get(ctx context.Context, m agentstore.SandboxBucketRead, now time.Time,
@@ -126,27 +132,39 @@ func (c *credentials) get(ctx context.Context, m agentstore.SandboxBucketRead, n
 	c.mu.Lock()
 	cred, ok := c.held[m]
 	c.mu.Unlock()
-	if ok && now.Before(cred.ExpiresAt.Add(-renewBefore)) {
-		return cred, nil
+	if ok && now.Before(cred.renewAt) && now.Before(cred.ExpiresAt) {
+		return cred.Credential, nil
 	}
 	key := m.SandboxID + "\x00" + m.AccountID + "\x00" + m.NodeID + "\x00" + m.Instance + "\x00" + string(rune('0'+m.Position))
 	// One caller asks for all that wait, so its own cancellation must not end it.
 	done := c.group.DoChan(key, func() (any, error) {
+		started := time.Now()
 		cred, err := issue(context.WithoutCancel(ctx), m)
-		if err != nil {
-			return Credential{}, err
-		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if errors.Is(err, errDenied) {
+			delete(c.held, m)
+			return Credential{}, err
+		}
+		if err != nil {
+			// The control plane may be restarting; the old one still works.
+			later := now.Add(time.Since(started))
+			if old, ok := c.held[m]; ok && later.Before(old.ExpiresAt) {
+				old.renewAt = later.Add(renewRetry)
+				c.held[m] = old
+				return old.Credential, nil
+			}
+			return Credential{}, err
+		}
 		if c.held == nil {
-			c.held = map[agentstore.SandboxBucketRead]Credential{}
+			c.held = map[agentstore.SandboxBucketRead]heldCredential{}
 		}
 		for k, v := range c.held {
 			if !now.Before(v.ExpiresAt) {
 				delete(c.held, k)
 			}
 		}
-		c.held[m] = cred
+		c.held[m] = heldCredential{cred, cred.ExpiresAt.Add(-renewBefore)}
 		return cred, nil
 	})
 	select {

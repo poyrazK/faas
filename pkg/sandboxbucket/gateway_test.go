@@ -35,6 +35,7 @@ const (
 type fakeStore struct {
 	mu       sync.Mutex
 	denied   bool
+	down     bool
 	tickets  map[string]agentstore.SandboxBucketRead
 	recorded chan string
 }
@@ -44,6 +45,9 @@ func (s *fakeStore) AuthorizeSandboxBucketRead(_ context.Context, r agentstore.S
 	defer s.mu.Unlock()
 	if s.denied {
 		return agentstore.ErrNotFound
+	}
+	if s.down {
+		return errors.New("the database is restarting")
 	}
 	s.tickets[string(ticket)] = r
 	return nil
@@ -203,6 +207,31 @@ func TestCredentialIsRenewedAndIsPerInstance(t *testing.T) {
 	w.get(t, "/1/object?key=a")
 	if n := w.issued.Load(); n != 4 {
 		t.Errorf("%d credentials, want one for each read near expiry", n)
+	}
+}
+
+func TestAWorkingCredentialOutlivesAFailedRenewal(t *testing.T) {
+	w := newWorld(t)
+	w.storage = func(http.ResponseWriter, *http.Request) {}
+	w.expires = time.Minute // inside the renewal margin
+	w.get(t, "/0/object?key=a")
+	w.store.down = true
+	for range 2 {
+		if got := w.get(t, "/0/object?key=a"); got != http.StatusOK {
+			t.Errorf("a read with a working credential got %d", got)
+		}
+	}
+	if got := w.get(t, "/1/object?key=a"); got != http.StatusServiceUnavailable {
+		t.Errorf("a folder without a credential got %d", got)
+	}
+	// Access taken away is not a failed renewal.
+	w = newWorld(t)
+	w.storage = func(http.ResponseWriter, *http.Request) {}
+	w.expires = time.Minute
+	w.get(t, "/0/object?key=a")
+	w.store.denied = true
+	if got := w.get(t, "/0/object?key=a"); got != http.StatusForbidden {
+		t.Errorf("a denied session got %d", got)
 	}
 }
 

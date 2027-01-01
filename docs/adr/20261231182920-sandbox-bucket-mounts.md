@@ -140,7 +140,8 @@ last check it is opened without a request.
 **Reads.** At least `SandboxBucketReadMinBytes` (1 MiB) per request. Sequential
 reads grow to 8 MiB, with 4 at a time. The helper keeps no cache of its own:
 the kernel's page cache holds what was read, in the sandbox's RAM, and gives it
-back under pressure.
+back under pressure. What open files hold in the helper is at most 64 MiB for a
+folder; a read past that waits for another to end.
 
 **Listings.** A directory listing takes names, sizes and times from the same
 answer, 1,000 per request, so `ls -l` makes no request per file.
@@ -153,7 +154,7 @@ answer, 1,000 per request, so `ls -l` makes no request per file.
 | Grant revoked, or the bucket is gone | `EACCES` |
 | Object changed while open | `ESTALE` |
 | Monthly storage limit reached | `EDQUOT` |
-| Throttled, or the store is unavailable | a wait of up to 60 s, then `EIO` |
+| Throttled, or the store is unavailable | retried for 60 s without progress, then `EIO` |
 | Any write | `EROFS` |
 
 `GET /v1/sandboxes/{id}` shows each mount's last error and when it happened.
@@ -181,6 +182,7 @@ In `pkg/api/limits.go`:
 | `SandboxBucketRequestsPerSecond` per session | 20, burst 40 |
 | `SandboxBucketAccountRequestsPerSecond`, all sessions on a node | 50, burst 100 |
 | `SandboxBucketReadsInFlight` per session | 16 |
+| `SandboxBucketConnsPerAccount`, all sessions on a node | 512 |
 
 An account has 100 object requests a second in all
 (`ObjectStorageAccountRequestsPerSecond`), shared with the customer's own apps.
@@ -188,6 +190,10 @@ Without a lower limit here, one `grep -r` in a sandbox would throttle their
 production traffic. Past the limit a read waits instead of failing. The account
 limit is per node, so sessions on several nodes can still use all 100; a shared
 count is worth its database cost only if that happens.
+
+Streams are kept-alive connections. Past the account's limit, a session with
+fewer streams takes one of the session that has the most, whose read goes on
+over another.
 
 **Billing.** Nothing new. Requests and bytes count against the bucket's
 existing monthly limits, like any other reader's. The gateway reserves a read's

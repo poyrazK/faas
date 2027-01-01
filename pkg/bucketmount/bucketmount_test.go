@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/bucketmount"
 	"github.com/onebox-faas/faas/pkg/bucketmount/bucketmounttest"
@@ -251,5 +252,136 @@ func TestErrorsNoRetryHelps(t *testing.T) {
 		if err := client.ReadRange(t.Context(), "k", "", 0, 1, io.Discard); !errors.Is(err, want) || asked.Load() != 1 {
 			t.Errorf("status %d: %v after %d requests, want %v", status, err, asked.Load(), want)
 		}
+	}
+}
+
+func TestOpenFilesShareABoundedMemory(t *testing.T) {
+	g := &bucketmounttest.Gateway{}
+	body := random(8 << 20)
+	const files = 100
+	for i := range files {
+		g.Put(fmt.Sprintf("%03d", i), body)
+	}
+	client := newClient(t, g)
+	memory := bucketmount.NewMemory()
+	var wg sync.WaitGroup
+	for i := range files {
+		r := bucketmount.NewReader(client, memory, lookup(t, client, fmt.Sprintf("%03d", i)))
+		defer r.Close()
+		wg.Go(func() {
+			rnd := rand.New(rand.NewPCG(uint64(i), 1)) //nolint:gosec // G404: test offsets
+			buf := make([]byte, 4096)
+			for range 4 {
+				off := rnd.Int64N(int64(len(body) - len(buf)))
+				if n, err := r.ReadAt(t.Context(), buf, off); err != nil || !bytes.Equal(buf[:n], body[off:off+int64(n)]) {
+					t.Errorf("read at %d: %d bytes, %v", off, n, err)
+				}
+				if held := memory.Held(); held > bucketmount.ReadMemory {
+					t.Errorf("open files hold %d MiB", held>>20)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestReadAfterStorageRecovered(t *testing.T) {
+	g := &bucketmounttest.Gateway{}
+	body := random(24 << 20)
+	g.Put("k", body)
+	client := newClient(t, g)
+	client.SetRetry(50 * time.Millisecond)
+	object := lookup(t, client, "k")
+	var down atomic.Bool
+	var refused atomic.Int32
+	g.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		// The first block arrives; what is read ahead does not.
+		if !down.Load() || strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
+			return false
+		}
+		refused.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	down.Store(true)
+	r := bucketmount.NewReader(client, bucketmount.NewMemory(), object)
+	defer r.Close()
+	buf := make([]byte, 128<<10)
+	if _, err := r.ReadAt(t.Context(), buf, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond) // the read-ahead gives up
+	if refused.Load() == 0 {
+		t.Fatal("nothing was read ahead")
+	}
+	down.Store(false)
+	for off := int64(0); off < int64(len(body)); off += int64(len(buf)) {
+		if n, err := r.ReadAt(t.Context(), buf, off); err != nil || !bytes.Equal(buf[:n], body[off:off+int64(n)]) {
+			t.Fatalf("read at %d after storage recovered: %v", off, err)
+		}
+	}
+}
+
+func TestASlowTransferThatBreaksGoesOn(t *testing.T) {
+	g := &bucketmounttest.Gateway{}
+	body := random(4 << 20)
+	g.Put("k", body)
+	client := newClient(t, g)
+	client.SetRetry(150 * time.Millisecond)
+	etag := lookup(t, client, "k").ETag
+	var asked atomic.Int32
+	g.Before = func(w http.ResponseWriter, r *http.Request) bool {
+		n := int(asked.Add(1))
+		if n > 3 {
+			return false
+		}
+		// Each attempt outlasts the retry time, brings 1 MiB and breaks.
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(body[(n-1)<<20 : n<<20])
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(200 * time.Millisecond)
+		panic(http.ErrAbortHandler)
+	}
+	var got bytes.Buffer
+	if err := client.ReadRange(t.Context(), "k", etag, 0, int64(len(body)), &got); err != nil || !bytes.Equal(got.Bytes(), body) {
+		t.Fatalf("read %d bytes: %v", got.Len(), err)
+	}
+	// Without progress it still ends.
+	g.Before = func(w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	if err := client.ReadRange(t.Context(), "k", etag, 0, 1, io.Discard); err == nil {
+		t.Fatal("a read of storage that is down ended without an error")
+	}
+}
+
+func TestADirectoryPagesAfterItsObject(t *testing.T) {
+	g := &bucketmounttest.Gateway{}
+	g.Put("aaa", []byte("x"))
+	g.Put("data", []byte("x"))
+	for i := range 1200 {
+		g.Put(fmt.Sprintf("data-%04d", i), []byte("x"))
+	}
+	g.Put("data/x.csv", []byte("x"))
+	tree := bucketmount.NewTree(newClient(t, g))
+	// Another name fills the cache with the first page, which has only "data".
+	if _, err := tree.Lookup(t.Context(), "", "aaa"); err != nil {
+		t.Fatal(err)
+	}
+	g.Requests()
+	if e, err := tree.Lookup(t.Context(), "", "aaa"); err != nil || e.Dir || len(g.Requests()) != 0 {
+		t.Errorf("a name the page settles was asked for again: %+v, %v", e, err)
+	}
+	if e, err := tree.Lookup(t.Context(), "", "data"); err != nil || !e.Dir {
+		t.Errorf("lookup: %+v, %v, want a directory", e, err)
+	}
+	if _, err := tree.Lookup(t.Context(), "data/", "x.csv"); err != nil {
+		t.Errorf("a file below it: %v", err)
+	}
+	got := names(t, bucketmount.NewTree(newClient(t, g)), "")
+	if len(got) != 1202 || !slices.Contains(got, "data/") || slices.Contains(got, "data") {
+		t.Errorf("listed %d names; data/ %v, data %v", len(got), slices.Contains(got, "data/"), slices.Contains(got, "data"))
 	}
 }

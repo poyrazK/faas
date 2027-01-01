@@ -14,6 +14,7 @@ import (
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/scheddgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -252,14 +253,31 @@ func TestRunAgentStatusCodes(t *testing.T) {
 		"wrapped capacity": {&fakeAgentRunner{err: errors.Join(errors.New("sched: agent run admit"), api.ErrCapacity("full"))},
 			start, codes.ResourceExhausted},
 		"outside the plan": {&fakeAgentRunner{err: &sched.AgentRunInvalidError{Reason: "RAM"}}, start, codes.FailedPrecondition},
-		"vmmd failed":      {&fakeAgentRunner{err: errors.New("vmmd gone")}, start, codes.Unavailable},
-		"malformed relay":  {&fakeAgentRunner{}, badRelay, codes.InvalidArgument},
+		"no bucket folder": {&fakeAgentRunner{err: api.NewProblem(409, api.CodeSandboxBucketUnavailable, "Bucket folder unavailable", "/data")},
+			start, codes.FailedPrecondition},
+		"vmmd failed":     {&fakeAgentRunner{err: errors.New("vmmd gone")}, start, codes.Unavailable},
+		"malformed relay": {&fakeAgentRunner{}, badRelay, codes.InvalidArgument},
 		"cancel first": {&fakeAgentRunner{}, &scheddpb.AgentRunRequest{Frame: &scheddpb.AgentRunRequest_Cancel{Cancel: &scheddpb.AgentRunCancel{}}},
 			codes.InvalidArgument},
 	} {
 		if got := code(tc.runner, tc.frame); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// agentd ends a session with the reason only when the Problem reaches it.
+func TestRunAgentPassesABucketFolderProblem(t *testing.T) {
+	refused := errors.Join(errors.New("vmmd"), api.NewProblem(409, api.CodeSandboxBucketUnavailable, "Bucket folder unavailable", "/data could not be mounted"))
+	stream, err := agentRunScheddClient(t, &fakeAgentRunner{err: refused}).RunAgent(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stream.Send(agentRunStartFrame(t, "codex"))
+	_, err = drainAgentRun(stream)
+	p, ok := grpcerr.FromStatus(err)
+	if !ok || p.Code != api.CodeSandboxBucketUnavailable || p.Detail != "/data could not be mounted" {
+		t.Errorf("got %+v, %v", p, err)
 	}
 }
 

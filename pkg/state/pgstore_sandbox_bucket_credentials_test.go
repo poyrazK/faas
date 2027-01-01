@@ -52,6 +52,14 @@ func TestSandboxBucketCredentialPG(t *testing.T) {
 		}
 	}
 	works("ready", true)
+	for _, tc := range []struct {
+		instance, prefix string
+		want             int
+	}{{"vm", "sets/", 1}, {"vm", "other/", 0}, {"vm-2", "sets/", 0}} {
+		if n, err := st.CountLiveSandboxBucketCredentials(ctx, sandboxID, tc.instance, b.ID, tc.prefix); err != nil || n != tc.want {
+			t.Errorf("%s %s: %d credentials, %v, want %d", tc.instance, tc.prefix, n, err, tc.want)
+		}
+	}
 	for _, tc := range []struct{ name, change, undo string }{
 		{"another instance", `UPDATE sandbox_sessions SET instance_id='vm-2' WHERE id=$1`, `UPDATE sandbox_sessions SET instance_id='vm' WHERE id=$1`},
 		{"no lease", `UPDATE sandbox_sessions SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, `UPDATE sandbox_sessions SET lease_expires_at=now()+interval '10 minutes' WHERE id=$1`},

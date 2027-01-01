@@ -66,6 +66,9 @@ type ObjectWorkloadCredentialStore interface {
 	// CountLiveObjectWorkloadCredentials counts one instance's unexpired
 	// credentials for one bucket, so apid can cap how many it holds.
 	CountLiveObjectWorkloadCredentials(ctx context.Context, instanceID, bucketID string) (int, error)
+	// CountLiveSandboxBucketCredentials counts the unexpired credentials a
+	// sandbox session has on one instance for one bucket folder.
+	CountLiveSandboxBucketCredentials(ctx context.Context, sandboxID, instanceID, bucketID, keyPrefix string) (int, error)
 	// ListLiveObjectWorkloadCredentials returns callerAppID's unexpired
 	// uses:-grant credentials (ID, BucketID, Permission and KeyPrefix only);
 	// credentials issued from a keyless binding follow the binding instead.
@@ -166,6 +169,15 @@ func (s *PgStore) CountLiveObjectWorkloadCredentials(ctx context.Context, instan
 		return 0, ErrInvalidArgument
 	}
 	n, err := sqlc.New().ObjectWorkloadCredentialCountLive(ctx, s.pool, sqlc.ObjectWorkloadCredentialCountLiveParams{InstanceID: instanceID, BucketID: mustPgUUID(bucketID)})
+	return int(n), mapErr(err)
+}
+
+func (s *PgStore) CountLiveSandboxBucketCredentials(ctx context.Context, sandboxID, instanceID, bucketID, keyPrefix string) (int, error) {
+	if !validUUID(sandboxID) || !validUUID(bucketID) {
+		return 0, ErrInvalidArgument
+	}
+	n, err := sqlc.New().ObjectWorkloadSandboxCredentialCountLive(ctx, s.pool, sqlc.ObjectWorkloadSandboxCredentialCountLiveParams{
+		InstanceID: instanceID, BucketID: mustPgUUID(bucketID), SandboxID: mustPgUUID(sandboxID), KeyPrefix: keyPrefix})
 	return int(n), mapErr(err)
 }
 
@@ -294,6 +306,19 @@ func (m *MemStore) CountLiveObjectWorkloadCredentials(_ context.Context, instanc
 	n := 0
 	for _, c := range m.objectWorkloadCredentials {
 		if c.InstanceID == instanceID && c.BucketID == bucketID && c.ExpiresAt.After(now) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *MemStore) CountLiveSandboxBucketCredentials(_ context.Context, sandboxID, instanceID, bucketID, keyPrefix string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	n := 0
+	for _, c := range m.objectWorkloadCredentials {
+		if c.SandboxID == sandboxID && c.InstanceID == instanceID && c.BucketID == bucketID && c.KeyPrefix == keyPrefix && c.ExpiresAt.After(now) {
 			n++
 		}
 	}

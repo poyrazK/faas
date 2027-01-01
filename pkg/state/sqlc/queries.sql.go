@@ -85088,6 +85088,32 @@ func (q *Queries) ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const objectWorkloadSandboxCredentialCountLive = `-- name: ObjectWorkloadSandboxCredentialCountLive :one
+SELECT count(*)::int FROM object_storage_workload_credentials
+WHERE instance_id = $1 AND bucket_id = $2 AND sandbox_id = $3
+  AND COALESCE(key_prefix, '') = $4::text AND expires_at > now()
+`
+
+type ObjectWorkloadSandboxCredentialCountLiveParams struct {
+	InstanceID string
+	BucketID   pgtype.UUID
+	SandboxID  pgtype.UUID
+	KeyPrefix  string
+}
+
+// One bucket folder's: a session may have several folders of one bucket.
+func (q *Queries) ObjectWorkloadSandboxCredentialCountLive(ctx context.Context, db DBTX, arg ObjectWorkloadSandboxCredentialCountLiveParams) (int32, error) {
+	row := db.QueryRow(ctx, objectWorkloadSandboxCredentialCountLive,
+		arg.InstanceID,
+		arg.BucketID,
+		arg.SandboxID,
+		arg.KeyPrefix,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const objectWorkloadSandboxCredentialInsert = `-- name: ObjectWorkloadSandboxCredentialInsert :exec
 INSERT INTO object_storage_workload_credentials
     (id, account_id, bucket_id, caller_app_id, instance_id, access_key_id, secret_sealed, kid, permission, key_prefix, created_at, expires_at, sandbox_id)

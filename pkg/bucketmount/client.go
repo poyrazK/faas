@@ -42,6 +42,7 @@ var (
 )
 
 const (
+	// retryFor is how long a request is repeated after it first failed.
 	retryFor       = 60 * time.Second
 	retryFirstWait = 100 * time.Millisecond
 	retryMaxWait   = 2 * time.Second
@@ -112,18 +113,18 @@ func (c *Client) List(ctx context.Context, prefix string, dir bool, cursor strin
 		q.Set("cursor", cursor)
 	}
 	var page Page
-	err := c.retrying(ctx, func(ctx context.Context) error {
+	err := c.retrying(ctx, func(ctx context.Context) (bool, error) {
 		body, err := c.get(ctx, ListRoute+"?"+q.Encode(), nil)
 		if err != nil {
-			return err
+			return false, err
 		}
 		defer func() { _ = body.Close() }()
 		data, err := io.ReadAll(io.LimitReader(body, maxListBytes))
 		if err != nil {
-			return err
+			return false, err
 		}
 		page, err = parseList(data, prefix)
-		return err
+		return false, err
 	})
 	return page, err
 }
@@ -176,14 +177,14 @@ func parseList(data []byte, prefix string) (Page, error) {
 // arrives. A broken transfer goes on where it stopped.
 func (c *Client) ReadRange(ctx context.Context, key, etag string, off, n int64, w io.Writer) error {
 	var done int64
-	return c.retrying(ctx, func(ctx context.Context) error {
+	return c.retrying(ctx, func(ctx context.Context) (bool, error) {
 		h := http.Header{"Range": {fmt.Sprintf("bytes=%d-%d", off+done, off+n-1)}}
 		if etag != "" {
 			h.Set("If-Match", etag)
 		}
 		body, err := c.get(ctx, ObjectRoute+"?key="+url.QueryEscape(key), h)
 		if err != nil {
-			return err
+			return false, err
 		}
 		defer func() { _ = body.Close() }()
 		got, err := io.Copy(w, io.LimitReader(body, n-done))
@@ -191,7 +192,7 @@ func (c *Client) ReadRange(ctx context.Context, key, etag string, off, n int64, 
 		if err == nil && done < n {
 			err = io.ErrUnexpectedEOF
 		}
-		return err
+		return got > 0, err
 	})
 }
 
@@ -266,12 +267,18 @@ type permanent struct{ error }
 
 func (p permanent) Unwrap() error { return p.error }
 
-// retrying repeats op for the retry time. Every request is a read, so a
-// repeat is safe; a restore from a pause resets the connections.
-func (c *Client) retrying(ctx context.Context, op func(context.Context) error) error {
-	until, wait := time.Now().Add(c.retry), retryFirstWait
+// retrying repeats op for the retry time, which starts at the first failure
+// and again after every attempt that got further: a slow read that breaks goes
+// on. Every request is a read, so a repeat is safe; a restore from a pause
+// resets the connections.
+func (c *Client) retrying(ctx context.Context, op func(context.Context) (progress bool, err error)) error {
+	var until time.Time
+	wait := retryFirstWait
 	for {
-		err := op(ctx)
+		progress, err := op(ctx)
+		if until.IsZero() || progress {
+			until, wait = time.Now().Add(c.retry), retryFirstWait
+		}
 		var stop permanent
 		switch {
 		case err == nil:

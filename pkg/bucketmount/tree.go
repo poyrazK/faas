@@ -21,6 +21,9 @@ type Entry struct {
 	Dir  bool
 	// Object is set for a file.
 	Object Object
+	// unsure: a later page may have a directory of this name, which hides the
+	// file. "a/" sorts after "a-b", so the two can be pages apart.
+	unsure bool
 }
 
 // Tree gives a bucket's keys directories. A directory path is "" or ends
@@ -67,10 +70,17 @@ func entriesOf(dir string, page Page) []Entry {
 	}
 	for _, o := range page.Objects {
 		if name := strings.TrimPrefix(o.Key, dir); validName(name) && !dirs[name] {
-			out = append(out, Entry{Name: name, Object: o})
+			out = append(out, Entry{Name: name, Object: o, unsure: !page.reached(o.Key + "/")})
 		}
 	}
 	return out
+}
+
+// reached reports whether the listing got as far as key: it would be on this
+// page or an earlier one.
+func (p Page) reached(key string) bool {
+	return p.Cursor == "" || len(p.Objects) > 0 && p.Objects[len(p.Objects)-1].Key >= key ||
+		len(p.Dirs) > 0 && p.Dirs[len(p.Dirs)-1] >= key
 }
 
 // Lookup finds name in dir, or returns ErrNotFound.
@@ -96,10 +106,7 @@ func (t *Tree) Lookup(ctx context.Context, dir, name string) (Entry, error) {
 			if e.Name == "" {
 				return e, ErrNotFound
 			}
-			// On a truncated page the object "a" can come before "a/".
-			if e.Dir || page.Cursor == "" {
-				return e, nil
-			}
+			return e, nil
 		}
 	}
 	return t.probe(ctx, dir, name)
@@ -135,7 +142,7 @@ func (t *Tree) probe(ctx context.Context, dir, name string) (Entry, error) {
 }
 
 // cached reports what is known of a name. known without a Name: it does not
-// exist. listed: the directory's first page was read and is still fresh.
+// exist. A file that may be a directory is not known. listed: the directory's first page was read and is still fresh.
 func (t *Tree) cached(dir, name string) (e Entry, known, listed bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -144,7 +151,7 @@ func (t *Tree) cached(dir, name string) (e Entry, known, listed bool) {
 		return Entry{}, false, false
 	}
 	e, ok := d.entries[name]
-	return e, ok || d.complete, true
+	return e, ok && !e.unsure || d.complete, true
 }
 
 // store adds entries to a directory and returns it. fresh starts it over;
@@ -215,7 +222,8 @@ type Listing struct {
 	dir    string
 	cursor string
 	next   []Entry
-	seen   map[string]bool
+	// held are files that a later page may show to be directories.
+	held []Entry
 	// into holds every page so far; nil once another reader started the
 	// directory over.
 	into  *directory
@@ -225,7 +233,7 @@ type Listing struct {
 
 // List starts reading dir, from what is known when that is all of it.
 func (t *Tree) List(dir string) *Listing {
-	l := &Listing{tree: t, dir: dir, first: true, seen: map[string]bool{}}
+	l := &Listing{tree: t, dir: dir, first: true}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if d := t.dirs[dir]; d != nil && d.complete && t.now().Sub(d.at) < NameTTL {
@@ -250,17 +258,21 @@ func (l *Listing) Next(ctx context.Context) (e Entry, ok bool, err error) {
 		entries := entriesOf(l.dir, page)
 		l.cursor, l.done = page.Cursor, page.Cursor == ""
 		l.store(entries)
+		dirs := map[string]bool{}
 		for _, e := range entries {
-			// An object "a" and the directory "a/" can be on two pages.
-			if e.Dir && l.seen[e.Name] {
-				continue
+			if e.Dir {
+				dirs[e.Name] = true
 			}
-			l.next = append(l.next, e)
 		}
-		l.seen = map[string]bool{}
-		for _, e := range entries {
-			if !e.Dir {
-				l.seen[e.Name] = true
+		held := l.held
+		l.held = nil
+		for _, e := range append(held, entries...) {
+			switch {
+			case !e.Dir && dirs[e.Name]:
+			case e.unsure && !page.reached(l.dir+e.Name+"/"):
+				l.held = append(l.held, e)
+			default:
+				l.next = append(l.next, e)
 			}
 		}
 	}

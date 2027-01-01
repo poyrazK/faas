@@ -34228,6 +34228,12 @@ WHERE caller_app_id = sqlc.arg(caller_app_id) AND id = ANY(sqlc.arg(ids)::uuid[]
 SELECT count(*)::int FROM object_storage_workload_credentials
 WHERE instance_id = sqlc.arg(instance_id) AND bucket_id = sqlc.arg(bucket_id) AND expires_at > now();
 
+-- name: ObjectWorkloadSandboxCredentialCountLive :one
+-- One bucket folder's: a session may have several folders of one bucket.
+SELECT count(*)::int FROM object_storage_workload_credentials
+WHERE instance_id = sqlc.arg(instance_id) AND bucket_id = sqlc.arg(bucket_id) AND sandbox_id = sqlc.arg(sandbox_id)
+  AND COALESCE(key_prefix, '') = sqlc.arg(key_prefix)::text AND expires_at > now();
+
 -- name: CountFailedProductionInvocationsSince :one
 -- CountFailedInvocationsSince over production's invocations only: a stage's
 -- failures are its own alert rules' (ADR-20261104120000 amendment

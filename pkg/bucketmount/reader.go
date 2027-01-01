@@ -3,7 +3,9 @@ package bucketmount
 import (
 	"context"
 	"io"
+	"slices"
 	"sync"
+	"time"
 )
 
 const (
@@ -15,33 +17,51 @@ const (
 	readAhead = 4
 	// readMemory bounds what all open files of a mount hold.
 	readMemory = 64 << 20
+	// idleAfter is when read-ahead may take the memory of an unused segment.
+	idleAfter = 10 * time.Second
 )
 
-// Memory bounds the bytes open files hold between them.
+// Memory bounds the bytes open files hold between them. Its lock guards the
+// readers too, so that one file's read can take the memory of another's.
 type Memory struct {
-	mu   sync.Mutex
-	free int64
+	mu       sync.Mutex
+	free     int64
+	segments []*segment    // of every reader
+	changed  chan struct{} // closed when a read may find memory again
 }
 
 // NewMemory returns the budget of one mount.
-func NewMemory() *Memory { return &Memory{free: readMemory} }
+func NewMemory() *Memory { return &Memory{free: readMemory, changed: make(chan struct{})} }
 
-// take reserves n bytes. force is for a read that is waiting: it must make
-// progress even when the budget is used up.
-func (m *Memory) take(n int64, force bool) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.free < n && !force {
+// reserveLocked takes n bytes, dropping the longest unused segments that no
+// read waits for and that were last used before the given time.
+func (m *Memory) reserveLocked(n int64, before time.Time) bool {
+	var idle []*segment
+	have := m.free
+	for _, s := range m.segments {
+		if s.readers == 0 && s.usedAt.Before(before) {
+			idle = append(idle, s)
+			have += s.size
+		}
+	}
+	if have < n {
 		return false
+	}
+	slices.SortFunc(idle, func(a, b *segment) int { return a.usedAt.Compare(b.usedAt) })
+	for _, s := range idle {
+		if m.free >= n {
+			break
+		}
+		s.reader.removeLocked(s)
 	}
 	m.free -= n
 	return true
 }
 
-func (m *Memory) give(n int64) {
-	m.mu.Lock()
-	m.free += n
-	m.mu.Unlock()
+// wakeLocked lets reads that wait for memory look again.
+func (m *Memory) wakeLocked() {
+	close(m.changed)
+	m.changed = make(chan struct{})
 }
 
 // Reader reads one version of an object, with read-ahead.
@@ -52,7 +72,7 @@ type Reader struct {
 	ctx    context.Context
 	stop   context.CancelFunc
 
-	mu       sync.Mutex
+	// Guarded by memory.mu.
 	segments []*segment // oldest first
 	window   int64      // the next sequential request's size
 	seqEnd   int64      // where sequential reading has got to
@@ -61,12 +81,14 @@ type Reader struct {
 
 // segment is one request's bytes.
 type segment struct {
+	reader    *Reader
 	off, size int64
 	cancel    context.CancelFunc
 	// used counts the bytes handed out; the kernel reads out of order.
 	used int64
 	// readers wait for it now, so it is not dropped.
 	readers int
+	usedAt  time.Time
 
 	mu   sync.Mutex
 	cond sync.Cond
@@ -96,22 +118,25 @@ func (r *Reader) Start(ctx context.Context) error {
 	if r.object.Size == 0 {
 		return nil
 	}
-	r.mu.Lock()
-	s := r.fetchLocked(0, true) //nolint:contextcheck // the request outlives this read; Close ends it
-	r.mu.Unlock()
-	return s.wait(ctx, 1)
+	s, err := r.acquire(ctx, 0, 1)
+	if err != nil {
+		return err
+	}
+	err = s.wait(ctx, 1)
+	r.release(s, 0, err)
+	return err
 }
 
 // Close ends the open requests.
 func (r *Reader) Close() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.memory.mu.Lock()
+	defer r.memory.mu.Unlock()
 	r.closed = true
 	r.stop()
-	for _, s := range r.segments {
-		r.memory.give(s.size)
+	for len(r.segments) > 0 {
+		r.removeLocked(r.segments[0])
 	}
-	r.segments = nil
+	r.memory.wakeLocked()
 }
 
 // ReadAt fills p from off, less only at the end of the object.
@@ -123,21 +148,12 @@ func (r *Reader) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
 	n := 0
 	for n < len(p) {
 		at := off + int64(n)
-		r.mu.Lock()
-		if r.closed {
-			r.mu.Unlock()
-			return n, context.Canceled
+		s, err := r.acquire(ctx, at, int64(len(p)-n))
+		if err != nil {
+			return n, err
 		}
-		s := r.findLocked(at)
-		if s == nil {
-			s = r.fetchLocked(at, true) //nolint:contextcheck // the request outlives this read; Close ends it
-		}
-		s.readers++
-		r.advanceLocked(at, int64(len(p)-n)) //nolint:contextcheck // the request outlives this read; Close ends it
-		r.mu.Unlock()
-
 		want := min(int64(len(p)-n), s.off+s.size-at)
-		err := s.wait(ctx, at-s.off+want)
+		err = s.wait(ctx, at-s.off+want)
 		if err == nil {
 			s.mu.Lock()
 			copy(p[n:], s.buf[at-s.off:at-s.off+want])
@@ -152,6 +168,44 @@ func (r *Reader) ReadAt(ctx context.Context, p []byte, off int64) (int, error) {
 	return n, nil
 }
 
+// acquire returns the segment that holds at, for a read of n bytes, and keeps
+// it until release. When other reads use the whole budget it waits for one of
+// them to end; it holds no segment then, so they do not wait for each other.
+func (r *Reader) acquire(ctx context.Context, at, n int64) (*segment, error) {
+	m := r.memory
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for {
+		if r.closed {
+			return nil, context.Canceled
+		}
+		s := r.findLocked(at)
+		if s != nil && s.failedBefore(min(at-s.off+n, s.size)) {
+			// It failed earlier, perhaps as read-ahead: storage may work again.
+			r.removeLocked(s)
+			s = nil
+		}
+		if s == nil {
+			s = r.fetchLocked(at, true) //nolint:contextcheck // the request outlives this read; Close ends it
+		}
+		if s != nil {
+			s.readers++
+			r.advanceLocked(at, n) //nolint:contextcheck // the request outlives this read; Close ends it
+			return s, nil
+		}
+		changed := m.changed
+		m.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func (r *Reader) findLocked(at int64) *segment {
 	for _, s := range r.segments {
 		if at >= s.off && at < s.off+s.size {
@@ -161,8 +215,9 @@ func (r *Reader) findLocked(at int64) *segment {
 	return nil
 }
 
-// fetchLocked starts a request at off. Without force it returns nil when the
-// memory budget is used up.
+// fetchLocked starts a request at off, or returns nil when the memory budget
+// is used up. A read that waits (force) may take the memory of any segment no
+// other read waits for; read-ahead only of those unused for a while.
 func (r *Reader) fetchLocked(off int64, force bool) *segment {
 	size := int64(MinRead)
 	if off == r.seqEnd || off == r.aheadLocked() {
@@ -175,13 +230,22 @@ func (r *Reader) fetchLocked(off int64, force bool) *segment {
 			size = min(size, s.off-off)
 		}
 	}
-	if !r.memory.take(size, force) {
+	now := time.Now()
+	if force {
+		if !r.memory.reserveLocked(size, now.Add(time.Nanosecond)) {
+			size = min(size, MinRead)
+			if !r.memory.reserveLocked(size, now.Add(time.Nanosecond)) {
+				return nil
+			}
+		}
+	} else if !r.memory.reserveLocked(size, now.Add(-idleAfter)) {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	s := &segment{off: off, size: size, cancel: cancel, buf: make([]byte, 0, size)}
+	s := &segment{reader: r, usedAt: now, off: off, size: size, cancel: cancel, buf: make([]byte, 0, size)}
 	s.cond.L = &s.mu
 	r.segments = append(r.segments, s)
+	r.memory.segments = append(r.memory.segments, s)
 	go func() {
 		err := r.client.ReadRange(ctx, r.object.Key, r.object.ETag, off, size, s)
 		s.mu.Lock()
@@ -236,29 +300,41 @@ func (r *Reader) advanceLocked(at, n int64) {
 // release ends a read of n bytes of s. The segment goes once all of it was
 // handed out or its request failed; the next read then asks again.
 func (r *Reader) release(s *segment, n int64, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.memory.mu.Lock()
+	defer r.memory.mu.Unlock()
 	s.readers--
+	s.usedAt = time.Now()
 	if err == nil {
 		s.used += n
 	}
-	s.mu.Lock()
-	failed := s.done && s.err != nil
-	s.mu.Unlock()
-	if s.readers == 0 && (failed || s.used >= s.size) {
+	if s.readers > 0 {
+		return
+	}
+	if s.failedBefore(s.size) || s.used >= s.size {
 		r.removeLocked(s)
 	}
+	r.memory.wakeLocked()
 }
 
 func (r *Reader) removeLocked(s *segment) {
-	for i, other := range r.segments {
-		if other == s {
-			r.segments = append(r.segments[:i:i], r.segments[i+1:]...)
-			s.cancel()
-			r.memory.give(s.size)
-			return
-		}
+	i := slices.Index(r.segments, s)
+	if i < 0 {
+		return
 	}
+	r.segments = slices.Delete(r.segments, i, i+1)
+	m := r.memory
+	i = slices.Index(m.segments, s)
+	m.segments = slices.Delete(m.segments, i, i+1)
+	s.cancel()
+	m.free += s.size
+	m.wakeLocked()
+}
+
+// failedBefore reports whether the request ended without its first n bytes.
+func (s *segment) failedBefore(n int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.done && s.err != nil && int64(len(s.buf)) < n
 }
 
 // wait blocks until the first n bytes are there.

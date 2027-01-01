@@ -26033,12 +26033,14 @@ const (
 	SandboxBucketAccountRequestsPerSecond = 50
 	SandboxBucketAccountRequestBurst      = 100
 	SandboxBucketReadsInFlight            = 16
-	SandboxBucketConnsPerAccount          = 128
-	SandboxBucketConnsPerNode             = 2048
-	SandboxBucketWaitSec                  = 20
-	SandboxBucketPrefixMaxBytes           = 512
-	SandboxBucketAttrCacheSec             = 60
-	SandboxBucketTicketTTLSec             = 10
+	// SandboxBucketConnsPerAccount is shared fairly on a node: a session with
+	// fewer streams takes one of the session that has the most.
+	SandboxBucketConnsPerAccount = 512
+	SandboxBucketConnsPerNode    = 2048
+	SandboxBucketWaitSec         = 20
+	SandboxBucketPrefixMaxBytes  = 512
+	SandboxBucketAttrCacheSec    = 60
+	SandboxBucketTicketTTLSec    = 10
 )
 
 // Sandbox connectors (ADR-20261226073706 §5), the same on every plan that has
