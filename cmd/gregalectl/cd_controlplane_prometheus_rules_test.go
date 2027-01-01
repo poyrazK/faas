@@ -104,6 +104,7 @@ func TestCDControlPlaneRestartsOptionalDaemonsBeforeTargetGate(t *testing.T) {
 		"- name: Restart configured optional live-query hub",
 		"- name: Restart configured optional hosted management MCP server",
 		"- name: Restart configured optional edge DNS daemon",
+		"- name: Restart configured agent run daemon",
 	} {
 		at := strings.Index(workflow, step)
 		if at < 0 {
@@ -135,6 +136,8 @@ func TestCDControlPlanePrometheusConfigFollowsTheManifest(t *testing.T) {
 		`"$CANONICAL_ROOT/unpacked/gregalectl" manifest ansible`,
 		`--manifest-file "$CANONICAL_ROOT/production-manifest.yaml"`,
 		`/inventory/host_vars/${CP_INVENTORY_NAME}.yml"`,
+		"DEPLOY_ENVIRONMENT: ${{ inputs.deploy_environment }}",
+		`bash scripts/ci/faas_environment_vars.sh "$environment_vars"`,
 	} {
 		if !strings.Contains(step, want) {
 			t.Errorf("bundle step lacks %q", want)
@@ -147,5 +150,27 @@ func TestCDControlPlanePrometheusConfigFollowsTheManifest(t *testing.T) {
 	render := strings.Index(step, "prometheus.yml.j2 dest=")
 	if defaults < 0 || manifest < defaults || render < manifest {
 		t.Errorf("prometheus.yml render must load the role defaults, then the manifest's vars (defaults at %d, manifest at %d, render at %d)", defaults, manifest, render)
+	}
+}
+
+// TestCDControlPlanePrometheusConfigLoadsControlPlaneGroupVars: agentd's
+// scrape job exists only while group_vars/control_plane/agentd.yml turns
+// faas_agentd_managed on, which only a converge loaded. The bundle's render
+// left the job out and replaced the converged config, so production recorded
+// no agentd metrics from rc.418 (2026-12-22) on.
+func TestCDControlPlanePrometheusConfigLoadsControlPlaneGroupVars(t *testing.T) {
+	workflow := readWorkflow(t, "cd-controlplane.yml")
+	group := strings.Index(workflow, "for vars_file in deploy/ansible/group_vars/control_plane/*.yml; do")
+	environment := strings.Index(workflow, `prom_vars+=(-e "@$environment_vars")`)
+	manifest := strings.Index(workflow, `prom_vars+=(-e "@${vars_file%.yml}.prometheus.yml")`)
+	if group < 0 || environment < group || manifest < environment {
+		t.Errorf("prometheus.yml render must load group_vars/control_plane, the environment, then the manifest's vars (at %d, %d, %d)",
+			group, environment, manifest)
+	}
+	defaults := readRepoFile(t, "deploy", "ansible", "roles", "prometheus", "defaults", "main.yml")
+	agentd := readRepoFile(t, "deploy", "ansible", "group_vars", "control_plane", "agentd.yml")
+	if !strings.Contains(defaults, `enabled: "{{ faas_agentd_managed | default(false) | bool }}"`) ||
+		!strings.Contains(agentd, "\nfaas_agentd_managed: ") {
+		t.Error("agentd's scrape job no longer follows group_vars/control_plane/agentd.yml")
 	}
 }

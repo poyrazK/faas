@@ -60,12 +60,24 @@ func AgentReasonFromContext(ctx context.Context) string {
 type agentReasonTransport struct {
 	next         http.RoundTripper
 	cacheRecheck http.RoundTripper
+	releaseStart http.RoundTripper
+	longAnswer   http.RoundTripper
 }
+
+// longAnswerKey marks a request whose answer may start after the JSON
+// client's 30 s header wait.
+type longAnswerKey struct{}
 
 func (t agentReasonTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	transport := t.next
 	if t.cacheRecheck != nil && req.Context().Value(cacheRefreshRecheckKey{}) == true {
 		transport = t.cacheRecheck
+	}
+	if t.releaseStart != nil && req.Context().Value(projectReleaseStartKey{}) == true {
+		transport = t.releaseStart
+	}
+	if t.longAnswer != nil && req.Context().Value(longAnswerKey{}) == true {
+		transport = t.longAnswer
 	}
 	reason := AgentReasonFromContext(req.Context())
 	if reason == "" || req.Header.Get(AgentReasonHeader) != "" {

@@ -9,8 +9,8 @@ import (
 )
 
 // A shared cache bounds config-file reads across the monitor and delivery
-// queues. A failed reload replaces the last good scope so it cannot continue
-// delivering for accounts the operator may have removed.
+// queues. A failed reload returns its error: AlertWorker decides what may still
+// run on the previous scope, and delivery may not.
 type pipelineAlertConfigCache struct {
 	mu       sync.Mutex
 	load     func() (datapipeline.Config, error)

@@ -140,7 +140,7 @@ func printAgentContextRun(d api.AgentContextRunDetail) {
 		_, _ = fmt.Fprintf(osStdout, "  %s  %-14s %s@%d %s\n", e.At.UTC().Format("15:04:05"), e.Kind, e.Package, e.Version, e.Path)
 	}
 	if len(d.Unread) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "\nnever read (%d): ", len(d.Unread))
+		_, _ = fmt.Fprintf(osStdout, "\nnever read or injected (%d): ", len(d.Unread))
 		for i, p := range d.Unread {
 			if i > 0 {
 				_, _ = fmt.Fprint(osStdout, ", ")

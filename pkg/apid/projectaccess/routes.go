@@ -85,6 +85,8 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/projects/{slug}/registry-credentials": authz.OrgActionManageProjectSecrets,
 	"POST /v1/projects":                               authz.OrgActionDeployProject,
 	"POST /v1/projects/scan":                          authz.OrgActionDeployProject,
+	// An empty project; a first deploy creates the same row (ADR-20261231200000).
+	"POST /v1/projects/create": authz.OrgActionDeployProject,
 	// Compose local images staged for a project apply (ADR-20261130140000).
 	"POST /v1/projects/_image-uploads":   authz.OrgActionDeployProject,
 	"GET /v1/projects/_image-uploads":    authz.OrgActionDeployProject,
@@ -105,6 +107,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets":                    authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promote":                         authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback": authz.OrgActionDeployProject,
+	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/resume":   authz.OrgActionDeployProject,
 	// A member who may start and roll back a promotion may also stop or
 	// recover it (abort/recover), recover its migration, and preview one that
 	// carries release secrets (the handler still requires secrets:write).
@@ -182,6 +185,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/insights/keys":                          authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/keys":                         authz.OrgActionManageProjectSecrets,
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}":                  authz.OrgActionManageProjectSecrets,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/event-names":                  authz.OrgActionConfigureProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/settings":                      authz.OrgActionReadProject,
 	"PATCH /v1/projects/{slug}/environments/{environment}/insights/settings":                    authz.OrgActionConfigureProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/export":                        authz.OrgActionReadProject,
@@ -208,6 +212,9 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation}":               authz.OrgActionDeployProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}":                                         authz.OrgActionReadProject,
 	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}":                                        authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                          authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}":                                         authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/insights/deployment-changes":                                                                  authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                              authz.OrgActionReadProject,
 	"PUT /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                              authz.OrgActionDeployProject,
 	"DELETE /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor":                                                           authz.OrgActionDeployProject,
@@ -250,6 +257,8 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/prepare-deactivation":               authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/prepare-rollback":                   authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/rollback":                           authz.OrgActionDeployProject,
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/start":                               authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/release-sets/start":                              authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/staging":                            authz.OrgActionDeployProject,
 	"DELETE /v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}":                  authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs":                  authz.OrgActionDeployProject,

@@ -58,7 +58,7 @@ func TestMemStoreServiceAddressReuseAfterExhaustion(t *testing.T) {
 		t.Fatalf("pre-exhaustion index = %d, want 4 (tombstones keep theirs)", index(fresh.ID))
 	}
 	(*m.Mu()).Lock()
-	(*m.ServiceAddressCursors())[acct.ID] = api.ServiceAddressIndexMax
+	(*m.ServiceAddressCursors())[acct.ID] = api.ServiceAddressAppIndexMax
 	(*m.Mu()).Unlock()
 	if reclaimer := create("reclaimer"); index(reclaimer.ID) != 1 {
 		t.Fatalf("reclaimer index = %d, want the quarantined-out tombstone's 1", index(reclaimer.ID))

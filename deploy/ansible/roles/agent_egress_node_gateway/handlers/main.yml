@@ -51,8 +51,9 @@
     state: restarted
     daemon_reload: true
 
+# SIGHUP, not a reload: the unit's reload is a hand-off (SIGUSR2), which ends
+# an agentproxyd from before it.
 - name: reload the node agentproxyd blocklist
-  ansible.builtin.systemd:
-    name: faas-agentproxyd.service
-    state: reloaded
+  ansible.builtin.command: systemctl kill --kill-whom=main --signal=HUP faas-agentproxyd.service  # noqa: command-instead-of-module
+  changed_when: true
   when: faas_agentproxyd_binary is defined and faas_agentproxyd_binary.stat.exists

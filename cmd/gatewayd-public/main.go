@@ -51,6 +51,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -74,6 +75,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/oauthmetadata"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/ratelimit/peraccount"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/role"
@@ -348,13 +350,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	s3Flag := runtimeconfig.NewBoolFlag(false)
 	tenantSurfacesFlag := runtimeconfig.NewBoolFlag(api.TenantSurfacesEnabled())
 	productMCPFlag := runtimeconfig.NewBoolFlag(false)
+	// The product_control flag, per app owner (ADR-20261223083954 am. 1).
+	platformFlagSet := platformflags.NewSet(nil)
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// gatewayd-public owns the outer response headers, so it must consume the
 	// same durable HSTS flag as apid and gatewayd-internal. This keeps a hot
 	// operator change from producing different security headers at the edge.
 	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
 	defer runtimeCancel()
-	watcher := runtimeconfig.New(pgStore, pool, []string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyProductControlCustomerMCP},
+	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags([]string{runtimeconfig.KeyHSTS, runtimeconfig.KeyS3, runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyProductControlCustomerMCP},
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
 			enabled, err := runtimeconfig.Bool(value)
 			if err != nil {
@@ -374,7 +378,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 				productMCPFlag.Store(enabled)
 			}
 			return nil
-		}, log)
+		}, platformFlagSet)
+	// A product_control value this edge cannot apply leaves the previous one
+	// in the set; the edge then lets the API decide (ADR-20261223083954 am. 1).
+	var productControlStale atomic.Bool
+	applyRuntime := func(ctx context.Context, key string, value json.RawMessage, version int64) error {
+		err := runtimeApply(ctx, key, value, version)
+		if key == platformflags.ConfigKey(platformflags.ProductControl) {
+			productControlStale.Store(err != nil)
+		}
+		return err
+	}
+	watcher := runtimeconfig.New(pgStore, pool, runtimeKeys, applyRuntime, log)
 	watcher.Daemon = "gatewayd-public" // ADR-1700 apply receipts
 	if err := watcher.Reconcile(runtimeCtx); err != nil {
 		log.Warn("gatewayd-public: initial runtime config reconcile failed", "err", err)
@@ -661,7 +676,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// MCP server at the path its catalog names.
 		if cp.productMCP = newProductMCPRoutes(pgStore, log); cp.productMCP != nil {
 			cp.productMCP.enabled = productMCPFlag.Load
+			cp.productMCP.released = productControlReleased(platformFlagSet, productControlStale.Load)
 		}
+		// ADR-20261222164500 amendment 8: hosts that serve only a seller's
+		// agents page.
+		cp.agentPages = newAgentPageHosts(pgStore, log)
+		cp.agentPages.refresh(ctx) // before the first request
+		go cp.agentPages.run(ctx)
 	}
 	// ADR-1343 §2: a compute edge sends requests that need control-plane
 	// credentials or sockets to the control plane's edge.
@@ -675,6 +696,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		edgeForward = edgeLimits.forwards(edgeForward, trustedIngressCIDRs)
 		if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
 			cp.productMCPForward = edgeForward
+			cp.agentPageForward = edgeForward
 		}
 	}
 	traceMux := http.NewServeMux()
@@ -821,6 +843,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// Outside both the control-plane proxy and the compute edge: neither may
 	// forward gatewayd-internal's private paths for a public request.
 	rootHandler = refuseComputePrivatePaths(rootHandler)
+	if cp, ok := controlPlaneHandler.(*controlPlaneProxy); ok {
+		// A page host serves none of its app's bucket files either.
+		rootHandler = cp.agentPageFirst(rootHandler)
+	}
 	tenantRoot = rootHandler
 	traceMux.Handle("/", rootHandler)
 
@@ -839,9 +865,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// budget middleware writes the 504 problem when the inner chain
 	// (proxy → gatewayd-internal) doesn't return in time, regardless
 	// of where the slowness lives.
-	edgeRoot := http.Handler(traceMux)
+	edgeRoot := normalizeAppPaths(traceMux, domains.Platform)
 	if edgeMode == edgeModeCompute {
-		edgeRoot = appHostsOnly(traceMux, domains, edgeMetricsSet.misdirected)
+		edgeRoot = appHostsOnly(edgeRoot, domains, edgeMetricsSet.misdirected)
 	}
 	publicHandler := budgetCfg.Middleware(otelhttp.NewHandler(
 		trace.WithTraceIDHeader(edgeRoot), "gatewayd-public.handler"))
@@ -898,7 +924,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
-	installOnDemandTLSAsk(controlMux, pgStore, domains, tlsAskReg, log)
+	previewCerts, err := startPreviewCertificates(ctx, pool, tlsAskReg, log)
+	if err != nil {
+		return err
+	}
+	installOnDemandTLSAsk(controlMux, pgStore, domains, previewCerts, tlsAskReg, log)
 	controlAddr := envOr("FAAS_PUBLIC_CONTROL_ADDR", defaultPublicControlAddr)
 	listenAddr := envOr("FAAS_PUBLIC_LISTEN_ADDR", defaultListenAddr)
 	// Multi-host safety cluster PR-8 (audit F8-A): in multi-host
@@ -987,6 +1017,33 @@ func run(ctx context.Context, log *slog.Logger) error {
 func installPublicStaticRoutes(mux *http.ServeMux, platformDomain string, tenant func() http.Handler) {
 	mux.Handle("/.well-known/security.txt", platformHostOnly(securitytxt.Handler(), platformDomain, tenant))
 	mux.Handle(oauthmetadata.Path, platformHostOnly(oauthmetadata.Handler(), platformDomain, tenant))
+}
+
+// normalizeAppPaths gives an app host's request the path the gateway routes and
+// forwards (ADR-20261108100000) before next, a http.ServeMux, can answer
+// /a//b with a 307 to /a/b: that redirect ran before edge rules and the app,
+// and broke clients that do not follow one on POST (prod hunt r166). Every
+// check on this edge therefore still sees the cleaned path. Platform hosts
+// keep the redirect.
+//
+// Only the escaped path is cleaned, as the mux's redirect did: an encoded
+// dot segment or slash stays as sent, for the WAF's traversal signatures and
+// for bucket keys that hold "//".
+func normalizeAppPaths(next http.Handler, platformDomain string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL != nil && r.Method != http.MethodConnect && !apid.IsPlatformHost(r.Host, platformDomain) {
+			escaped := r.URL.EscapedPath()
+			if cleaned := api.NormalizeEdgeRequestPath(escaped); cleaned != escaped {
+				if path, err := url.PathUnescape(cleaned); err == nil {
+					clone, target := *r, *r.URL
+					target.Path, target.RawPath = path, cleaned
+					clone.URL = &target
+					r = &clone
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // platformHostOnly serves platform on platform hosts and hands every other

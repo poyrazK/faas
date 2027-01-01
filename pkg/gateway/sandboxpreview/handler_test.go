@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -162,6 +163,15 @@ func newFixture(t *testing.T) fixture {
 	seen := make(chan *http.Request, 16)
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
+		if r.URL.Path == "/never-answers" {
+			// Far longer than the test's answer timeout, and bounded: the
+			// tunnel to the fake node does not pass the gateway's close on.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
 		w.Header().Set("X-App", "yes")
 		// A guest may send the platform's snapshot header; it never passes.
 		w.Header().Set(gateway.TrafficSecurityHeader, "guest-forged")
@@ -229,6 +239,77 @@ func TestPublicPortAnswersAnyoneWithoutPlatformHeaders(t *testing.T) {
 	}
 	if got.Header.Get("Authorization") != "Basic app-own" || got.Host != host(8080, sandboxID) || got.Header.Get("X-Forwarded-Proto") != "https" {
 		t.Fatalf("the app's own request changed: host %q %v", got.Host, got.Header)
+	}
+}
+
+// adr: 20261027090013 §11 — a webhook receiver behind a preview URL gets
+// the headers it verifies a Gregale delivery with; the platform's other
+// headers still never reach the guest.
+func TestPreviewPassesWebhookDeliveryHeaders(t *testing.T) {
+	f := newFixture(t)
+	delivery := map[string]string{
+		"X-Faas-Webhook-Signature": "sha256=abc", "X-Faas-Webhook-Signature-Previous": "sha256=old", "X-Faas-Delivery-Id": "d-1",
+		"X-Faas-Webhook-Timestamp": "1800000000", "X-Faas-Webhook-Attempt": "1",
+		"X-Faas-Alert-Signature": "sha256=def", "X-Faas-Alert-Id": "a-1", "X-Faas-Alert-Timestamp": "1800000000", "X-Faas-Alert-Attempt": "2",
+	}
+	headers := []string{"X-Faas-Account", "acct-1", "X-Gregale-Internal", "1", "Gregale-Preview-Mode", "forged"}
+	for name, value := range delivery {
+		headers = append(headers, name, value)
+	}
+	if rec := f.do(t, host(8080, sandboxID), "/hook", headers...); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	got := <-f.seen
+	for name, value := range delivery {
+		if got.Header.Get(name) != value {
+			t.Errorf("%s = %q, want %q", name, got.Header.Get(name), value)
+		}
+	}
+	if got.Header.Get("X-Faas-Account") != "" || got.Header.Get("X-Gregale-Internal") != "" || got.Header.Get("Gregale-Preview-Mode") == "forged" {
+		t.Fatalf("platform headers reached the guest: %v", got.Header)
+	}
+}
+
+// adr: 20261027090013 §11 — a server that takes a preview request and sends
+// no response headers in time is the session's to fix, and the answer says
+// so: a 504 with its own code, not the 502 internal_error of a proxy fault.
+func TestPreviewSlowServerAnswers504(t *testing.T) {
+	f := newFixture(t)
+	f.h.AnswerTimeout = 50 * time.Millisecond
+	rec := f.do(t, host(8080, sandboxID), "/never-answers")
+	var p api.Problem
+	if rec.Code != http.StatusGatewayTimeout || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Code != api.CodeSandboxPreviewTimeout {
+		t.Fatalf("slow server = %d %s", rec.Code, rec.Body.String())
+	}
+	<-f.seen
+}
+
+// The guest's server gets the client address gatewayd-public pinned, never
+// one the caller wrote.
+func TestPreviewPassesTheTrueClientAddress(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, host(8080, sandboxID), "/", "X-Forwarded-For", "203.0.113.7", "X-Real-Ip", "9.9.9.9",
+		"True-Client-Ip", "9.9.9.9", "Forwarded", "for=9.9.9.9", "X-Client-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	got := <-f.seen
+	if xff := got.Header.Values("X-Forwarded-For"); len(xff) != 1 || xff[0] != "203.0.113.7" || got.Header.Get("X-Real-Ip") != "203.0.113.7" {
+		t.Fatalf("client address headers = %v", got.Header)
+	}
+	for _, name := range []string{"True-Client-Ip", "Forwarded", "X-Client-Ip"} {
+		if v := got.Header.Get(name); v != "" {
+			t.Errorf("the caller's %s reached the guest: %q", name, v)
+		}
+	}
+
+	// Without a pinned address the guest is told none, not the caller's.
+	rec = f.do(t, host(8080, sandboxID), "/", "X-Real-Ip", "9.9.9.9")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %q", rec.Code, rec.Body.String())
+	}
+	if got = <-f.seen; got.Header.Get("X-Real-Ip") != "" || got.Header.Get("X-Forwarded-For") != "" {
+		t.Fatalf("an unpinned request carried a client address: %v", got.Header)
 	}
 }
 
@@ -301,6 +382,38 @@ func TestPreviewModeComesFromTheToken(t *testing.T) {
 	f.do(t, host(8080, sandboxID), "/", sandboxtoken.PreviewModeHeader, "control")
 	if got := (<-f.seen).Header.Values(sandboxtoken.PreviewModeHeader); len(got) != 1 || got[0] != "view" {
 		t.Fatalf("a public port's request was mode %q", got)
+	}
+}
+
+// adr: 20261223210000 §1 — the guest reads the user data the token carries,
+// and nothing a caller sends under that name.
+func TestPreviewUserDataComesFromTheToken(t *testing.T) {
+	f := newFixture(t)
+	const data = `{"user_id":"u_1"}`
+	sign := func(userData string) string {
+		tok, err := f.signer.SignPreview(sandboxtoken.PreviewClaims{SandboxID: sandboxID, AccountID: account, Port: 3000,
+			IssuedAt: testNow, ExpiresAt: testNow.Add(time.Hour), UserData: userData})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	forged := `{"user_id":"someone else"}`
+	for _, tc := range []struct {
+		name, host, tok string
+		want            []string
+	}{
+		{"a token with user data", host(3000, sandboxID), sign(data), []string{data}},
+		{"a token without", host(3000, sandboxID), sign(""), nil},
+		{"a public port", host(8080, sandboxID), "", nil},
+	} {
+		rec := f.do(t, tc.host, "/", "Authorization", "Bearer "+tc.tok, sandboxtoken.PreviewUserDataHeader, forged)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", tc.name, rec.Code)
+		}
+		if got := (<-f.seen).Header.Values(sandboxtoken.PreviewUserDataHeader); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: the guest saw user data %q", tc.name, got)
+		}
 	}
 }
 

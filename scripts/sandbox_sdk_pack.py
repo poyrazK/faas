@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Version, pack and install-check the sandbox SDKs (ADR-20261027090013 §12).
 
-The sandbox SDKs stay private until launch (the gating rule). Beta accounts
-get them as package files, so this script:
+Beta accounts get the sandbox SDKs as package files, and release.yml publishes
+the same files to npm and PyPI while PUBLISH_SANDBOX_SDKS is true
+(sdk/README-publishing.md). This script:
 
   check    every package is at sdk/SANDBOX_SDK_VERSION; the adapters depend
            on that version of the E2B client they wrap
@@ -15,6 +16,9 @@ get them as package files, so this script:
            --live (and GREGALE_API_KEY) it then runs each adapter's live
            smoke against the installed packages, opening and closing real
            sessions
+  unpublished
+           prints the files in --out of one kind (npm or python) whose
+           version the public registry does not have, in publishing order
 
     python3 scripts/sandbox_sdk_pack.py check
     python3 scripts/sandbox_sdk_pack.py pack --out dist/sandbox-sdk
@@ -34,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,8 +47,8 @@ SDK = ROOT / "sdk"
 VERSION_FILE = SDK / "SANDBOX_SDK_VERSION"
 
 # The E2B clients first: the adapters build and install on top of them.
-NPM = ["sandbox-e2b", "agents-sandbox", "deepagents-sandbox", "mastra-sandbox"]
-PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale"]
+NPM = ["sandbox-e2b", "agents-sandbox", "deepagents-sandbox", "mastra-sandbox", "acp-sandbox"]
+PYTHON = ["sandbox-e2b-python", "openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale", "verifiers-gregale"]
 NPM_SHIM, PY_SHIM = "@gregale/sandbox-e2b", "gregale-sandbox-e2b"
 SHIM_LINK = "file:../sandbox-e2b"
 # Directories never packed.
@@ -117,6 +123,9 @@ def pack(out: Path) -> None:
             pkg = json.loads((copy / "package.json").read_text())
             if (pkg.get("dependencies") or {}).get(NPM_SHIM) == SHIM_LINK:
                 pkg["dependencies"][NPM_SHIM] = v
+            # private stops `npm publish` in the repo, where an adapter
+            # still links the E2B client by path.
+            pkg.pop("private", None)
             (copy / "package.json").write_text(json.dumps(pkg, indent=2) + "\n")
             run(["npm", "pack", "--pack-destination", str(out.resolve())], copy)
         for name in PYTHON:
@@ -147,18 +156,60 @@ def verify(out: Path, live: bool) -> None:
         venv = Path(tmp) / "venv"
         run([sys.executable, "-m", "venv", str(venv)], Path(tmp))
         py = str(venv / "bin" / "python")
-        run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *whl], Path(tmp))
-        run([py, "-I", "-c", "import gregale_sandbox_e2b, gregale_sandbox_e2b.aio, openai_agents_gregale, langchain_gregale; print('wheels import')"], Path(tmp))
+        # verifiers pins older openai and mcp releases than the other
+        # frameworks, so it gets an environment of its own, with the shim.
+        rl = [f for f in whl if Path(f).name.startswith("verifiers_gregale-")]
+        shim = [f for f in whl if Path(f).name.startswith("gregale_sandbox_e2b-")]
+        run([py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *(f for f in whl if f not in rl)], Path(tmp))
+        rl_venv = Path(tmp) / "venv-verifiers"
+        run([sys.executable, "-m", "venv", str(rl_venv)], Path(tmp))
+        rl_py = str(rl_venv / "bin" / "python")
+        run([rl_py, "-m", "pip", "install", "-q", "--disable-pip-version-check", *shim, *rl], Path(tmp))
+        run([rl_py, "-I", "-c", "import verifiers_gregale; print('verifiers wheel imports')"], Path(tmp))
+        run([py, "-I", "-c", "import gregale_sandbox_e2b, gregale_sandbox_e2b.aio, openai_agents_gregale, langchain_gregale, gregale_acp, harbor_gregale; print('wheels import')"], Path(tmp))
 
         if live:
             # -I: the smoke imports the installed wheels, never the repo's src.
-            for name in ("openai-agents-gregale", "langchain-gregale"):
+            for name in ("openai-agents-gregale", "langchain-gregale", "acp-gregale", "harbor-gregale"):
                 run([py, "-I", str(SDK / name / "smoke" / "live.py")], Path(tmp))
+            run([rl_py, "-I", str(SDK / "verifiers-gregale" / "smoke" / "live.py")], Path(tmp))
             # The smokes compile in the repo, against the repo's E2B client.
             run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], SDK / "sandbox-e2b")
             run(["npm", "run", "build"], SDK / "sandbox-e2b")
-            for name in ("deepagents-sandbox", "mastra-sandbox"):
+            for name in ("deepagents-sandbox", "mastra-sandbox", "acp-sandbox"):
                 live_smoke(SDK / name, node, json.loads((SDK / name / "package.json").read_text())["name"])
+
+
+def on_registry(url: str) -> bool:
+    """Whether the registry has this version. Any answer but 200 and 404 is
+    an error, so an outage never looks like an unpublished version."""
+    try:
+        with urllib.request.urlopen(url, timeout=30):
+            return True
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return False
+        raise
+
+
+def unpublished(out: Path, kind: str) -> list[Path]:
+    v, files = npm_version(), []
+    for name in NPM if kind == "npm" else PYTHON:
+        if kind == "npm":
+            pkg = json.loads((SDK / name / "package.json").read_text())["name"]
+            file = f"{pkg.lstrip('@').replace('/', '-')}-{v}.tgz"
+            url = f"https://registry.npmjs.org/{pkg.replace('/', '%2f')}/{v}"
+        else:
+            pkg = tomllib.loads((SDK / name / "pyproject.toml").read_text())["project"]["name"]
+            file = f"{pkg.replace('-', '_')}-{pep440(v)}-py3-none-any.whl"
+            url = f"https://pypi.org/pypi/{pkg}/{pep440(v)}/json"
+        if not (out / file).is_file():
+            raise SystemExit(f"{out / file} is missing: run `pack` first")
+        if on_registry(url):
+            print(f"{pkg} {v} is already published; set a new sdk/SANDBOX_SDK_VERSION to ship changes", file=sys.stderr)
+        else:
+            files.append(out / file)
+    return files
 
 
 def live_smoke(pkg_dir: Path, node: Path, name: str) -> None:
@@ -181,6 +232,9 @@ def main() -> None:
     p = sub.add_parser("verify")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--live", action="store_true")
+    p = sub.add_parser("unpublished")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--kind", choices=("npm", "python"), required=True)
     args = ap.parse_args()
     if args.cmd == "check":
         found = problems()
@@ -191,6 +245,9 @@ def main() -> None:
         print(f"sandbox SDKs at {npm_version()} ({pep440(npm_version())})")
     elif args.cmd == "pack":
         pack(args.out)
+    elif args.cmd == "unpublished":
+        for file in unpublished(args.out, args.kind):
+            print(file)
     else:
         verify(args.out, args.live)
 

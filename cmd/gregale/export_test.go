@@ -547,6 +547,7 @@ var AuthAdminHTTPClient = &authAdminHTTPClient
 var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
+var GithubAPIBase = &githubAPIBase
 var AuthKeyChangePoll = &authKeyChangePoll
 var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
@@ -797,6 +798,16 @@ var CmdAccountReleaseWebhooks = cmdAccountReleaseWebhooks
 var CmdAccountRestore = cmdAccountRestore
 var CmdAccountStatus = cmdAccountStatus
 var CmdAdd = cmdAdd
+
+var (
+	CmdWebAgents       = cmdWebAgents
+	AddAIEnv           = addAIEnv
+	DeployWebAgent     = &deployWebAgent
+	WebAgentSiteOrigin = webAgentSiteOrigin
+	ReadWebAgentSite   = &readWebAgentSite
+	WebAgentPlaces     = &webAgentPlaces
+	PrintOneDocument   = printOneDocument
+)
 var CmdAddBucket = cmdAddBucket
 var CmdAddPostgres = cmdAddPostgres
 var CmdAppCopy = cmdAppCopy
@@ -1459,6 +1470,7 @@ func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphost
 	return validateMCPReviewedToolCatalog(cfg, report)
 }
 
+var ValidateMCPReviewedServerTools = validateMCPReviewedServerTools
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
@@ -1938,6 +1950,9 @@ var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
 var SandboxChargeText = sandboxChargeText
 var UsageAppLabel = usageAppLabel
+
+// UsageRowsCount words the total line of `gregale usage`.
+var UsageRowsCount = usageRowsCount
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -2072,6 +2087,10 @@ var SaveStoredWorkflowLiveSuite = saveStoredWorkflowLiveSuite
 var SaveStoredWorkflowResponsePlan = saveStoredWorkflowResponsePlan
 var SaveBucketUploadCheckpoint = saveBucketUploadCheckpoint
 var SaveCLIConfig = saveCLIConfig
+var CurrentProfile = currentProfile
+var LoadCLIConfig = loadCLIConfig
+var PinActiveProfile = pinActiveProfile
+var WarnIgnoredFunctionConfig = warnIgnoredFunctionConfig
 var SaveDeployIssueSourceMapsRecovery = saveDeployIssueSourceMapsRecovery
 var SaveExecutionArtifacts = saveExecutionArtifacts
 var SaveMCPNativeState = saveMCPNativeState
@@ -3791,8 +3810,8 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 }
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
-func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest("", allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3858,3 +3877,192 @@ var HumanControlProblem = humanControlProblem
 // PrintSandboxSession exposes the session get text printer.
 var PrintSandboxSession = printSandboxSession
 var PrintSandboxBrowserPage = printSandboxBrowserPage
+
+// SandboxExtraCredentials exposes sandboxExtraCredentials (ADR-20261224200000).
+func SandboxExtraCredentials(npm, models []string, file string, stdin io.Reader) ([]api.SandboxCredential, error) {
+	return sandboxExtraCredentials(npm, models, file, stdin)
+}
+
+// SandboxPausedRetentionFlag exposes sandboxPausedRetentionFlag (ADR-20261227171500).
+func SandboxPausedRetentionFlag(raw string) (int64, error) { return sandboxPausedRetentionFlag(raw) }
+
+// SandboxNameProblem exposes sandboxNameProblem (ADR-20261224200000).
+func SandboxNameProblem(name string, getOrCreate bool, count int) string {
+	return sandboxNameProblem(name, getOrCreate, count)
+}
+
+// CanaryAudienceFlags builds deploy's customer stage flags.
+func CanaryAudienceFlags(who, duration string) canaryAudienceFlags {
+	return canaryAudienceFlags{who: who, duration: duration}
+}
+
+var ApplyCanaryAudience = canaryAudienceFlags.apply
+var AddCanaryAudience = canaryAudienceFlags.addTo
+
+// SetMarketPoll sets how often market call --wait reads a call's status, and
+// returns what restores it.
+func SetMarketPoll(d time.Duration) (restore func()) {
+	prev := marketPoll
+	marketPoll = d
+	return func() { marketPoll = prev }
+}
+
+// MCPAppGatewayDecides runs the status gateway check for one role.
+func MCPAppGatewayDecides(ctx context.Context, client *Client, slug string, authorization bool) bool {
+	role := mcpReleaseRole{Name: "reader"}
+	if authorization {
+		role.Authorization = &mcpReleaseAuthorization{}
+	}
+	return mcpAppGatewayDecides(ctx, client, slug, []mcpReleaseRole{role})
+}
+
+// Sandbox handoff (ADR-20261227143703).
+type SandboxHandoffRecord = sandboxHandoffRecord
+
+var (
+	ClaudeProjectKey       = claudeProjectKey
+	FindClaudeConversation = findClaudeConversation
+	LoadSandboxHandoff     = loadSandboxHandoff
+	CmdSandboxHandoff      = cmdSandboxHandoff
+)
+
+// SetSandboxHandoffPartBytesForTest makes uploads parts of n bytes.
+func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
+	old := sandboxHandoffPartBytes
+	sandboxHandoffPartBytes = n
+	t.Cleanup(func() { sandboxHandoffPartBytes = old })
+}
+
+// SetSandboxHandoffSnapshotMaxForTest caps the commit a handoff sends.
+func SetSandboxHandoffSnapshotMaxForTest(t interface{ Cleanup(func()) }, n int64) {
+	old := sandboxHandoffSnapshotMaxBytes
+	sandboxHandoffSnapshotMaxBytes = n
+	t.Cleanup(func() { sandboxHandoffSnapshotMaxBytes = old })
+}
+
+// StartSandboxHandoffTerminal answers the started terminal's handle.
+func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// StartUnattendedSandboxHandoffTerminal answers whether the terminal keeps
+// the sandbox running.
+func StartUnattendedSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord, spendCents int64) (bool, error) {
+	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, spendCents)
+	return err == nil && terminal.awake, err
+}
+
+var (
+	ParseSandboxSpendLimit      = parseSandboxSpendLimit
+	SandboxKeepAwakePrice       = sandboxKeepAwakePrice
+	CreateSandboxHandoffSession = createSandboxHandoffSession
+	OpenSandboxHandoff          = openSandboxHandoff
+)
+
+// ParseSandboxExecKeepAwake answers the keep_awake part and the timeout.
+func ParseSandboxExecKeepAwake(args []string) (*api.SandboxKeepAwake, int64, error) {
+	_, req, err := parseSandboxExec(args)
+	return req.KeepAwake, req.TimeoutMillis, err
+}
+
+// EnsureSandboxHandoffConversation is what attach does before it starts
+// Claude Code again; agree answers its question.
+func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffRecord, agree bool) int {
+	return ensureSandboxHandoffConversation(context.Background(), client, record, func() int {
+		if agree {
+			return 0
+		}
+		return 1
+	})
+}
+
+// RunningSandboxHandoffTerminal answers whether attach would reconnect.
+func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
+	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
+	return terminal != nil, err
+}
+
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
+}
+
+// ParseSandboxSSH answers id|editor|folder|command.
+func ParseSandboxSSH(args []string) (string, error) {
+	o, err := parseSandboxSSH(args)
+	return strings.Join([]string{o.id, o.editor, o.folder, strings.Join(o.command, " ")}, "|"), err
+}
+
+// SandboxSSHArgs is ssh's command line for the arguments of `session ssh`.
+func SandboxSSHArgs(config, exe, profile string, args []string) ([]string, error) {
+	o, err := parseSandboxSSH(args)
+	return sandboxSSHArgs(config, exe, profile, o), err
+}
+
+// RunSandboxSSHProgram runs ssh or an editor.
+var RunSandboxSSHProgram = runSandboxSSHProgram
+
+// CheckSandboxSSHServer checks what the guest script printed.
+func CheckSandboxSSHServer(out string) error {
+	_, err := parseSandboxSSHServer(out)
+	return err
+}
+
+var IncludeSandboxSSHConfig = includeSandboxSSHConfig
+
+// WriteSandboxSSHFiles writes the CLI's SSH files and answers its
+// configuration's path.
+func WriteSandboxSSHFiles() (string, error) {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return "", err
+	}
+	return files.config, files.write()
+}
+
+// ProxySandboxSSH carries one SSH connection as ProxyCommand does.
+func ProxySandboxSSH(ctx context.Context, apiURL, token, id string, local net.Conn) error {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return err
+	}
+	return proxySandboxSSH(ctx, api.NewClient(apiURL, token), files, id, local)
+}
+
+const SandboxRemoteControlShell = sandboxRemoteControlShell
+
+// OpenSandboxRemoteControl answers the handle of the running or started server.
+func OpenSandboxRemoteControl(ctx context.Context, apiURL, id string, spendCents int64) (string, error) {
+	terminal, _, err := openSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), sandboxRemoteControlOptions{id: id, folder: "/workspace", spendCents: spendCents}, sandboxTerminalInput{Rows: 24, Cols: 80})
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// StopSandboxRemoteControl runs `remote-control stop`.
+func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
+	return stopSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), id)
+}
+
+func ParseSandboxRemoteControl(args []string) error {
+	_, err := parseSandboxRemoteControl(args)
+	return err
+}
+
+// SetInsightSetupPoll shortens `insight setup`'s wait between looks for the
+// first event and returns a function that restores it.
+func SetInsightSetupPoll(d time.Duration) func() {
+	old := insightSetupPoll
+	insightSetupPoll = d
+	return func() { insightSetupPoll = old }
+}
+
+var CmdAppVolumes = cmdAppVolumes

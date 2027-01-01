@@ -87,7 +87,7 @@ func (s *server) dashboardPostgresOverage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !s.managedPostgresOverageAvailable(acct) {
-		managedPostgresPlanDenied(w, acct.Plan, "compute overage needs a paid plan; the monthly compute allowance is a hard limit on this plan")
+		managedPostgresPlanDenied(w, acct, "compute overage needs a paid plan; the monthly compute allowance is a hard limit on this plan")
 		return
 	}
 	subject := acct.ResourceOwnerID()

@@ -37,7 +37,7 @@ func TestCLISourcePreparationContract(t *testing.T) {
 	keep := map[string]bool{}
 	for _, name := range strings.Fields(`defaultExcludeDirs defaultExcludeFiles buildOutputDirs gregaleignoreFile dockerignoreFile
 		cliLocalContext projectContextDirName projectContextFileName
-		gregaleignorePattern packRules packSelection packEntry maxSymlinkHops SourceArchiveMaxEntries SourceArchiveMaxExpandedBytes
+		gregaleignorePattern packRules packSelection packReasonBuildArtifact packReasonPythonVenv packEntry maxSymlinkHops SourceArchiveMaxEntries SourceArchiveMaxExpandedBytes
 		parseGregaleignore loadGregaleignore matchGregaleignoreOne globMatchSegments parseDockerignore loadPackRules
 		collectPackEntries resolvePackSymlink selection rootDockerignorePatterns escapeGregaleignoreLiteral maxGitignoreBytes`) {
 		keep[name] = true

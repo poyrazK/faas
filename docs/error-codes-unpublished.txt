@@ -15,11 +15,16 @@
 
 # Agent runs, sandboxes and their browser and desktop sessions (internal).
 agent_*
+mission_*
 deployment_agent_tests_*
 issue_explanation_*
+issue_fix_*
 sandbox_*
 browser_*
 desktop_profile_*
+desktop_run_*
+run_item_gone
+run_schedule_name_taken
 
 # What agents' customers connect (internal, ADR-20261027090017).
 oauth_client_in_use
@@ -65,11 +70,13 @@ tool_*
 task_*
 publication_*
 
-# Events, event subscriptions and keyed replays (preview; docs unpublished).
-event_*
-app_event_*
-plan_event_subscription_quota
-keyed_*
+# Event acknowledgments, recoveries and delivery controls (preview). The rest
+# of events is beta and published (ADR-20261225004730).
+event_acknowledgment_*
+event_recovery_*
+event_lineage_*
+event_subscription_capacity_*
+event_subscription_rate_*
 
 # Realtime, live queries, durable entities and the Data API (preview; docs
 # unpublished).
@@ -107,6 +114,7 @@ issue_ticket_pending
 # ADR-20261209135431 am. 1, and outbound integration codes with the
 # integrations page.
 outbound_agent_run_*
+outbound_sandbox_not_authorized
 
 # Postgres change workers, preview databases and production forks (preview;
 # docs unpublished).
@@ -238,5 +246,15 @@ postgres_database_task_unsupported
 plan_limit_secret_syncs
 secret_sync_*
 
-# AI task studies and canaries (dark, ADR-20261217234800).
-outbound_ai_tasks_unavailable
+# Service marketplace (internal, ADR-20261224104108).
+market_*
+
+# AI models Gregale supplies (dark, ADR-20261223123851).
+gregale_models_unavailable
+gregale_model_*
+
+# First production release of a project (dark, ADR-20261223170000).
+project_release_start_*
+
+# Free code runs, off until faas_code_runs_free is set (ADR-20261224120000).
+plan_limit_runs_per_day

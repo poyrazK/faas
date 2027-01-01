@@ -114,10 +114,14 @@ func TestAgentMissionReviewPage(t *testing.T) {
 	}
 	page, session, csrf := open("mission-owner@example.com")
 	body := page.Body.String()
-	for _, want := range []string{"Quarterly research", "$1.01", "$1.00 budget", `value="2.00"`, "Raise the budget", "Cancel the mission"} {
+	for _, want := range []string{"Quarterly research", "$1.01", "$1.00 budget", `value="2.00"`, "Raise the budget", "Cancel the mission", "started by <code>lead</code>"} {
 		if page.Code != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("owner page = %d, missing %q:\n%s", page.Code, want, body)
 		}
+	}
+	fake.mission.RootApp, fake.mission.StartedBy = "", "ada@example.com"
+	if rec, _, _ := open("mission-owner@example.com"); !strings.Contains(rec.Body.String(), "started by <code>ada@example.com</code>") {
+		t.Fatalf("a mission without a root app does not say who started it:\n%s", rec.Body)
 	}
 	if rec := post(session, csrf, url.Values{"decision": {"raise"}, "budget": {"abc"}}); rec.Code != http.StatusBadRequest || fake.raisedTo != 0 {
 		t.Fatalf("bad amount = %d, raised %d", rec.Code, fake.raisedTo)

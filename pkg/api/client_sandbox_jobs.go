@@ -230,41 +230,47 @@ type SandboxJob struct {
 	Queue               *SandboxJobQueue         `json:"queue,omitempty"`
 	Quality             *SandboxJobQuality       `json:"quality,omitempty"`
 	Definition          *SandboxJobDefinitionRef `json:"definition,omitempty"`
-	Outputs             SandboxJobOutputs        `json:"outputs,omitempty"`
-	OutputError         string                   `json:"output_error,omitempty"`
-	Usage               *SandboxJobUsage         `json:"usage,omitempty"`
-	ID                  string                   `json:"id"`
-	RerunOf             string                   `json:"rerun_of,omitempty"`
-	TimeoutSeconds      int                      `json:"timeout_seconds,omitempty"`
-	Template            string                   `json:"template,omitempty"`
+	// Matrix holds the values a trigger's matrix gave the job as environment
+	// variables.
+	Matrix         map[string]string `json:"matrix,omitempty"`
+	Outputs        SandboxJobOutputs `json:"outputs,omitempty"`
+	OutputError    string            `json:"output_error,omitempty"`
+	Usage          *SandboxJobUsage  `json:"usage,omitempty"`
+	ID             string            `json:"id"`
+	RerunOf        string            `json:"rerun_of,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Template       string            `json:"template,omitempty"`
 	// Docker says the job's session runs a Docker Engine.
 	Docker bool `json:"docker,omitempty"`
 	// Network is the effective egress policy at admission.
-	Network         *SandboxNetwork                  `json:"network,omitempty"`
-	Secrets         []SandboxJobSecretBinding        `json:"secrets,omitempty"`
-	TemplateBuildID string                           `json:"template_build_id,omitempty"`
-	SandboxID       string                           `json:"sandbox_id"`
-	State           string                           `json:"state"`
-	Phase           string                           `json:"phase,omitempty"`
-	Timeline        []SandboxJobPhase                `json:"timeline,omitempty"`
-	Steps           []SandboxJobStepResult           `json:"steps,omitempty"`
-	Cache           []SandboxJobCacheResult          `json:"cache,omitempty"`
-	Concurrency     *SandboxJobConcurrency           `json:"concurrency,omitempty"`
-	Artifacts       []SandboxJobArtifact             `json:"artifacts,omitempty"`
-	CancelRequested bool                             `json:"cancel_requested,omitempty"`
-	Repository      string                           `json:"repository"`
-	SourceSnapshot  *SandboxSnapshot                 `json:"source_snapshot,omitempty"`
-	Checkout        *SandboxCheckout                 `json:"checkout,omitempty"`
-	ExitCode        *int                             `json:"exit_code,omitempty"`
-	Signal          int                              `json:"signal,omitempty"`
-	Archive         *PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
-	Failure         *SandboxJobFailure               `json:"failure,omitempty"`
-	Outcome         *SandboxJobOutcome               `json:"outcome,omitempty"`
-	Problem         *Problem                         `json:"problem,omitempty"`
-	LogsTruncated   bool                             `json:"logs_truncated,omitempty"`
-	CreatedAt       time.Time                        `json:"created_at"`
-	UpdatedAt       time.Time                        `json:"updated_at"`
-	ExpiresAt       time.Time                        `json:"expires_at"`
+	Network         *SandboxNetwork           `json:"network,omitempty"`
+	Secrets         []SandboxJobSecretBinding `json:"secrets,omitempty"`
+	TemplateBuildID string                    `json:"template_build_id,omitempty"`
+	SandboxID       string                    `json:"sandbox_id"`
+	State           string                    `json:"state"`
+	Phase           string                    `json:"phase,omitempty"`
+	Timeline        []SandboxJobPhase         `json:"timeline,omitempty"`
+	Steps           []SandboxJobStepResult    `json:"steps,omitempty"`
+	Cache           []SandboxJobCacheResult   `json:"cache,omitempty"`
+	Concurrency     *SandboxJobConcurrency    `json:"concurrency,omitempty"`
+	Artifacts       []SandboxJobArtifact      `json:"artifacts,omitempty"`
+	CancelRequested bool                      `json:"cancel_requested,omitempty"`
+	Repository      string                    `json:"repository"`
+	SourceSnapshot  *SandboxSnapshot          `json:"source_snapshot,omitempty"`
+	Checkout        *SandboxCheckout          `json:"checkout,omitempty"`
+	ExitCode        *int                      `json:"exit_code,omitempty"`
+	Signal          int                       `json:"signal,omitempty"`
+	// TimedOut marks a command stopped at its time limit; Signal is then the
+	// signal that stopped it.
+	TimedOut      bool                             `json:"timed_out,omitempty"`
+	Archive       *PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
+	Failure       *SandboxJobFailure               `json:"failure,omitempty"`
+	Outcome       *SandboxJobOutcome               `json:"outcome,omitempty"`
+	Problem       *Problem                         `json:"problem,omitempty"`
+	LogsTruncated bool                             `json:"logs_truncated,omitempty"`
+	CreatedAt     time.Time                        `json:"created_at"`
+	UpdatedAt     time.Time                        `json:"updated_at"`
+	ExpiresAt     time.Time                        `json:"expires_at"`
 }
 
 type SandboxJobQueue struct {

@@ -14,12 +14,17 @@ import (
 
 // SandboxEgressRule is one parsed rule of a web-mode egress policy: a
 // domain rule (Domain set) or an address range (Prefix valid). Port is one
-// TCP port; zero means the web ports, 80 and 443.
+// TCP port; zero means the web ports, 80 and 443. UDP makes it one UDP port
+// of one address instead (ADR-20261226104500).
 type SandboxEgressRule struct {
 	Domain string
 	Prefix netip.Prefix
 	Port   uint16
+	UDP    bool
 }
+
+// sandboxEgressUDPSuffix ends a UDP rule: 203.0.113.7:3478/udp.
+const sandboxEgressUDPSuffix = "/udp"
 
 // sandboxEgressWebPorts are the ports a rule without a port opens.
 var sandboxEgressWebPorts = []uint16{80, 443}
@@ -28,7 +33,7 @@ var sandboxEgressWebPorts = []uint16{80, 443}
 // port or an address range.
 func (r SandboxEgressRule) Extended() bool { return r.Port != 0 || r.Prefix.IsValid() }
 
-// Ports returns the TCP ports the rule opens.
+// Ports returns the ports the rule opens.
 func (r SandboxEgressRule) Ports() []uint16 {
 	if r.Port != 0 {
 		return []uint16{r.Port}
@@ -48,7 +53,11 @@ func (r SandboxEgressRule) String() string {
 	if r.Port == 0 {
 		return host
 	}
-	return host + ":" + strconv.Itoa(int(r.Port))
+	s := host + ":" + strconv.Itoa(int(r.Port))
+	if r.UDP {
+		s += sandboxEgressUDPSuffix
+	}
+	return s
 }
 
 // ParseSandboxEgressRule parses a rule in any form ADR-20261211105334 §1
@@ -57,11 +66,12 @@ func (r SandboxEgressRule) String() string {
 // syntax, the port and the minimum prefix length; whether a range is public
 // is the caller's check against the platform's deny set.
 func ParseSandboxEgressRule(s string) (SandboxEgressRule, error) {
+	s, udp := strings.CutSuffix(s, sandboxEgressUDPSuffix)
 	host, port, err := splitSandboxEgressRule(s)
 	if err != nil {
 		return SandboxEgressRule{}, err
 	}
-	r := SandboxEgressRule{Port: port}
+	r := SandboxEgressRule{Port: port, UDP: udp}
 	if p, ok := parseSandboxEgressRange(host); ok {
 		if p != p.Masked() {
 			return r, fmt.Errorf("%q has bits set below its prefix length; write %s", host, p.Masked())
@@ -73,15 +83,24 @@ func ParseSandboxEgressRule(s string) (SandboxEgressRule, error) {
 		if p.Bits() < minBits {
 			return r, fmt.Errorf("%q is wider than /%d, the widest range a rule may name", host, minBits)
 		}
+		if udp && (port == 0 || !p.IsSingleIP()) {
+			return r, errSandboxEgressUDPRule
+		}
 		r.Prefix = p
 		return r, nil
 	}
 	if strings.ContainsAny(host, "[]/") || !ValidSandboxEgressRule(host) {
 		return r, errors.New("must be a lowercase public domain name such as example.com, or a public address range such as 203.0.113.0/24")
 	}
+	if udp {
+		return r, errSandboxEgressUDPRule
+	}
 	r.Domain = host
 	return r, nil
 }
+
+var errSandboxEgressUDPRule = errors.New("opens UDP, which takes one public address and one port, such as 203.0.113.7:3478/udp; " +
+	"names and ranges open TCP only")
 
 // splitSandboxEgressRule splits off an optional ":port". An IPv6 address or
 // range with a port is bracketed.
@@ -158,6 +177,17 @@ func SandboxEgressRulesExtended(rules []string) bool {
 	return false
 }
 
+// SandboxEgressUDPRules counts the rules that open UDP.
+func SandboxEgressUDPRules(rules []string) int {
+	n := 0
+	for _, s := range rules {
+		if r, err := ParseSandboxEgressRule(s); err == nil && r.UDP {
+			n++
+		}
+	}
+	return n
+}
+
 // SandboxEgressNamePorts returns the ports a policy opens to name, which
 // the bridge resolver answered (ADR-20261211105334 §3): web says a domain
 // rule without a port matched (or the allow list is empty), ports lists the
@@ -199,7 +229,7 @@ func containsPort(ports []uint16, p uint16) bool {
 // a (ADR-20261211105334 §2): the same port, and a's name or range covers
 // rule's.
 func sandboxEgressRuleCoveredBy(rule, a SandboxEgressRule) bool {
-	if rule.Port != a.Port {
+	if rule.Port != a.Port || rule.UDP != a.UDP {
 		return false
 	}
 	if rule.Domain != "" {
@@ -217,7 +247,7 @@ func SandboxEgressRuleDenied(s string, deny []string) bool {
 	if err != nil {
 		return false
 	}
-	r.Port = 0
+	r.Port, r.UDP = 0, false
 	for _, d := range deny {
 		if dr, err := ParseSandboxEgressRule(d); err == nil && sandboxEgressRuleCoveredBy(r, dr) {
 			return true

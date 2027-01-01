@@ -4,6 +4,7 @@ package fcvm
 
 import (
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -32,8 +33,22 @@ func VMCgroupIntForTest(plan api.Plan, instance, name string) (int64, error) {
 	return readCgroupInt(cgroupRoot+"/"+tenantCgroupParent(Lease{Instance: instance, Plan: plan})+"/"+PerInstanceScope(instance), name)
 }
 
+// SetVMCgroupForTest writes value to a file of an instance's cgroup.
+func SetVMCgroupForTest(t *testing.T, plan api.Plan, instance, name, value string) {
+	t.Helper()
+	path := cgroupRoot + "/" + tenantCgroupParent(Lease{Instance: instance, Plan: plan}) + "/" + PerInstanceScope(instance) + "/" + name
+	if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+		t.Fatalf("set %s to %q: %v", name, value, err)
+	}
+}
+
 // SandboxRootLayerForTest builds a sandbox session's private layer drive.
 func SandboxRootLayerForTest(t *testing.T) string { return sandboxRootLayer(t) }
+
+// adr: 20261223130000
+
+// SellerImageDriveForTest packs an unpacked image root as a session image drive.
+func SellerImageDriveForTest(t *testing.T, root string) string { return sellerImageDrive(t, root) }
 
 // SandboxRootExecForTest runs script as root in a session; output and exit code.
 func SandboxRootExecForTest(t *testing.T, m *Manager, instance, sandboxID, script string) (string, int) {

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -105,124 +106,131 @@ func (s *Store) write(ctx context.Context, accountID string, fn func(tx pgx.Tx, 
 // AgentContextVersionsMax deletes the oldest versions that are neither live
 // nor previous live, and any file bytes no other version uses.
 func (s *Store) Push(ctx context.Context, accountID string, plan api.Plan, b agentcontext.Bundle, note string, live bool) (api.AgentContextPushResult, error) {
-	limits, _ := api.LimitsFor(plan)
 	var out api.AgentContextPushResult
-	err := s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
-		pkg, err := s.q.PackageByName(ctx, tx, sqlc.PackageByNameParams{AccountID: acct, Name: b.Manifest.Name})
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			n, err := s.q.CountPackages(ctx, tx, acct)
-			if err != nil {
-				return err
-			}
-			if int(n) >= limits.AgentContextPackagesMax {
-				return ErrPackagesLimit
-			}
-			if pkg, err = s.q.InsertPackage(ctx, tx, sqlc.InsertPackageParams{AccountID: acct, Name: b.Manifest.Name, Description: b.Manifest.Description}); err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		default:
-			latest, err := s.q.LatestVersion(ctx, tx, pkg.ID)
-			if err == nil && latest.Digest == b.Digest {
-				if live && (!pkg.LiveVersion.Valid || pkg.LiveVersion.Int32 != latest.Version) {
-					// The same bundle pushed again with live promotes it.
-					liveVersion := pgtype.Int4{Int32: latest.Version, Valid: true}
-					if err := s.endCanaryIfMoved(ctx, tx, pkg, liveVersion); err != nil {
-						return err
-					}
-					if pkg, err = s.q.UpdatePackage(ctx, tx, sqlc.UpdatePackageParams{ID: pkg.ID, Description: pkg.Description,
-						NextVersion: pkg.NextVersion, LiveVersion: liveVersion, PreviousLiveVersion: pkg.LiveVersion}); err != nil {
-						return err
-					}
-				}
-				v, err := s.version(ctx, tx, pkg, latest, true)
-				out = api.AgentContextPushResult{Version: v}
-				return err
-			}
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-
-		shas := make([]string, 0, len(b.Files))
-		for _, f := range b.Files {
-			shas = append(shas, f.SHA256)
-		}
-		have, err := s.q.ExistingBlobs(ctx, tx, sqlc.ExistingBlobsParams{AccountID: acct, Shas: shas})
-		if err != nil {
-			return err
-		}
-		stored := map[string]bool{}
-		for _, h := range have {
-			stored[h] = true
-		}
-		var added int64
-		for _, f := range b.Files {
-			if !stored[f.SHA256] {
-				stored[f.SHA256] = true
-				added += int64(len(f.Data))
-				if err := s.q.InsertBlob(ctx, tx, sqlc.InsertBlobParams{AccountID: acct, Sha256: f.SHA256, Body: f.Data}); err != nil {
-					return err
-				}
-			}
-		}
-		if added > 0 {
-			total, err := s.q.StoredBytes(ctx, tx, acct)
-			if err != nil {
-				return err
-			}
-			if total > limits.AgentContextStoredBytesMax {
-				return ErrStorageLimit
-			}
-		}
-
-		version := pkg.NextVersion
-		manifest, _ := json.Marshal(b.Manifest)
-		warnings, _ := json.Marshal(append([]string{}, b.Warnings...))
-		var totalBytes int64
-		var totalTokens int32
-		p := sqlc.InsertVersionFilesParams{PackageID: pkg.ID, Version: version, AccountID: acct}
-		for _, f := range b.Files {
-			totalBytes += int64(len(f.Data))
-			totalTokens += int32(f.Tokens)
-			p.Paths = append(p.Paths, f.Path)
-			p.Shas = append(p.Shas, f.SHA256)
-			p.Sizes = append(p.Sizes, int32(len(f.Data)))
-			p.Tokens = append(p.Tokens, int32(f.Tokens))
-			p.Titles = append(p.Titles, f.Title)
-			p.Descriptions = append(p.Descriptions, f.Description)
-		}
-		if err := s.q.InsertVersion(ctx, tx, sqlc.InsertVersionParams{PackageID: pkg.ID, Version: version, AccountID: acct, Digest: b.Digest,
-			Manifest: manifest, Warnings: warnings, FileCount: int32(len(b.Files)), TotalBytes: totalBytes, TotalTokens: totalTokens, Note: note}); err != nil {
-			return err
-		}
-		if err := s.q.InsertVersionFiles(ctx, tx, p); err != nil {
-			return err
-		}
-		upd := sqlc.UpdatePackageParams{ID: pkg.ID, Description: b.Manifest.Description, NextVersion: version + 1,
-			LiveVersion: pkg.LiveVersion, PreviousLiveVersion: pkg.PreviousLiveVersion}
-		if live || !pkg.LiveVersion.Valid {
-			upd.PreviousLiveVersion, upd.LiveVersion = pkg.LiveVersion, pgtype.Int4{Int32: version, Valid: true}
-		}
-		if err := s.endCanaryIfMoved(ctx, tx, pkg, upd.LiveVersion); err != nil {
-			return err
-		}
-		if pkg, err = s.q.UpdatePackage(ctx, tx, upd); err != nil {
-			return err
-		}
-		if err := s.prune(ctx, tx, acct, pkg.ID); err != nil {
-			return err
-		}
-		row, err := s.q.GetVersion(ctx, tx, sqlc.GetVersionParams{PackageID: pkg.ID, Version: version})
-		if err != nil {
-			return err
-		}
-		v, err := s.version(ctx, tx, pkg, row, true)
-		out = api.AgentContextPushResult{Created: true, Version: v}
+	err := s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) (err error) {
+		out, err = s.push(ctx, tx, acct, plan, b, note, live)
 		return err
 	})
+	return out, err
+}
+
+// push is Push inside a write of the account.
+func (s *Store) push(ctx context.Context, tx pgx.Tx, acct pgtype.UUID, plan api.Plan, b agentcontext.Bundle, note string, live bool) (api.AgentContextPushResult, error) {
+	limits, _ := api.LimitsFor(plan)
+	var out api.AgentContextPushResult
+	pkg, err := s.q.PackageByName(ctx, tx, sqlc.PackageByNameParams{AccountID: acct, Name: b.Manifest.Name})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		n, err := s.q.CountPackages(ctx, tx, acct)
+		if err != nil {
+			return out, err
+		}
+		if int(n) >= limits.AgentContextPackagesMax {
+			return out, ErrPackagesLimit
+		}
+		if pkg, err = s.q.InsertPackage(ctx, tx, sqlc.InsertPackageParams{AccountID: acct, Name: b.Manifest.Name, Description: b.Manifest.Description}); err != nil {
+			return out, err
+		}
+	case err != nil:
+		return out, err
+	default:
+		latest, err := s.q.LatestVersion(ctx, tx, pkg.ID)
+		if err == nil && latest.Digest == b.Digest {
+			if live && (!pkg.LiveVersion.Valid || pkg.LiveVersion.Int32 != latest.Version) {
+				// The same bundle pushed again with live promotes it.
+				liveVersion := pgtype.Int4{Int32: latest.Version, Valid: true}
+				if err := s.endCanaryIfMoved(ctx, tx, pkg, liveVersion); err != nil {
+					return out, err
+				}
+				if pkg, err = s.q.UpdatePackage(ctx, tx, sqlc.UpdatePackageParams{ID: pkg.ID, Description: pkg.Description,
+					NextVersion: pkg.NextVersion, LiveVersion: liveVersion, PreviousLiveVersion: pkg.LiveVersion}); err != nil {
+					return out, err
+				}
+			}
+			v, err := s.version(ctx, tx, pkg, latest, true)
+			out = api.AgentContextPushResult{Version: v}
+			return out, err
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, err
+		}
+	}
+
+	shas := make([]string, 0, len(b.Files))
+	for _, f := range b.Files {
+		shas = append(shas, f.SHA256)
+	}
+	have, err := s.q.ExistingBlobs(ctx, tx, sqlc.ExistingBlobsParams{AccountID: acct, Shas: shas})
+	if err != nil {
+		return out, err
+	}
+	stored := map[string]bool{}
+	for _, h := range have {
+		stored[h] = true
+	}
+	var added int64
+	for _, f := range b.Files {
+		if !stored[f.SHA256] {
+			stored[f.SHA256] = true
+			added += int64(len(f.Data))
+			if err := s.q.InsertBlob(ctx, tx, sqlc.InsertBlobParams{AccountID: acct, Sha256: f.SHA256, Body: f.Data}); err != nil {
+				return out, err
+			}
+		}
+	}
+	if added > 0 {
+		total, err := s.q.StoredBytes(ctx, tx, acct)
+		if err != nil {
+			return out, err
+		}
+		if total > limits.AgentContextStoredBytesMax {
+			return out, ErrStorageLimit
+		}
+	}
+
+	version := pkg.NextVersion
+	manifest, _ := json.Marshal(b.Manifest)
+	warnings, _ := json.Marshal(append([]string{}, b.Warnings...))
+	var totalBytes int64
+	var totalTokens int32
+	p := sqlc.InsertVersionFilesParams{PackageID: pkg.ID, Version: version, AccountID: acct}
+	for _, f := range b.Files {
+		totalBytes += int64(len(f.Data))
+		totalTokens += int32(f.Tokens)
+		p.Paths = append(p.Paths, f.Path)
+		p.Shas = append(p.Shas, f.SHA256)
+		p.Sizes = append(p.Sizes, int32(len(f.Data)))
+		p.Tokens = append(p.Tokens, int32(f.Tokens))
+		p.Titles = append(p.Titles, f.Title)
+		p.Descriptions = append(p.Descriptions, f.Description)
+	}
+	if err := s.q.InsertVersion(ctx, tx, sqlc.InsertVersionParams{PackageID: pkg.ID, Version: version, AccountID: acct, Digest: b.Digest,
+		Manifest: manifest, Warnings: warnings, FileCount: int32(len(b.Files)), TotalBytes: totalBytes, TotalTokens: totalTokens, Note: note}); err != nil {
+		return out, err
+	}
+	if err := s.q.InsertVersionFiles(ctx, tx, p); err != nil {
+		return out, err
+	}
+	upd := sqlc.UpdatePackageParams{ID: pkg.ID, Description: b.Manifest.Description, NextVersion: version + 1,
+		LiveVersion: pkg.LiveVersion, PreviousLiveVersion: pkg.PreviousLiveVersion}
+	if live || !pkg.LiveVersion.Valid {
+		upd.PreviousLiveVersion, upd.LiveVersion = pkg.LiveVersion, pgtype.Int4{Int32: version, Valid: true}
+	}
+	if err := s.endCanaryIfMoved(ctx, tx, pkg, upd.LiveVersion); err != nil {
+		return out, err
+	}
+	if pkg, err = s.q.UpdatePackage(ctx, tx, upd); err != nil {
+		return out, err
+	}
+	if err := s.prune(ctx, tx, acct, pkg.ID); err != nil {
+		return out, err
+	}
+	row, err := s.q.GetVersion(ctx, tx, sqlc.GetVersionParams{PackageID: pkg.ID, Version: version})
+	if err != nil {
+		return out, err
+	}
+	v, err := s.version(ctx, tx, pkg, row, true)
+	out = api.AgentContextPushResult{Created: true, Version: v}
 	return out, err
 }
 
@@ -441,6 +449,17 @@ func (s *Store) Delete(ctx context.Context, accountID, name string) error {
 			return err
 		}
 		if err := s.q.DeletePackage(ctx, tx, p.ID); err != nil {
+			return err
+		}
+		// A package that still followed its branch would come back on the
+		// next push.
+		if _, err := s.q.DeleteGitSource(ctx, tx, sqlc.DeleteGitSourceParams{AccountID: acct, Name: name}); err != nil {
+			return err
+		}
+		if err := s.cancelChecks(ctx, tx, acct, name, 0, "The package was deleted."); err != nil {
+			return err
+		}
+		if err := s.q.DeleteAgentBindingsForPackage(ctx, tx, sqlc.DeleteAgentBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
 			return err
 		}
 		if err := s.q.DeleteBindingsForPackage(ctx, tx, sqlc.DeleteBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
@@ -669,42 +688,83 @@ func (s *Store) Pinned(ctx context.Context, accountID, name string, version int)
 	if err != nil {
 		return res, nil, err
 	}
-	var shas []string
+	var pinned []api.AgentContextResolvedFile
 	size := 0
 	for _, f := range res.Files {
 		if f.Pinned {
 			size += f.Size
-			shas = append(shas, f.SHA256)
+			pinned = append(pinned, f)
 		}
 	}
 	if size > api.AgentContextInjectMaxBytes {
 		return res, nil, ErrPinnedTooLarge
 	}
-	acct, err := id(accountID)
+	files, err := s.fileTexts(ctx, accountID, pinned)
 	if err != nil {
 		return res, nil, err
-	}
-	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
-	if err != nil {
-		return res, nil, err
-	}
-	bodies := make(map[string][]byte, len(rows))
-	for _, r := range rows {
-		bodies[r.Sha256] = r.Body
-	}
-	var files []agentcontext.PinnedFile
-	for _, f := range res.Files {
-		if !f.Pinned {
-			continue
-		}
-		body, ok := bodies[f.SHA256]
-		if !ok {
-			return res, nil, ErrFileGone
-		}
-		files = append(files, agentcontext.PinnedFile{Package: f.Package, Version: f.Version, Path: f.Path, Text: body})
 	}
 	if agentcontext.PinnedBytes(files) > api.AgentContextInjectMaxBytes {
 		return res, nil, ErrPinnedTooLarge
 	}
 	return res, files, nil
+}
+
+// RuleFiles returns the rules of a resolution for some tasks
+// (ADR-20261218233807 amendment 16), and how many more it has than fit.
+func (s *Store) RuleFiles(ctx context.Context, accountID string, res api.AgentContextResolution) ([]agentcontext.Rule, int, error) {
+	var candidates []api.AgentContextResolvedFile
+	for _, f := range res.Files {
+		if !f.Pinned && agentcontext.RuleCandidate(f.Path, f.Size) && len(candidates) < api.AgentContextRuleFilesReadMax {
+			candidates = append(candidates, f)
+		}
+	}
+	var budget agentcontext.RuleBudget
+	var rules []agentcontext.Rule
+	leftOut := 0
+	for files := range slices.Chunk(candidates, api.AgentContextRulesMax) {
+		texts, err := s.fileTexts(ctx, accountID, files)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, r := range agentcontext.ParseRules(texts) {
+			if budget.Take(len(r.Text)) {
+				rules = append(rules, r)
+			} else {
+				leftOut++
+			}
+		}
+	}
+	return rules, leftOut, nil
+}
+
+// fileTexts reads the text of a resolution's files, in their order.
+func (s *Store) fileTexts(ctx context.Context, accountID string, files []api.AgentContextResolvedFile) ([]agentcontext.PinnedFile, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	acct, err := id(accountID)
+	if err != nil {
+		return nil, err
+	}
+	shas := make([]string, len(files))
+	for i, f := range files {
+		shas[i] = f.SHA256
+	}
+	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
+	if err != nil {
+		return nil, err
+	}
+	bodies := make(map[string][]byte, len(rows))
+	for _, r := range rows {
+		bodies[r.Sha256] = r.Body
+	}
+	out := make([]agentcontext.PinnedFile, 0, len(files))
+	for _, f := range files {
+		body, ok := bodies[f.SHA256]
+		if !ok {
+			return nil, ErrFileGone
+		}
+		out = append(out, agentcontext.PinnedFile{Package: f.Package, Version: f.Version, Path: f.Path, Text: body})
+	}
+	return out, nil
 }

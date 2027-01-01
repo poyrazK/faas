@@ -79,6 +79,7 @@ func enqueueAgentsOnly(ctx context.Context, store Store, agents agentsOnlyStore,
 		DeployedByUserID: p.ActorUserID, DeployedVia: p.ActorVia, DeployedFromIP: p.ActorFromIP, PusherLogin: p.ActorPusherLogin,
 		Reason: p.Reason, Tag: p.Tag, DeployedBy: p.DeployedBy, PRNumber: p.PRNumber,
 		AgentVersions:  p.AgentVersions,
+		AgentTeams:     p.AgentTeams,
 		TrafficPercent: p.TrafficPercent, TrafficPercentExplicit: p.TrafficPercentExplicit,
 	})
 	if err != nil && replayable && errors.Is(err, state.ErrConflict) {

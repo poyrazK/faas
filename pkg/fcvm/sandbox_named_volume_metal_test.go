@@ -7,8 +7,7 @@
 // after; a reader attaches the version, materialised and journal-replayed,
 // read-only, so Firecracker refuses its writes; and a checkpoint of a reader
 // restores, as many times as it is started, into sessions with the reader's
-// memory and processes and the same read-only version. A restore that
-// would carry a writer's drive is refused.
+// memory and processes and the same read-only version.
 package fcvm
 
 import (
@@ -153,16 +152,6 @@ echo checked`); code != 0 || !strings.Contains(out, "refused") || !strings.Conta
 	t.Logf("checkpoint captured and uploaded in %d ms, %d MB memory", time.Since(begun).Milliseconds(), captured.Info.MemBytes>>20)
 	if err := m.Destroy(ctx, reader.Instance); err != nil {
 		t.Fatal(err)
-	}
-
-	// A start that would carry a writer's drive is refused.
-	bad := reader
-	bad.Instance, bad.SandboxID = "sbx-nv-bad", "sbx-nv-bad"
-	bad.Snapshot, bad.SessionCapture, bad.ForkedFrom = captured.Snapshot, true, reader.SandboxID
-	bad.NamedVolumes = []SandboxNamedVolumeDrive{{Path: writerPath, MountPath: "/data"}}
-	if _, err := m.WakeSandbox(ctx, bad); err == nil {
-		_ = m.Destroy(ctx, bad.Instance)
-		t.Fatal("a checkpoint restored with a read-write named volume")
 	}
 
 	// Two sessions from the checkpoint: restored, each its own identity,

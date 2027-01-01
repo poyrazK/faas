@@ -69,6 +69,10 @@ type AgentRunIdentity struct {
 	TenantID     string
 	AgentID      string
 	AgentVersion int
+	// SandboxID and InstanceID are set in place of the run's fields when the
+	// gateway's caller is a sandbox session (SandboxIdentity).
+	SandboxID  string
+	InstanceID string
 }
 
 // AgentRunGrant is what an agent run may do with one integration: the
@@ -76,9 +80,22 @@ type AgentRunIdentity struct {
 type AgentRunGrant struct {
 	TenantID           string
 	AIBudgetMillicents int64
+	// CustomerKey reports a run sold on the customer's own provider key
+	// (ADR-20261222164500 slice 3).
+	CustomerKey bool
+	// Context is the package the agent's model calls inject; nil: none.
+	Context *BindingContext
 	// RecordContent: the run's version keeps what its model calls read and
 	// wrote (ADR-20261222121500 amendment 1).
 	RecordContent bool
+	// LoopLimit is after how many repeats a looping run is stopped, 0 for
+	// never, and LoopStopped reports that it was (ADR-20261222121500
+	// amendment 5).
+	LoopLimit   int
+	LoopStopped bool
+	// TurnMessage is the start of the user's message when the run is a
+	// conversation's turn (ADR-20261224213000).
+	TurnMessage string
 }
 
 // AgentRunAuthorizer checks, for every request, that the run is running

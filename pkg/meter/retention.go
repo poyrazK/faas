@@ -208,7 +208,10 @@ const RequestTelemetryRetentionInterval = 1 * time.Hour
 //
 // Plan → retention ladder (mirrors pkg/api/MustLimitsFor):
 //   - free   — 0 days (DebugTelemetryEnabled=false; pre-existing
-//     rows pre-downgrade are swept on the next tick).
+//     rows pre-downgrade are swept on the next tick). Rows of a canary's
+//     current stage stay until it ends: the circuit breaker judges the
+//     stage on them, and a customer stage may need hours to collect its
+//     requests (ADR-20261224150000).
 //   - hobby  — 3 days
 //   - pro    — 7 days
 //   - scale  — 14 days
@@ -237,6 +240,11 @@ const retentionRequestTelemetryPlanAwareBatchSQL = `DELETE FROM public.request_t
                                                            WHEN 'scale' THEN interval '14 days'
                                                            ELSE              interval '1 day'
                                                        END)
+                                                       AND NOT (ac.plan = 'free' AND EXISTS (
+                                                           SELECT 1 FROM public.deployments d
+                                                           WHERE d.app_id = rt.app_id AND d.status = 'live'
+                                                             AND d.rollout_state IN ('pending', 'rolling_out') AND d.canary_step < d.canary_total_steps
+                                                             AND rt.received_at >= date_trunc('minute', d.canary_step_started_at)))
                                                        LIMIT $1
                                                    )`
 

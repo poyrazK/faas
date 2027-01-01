@@ -12,7 +12,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -27,6 +26,24 @@ type sandboxSessions interface {
 	DialSandboxSession(ctx context.Context, instance, sandboxID string) (net.Conn, error)
 }
 
+// patientSandboxSessions keeps trying a guest too busy to accept for a few
+// seconds. A failed dial has sent the guest no request, so the call it is
+// for cannot run twice.
+type patientSandboxSessions interface {
+	DialSandboxSessionPatiently(ctx context.Context, instance, sandboxID string) (net.Conn, error)
+}
+
+var _ patientSandboxSessions = (*fcvm.Manager)(nil)
+
+// dialSessionGuest connects a customer's work to the session's guest. The
+// caller holds the VM awake.
+func dialSessionGuest(ctx context.Context, sessions sandboxSessions, instance, sandboxID string) (net.Conn, error) {
+	if p, ok := sessions.(patientSandboxSessions); ok {
+		return p.DialSandboxSessionPatiently(ctx, instance, sandboxID)
+	}
+	return sessions.DialSandboxSession(ctx, instance, sandboxID)
+}
+
 // hostSandboxFrames are the frames a caller may send after the request.
 var hostSandboxFrames = map[uint32]bool{
 	sandboxproto.FrameData: true, sandboxproto.FrameDataEnd: true, sandboxproto.FrameStdin: true,
@@ -34,7 +51,7 @@ var hostSandboxFrames = map[uint32]bool{
 }
 
 // SandboxCall runs one sandbox session operation.
-func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
+func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) (callErr error) {
 	first, err := stream.Recv()
 	if err != nil {
 		return err
@@ -59,7 +76,13 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	ctx := stream.Context()
 	instance := start.GetInstance()
+	sent := false // The guest may have the request.
+	dial := dialSessionGuest
 	if req.Passive {
+		// One short try: nothing keeps the VM awake for a longer one.
+		dial = func(ctx context.Context, sessions sandboxSessions, instance, sandboxID string) (net.Conn, error) {
+			return sessions.DialSandboxSession(ctx, instance, sandboxID)
+		}
 		// A passive watch is not activity (ADR-20261218140941 slice 4): it
 		// marks none, thaws nothing and fences no pause, so the VM freezes
 		// and pauses under it as if it were not open.
@@ -77,10 +100,25 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		// place; an instance it does not keep is not a session VM, which
 		// the dial refuses below.
 		if act := s.sandboxActivityFor(instance); act != nil {
-			if !act.tryBegin() {
+			if act.vmLost() {
+				return errSandboxVMEnded
+			}
+			defer func() { callErr = act.callErr(stream.Context(), callErr, sent) }()
+			callCtx, end, ok := act.beginCall(ctx)
+			if !ok {
 				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 			}
-			defer func() { act.end(time.Now()) }()
+			defer end()
+			// Before the call ends, so the session is never without a hold.
+			defer func() {
+				if req.KeepAwake {
+					act.hasAwake.Store(true)
+				}
+				if act.hasAwake.Load() {
+					s.keepAwake(instance, act)
+				}
+			}()
+			ctx = callCtx
 			if err := s.thawSandbox(ctx, instance, act); err != nil {
 				s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)
 				return status.Error(codes.Unavailable, "the sandbox could not be thawed; retry")
@@ -90,9 +128,15 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 			return status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
 		}
 	}
-	conn, err := sessions.DialSandboxSession(ctx, instance, start.GetSandboxId())
+	conn, err := dial(ctx, sessions, instance, start.GetSandboxId())
 	if errors.Is(err, fcvm.ErrSandboxNotFound) {
 		return status.Error(codes.NotFound, "no such sandbox session")
+	}
+	if errors.Is(context.Cause(ctx), errSandboxCallCut) {
+		if err == nil {
+			_ = conn.Close()
+		}
+		return status.Error(codes.Unavailable, errSandboxCallCut.Error())
 	}
 	if err != nil {
 		return status.Error(codes.Unavailable, "the sandbox session is unreachable")
@@ -101,6 +145,7 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	defer func() { _ = guest.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = guest.Close() })
 	defer stop()
+	sent = true
 	if err := guest.WriteJSON(ctx, sandboxproto.FrameRequest, req); err != nil {
 		return status.Error(codes.Unavailable, "the sandbox session closed")
 	}
@@ -155,6 +200,9 @@ func relayFromGuest(ctx context.Context, stream vmmdpb.Vmmd_SandboxCallServer, g
 	for {
 		frameType, body, err := guest.Read(ctx)
 		if err != nil {
+			if errors.Is(context.Cause(ctx), errSandboxCallCut) {
+				return status.Error(codes.Unavailable, errSandboxCallCut.Error())
+			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return status.FromContextError(ctxErr).Err()
 			}

@@ -33,6 +33,10 @@ type AgentDedicatedEgress struct {
 	PeerAddr netip.Addr
 	// PublicIface is the host interface the provider delivers A on.
 	PublicIface string
+	// EdgeSources, when valid, is agentproxy.EdgeSources: the proxy calls
+	// the node's own edge from an address there, one per session
+	// (ADR-20261230090000).
+	EdgeSources netip.Prefix
 }
 
 // ErrDedicatedEgressUnavailable refuses a session whose dedicated egress
@@ -55,6 +59,28 @@ func (d *AgentDedicatedEgress) validate() error {
 		return fmt.Errorf("fcvm: dedicated egress interface %q is too long to label", d.PeerIface)
 	case !d.PeerAddr.Is4():
 		return errors.New("fcvm: dedicated egress needs the namespace's uplink IPv4 address")
+	}
+	return nil
+}
+
+// SyncAgentEdgeSources routes EdgeSources between the host and the gateway
+// namespace, where the proxy binds them. The host's route comes first: a
+// proxy that can bind an address must get its answers back. Both steps are
+// idempotent, so it also repairs a rebuilt namespace; until then the proxy
+// uses its shared address.
+func (m *Manager) SyncAgentEdgeSources(ctx context.Context) error {
+	cfg := m.agentEgress.cfg
+	if cfg == nil || cfg.Dedicated == nil || !cfg.Dedicated.EdgeSources.IsValid() {
+		return nil
+	}
+	d := cfg.Dedicated
+	for _, argv := range [][]string{
+		{"ip", "route", "replace", d.EdgeSources.String(), "via", d.PeerAddr.String(), "dev", d.HostIface},
+		{"ip", "-n", d.Netns, "route", "replace", "local", d.EdgeSources.String(), "dev", "lo"},
+	} {
+		if err := m.run.Run(ctx, argv); err != nil {
+			return fmt.Errorf("fcvm: route sandboxes' edge addresses: %w", err)
+		}
 	}
 	return nil
 }
@@ -101,12 +127,14 @@ func (m *Manager) syncAgentDedicatedEgress(ctx context.Context) error {
 		return nil
 	}
 	d := cfg.Dedicated
-	m.mu.Lock()
-	pairs := m.agentDedicatedPairsLocked()
-	m.mu.Unlock()
 	s := &m.agentEgress
 	s.dedicatedMu.Lock()
 	defer s.dedicatedMu.Unlock()
+	// Read under dedicatedMu: a sync that waited with an older list would
+	// remove the address a newer one had just installed.
+	m.mu.Lock()
+	pairs := m.agentDedicatedPairsLocked()
+	m.mu.Unlock()
 	want := map[netip.Addr]bool{}
 	for _, egress := range pairs {
 		want[egress] = true

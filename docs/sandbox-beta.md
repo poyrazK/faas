@@ -3,14 +3,18 @@
 Sandboxes are in open beta on every plan, Free included. This guide shows
 how to get going, what the beta includes, the limits per plan, and what is
 still rough.
-For the full reference, see [Move to Gregale sandboxes](sandbox-migration.md)
-and the [sandbox API](api-sandboxes.md).
+For the full reference, see [Move to Gregale sandboxes](sandbox-migration.md).
+To call the API without a client, see [Plain HTTP](#plain-http).
 
 A sandbox session is a Firecracker microVM with its own kernel, root inside
 the guest, a `/workspace` disk and a network mode you choose. Your agent
 runs commands, reads and writes files, serves ports and drives a browser in
 it. A session freezes when it goes quiet and thaws on the next call, and
 frozen time is free.
+
+If your agent only needs to run one piece of code and read the answer, a
+[code run](executions.md#run-or-sandbox) is simpler: there is no session to
+create or close. Code runs need the Hobby, Pro or Scale plan.
 
 ## Get access
 
@@ -48,13 +52,20 @@ frozen time is free.
 | LangChain Deep Agents (Python) | `langchain-gregale` | A `GregaleSandbox` as the agent's backend |
 | LangChain Deep Agents (TypeScript) | `@gregale/deepagents-sandbox` | A `GregaleSandbox` as the agent's backend |
 | Mastra | `@gregale/mastra-sandbox` | A `GregaleSandbox` as the workspace sandbox |
-| Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
+| An Agent Client Protocol client (TypeScript) | `@gregale/acp-sandbox` | `new ACPAgent(sandbox, "opencode acp", client)` |
+| An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
+| Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
+| verifiers (RL environments) | `verifiers-gregale` | `import_path = "verifiers_gregale.GregaleBackend"` in the agent's runtime |
+| Plain HTTP | none | [Plain HTTP](#plain-http) |
+
+For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
+[Use a sandbox from your agent framework](sandbox-agent-frameworks.md).
 
 Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
 **Installing during the beta.** The packages are not on npm or PyPI yet.
-Download them with the CLI, all at version `0.1.0-beta.1` (`0.1.0b1` for
+Download them with the CLI, all at version `0.1.0-beta.2` (`0.1.0b2` for
 Python). The CLI checks each file's checksum:
 
 ```sh
@@ -66,16 +77,47 @@ The framework packages need the E2B client at the same version, so
 install them together in one command:
 
 ```sh
-npm install ./gregale-sandbox-e2b-0.1.0-beta.1.tgz ./gregale-mastra-sandbox-0.1.0-beta.1.tgz
+npm install ./gregale-sandbox-e2b-0.1.0-beta.2.tgz ./gregale-mastra-sandbox-0.1.0-beta.2.tgz
 ```
 
 ```sh
-pip install ./gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl ./openai_agents_gregale-0.1.0b1-py3-none-any.whl
+pip install ./gregale_sandbox_e2b-0.1.0b2-py3-none-any.whl ./openai_agents_gregale-0.1.0b2-py3-none-any.whl
 ```
 
 `@gregale/agents-sandbox` stands alone and needs no E2B client file.
 npm and pip fetch the framework itself (Mastra, Deep Agents, the Agents
 SDK) from their public registries.
+
+## Plain HTTP
+
+Every client above calls the same API, and you can call it yourself. Create
+and delete a session with your API key. Calls into the session (commands,
+files) use the session's own `token`, which the create and the read return.
+
+```sh
+API=https://api.gregale.dev
+
+# Create a session. The answer holds its id, its state and its token.
+curl -s -X POST "$API/v1/sandboxes" \
+  -H "Authorization: Bearer $GREGALE_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"preset":"codex","kind":"ephemeral"}'
+
+# Read it until "state" is "ready" (a few seconds).
+curl -s "$API/v1/sandboxes/$ID" -H "Authorization: Bearer $GREGALE_API_KEY"
+
+# Run a command with the session token. It answers stdout, stderr and exit_code.
+curl -s -X POST "$API/v1/sandboxes/$ID/exec" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cmd":["uname","-a"]}'
+
+# End the session.
+curl -s -X DELETE "$API/v1/sandboxes/$ID" -H "Authorization: Bearer $GREGALE_API_KEY"
+```
+
+Errors are JSON problems with a stable `code`. A body with a field the API
+does not know is refused, so check a field's spelling against
+[Move to Gregale sandboxes](sandbox-migration.md), which names the other
+calls (ports, pause and resume, forks, batch create).
 
 ## What the beta includes
 
@@ -98,6 +140,8 @@ SDK) from their public registries.
   default. In a browser, open the URL with `?gregale_preview_token=`. From
   code, send the token as `Authorization: Bearer`. The CLI forwards a local
   port to a TCP port in the session (`gregale sandbox session port-forward`).
+  Paid plans can limit a port, or every port, to IP addresses you list
+  ([how](sandbox-migration.md#limit-who-reaches-a-port-by-ip-address)).
 - **Browser** (Hobby and up, `web` network, at least 1024 MB):
   - Chromium over CDP, and browser actions.
   - A live view you can watch or take over.
@@ -106,14 +150,17 @@ SDK) from their public registries.
 - **Docker** (`docker: true`, at least 1024 MB): Docker Engine with compose and
   buildx.
 - **Templates.** Build one from a Dockerfile with
-  `gregale sandbox template publish`, or start from your own OCI image.
+  `gregale sandbox template publish`, [write the image in
+  code](sandbox-images-in-code.md), or start from your own OCI image.
 - **Jobs.** Run commands in a fresh sandbox that closes itself, and keep the
   logs, files and outputs. See [Run a sandbox job](#run-a-sandbox-job).
 - **Usage and stats.** `gregale sandbox session usage|stats <id>` shows
   measured running time, its cost, and live CPU, memory, network
   and disk.
-- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed` and
-  `ended` to account webhooks and the event bus.
+- **Names.** Name a session and get it back by name, or create it if it is
+  gone. See [Name a session](sandbox-migration.md#name-a-session).
+- **Events.** Sessions publish `sandbox.ready`, `paused`, `resumed`,
+  `expiring` and `ended` to account webhooks and the event bus.
 
 ## Run a sandbox job
 
@@ -184,6 +231,9 @@ work as flags; everything else goes in the file.
   `--template NAME`, or `"template": "NAME"` in a job file.
 - **Pipelines.** A stored workflow can run saved job definitions as stages and
   hand files and outputs from one to the next.
+- **GitHub.** On Hobby, Pro and Scale, a saved job can run on pull requests, pushes
+  and a schedule, and report a GitHub Check. See [Run sandbox jobs on pull
+  requests](sandbox-job-pull-requests.md).
 
 A job counts as one of your running sessions, and the limits and prices below
 apply to it.
@@ -192,7 +242,8 @@ apply to it.
 
 | | Free | Hobby | Pro | Scale |
 |---|---:|---:|---:|---:|
-| Sessions running at once (shared with agent runs) | 1 | 2 | 5 | 20 |
+| Sessions running at once (shared with agent runs) | 1 | 5 | 20 | 50 |
+| RAM of the running sessions together | 1 GB | 5 GB | 20 GB | 80 GB |
 | Sessions waiting to start | 2 | 20 | 100 | 1000 |
 | Session RAM | 1 GB | 1 GB | 2 GB | 4 GB |
 | Longest session lifetime | 30 min | 1 h | 4 h | 24 h |
@@ -208,6 +259,22 @@ apply to it.
 | Saved browser profiles | — | 5 | 50 | 200 |
 | Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
 
+A session past either running limit waits to start; with nothing running,
+one session always starts, whatever its size.
+
+`gregale sandbox session exec` waits for a command for 30 seconds unless you
+pass `--timeout`, and for at most 60 seconds. Start anything longer with
+`--background` and read its output with `gregale sandbox session logs`; the
+"longest command" row is the limit for those. On a paused session `exec`
+resumes it first and says so; `--no-resume` makes it fail instead.
+
+A preview URL answers 503 with the code `sandbox_preview_timeout` when the
+program behind the port takes longer than 60 seconds to start its response. Streams (server-sent events, WebSocket) are
+not cut once they have started.
+
+A session's lifetime counts from when it starts. One that waits to start is
+given up after waiting that long, and ends with the outcome `lifetime`.
+
 A Free session is a plain one: an ephemeral session from a Gregale preset,
 with the package registries as its network. The browser, the desktop, `web`
 network mode, Docker, brokered credentials, templates, your own images,
@@ -220,6 +287,20 @@ GB-hours, together with your apps. When the month's included GB-hours are
 used up, the account is suspended until the next month or an upgrade: its
 apps are parked and its sessions close with `allowance_exhausted`.
 
+On any plan, a suspended account, an account on hold for review and an
+account being deleted run no sandboxes. Ephemeral sessions close with
+`account_suspended`, `account_abuse_hold` or `account_deleted`. Persistent
+ones pause, which ends any call still running in them, and keep their disk,
+so you can resume them once the account is
+active again.
+
+When a paid account reaches its [spend cap](billing.md#spend-cap), its
+sandboxes stop within about a minute: ephemeral sessions close with
+`spend_cap_reached`, and persistent ones pause after the call running in
+them ends. New sessions, resumes and agent runs fail with
+`402 admission_refused` until you raise the cap
+(`gregale billing spend-cap <cents>`) or the next month starts.
+
 A request past a limit fails with an error that names the limit, the value
 it saw and a docs link.
 
@@ -229,8 +310,13 @@ it saw and a docs link.
 
 - Running time is compute: the session's memory (256 MB floor, plus 8 MB),
   billed per running second against your plan's included GB-hours, then at
-  $0.05 per GB-hour. It counts toward your spend cap.
+  $0.05 per GB-hour. It counts toward your spend cap, and sessions stop
+  when the cap is reached.
 - Paused and frozen time is free.
+- A hosted agent run's own VM is billed the same way, as sandbox running
+  time. A session the run opens is billed as a session.
+- Data a session sends to the internet counts toward your plan's monthly
+  [egress](plans.md), together with your apps.
 - Paused-session storage is measured but not billed yet. Once it is, storage
   beyond the free amount above costs $0.03 per GiB-month.
 
@@ -247,14 +333,24 @@ These are built but switched off. Write to us if you need one.
 - Public TCP ports (a raw TCP address on the edge, for Postgres or SSH).
   `gregale sandbox session port-forward` works.
 - Checkpoints and named volumes.
+- Named network policies. Save egress rules once with
+  `gregale sandbox network policy set ci --allow github.com` and start web
+  sessions on them with `--policy ci` (`network.policy` in the API). An edit
+  reaches the running sessions within seconds, and a session's own rules can
+  only narrow its policy. A policy cannot be deleted while a running session or
+  a saved checkpoint uses it. Free has 1, Hobby 5, Pro 20 and Scale 100.
 - Static egress addresses. A session created with
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET
   /v1/sandbox-egress-addresses` returns the list. It needs `web` or
   `registries` and does not combine with an egress proxy. In the CLI:
   `gregale sandbox egress address list` and
-  `gregale sandbox session create --static-egress shared`. The list covers
-  IPv4 only; IPv6 connections leave from other addresses.
+  `gregale sandbox session create --static-egress shared`. Allow the
+  `shared` (IPv4) and `shared6` (IPv6) addresses.
+- [Private calls](sandbox-private-calls.md) from a session to your internal
+  apps, and between the sessions of a group.
+- [OpenTelemetry export](sandbox-telemetry.md) of sandbox metrics and events to
+  your own endpoint (Hobby and up).
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

@@ -3,7 +3,7 @@ CREATE TABLE accounts (id uuid PRIMARY KEY, email text NOT NULL, plan text NOT N
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 CREATE TABLE orgs (id uuid PRIMARY KEY, name text NOT NULL, plan text NOT NULL, status text NOT NULL, personal_org boolean NOT NULL, deleted_pending boolean NOT NULL, stripe_subscription_item text);
 CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
-CREATE TABLE invoices (id uuid PRIMARY KEY, account_id uuid NOT NULL, status text NOT NULL, currency text NOT NULL, amount_paid_cents bigint NOT NULL, subtotal_cents bigint NOT NULL, tax_cents bigint NOT NULL, amount_refunded_cents bigint NOT NULL, amount_refund_pending_cents bigint NOT NULL, created_at timestamptz NOT NULL);
+CREATE TABLE invoices (id uuid PRIMARY KEY, account_id uuid NOT NULL, status text NOT NULL, currency text NOT NULL, amount_paid_cents bigint NOT NULL, subtotal_cents bigint NOT NULL, tax_cents bigint NOT NULL, amount_refunded_cents bigint NOT NULL, amount_refund_pending_cents bigint NOT NULL, details jsonb NOT NULL, created_at timestamptz NOT NULL);
 
 
 

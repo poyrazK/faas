@@ -237,10 +237,9 @@ func (d *desktopTool) exec(ctx context.Context, session string, argv []string, r
 	}
 }
 
-// stageDesktopDrives puts the kernel, the desktop base with its scan
-// sidecar and the platform sandbox layer where vmmd reads them, under a
+// stageSandboxDrives puts the kernel, runtime's base with its scan sidecar and the platform sandbox layer where vmmd reads them, under a
 // storage root of the test's own.
-func stageDesktopDrives(t *testing.T, base string) string {
+func stageSandboxDrives(t *testing.T, runtime, base string) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "storage")
 	put := func(key string, from string, data []byte) {
@@ -260,9 +259,9 @@ func stageDesktopDrives(t *testing.T, base string) string {
 		}
 	}
 	put(sched.KernelKey(os.Getenv("FAAS_TEST_FC_VERSION")), os.Getenv("FAAS_TEST_KERNEL"), nil)
-	baseKey := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	baseKey := storagekey.BaseForArch(runtime, "amd64")
 	put(baseKey, base, nil)
-	scan, _ := json.Marshal(map[string]any{"image": "sandbox-desktop-e2e", "findings": map[string]int{"CRITICAL": 0},
+	scan, _ := json.Marshal(map[string]any{"image": runtime + "-e2e", "findings": map[string]int{"CRITICAL": 0},
 		"fix_available_findings": map[string]int{"CRITICAL": 0}})
 	put(wire.ScanKeyForBaseKey(baseKey), "", scan)
 	skel := filepath.Join(t.TempDir(), "sandbox-layer")
@@ -290,16 +289,18 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Skip("set FAAS_E2E_DESKTOP_BASE (a desktop drive0 with this checkout's guest-init) and FAAS_TEST_KERNEL")
 	}
 	ctx := context.Background()
-	root := stageDesktopDrives(t, base)
+	root := stageSandboxDrives(t, storagekey.SandboxDesktopBaseRuntime, base)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_DESKTOP_RUNS=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
+		"FAAS_SANDBOX_DESKTOP_RUN_FILES=1",
 		// Runs read their screenshots from the artifact store, as on the control plane.
 		"FAAS_AGENTD_SANDBOX_WORKSPACES=1",
 		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"),
 		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second
@@ -396,6 +397,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	}
 	runScriptedDesktopRun(t, ctx, d)
 	runScriptedOpenAIDesktopRun(t, ctx, d)
+	runOneCallDesktopRun(t, ctx, d)
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
 		serveDesktopBridge(t, ctx, d, addr)
 		return

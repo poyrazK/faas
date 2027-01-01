@@ -40,19 +40,22 @@ type SandboxJobProgress struct {
 	Memory           *api.SandboxJobMemoryUsage `json:"memory,omitempty"`
 	// Steps holds dispatched commands in order, including any active one.
 	// Output bytes live only in Logs, concatenated in the same order.
-	Steps                    []api.SandboxJobStepResult           `json:"steps,omitempty"`
-	Artifacts                []api.SandboxJobArtifact             `json:"artifacts,omitempty"`
-	Cache                    []SandboxJobCacheProgress            `json:"cache,omitempty"`
-	CacheAttempt             int                                  `json:"cache_attempt,omitempty"` // One-based while saving.
-	Secrets                  []api.SandboxJobSecretBinding        `json:"secrets,omitempty"`
-	Timeline                 []api.SandboxJobPhase                `json:"timeline,omitempty"`
-	TimeoutSeconds           int                                  `json:"timeout_seconds,omitempty"`
-	Checkout                 *api.SandboxCheckout                 `json:"checkout,omitempty"`
-	Handle                   string                               `json:"handle,omitempty"`
-	Logs                     api.SandboxJobLogs                   `json:"logs,omitempty"`
-	ExitCode                 *int                                 `json:"exit_code,omitempty"`
-	ExitCodeObserved         bool                                 `json:"exit_code_observed,omitempty"`
-	Signal                   int                                  `json:"signal,omitempty"`
+	Steps            []api.SandboxJobStepResult    `json:"steps,omitempty"`
+	Artifacts        []api.SandboxJobArtifact      `json:"artifacts,omitempty"`
+	Cache            []SandboxJobCacheProgress     `json:"cache,omitempty"`
+	CacheAttempt     int                           `json:"cache_attempt,omitempty"` // One-based while saving.
+	Secrets          []api.SandboxJobSecretBinding `json:"secrets,omitempty"`
+	Timeline         []api.SandboxJobPhase         `json:"timeline,omitempty"`
+	TimeoutSeconds   int                           `json:"timeout_seconds,omitempty"`
+	Checkout         *api.SandboxCheckout          `json:"checkout,omitempty"`
+	Handle           string                        `json:"handle,omitempty"`
+	Logs             api.SandboxJobLogs            `json:"logs,omitempty"`
+	ExitCode         *int                          `json:"exit_code,omitempty"`
+	ExitCodeObserved bool                          `json:"exit_code_observed,omitempty"`
+	Signal           int                           `json:"signal,omitempty"`
+	// TimedOut marks a command the guest stopped at its time limit, so the
+	// failure says so instead of naming the signal that stopped it.
+	TimedOut                 bool                                 `json:"timed_out,omitempty"`
 	Archive                  *api.PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	ArchiveAttemptSnapshotID string                               `json:"archive_attempt_snapshot_id,omitempty"`
 	ArchiveAttemptDeadline   *time.Time                           `json:"archive_attempt_deadline,omitempty"`
@@ -66,24 +69,41 @@ type SandboxJobProgress struct {
 // idempotency key to the original job even when both requests pin the same SHA.
 type SandboxJobInput struct {
 	api.CreateSandboxJobRequest
-	UsageViolations          []api.SandboxPipelineUsageViolation `json:"usage_violations,omitempty"`
-	reuseTTLSeconds          int                                 // Derived only from the locked plan at admission.
-	PipelineDecision         *api.SandboxPipelineDecision        `json:"pipeline_decision,omitempty"`
-	PipelineArtifactBytes    int64                               `json:"pipeline_artifact_bytes,omitempty"`
-	AdmittedRAMMB            int                                 `json:"admitted_ram_mb,omitempty"`
-	WorkflowStage            *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
-	PreviousOutputs          api.SandboxJobOutputs               `json:"previous_outputs,omitempty"`
-	Definition               *api.SandboxJobDefinitionRef        `json:"definition,omitempty"`
-	RequestedRevision        int                                 `json:"requested_revision,omitempty"`
-	SecretBindings           []api.SandboxJobSecretBinding       `json:"secret_bindings,omitempty"`
-	EffectiveNetwork         *api.SandboxNetwork                 `json:"effective_network,omitempty"`
-	TemplateID               string                              `json:"template_id,omitempty"`
-	TemplateBuild            *SandboxJobTemplateBuild            `json:"template_build,omitempty"`
-	RerunOf                  string                              `json:"rerun_of,omitempty"`
-	WorkspaceStartSnapshotID string                              `json:"workspace_start_snapshot_id,omitempty"`
-	WorkspaceSource          *api.SandboxJobWorkspaceSource      `json:"workspace_source,omitempty"`
-	WorkspaceCheckout        *api.SandboxCheckout                `json:"workspace_checkout,omitempty"`
-	SourceSnapshot           *api.SandboxSnapshot                `json:"source_snapshot,omitempty"`
+	UsageViolations       []api.SandboxPipelineUsageViolation `json:"usage_violations,omitempty"`
+	reuseTTLSeconds       int                                 // Derived only from the locked plan at admission.
+	PipelineDecision      *api.SandboxPipelineDecision        `json:"pipeline_decision,omitempty"`
+	PipelineArtifactBytes int64                               `json:"pipeline_artifact_bytes,omitempty"`
+	AdmittedRAMMB         int                                 `json:"admitted_ram_mb,omitempty"`
+	WorkflowStage         *SandboxJobStageLink                `json:"workflow_stage,omitempty"`
+	PullRequest           *SandboxJobPullRequestLink          `json:"pull_request,omitempty"`
+	// GitHubEvent is what the job's commands learn about the event. It says
+	// nothing about the request's identity, so SameRequest leaves it out.
+	GitHubEvent *SandboxJobGitHubEvent `json:"github_event,omitempty"`
+	// Matrix is the trigger combination the job runs, as NAME=value,NAME=value.
+	Matrix                   string                         `json:"matrix,omitempty"`
+	PreviousOutputs          api.SandboxJobOutputs          `json:"previous_outputs,omitempty"`
+	Definition               *api.SandboxJobDefinitionRef   `json:"definition,omitempty"`
+	RequestedRevision        int                            `json:"requested_revision,omitempty"`
+	SecretBindings           []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
+	EffectiveNetwork         *api.SandboxNetwork            `json:"effective_network,omitempty"`
+	TemplateID               string                         `json:"template_id,omitempty"`
+	TemplateBuild            *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
+	RerunOf                  string                         `json:"rerun_of,omitempty"`
+	WorkspaceStartSnapshotID string                         `json:"workspace_start_snapshot_id,omitempty"`
+	WorkspaceSource          *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
+	WorkspaceCheckout        *api.SandboxCheckout           `json:"workspace_checkout,omitempty"`
+	SourceSnapshot           *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`
+}
+
+// SandboxJobGitHubEvent describes the GitHub event or schedule behind a job.
+type SandboxJobGitHubEvent struct {
+	Name    string `json:"name,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// Repository and SHA name the original's commit in a rerun, which may start
+	// from a workspace in place of a checkout.
+	Repository string `json:"repository,omitempty"`
+	SHA        string `json:"sha,omitempty"`
 }
 
 type SandboxJob struct {
@@ -104,10 +124,11 @@ func (j SandboxJob) View() api.SandboxJob {
 	view := api.SandboxJob{ID: j.ID, SandboxID: j.SandboxID, State: j.State, CancelRequested: j.CancelRequested,
 		WorkflowRunID: j.Request.WorkflowRunID,
 		RAMMB:         j.Request.AdmittedRAMMB,
+		Matrix:        api.SandboxJobMatrixValues(j.Request.Matrix),
 		Definition:    j.Request.Definition, Outputs: p.Outputs, OutputError: p.OutputError,
 		Concurrency: j.Request.Concurrency, Queue: p.Queue, Quality: p.Quality,
 		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network, Steps: j.StepResults(), Artifacts: p.Artifacts,
-		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
+		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal, TimedOut: p.TimedOut,
 		Archive: p.Archive, Failure: p.Failure, Problem: p.Problem, LogsTruncated: p.Logs.Truncated, RerunOf: j.Request.RerunOf, TimeoutSeconds: p.TimeoutSeconds, Docker: j.Request.Docker,
 		CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, ExpiresAt: j.ExpiresAt}
 	if stage := j.Request.WorkflowStage; stage != nil {
@@ -200,6 +221,10 @@ func (j SandboxJob) currentPhase() string {
 func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 	if r.WorkflowStage != nil || j.Request.WorkflowStage != nil {
 		return r.WorkflowStage != nil && j.Request.WorkflowStage != nil && *r.WorkflowStage == *j.Request.WorkflowStage
+	}
+	// A manual rerun keeps the link, and is told apart by its parent below.
+	if r.RerunOf == "" && (r.PullRequest != nil || j.Request.PullRequest != nil) {
+		return j.Request.RerunOf == "" && r.PullRequest != nil && j.Request.PullRequest != nil && *r.PullRequest == *j.Request.PullRequest
 	}
 	if r.WorkspaceSource != nil {
 		return j.SameWorkspaceRerun(r.RerunOf, *r.WorkspaceSource, r.Secrets) && j.Request.SnapshotID == r.SnapshotID
@@ -693,6 +718,7 @@ func (s *Store) PruneSandboxJobs(ctx context.Context) error {
 	return errors.Join(
 		s.q.PruneSandboxPipelineDailyUsage(ctx, s.pool),
 		s.q.PruneSandboxJobs(ctx, s.pool),
+		s.q.PruneSandboxJobPullRequestRuns(ctx, s.pool, api.SandboxJobPullRequestRecordDays),
 		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool),
 		s.q.PruneSandboxCaptureReceipts(ctx, s.pool),
 		s.pruneSandboxCachePolicies(ctx),

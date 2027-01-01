@@ -119,6 +119,10 @@ func printSandboxCredentials(creds []api.SandboxCredentialView) {
 			_, _ = fmt.Fprintf(osStdout, "  typed credential %s → %s (%s%s)\n", c.Name, strings.Join(c.Hosts, ","), c.Source, totp)
 			continue
 		}
+		if line := describeSpecialCredential(c); line != "" {
+			_, _ = fmt.Fprintln(osStdout, line)
+			continue
+		}
 		_, _ = fmt.Fprintf(osStdout, "  credential %s → %s (%s)  placeholder %s\n", c.Env, strings.Join(c.Hosts, ","), c.Source, c.Placeholder)
 	}
 }

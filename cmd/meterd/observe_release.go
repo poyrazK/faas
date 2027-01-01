@@ -156,6 +156,33 @@ func (r *observeRelease) savedInsights(ctx context.Context, si state.SavedInsigh
 	return r.allows("saved-insights", subject) && r.allows("product-analytics", subject)
 }
 
+// projectReader resolves the organization of a saved insight's project.
+type projectReader interface {
+	ProjectByID(ctx context.Context, id string) (state.Project, error)
+}
+
+// deployComparisons reports whether the funnel release monitor also checks
+// the project's ordinary deploys (ADR-20261225220000 amendment 1), by the
+// project's organization as apid decides deploy comparisons. A failed read
+// waits: an unchecked deploy is found again on the next tick.
+func (r *observeRelease) deployComparisons(ctx context.Context, si state.SavedInsight) bool {
+	owner, err := r.owner(ctx, si.AccountID, "")
+	if err != nil || !owner.live {
+		return false
+	}
+	projects, ok := r.store.(projectReader)
+	if !ok {
+		return false
+	}
+	project, err := projects.ProjectByID(ctx, si.ProjectID)
+	if err != nil {
+		return false
+	}
+	subject := platformflags.Subject{AccountID: si.AccountID, Plan: string(owner.plan), OrgID: project.OrgID}
+	return r.flags.Enabled(platformflags.FunnelDeploymentComparison, subject) &&
+		r.flags.Enabled(platformflags.FunnelDeploymentMonitor, subject)
+}
+
 // flagNotifications reports whether a queued flag notification may be
 // sent: its account is live and has flag notifications
 // (ADR-20261125085913). A failed read sends it, like alerts.
@@ -174,6 +201,17 @@ func (r *observeRelease) flagNotifications(ctx context.Context, n state.FlagNoti
 		orgID = owner.orgID
 	}
 	return r.allows("flag-notifications", platformflags.Subject{AccountID: n.AccountID, Plan: string(owner.plan), OrgID: orgID})
+}
+
+// agentSchedules reports whether the email about an app's scheduled agents is
+// still sent: the app's owner is live and has hosted agents. A failed read
+// skips the agent for this pass; the next one looks again, so nothing is lost.
+func (r *observeRelease) agentSchedules(ctx context.Context, accountID, appID string) bool {
+	owner, err := r.owner(ctx, accountID, appID)
+	if err != nil || !owner.live {
+		return false
+	}
+	return r.allows("agents", platformflags.Subject{AccountID: accountID, Plan: string(owner.plan), OrgID: owner.orgID})
 }
 
 // allows decides a capability's flag for subject. A hand-written flag no

@@ -93,6 +93,26 @@
     group: root
     mode: "0644"
 
+# Production only, like apid's side in zz-faas-environment.conf.
+- name: githubd_service — install GitHub events drop-in (ADR-20261223224611)
+  notify: restart faas-githubd
+  ansible.builtin.template:
+    src: 99-faas-github-events.conf.j2
+    dest: /etc/systemd/system/faas-githubd.service.d/99-faas-github-events.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_environment | default('') == 'production'
+
+# The 2026-12-26 hand drop-in with the same settings.
+- name: githubd_service — retire githubd's hand sandbox job pull requests drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-githubd.service.d/61-sandbox-job-pull-requests.conf
+    hand_dropin_keys: [FAAS_SANDBOX_JOB_PULL_REQUESTS, FAAS_GITHUBD_AUTOMATION_EVENTS]
+    hand_dropin_notify: restart faas-githubd
+  when: faas_environment | default('') == 'production'
+
 # Source-ref promotion reads branch heads from imaged on compute nodes. Expose
 # githubd on the private mTLS gRPC listener only when the split-box inventory
 # supplies the deployment target; local development remains unix-socket-only.

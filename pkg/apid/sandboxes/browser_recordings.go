@@ -2,8 +2,8 @@ package sandboxes
 
 // Browser session recordings (ADR-20261201081510 §5): record at create,
 // and the read routes. agentd stores each segment in the artifact store as
-// a tar.gz of its JPEG frames, events.jsonl and meta.json; apid serves them
-// as they are, joins the events into one timeline with the session's
+// a tar.gz of its JPEG frames, events.jsonl and meta.json, encrypted to the
+// recording's key when it has one (recording_keys.go); apid serves them, joins the events into one timeline with the session's
 // actions, and serves a replay page that reads both.
 
 import (
@@ -62,7 +62,7 @@ func (h *Handler) validRecord(acct state.Account, a *agentstore.SandboxAdmission
 		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserRecordingMaxMB", 0, 1)
 	}
 	a.Record = true
-	return nil
+	return h.applyRecordingKey(a)
 }
 
 func (h *Handler) recordingStore(w http.ResponseWriter) (RecordingStore, bool) {
@@ -139,7 +139,7 @@ func (h *Handler) GetRecording(w http.ResponseWriter, r *http.Request, acct stat
 }
 
 // RecordingSegment handles GET /v1/sandboxes/{id}/recording/segments/{n}:
-// the segment's tar.gz as stored.
+// the segment's tar.gz, decrypted.
 func (h *Handler) RecordingSegment(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 1 || n > agentstore.BrowserRecordingSegmentMax {
@@ -161,7 +161,8 @@ func (h *Handler) RecordingSegment(w http.ResponseWriter, r *http.Request, acct 
 			"the recording has no such stored segment"))
 		return
 	}
-	body, err := h.Files.Get(r.Context(), segs[i].StorageKey)
+	reader := recordingReader{h: h, accountID: acct.ID, key: rec.Key}
+	body, err := reader.open(r.Context(), segs[i])
 	if err != nil {
 		h.logWarn("sandboxes: read recording segment", r, err)
 		api.WriteProblem(w, api.ErrCapacity("the recording segment could not be read"))
@@ -197,12 +198,13 @@ func (h *Handler) RecordingTimeline(w http.ResponseWriter, r *http.Request, acct
 		byID[a.ID] = &api.SandboxBrowserRecordingEventAction{Seq: a.Seq, Kind: a.Kind, State: a.State, ExitCode: a.ExitCode,
 			ResultURL: "/v1/sandboxes/" + rec.SandboxID + "/actions/" + strconv.Itoa(a.Seq)}
 	}
+	reader := recordingReader{h: h, accountID: acct.ID, key: rec.Key}
 	out := api.SandboxBrowserRecordingTimeline{Events: []api.SandboxBrowserRecordingEvent{}}
 	for _, g := range segs {
 		if len(out.Events) >= timelineEventsMax {
 			break
 		}
-		events, err := h.segmentEvents(r.Context(), g)
+		events, err := reader.events(r.Context(), g)
 		if err != nil {
 			// One unreadable segment is a gap, not a lost timeline.
 			h.logWarn("sandboxes: read recording segment events", r, err)
@@ -224,10 +226,10 @@ func (h *Handler) RecordingTimeline(w http.ResponseWriter, r *http.Request, acct
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
-// segmentEvents reads a segment's events.jsonl; a line that is not an
+// events reads a segment's events.jsonl; a line that is not an
 // event is skipped.
-func (h *Handler) segmentEvents(ctx context.Context, g agentstore.BrowserRecordingSegmentInfo) ([]api.SandboxBrowserRecordingEvent, error) {
-	body, err := h.Files.Get(ctx, g.StorageKey)
+func (r *recordingReader) events(ctx context.Context, g agentstore.BrowserRecordingSegmentInfo) ([]api.SandboxBrowserRecordingEvent, error) {
+	body, err := r.open(ctx, g)
 	if err != nil {
 		return nil, err
 	}

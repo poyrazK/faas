@@ -76,6 +76,9 @@ func (m *MemStore) createObjectS3ComputeBindingLocked(req ObjectS3ComputeBinding
 	if !ok || bucket.AccountID != c.AccountID || (bucket.AppID == c.ManagedAppID) == req.Borrowed || bucket.State != "ready" || !cloneAuthorized && !m.cloneBucketAccessibleLocked(bucket) {
 		return ObjectS3Credential{}, ErrNotFound
 	}
+	if req.BucketScope != "" && req.BucketScope != bucket.Scope {
+		return ObjectS3Credential{}, ErrConflict
+	}
 	app, ok := m.apps[c.ManagedAppID]
 	if !ok || app.AccountID != c.AccountID {
 		return ObjectS3Credential{}, ErrNotFound
@@ -131,18 +134,7 @@ func (m *MemStore) createObjectS3ComputeBindingLocked(req ObjectS3ComputeBinding
 	if cloneAuthorized {
 		return cloneObjectS3Credential(c), nil
 	}
-	if m.runtimeConfigChangedAt == nil {
-		m.runtimeConfigChangedAt = map[string]time.Time{}
-	}
-	m.runtimeConfigChangedAt[c.ManagedAppID] = now
-	for i := range m.snapshots {
-		deployment, ok := m.deployments[m.snapshots[i].DeploymentID]
-		if !ok || deployment.AppID != c.ManagedAppID || m.snapshots[i].Stale {
-			continue
-		}
-		m.markSnapshotStaleLocked(i)
-		m.deleteSnapshotReplicasLocked(m.snapshots[i].ID)
-	}
+	m.markManagedBindingChangedLocked(c.ManagedAppID, c.ManagedScope, now)
 	return cloneObjectS3Credential(c), nil
 }
 
@@ -203,7 +195,10 @@ func (m *MemStore) RevokeObjectS3ComputeBinding(ctx context.Context, accountID, 
 		var zero0 bool
 		return zero0, err
 	}
+	return m.revokeObjectS3ComputeBindingLocked(accountID, bucketID, bindingID)
+}
 
+func (m *MemStore) revokeObjectS3ComputeBindingLocked(accountID, bucketID, bindingID string) (bool, error) {
 	c, ok := m.objectS3Credentials[bindingID]
 	if !ok || c.AccountID != accountID || c.BucketID != bucketID || c.ManagedAppID == "" || c.RotationParentID != "" {
 		return false, ErrNotFound
@@ -231,20 +226,7 @@ func (m *MemStore) RevokeObjectS3ComputeBinding(ctx context.Context, accountID, 
 	if !changed {
 		return false, nil
 	}
-	if m.runtimeConfigChangedAt == nil {
-		m.runtimeConfigChangedAt = map[string]time.Time{}
-	}
-	if now.After(m.runtimeConfigChangedAt[c.ManagedAppID]) {
-		m.runtimeConfigChangedAt[c.ManagedAppID] = now
-	}
-	for i := range m.snapshots {
-		deployment, ok := m.deployments[m.snapshots[i].DeploymentID]
-		if !ok || deployment.AppID != c.ManagedAppID || m.snapshots[i].Stale {
-			continue
-		}
-		m.markSnapshotStaleLocked(i)
-		m.deleteSnapshotReplicasLocked(m.snapshots[i].ID)
-	}
+	m.markManagedBindingChangedLocked(c.ManagedAppID, c.ManagedScope, now)
 	return true, nil
 }
 

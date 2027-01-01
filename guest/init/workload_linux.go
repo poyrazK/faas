@@ -990,7 +990,7 @@ func runSidecarAt(root string, spec workloadSpec, apiEnv, workloadEnv map[string
 					sup.reportHealth("unhealthy", err.Error())
 				}
 				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
+				_ = sup.waitCmd(cmd)
 				return fmt.Errorf("run sidecar %s: %w", spec.Name, err)
 			}
 		}
@@ -1002,7 +1002,7 @@ func runSidecarAt(root string, spec workloadSpec, apiEnv, workloadEnv map[string
 			if err := runStartupProbe(readinessProbe, probePort, env, cmd.Dir, directRoot, uid, cmd.SysProcAttr, slog.Default()); err != nil {
 				sup.reportHealth("unready", "readiness_probe_failed")
 				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
+				_ = sup.waitCmd(cmd)
 				return fmt.Errorf("run sidecar %s readiness: %w", spec.Name, err)
 			}
 			sup.reportHealth("ready", "readiness_probe_passed")
@@ -1067,7 +1067,7 @@ func runSidecarAt(root string, spec workloadSpec, apiEnv, workloadEnv map[string
 			}, slog.Default())
 		}()
 	}
-	runErr := cmd.Wait()
+	runErr := sup.waitCmd(cmd)
 	if readinessCancel != nil {
 		readinessCancel()
 		<-readinessDone

@@ -87,6 +87,8 @@ remote hashes or secret values.
 
 ## Shared project configuration
 
+[Project environments](project-environments.md) explains how to create one.
+
 Every service of a project environment inherits the variables in that
 environment's configuration, so values the services share are set once:
 

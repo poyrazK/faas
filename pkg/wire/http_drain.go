@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,11 +21,13 @@ import (
 // Shutdown therefore first closes the listeners, then waits until every
 // accepted connection has delivered its first request, closes any that sent
 // nothing within quiesceWait (a preconnect), and only then calls
-// http.Server.Shutdown, which lets those requests finish.
+// http.Server.Shutdown, which lets those requests finish. A listener that
+// completes TLS handshakes before Accept returns finishes those in progress
+// first (drainingListener).
 type HTTPDrain struct {
 	mu        sync.Mutex
 	fresh     map[net.Conn]struct{} // accepted, first request not read yet
-	listeners []net.Listener
+	listeners []*closeOnceListener
 	wake      chan struct{}
 	stopping  atomic.Bool
 }
@@ -72,6 +75,13 @@ func (d *HTTPDrain) pending() int {
 	return len(d.fresh)
 }
 
+// drainingListener is a listener that holds connections Accept has not
+// returned yet, such as clientlimit.HandshakeGate. Drain stops accepting and
+// waits for them; Close alone would reset them.
+type drainingListener interface {
+	Drain(ctx context.Context) error
+}
+
 // Listener registers l for Shutdown to close first. Serve the returned
 // listener; it may be closed more than once.
 func (d *HTTPDrain) Listener(l net.Listener) net.Listener {
@@ -87,12 +97,15 @@ func (d *HTTPDrain) Listener(l net.Listener) net.Listener {
 // net.ErrClosed rather than http.ErrServerClosed once its listener closes.
 func (d *HTTPDrain) Shutdown(ctx context.Context, server *http.Server) error {
 	d.mu.Lock()
-	listeners := append([]net.Listener(nil), d.listeners...)
+	listeners := slices.Clone(d.listeners)
 	d.mu.Unlock()
 	d.stopping.Store(true)
+	// Together: one listener's handshakes must not keep another accepting.
+	var closed sync.WaitGroup
 	for _, l := range listeners {
-		_ = l.Close()
+		closed.Go(func() { l.drain(ctx) })
 	}
+	closed.Wait()
 	d.quiesce(ctx)
 	return server.Shutdown(ctx)
 }
@@ -119,6 +132,15 @@ type closeOnceListener struct {
 func (l *closeOnceListener) Close() error {
 	l.once.Do(func() { l.err = l.Listener.Close() })
 	return l.err
+}
+
+// drain closes the listener once the connections it still holds, if any,
+// have reached the server.
+func (l *closeOnceListener) drain(ctx context.Context) {
+	if held, ok := l.Listener.(drainingListener); ok {
+		_ = held.Drain(ctx)
+	}
+	_ = l.Close()
 }
 
 func (d *HTTPDrain) quiesce(ctx context.Context) {

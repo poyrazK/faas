@@ -164,12 +164,13 @@ func (h *Handler) startReleaseTest(ctx context.Context, store ReleaseTestStore, 
 }
 
 // judgeReleaseTest records what a finished run means. A run whose harness did
-// not end by itself says nothing about the agent, so its case runs again.
+// not end by itself, or that Gregale ended, says nothing about the agent, so
+// its case runs again.
 func (h *Handler) judgeReleaseTest(ctx context.Context, store ReleaseTestStore, t agentstore.ReleaseTest, run agentstore.Run) error {
 	switch run.State {
 	case agentstore.StateSucceeded:
 	case agentstore.StateFailed:
-		if run.ExitCode == nil && run.OutcomeCode != outcomeInvalidResult {
+		if !api.AgentRunJudgesAgent(run.OutcomeCode, run.ExitCode != nil) {
 			return retryReleaseTest(ctx, store, t, runEnd(run))
 		}
 		return store.FinishReleaseTest(ctx, t.ID, api.AgentTestFailed, runEnd(run))
@@ -189,10 +190,6 @@ func (h *Handler) judgeReleaseTest(ctx context.Context, store ReleaseTestStore, 
 	}
 	return store.FinishReleaseTest(ctx, t.ID, api.AgentTestPassed, "")
 }
-
-// outcomeInvalidResult is agentd's code for a harness that ended by itself
-// and left a result.json that cannot be read.
-const outcomeInvalidResult = "invalid_result"
 
 func runEnd(run agentstore.Run) string {
 	detail := "the run ended as " + run.State

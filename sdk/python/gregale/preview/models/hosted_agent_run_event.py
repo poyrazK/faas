@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.hosted_agent_run_event_type import HostedAgentRunEventType, check_hosted_agent_run_event_type
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.hosted_agent_run_event_data import HostedAgentRunEventData
@@ -26,6 +27,8 @@ class HostedAgentRunEvent:
     at: datetime.datetime
     data: HostedAgentRunEventData
     """Metadata of the event; its keys depend on the type."""
+    has_content: bool | Unset = UNSET
+    """The event's recorded content can be read."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +40,8 @@ class HostedAgentRunEvent:
 
         data = self.data.to_dict()
 
+        has_content = self.has_content
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -47,6 +52,8 @@ class HostedAgentRunEvent:
                 "data": data,
             }
         )
+        if has_content is not UNSET:
+            field_dict["has_content"] = has_content
 
         return field_dict
 
@@ -63,11 +70,14 @@ class HostedAgentRunEvent:
 
         data = HostedAgentRunEventData.from_dict(d.pop("data"))
 
+        has_content = d.pop("has_content", UNSET)
+
         hosted_agent_run_event = cls(
             seq=seq,
             type_=type_,
             at=at,
             data=data,
+            has_content=has_content,
         )
 
         hosted_agent_run_event.additional_properties = d

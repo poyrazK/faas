@@ -17,10 +17,15 @@ import (
 type AgentTestConfig struct {
 	Name string `yaml:"name"`
 	// Inputs is the run's inputs, or the path of a JSON file that holds them.
-	Inputs     any                     `yaml:"inputs,omitempty"`
-	Expect     []AgentTestExpectConfig `yaml:"expect,omitempty"`
-	AllowTools []string                `yaml:"allow_tools,omitempty"`
-	Advisory   bool                    `yaml:"advisory,omitempty"`
+	Inputs any `yaml:"inputs,omitempty"`
+	// Checkout is the commit the run starts from, as owner/repo@commit.
+	Checkout string `yaml:"checkout,omitempty"`
+	// PullRequest is the number of the pull request the run is about, in the
+	// checkout's repository.
+	PullRequest int64                   `yaml:"pull_request,omitempty"`
+	Expect      []AgentTestExpectConfig `yaml:"expect,omitempty"`
+	AllowTools  []string                `yaml:"allow_tools,omitempty"`
+	Advisory    bool                    `yaml:"advisory,omitempty"`
 
 	// inputs is what Inputs holds once its file is read (ResolveAgents).
 	inputs json.RawMessage
@@ -34,7 +39,12 @@ type AgentTestExpectConfig struct {
 	Exists   *bool  `yaml:"exists,omitempty"`
 }
 
-var agentTestName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	agentTestName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	// The repository rule of a run's checkout (validCheckout), without the
+	// names "." and "..". Logins of managed users hold an underscore.
+	agentTestCheckout = regexp.MustCompile(`^([A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100})@([0-9a-f]{40})$`)
+)
 
 func (t *AgentTestConfig) inputsFile() (string, bool) {
 	file, ok := t.Inputs.(string)
@@ -70,8 +80,17 @@ func (t *AgentTestConfig) validate(a *AgentConfig) error {
 	} else if err := t.setInputs(nil); err != nil {
 		return err
 	}
+	if _, err := t.checkout(); err != nil {
+		return err
+	}
+	if t.PullRequest < 0 {
+		return errors.New("pull_request must be the number of a pull request")
+	}
+	if t.PullRequest > 0 && t.Checkout == "" {
+		return errors.New("pull_request needs checkout, the commit of the pull request to test with")
+	}
 	for _, tool := range t.AllowTools {
-		if mode := a.Tools[tool]; mode == "" || mode == api.AgentCapabilityDeny {
+		if !a.usable(tool) {
 			return fmt.Errorf("allow_tools: %q is not a tool the agent may use", tool)
 		}
 	}
@@ -110,11 +129,30 @@ func (t *AgentTestConfig) setInputs(file []byte) error {
 	return nil
 }
 
+func (t *AgentTestConfig) checkout() (*api.AgentCheckout, error) {
+	if t.Checkout == "" {
+		return nil, nil
+	}
+	m := agentTestCheckout.FindStringSubmatch(t.Checkout)
+	if m == nil {
+		return nil, fmt.Errorf("checkout %q must be owner/repo@ and the full 40-character commit SHA", t.Checkout)
+	}
+	if owner, name, _ := strings.Cut(m[1], "/"); owner == "." || owner == ".." || name == "." || name == ".." {
+		return nil, fmt.Errorf("checkout %q does not name a GitHub repository", t.Checkout)
+	}
+	return &api.AgentCheckout{Repository: m[1], Commit: m[2]}, nil
+}
+
 func (t *AgentTestConfig) expectations() ([]api.AgentTestExpect, error) {
+	return agentExpectations("expect", t.Expect)
+}
+
+// agentExpectations turns the checks of field into the API's.
+func agentExpectations(field string, checks []AgentTestExpectConfig) ([]api.AgentTestExpect, error) {
 	var out []api.AgentTestExpect
-	for i, e := range t.Expect {
+	for i, e := range checks {
 		if _, err := verifycontract.ParsePointer(e.Pointer); err != nil {
-			return nil, fmt.Errorf("expect[%d].pointer: %w", i, err)
+			return nil, fmt.Errorf("%s[%d].pointer: %w", field, i, err)
 		}
 		set := 0
 		for _, given := range []bool{e.Equals != nil, e.Contains != "", e.Exists != nil} {
@@ -123,13 +161,13 @@ func (t *AgentTestConfig) expectations() ([]api.AgentTestExpect, error) {
 			}
 		}
 		if set != 1 {
-			return nil, fmt.Errorf("expect[%d]: set exactly one of equals, contains and exists", i)
+			return nil, fmt.Errorf("%s[%d]: set exactly one of equals, contains and exists", field, i)
 		}
 		check := api.AgentTestExpect{Pointer: e.Pointer, Contains: e.Contains, Exists: e.Exists}
 		if e.Equals != nil {
 			raw, err := json.Marshal(e.Equals)
 			if err != nil {
-				return nil, fmt.Errorf("expect[%d].equals: %w", i, err)
+				return nil, fmt.Errorf("%s[%d].equals: %w", field, i, err)
 			}
 			check.Equals = raw
 		}
@@ -148,7 +186,11 @@ func (a *AgentConfig) AgentTests() ([]api.AgentTest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tests.%s: %w", t.Name, err)
 		}
-		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Expect: expect,
+		checkout, err := t.checkout()
+		if err != nil {
+			return nil, fmt.Errorf("tests.%s: %w", t.Name, err)
+		}
+		out = append(out, api.AgentTest{Name: t.Name, Inputs: t.inputs, Checkout: checkout, PullRequest: t.PullRequest, Expect: expect,
 			AllowTools: slices.Sorted(slices.Values(t.AllowTools)), Advisory: t.Advisory})
 	}
 	return out, nil

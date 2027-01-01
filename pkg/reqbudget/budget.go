@@ -127,6 +127,23 @@ func budgetBaseContext(parent context.Context) context.Context {
 	return parent
 }
 
+// streamEndKey carries the context whose end also ends detached streams.
+type streamEndKey struct{}
+
+// WithStreamEnd marks end as the context that ends the long-lived responses
+// served under parent: a stream WithStream detached also ends when end does,
+// while an ordinary request keeps running until parent ends. A server uses it
+// as its BaseContext to end its streams at the start of a restart without
+// failing the ordinary requests still in flight.
+func WithStreamEnd(parent, end context.Context) context.Context {
+	return context.WithValue(parent, streamEndKey{}, end)
+}
+
+func streamEnd(ctx context.Context) context.Context {
+	end, _ := ctx.Value(streamEndKey{}).(context.Context)
+	return end
+}
+
 // WithCancellationFence adds an independent lifetime fence while preserving
 // an existing request budget. A successful stream may detach the budget but
 // must still observe this fence and the original client/server cancellation.
@@ -156,10 +173,20 @@ func CancellationFenceCause(ctx context.Context) error {
 // The returned cancel function must be called when the stream ends. detach is
 // idempotent and should be called after response headers (the first response
 // byte) have been committed. When no Budget is attached, WithStream is an
-// identity wrapper with no budget to detach.
+// identity wrapper with no budget to detach. After detach the stream also
+// ends with the context WithStreamEnd attached, if any.
 func WithStream(parent context.Context) (ctx context.Context, detach func(), cancel context.CancelFunc) {
+	end := streamEnd(parent)
 	if _, ok := FromContext(parent); !ok {
-		return parent, func() {}, func() {}
+		if end == nil {
+			return parent, func() {}, func() {}
+		}
+		ctx, cancel := context.WithCancel(parent)
+		return ctx, sync.OnceFunc(func() {
+			// Unregister with the stream: end lives as long as the server.
+			stop := context.AfterFunc(end, cancel)
+			context.AfterFunc(ctx, func() { stop() })
+		}), cancel
 	}
 	if parent.Err() != nil {
 		return parent, func() {}, func() {}
@@ -183,6 +210,9 @@ func WithStream(parent context.Context) (ctx context.Context, detach func(), can
 		detached: make(chan struct{}),
 		timer:    time.NewTimer(remaining),
 	}
+	if end != nil {
+		s.end = end.Done()
+	}
 	go s.watch()
 
 	return s, s.detach, s.cancel
@@ -195,6 +225,7 @@ func WithStream(parent context.Context) (ctx context.Context, detach func(), can
 type streamContext struct {
 	current  context.Context
 	base     context.Context
+	end      <-chan struct{} // ends the stream once detached; nil when unset
 	done     chan struct{}
 	detached chan struct{}
 	timer    *time.Timer
@@ -269,6 +300,8 @@ func (s *streamContext) watch() {
 	select {
 	case <-s.base.Done():
 		s.finish(s.base.Err())
+	case <-s.end:
+		s.finish(context.Canceled)
 	case <-s.done:
 	}
 }

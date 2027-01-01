@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -26,6 +28,12 @@ type fakeDevStore struct {
 	stored   string
 	sweeps   []string
 	admitted int
+	// untrusted is where the replayed run's input came from.
+	untrusted bool
+}
+
+func (f *fakeDevStore) RunInputUntrusted(context.Context, string, string) (bool, error) {
+	return f.untrusted, nil
 }
 
 func (f *fakeDevStore) AdmitDevRun(_ context.Context, a agentstore.Admission, target agentstore.DeployTarget, d agentstore.DeployedAgent) (agentstore.Run, error) {
@@ -58,8 +66,9 @@ func postDevRun(t *testing.T, f *fakeDevStore, agent string, body api.CreateAgen
 	h := newHandler(&f.fakeStore)
 	h.Store = f
 	h.AppBySlug = func(_ context.Context, slug string) (state.App, error) {
-		return map[string]state.App{"shop": {ID: "app-1", AccountID: "acct"}, "theirs": {ID: "app-2", AccountID: "other"}}[slug], nil
+		return map[string]state.App{"shop": {ID: "app-1", AccountID: "acct"}, "theirs": {ID: "app-2", AccountID: "other"}, "released": {ID: "app-3", AccountID: "acct"}}[slug], nil
 	}
+	h.InProductionRelease = func(_ context.Context, app state.App) (bool, error) { return app.ID == "app-3", nil }
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -89,8 +98,13 @@ func TestCreateDevRun(t *testing.T) {
 		t.Fatalf("admission %+v", a)
 	}
 	w = postDevRun(t, f, "triage", api.CreateAgentDevRunRequest{Manifest: manifest, Prompt: "Draft", App: "shop", Deliver: true})
-	if w.Code != http.StatusAccepted || len(f.declared[0].Spec.Deliveries) != 2 || f.target.AppID != "app-1" {
+	if w.Code != http.StatusAccepted || len(f.declared[0].Spec.Deliveries) != 2 || f.target.AppID != "app-1" || f.target.Scope != api.DefaultEnvScope {
 		t.Fatalf("status %d, deliveries %+v, target %+v", w.Code, f.declared[0].Spec.Deliveries, f.target)
+	}
+	// adr: 20261223170000 — a released app's buckets are in production.
+	w = postDevRun(t, f, "triage", api.CreateAgentDevRunRequest{Manifest: manifest, Prompt: "Draft", App: "released", Deliver: true})
+	if w.Code != http.StatusAccepted || f.target.AppID != "app-3" || f.target.Scope != "production" {
+		t.Fatalf("released app: status %d, target %+v", w.Code, f.target)
 	}
 }
 
@@ -184,5 +198,38 @@ func TestUploadDevSource(t *testing.T) {
 	f = &fakeDevStore{reserve: []error{full, full}}
 	if w := upload(f, files, digest); w.Code < 400 || !strings.Contains(w.Body.String(), "AgentDevSourceBytesPerAccount") {
 		t.Fatalf("still at the limit: %d %s", w.Code, w.Body)
+	}
+}
+
+// adr: 20261224211500 amendment 3 — uploaded files with the same bytes as a
+// commit's archive share its image, which runs on the commit still need.
+func TestRemovingAnUploadKeepsACommitsArchive(t *testing.T) {
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, ctx := &agents.Handler{Files: files}, context.Background()
+	for _, commit := range []bool{false, true} {
+		body := fmt.Sprintf("archive of a commit: %v", commit)
+		sum := sha256.Sum256([]byte(body))
+		source := agentstore.RunSource{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(body))}
+		if err := h.StoreInputArchive(ctx, "acct", source, strings.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err := files.Put(ctx, agentrunproto.CommitMarkKey("acct", source.SHA256), strings.NewReader("1")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := h.RemoveInputArchive(ctx, "acct", source.SHA256); err != nil {
+			t.Fatal(err)
+		}
+		object, err := files.Get(ctx, agentrunproto.InputImageKey("acct", source.SHA256))
+		if err == nil {
+			_ = object.Close()
+		}
+		if commit != (err == nil) || err != nil && !storage.IsNotFound(err) {
+			t.Errorf("commit %v: after the removal %v", commit, err)
+		}
 	}
 }

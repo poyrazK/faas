@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -31,7 +32,7 @@ func DesktopToolSchemaChooseFile(chooseFile bool) string {
 // BrowserToolProperties is gregale_browser's input schema properties with
 // the form actions on or off, for its test.
 func BrowserToolProperties(form bool) map[string]any {
-	return agenttools.Browser(false, form, false).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
+	return agenttools.Browser(agenttools.BrowserOptions{Form: form}).InputSchema["properties"].(map[string]any) //nolint:forcetypeassert // The catalog builds it.
 }
 
 // DesktopToolSchemaHelp is gregale_desktop's description and input schema
@@ -53,4 +54,15 @@ func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []s
 		panic(err)
 	}
 	return tok
+}
+
+// SameExplainer and CleanSuggestedPrompt are for their tests.
+var (
+	SameExplainer        = sameExplainer
+	CleanSuggestedPrompt = cleanSuggestedPrompt
+)
+
+// RunPromptFixesOnce does the next step of one due fix.
+func (h *Handler) RunPromptFixesOnce(ctx context.Context, store PromptFixStore) {
+	h.runPromptFixOnce(ctx, store)
 }

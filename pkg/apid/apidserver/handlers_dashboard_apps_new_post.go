@@ -252,12 +252,13 @@ func (s *server) createDashboardWizardApp(ctx context.Context, r *http.Request, 
 	if problem != nil {
 		return state.App{}, problem
 	}
+	s.defaultIssueCapture(&app, flagSubject(r, acct), acct.Plan)
 	created, err := s.createAppIfUnderQuotaWithActivity(ctx, r, acct, app, limits)
 	if err != nil {
 		var quotaErr *state.QuotaError
 		switch {
 		case errors.As(err, &quotaErr):
-			return state.App{}, api.ErrPlanLimitApps(limits, quotaErr.Observed)
+			return state.App{}, acct.NamePlanOwner(api.ErrPlanLimitApps(limits, quotaErr.Observed))
 		case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):
 			return state.App{}, appaccess.AdmissionUnavailableProblem()
 		case errors.Is(err, state.ErrConflict):

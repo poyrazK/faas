@@ -5,6 +5,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
@@ -93,4 +94,15 @@ func SetSandboxFinishCompressEvery(d time.Duration) (restore func()) {
 	prev := sandboxFinishCompressEvery
 	sandboxFinishCompressEvery = d
 	return func() { sandboxFinishCompressEvery = prev }
+}
+
+// TakeVolumeWrite is a file write's wait for the one before it.
+func (s *Server) TakeVolumeWrite(ctx context.Context) (func(), error) { return s.takeVolumeWrite(ctx) }
+
+// SandboxTraffic is a session's traffic reporting, for its delivery test.
+type SandboxTraffic = sandboxTraffic
+
+// SendSandboxTraffic sends b's report as a session's stream does.
+func SendSandboxTraffic(t *SandboxTraffic, stream vmmdpb.Vmmd_RunSandboxServer, b agentproxy.TrafficBatch) error {
+	return t.send(stream, b)
 }

@@ -12,16 +12,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const platformTenantRankingUsage = "usage: gregale api tenant ranking list [--sort impact|cost|margin|revenue|requests|health] [--month YYYY-MM] [--limit N]"
+const platformTenantRankingUsage = "usage: gregale api tenant ranking list [--sort impact|cost|margin|revenue|requests|health|upgrade] [--month YYYY-MM] [--limit N]"
 
 var rankingSorts = []string{api.Customer360SortImpact, api.Customer360SortCost, api.Customer360SortMargin,
-	api.Customer360SortRevenue, api.Customer360SortRequests, api.Customer360SortHealth}
+	api.Customer360SortRevenue, api.Customer360SortRequests, api.Customer360SortHealth, api.Customer360SortUpgrade}
 
 // cmdPlatformTenantRanking ranks the account's customers for one month
 // (ADR-20261209093623).
 func cmdPlatformTenantRanking(args []string) int {
 	fs := newFlagSet("platform-tenants ranking", flag.ContinueOnError)
-	sort := fs.String("sort", api.Customer360SortImpact, "impact, cost, margin (lowest first), revenue, requests or health (lowest score first)")
+	sort := fs.String("sort", api.Customer360SortImpact, "impact, cost, margin (lowest first), revenue, requests, health (lowest score first) or upgrade (customers refused most by their plan)")
 	month := fs.String("month", "", "UTC month (default: this month)")
 	limit := fs.Int("limit", api.Customer360ListDefault, fmt.Sprintf("customers to show (1..%d)", api.Customer360ListMax))
 	if err := fs.Parse(args); err != nil {
@@ -60,6 +60,10 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 	if health {
 		header += "\tHEALTH"
 	}
+	refused := slices.ContainsFunc(out.Customers, func(c api.Customer360ListEntry) bool { return c.UpgradeSignal != nil })
+	if refused {
+		header += "\tREFUSED (7D)"
+	}
 	_, _ = fmt.Fprintln(tw, header)
 	for _, c := range out.Customers {
 		margin := "-"
@@ -73,6 +77,9 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 				score = fmt.Sprintf("\t%d %s", c.Health.Score, c.Health.Band)
 			}
 		}
+		if refused {
+			score += "\t" + upgradeCell(c.UpgradeSignal)
+		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d\t%d\t%d\t%s\t%s\t%s%s\n", c.Customer.Name, c.Customer.ExternalRef, c.OpenIssues, c.Issues,
 			c.Requests, c.Errors, c.AITokens, formatMillicents(c.RevenueCurrency, c.RevenueMillicents),
 			formatMillicents(c.CostCurrency, c.CostMillicents), margin, score)
@@ -84,6 +91,18 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 	if len(out.Unavailable) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "\nUnavailable: %v\n", out.Unavailable)
 	}
+}
+
+// upgradeCell is a customer's refusals, marked when they are an upgrade
+// signal (ADR-20261223121500).
+func upgradeCell(u *api.CustomerUpgradeSummary) string {
+	switch {
+	case u == nil:
+		return "-"
+	case u.Signal:
+		return fmt.Sprintf("%d wants more", u.Refusals)
+	}
+	return fmt.Sprintf("%d", u.Refusals)
 }
 
 // formatBasisPoints prints a rate in basis points as a percentage.

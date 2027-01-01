@@ -52,6 +52,9 @@ func succeed(t *testing.T, s *agents.Store, target *agents.GitHubTarget, result 
 	if err != nil || !found || claim.RunID != run.ID {
 		t.Fatalf("claim %+v %v %v", claim, found, err)
 	}
+	if (claim.GitHub == nil) != (run.GitHub == nil) || claim.GitHub != nil && *claim.GitHub != *run.GitHub {
+		t.Fatalf("claim target %+v, run target %+v", claim.GitHub, run.GitHub)
+	}
 	if err := s.MarkRunning(ctx, run.ID, token, "agents-1", "agent-x", 1000); err != nil {
 		t.Fatal(err)
 	}

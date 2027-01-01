@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AccountTraceAgentRun } from './AccountTraceAgentRun.js';
 import type { AccountTraceInvocation } from './AccountTraceInvocation.js';
 import type { AccountTraceLookupError } from './AccountTraceLookupError.js';
 import type { AccountTraceMatch } from './AccountTraceMatch.js';
@@ -20,6 +21,10 @@ export type AccountTraceLookupResponse = {
   logs_truncated: boolean;
   spans: Array<DebugTelemetrySpan>;
   spans_truncated: boolean;
+  /**
+   * The hosted agent runs of the trace.
+   */
+  agent_runs?: Array<AccountTraceAgentRun>;
   partial?: boolean;
   errors?: Array<AccountTraceLookupError>;
 };

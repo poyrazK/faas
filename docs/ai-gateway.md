@@ -219,6 +219,13 @@ A call the provider received but never answered, because the timeout ran out
 or your app went away, counts toward your caps at its reservation: the
 provider may still bill it.
 
+A streamed answer that is cut before the provider reports its usage counts at
+an estimate of the text you received, never above the call's output ceiling.
+If no text arrived yet, or the model may have been thinking, writing a tool
+call or running a provider tool, the call counts at its full output ceiling.
+So does a Responses call with `background`, which the provider finishes
+without you. Set `max_tokens` to limit what a cut call can count.
+
 ## Caps and policies
 
 Set limits and policies with the `gregale ai` commands:
@@ -321,6 +328,18 @@ Split routes by weight, latency or cost, evaluate a new model with a judge,
 canary it, and gate releases on AI cost and errors. See
 [Model canaries, evaluations and replay](ai-gateway-model-canaries.md).
 
+### Compare models and promote the better one
+
+Compare two models on your own examples, then send a measured share of real
+tasks to the new one and promote it on quality, time and cost. See
+[Compare AI models and promote the better one](ai-gateway-evaluation.md).
+
+### Credentials and checks for CI
+
+Give a laptop or CI job an expiring credential with its own budget, and pin the
+test file your team approved. See
+[AI credentials and checks for CI](ai-gateway-ci.md).
+
 ### Replay a call on other models
 
 Resend one captured call to up to five other models and compare status,
@@ -352,7 +371,7 @@ refusals into a clear error.
 | --- | --- |
 | `403 outbound_ai_model_unpriced` | A cost cap applies to the call and its model has no price, so the cap could not count it. Add the model to the integration's price list (`gregale ai prices`), or let such calls through outside the cost caps with `--allow-unmetered on`. |
 | `429 outbound_budget_exhausted` | A token or cost cap is spent; `Retry-After` says when it resets. When calls in flight hold the rest of the budget, `Retry-After` is a few seconds. Trace limits (`trace_call_limit`, `trace_cost_limit`, `trace_tool_loop`) never reset: start a new trace. `X-Gregale-Outbound-Rejection` names the cap. |
-| `429 outbound_ai_reservation_exceeds_budget` | The budget is not spent, but this call's reservation does not fit what is left. A call reserves its output ceiling for every answer it asks for (`n`, `best_of`, `candidateCount`), or its model's longest response when it names none, and its model's context window when it continues stored context (`previous_response_id`, a conversation, cached content, an uploaded file). A call that names no output ceiling is given one that fits instead (see Hard caps), so this answers one that named its own or whose budget left covers fewer than 256 output tokens. A cap that is already spent, or a budget held by calls in flight, is refused as `outbound_budget_exhausted` instead. Set a smaller `max_tokens` or fewer answers; there is no `Retry-After`, as the same call would be refused until the cap resets. |
+| `429 outbound_ai_reservation_exceeds_budget` | The budget is not spent, but this call's reservation does not fit what is left. A call reserves its output ceiling for every answer it asks for (`n`, `best_of`, `candidateCount`), or its model's longest response when it names none, and its model's context window when it continues stored context (`previous_response_id`, a conversation, cached content, an uploaded file). If the model costs more for long prompts, as GPT-5.4 and most newer OpenAI models do above 272,000 tokens, that window is reserved at the higher price; you still pay only for what the call used. Sending the messages in the call instead reserves only their size. A call that names no output ceiling is given one that fits instead (see Hard caps), so this answers one that named its own or whose budget left covers fewer than 256 output tokens. A cap that is already spent, or a budget held by calls in flight, is refused as `outbound_budget_exhausted` instead. Set a smaller `max_tokens` or fewer answers; there is no `Retry-After`, as the same call would be refused until the cap resets. |
 | `429 outbound_rate_limited` | A rate, concurrency, requests-per-minute or tokens-per-minute limit was reached; retry after `Retry-After`. |
 | `429 outbound_provider_cooldown` | The provider is cooling down after failing calls or asked the gateway to wait; retry after `Retry-After`. |
 | `404 outbound_ai_call_not_found` | Feedback named a call that is not in the integration's request log, or that another app made. |
@@ -365,7 +384,7 @@ refusals into a clear error.
 | `403 outbound_stage_not_allowed` | The caller is a preview or staging environment. The gateway serves production deployments; previews inherit the SDK settings `gregale add ai` writes, so give a stage its own provider key (a scoped secret) instead. |
 | `403 outbound_ai_model_not_allowed` | The app's guardrails do not allow this model. |
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
-| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
+| `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. Under a cost cap, a larger body must name its `model` in the first 64 KiB, so put `model` before the messages. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
 | `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
 | `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
@@ -391,7 +410,7 @@ refusals into a clear error.
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
 | Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
 
-The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, `outbound_budget_exhausted` with a `Retry-After` of 60 seconds or more, and `outbound_budget_exhausted` with no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries.
+The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, any refusal with a `Retry-After` above 60 seconds, and `outbound_budget_exhausted` with 60 seconds or no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries. Recent versions of them would otherwise wait as long as `Retry-After` says.
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).
@@ -404,7 +423,24 @@ days, the request log, traces and batches 7 days, captured content and replays
 
 ## Plans
 
-The AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
+**Free** includes the gateway for one agent, as it becomes available to your
+account: one Claude integration on your own Anthropic key, called by your app
+at `/v1/messages`, with up to 1,000 calls a day and 2 at the same time. The
+day is in UTC. Both limits count for your account, so a new integration does
+not reset them, and a call that never reaches Claude does not count. Further
+calls that day get `429` with `X-Gregale-Outbound-Rejection:
+daily_request_limit` until the next day. Cost
+and token limits, usage, traces and budget alerts work as on paid plans.
+Content guardrails that run inside the gateway work too. Other providers,
+routes, prompts, content capture, moderation checks, access tokens and
+evaluations need a paid plan. See
+[Put an agent on your website](deploy-ai-agent.md#put-an-agent-on-your-website).
+If you move down to Free with several AI integrations, only the oldest one
+keeps working. If it has a moderation check that blocks on error, its calls
+stay blocked until you turn the check off with
+`gregale ai content-policy <integration-id> --moderation off`.
+
+The whole AI gateway is included on **Hobby**, **Pro** and **Scale**. Your plan's
 outbound request policy (rate, burst and concurrency per integration) applies
 to AI calls too, and each account may make at most 40 (Hobby), 200 (Pro) or
 1,000 (Scale) AI calls per second across all its integrations, with bursts
@@ -418,7 +454,8 @@ cost more than five-minute ones. Estimates include both: `gregale ai catalog`
 shows each model's long-context tier and one-hour cache-write price, and
 your own price list can set them per model, for example
 `--price model=claude,input=3,output=15,cache-write-1h=6,long-context=200000:200:150`
-(above 200,000 input tokens, input costs 2x and output 1.5x).
+(above 200,000 input tokens, input costs 2x and output 1.5x). Claude Haiku 5.5
+costs 5x for prompts above 100,000 tokens.
 
 ## Beta notes
 

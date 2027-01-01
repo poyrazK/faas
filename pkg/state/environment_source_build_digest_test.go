@@ -3,6 +3,7 @@ package state_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestFrozenGitSourceAcceptsDerivedBuildDigest(t *testing.T) {
 			dep := base
 			tc.mutate(&dep)
 			got, err := dep.ScopedWorkloadRuntime()
-			if (err == nil) != tc.valid || tc.valid && (got == nil || *got.SourceArchive != archive) {
+			if (err == nil) != tc.valid || tc.valid && (got == nil || !reflect.DeepEqual(*got.SourceArchive, archive)) {
 				t.Fatalf("frozen source: runtime=%+v err=%v; want valid=%v with unchanged archive", got, err, tc.valid)
 			}
 		})

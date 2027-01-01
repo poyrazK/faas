@@ -35,6 +35,9 @@ type execBody struct {
 	// ReseedOnFork: the background command gets SIGUSR2 in each fork of the
 	// session, to reseed its own PRNG state (ADR-20261122132055 §3).
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
+	// KeepAwake keeps the session running for a background command while
+	// nobody is connected (ADR-20261227143703 amendment 1).
+	KeepAwake *api.SandboxKeepAwake `json:"keep_awake,omitempty"`
 }
 
 // ExecResponse is the JSON result of a foreground sandbox command.
@@ -56,6 +59,9 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Background {
 		raw, prob := h.call(r.Context(), c, req, nil, nil)
+		if req.KeepAwake && unsupportedGuestOperation(prob) {
+			prob = api.ErrSandboxUnsupported("keep_awake", "this session was started before keep_awake existed. Start a new session")
+		}
 		if req.CommandKey != "" {
 			w.Header().Set("Cache-Control", "no-store")
 			if unsupportedGuestOperation(prob) {
@@ -79,12 +85,12 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 		h.execStream(w, r, c, req)
 		return
 	}
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := newCappedOutput(req.MaxOutputBytes), newCappedOutput(req.MaxOutputBytes)
 	raw, prob := h.call(r.Context(), c, req, nil, func(frameType uint32, chunk []byte) error {
 		if frameType == sandboxproto.FrameStderr {
-			stderr.Write(chunk)
+			stderr.write(chunk)
 		} else {
-			stdout.Write(chunk)
+			stdout.write(chunk)
 		}
 		return nil
 	})
@@ -92,8 +98,40 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, prob)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, execResponse(raw, stdout.Bytes(), stderr.Bytes()))
+	res := execResponse(raw, stdout.buf.Bytes(), stderr.buf.Bytes())
+	res.OutputTruncated = res.OutputTruncated || stdout.truncated || stderr.truncated
+	httpkit.WriteJSON(w, http.StatusOK, res)
 }
+
+// cappedOutput keeps a command's output for a buffered answer, up to the
+// command's output cap per stream. The guest applies the cap too, but the
+// guest runs the customer's code as root: this process routes every app on
+// the node, and must not hold whatever a guest chooses to send.
+type cappedOutput struct {
+	buf       bytes.Buffer
+	max, kept int64
+	truncated bool
+}
+
+func newCappedOutput(max int64) *cappedOutput {
+	if largest := int64(api.SandboxExecOutputMaxBytes[len(api.SandboxExecOutputMaxBytes)-1]); max <= 0 || max > largest {
+		max = largest
+	}
+	return &cappedOutput{max: max}
+}
+
+// count takes n more bytes against the cap and reports how many fit.
+func (o *cappedOutput) count(n int) int {
+	if room := o.max - o.kept; int64(n) > room {
+		o.truncated = true
+		n = int(room)
+	}
+	o.kept += int64(n)
+	return n
+}
+
+// write keeps what of chunk still fits.
+func (o *cappedOutput) write(chunk []byte) { o.buf.Write(chunk[:o.count(len(chunk))]) }
 
 // execStream answers a foreground command as server-sent events: stdout and
 // stderr as they arrive, then one result event.
@@ -218,13 +256,41 @@ func execRequest(c sandboxtoken.Claims, body execBody) (sandboxproto.Request, *a
 	if body.MaxOutputBytes > 0 {
 		req.MaxOutputBytes = body.MaxOutputBytes
 	}
+	if body.KeepAwake != nil {
+		if prob := keepAwake(c, body, &req); prob != nil {
+			return req, prob
+		}
+	}
 	switch {
-	case req.TimeoutMillis > c.ExecTimeoutMaxMillis:
+	case !req.KeepAwake && req.TimeoutMillis > c.ExecTimeoutMaxMillis:
 		return req, limitProblem("timeout_ms", c.ExecTimeoutMaxMillis, req.TimeoutMillis)
 	case req.MaxOutputBytes > c.ExecOutputMaxBytes:
 		return req, limitProblem("max_output_bytes", c.ExecOutputMaxBytes, req.MaxOutputBytes)
 	}
 	return req, nil
+}
+
+// keepAwake gives a background command its keep_awake limits: the session's
+// run limit on the plan, and the time its spend limit pays for.
+func keepAwake(c sandboxtoken.Claims, body execBody, req *sandboxproto.Request) *api.Problem {
+	if c.KeepAwakeMaxMillis <= 0 || c.HourMillicentsMax <= 0 {
+		return api.ErrSandboxUnsupported("keep_awake", "sandboxes cannot run commands with nobody connected yet")
+	}
+	if !body.Background {
+		return api.ErrValidation("keep_awake needs background: true")
+	}
+	if prob := body.KeepAwake.Validate(); prob != nil {
+		return prob
+	}
+	if body.TimeoutMillis > c.KeepAwakeMaxMillis {
+		return limitProblem("timeout_ms", c.KeepAwakeMaxMillis, body.TimeoutMillis)
+	}
+	limit := min(c.KeepAwakeMaxMillis, api.SandboxSpendMillis(body.KeepAwake.SpendLimitCents, c.HourMillicentsMax))
+	if body.TimeoutMillis > 0 {
+		limit = min(limit, body.TimeoutMillis)
+	}
+	req.KeepAwake, req.KeepAwakeQuietMillis, req.TimeoutMillis = true, body.KeepAwake.QuietMillis, limit
+	return nil
 }
 
 func execResponse(raw json.RawMessage, stdout, stderr []byte) ExecResponse {

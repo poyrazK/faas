@@ -72,16 +72,20 @@ func ObjectBucketRetryDetail(reason string) string {
 }
 
 type ObjectBucketList struct {
-	Items                  []ObjectBucket `json:"items"`
-	Enabled                bool           `json:"enabled"`
-	Regions                []string       `json:"regions"`
-	DefaultRegion          string         `json:"default_region"`
-	MaxUploadBytes         int64          `json:"max_upload_bytes"`
-	MaxBucketsPerApp       int            `json:"max_buckets_per_app"`
-	MaxSinglePutBytes      int64          `json:"max_single_put_bytes,omitempty"`
-	MaxPartBytes           int64          `json:"max_part_bytes,omitempty"`
-	TransferTimeoutSeconds int64          `json:"transfer_timeout_seconds,omitempty"`
-	UploadProfile          string         `json:"upload_profile,omitempty"`
+	Items         []ObjectBucket `json:"items"`
+	Enabled       bool           `json:"enabled"`
+	Regions       []string       `json:"regions"`
+	DefaultRegion string         `json:"default_region"`
+	// DefaultScope is where a bucket created or declared without an
+	// environment belongs: production for an app in a production release
+	// (ADR-20261223170000), else default. Empty from an older server.
+	DefaultScope           string `json:"default_scope,omitempty"`
+	MaxUploadBytes         int64  `json:"max_upload_bytes"`
+	MaxBucketsPerApp       int    `json:"max_buckets_per_app"`
+	MaxSinglePutBytes      int64  `json:"max_single_put_bytes,omitempty"`
+	MaxPartBytes           int64  `json:"max_part_bytes,omitempty"`
+	TransferTimeoutSeconds int64  `json:"transfer_timeout_seconds,omitempty"`
+	UploadProfile          string `json:"upload_profile,omitempty"`
 }
 
 // ObjectDownloadResumeRange identifies the remaining bytes of a multipart download.

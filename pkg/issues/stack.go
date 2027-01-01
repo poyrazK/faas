@@ -8,7 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-var nodeFrame = regexp.MustCompile(`^\s*at\s+(?:(.*?)\s+\()?(.+?):([0-9]+):([0-9]+)\)?$`)
+var nodeFrame = regexp.MustCompile(`^\s*at\s+(?:(.*?)\s+\(|async\s+)?(.+?):([0-9]+):([0-9]+)\)?$`)
 var pythonFrame = regexp.MustCompile(`^\s*File "([^"]+)", line ([0-9]+), in (.*)$`)
 
 // ParseStack supports the initial Node/Python capture contract. Unsupported

@@ -2,6 +2,7 @@
 package secretsync_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -38,6 +39,12 @@ type fakeHost struct {
 	shared         map[string]string
 	sharedMax      int
 	sharedRestarts int
+	// onRead runs when a request reads the source; scope is the answer for a
+	// request that names none.
+	onRead func()
+	scope  string
+	// scopeErr fails the scope lookup of a request that names none.
+	scopeErr func(context.Context) *api.Problem
 }
 
 func (h *fakeHost) Store() secretsync.Store { return h.mem }
@@ -53,9 +60,14 @@ func (h *fakeHost) LoadApp(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	return app, true
 }
-func (h *fakeHost) AppScope(_ context.Context, _ state.App, scope string) (string, *api.Problem) {
+func (h *fakeHost) AppScope(ctx context.Context, _ state.App, scope string) (string, *api.Problem) {
+	if h.scopeErr != nil {
+		if prob := h.scopeErr(ctx); prob != nil {
+			return "", prob
+		}
+	}
 	if scope == "" {
-		return "default", nil
+		return cmp.Or(h.scope, "default"), nil
 	}
 	return scope, nil
 }
@@ -85,6 +97,9 @@ func (h *fakeHost) OpenToken(ownerID string, sealed []byte) (string, error) {
 	return token, nil
 }
 func (h *fakeHost) Fetch(_ context.Context, _, _, token string) ([]secretimport.Pair, error) {
+	if h.onRead != nil {
+		h.onRead()
+	}
 	h.fetches++
 	if token != "dp.st.good" && token != "ops_good" {
 		return nil, &core.FetchError{Code: core.CodeProviderAuthFailed, Err: errors.New("refused")}
@@ -472,5 +487,26 @@ func TestRunnerSyncsASecretGroup(t *testing.T) {
 	f.tick(t)
 	if want := map[string]string{"A": "one", "HAND": "mine"}; !reflect.DeepEqual(f.host.shared, want) || !reflect.DeepEqual(f.owned(t, sync.ID), []string{"A"}) {
 		t.Fatalf("third run: shared %v owned %v", f.host.shared, f.owned(t, sync.ID))
+	}
+}
+
+// adr: 20261223170000 — a release start moves a sync without a running lease,
+// so a tick leases each sync only for its own run.
+func TestTickLeasesOneSyncAtATime(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	f.create(t, false)
+	f.create(t, false)
+	most := 0
+	f.host.onRead = func() {
+		// Whoever could still claim a due sync sees the one that waits.
+		due, err := f.host.mem.ClaimDueSecretSyncs(t.Context(), "probe", f.now, time.Nanosecond, 10)
+		if err != nil {
+			t.Error(err)
+		}
+		most = max(most, len(due))
+	}
+	f.tick(t)
+	if f.host.fetches == 0 || most != 1 {
+		t.Fatalf("%d reads; %d syncs were free during the first run, want 1", f.host.fetches, most)
 	}
 }

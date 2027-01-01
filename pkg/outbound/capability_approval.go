@@ -1,9 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
@@ -42,9 +45,12 @@ type ToolApprovalRequest struct {
 	Tool             string
 	ArgumentsSHA256  string
 	ArgumentsSummary string
-	// Reason is why the call waits: api.AgentRunApprovalReasonPolicy or
-	// AgentRunApprovalReasonTaint.
-	Reason string
+	// Reason is why the call waits: an api.AgentRunApprovalReason* value.
+	// Detail is what the rule or the limit that holds it says.
+	Reason, Detail string
+	// Approver is who may decide besides the seller: api.AgentApproverCustomer
+	// lets the run's tenant.
+	Approver string
 	// Check the current count without charging the call. A nil budget
 	// preserves the approval flow for tools without search preflight.
 	ToolCallBudget *int
@@ -97,7 +103,15 @@ func (m *CapabilityMetrics) approval(outcome string) {
 // as much of them as fits the summary bound, cut on a rune boundary.
 // Arguments that are not valid UTF-8 get no summary; the digest still names
 // them.
+//
+// Both are of the arguments as apid receives them, not as the agent wrote
+// them: the forward sends them compact (encodeRunToolCall), and apid checks
+// the approval against the digest of what arrived. A digest of the agent's
+// own bytes matched only for an agent that already wrote compact JSON, so an
+// approved call was refused. The summary is the same text, which is what
+// AgentRunArgumentsIncomplete compares the digest with.
 func approvalRequest(tool string, args []byte) ToolApprovalRequest {
+	args = forwardedArguments(args)
 	sum := sha256.Sum256(args)
 	var summary string
 	if utf8.Valid(args) {
@@ -106,16 +120,27 @@ func approvalRequest(tool string, args []byte) ToolApprovalRequest {
 	return ToolApprovalRequest{Tool: tool, ArgumentsSHA256: hex.EncodeToString(sum[:]), ArgumentsSummary: summary}
 }
 
+// forwardedArguments are args as the forward to apid carries them: without
+// insignificant whitespace. Arguments that are not JSON are refused before
+// any forward, so they keep their own bytes.
+func forwardedArguments(args []byte) []byte {
+	var out bytes.Buffer
+	if len(args) == 0 || json.Compact(&out, args) != nil {
+		return args
+	}
+	return out.Bytes()
+}
+
 // awaitApproval holds the call until the seller decides, the request
 // expires or the run goes away. It returns the approval's ID when the call
 // may run, for apid to check again, or the error result the agent sees.
-func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool, reason string, args []byte) (*mcp.CallToolResult, string, error) {
+func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun, tool string, why agenttools.CallDecision, args []byte) (*mcp.CallToolResult, string, error) {
 	store, ok := g.Store.(AgentApprovalStore)
 	if !ok {
 		return nil, "", errors.New("capability gateway: the store keeps no approvals")
 	}
 	req := approvalRequest(tool, args)
-	req.Reason = reason
+	req.Reason, req.Detail, req.Approver = why.Reason, why.Detail, cr.caps.Policy.Approver(tool)
 	began := time.Now()
 	if tool == api.AgentCapabilityWebSearch {
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
@@ -134,7 +159,7 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	if err != nil {
 		return nil, "", fmt.Errorf("capability gateway: request approval: %w", err)
 	}
-	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: reason})
+	g.note(ctx, cr.run, api.AgentRunEventApprovalRequested, runEvent{Tool: tool, ApprovalID: approval.ID, Reason: why.Reason, Detail: why.Detail})
 	closed := func(outcome string) {
 		g.Metrics.approval(outcome)
 		g.note(ctx, cr.run, api.AgentRunEventApprovalClosed, runEvent{Tool: tool, ApprovalID: approval.ID, Outcome: outcome})

@@ -300,6 +300,11 @@ func (h *Handler) admitBrowserSession(ctx context.Context, acct state.Account, o
 	if prob != nil {
 		return sb, false, prob
 	}
+	// Typed credentials (ADR-20261202083459 amendment 2) a model asked for:
+	// secret group values only, each site under an account allow rule.
+	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
+		return sb, false, prob
+	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
 	sb, existing, err := create(a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars})

@@ -68,6 +68,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
   # Required checks must also run on the queue's temporary merge ref,
   # otherwise the queue waits forever for a status that never arrives.
   merge_group:
@@ -107,6 +108,7 @@ jobs:
   # daemon-only change from paying for unrelated image builds. The always-on
   # gate below consumes these decisions.
   runtime-change:
+    if: github.event.pull_request.draft != true
     name: runtime change detection
     runs-on: ubuntu-latest
     outputs:
@@ -662,7 +664,10 @@ jobs:
       - name: Check curated wheel installer
         run: python3 images/install_execution_profile_test.py
 
+      # The same files in every image's job, and the browser tests take about
+      # 100 s, so one job checks them.
       - name: Check agent-base install script
+        if: matrix.image == 'agent-base'
         run: python3 images/agent_base_install_test.py
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -970,7 +975,7 @@ jobs:
   # report success instead of disappearing from the checks list.
   runtime-contract-gate:
     name: runtime-contract-gate
-    if: always()
+    if: github.event.pull_request.draft != true && always()
     needs: [runtime-change, runtime-source-contract, builder-base, runtime-bases, sandbox-templates, guest-init-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -39,7 +39,7 @@ func (m *management) planSandboxWorkspace(ctx context.Context, a workspacePlanAr
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.PlanSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspacePlanRequest)
+	out, err := m.edgeClient().PlanSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspacePlanRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -56,7 +56,7 @@ func (m *management) undoSandboxWorkspace(ctx context.Context, a workspaceUndoAr
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.UndoSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceUndoRequest)
+	out, err := m.edgeClient().UndoSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceUndoRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -68,7 +68,7 @@ func (m *management) applySandboxWorkspace(ctx context.Context, a workspaceApply
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.ApplySandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceApplyRequest)
+	out, err := m.edgeClient().ApplySandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceApplyRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -80,7 +80,7 @@ func (m *management) restoreSandboxWorkspaceFile(ctx context.Context, a workspac
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.RestoreSandboxWorkspaceFile(ctx, a.SandboxID, token, a.SandboxWorkspaceRestoreRequest)
+	out, err := m.edgeClient().RestoreSandboxWorkspaceFile(ctx, a.SandboxID, token, a.SandboxWorkspaceRestoreRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -92,7 +92,7 @@ func (m *management) createWorkspaceBaseline(ctx context.Context, a workspaceBas
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.CreateSandboxWorkspaceBaseline(ctx, a.SandboxID, token, a.SandboxWorkspaceBaselineRequest)
+	out, err := m.edgeClient().CreateSandboxWorkspaceBaseline(ctx, a.SandboxID, token, a.SandboxWorkspaceBaselineRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -104,6 +104,6 @@ func (m *management) diffSandboxWorkspace(ctx context.Context, a workspaceDiffAr
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.DiffSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceDiffRequest)
+	out, err := m.edgeClient().DiffSandboxWorkspace(ctx, a.SandboxID, token, a.SandboxWorkspaceDiffRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }

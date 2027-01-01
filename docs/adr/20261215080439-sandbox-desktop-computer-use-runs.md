@@ -493,3 +493,198 @@ the chain, so that turn ran as three actions instead of one.
    kind, and with it the whole action, so agentd's
    `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS` is off by default and goes on
    after every agent-run node has the release.
+
+## Amendment 6 (2026-12-24): a run notifies each time it asks
+
+1. **Each request notifies.** While a run is `acting`, `desktop_request_help`
+   notifies the account holder every time. Amendment 27 §1.3's limit of one
+   notification per `SandboxBrowserChallengeNotifyIntervalSec` left a run's
+   second request within 15 minutes waiting for a person nobody had told. A
+   run cannot flood them: it parks until the desktop is handed back, and its
+   turns are capped. The limit stays for an agent that drives the desktop
+   itself. agentd records the request before it finishes the action, so the
+   run cannot park first and fall under the limit.
+2. **A request can open a turn.** A turn whose only call is `request_help`
+   parks with an empty result list. It was stored as JSON `null`, which the
+   column refuses, so the run never reached `waiting_for_person`.
+
+## Amendment 7 (2026-12-27): a run that opens its own desktop
+
+`POST /v1/desktop-runs` takes a goal and what shapes a desktop, and answers
+the queued run. It is ADR-20261223230500 §6 for desktops.
+
+1. **One transaction.** The session is admitted as `POST /v1/sandboxes` with
+   preset `desktop` admits it, with the same plan checks, and its run is
+   queued with it: past `SandboxDesktopRunsActiveMax` neither exists. The model's
+   first turn is asked for while the desktop starts, and its actions wait for
+   the session to be ready, so a desktop that fails to start can cost one
+   model call.
+2. **The session ends with the run**, whether it succeeds, fails or is
+   cancelled: agentd closes it with outcome `run_ended`. It lives as long as
+   the plan allows unless `lifetime_s` says less, and otherwise closes when
+   idle as `gregale_desktop`'s does.
+3. **The live views stay exposed.** A browser session's live view is served
+   without a preview port; a desktop's is ports 6080 and 6081, and a run that
+   asks for help needs a person to open one. They are private, as on every
+   desktop.
+4. **Session fields.** `resolution`, `desktop_profile`, `network` (as a
+   session's, `web` by default), `locale`, `timezone`, `ram_mb`, `record`,
+   `lifetime_s`, `labels` and typed `credentials`. Brokered credentials are
+   refused, as a run cannot use one. So are the browser run's `view`,
+   `confirm`, `recipe`, `inputs` and `skip_answer`.
+5. **Switches and plans.** The `desktop-runs` capability and
+   `FAAS_SANDBOX_DESKTOP_RUNS` govern both ways to start a run. Reading and
+   cancelling use the session's run routes.
+6. **Clients.** `gregale sandbox desktop run` without a sandbox ID,
+   `gregale_start_sandbox_desktop_run` without `sandbox_id`, and
+   `client.desktopRuns` in the agents SDK.
+
+## Amendment 8 (2026-12-27): files a one-call run leaves
+
+A one-call run (amendment 7) could export a report and lose it: its desktop,
+and every file on it, is deleted when the run ends.
+
+1. **An output folder.** Before the run's first action agentd has vmmd make
+   `/workspace/outputs`, and link the desktop's `~/Downloads` to it so the
+   browser downloads there. A desktop with a saved profile keeps its own
+   Downloads folder: the link would be saved in the profile and point nowhere
+   on its next desktop. The system prompt names the folder and says that only
+   its files outlive the desktop. Runs on a caller's own session are
+   unchanged, prompt included: their files stay on the session. If the link
+   cannot be made after three tries, the run's next prompts say that downloads
+   stay in `~/Downloads`, as with a saved profile.
+2. **The run ends with its files.** When the model is done, outboundd stores
+   how the run ends in `ending` and hands it back `acting`. agentd has vmmd
+   store the folder, then ends the run with the files. So a caller that waits
+   for the end, and the `sandbox.run.finished` event, never see an ended run
+   whose files are still to come, and the desktop cannot close first. A run
+   that took no step has no files and ends at once.
+3. **An answer is never lost to a file.** If the folder cannot be stored, the
+   run ends as it was to, with `files_error`. If the desktop ends meanwhile,
+   the sweep of ended sessions does the same. A run agentd fails itself (the
+   session's action cap, nobody answering a request for help) is held the same
+   way, so it keeps its files too. A run that is cancelled, or whose desktop
+   reaches its lifetime, keeps none; what a collect had already stored for it
+   is deleted by agentd's sweep an hour later.
+4. **What is kept.** At most `SandboxDesktopRunFilesMax` regular files, of
+   `SandboxDesktopRunFilesMaxMB` together, in the order of their paths. Links,
+   empty files, unfinished downloads and names with control characters are
+   left out and counted in `files_left_out`. The guest chooses the names, so
+   the storage keys are numbers and the names live only in the run's row; the
+   size and SHA-256 are the host's own count.
+5. **Reading them.** The run lists `files`, and
+   `GET /v1/sandboxes/{id}/runs/{run_id}/files/{name}` serves one, always as
+   an attachment. agentd deletes the contents
+   `SandboxDesktopRunFilesRetentionDays` after the run ends; the run still
+   lists them.
+6. **The action.** `desktop_run_files` runs in vmmd, so the desktop image does
+   not change. It is not one of `SandboxDesktopActionKinds`: only agentd sends
+   it. It does not count toward the session's actions.
+7. **Rollout.** apid's `FAAS_SANDBOX_DESKTOP_RUN_FILES` decides as a run is
+   recorded, and is off by default. It goes on after agentd, outboundd and
+   every agent-run node's vmmd have the release. An older vmmd refuses the
+   action, and the run ends with `files_error`. A held run that an older
+   agentd sends back to the model is not claimed again, so it costs no call;
+   the sweep ends it.
+
+Agent artifacts (ADR-20261214153100) were not reused: they belong to an agent
+thread and are at most 8 MiB each. A workspace snapshot was not either: it is
+one archive for starting a session, not files to download.
+
+## Amendment 9 (2026-12-29): files a one-call run starts with
+
+A one-call run (amendment 7) could not be about a file: its desktop starts
+empty, and a caller can only add files to a session they opened themselves.
+
+1. **A workspace snapshot.** `POST /v1/desktop-runs` takes `snapshot_id`, a
+   snapshot the desktop starts with in `/workspace`. A client uploads the
+   files as one archive with the existing `POST /v1/sandbox-snapshots/source`,
+   which already checks the archive, counts it toward the account's quota and
+   answers the same snapshot for the same files. There is no new storage.
+2. **Which files.** `files` names at most `SandboxDesktopRunInputFilesMax`
+   files or folders of it. They are kept on the run (`input_files`) and named
+   in the goal's message with their full path, as a file dialog wants it.
+   Without `files` the message says only that the files are in `/workspace`.
+   A name in `outputs/` is refused: that folder is what the run leaves. A
+   snapshot that has the folder loses it on the desktop before the run starts,
+   so an earlier run's files are not taken for this one's.
+3. **Kept while used.** A snapshot expires `SandboxSnapshotRetentionDays`
+   after its upload. Each run, batch or schedule that takes one moves that to
+   the same time from now. A schedule moves it to that long after its next
+   time, whenever it is saved or due, so a monthly or yearly one keeps its
+   files between runs.
+4. **Clients.** `gregale sandbox desktop run --file PATH` takes files and
+   directories; links inside a directory are left out, as they can point
+   anywhere on the caller's computer. The MCP tool takes `files` with their
+   contents, at most `SandboxDesktopRunInlineFilesMaxBytes` together, or a
+   `snapshot_id`. The agents SDK takes `files` or `snapshot`.
+5. **Rollout.** `FAAS_SANDBOX_DESKTOP_RUN_FILES` (amendment 8) governs both
+   directions. Off, a request with `snapshot_id` is refused; it is not run
+   without its files.
+
+The upload needs an account-wide key, as it does today. A narrower key can
+start runs from a snapshot it is given.
+
+## Amendment 10 (2026-12-29): batches and schedules of desktop runs
+
+ADR-20261226110000 starts browser runs for a list of inputs and at set times.
+The same work comes up on a desktop: enter each of these invoices, export this
+report every morning.
+
+1. **The same machinery.** `/v1/desktop-run-batches` and
+   `/v1/desktop-run-schedules` take a one-call desktop run in `run` and answer
+   as the browser routes do. Their rows are in the same tables with
+   `kind = 'desktop'`, and one worker starts both. A row's own route is the
+   only one that reads, cancels or deletes it.
+2. **Inputs.** `{{name}}` is filled in the goal. Every run of a batch starts
+   with the same files, so an input names the one a run is about:
+   `Enter invoices/{{file}}`.
+3. **Shared limits.** Browser and desktop share
+   `SandboxBrowserRunSchedulesMax`, `SandboxBrowserRunItemsWaitingMax` and an
+   account's schedule names. A schedule whose name the other kind has is
+   refused with `run_schedule_name_taken`. The active-run limits stay apart.
+4. **Files left.** Each run keeps its own (amendment 8).
+   `gregale sandbox desktop batches download` saves them under the run's
+   number.
+5. **Rollout.** `FAAS_SANDBOX_DESKTOP_BATCHES` on apid, off by default, needs
+   `FAAS_SANDBOX_DESKTOP_RUNS`. It goes on only when every apid has the
+   release: an older one does not know `kind` and would start a desktop row as
+   a browser run, which fails. Switched off again, apid starts nothing more,
+   but stored batches and schedules can still be read, cancelled and deleted.
+   Waiting desktop runs then take none of the places browser runs share, and
+   end after a day.
+
+## Amendment 11 (2026-12-31): a wait before the screenshot ends when the screen is quiet
+
+On production (rc.425), 20 real tasks with `claude-sonnet-5-6` spent 491 s of
+their 1,397 s in the waits the model asks for. The recorded actions of the 19
+that passed were replayed without a model and the screen was sampled
+through each wait: of 207 waits, 169 changed nothing on the screen, and 154
+(379 s of 481 s) were the last step before a screenshot.
+
+1. **The rule.** With the switch on, a `desktop_wait` that is the last step
+   of its group ends once the screen has not changed for 0.4 s, after 0.8 s
+   at least and `wait_ms` at most. Every change counts, however small: a
+   loading page's spinner changes every 0.04 s or so and holds the wait, a
+   blinking text cursor every 0.4 to 0.5 s does not.
+2. **What it costs.** In the replay it saved 244 s of the 379 s, about a sixth
+   of the runs' time, and 17 screenshots would have differed from the ones
+   after the full wait: by the clock, the text cursor or Chromium's fading
+   "Sign in" label, never by anything of the task. A program that starts
+   slowly and shows nothing meanwhile can still be missed. The model then
+   sees the unchanged screen and waits again; a `wait` that opens a turn is
+   no step of a group and keeps its whole time. Replayed with `wait-quiet`
+   itself, 133 such waits took 124 s instead of 358 s, and every task ended
+   as it did with the full waits.
+3. **Only the last wait.** A wait between two steps keeps its time. The step
+   after it would act on a screen nobody has looked at, and those waits are
+   a fifth of the time.
+4. **Who measures.** The guest does, with `gregale-desktop wait-quiet
+   --max-ms N`: reading the screen from vmmd would be a call per sample. The
+   processor's load was tried as a second signal and dropped, because late
+   changes came while it was idle.
+5. **Rollout.** The step carries `until_quiet`. An older schedd or vmmd drops
+   the field, and an older desktop image refuses the command, and each then
+   waits the whole time, so there is no order to keep.
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS` on agentd is off by default
+   until the same tasks have been run with it.

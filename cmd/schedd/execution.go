@@ -14,6 +14,10 @@ import (
 
 const executionDispatchConcurrencyEnv = "FAAS_SCHEDD_EXECUTION_DISPATCH_CONCURRENCY"
 
+// executionStartupCPUBoostEnv set to 1 lets Runs below one CPU use one full
+// CPU while they start and shortly after (ADR-171 amendment 14).
+const executionStartupCPUBoostEnv = "FAAS_EXECUTION_STARTUP_CPU_BOOST"
+
 // executionDispatchEnabled is an exact opt-in. Execution remains disabled
 // during rollout unless an operator explicitly sets the feature gate to 1.
 func executionDispatchEnabled(value string) bool {

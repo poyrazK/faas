@@ -66,6 +66,10 @@ func (s *Store) AccountMissionTimeline(ctx context.Context, accountID, id string
 // as the root's gregale_cancel_mission would. Cancelling twice returns the
 // mission; a finished or expired mission answers ErrMissionClosed.
 func (s *Store) CancelAccountMission(ctx context.Context, accountID, id string, now time.Time) (MissionView, error) {
+	return s.closeAccountMission(ctx, accountID, id, MissionCancelled, now)
+}
+
+func (s *Store) closeAccountMission(ctx context.Context, accountID, id, want string, now time.Time) (MissionView, error) {
 	var out MissionView
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.q.LockAgentHandoffs(ctx, tx, accountID); err != nil {
@@ -78,9 +82,9 @@ func (s *Store) CancelAccountMission(ctx context.Context, accountID, id string, 
 		if err != nil {
 			return err
 		}
-		final := MissionCancelled
+		final := want
 		switch view := missionRow(m, now); {
-		case m.State == MissionCancelled:
+		case m.State == want:
 			out, err = s.missionView(ctx, tx, m, sqlc.AgentMissionThread{}, now)
 			return err
 		case m.State != MissionOpen:

@@ -132,6 +132,10 @@ type StatementInvoiceExport struct {
 	StatusSyncedAt       *time.Time
 	NextStatusSyncAt     *time.Time
 	OverdueNotifiedAt    *time.Time
+	// AmountRefundedMinor is what Stripe refunded of a paid invoice, nil
+	// until it was read; the invoice stays paid (ADR-20261224090000).
+	AmountRefundedMinor *int64
+	NextRefundCheckAt   *time.Time
 	// Attempt counts retargets after a rejection; RejectedAt is set while
 	// the provider's refusal before creating anything is the export's last
 	// outcome (ADR-20261019180000).
@@ -588,7 +592,7 @@ const statementInvoiceExportCols = `id, account_id, source_kind, statement_id, p
 	coalesce(provider_invoice_id, ''), currency, amount_minor, livemode, created_at, completed_at,
 	coalesce(payment_status, ''), amount_paid_minor, amount_remaining_minor, due_at, paid_at,
 	coalesce(hosted_invoice_url, ''), status_synced_at, next_status_sync_at, overdue_notified_at, collection, days_until_due, automatic_tax,
-	attempt, rejected_at, handoff_reserved, stripe_issue`
+	attempt, rejected_at, handoff_reserved, stripe_issue, amount_refunded_minor, next_refund_check_at`
 
 func scanStatementInvoiceExport(row pgx.Row) (StatementInvoiceExport, error) {
 	var e StatementInvoiceExport
@@ -596,7 +600,7 @@ func scanStatementInvoiceExport(row pgx.Row) (StatementInvoiceExport, error) {
 		&e.ProviderInvoiceID, &e.Currency, &e.AmountMinor, &e.Livemode, &e.CreatedAt, &e.CompletedAt,
 		&e.PaymentStatus, &e.AmountPaidMinor, &e.AmountRemainingMinor, &e.DueAt, &e.PaidAt,
 		&e.HostedInvoiceURL, &e.StatusSyncedAt, &e.NextStatusSyncAt, &e.OverdueNotifiedAt, &e.Collection, &e.DaysUntilDue, &e.AutomaticTax,
-		&e.Attempt, &e.RejectedAt, &e.HandoffReserved, &e.StripeIssue)
+		&e.Attempt, &e.RejectedAt, &e.HandoffReserved, &e.StripeIssue, &e.AmountRefundedMinor, &e.NextRefundCheckAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StatementInvoiceExport{}, ErrNotFound
 	}

@@ -176,6 +176,7 @@ var toolsetOf = map[string]string{
 	"gregale_get_health":                        ToolsetCore,
 	"gregale_search_docs":                       ToolsetCore,
 	"gregale_get_docs_page":                     ToolsetCore,
+	reportDocsProblemTool:                       ToolsetCore,
 	"gregale_list_error_groups":                 ToolsetCore,
 	"gregale_get_request_evidence":              ToolsetCore,
 	"gregale_plan_local_deploy":                 ToolsetCore,
@@ -221,6 +222,12 @@ var toolsetOf = map[string]string{
 	"gregale_list_flag_experiments":       ToolsetRelease,
 	"gregale_get_flag_experiment_results": ToolsetRelease,
 	"gregale_list_flags":                  ToolsetRelease,
+	aiGatewayTool:                         ToolsetRelease,
+	aiComparisonTool:                      ToolsetRelease,
+	planAIComparisonTool:                  ToolsetRelease,
+	aiTaskCanariesTool:                    ToolsetRelease,
+	planAITaskCanaryTool:                  ToolsetRelease,
+	aiTaskStudiesTool:                     ToolsetRelease,
 	"gregale_plan_flag_change":            ToolsetRelease,
 	"gregale_plan_flag_rollback":          ToolsetRelease,
 	"gregale_apply_flag_change":           ToolsetRelease,
@@ -428,6 +435,9 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore
 	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback", "gregale_get_logs":
 		return selected == ToolsetDiagnose
+	case "gregale_get_secret_request":
+		// It follows the page on which the owner enters an agent's model key.
+		return selected == ToolsetWebAgents
 	case "gregale_apply_operation":
 		return selected == ToolsetProvision
 	case "gregale_apply_reviewed_change":
@@ -455,10 +465,10 @@ func ParseToolsets(spec string) ([]string, error) {
 		switch name = strings.TrimSpace(name); name {
 		case ToolsetAll:
 			all = true
-		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools:
+		case ToolsetCore, ToolsetRelease, ToolsetDiagnose, ToolsetProvision, ToolsetOperate, ToolsetExecute, ToolsetBuildTools, ToolsetRegistry, ToolsetInvoke, ToolsetSandbox, ToolsetSandboxTools, ToolsetMissions, ToolsetWebAgents:
 			seen[name] = true
 		default:
-			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools or all", name)
+			return nil, fmt.Errorf("unknown toolset %q; use core, release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox, sandbox-tools, missions, web-agents or all", name)
 		}
 	}
 	if all {

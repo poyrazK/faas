@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/executioncontract"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/executionproto"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
 // VmmdExecutionTransport is the small surface implemented by
@@ -65,7 +66,7 @@ func newRoutedVmmdExecutionBackend(router RoutedExecutionVMM, decoder executionP
 			return nil, errors.New("sched: vmmd returned an unexpected execution instance")
 		}
 		return &routedVmmdExecutionTransport{
-			router: router, nodeID: request.NodeID, instance: outcome.Instance,
+			router: router, nodeID: request.NodeID, instance: outcome.Instance, method: outcome.Method,
 			outboundIntegrationIDs: append([]string(nil), request.OutboundIntegrationIDs...),
 		}, nil
 	}, decoder)
@@ -75,10 +76,15 @@ type routedVmmdExecutionTransport struct {
 	router   RoutedExecutionVMM
 	nodeID   string
 	instance string
+	// method is how vmmd says the VM came up; a refused or failed template
+	// reads WakeColdBoot.
+	method fcvm.WakeMethod
 	// outboundIntegrationIDs is the immutable host-side restore grant. It
 	// selects the full-duplex broker RPC but is never copied into the guest.
 	outboundIntegrationIDs []string
 }
+
+func (t *routedVmmdExecutionTransport) coldBooted() bool { return t.method == fcvm.WakeColdBoot }
 
 func (t *routedVmmdExecutionTransport) Execute(ctx context.Context, req executionproto.Request) (executionproto.Result, error) {
 	return t.router.ExecuteExecution(ctx, t.nodeID, t.instance, req)
@@ -193,6 +199,13 @@ type vmmdExecutionSession struct {
 
 	destroyMu sync.Mutex
 	destroyed bool
+}
+
+// coldBooted reports that vmmd cold booted the guest, whatever the request
+// attached.
+func (s *vmmdExecutionSession) coldBooted() bool {
+	reporter, ok := s.transport.(coldBootReporter)
+	return ok && reporter.coldBooted()
 }
 
 type streamingVmmdExecutionTransport interface {
@@ -363,6 +376,11 @@ func outcomeFromProtocolResult(result executionproto.Result) ExecutionOutcome {
 		if result.FailureCode == "artifact_invalid" {
 			outcome.FailureCode = "artifact_invalid"
 			outcome.FailureMessage = "a requested output file is missing or invalid"
+			return outcome
+		}
+		if result.FailureCode == executionproto.FailureDiskFull {
+			outcome.FailureCode = executionproto.FailureDiskFull
+			outcome.FailureMessage = executionproto.DiskFullMessage
 			return outcome
 		}
 		outcome.FailureCode = "guest_error"

@@ -134,10 +134,12 @@ func cmdAlertAdd(args []string) int {
 	customMetric := fs.String("custom-metric", "", "pushed custom metric name — required iff --metric=custom_metric")
 	jobName := fs.String("job", "", "with --metric job_failures: count only this job's failed runs")
 	cronID := fs.String("cron", "", "with --metric cron_missed_runs, or failed_invocations --failure-source cron: watch only this cron (cron id)")
+	agentName := fs.String("agent", "", "with an agent_* --metric: watch only this agent")
+	scoreName := fs.String("score", "", "with --metric agent_run_score_avg: average only this score")
 	var metricLabels multiFlag
 	fs.Var(&metricLabels, "metric-label", "with --custom-metric: watch the series with this label, key=value (repeatable)")
-	sloID := fs.String("slo", "", "SLO id — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
-	syntheticCheck := fs.String("synthetic-check", "", "synthetic check id — required iff --metric is synthetic_check_*")
+	sloID := fs.String("slo", "", "SLO id or name — required iff --metric is slo_budget_burn or slo_budget_remaining_pct")
+	syntheticCheck := fs.String("synthetic-check", "", "synthetic check id or name — required iff --metric is synthetic_check_*")
 	logQuery := fs.String("log-query", "", "log search filters, e.g. 'level=error&q=timeout' — with --metric log_search_matches")
 	savedSearch := fs.String("saved-search", "", "copy a saved log search's filters — with --metric log_search_matches")
 	action := fs.String(flagNameAction, "", "action (webhook|rollback|demote|promote; defaults to webhook)")
@@ -159,6 +161,8 @@ func cmdAlertAdd(args []string) int {
 	if err := resolveAlertSecret(webhookSecret, *webhookSecretStdin); err != nil {
 		return printErr("Invalid webhook secret input", err)
 	}
+	warnShortAlertSecret(*webhookSecret)
+
 	if code, ok := requireAlertCreateFlags(slug, name, metric, comparison, windowSpec, webhookURL, webhookSecret, threshold, cooldown, len(channels) > 0); !ok {
 		return code
 	}
@@ -202,6 +206,9 @@ func cmdAlertAdd(args []string) int {
 	if err != nil {
 		return printErr("Saved log search unavailable", err)
 	}
+	if err := resolveAlertSubjects(client, *slug, sloID, syntheticCheck); err != nil {
+		return printErr("Could not create alert rule", err)
+	}
 	resp, err := client.CreateAlertRuleInEnvironment(context.Background(), *slug, *environment, api.CreateAlertRuleRequest{
 		MCPReadinessScope: *readinessScope, Name: *name,
 		Enabled:                         enabled,
@@ -214,6 +221,8 @@ func cmdAlertAdd(args []string) int {
 		FailureSource:                   *failureSource,
 		JobName:                         *jobName,
 		CronID:                          *cronID,
+		AgentName:                       *agentName,
+		AgentScoreName:                  *scoreName,
 		ChannelIDs:                      channels,
 		CustomMetricName:                *customMetric,
 		CustomMetricLabels:              labels,
@@ -235,6 +244,19 @@ func cmdAlertAdd(args []string) int {
 	}
 	PrintOK(osStdout, "Alert rule %s created for app %s.", resp.ID, *slug)
 	return 0
+}
+
+// resolveAlertSubjects replaces an SLO or check name with its id.
+func resolveAlertSubjects(client *api.Client, slug string, sloID, checkID *string) (err error) {
+	if *sloID != "" {
+		if *sloID, err = resolveSLORef(context.Background(), client, slug, *sloID); err != nil {
+			return err
+		}
+	}
+	if *checkID != "" {
+		*checkID, err = resolveSyntheticCheckRef(context.Background(), client, slug, *checkID)
+	}
+	return err
 }
 
 // requireAlertCreateFlags validates the presence + range of the
@@ -277,7 +299,7 @@ func requireAlertCreateFlags(slug, name, metric, comparison, windowSpec, webhook
 			missing = append(missing, "--webhook-url with --webhook-secret, or --channel")
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "missing: %s\n", strings.Join(missing, ", "))
-		PrintUsage(os.Stderr, "usage: gregale alert create [--app <slug>] --name <text> --metric <v> --comparison <op> --threshold <num> --window-spec <w> (--webhook-url <url> (--webhook-secret-stdin|--webhook-secret <s>) | --channel <id>...) [--failure-source <s>] [--job <name>] [--cron <id>] [--action <webhook|rollback|demote|promote>] [--cooldown-minutes N] [--enabled=false]", "alerts")
+		PrintUsage(os.Stderr, "usage: gregale alert create [--app <slug>] --name <text> --metric <v> --comparison <op> --threshold <num> --window-spec <w> (--webhook-url <url> (--webhook-secret-stdin|--webhook-secret <s>) | --channel <id>...) [--failure-source <s>] [--job <name>] [--cron <id>] [--agent <name>] [--action <webhook|rollback|demote|promote>] [--cooldown-minutes N] [--enabled=false]", "alerts")
 		return 1, false
 	}
 	if *cooldown < api.AlertRuleCooldownMinMinutes || *cooldown > api.AlertRuleCooldownMaxMinutes {
@@ -367,6 +389,12 @@ func cmdAlertInfo(args []string) int {
 	}
 	if resp.CronID != "" {
 		_, _ = fmt.Fprintf(osStdout, "cron:         %s\n", resp.CronID)
+	}
+	if resp.AgentName != "" {
+		_, _ = fmt.Fprintf(osStdout, "agent:        %s\n", resp.AgentName)
+	}
+	if resp.AgentScoreName != "" {
+		_, _ = fmt.Fprintf(osStdout, "score:        %s\n", resp.AgentScoreName)
 	}
 	if len(resp.ChannelIDs) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "channels:     %s\n", strings.Join(resp.ChannelIDs, ", "))
@@ -530,6 +558,8 @@ func cmdAlertUpdate(args []string) int {
 	notifyResolved := fs.Bool(flagNameNotifyResolved, false, "send the webhook alert.resolved events (--notify-resolved=false turns them off)")
 	jobName := fs.String("job", "", "job_failures: count only this job's failed runs (--job= clears)")
 	cronID := fs.String("cron", "", "cron_missed_runs, or failed_invocations with failure source cron: watch only this cron (--cron= clears)")
+	agentName := fs.String("agent", "", "agent_* rule: watch only this agent (--agent= clears)")
+	scoreName := fs.String("score", "", "agent_run_score_avg rule: average only this score (--score= clears)")
 	// `alerts info|deliveries|rm <id> --app X` take the id first; update
 	// stopped parsing at it and never saw --app (production-us hunt #4).
 	if err := parseInterspersed(fs, args); err != nil {
@@ -557,7 +587,7 @@ func cmdAlertUpdate(args []string) int {
 
 	fillLinkedApp(slug)
 	if *slug == "" || fs.NArg() != 1 {
-		PrintUsage(os.Stderr, "usage: gregale alert update [--app <slug>] [--name <text>] [--enabled=false] [--metric <v>] [--comparison <op>] [--threshold <num>] [--window-spec <w>] [--action <webhook|rollback|demote|promote>] [--webhook-url <url>] [--webhook-secret-stdin|--webhook-secret <s>] [--cooldown-minutes N] [--job <name>] [--cron <id>] <alert-id>", "alerts")
+		PrintUsage(os.Stderr, "usage: gregale alert update [--app <slug>] [--name <text>] [--enabled=false] [--metric <v>] [--comparison <op>] [--threshold <num>] [--window-spec <w>] [--action <webhook|rollback|demote|promote>] [--webhook-url <url>] [--webhook-secret-stdin|--webhook-secret <s>] [--cooldown-minutes N] [--job <name>] [--cron <id>] [--agent <name>] [--score <name>] <alert-id>", "alerts")
 		return 1
 	}
 	if *webhookSecretStdin || *webhookSecret != "" {
@@ -581,7 +611,7 @@ func cmdAlertUpdate(args []string) int {
 	cooldownSet := false
 	postWindowSet := false
 	notifyResolvedSet := false
-	jobSet, cronSet := false, false
+	jobSet, cronSet, agentSet, scoreSet := false, false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case flagNameEnabled:
@@ -596,6 +626,10 @@ func cmdAlertUpdate(args []string) int {
 			jobSet = true
 		case "cron":
 			cronSet = true
+		case "agent":
+			agentSet = true
+		case "score":
+			scoreSet = true
 		}
 	})
 	req := api.UpdateAlertRuleRequest{
@@ -613,6 +647,12 @@ func cmdAlertUpdate(args []string) int {
 	}
 	if cronSet {
 		req.CronID = cronID
+	}
+	if agentSet {
+		req.AgentName = agentName
+	}
+	if scoreSet {
+		req.AgentScoreName = scoreName
 	}
 	if postWindowSet {
 		seconds, err := alertRollbackWindowSeconds(*postWindow)
@@ -673,6 +713,16 @@ func validateAlertUpdateFlags(metric, comparison, windowSpec, action *string, th
 		return printErr("Invalid cooldown", fmt.Errorf("--cooldown-minutes %d outside [%d,%d]", *cooldown, api.AlertRuleCooldownMinMinutes, api.AlertRuleCooldownMaxMinutes)) == 0
 	}
 	return true
+}
+
+// alertSecretWarnBytes is the length under which a signing secret is easy to
+// guess. The server accepts shorter ones, so the CLI only says so.
+const alertSecretWarnBytes = 16
+
+func warnShortAlertSecret(secret string) {
+	if secret != "" && len(secret) < alertSecretWarnBytes {
+		PrintWarn(osStderr, "The webhook secret has %d characters; anyone who guesses it can forge alerts. Use at least %d random characters.", len(secret), alertSecretWarnBytes)
+	}
 }
 
 func resolveAlertSecret(secret *string, fromStdin bool) error {
@@ -776,6 +826,7 @@ func cmdAlertRotateSecret(args []string) int {
 	if secret == "" {
 		return printErr("Missing secret", fmt.Errorf("stdin did not contain a secret"))
 	}
+	warnShortAlertSecret(secret)
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)

@@ -263,7 +263,7 @@ type resourceAdoptionNetwork struct {
 	// set and policy are not rebuilt.
 	EnvironmentBranchContained bool `json:"environment_branch_contained,omitempty"`
 	// EgressCircuits: the guest's netns carries ADR-570 egress-circuit sets.
-	// Adoption refuses such a guest: its circuit registration is not rebuilt.
+	// Adoption registers them again and applies the current policy.
 	EgressCircuits bool `json:"egress_circuits,omitempty"`
 	// IPv6: the netns and guest carry the IPv6 egress link and NAT66
 	// (ADR-20261213134629). A policy rebuild after adoption keeps them.

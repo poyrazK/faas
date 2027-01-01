@@ -1,0 +1,96 @@
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a running daemon without a scrape job warns; scraped, down and stopped ones do not
+    interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="127.0.0.1:9100"}'
+        values: '1x20'
+      # Running with no job.
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-agentd.service",state="active",type="simple"}'
+        values: '1x20'
+      # Units whose name differs from their job, both scraped.
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-gatewayd-public.service",state="active",type="notify"}'
+        values: '1x20'
+      - series: 'up{job="gatewayd",instance="127.0.0.1:9092"}'
+        values: '1x20'
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-mcp-bridge.service",state="active",type="simple"}'
+        values: '1x20'
+      - series: 'up{job="mcp-bridged",instance="127.0.0.1:9110"}'
+        values: '1x20'
+      # Has a job but does not answer: FaasDaemonDown's case.
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-meterd.service",state="active",type="notify"}'
+        values: '1x20'
+      - series: 'up{job="meterd",instance="127.0.0.1:9106"}'
+        values: '0x20'
+      # Installed but off.
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-neond.service",state="active",type="simple"}'
+        values: '0x20'
+      # No metrics endpoint.
+      - series: 'node_systemd_unit_state{job="node",instance="127.0.0.1:9100",name="faas-signd.service",state="active",type="simple"}'
+        values: '1x20'
+      # A compute node's schedd is discovered under another job.
+      - series: 'node_systemd_unit_state{job="node-compute",instance="10.20.0.2:9100",name="faas-schedd.service",state="active",type="notify"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FaasDaemonNotScraped
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: FaasDaemonNotScraped
+        exp_alerts:
+          - exp_labels:
+              job: agentd
+              name: faas-agentd.service
+              severity: warn
+              component: prometheus
+              family: daemon_not_scraped
+            exp_annotations:
+              summary: "Prometheus has no scrape job for agentd"
+              description: "agentd should be scraped on the control plane, but Prometheus has had no target for it for 10m. Its metrics are missing and its alerts cannot fire. Compare /etc/prometheus/prometheus.yml with prom_targets; the job's enabled variable was probably unset when the file was rendered."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonNotScraped.md"
+
+  - name: node_exporter without a job warns, since the other daemons cannot be checked
+    interval: 1m
+    input_series:
+      - series: 'up{job="apid",instance="127.0.0.1:9101"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: FaasDaemonNotScraped
+        exp_alerts:
+          - exp_labels:
+              job: node
+              severity: warn
+              component: prometheus
+              family: daemon_not_scraped
+            exp_annotations:
+              summary: "Prometheus has no scrape job for node"
+              description: "node should be scraped on the control plane, but Prometheus has had no target for it for 10m. Its metrics are missing and its alerts cannot fire. Compare /etc/prometheus/prometheus.yml with prom_targets; the job's enabled variable was probably unset when the file was rendered."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonNotScraped.md"
+
+  - name: agentd down warns after 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="agentd",instance="127.0.0.1:9109"}'
+        values: '1x3 0x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: FaasAgentdDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FaasAgentdDown
+        exp_alerts:
+          - exp_labels:
+              job: agentd
+              instance: 127.0.0.1:9109
+              severity: warn
+              component: agentd
+              family: agentd
+            exp_annotations:
+              summary: "agentd is down"
+              description: "Prometheus has not scraped agentd for 5m, so agent runs and sandboxes do not start. Check systemctl status faas-agentd and its journal."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonDown.md"

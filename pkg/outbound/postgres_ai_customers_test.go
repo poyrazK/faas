@@ -139,6 +139,20 @@ func TestPostgresAICustomerUsage(t *testing.T) {
 		offer.ID, acme.ID).Scan(&logged); err != nil || logged != 3 {
 		t.Fatalf("request log tenant rows = %d, %v", logged, err)
 	}
+	// adr: 20261222164500 — an agent run's call counts toward the
+	// customer's day, but not toward the minute rows statements bill.
+	if _, err := backend.RecordAIUsageAlerts(ctx, outbound.AIUsageRecord{IntegrationID: offer.ID, Caller: outbound.AIUsageCallerRuns,
+		Outcome: outbound.AIUsageOutcomeKnown, PlatformTenantID: acme.ID, AgentRun: true, CostMillicents: 100,
+		Usage: outbound.AIUsage{Model: "gpt-4o", Known: true, InputTokens: 1000, OutputTokens: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	var dayCost, minuteCost int64
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT sum(cost_millicents) FROM outbound_ai_customer_usage_daily WHERE integration_id = $1 AND platform_tenant_id = $2)::bigint,
+		       (SELECT sum(cost_millicents) FROM platform_tenant_ai_usage_minutes WHERE integration_id = $1 AND platform_tenant_id = $2)::bigint`,
+		offer.ID, acme.ID).Scan(&dayCost, &minuteCost); err != nil || dayCost != 111 || minuteCost != 11 {
+		t.Fatalf("after a run's call: day %d, minutes %d, %v", dayCost, minuteCost, err)
+	}
 	if _, err := backend.PruneAIUsage(ctx); err != nil {
 		t.Fatal(err)
 	}

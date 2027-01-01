@@ -22,7 +22,10 @@ import (
 // OutboundAIQualityToolArgumentsMaxBytes, to check that they parse
 // (ADR 20261021171712); longer arguments are not checked.
 type aiToolCall struct {
-	name     string
+	name string
+	// id is the provider's ID of the call, which its result names later. An
+	// agent run's timeline links the two (ADR-20261222121500 amendment 2).
+	id       string
 	args     hash.Hash
 	raw      []byte
 	overflow bool
@@ -89,6 +92,19 @@ func (t *aiToolCalls) fragment(key, name string, args []byte) {
 	if call, _ := t.call(key, name); call != nil {
 		call.write(args)
 	}
+}
+
+// identify keeps the provider's ID of the call with the key.
+func (t *aiToolCalls) identify(key, id string) {
+	if call := t.byKey[key]; call != nil && call.id == "" {
+		call.id = sanitizeAIToolCallID(id)
+	}
+}
+
+// sanitizeAIToolCallID bounds a provider's call ID as a tool name is bounded.
+func sanitizeAIToolCallID(id string) string {
+	id = plainJSON(sanitizeAIToolName(id))
+	return id[:min(len(id), runToolCallIDMaxBytes)]
 }
 
 // names lists the named calls in the order they were requested.
@@ -178,7 +194,9 @@ func (o *aiUsageObserver) noteToolCalls(envelope aiEnvelope) {
 			Name string `json:"name"`
 		}
 		if json.Unmarshal(envelope.ContentBlock, &block) == nil && block.Type == "tool_use" {
-			tools.fragment("anthropic:"+strconv.Itoa(index), block.Name, nil)
+			key := "anthropic:" + strconv.Itoa(index)
+			tools.fragment(key, block.Name, nil)
+			tools.identify(key, block.ID)
 		}
 	}
 	if bytes.Contains(envelope.Delta, toolMarkerPartial) && indexed {
@@ -243,6 +261,7 @@ func noteChatToolCalls(tools *aiToolCalls, raw json.RawMessage) {
 					key = "chat:" + strconv.Itoa(choice.Index) + ":" + strconv.Itoa(position)
 				}
 				tools.complete(key, call.Function.Name, []byte(call.Function.Arguments))
+				tools.identify(key, call.ID)
 			}
 		}
 		if choice.Delta != nil {
@@ -251,8 +270,9 @@ func noteChatToolCalls(tools *aiToolCalls, raw json.RawMessage) {
 				if call.Index != nil {
 					index = *call.Index
 				}
-				tools.fragment("chat:"+strconv.Itoa(choice.Index)+":"+strconv.Itoa(index), call.Function.Name,
-					[]byte(call.Function.Arguments))
+				key := "chat:" + strconv.Itoa(choice.Index) + ":" + strconv.Itoa(index)
+				tools.fragment(key, call.Function.Name, []byte(call.Function.Arguments))
+				tools.identify(key, call.ID)
 			}
 		}
 	}
@@ -283,6 +303,7 @@ func noteAnthropicToolUses(tools *aiToolCalls, raw json.RawMessage) {
 	for _, block := range blocks {
 		if block.Type == "tool_use" {
 			tools.complete(block.ID, block.Name, block.Input)
+			tools.identify(block.ID, block.ID)
 		}
 	}
 }
@@ -308,6 +329,7 @@ func noteGeminiFunctionCalls(tools *aiToolCalls, raw json.RawMessage) {
 		for _, part := range candidate.Content.Parts {
 			if call := part.FunctionCall; call != nil {
 				tools.complete(call.ID, call.Name, call.Args)
+				tools.identify(call.ID, call.ID)
 			}
 		}
 	}
@@ -346,6 +368,7 @@ func noteOutputToolCalls(tools *aiToolCalls, raw json.RawMessage) {
 	for _, block := range output.Message.Content {
 		if use := block.ToolUse; use != nil {
 			tools.complete(use.ToolUseID, use.Name, use.Input)
+			tools.identify(use.ToolUseID, use.ToolUseID)
 		}
 	}
 }
@@ -369,6 +392,7 @@ func noteResponsesItem(tools *aiToolCalls, raw json.RawMessage) {
 		key = item.ID
 	}
 	tools.complete(key, item.Name, []byte(item.Arguments+item.Input))
+	tools.identify(key, key)
 }
 
 // noteBedrockStreamToolUse reads a Bedrock ConverseStream tool use: its
@@ -378,11 +402,13 @@ func noteBedrockStreamToolUse(tools *aiToolCalls, index int, start, delta json.R
 	if bytes.Contains(start, toolMarkerBedrock) {
 		var block struct {
 			ToolUse *struct {
-				Name string `json:"name"`
+				ToolUseID string `json:"toolUseId"`
+				Name      string `json:"name"`
 			} `json:"toolUse"`
 		}
 		if json.Unmarshal(start, &block) == nil && block.ToolUse != nil {
 			tools.fragment(key, block.ToolUse.Name, nil)
+			tools.identify(key, block.ToolUse.ToolUseID)
 		}
 	}
 	if bytes.Contains(delta, toolMarkerBedrock) {

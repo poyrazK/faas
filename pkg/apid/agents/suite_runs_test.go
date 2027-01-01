@@ -38,3 +38,17 @@ func TestStartSuiteRunLimits(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261224162000 — a trial measures one run, so a version that fans out
+// does not for it.
+func TestSuiteRunsDoNotFanOut(t *testing.T) {
+	store := &fakeStore{}
+	h := newHandler(store)
+	h.RunContextsEnabled = func(state.Account) bool { return true }
+	if _, err := h.StartSuiteRun(context.Background(), state.Account{ID: "acct", Plan: api.PlanPro}, "triage", "fix it", "suite-1234abcd-live", "run-key"); err != nil {
+		t.Fatal(err)
+	}
+	if f := store.admission.Fanout; f == nil || f.Count != 1 {
+		t.Fatalf("admitted with fan-out %+v", f)
+	}
+}

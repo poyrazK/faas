@@ -14,6 +14,9 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // The input drive (ADR-20261027090010 §3) is a raw, read-only block device: one
@@ -45,6 +48,39 @@ var (
 	ErrCheckoutTooLarge = errors.New("agentrunproto: checkout exceeds the run's limits")
 )
 
+// CheckoutTooLargeError says how large a refused checkout is and what a run
+// takes. It matches ErrCheckoutTooLarge.
+type CheckoutTooLargeError struct {
+	// Bytes and Entries are what the archive unpacks to; with More set,
+	// counting stopped there and it is larger.
+	Bytes      int64
+	Entries    int
+	More       bool
+	MaxBytes   int64
+	MaxEntries int
+	// DiskFull means the run's disk had no room, although the archive may be
+	// within the limits.
+	DiskFull bool
+}
+
+func (e *CheckoutTooLargeError) Error() string {
+	over := ""
+	if e.More {
+		over = "over "
+	}
+	size := fmt.Sprintf("it has %s%d MiB in %s%d files and directories", over, mebibytes(e.Bytes), over, e.Entries)
+	limit := fmt.Sprintf("a run takes at most %d MiB in %d", mebibytes(e.MaxBytes), e.MaxEntries)
+	if e.DiskFull {
+		return "the run's disk is full: " + size + "; " + limit
+	}
+	return size + "; " + limit
+}
+
+func (e *CheckoutTooLargeError) Unwrap() error { return ErrCheckoutTooLarge }
+
+// mebibytes rounds up, so a size just over a limit never reads as equal.
+func mebibytes(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
+
 // Checkout names the archive on the run's input drive and bounds what
 // guest-init unpacks from it.
 type Checkout struct {
@@ -52,12 +88,27 @@ type Checkout struct {
 	Bytes             int64  `json:"bytes"`
 	MaxExtractedBytes int64  `json:"max_extracted_bytes"`
 	MaxEntries        int    `json:"max_entries"`
+	// Layers is how many workspace archives follow one another, each applied
+	// over the ones before (ADR-20261224211500). Zero: one.
+	Layers int `json:"layers,omitempty"`
+	// CheckoutBytes is set for workspace archives that hold only what changed
+	// since a checkout: the first that many bytes are the commit's archive.
+	CheckoutBytes int64 `json:"checkout_bytes,omitempty"`
+	// KeepTimes has files unpacked with the times in the commit's archive, so
+	// that they are the same each time.
+	KeepTimes bool `json:"-"`
 }
 
 // Validate checks the request's checkout before anything reads the drive.
 func (c Checkout) Validate() error {
 	if raw, err := hex.DecodeString(c.SHA256); err != nil || len(raw) != sha256.Size || c.SHA256 != strings.ToLower(c.SHA256) {
 		return fmt.Errorf("%w: checkout sha256 is not a lowercase hex digest", ErrInvalidRequest)
+	}
+	if c.Layers < 0 || c.Layers > api.AgentRunCheckpointsMax+1 {
+		return fmt.Errorf("%w: too many workspace archives", ErrInvalidRequest)
+	}
+	if c.CheckoutBytes < 0 || c.CheckoutBytes >= max(c.Bytes, 1) {
+		return fmt.Errorf("%w: the checkout leaves no workspace archive", ErrInvalidRequest)
 	}
 	if c.Bytes < 1 || c.MaxExtractedBytes < 1 || c.MaxEntries < 1 {
 		return fmt.Errorf("%w: checkout sizes must be positive", ErrInvalidRequest)
@@ -69,6 +120,13 @@ func (c Checkout) Validate() error {
 // given archive digest.
 func InputImageKey(accountID, digest string) string {
 	return InputKeyPrefix + "images/" + accountID + "/" + digest + ".img"
+}
+
+// CommitMarkKey is the storage key of the object that says an account's input
+// image with this digest is a commit's archive. An uploaded archive with the
+// same bytes shares the image, whose owner must not delete it while marked.
+func CommitMarkKey(accountID, digest string) string {
+	return InputKeyPrefix + "commits/" + accountID + "/" + digest
 }
 
 // ValidInputKey reports whether key names one of the account's input images
@@ -156,6 +214,12 @@ func OpenInputArchive(drive io.ReaderAt, c Checkout) (io.Reader, error) {
 // and the entry count and unpacked bytes are bounded. Directories, regular
 // files and symlinks are kept; anything else is skipped.
 func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
+	return ExtractCheckoutWithBaseline(archive, dir, c, nil)
+}
+
+// ExtractCheckoutWithBaseline is ExtractCheckout, and adds the version of
+// each file it writes to base.
+func ExtractCheckoutWithBaseline(archive io.Reader, dir string, c Checkout, base CheckoutBaseline) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("agentrunproto: create checkout dir: %w", err)
 	}
@@ -172,6 +236,7 @@ func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
 	tr := tar.NewReader(gz)
 	var entries int
 	var total int64
+	tooLarge := func(diskFull bool) error { return measureCheckout(tr, entries, total, c, diskFull) }
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -184,14 +249,48 @@ func ExtractCheckout(archive io.Reader, dir string, c Checkout) error {
 			continue
 		}
 		if entries++; entries > c.MaxEntries {
-			return fmt.Errorf("%w: more than %d entries", ErrCheckoutTooLarge, c.MaxEntries)
+			if hdr.Typeflag == tar.TypeReg {
+				total += max(hdr.Size, 0)
+			}
+			return tooLarge(false)
 		}
 		name, ok := checkoutPath(hdr.Name)
 		if !ok {
 			continue
 		}
-		if err := extractEntry(root, tr, hdr, name, &total, c.MaxExtractedBytes); err != nil {
+		if err := extractEntry(root, tr, hdr, name, &total, c, base); err != nil {
+			if full := errors.Is(err, syscall.ENOSPC); full || errors.Is(err, ErrCheckoutTooLarge) {
+				return tooLarge(full)
+			}
 			return err
+		}
+	}
+}
+
+// checkoutMeasureFactor is how many times its limits a refused checkout is
+// counted up to, so a hostile archive cannot keep the guest counting.
+const checkoutMeasureFactor = 4
+
+// measureCheckout counts the rest of a refused checkout without writing it,
+// so its owner learns how much too large it is.
+func measureCheckout(tr *tar.Reader, entries int, total int64, c Checkout, diskFull bool) error {
+	e := &CheckoutTooLargeError{Bytes: total, Entries: entries, MaxBytes: c.MaxExtractedBytes, MaxEntries: c.MaxEntries, DiskFull: diskFull}
+	for {
+		if e.Bytes/checkoutMeasureFactor > c.MaxExtractedBytes || e.Entries/checkoutMeasureFactor > c.MaxEntries {
+			e.More = true
+			return e
+		}
+		hdr, err := tr.Next()
+		if err != nil {
+			e.More = !errors.Is(err, io.EOF)
+			return e
+		}
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		e.Entries++
+		if hdr.Typeflag == tar.TypeReg {
+			e.Bytes += max(hdr.Size, 0)
 		}
 	}
 }
@@ -211,37 +310,51 @@ func checkoutPath(name string) (string, bool) {
 	return rest, true
 }
 
-func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, maxBytes int64) error {
+func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, c Checkout, base CheckoutBaseline) error {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		if err := root.MkdirAll(name, 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir %s: %w", name, err)
 		}
 	case tar.TypeReg:
-		if *total += hdr.Size; hdr.Size < 0 || *total > maxBytes {
-			return fmt.Errorf("%w: more than %d bytes", ErrCheckoutTooLarge, maxBytes)
+		if *total += hdr.Size; hdr.Size < 0 || *total > c.MaxExtractedBytes {
+			return ErrCheckoutTooLarge
 		}
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir for %s: %w", name, err)
 		}
-		mode := fs.FileMode(0o644)
+		mode, kind := fs.FileMode(0o644), ModeFile
 		if hdr.Mode&0o111 != 0 {
-			mode = 0o755
+			mode, kind = 0o755, ModeExecutable
 		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
 			return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
 		}
-		_, copyErr := io.CopyN(f, tr, hdr.Size)
+		var dst io.Writer = f
+		sum := sha256.New()
+		if base != nil {
+			dst = io.MultiWriter(f, sum)
+		}
+		_, copyErr := io.CopyN(dst, tr, hdr.Size)
 		if err := errors.Join(copyErr, f.Close()); err != nil {
 			return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
 		}
+		if c.KeepTimes && !hdr.ModTime.IsZero() {
+			if err := root.Chtimes(name, hdr.ModTime, hdr.ModTime); err != nil {
+				return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
+			}
+		}
+		base.add(name, kind, sum.Sum(nil))
 	case tar.TypeSymlink:
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir for %s: %w", name, err)
 		}
 		if err := root.Symlink(hdr.Linkname, name); err != nil {
 			return fmt.Errorf("agentrunproto: checkout symlink %s: %w", name, err)
+		}
+		if base != nil {
+			base.addSymlink(name, hdr.Linkname)
 		}
 	}
 	return nil

@@ -37,6 +37,8 @@ func (v *persistVmmd) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// ADR-20261117091026 §4: so is the domain log.
 	_ = stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_WebDomains{WebDomains: &vmmdpb.RunSandboxWebDomains{
 		Domains: []*vmmdpb.RunSandboxWebDomain{{Domain: "example.com", AtUnixMs: 7}, {Domain: "evil.example", Refused: "policy", AtUnixMs: 8}}}}})
+	_ = stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Traffic{Traffic: &vmmdpb.RunSandboxTraffic{
+		Refusals: []*vmmdpb.RunSandboxTrafficRefusal{{AtUnixMs: 8, Host: "evil.example", Reason: "policy"}}}}})
 	_ = stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistRequested{PersistRequested: &vmmdpb.RunSandboxPersistRequested{RequestId: "r1"}}})
 	msg, err := stream.Recv()
 	if err != nil || msg.GetPersistGrant() == nil {
@@ -74,7 +76,12 @@ func TestVMMClientRelaysAPersist(t *testing.T) {
 	var done sched.SandboxPersistDone
 	var usage sched.AgentRunUsage
 	var domains []sched.SandboxWebDomain
+	var refused string
 	hooks := sched.SandboxHooks{
+		Traffic: func(_ context.Context, t *vmmdpb.RunSandboxTraffic) error {
+			refused = t.GetRefusals()[0].GetHost()
+			return nil
+		},
 		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
 			domains = append(domains, d...)
 			return nil
@@ -97,13 +104,13 @@ func TestVMMClientRelaysAPersist(t *testing.T) {
 		},
 	}
 	spec := sched.SandboxSpec{Instance: "sandbox-1", SandboxID: "1", WorkspaceKey: "agents/workspaces/a/s.tar.gz", ImageKey: "jobs/j.ext4",
-		StartCmd: "serve", ReadyCmd: "probe", ReadyTimeout: 5 * time.Second, WebDomainLog: true}
+		StartCmd: "serve", ReadyCmd: "probe", ReadyTimeout: 5 * time.Second, WebDomainLog: true, TrafficLog: true}
 	if err := sched.NewVMMClient(conn).RunSandbox(ctx, spec, hooks, control); err != nil {
 		t.Fatal(err)
 	}
 	if fake.start.GetWorkspaceKey() != spec.WorkspaceKey || fake.start.GetImageKey() != spec.ImageKey ||
 		fake.start.GetStartCmd() != "serve" || fake.start.GetReadyCmd() != "probe" || fake.start.GetReadyTimeoutMs() != 5000 ||
-		!fake.start.GetWebDomainLog() {
+		!fake.start.GetWebDomainLog() || !fake.start.GetTrafficLog() {
 		t.Fatalf("start %v", fake.start)
 	}
 	if g := fake.grant; g.GetRequestId() != "r1" || g.GetSnapshotId() != "snap" || g.GetStorageKey() != "k" || g.GetMaxBytes() != 9 || g.GetExpiresAtUnixMs() != 3 {
@@ -116,6 +123,9 @@ func TestVMMClientRelaysAPersist(t *testing.T) {
 	if len(domains) != 2 || domains[0] != (sched.SandboxWebDomain{Domain: "example.com", At: time.UnixMilli(7)}) ||
 		domains[1].Refused != "policy" {
 		t.Fatalf("domains %+v", domains)
+	}
+	if refused != "evil.example" {
+		t.Fatalf("traffic refusal %q", refused)
 	}
 	if done.RequestID != "r1" || done.Bytes != 7 || done.SHA256 != "ff" || !fake.recorded.GetRecorded() {
 		t.Fatalf("done %+v, recorded %v", done, fake.recorded)

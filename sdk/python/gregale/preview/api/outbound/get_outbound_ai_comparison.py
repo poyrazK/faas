@@ -89,8 +89,7 @@ def sync_detailed(
 ) -> Response[AIComparison | Problem]:
     """Read a comparison and its redacted pairs.
 
-     Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30
-    minutes.
+     Requires MFA and AI content read. Runs expire after 30 minutes.
 
     Args:
         route (UUID):
@@ -124,8 +123,7 @@ def sync(
 ) -> AIComparison | Problem | None:
     """Read a comparison and its redacted pairs.
 
-     Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30
-    minutes.
+     Requires MFA and AI content read. Runs expire after 30 minutes.
 
     Args:
         route (UUID):
@@ -154,8 +152,7 @@ async def asyncio_detailed(
 ) -> Response[AIComparison | Problem]:
     """Read a comparison and its redacted pairs.
 
-     Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30
-    minutes.
+     Requires MFA and AI content read. Runs expire after 30 minutes.
 
     Args:
         route (UUID):
@@ -187,8 +184,7 @@ async def asyncio(
 ) -> AIComparison | Problem | None:
     """Read a comparison and its redacted pairs.
 
-     Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30
-    minutes.
+     Requires MFA and AI content read. Runs expire after 30 minutes.
 
     Args:
         route (UUID):

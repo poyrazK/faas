@@ -21,11 +21,14 @@ const (
 	BreakGlassHostingCredentials = "hosting_automation_credentials"
 	BreakGlassAIAccessTokens     = "outbound_ai_access_tokens"
 	BreakGlassTenantAccessTokens = "platform_tenant_access_tokens"
+	BreakGlassAgentPageSessions  = "agent_page_sessions"
+	BreakGlassAgentSignupLinks   = "agent_signup_links"
 )
 
 // BreakGlassCredentialKinds lists every kind in the order they are revoked.
 var BreakGlassCredentialKinds = []string{BreakGlassSessions, BreakGlassAPIKeys, BreakGlassDeployTokens,
-	BreakGlassHostingCredentials, BreakGlassAIAccessTokens, BreakGlassTenantAccessTokens}
+	BreakGlassHostingCredentials, BreakGlassAIAccessTokens, BreakGlassTenantAccessTokens, BreakGlassAgentPageSessions,
+	BreakGlassAgentSignupLinks}
 
 // breakGlassQueries maps a kind to the count of its live rows and the
 // statement that revokes them. Static SQL only.
@@ -57,6 +60,16 @@ var breakGlassQueries = map[string]struct{ count, revoke string }{
 	BreakGlassTenantAccessTokens: {
 		count:  `SELECT count(*) FROM platform_tenant_access_tokens WHERE revoked_at IS NULL AND expires_at > now()`,
 		revoke: `UPDATE platform_tenant_access_tokens SET revoked_at = now() WHERE revoked_at IS NULL AND expires_at > now()`,
+	},
+	// Links to and sessions of customers' agents pages: 8 hours at most.
+	BreakGlassAgentPageSessions: {
+		count:  `SELECT count(*) FROM agent_page_sessions WHERE expires_at > now()`,
+		revoke: `DELETE FROM agent_page_sessions WHERE expires_at > now()`,
+	},
+	// Emailed links that become such sessions: 15 minutes at most.
+	BreakGlassAgentSignupLinks: {
+		count:  `SELECT count(*) FROM agent_signup_links WHERE used_at IS NULL AND expires_at > now()`,
+		revoke: `UPDATE agent_signup_links SET expires_at = now() WHERE used_at IS NULL AND expires_at > now()`,
 	},
 }
 

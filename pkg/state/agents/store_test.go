@@ -34,39 +34,58 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
-			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
+			overage_cap_cents bigint);
+		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
+			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE account_abuse_strikes (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, account_id uuid NOT NULL,
+			reason text NOT NULL, app_id uuid, struck_at timestamptz NOT NULL);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false,
-			status text NOT NULL DEFAULT 'active', suspended_reason text);
+			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, abuse_hold_reason text,
+			overage_cap_cents bigint, updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
-			UNIQUE (account_id, id));
+			UNIQUE (account_id, id), name text NOT NULL DEFAULT 'Acme', external_ref text NOT NULL DEFAULT gen_random_uuid()::text,
+			updated_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_plans (id uuid PRIMARY KEY, account_id uuid NOT NULL, currency text NOT NULL DEFAULT 'USD');
+		CREATE TABLE platform_tenant_rate_cards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, platform_tenant_id uuid NOT NULL,
+			currency text NOT NULL, unit text NOT NULL DEFAULT 'request', effective_from timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_plan_assignments (tenant_id uuid NOT NULL, plan_id uuid NOT NULL, effective_from timestamptz NOT NULL,
+			created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE platform_tenant_spend_caps (platform_tenant_id uuid PRIMARY KEY, capped boolean NOT NULL DEFAULT false, month_start timestamptz);
+		CREATE TABLE platform_tenant_overdue_holds (platform_tenant_id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_statements (id uuid PRIMARY KEY);
+		CREATE TABLE platform_tenant_credit_grants (id uuid PRIMARY KEY);
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
 			enabled boolean NOT NULL DEFAULT true, owner_kind text NOT NULL DEFAULT 'operator', ai_provider text,
-			name text NOT NULL DEFAULT '');
+			name text NOT NULL DEFAULT '', origin text NOT NULL DEFAULT 'https://api.openai.com');
 		CREATE TABLE agent_contexts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, name text NOT NULL, deleted_at timestamptz);
 		CREATE TABLE agent_run_contexts (run_id uuid PRIMARY KEY, account_id uuid NOT NULL, context_id uuid NOT NULL,
 			requested_version integer, version_id uuid, pinned_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL,
 			sealed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, installation_id));
 		CREATE TABLE app_webhooks (id uuid PRIMARY KEY, account_id uuid NOT NULL, scope text NOT NULL DEFAULT 'app',
-			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}');
+			enabled boolean NOT NULL DEFAULT true, event_filter text[] NOT NULL DEFAULT '{}', platform_tenant_id uuid,
+			CONSTRAINT app_webhooks_scope_chk CHECK (true OR (cardinality(event_filter) <= 8) OR event_filter <@ ARRAY['agent_run.finished'::text] OR event_filter <@ ARRAY['platform_tenant.statement.finalized'::text]));
+		CREATE TABLE dead_letter_events (source text NOT NULL, source_id uuid NOT NULL, event_payload jsonb NOT NULL);
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
-			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
+			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid,
+			status text NOT NULL DEFAULT 'pending');
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready',
 			name text NOT NULL DEFAULT '', scope text NOT NULL DEFAULT 'default');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
 			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
 			scheduled_for timestamptz NOT NULL DEFAULT now());
-		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text, ADD COLUMN create_idempotency_key text;
 		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
 			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
 		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
@@ -78,11 +97,16 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+		CREATE TABLE job_runs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), job_id uuid NOT NULL, account_id uuid NOT NULL,
+			tasks integer NOT NULL DEFAULT 1, aggregate_status text NOT NULL DEFAULT 'queued');
+		CREATE TABLE job_tasks (run_id uuid NOT NULL, task_index integer NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'queued', instance_id uuid,
+			lease_token text, lease_expires_at timestamptz, PRIMARY KEY (run_id, task_index));
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
-			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false);
+			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false, service_address_index integer, deleted_at timestamptz, delete_grace_until timestamptz);
+		CREATE TABLE app_issues (id uuid PRIMARY KEY, app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+			error text, rootfs_key text NOT NULL DEFAULT '', serving_ended_at timestamptz, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
 			scope text NOT NULL DEFAULT 'default', traffic_percent integer NOT NULL DEFAULT 0, rollout_state text NOT NULL DEFAULT 'pending');
 		CREATE TABLE inbound_webhook_endpoints (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, name text NOT NULL, provider text NOT NULL);
 		CREATE TABLE workflow_webhook_bindings (endpoint_id uuid PRIMARY KEY, workflow_name text NOT NULL);
@@ -123,7 +147,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261226005632100_sandbox_recording_keys.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
 		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -173,6 +197,14 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261227150000 §4: private volumes of forks.
+		"20261228004452100_sandbox_fork_volumes.sql", "20261228004452200_sandbox_fork_volumes_index.sql",
+		// ADR-20261228053000: rollback and file uploads.
+		"20261229094248100_sandbox_volume_uploads.sql", "20261229094248200_sandbox_volume_uploads_validate.sql",
+		"20261230105348100_sandbox_volume_file_edits.sql", "20261230105348200_sandbox_volume_file_edits_validate.sql",
+		// ADR-20261228093500: volumes of apps, deployments and jobs.
+		"20261231120532100_app_volumes.sql", "20261231120532200_deployment_volumes.sql",
+		"20261231120532300_job_volumes.sql", "20261231120532400_job_run_volumes.sql",
 		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
 		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
@@ -194,6 +226,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// Kind CHECK v17: the artifact actions.
+		"20261217122042090_agent_artifact_actions.sql", "20261217122042100_agent_artifact_actions_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
 		"20261219140324100_sandbox_network_ipv6.sql",
 		"20261219195938010_sandbox_job_cache_entries.sql",
@@ -213,6 +247,16 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261220145917100_sandbox_static_egress.sql",
 		// ADR-20261223224611: saved jobs on pull requests.
 		"20261224090133100_sandbox_job_pull_request_triggers.sql",
+		"20261224132350032_sandbox_job_pull_request_runs.sql",
+		"20261224143726254_sandbox_job_pull_request_checks.sql",
+		"20261225103616366_sandbox_job_push_triggers.sql",
+		"20261225145148856_sandbox_job_schedules.sql",
+		"20261225155219680_sandbox_job_matrix.sql",
+		"20261225165643438_sandbox_job_pipelines.sql",
+		"20261227072625576_sandbox_job_trigger_changes.sql",
+		"20261227080357100_sandbox_job_trigger_merge_result.sql",
+		"20261227133409100_sandbox_job_failure_emails.sql",
+		"20261230072853100_sandbox_job_trigger_secrets.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
 		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
@@ -221,14 +265,78 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261221232534100_sandbox_tools.sql",
 		"20261223095508100_sandbox_tool_spend.sql", "20261223095508200_sandbox_tool_calls_unsettled.sql",
 		// ADR-20261128180713 §4: a session's agents may type into payment frames.
-		"20261222073826100_sandbox_browser_payment_frames.sql",
+		"20261222073826100_sandbox_browser_payment_frames.sql", "20261224110200100_sandbox_session_lifetime.sql",
+		"20261225202438100_sandbox_port_allowed_ips.sql",
+		"20261228030022100_sandbox_preview_domains.sql",
 		// ADR-20261202083459 amendment 1: request_help (kind CHECK v18).
 		"20261223172339100_sandbox_browser_help.sql", "20261223172339200_sandbox_browser_help_validate.sql",
 		// ADR-20261223120000: agents released with an app.
 		"20261223202430200_agents_as_code.sql", "20261223202430300_agent_versions_spec_digest_idx.sql",
 		"20261223202430500_agent_dev_runs.sql", "20261223202430600_agent_release_tests.sql",
-		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql"} {
-
+		"20261223202430700_agent_dev_run_checks.sql", "20261223202430800_agent_images.sql",
+		// ADR-20261224213000: conversations.
+		"20261225155208100_agent_conversations.sql", "20261228043124100_agent_conversation_questions.sql", "20261229073511100_agent_conversation_files.sql", "20261229073511200_agent_conversation_files_validate.sql",
+		// ADR-20261223120000 §11: gradual rollouts. Not at the end, where every branch adds its own.
+		"20261226012107100_agent_rollouts.sql", "20261226012107200_agent_runs_version_idx.sql", "20261226012107300_agent_runs_version_fixed.sql",
+		// ADR-20261223130000: private app calls and session groups.
+		"20261224200711100_sandbox_private_access.sql",
+		// ADR-20261226073706: connectors to a customer's network.
+		"20261228030022200_sandbox_connectors.sql",
+		// ADR-20261228185458: the sandbox traffic log.
+		"20261230085523100_sandbox_traffic.sql",
+		"20261231205127100_sandbox_network_policies.sql",
+		"20270101071451593_sandbox_mcp.sql",
+		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
+		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
+		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
+		"20261225100958100_sandbox_profile_expiry_notice.sql",
+		// ADR-20261223213000: a session's OIDC identity.
+		"20261225022833100_sandbox_session_identity.sql",
+		// ADR-20261225073835: a run's claim reads the mission task it works on.
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026200_agent_mission_teams.sql",
+		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
+		// ADR-20261224190100: checked results, GitHub results, budget stops.
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
+		// ADR-20261224185300: filesystem pauses.
+		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
+		// ADR-20261223230500 §6: a browser run in one call.
+		"20261225223134100_sandbox_browser_run_one_call.sql",
+		// ADR-20261226103000: OpenTelemetry destinations and their queue.
+		"20261227143748100_sandbox_telemetry_export.sql",
+		// ADR-20261226090000: browser recipes and the runs that repeat them.
+		"20261226161953100_sandbox_browser_recipes.sql",
+		// ADR-20261226110000: batches and schedules of browser runs.
+		"20261226161953200_sandbox_browser_run_batches.sql",
+		// ADR-20261226130000: signed browser requests.
+		"20261226195912100_sandbox_browser_signed_requests.sql",
+		// ADR-20261222121500 amendment 4: OpenTelemetry destinations.
+		"20261227163245100_agent_trace_destinations.sql",
+		// ADR-20261224200000: session names and the expiry warning.
+		"20261227090410100_sandbox_names_and_expiring.sql", "20261227090410400_sandbox_names_open_index.sql",
+		// ADR-20261222164500 amendment 9: customers' files, conversations and events.
+		"20261227145927100_agent_offer_files_chat.sql", "20261227145927200_agent_offer_files_chat_validate.sql",
+		"20261227145927300_agent_customer_webhooks.sql", "20261227145927400_agent_customer_webhooks_validate.sql",
+		// ADR-20261225075804: apps that connect to sessions.
+		"20261227225632100_sandbox_private_callers.sql", "20261227225632200_sandbox_protected_save_tenants.sql",
+		"20261228010000100_agent_public_page.sql",
+		// ADR-20261227171500: a session's own paused retention.
+		"20261228185438100_sandbox_paused_retention.sql", "20261228185438200_sandbox_paused_retention_validate.sql",
+		// ADR-20261215080439 amendment 8: files a desktop run leaves (kind CHECK v21).
+		"20261228185910100_sandbox_desktop_run_files.sql", "20261228185910200_sandbox_desktop_run_files_validate.sql",
+		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
+		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
+		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20261229191105100_agent_customer_ratings.sql", "20261229191105200_agent_customer_ratings_source.sql",
+		// ADR-20261225110748: outcome checks.
+		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql", "20261231090000100_agent_outcome_check_kinds.sql",
+		// ADR-20261224213000 amendment 7: conversation events.
+		"20261231090227100_agent_conversation_webhooks.sql", "20261231090227200_agent_conversation_webhooks_validate.sql",
+		// ADR-20261230092924: failed checks and charge disputes.
+		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
+		// ADR-20261222121500 amendment 8: automatic scores and score rules.
+		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
+		"20270101090500100_agent_widgets.sql", "20270101090500200_agent_widgets_validate.sql", "20270101090500300_agent_conversation_visitors.sql",
+	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -272,13 +380,27 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
 	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql",
 	"20261222084955100_agent_run_taint.sql", "20261222163611100_agent_run_timeline.sql", "20261223201003100_agent_run_content.sql", "20261223201003300_agent_run_workspaces.sql",
-	"20261223191826010_agent_missions.sql"}
+	"20261226230600100_agent_run_memories.sql", "20261226230600200_agent_run_memory_jobs.sql", "20261226230600300_agent_run_failure_explanations.sql",
+	"20261223191826010_agent_missions.sql",
+	"20261224201203200_agent_offers.sql", "20261224201203300_platform_tenant_model_keys.sql", "20261224201203600_agent_customer_starts.sql",
+	"20261224201203800_agent_page_sessions.sql", "20261225193535100_agent_run_restarts.sql",
+	"20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
+	"20261226074231400_agent_customer_schedules.sql",
+	// ADR-20261223090000: reading a run looks up its issue.
+	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
+	"20261227122333100_agent_run_checkpoints.sql", "20270101095547100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
+	"20261230100526100_agent_run_fanout_chosen.sql",
+	// ADR-20261227160000.
+	"20261228052600100_agent_long_runs.sql", "20261228052600200_agent_long_runs_validate.sql", "20261228052600300_agent_run_caller_calls.sql", "20261228052600600_agent_prompt_fixes.sql",
+	// ADR-20261228090000.
+	"20261229101647100_agent_tool_rules.sql", "20261229101647200_agent_tool_rules_validate.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}
 }
 
-var roomy = agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096}
+var roomy = agents.AdmitLimits{RunsPerDay: 100, QueuedMax: 100, TimeoutMaxSec: 3600, RAMMBMax: 4096, FanoutMax: 8}
 
 func admit(t *testing.T, s *agents.Store, a agents.Admission) agents.Run {
 	t.Helper()
@@ -383,7 +505,7 @@ func TestVersionConstraints(t *testing.T) {
 		"image without run": {Harness: agents.Harness{Image: "x:1"}, PromptTemplate: "p", TimeoutSec: 10},
 		"odd size":          {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", RAMMB: 700, TimeoutSec: 10},
 		"empty prompt":      {Harness: agents.Harness{Preset: "codex"}, TimeoutSec: 10},
-		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 3601},
+		"long timeout":      {Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "p", TimeoutSec: 28_801},
 	} {
 		if _, _, err := s.AddVersion(ctx, account, "triage", v, 10); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -630,6 +752,46 @@ func TestRunStateConstraints(t *testing.T) {
 	} {
 		if _, err := pool.Exec(ctx, sql, run.ID); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a trace leads to the run it belongs to
+// and to the runs its requests started, in its own account only.
+func TestRunsOfTrace(t *testing.T) {
+	s := agents.New(open(t))
+	ctx := context.Background()
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", spec(), 10); err != nil {
+		t.Fatal(err)
+	}
+	caller := &agents.TraceContext{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"}
+	started, plain := admit(t, s, agents.Admission{Caller: caller}), admit(t, s, agents.Admission{})
+	if started.Caller == nil || *started.Caller != *caller || plain.Caller != nil {
+		t.Fatalf("callers %+v and %+v", started.Caller, plain.Caller)
+	}
+	for _, tc := range []struct {
+		name, account, trace string
+		want                 string
+		started              bool
+	}{
+		{"the caller's trace", account, caller.TraceID, started.ID, true},
+		{"the run's own trace", account, strings.ReplaceAll(plain.ID, "-", ""), plain.ID, false},
+		{"another account, caller", other, caller.TraceID, "", false},
+		{"another account, own", other, strings.ReplaceAll(plain.ID, "-", ""), "", false},
+		{"an unknown trace", account, "0af7651916cd43dd8448eb211c80319c", "", false},
+	} {
+		runs, err := s.RunsOfTrace(ctx, tc.account, tc.trace, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.want == "" {
+			if len(runs) != 0 {
+				t.Errorf("%s: found %+v", tc.name, runs)
+			}
+			continue
+		}
+		if len(runs) != 1 || runs[0].ID != tc.want || runs[0].Started != tc.started || runs[0].Agent != "triage" || runs[0].State != agents.StateQueued {
+			t.Errorf("%s: %+v", tc.name, runs)
 		}
 	}
 }

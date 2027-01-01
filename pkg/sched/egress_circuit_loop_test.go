@@ -4,6 +4,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,12 +170,15 @@ func TestEgressLoopContinuesPastOneFailingApp(t *testing.T) {
 type perAppFailApplier struct {
 	failFor string
 	seen    *[]string
+	mu      sync.Mutex
 }
 
 func (p *perAppFailApplier) ApplyEgressCircuits(_ context.Context, appID string, _ []netns.EgressCircuitTarget) error {
 	if appID == p.failFor {
 		return errors.New("vmmd unavailable")
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	*p.seen = append(*p.seen, appID)
 	return nil
 }

@@ -19,8 +19,9 @@ func TestDrainHoldsWorkWhileItsCapabilityIsOff(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d, store, _, _, ds := sched.NewDrainHarness(t, api.PlanHobby, true)
-	// queues is a preview capability: with no operator value it is off.
-	capabilities, err := capflags.Load(nil)
+	key, _ := platformflags.CapabilityFlag("queues")
+	set := platformflags.NewSet(map[string]platformflags.Definition{key: {Enabled: true}})
+	capabilities, err := capflags.Load(set.Snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}

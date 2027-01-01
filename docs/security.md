@@ -414,12 +414,12 @@ WAF, challenge, IP, geo, JWT or other gate names a single host.
 ```sh
 gregale edge rule create --app my-api --kind waf --match-host @app --match-path '/*'
 gregale edge rule waf review --app my-api            # detections grouped by CRS rule and path, each assessed
-gregale edge rule waf update <rule-id> --add 942100  # silence a false positive, keeping the rest of the rule
+gregale edge rule waf update <rule-id> --add 942100 --field ARGS:q --path /search  # silence a false positive in one field
 gregale edge rule update <rule-id> --kind waf --waf-mode block --waf-exclude-rules 942100
 ```
 
 `edge-rules waf-review` groups the last 7 days of detections (your plan's
-event window caps it) by WAF rule, CRS rule and path, with IDs in paths
+event window caps it) by WAF rule, CRS rule, path and field, with IDs in paths
 grouped together (`/orders/{id}`). Each group says `likely_false_positive`
 (a known false positive from the table below, sent the way real users send
 it: by at least 3 clients on 3 different networks, none of them sending most
@@ -435,8 +435,10 @@ injection to one endpoint trips the same signatures as a docs search. Each
 group comes with an example request ID to look up. The dashboard's Edge rules
 page shows the same review, with an Exclude button on `likely_false_positive`
 groups only; exclude any other CRS rule with `gregale edge rule waf update`
-after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
-rule IDs and keeps the rest of the rule. `edge-rules update --kind waf`
+after reading its example requests. `edge-rules waf-exclude` adds or removes
+exclusions and keeps the rest of the rule. With `--field` and `--path` (the
+button does this when the field is known) a CRS rule stays on for every other
+field and path; without them it is off wherever the WAF rule applies. `edge-rules update --kind waf`
 changes only the WAF settings whose flags you pass and keeps the rest; pass
 a list flag empty (`--waf-exclude-rules ""`) to clear that list.
 
@@ -458,10 +460,19 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 
 | Traffic | CRS rule IDs | Checked |
 |---|---|---|
-| GraphQL query in the URL (`GET /graphql?query={...}`) | 942190 | headers and URL, so `block` rejects it |
-| GraphQL request bodies | 932235, 942290 | body (reported only, or refused by `block` with in-path body checks) |
+| GraphQL query in the URL with a field named like a SQL function (`user(id: 5)`) | 942190 | headers and URL, so `block` rejects it |
+| GraphQL request bodies | 932235, 942290; 942190 for a field such as `user(id: 5)` | body (reported only, or refused by `block` with in-path body checks) |
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
+| Text with shell commands: a README, a code snippet (`npm install && npm run build`) | 932125, 932230, 932235, 932250, 932260 | URL and body |
+
+Exclude the shell command rules only for the field that takes such text
+(`--field ARGS:json.body --path /api/posts`): excluding them everywhere turns
+off most command-injection detection. A README and a command injection trip the
+same rules, so the review marks a group `likely_false_positive` only when every
+detection is in one query or body field on one path. Which of the five fire
+depends on the commands shown, and less common commands can trip other 932
+rules.
 
 GraphQL endpoints can instead be scored by their values. On `/graphql`,
 `/api/graphql` and any path in the rule's `graphql_paths`

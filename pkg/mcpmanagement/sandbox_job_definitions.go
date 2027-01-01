@@ -97,21 +97,21 @@ func (m *management) deleteJobDefinitionProtection(ctx context.Context, a jobDef
 	return map[string]bool{"deleted": true}, nil
 }
 
-type putJobPullRequestTriggerArgs struct {
+type putJobTriggerArgs struct {
 	Name string `json:"name" jsonschema:"Saved sandbox job definition name"`
-	api.SandboxJobPullRequestTrigger
+	api.SandboxJobTrigger
 }
 
-func (m *management) getJobPullRequestTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
-	return m.client.GetSandboxJobPullRequestTrigger(ctx, a.Name)
+func (m *management) getJobTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
+	return m.client.GetSandboxJobTrigger(ctx, a.Name)
 }
 
-func (m *management) putJobPullRequestTrigger(ctx context.Context, a putJobPullRequestTriggerArgs) (any, error) {
-	return m.client.PutSandboxJobPullRequestTrigger(ctx, a.Name, a.SandboxJobPullRequestTrigger)
+func (m *management) putJobTrigger(ctx context.Context, a putJobTriggerArgs) (any, error) {
+	return m.client.PutSandboxJobTrigger(ctx, a.Name, a.SandboxJobTrigger)
 }
 
-func (m *management) deleteJobPullRequestTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
-	if err := m.client.DeleteSandboxJobPullRequestTrigger(ctx, a.Name); err != nil {
+func (m *management) deleteJobTrigger(ctx context.Context, a jobDefinitionProtectionArgs) (any, error) {
+	if err := m.client.DeleteSandboxJobTrigger(ctx, a.Name); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"deleted": true}, nil

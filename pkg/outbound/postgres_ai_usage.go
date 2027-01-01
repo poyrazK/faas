@@ -107,7 +107,9 @@ type openedAISettlement struct {
 // line (ADR-1340) waits for the second, which knows the settled cost.
 func openAISettlement(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord) (openedAISettlement, error) {
 	batch := &pgx.Batch{}
-	if leaseID != uuid.Nil {
+	if record.lost {
+		queueLostAICallClaim(batch, integrationID, leaseID)
+	} else if leaseID != uuid.Nil {
 		batch.Queue(`
 			INSERT INTO outbound_ai_settlements (lease_id, integration_id) VALUES ($1, $2)
 			ON CONFLICT (lease_id) DO NOTHING
@@ -263,6 +265,12 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 	}
 	if plan.lease && record.task != nil {
 		queueTaskCall(batch, opened.limits.accountID, record)
+	}
+	if record.SupplierID != "" {
+		queueSuppliedCharge(batch, opened.limits.accountID, opened.limits.plan, record)
+	}
+	if record.lost && record.AgentRun {
+		queueLostAgentRunSpend(batch, leaseID)
 	}
 	results := tx.SendBatch(ctx, batch)
 	crossings, err := scanAIUsageRows(results, record, opened, plan)
@@ -442,7 +450,7 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 		}
 	}
 	if plan.customer {
-		for range 2 {
+		for range aiCustomerRollupStatements(record) {
 			if _, err := results.Exec(); err != nil {
 				return nil, err
 			}
@@ -816,7 +824,8 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		// ADR-20261212122309: per-customer days. The per-minute tenant rows
 		// are billing evidence and stay, like platform_tenant_usage_minutes.
 		{`DELETE FROM outbound_ai_customer_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerUsageRetentionDays},
-		// Customer limit event markers only dedupe today's events.
+		// Customer limit markers dedupe today's events and are the AI
+		// refusals upgrade signals and health scores count.
 		{`DELETE FROM outbound_ai_customer_limit_events WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerLimitEventRetentionDays},
 		// ADR-1436: tag rows follow the per-user rollup retention.
 		{`DELETE FROM outbound_ai_tag_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUserUsageRetentionDays},

@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,8 @@ type replayRecorder struct {
 	firstByte time.Time
 	now       func() time.Time
 	aborted   bool
+	// max bounds body; zero is a captured call's bound.
+	max int
 }
 
 func (r *replayRecorder) Header() http.Header { return r.header }
@@ -236,7 +239,7 @@ func (r *replayRecorder) Write(p []byte) (int, error) {
 		r.firstByte = r.now()
 	}
 	r.seen += len(p)
-	if room := api.OutboundAIRequestContentMaxBytes + api.OutboundAICaptureRedactSlackBytes - len(r.body); room > 0 {
+	if room := cmp.Or(r.max, api.OutboundAIRequestContentMaxBytes+api.OutboundAICaptureRedactSlackBytes) - len(r.body); room > 0 {
 		r.body = append(r.body, p[:min(len(p), room)]...)
 	}
 	return len(p), nil
@@ -250,6 +253,9 @@ type replayAttempt struct {
 	body           []byte
 	translator     aiResponseTranslator
 	model          string
+	// maxResponse is how much of the response is kept; zero is a captured
+	// call's bound.
+	maxResponse int
 }
 
 var errReplayUnsupported = errors.New("outbound: the captured call cannot be replayed on this target")
@@ -374,6 +380,12 @@ func redactedOutputText(body []byte, contentType string) string {
 // Bedrock Converse or transcription format. Tool calls appear as
 // "[tool name(arguments)]" and embeddings or images as a count.
 func extractOutputText(body []byte, contentType string) string {
+	return outputTextUpTo(body, contentType, api.OutboundAIReplayOutputTextMaxBytes)
+}
+
+// outputTextUpTo is extractOutputText for an answer that may be longer than
+// what a replay shows.
+func outputTextUpTo(body []byte, contentType string, limit int) string {
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return ""
@@ -390,7 +402,7 @@ func extractOutputText(body []byte, contentType string) string {
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		appendOutputText(&text, body)
 	}
-	return truncateUTF8(text.String(), api.OutboundAIReplayOutputTextMaxBytes)
+	return truncateUTF8(text.String(), limit)
 }
 
 type outputToolCall struct {

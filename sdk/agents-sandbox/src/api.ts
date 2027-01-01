@@ -4,11 +4,16 @@
 // which a read of the session mints. Both live on the API host: the gateway
 // routes data-plane paths to the session's node.
 
+import { defaultFetch } from './http1.js';
+
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
 
 /** A session as the API shows it. */
 export type SandboxView = {
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   kind: string;
   preset: string;
@@ -39,6 +44,8 @@ export type SandboxPortView = {
   /** The port's public TCP port and its host:port, when it holds one. */
   tcp_public_port?: number;
   tcp_address?: string;
+  /** The only client addresses the port answers, when it is restricted. */
+  allowed_ips?: string[];
 };
 
 /** An RFC 7807 problem from the API. */
@@ -84,6 +91,7 @@ type RequestArgs = {
   body?: Uint8Array;
   contentType?: string;
   accept?: string;
+  headers?: Record<string, string>;
 };
 
 export class SandboxApi {
@@ -98,7 +106,7 @@ export class SandboxApi {
     }
     this.#apiKey = apiKey;
     this.apiBase = (options.apiBase ?? process.env.GREGALE_API_BASE ?? DEFAULT_API_BASE).replace(/\/+$/, '');
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = options.fetch ?? defaultFetch();
   }
 
   /** A control-plane call with the API key; answers the decoded JSON. */
@@ -123,7 +131,7 @@ export class SandboxApi {
     for (const [k, v] of Object.entries(args.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
-    const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, Accept: args.accept ?? 'application/json' };
+    const headers: Record<string, string> = { Authorization: `Bearer ${bearer}`, Accept: args.accept ?? 'application/json', ...args.headers };
     let body: BodyInit | undefined;
     if (args.json !== undefined) {
       headers['Content-Type'] = 'application/json';

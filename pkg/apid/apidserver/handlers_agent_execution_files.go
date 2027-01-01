@@ -33,7 +33,7 @@ func (s *server) createAgentExecutionFileGrant(w http.ResponseWriter, r *http.Re
 		api.WriteProblem(w, api.ErrCapacity("new Run task invocations are disabled"))
 		return
 	}
-	if !requireExecutionEntitlement(w, acct) {
+	if !requireExecutionExtensions(w, acct) {
 		return
 	}
 	access, p := executionAccessForRequest(r)

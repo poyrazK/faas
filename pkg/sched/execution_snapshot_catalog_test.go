@@ -241,7 +241,7 @@ func TestRuntimeSnapshotCatalogFallsBackSafely(t *testing.T) {
 
 func TestRuntimeSnapshotCatalogRejectsUnsupportedRequestFormat(t *testing.T) {
 	request := validRuntimeSnapshotRequest()
-	request.FormatVersion = CurrentRuntimeSnapshotFormatVersion + 1
+	request.FormatVersion = NetworkedRuntimeSnapshotFormatVersion + 1
 	catalog := NewRuntimeSnapshotCatalog(NewMemoryRuntimeSnapshotIndex(), nil)
 	if _, err := catalog.Resolve(context.Background(), request); !errors.Is(err, ErrRuntimeSnapshotUnsupported) {
 		t.Fatalf("Resolve = %v, want ErrRuntimeSnapshotUnsupported", err)

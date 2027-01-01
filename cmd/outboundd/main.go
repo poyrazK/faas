@@ -24,6 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -232,16 +233,26 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.IdentityVerifier = identityVerifier
 	handler.ExecutionIdentityVerifier = executionIdentityVerifier
 	handler.ExecutionAuthorizer = executionAuthorizer
-	if cfg.AgentRunsEnabled {
+	agentRunsOn := cfg.AgentRuns(os.Getenv)
+	log.Info("outbound agent runs", "enabled", agentRunsOn)
+	var capabilityMetrics *outbound.CapabilityMetrics
+	if agentRunsOn || sandboxMCPEnabled() {
+		if capabilityMetrics, err = outbound.NewCapabilityMetrics(ops.Registry()); err != nil {
+			return fmt.Errorf("outboundd: register capability metrics: %w", err)
+		}
+	}
+	if sandboxMCPEnabled() {
+		if handler.SandboxMCP, err = outbound.NewSandboxMCPGateway(handler, agentstore.New(pool), capabilityMetrics); err != nil {
+			return fmt.Errorf("outboundd: %w", err)
+		}
+		log.Info("capability gateway: sandbox sessions are on")
+	}
+	if agentRunsOn {
 		agentRuns, err := outbound.NewPostgresAgentRuns(pool)
 		if err != nil {
 			return err
 		}
 		handler.AgentRunAuthorizer, handler.AgentRunSpend = agentRuns, agentRuns
-		capabilityMetrics, err := outbound.NewCapabilityMetrics(ops.Registry())
-		if err != nil {
-			return fmt.Errorf("outboundd: register capability metrics: %w", err)
-		}
 		tools, err := capabilityTools(os.Getenv, pool, log)
 		if err != nil {
 			return err
@@ -260,6 +271,21 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if largeResultsEnabled(os.Getenv) {
+			if capabilities.Results, err = outbound.NewAgentToolResults(ops.Registry()); err != nil {
+				return fmt.Errorf("outboundd: %w", err)
+			}
+			log.Info("capability gateway: large results are kept and shortened")
+		}
+		capabilities.Questions = agentRuns
+		if agentMemoryEnabled() {
+			capabilities.Memory = agentRuns
+			log.Info("capability gateway: agent memory is on")
+		}
+		if agentCallerToolsEnabled() {
+			capabilities.CallerTools = agentRuns
+			log.Info("capability gateway: caller tools are on")
+		}
 		if agentConnectionsEnabled() {
 			if capabilities.Connections, err = outbound.NewAgentConnections(handler, agentRuns); err != nil {
 				return fmt.Errorf("outboundd: %w", err)
@@ -274,6 +300,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 			log.Info("capability gateway: connections are on")
 		}
 		handler.Capabilities = capabilities
+	}
+	if !cfg.AgentRunsEnabled || !agentConnectionsEnabled() {
+		startTenantEndings(ctx, pool, domainPath, fleetPath, log)
 	}
 	if cfg.WorkflowOutboundEnabled || os.Getenv("FAAS_WORKFLOW_OUTBOUND_ENABLED") == "1" {
 		authorizer, err := outbound.NewPostgresWorkflowAuthorizer(pool)
@@ -312,6 +341,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 	}
+	// ADR-20261225073835 §6: a mission's model calls stop at its budget.
+	if handler.MissionStops, err = outbound.NewPostgresMissionStops(pool); err != nil {
+		return err
+	}
+	handler.MissionStopEnabled = func(accountID string, plan api.Plan) bool {
+		return outbound.MissionModelStopEnabled(aiGatewayFlags.Snapshot(), accountID, plan)
+	}
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule
 	// targeted by plan decides the same way in both daemons. Callers read
@@ -346,6 +382,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("outboundd: loaded the previous generation's caches", "responses", loaded)
 	}
 	go runAIUsagePrune(ctx, backend, log)
+	// ADR-20261223121730 amendment 2: calls of a gateway host that died are
+	// settled from their leases.
+	lostCallWorker := &outbound.AILostCallWorker{Backend: backend, Metrics: outboundMetrics, Log: log}
+	go lostCallWorker.Run(ctx)
 	// ADR-997: replays recorded by apid run through this daemon's handler.
 	replayWorker := &outbound.AIReplayWorker{Store: backend, Handler: handler, Log: log}
 	go replayWorker.Run(ctx)
@@ -353,6 +393,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// model through this daemon's handler.
 	if sandboxExtractEnabled(os.Getenv) {
 		startSandboxExtractWorker(ctx, pool, handler, log)
+	}
+	// ADR-20261224201500: facts finished agent runs teach their agent.
+	if err := startAgentMemoryWorker(ctx, ops, backend, handler, log); err != nil {
+		return err
+	}
+	// ADR-20261222121500 amendment 8: a model grades a sample of them.
+	if err := startAgentScoringWorker(ctx, ops, backend, handler, log); err != nil {
+		return err
 	}
 	if sandboxDesktopRunEnabled(os.Getenv) {
 		startSandboxDesktopRunWorker(ctx, pool, handler, log)
@@ -366,10 +414,20 @@ func run(ctx context.Context, log *slog.Logger) error {
 	batchWorker := &outbound.AIBatchWorker{Backend: backend, Usage: backend, Handler: handler, Log: log}
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
-	go evaluationWorker.Run(ctx)
+	for range api.OutboundAIEvaluationWorkers {
+		go evaluationWorker.Run(ctx)
+	}
+	evaluationScheduler := &outbound.AIEvaluationScheduler{Store: backend, Log: log}
+	go evaluationScheduler.Run(ctx)
 	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
 	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
 	go draftWorker.Run(ctx)
+	// ADR-20261225190000: AI summaries of a release's commits.
+	summaryWorker := &outbound.ReleaseNoteSummaryWorker{Store: backend, Handler: handler, Log: log}
+	for range api.ReleaseNotesSummaryWorkers {
+		go summaryWorker.Run(ctx)
+	}
+	startAgentContextEmbeddingWorkers(ctx, pool, backend, handler, log)
 	// ADR-20261218233807 §7.1: replay evaluations of context versions.
 	contextEvaluationWorker := &outbound.AgentContextEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go contextEvaluationWorker.Run(ctx)

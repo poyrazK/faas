@@ -11,7 +11,7 @@ import (
 )
 
 const evaluationInvalidDetail = "an evaluation needs a target from 2 to the route's last target, a judge_integration_id " +
-	"naming one of the account's enabled AI integrations, a judge_model, a sample_size from 1 to 50, a max_loss_rate " +
+	"naming one of the account's enabled AI integrations, a judge_model, a sample_size from 1 to 200, a max_loss_rate " +
 	"from 0 to 100, and a canary, if any, for the same target"
 
 func (s *Service) evaluationStore(w http.ResponseWriter) (state.OutboundAIEvaluationStore, bool) {

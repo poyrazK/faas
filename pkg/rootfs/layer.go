@@ -181,10 +181,11 @@ func (e *ErrLayerExtractionExceedsBudget) Error() string {
 }
 
 func applyLayer(dst string, tr *tar.Reader, opts layerApplyOptions) error {
+	var times layerTimes
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return times.finish(dst)
 		}
 		if err != nil {
 			return fmt.Errorf("rootfs: read tar: %w", err)
@@ -283,6 +284,9 @@ func applyLayer(dst string, tr *tar.Reader, opts layerApplyOptions) error {
 				}
 			}
 			if err := applyEntryWithBudget(dst, target, hdr, tr, opts.resolver, opts.budget); err != nil {
+				return err
+			}
+			if err := times.entry(target, archiveName, hdr); err != nil {
 				return err
 			}
 			continue

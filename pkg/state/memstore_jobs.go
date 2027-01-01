@@ -1552,7 +1552,27 @@ func (m *MemStore) JobRunReopenDeadLetter(_ context.Context, runID string) error
 //
 // Returns the row surface read under the lock; the caller is
 // responsible for calling JobTaskMarkClaimed to flip queued→claimed.
-func (m *MemStore) JobTaskClaimBatch(_ context.Context, limit int) ([]JobTask, error) {
+func (m *MemStore) JobTaskClaimBatch(ctx context.Context, limit int) ([]JobTask, error) {
+	return m.JobTaskClaimBatchForNode(ctx, "", limit)
+}
+
+// jobOwnedElsewhereLocked reports whether jobID is managed for an app that a
+// node other than nodeID owns.
+func (m *MemStore) jobOwnedElsewhereLocked(jobID, nodeID string) bool {
+	if nodeID == "" {
+		return false
+	}
+	for _, intent := range m.appEnvironmentWorkloadIntents {
+		if intent.JobID == jobID {
+			owner := m.apps[intent.AppID].NodeID
+			return owner != "" && owner != nodeID
+		}
+	}
+	return false
+}
+
+// JobTaskClaimBatchForNode implements NodeScopedJobTaskClaimer.
+func (m *MemStore) JobTaskClaimBatchForNode(_ context.Context, nodeID string, limit int) ([]JobTask, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var matched []JobTask
@@ -1566,6 +1586,9 @@ func (m *MemStore) JobTaskClaimBatch(_ context.Context, limit int) ([]JobTask, e
 				continue // ADR-20261018210500: held until apid's releaser frees it.
 			}
 			if m.retirementJobBlockedLocked(run.JobID) || !runOK || !jobOK || (!operationOwned && (job.ImageMaterializationStatus != "ready" || job.ImageStorageKey == "")) || !m.exclusiveJobRunCurrentLocked(run) {
+				continue
+			}
+			if m.jobOwnedElsewhereLocked(job.ID, nodeID) {
 				continue
 			}
 			if runHasPermanentFailure(run, tasks, job) {

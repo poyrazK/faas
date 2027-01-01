@@ -618,7 +618,8 @@ for one function of a [multi-function project](functions.md):
 ```yaml
 triggers:
   - kind: realtime
-    app: notify                   # the app slug, or a function name
+    app: notify                   # the app slug or a function name; leave it out
+                                  # for the one app a deploy without functions: has
     slug: orders
     config:
       endpoint: chat              # an endpoint declared under realtime.endpoints,
@@ -629,7 +630,10 @@ triggers:
 ```
 
 Deploy matches the app's realtime triggers to the file by `slug` and rolls the
-change back if the deploy fails.
+change back if the deploy fails. A Git push creates no endpoints or consumer
+groups: run `gregale deploy` in the app's folder once, and later pushes attach
+the trigger to them. A project deploy refuses a realtime trigger that names no
+`app`; run `gregale deploy` in the app's folder instead.
 
 Your function receives a JSON body with `endpoint_id`, `channel`, `group`,
 `sequence`, `message_id`, `event`, `version`, `deleted`, `data_base64`,

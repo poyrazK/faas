@@ -343,13 +343,29 @@
     mode: "0644"
   notify: restart faas-apid
 
-- name: control_plane_service — stop development relay when disabled
+- name: control_plane_service — stop the relay when nothing uses it
   ansible.builtin.systemd_service:
     name: faas-bridged.service
     enabled: false
     state: stopped
     daemon_reload: true
-  when: not (faas_dev_bridge_enabled | bool)
+  when: not (faas_dev_bridge_enabled | bool or faas_sandbox_connectors | default(false) | bool)
+
+# The handler only restarts a running relay. Enabled here, it starts now if the
+# release on disk has the binary, or on that release's activation or boot.
+- name: control_plane_service — check for the relay binary
+  ansible.builtin.stat:
+    path: /opt/faas/current/bin/bridged
+  register: faas_bridged_binary
+  when: faas_sandbox_connectors | default(false) | bool
+
+- name: control_plane_service — start the relay for sandbox connectors (ADR-20261226073706)
+  ansible.builtin.systemd_service:
+    name: faas-bridged.service
+    enabled: true
+    state: "{{ 'started' if faas_bridged_binary.stat.exists else omit }}"
+    daemon_reload: true
+  when: faas_sandbox_connectors | default(false) | bool and not (faas_join_defer_service_handlers | default(false) | bool)
 
 # Tier A7 PR-D — pre-create /run/faas with the canonical
 # root:faas 0775 ownership before any faas-*.service unit starts.
@@ -575,6 +591,36 @@
     hand_dropin_notify: restart faas-apid
   when: faas_environment == 'production'
 
+# The 2026-12-29 hand drop-in that turned filesystem pause and paused retention
+# on; it would override their variables, so it goes on every production converge.
+- name: control_plane_service — retire apid's hand sandbox pause drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-pause.conf
+    hand_dropin_keys: [FAAS_SANDBOX_FILESYSTEM_PAUSE, FAAS_SANDBOX_PAUSED_RETENTION]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
+# The 2027-01-01 hand drop-in that turned keep_awake commands on; it would
+# override faas_sandbox_keep_awake, so it goes on every production converge.
+- name: control_plane_service — retire apid's hand sandbox keep awake drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-keep-awake.conf
+    hand_dropin_keys: [FAAS_SANDBOX_KEEP_AWAKE]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
+# The 2026-12-26 hand drop-in that turned GitHub-started sandbox jobs on. The
+# environment drop-in renders faas_sandbox_job_pull_requests.
+- name: control_plane_service — retire apid's hand sandbox job pull requests drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/61-sandbox-job-pull-requests.conf
+    hand_dropin_keys: [FAAS_SANDBOX_JOB_PULL_REQUESTS]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
 - name: control_plane_service — remove apid's deployment environment when unset
   notify: restart faas-apid
   ansible.builtin.file:
@@ -605,6 +651,9 @@
 
 - name: control_plane_service — converge cluster workload trust (ADR-1141)
   ansible.builtin.include_tasks: workload_trust.yml
+
+- name: control_plane_service — converge the browser signing key (ADR-20261226130000)
+  ansible.builtin.include_tasks: browser_signing.yml
 
 - name: control_plane_service — switch outboundd's hand-off (ADR-20261128150000)
   ansible.builtin.template:
@@ -1701,6 +1750,22 @@
   loop:
     - audit-hmac.key
     - recovery-hmac.key
+  no_log: true
+
+# The salt behind data_upstreams.host_redacted_hash (ADR-098 §D6): 32 raw
+# bytes, created once. Replacing it orphans every stored hash.
+- name: control_plane_service — provision the upstream host hash salt on a fresh control plane
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    tmp="$(mktemp /var/lib/faas/.host_hash_salt.XXXXXX)"
+    openssl rand -out "$tmp" 32
+    chown faas-apid:faas "$tmp"
+    chmod 0600 "$tmp"
+    mv -T "$tmp" /var/lib/faas/host_hash_salt
+  args:
+    executable: /bin/bash
+    creates: /var/lib/faas/host_hash_salt
   no_log: true
 
 - name: control_plane_service — assert FAAS_MAIL_TRANSPORT selected (issue # 246 / ADR-115)

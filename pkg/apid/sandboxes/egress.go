@@ -71,6 +71,15 @@ func (h *Handler) addressRules(acct state.Account, allow, deny []string, proxied
 	if !api.SandboxEgressAddressRules[acct.Plan.PlanIndex()] {
 		return api.ErrAgentLimit(acct.Plan, "SandboxEgressAddressRules", 0, 1)
 	}
+	if n := api.SandboxEgressUDPRules(allow); n > 0 {
+		if !h.EgressUDPRules {
+			return api.ErrSandboxUnsupported("network.allow", "egress rules that open UDP are not on for this control plane yet")
+		}
+		if n > api.SandboxEgressUDPRulesMax {
+			return api.ErrValidation(fmt.Sprintf("an egress policy opens UDP in at most %d rules; it has %d", api.SandboxEgressUDPRulesMax, n)).
+				WithLimit(int64(api.SandboxEgressUDPRulesMax), int64(n))
+		}
+	}
 	if proxied && extendedAllow {
 		return api.ErrValidation("a session with network.egress_proxy reaches ports 80 and 443 through its proxy only; " +
 			"remove the allow rules that name a port or an address range, or start the session without the proxy")
@@ -92,10 +101,19 @@ func (h *Handler) egressPolicy(ctx context.Context, acct state.Account) (agentst
 	return p, nil
 }
 
+// egressFrom is what an update keeps of a session: its named policy, and
+// whether it leaves through a customer egress proxy.
+type egressFrom struct {
+	policy  string
+	proxied bool
+}
+
 // applyEgress sets a web-mode session's effective policy: the account's
 // deny plus the session's, and the session's allow, which must fall under
-// the account's, or else the account's (ADR-20261117091026 §2).
-func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork) *api.Problem {
+// the account's, or else the account's (ADR-20261117091026 §2). from is the
+// session being updated, or zero at create.
+func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork,
+	from egressFrom) *api.Problem {
 	var allow, deny []string
 	if n != nil {
 		allow, deny = n.Allow, n.Deny
@@ -104,7 +122,10 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if len(allow)+len(deny) > 0 {
 			return api.ErrValidation("network.allow and network.deny apply to network.mode web only")
 		}
-		return nil
+		if n != nil && n.Policy != "" {
+			return api.ErrValidation("network.policy applies to network.mode web only")
+		}
+		return h.validEnforcement(n, 0)
 	}
 	allow, prob := validRules("network.allow", allow, false, h.EgressIPv6)
 	if prob != nil {
@@ -117,6 +138,11 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	if prob != nil {
 		return prob
 	}
+	if n != nil {
+		if a.NetworkPolicy, prob = h.namedPolicy(ctx, acct, n.Policy, from.policy); prob != nil {
+			return prob
+		}
+	}
 	if len(allow) > 0 && len(account.Allow) > 0 {
 		for _, r := range allow {
 			if !api.SandboxEgressRuleCovered(r, account.Allow) {
@@ -124,6 +150,41 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 					"can narrow but not widen", r))
 			}
 		}
+	}
+	if prob := withinPolicy(a.NetworkPolicy, allow, deny); prob != nil {
+		return prob
+	}
+	report := n != nil && n.Enforcement == api.SandboxEnforcementReport
+	if prob := h.validEnforcement(n, len(allow)+len(deny)); prob != nil {
+		return prob
+	}
+	if report {
+		// ADR-20261228185458 §6: the account's policy alone is enforced.
+		if len(allow)+len(deny) > 0 && !h.EgressPolicy {
+			return api.ErrSandboxUnsupported("network.allow", "egress policies are not on for this control plane yet")
+		}
+		if prob := h.addressRules(acct, allow, deny, from.proxied || n.EgressProxy != ""); prob != nil {
+			return prob
+		}
+	}
+	a.OwnEgress = agentstore.SandboxOwnEgress{}
+	if a.NetworkPolicy != nil {
+		a.OwnEgress = agentstore.SandboxOwnEgress{Allow: allow, Deny: deny, Report: report}
+		// A proxied session's own port rules are refused; its policy's are
+		// left out, as the sweep leaves them out.
+		if prob := h.addressRules(acct, allow, deny, from.proxied); prob != nil {
+			return prob
+		}
+		e := effectiveEgress(account, *a.NetworkPolicy, a.OwnEgress, nil, from.proxied)
+		if prob := h.addressRules(acct, e.allow, e.deny, n.EgressProxy != ""); prob != nil {
+			return prob
+		}
+		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = e.allow, e.deny, e.reportAllow, e.reportDeny
+		return nil
+	}
+	if report {
+		a.EgressReportAllow, a.EgressReportDeny = allow, deny
+		allow, deny = nil, nil
 	}
 	if len(allow) == 0 {
 		allow = account.Allow
@@ -139,6 +200,48 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	}
 	a.EgressAllow, a.EgressDeny = allow, deny
 	return nil
+}
+
+// validEnforcement checks network.enforcement; rules is how many rules the
+// session gives itself.
+func (h *Handler) validEnforcement(n *api.SandboxNetwork, rules int) *api.Problem {
+	if n == nil {
+		return nil
+	}
+	if n.Reported != nil {
+		return api.ErrValidation("network.reported is part of the answer only; give the rules in network.allow and network.deny with network.enforcement report")
+	}
+	switch n.Enforcement {
+	case "", api.SandboxEnforcementEnforce:
+		return nil
+	case api.SandboxEnforcementReport:
+		if !h.TrafficLog {
+			return api.ErrSandboxUnsupported("network.enforcement", "report-only egress rules are not on for this control plane yet")
+		}
+		if rules == 0 {
+			return api.ErrValidation("network.enforcement report needs rules in network.allow or network.deny to report on")
+		}
+		return nil
+	}
+	return api.ErrValidation("network.enforcement must be enforce or report")
+}
+
+// reportedView is a session's report-only rules, or nil.
+func reportedView(allow, deny []string) *api.SandboxEgressPolicy {
+	if len(allow)+len(deny) == 0 {
+		return nil
+	}
+	p := policyView(agentstore.SandboxEgressPolicy{Allow: allow, Deny: deny})
+	return &p
+}
+
+// networkView is a session's network as the API shows it.
+func networkView(mode string, allow, deny, reportAllow, reportDeny []string) api.SandboxNetwork {
+	out := api.SandboxNetwork{Mode: mode, Allow: allow, Deny: deny, Reported: reportedView(reportAllow, reportDeny)}
+	if out.Reported != nil {
+		out.Enforcement = api.SandboxEnforcementReport
+	}
+	return out
 }
 
 // GetEgressPolicy handles GET /v1/sandbox-egress-policy: the account's
@@ -224,8 +327,9 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "sandbox.egress", err))
 		return
 	}
-	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode,
+	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode, Policy: sb.NetworkPolicy,
 		SandboxEgressPolicy: policyView(agentstore.SandboxEgressPolicy{Allow: sb.EgressAllow, Deny: sb.EgressDeny}),
+		Reported:            reportedView(sb.EgressReportAllow, sb.EgressReportDeny),
 		Domains:             []api.SandboxEgressDomain{}}
 	if store, ok := h.Store.(NetworkUpdateStore); ok {
 		if cur, err := store.SandboxNetworkState(r.Context(), acct.ID, sb.ID); err == nil {

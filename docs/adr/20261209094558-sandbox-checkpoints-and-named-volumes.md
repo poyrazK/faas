@@ -194,7 +194,8 @@ Readers never see a writer's later writes. A version is a point in time, and tak
 | `SandboxVolumeAttachMax` (per session) | 0 | 2 | 4 | 8 |
 
 - `size_gb` is bounded by `SandboxVolumeMaxGB`.
-- Stored bytes are the unique chunks of the volume's kept versions. Kept versions are the newest one, those a checkpoint or a live attachment names, and those younger than `SandboxVolumeVersionKeepHours` (24). They are metered as `sandbox_storage` beside checkpoints, deduplicated the same way.
+- ADR-20261230101742 lowers these limits and gives named volumes their own size limit, `SandboxNamedVolumeMaxGB`.
+- Stored bytes are the unique chunks of the volume's kept versions. Kept versions are the newest one, those a checkpoint or a live attachment names, and those a later one replaced less than `SandboxVolumeVersionKeepHours` (24) ago (ADR-20261228053000 §1; younger than that before it). They are metered as `sandbox_storage` beside checkpoints, deduplicated the same way.
 - A volume with a running writer is also counted at its allocated size, as a running workspace volume is.
 
 ### 3. Security
@@ -334,6 +335,16 @@ Owner decision, 2026-12-16: everything behind feature flags. Checkpoints and nam
 - **Session create:** `POST /v1/sandboxes` belongs to `agents`, so a create with `checkpoint` or `volumes` asks the account flag itself and answers `422 sandbox_unsupported` when it is off, as it does with the switch off.
 - **Capability view:** `GET /v1/capabilities` lists both in `hidden_capabilities` while the account's flag or apid's switch is off. The CLI hides `sandbox-checkpoints` / `sandbox-volumes`, and the MCP server leaves out the checkpoint and volume tools (each set on its own capability, and with `agents` when that is hidden).
 - **SDKs:** the E2B-style shims (TypeScript and Python) gain checkpoint list, get and delete and a `Volume` class (create, get, list, versions, publish, grow, delete). Off for an account, they raise `UnsupportedError` / `NotFoundError`; a delete reads only `sandbox_checkpoint_not_found` / `sandbox_volume_not_found` as "none".
+
+## Amendment 3 (2026-12-26): every capture syncs the guest first
+
+**Context.** §1.4 cold boots a session on its captured drive when the memory cannot restore. That drive was only as complete as the guest's last write-back. guest-init grows drive1's filesystem at boot, and a session paused soon after its start was captured with the new size on the drive and the new block groups still in memory. On the metal host, three of three such captures failed their cold boot: `Block bitmap for group 4 overlaps superblock`. Only a session that writes a named volume synced before a pause.
+
+**Decision.** vmmd syncs the guest (`SyncSandbox`) before every pause, fork and checkpoint capture.
+
+- A guest that cannot sync within its 30 s limit is captured anyway, as before: the capture's memory holds the writes, and a restore needs nothing more.
+- The sync counts in the reported pause and fork time.
+- **Limit.** A process that keeps writing between the sync and the capture still leaves its last writes in memory only, so a cold boot sees the drive as after a power cut.
 
 ## Consequences
 

@@ -107,6 +107,9 @@ type sandboxNetworkPlan struct {
 	ranges    []netns.SandboxEgressRuleRange
 	deny      []netip.Prefix
 	cutRanges []rangeCut
+	// udp: the old or the new policy lists UDP addresses
+	// (ADR-20261226104500), so their set is replaced too.
+	udp bool
 }
 
 // planSandboxNetwork swaps the instance's domain policy and names the
@@ -213,9 +216,10 @@ func planSandboxNetwork(inst *Instance, allow, deny, oldHosts []string, ranges [
 		if cutWhole[p.Addr] {
 			continue
 		}
-		plan.cutRanges = append(plan.cutRanges, rangeCut{netip.PrefixFrom(p.Addr, p.Addr.BitLen()), p.Port})
+		plan.cutRanges = append(plan.cutRanges, rangeCut{prefix: netip.PrefixFrom(p.Addr, p.Addr.BitLen()), port: p.Port})
 	}
 	plan.cutRanges = append(plan.cutRanges, sandboxRangeCuts(inst.Net.SandboxRuleRanges, ranges, inst.Net.SandboxRuleDeny, denied)...)
+	plan.udp = netns.SandboxRulesOpenUDP(inst.Net.SandboxRuleRanges) || netns.SandboxRulesOpenUDP(ranges)
 	slices.SortFunc(plan.revoke, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.cut, func(a, b netip.Addr) int { return a.Compare(b) })
 	slices.SortFunc(plan.dropPairs, func(a, b netns.SandboxRulePair) int {
@@ -238,6 +242,9 @@ func maxTime(a, b time.Time) time.Time {
 // and the new range sets, applied together.
 func (p sandboxNetworkPlan) commands(nc netns.Config) [][]string {
 	var cmds [][]string
+	if p.udp {
+		cmds = append(cmds, nc.SandboxUDPRulesReplaceCommands(p.ranges)...)
+	}
 	cmds = append(cmds, nc.ResolvedEgressDeleteCommands(p.revoke)...)
 	for a, until := range p.addResolved {
 		cmds = append(cmds, nc.ResolvedEgressAddCommands([]netip.Addr{a}, time.Until(until))...)
@@ -414,8 +421,12 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	// The gateway takes the new broker before any flow is cut: a guest that
 	// reconnects at once must not reach the old one, which still swaps in
 	// the old values.
-	if credsChanged && registered {
-		if broker != nil {
+	//
+	// It also stops falling back to IPv4 before new rules apply: a fallback
+	// reaches an address the rules never saw.
+	openWeb := agentEgressOpenWeb(network, u.EgressAllow, u.EgressDeny)
+	if closing := reg.openWeb && !openWeb; (credsChanged || closing) && registered {
+		if credsChanged && broker != nil {
 			// The record stops saying adoptable before the gateway holds the
 			// broker: a successor after a crash in between would register
 			// the session without it.
@@ -426,10 +437,13 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 				return err
 			}
 		}
-		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker, reg.egress); err != nil {
+		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker, reg.egress, reg.openWeb && openWeb); err != nil {
+			if !credsChanged {
+				return fmt.Errorf("fcvm: register the new egress rules: %w", err)
+			}
 			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
 		}
-		if broker == nil {
+		if credsChanged && broker == nil {
 			m.mu.Lock()
 			inst.agentEgressSecretHeld = false
 			m.mu.Unlock()
@@ -488,6 +502,15 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 				return fmt.Errorf("fcvm: cut flows to %s for %s: %w", c.prefix, instance, err)
 			}
 		}
+	}
+	if openWeb && !reg.openWeb {
+		// The rules are gone: the next renewal says so.
+		m.mu.Lock()
+		if held, ok := m.agentEgress.registered[addr]; ok && held.instance == instance {
+			held.openWeb = true
+			m.agentEgress.registered[addr] = held
+		}
+		m.mu.Unlock()
 	}
 	if credsChanged && creds != nil {
 		dialer, ok := m.vmm.(SandboxDialer)

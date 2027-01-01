@@ -65,12 +65,12 @@ const (
 	triagePrompt = "You are triaging pull request #{{inputs.number}} in {{inputs.repository}}, titled \"{{inputs.title}}\". " +
 		"Do not run commands or read files. Write a JSON object with the keys \"summary\" (one sentence), \"risk\" " +
 		"(\"low\", \"medium\" or \"high\") and \"labels\" (an array of at most three short strings) to the file " +
-		"output/result.json in the current directory, and nothing else."
+		"/work/output/result.json, and nothing else."
 )
 
 // agentLayer builds the platform agent layer: drive1 holding only the agent
-// marker, with room for the run's writes.
-func agentLayer(t *testing.T, dir string) string {
+// marker, with room for the run's writes, and any programs named, by path.
+func agentLayer(t *testing.T, dir string, programs ...map[string]string) string {
 	t.Helper()
 	skel := filepath.Join(dir, "layer-skel")
 	marker := filepath.Join(skel, "upper", "etc", "faas", "agent.json")
@@ -79,6 +79,17 @@ func agentLayer(t *testing.T, dir string) string {
 	}
 	if err := os.WriteFile(marker, []byte(`{"kind":"agent","version":1}`), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for _, set := range programs {
+		for path, script := range set {
+			file := filepath.Join(skel, "upper", path)
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	layer := filepath.Join(dir, "agent-layer.ext4")
 	for _, args := range [][]string{{"truncate", "-s", "512M", layer},

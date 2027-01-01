@@ -88,7 +88,7 @@ service Vmmd {
   // guest.
   rpc ExecuteExecutionBrokerStream(stream ExecuteExecutionBrokerRequest) returns (stream ExecuteExecutionBrokerEvent);
 
-  // RestoreExecution creates a fresh, networkless disposable execution VM.
+  // RestoreExecution creates a fresh disposable execution VM.
   // The envelope contains only immutable machine/artifact metadata; caller
   // source and input cross the boundary later through ExecuteExecution.
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
@@ -166,6 +166,18 @@ service Vmmd {
   // running session uses is refused with FailedPrecondition; one that is not
   // here is not an error.
   rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse);
+  // SandboxVolumeRoom reports whether this node would promise a session its
+  // volumes now (ADR-20261231023000). schedd asks before it places one; the
+  // node promises nothing until the session starts.
+  rpc SandboxVolumeRoom(SandboxVolumeRoomRequest) returns (SandboxVolumeRoomResponse);
+  // WriteSandboxVolumeFiles writes uploaded files over a named volume's
+  // stored version and stores the result as a new one (ADR-20261228053000
+  // §3). It works on a copy of its own: no session's volume changes.
+  rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
+  // CopySandboxCapture fetches a session capture from the shared store into
+  // this node's cache, starting no VM, so a later start from it reads local
+  // files (ADR-20261218142233 §8). It waits while the node copies others.
+  rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
 
   // PersistSandboxWorkspace archives a session's workspace to the artifact
   // store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
@@ -281,6 +293,21 @@ service Vmmd {
   // after a release to find captures the release made stale and refresh them
   // before a customer request wakes the app (ADR-20261106214916).
   rpc SnapshotBackingCurrent(SnapshotBackingCurrentRequest) returns (SnapshotBackingCurrentResponse);
+
+  // PrepareAppVolumes makes volume versions files on this node, before a
+  // deployment that reads them boots here (ADR-20261228093500 §3). It returns
+  // once they are all here; a caller that gives up leaves the downloads
+  // running and asks again. ResourceExhausted: the node has no room for them.
+  // Unimplemented: this vmmd boots no app with volumes.
+  rpc PrepareAppVolumes(PrepareAppVolumesRequest) returns (PrepareAppVolumesResponse);
+
+  // PublishJobVolume stores what a finished job wrote to its volume as a new
+  // version (ADR-20261228093500 §4). The job's VM has ended. Asking again
+  // joins the upload or returns the stored version. NotFound: this node has
+  // no such copy. FailedPrecondition: the VM still runs.
+  rpc PublishJobVolume(PublishJobVolumeRequest) returns (PublishJobVolumeResponse);
+  // DropJobVolume deletes the copy of a job whose output is not published.
+  rpc DropJobVolume(DropJobVolumeRequest) returns (DropJobVolumeResponse);
 
   // RetireNativeRuntimeSnapshotObject removes one object of a native runtime
   // capture from the tree only vmmd writes (ADR 20261022184951 amendment 1).
@@ -1071,6 +1098,11 @@ message AppSpec {
   // also carry X-Forwarded-Proto: https. Empty keeps the legacy probe, which
   // sends the instance address. An older vmmd ignores the field.
   string probe_host = 46;
+  // volumes are the versions the deployment reads, mounted read-only
+  // (ADR-20261228093500), always in the same order: a snapshot knows them by
+  // position. An older vmmd ignores the field, so schedd asks
+  // PingResponse.supports_app_volumes first.
+  repeated AppVolume volumes = 47;
 }
 
 // SidecarSpec (issue #463 / ADR-069 / PR-B) is one sidecar's
@@ -1569,6 +1601,13 @@ message JobColdBootRequest {
   bool image_process = 19;
   string process_user = 20;
   string process_workdir = 21;
+  // The app whose secrets sealed_env holds. A vmmd that opens secrets through
+  // secretd is authorized by it (ADR-20261110210000 slice 3c-1).
+  string secrets_app_id = 22;
+  // The job's named volumes, in the order it attaches them. A caller sends
+  // them only after PrepareAppVolumes succeeded here, which a vmmd that would
+  // ignore them does not serve.
+  repeated JobVolume volumes = 23;
 }
 
 // JobInteractiveAttach is ADR-1330's per-task attach contract.
@@ -2137,6 +2176,8 @@ message PingResponse {
   // (ADR-20261029171525 amendment 2). builderd defers a build's dependency
   // cache export only when it is set.
   bool supports_cache_export_staging = 8;
+  // supports_app_volumes: this vmmd boots AppSpec.volumes.
+  bool supports_app_volumes = 9;
 }
 
 
@@ -2990,6 +3031,49 @@ message DeleteWarmSnapshotResponse {
   bool deleted = 1;
 }
 
+// AppVolume is a stored version of a named volume that an app reads
+// (ADR-20261228093500).
+message AppVolume {
+  string volume_id = 1;
+  string version_id = 2;
+  string mount_path = 3;
+}
+
+message PrepareAppVolumesRequest {
+  string account_id = 1;
+  repeated AppVolume volumes = 2;
+}
+
+message PrepareAppVolumesResponse {}
+
+// JobVolume is a named volume a job attaches (ADR-20261228093500 §4). With
+// write it is the job's own copy of version_id, or empty, at size_gb.
+message JobVolume {
+  string volume_id = 1;
+  string version_id = 2;
+  string mount_path = 3;
+  bool write = 4;
+  int32 size_gb = 5;
+}
+
+message PublishJobVolumeRequest {
+  string instance = 1;
+  string account_id = 2;
+  string volume_id = 3;
+  string version_id = 4;
+}
+message PublishJobVolumeResponse {
+  int64 size_bytes = 1;
+  int32 data_chunks = 2;
+  int64 uploaded_bytes = 3;
+}
+
+message DropJobVolumeRequest {
+  string instance = 1;
+  string account_id = 2;
+}
+message DropJobVolumeResponse {}
+
 message SnapshotBackingCurrentRequest {
   // The capture to check. storage_key is required; fc_version, when set, is
   // compared with the Firecracker version this node runs.
@@ -3248,6 +3332,30 @@ message AgentRunUsage {
   int64 frozen_ms = 11;
   // final marks a sandbox session's last record, sent at close.
   bool final = 12;
+  // reading is a sandbox session's live stats since the last record; unset
+  // when nothing was sampled, and for a run.
+  SandboxReading reading = 13;
+}
+
+// SandboxReading is a session VM's live stats over one usage interval
+// (ADR-20261226103000 §2). cpu_percent and cpu_peak_percent are shares of
+// the VM's vCPUs; received_bytes and sent_bytes count since started_at, when
+// this VM's counters began. disk_total_bytes is 0 until the guest answered.
+message SandboxReading {
+  google.protobuf.Timestamp at = 1;
+  google.protobuf.Timestamp started_at = 2;
+  double cpu_percent = 3;
+  double cpu_peak_percent = 4;
+  int32 vcpus = 5;
+  int64 memory_bytes = 6;
+  int64 memory_limit_bytes = 7;
+  int64 disk_used_bytes = 8;
+  int64 disk_total_bytes = 9;
+  int64 received_bytes = 10;
+  int64 sent_bytes = 11;
+  // cpu_missing and memory_missing say the figure could not be read.
+  bool cpu_missing = 12;
+  bool memory_missing = 13;
 }
 
 message RunAgentBooted {
@@ -3320,16 +3428,31 @@ message RestoreExecutionRequest {
   // are never included in the guest manifest or execution payload.
   string lease_token = 12;
   repeated string outbound_integration_ids = 13;
+  // egress_allow holds the domain names an allowlist Run may reach
+  // (ADR-20261224160000); empty boots the guest without a network. A request
+  // with names restores only a snapshot that is not networkless.
+  repeated string egress_allow = 14;
+  // startup_cpu_boost lets a Run below one CPU use one full CPU while it
+  // starts and shortly after (ADR-171 amendment 14). A vmmd from before the
+  // field ignores it and the Run keeps its own quota throughout.
+  bool startup_cpu_boost = 15;
+  // ephemeral_disk_mb is the Run's admitted writable disk (ADR-171 amendment
+  // 15). Zero, from a schedd without the field, keeps the runtime layer's own
+  // size; a vmmd from before the field ignores it, with the same effect.
+  int32 ephemeral_disk_mb = 16;
 }
 
 // RestoreExecutionResponse confirms the dedicated VM identity. Network
-// namespace and veth details are deliberately absent: execution guests have
-// no tenant network to publish and are addressed only through vsock.
+// namespace and veth details are deliberately absent: execution guests
+// publish no address and are reached only through vsock.
 message RestoreExecutionResponse {
   string instance = 1;
   int32 lease_uid = 2;
   WakeMethod method = 3;
   WakeMethod requested_method = 4;
+  // egress_applied says the guest booted with egress_allow in force. A vmmd
+  // from before the field leaves it false, and schedd then destroys the VM.
+  bool egress_applied = 5;
 }
 
 // ReconcilePrivateNetworkFabricRequest carries the account-scoped identity
@@ -3707,6 +3830,15 @@ message RunSandboxPause {
   // memory delta amendment). vmmd uses it only with sandbox_capture_deltas
   // on, for a Diff capture over at most half the image.
   string delta_base_key = 2;
+  // cut_calls ends the calls in flight and pauses, where a pause otherwise
+  // is refused while a call runs: agentd sets it for an account that is held
+  // for abuse, suspended or being deleted (ADR-20261224160500). A vmmd
+  // that predates it refuses as before.
+  bool cut_calls = 3;
+  // disk_only: sync the guest and capture its private drive alone
+  // (filesystem pause, ADR-20261224185300). A guest that cannot sync is
+  // captured with its memory, which holds the unwritten files.
+  bool disk_only = 4;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -3885,10 +4017,22 @@ message RunSandboxStart {
   // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
   // the runtime release).
   string dedicated_egress_ip = 48;
-  // disk_only: with session_capture and forked_from, boot the capture's
+  // disk_only: with session_capture, boot the capture's
   // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
   // vmmd from before it restores the memory; the booted method tells.
   bool disk_only = 49;
+  // ADR-20261223130000 §2: the private names the session's guest resolves;
+  // vmmd sends them with private_start before any command runs. They grant
+  // nothing: gatewayd-internal checks each connection.
+  repeated string private_domains = 51;
+  // ADR-20261226130000: the browser signs its requests as Gregale; vmmd puts
+  // GREGALE_BROWSER_SIGNED_REQUESTS=1 in gregale-browser's start command and
+  // signs what the session asks for.
+  bool browser_signed_requests = 52;
+  // traffic_log asks for the session's traffic (traffic frames,
+  // ADR-20261228185458 §4). A sender sets it only when it reads them, since
+  // an older reader ends a session on a frame it does not know.
+  bool traffic_log = 53;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -4081,6 +4225,10 @@ message RunSandboxDesktopAction {
   // it, stops at the first that fails, and answers JSON of how far they
   // got. settle_ms is the last step's wait before the screenshot.
   repeated RunSandboxDesktopStep steps = 18;
+  // until_quiet has a desktop_wait step end once the screen has stopped
+  // changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+  // older than the field pauses for all of settle_ms.
+  bool until_quiet = 19;
 }
 
 // RunSandboxDesktopStep is one step of a desktop_steps action: a step
@@ -4211,7 +4359,45 @@ message RunSandboxEvent {
     // network_applied answers network (ADR-20261210094342 §3). Sent only in
     // answer to network, so an older reader never sees one.
     RunSandboxNetworkApplied network_applied = 18;
+    // traffic is sent each SandboxTrafficReportSec and before the stream
+    // ends, only to a start with traffic_log.
+    RunSandboxTraffic traffic = 19;
   }
+}
+
+// RunSandboxTraffic is a session's traffic since the last such frame
+// (ADR-20261228185458): groups by minute, and each refusal.
+message RunSandboxTraffic {
+  repeated RunSandboxTrafficGroup groups = 1;
+  repeated RunSandboxTrafficRefusal refusals = 2;
+  // refusals_dropped counts refusals left out of refusals.
+  int64 refusals_dropped = 3;
+}
+
+message RunSandboxTrafficGroup {
+  int64 minute_unix = 1;
+  // host is empty for the hosts past SandboxTrafficHostsPerMinute.
+  string host = 2;
+  int32 port = 3;
+  // protocol is "tcp" or "udp".
+  string protocol = 4;
+  // result is "allowed", or "failed" when the destination was not reached.
+  string result = 5;
+  int64 connections = 6;
+  int64 bytes_up = 7;
+  int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
+}
+
+message RunSandboxTrafficRefusal {
+  int64 at_unix_ms = 1;
+  string host = 2;
+  // port is 0 for a refused lookup.
+  int32 port = 3;
+  string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message RunSandboxEvacuate {
@@ -4229,6 +4415,14 @@ message RunSandboxForked {
   // session_env_checked: the guest reported no session environment before
   // the capture, as require_no_session_env asked (ADR-20261209094558 §1.2).
   bool session_env_checked = 6;
+  // named_versions are the versions taken of the named volumes the session
+  // writes, uploading in the background (ADR-20261227150000 §4).
+  repeated RunSandboxForkVolumeVersion named_versions = 7;
+}
+
+message RunSandboxForkVolumeVersion {
+  string volume_id = 1;
+  string version_id = 2;
 }
 
 message RunSandboxForkRefused {
@@ -4270,6 +4464,85 @@ message DeleteSandboxVolumeResponse {
   bool deleted = 1;
 }
 
+// SandboxVolumeRoomRequest is a session's volumes, as RunSandboxStart has
+// them.
+message SandboxVolumeRoomRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  // volume_gb is its workspace volume; 0 is none.
+  int32 volume_gb = 3;
+  repeated RunSandboxNamedVolume named_volumes = 4;
+  // volume_backup_id is the workspace volume's newest stored backup.
+  string volume_backup_id = 5;
+}
+
+message SandboxVolumeRoomResponse {
+  // fits: the volumes are within the node's budget and its free disk.
+  bool fits = 1;
+  // volume_stored, when they do not fit: the node holds nothing of the
+  // workspace volume that volume_backup_id lacks, so the session may go on
+  // from that backup elsewhere.
+  bool volume_stored = 2;
+}
+
+message CopySandboxCaptureRequest {
+  string account_id = 1;
+  // storage_key is the capture's memory key, in the account's session
+  // snapshot namespace; its other objects' keys follow from it.
+  string storage_key = 2;
+}
+
+message CopySandboxCaptureResponse {
+  // fetched is how many of the capture's objects the node had to fetch; 0
+  // when it held them all.
+  int32 fetched = 1;
+}
+
+message WriteSandboxVolumeFilesRequest {
+  string account_id = 1;
+  string volume_id = 2;
+  // base_version_id is the version written over; empty for an empty volume.
+  string base_version_id = 3;
+  // version_id names the new version.
+  string version_id = 4;
+  int32 size_gb = 5;
+  // files are written in order: a later one of the same path wins.
+  repeated SandboxVolumeFile files = 6;
+}
+
+// SandboxVolumeFile is an uploaded file, whose bytes the shared store holds
+// under its upload ID, or another change to the volume's files.
+message SandboxVolumeFile {
+  string upload_id = 1;
+  string path = 2;
+  uint32 mode = 3;
+  int64 size_bytes = 4;
+  string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
+}
+
+message WriteSandboxVolumeFilesResponse {
+  // stored: the version was stored. False when no file could be written.
+  bool stored = 1;
+  int64 size_bytes = 2;
+  int32 data_chunks = 3;
+  int64 uploaded_bytes = 4;
+  // failures are the files left out of the version.
+  repeated SandboxVolumeFileFailure failures = 5;
+}
+
+message SandboxVolumeFileFailure {
+  string upload_id = 1;
+  // message says why, for the customer.
+  string message = 2;
+}
+
 message RunSandboxPaused {
   AgentRunSnapshot snapshot = 1;
   int64 vmstate_bytes = 2;
@@ -4286,6 +4559,10 @@ message RunSandboxPaused {
   // delta_base_key is the base the capture's memory upload was handed, or
   // empty when it uploads whole (memory delta amendment).
   string delta_base_key = 6;
+  // disk_only: the capture holds the private drive alone
+  // (ADR-20261224185300); the snapshot's keys name its place, not a memory
+  // image, and its sizes are zero.
+  bool disk_only = 7;
 }
 
 message RunSandboxPauseRefused {
@@ -4421,6 +4698,9 @@ message RunSandboxPersistGrant {
   int64 max_bytes = 4;
   int64 expires_at_unix_ms = 5;
   bytes refusal = 6;
+  // seal_recipient is the public age key a recording segment is encrypted
+  // to (ADR-20261201081510 amendment 1); empty stores it as it is.
+  string seal_recipient = 7;
 }
 
 // RunSandboxPersistDone reports the archive written, or failed when it was
@@ -4435,6 +4715,8 @@ message RunSandboxPersistDone {
   bytes sealed_key = 6;
   // Present for workspace captures that measured the unpacked size.
   optional int64 unpacked_bytes = 7;
+  // sealed says the segment was encrypted to the grant's seal_recipient.
+  bool sealed = 8;
 }
 
 // RunSandboxPersistRecorded: agentd recorded the snapshot as ready, or
@@ -5437,6 +5719,10 @@ message CaptureExecutionTemplateRequest {
   int32 ephemeral_disk_mb = 6;
   string kernel_digest = 7;
   string base_digest = 8;
+  // networked captures a guest with a network device, for Runs that name the
+  // hosts they may reach (ADR-20261224160000). Its snapshot answers
+  // networkless = false; a vmmd from before the field answers true.
+  bool networked = 9;
 }
 message CaptureExecutionTemplateResponse {
   SnapshotRef snapshot = 1;

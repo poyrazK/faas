@@ -39,6 +39,8 @@ class AsyncSandboxTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await AsyncSandbox.get_info(ID, **self.opts)).template_id, "codex")
         await again.set_timeout(90)
         self.assertEqual(self.fake.patched, {"idle_timeout_s": 90})
+        await AsyncSandbox.set_paused_retention(ID, 3600, **self.opts)
+        self.assertEqual(self.fake.patched, {"paused_retention_s": 3600})
         self.assertTrue(await again.is_running())
         self.assertTrue(await again.kill())
         self.assertFalse(await AsyncSandbox.kill(ID, **self.opts))

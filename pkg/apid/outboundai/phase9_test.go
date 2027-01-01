@@ -131,7 +131,7 @@ func TestEvaluationEndpoints(t *testing.T) {
 	judge := `"judge_integration_id":"` + first + `","judge_model":"gpt-5"`
 	for _, body := range []string{`{"target":1,` + judge + `}`, `{"target":6,` + judge + `}`, `{"target":2,"judge_model":"gpt-5"}`,
 		`{"target":2,"judge_integration_id":"nope","judge_model":"gpt-5"}`, `{"target":2,` + judge + `,"sample_size":0}`,
-		`{"target":2,` + judge + `,"sample_size":51}`, `{"target":2,` + judge + `,"max_loss_rate":101}`,
+		`{"target":2,` + judge + `,"sample_size":201}`, `{"target":2,` + judge + `,"max_loss_rate":101}`,
 		`{"target":2,` + judge + `,"canary":{"target":3,"percent":10}}`, `{"target":2,` + judge + `,"canary":{"target":2,"percent":60}}`,
 		`{"target":3,` + judge + `}`, `{"target":2,"judge_integration_id":"` + foreign + `","judge_model":"gpt-5"}`} {
 		if w := serveEvaluation(service.CreateEvaluation, acct, http.MethodPost, route.ID, "", body); w.Code != http.StatusBadRequest {

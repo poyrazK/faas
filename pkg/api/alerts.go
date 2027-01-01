@@ -117,6 +117,7 @@ var AllowedAlertRuleMetrics = []string{
 	AlertMetricNegativeMarginCustomers,
 	AlertMetricOOMKills,
 	AlertMetricBootFailures, AlertMetricJobFailures, AlertMetricCronMissedRuns,
+	AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore,
 	AlertMetricCacheMemoryUsedPct, AlertMetricCacheEvictedKeys, AlertMetricCacheResets,
 	"event_recovery_notification_admission_overdue_jobs",
 	"event_recovery_notification_admission_dead_jobs",
@@ -275,6 +276,11 @@ var alertMetricCapabilities = map[string]string{
 	AlertMetricRouteMonitorIncidents:            "production-route-monitoring",
 	AlertMetricRouteHealthHolds:                 "route-health-canary-guard",
 	AlertMetricAIBudgetAlerts:                   "ai-gateway",
+	AlertMetricAgentRunFailures:                 "agents",
+	AlertMetricAgentMissedRuns:                  "agents",
+	AlertMetricAgentRunLoops:                    "agents",
+	AlertMetricAgentRunSpend:                    "agents",
+	AlertMetricAgentRunScore:                    "agents",
 }
 
 // AlertMetricCapability returns the capability an alert metric needs beyond
@@ -376,7 +382,7 @@ func AlertRuleActionAllowedForMetric(metric, action string) bool {
 		metric == "workflow_failures" || metric == "workflow_schedule_quota_skips" ||
 		metric == "workflow_pending_age_seconds" || metric == "workflow_waiting_age_seconds" || metric == "workflow_due_age_seconds" ||
 		metric == AlertRuleMetricCustomMetric || metric == AlertRuleMetricLogSearchMatches || metric == "queue_backlog" || metric == "queue_oldest_age_seconds" || IsEdgeRuleAlertMetric(metric) || metric == AlertMetricRouteInsightsDetected || IsRouteAlertMetric(metric) ||
-		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns || IsCacheAlertMetric(metric) {
+		metric == AlertMetricAIBudgetAlerts || metric == AlertMetricJobFailures || metric == AlertMetricCronMissedRuns || IsAgentAlertMetric(metric) || IsCacheAlertMetric(metric) {
 		return action == "" || action == "webhook"
 	}
 	if metric == AlertMetricBootFailures {
@@ -423,6 +429,11 @@ type CreateAlertRuleRequest struct {
 	// cron to one cron of the app (ADR-045 amendment 1).
 	JobName string `json:"job_name,omitempty"`
 	CronID  string `json:"cron_id,omitempty"`
+	// AgentName narrows an agent metric's rule (IsAgentAlertMetric) to
+	// one hosted agent (ADR-20261225110748).
+	AgentName string `json:"agent_name,omitempty"`
+	// AgentScoreName narrows an agent_run_score_avg rule to one score.
+	AgentScoreName string `json:"agent_score_name,omitempty"`
 	// ChannelIDs are ADR-749 notification channels the rule delivers to.
 	// With at least one channel, webhook_url and webhook_secret may be omitted.
 	ChannelIDs                 []string `json:"channel_ids,omitempty"`
@@ -469,10 +480,13 @@ type UpdateAlertRuleRequest struct {
 	CooldownMinutes            *int      `json:"cooldown_minutes,omitempty"`
 	RecoveryConfirmationChecks *int      `json:"recovery_confirmation_checks,omitempty"`
 	NotifyResolved             *bool     `json:"notify_resolved,omitempty"`
-	// JobName and CronID change a failure rule's filter (ADR-045
+	// JobName, CronID and AgentName change a failure rule's filter (ADR-045
 	// amendment 1); omitted keeps it, "" clears it.
-	JobName *string `json:"job_name,omitempty"`
-	CronID  *string `json:"cron_id,omitempty"`
+	JobName   *string `json:"job_name,omitempty"`
+	CronID    *string `json:"cron_id,omitempty"`
+	AgentName *string `json:"agent_name,omitempty"`
+	// AgentScoreName changes an agent_run_score_avg rule's score likewise.
+	AgentScoreName *string `json:"agent_score_name,omitempty"`
 }
 
 // RotateAlertRuleSecretRequest carries a caller-supplied replacement. The
@@ -524,6 +538,8 @@ type AlertRuleResponse struct {
 	SyntheticCheckID           string            `json:"synthetic_check_id,omitempty"`
 	JobName                    string            `json:"job_name,omitempty"`
 	CronID                     string            `json:"cron_id,omitempty"`
+	AgentName                  string            `json:"agent_name,omitempty"`
+	AgentScoreName             string            `json:"agent_score_name,omitempty"`
 	ChannelIDs                 []string          `json:"channel_ids,omitempty"`
 	Action                     string            `json:"action"`
 	WebhookURL                 string            `json:"webhook_url"`
@@ -567,7 +583,8 @@ type AlertRuleRow struct {
 	LogQuery                        string
 	SLOID                           string
 	SyntheticCheckID                string
-	JobName, CronID                 string
+	JobName, CronID, AgentName      string
+	AgentScoreName                  string
 	Action                          string
 	WebhookURL                      string
 	NotifyResolved                  bool
@@ -613,6 +630,8 @@ func AlertRuleResponseFromRow(r AlertRuleRow) AlertRuleResponse {
 		SyntheticCheckID:                r.SyntheticCheckID,
 		JobName:                         r.JobName,
 		CronID:                          r.CronID,
+		AgentName:                       r.AgentName,
+		AgentScoreName:                  r.AgentScoreName,
 		Action:                          r.Action,
 		WebhookURL:                      r.WebhookURL,
 		WebhookSecretSealedMasked:       AlertRuleWebhookSecretMasked,
@@ -934,6 +953,8 @@ func AlertMetricActionRestriction(metric string) string {
 		return "job failure alerts support webhook action only"
 	case AlertMetricCronMissedRuns:
 		return "missed cron run alerts support webhook action only"
+	case AlertMetricAgentRunFailures, AlertMetricAgentMissedRuns, AlertMetricAgentRunLoops, AlertMetricAgentRunSpend, AlertMetricAgentRunScore:
+		return "agent alerts support webhook action only"
 	}
 	return "pre-auth target metrics support webhook action only"
 }

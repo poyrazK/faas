@@ -304,3 +304,34 @@ func TestApplyRelayEnvPublicListen(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261027090010 — the drop-in turns agent runs on without an edit to
+// outboundd.toml; unset or empty keeps the TOML value.
+func TestAgentRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name, env  string
+		toml, want bool
+	}{
+		{name: "unset keeps the TOML off"},
+		{name: "unset keeps the TOML on", toml: true, want: true},
+		{name: "blank keeps the TOML on", env: " ", toml: true, want: true},
+		{name: "override turns runs on", env: "1", want: true},
+		{name: "override turns runs off", env: "0", toml: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Config{AgentRunsEnabled: tc.toml}
+			got := c.AgentRuns(func(name string) string {
+				if name == "FAAS_OUTBOUNDD_AGENT_RUNS" {
+					return tc.env
+				}
+				return ""
+			})
+			if got != tc.want {
+				t.Fatalf("agent runs = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if !(&Config{AgentRunsEnabled: true}).AgentRuns(nil) {
+		t.Fatal("no environment must keep the TOML value")
+	}
+}

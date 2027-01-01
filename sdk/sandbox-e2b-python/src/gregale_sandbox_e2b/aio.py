@@ -21,11 +21,13 @@ import concurrent.futures
 import functools
 import inspect
 import threading
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Union
 
 from .commands import CommandHandle, Commands, Pty
 from .filesystem import WatchHandle
 from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, _kill_quietly
+from .syncwatch import SyncWatch
+from .template import Template
 from .volume import Volume
 
 # Commands followed with wait() hold a thread each until they end, so the
@@ -73,6 +75,8 @@ async def _call(fn: Callable[..., Any], *args: Any, on_cancel: Optional[Callable
         with lock:
             state["cancelled"] = True
             done, result = state["done"], state["result"]
+        # Nobody waits for the call any more, so asyncio must not report its error.
+        fut.add_done_callback(lambda f: f.cancelled() or f.exception())
         if done and on_cancel is not None:
             _pool.submit(on_cancel, result)
         raise
@@ -93,6 +97,8 @@ def _wrap(value: Any) -> Any:
         return AsyncCommandHandle(value)
     if isinstance(value, WatchHandle):
         return AsyncWatchHandle(value)
+    if isinstance(value, SyncWatch):
+        return AsyncSyncWatch(value)
     if isinstance(value, SandboxPaginator):
         return AsyncSandboxPaginator(value)
     if hasattr(value, "__next__") and not isinstance(value, (str, bytes)):
@@ -213,12 +219,24 @@ class AsyncSandbox(_AsyncProxy):
         return self._sync.sandbox_id
 
     @classmethod
-    async def create(cls, template: Optional[str] = None, **opts: Any) -> "AsyncSandbox":
+    async def create(cls, template: Union[str, Template, None] = None, **opts: Any) -> "AsyncSandbox":
         """Creates a session and waits until it runs; Sandbox.create's options."""
         return cls._of(await _call(Sandbox.create, template, on_cancel=_close_started, **opts))
 
     @classmethod
-    async def create_many(cls, count: int, template: Optional[str] = None, **opts: Any) -> List["AsyncSandbox"]:
+    async def get_or_create(cls, name: str, template: Union[str, Template, None] = None, **opts: Any) -> "AsyncSandbox":
+        """Gregale only: the open session of this name, or a new one; Sandbox.get_or_create.
+
+        A cancelled call leaves the session open under its name: once it is
+        set up, another get_or_create may be using it."""
+        return cls._of(await _call(Sandbox.get_or_create, name, template, **opts))
+
+    async def set_lifetime(self, lifetime: float) -> None:
+        """Gregale only: moves the session's end; Sandbox.set_lifetime."""
+        await _call(self._sync.set_lifetime, lifetime)
+
+    @classmethod
+    async def create_many(cls, count: int, template: Union[str, Template, None] = None, **opts: Any) -> List["AsyncSandbox"]:
         """Gregale only: count sessions alike in one request; Sandbox.create_many."""
         return [cls._of(s) for s in await _call(Sandbox.create_many, count, template, on_cancel=_close_started, **opts)]
 
@@ -235,6 +253,7 @@ class AsyncSandbox(_AsyncProxy):
     kill = _AsyncClassOrInstance("kill")
     get_info = _AsyncClassOrInstance("get_info")
     set_timeout = _AsyncClassOrInstance("set_timeout")
+    set_paused_retention = _AsyncClassOrInstance("set_paused_retention")
     pause = _AsyncClassOrInstance("pause")
     beta_pause = _AsyncClassOrInstance("beta_pause")
 
@@ -293,6 +312,10 @@ class AsyncWatchHandle(_AsyncProxy):
     """files.watch_dir's handle: await get_new_events() and stop()."""
 
 
+class AsyncSyncWatch(_AsyncProxy):
+    """sync_watch's handle: first, error, await stop()."""
+
+
 class AsyncVolume:
     """Gregale only: Volume's methods as coroutines (ADR-20261209094558)."""
 
@@ -321,5 +344,57 @@ class AsyncVolume:
         return await _call(Volume.grow, name, size_gb, **opts)
 
     @staticmethod
+    async def rollback(name: str, version: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.rollback, name, version, **opts)
+
+    @staticmethod
+    async def diff(name: str, from_version: str, to_version: Optional[str] = None, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.diff, name, from_version, to_version, **opts)
+
+    @staticmethod
+    async def list_files(name: str, path: str = "/", **opts: Any) -> List[Dict[str, Any]]:
+        return await _call(Volume.list_files, name, path, **opts)
+
+    @staticmethod
+    async def read_file(name: str, path: str, **opts: Any) -> bytes:
+        return await _call(Volume.read_file, name, path, **opts)
+
+    @staticmethod
+    async def write_file(name: str, path: str, data: Union[str, bytes], **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.write_file, name, path, data, **opts)
+
+    @staticmethod
+    async def delete_file(name: str, path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.delete_file, name, path, **opts)
+
+    @staticmethod
+    async def move_file(name: str, from_path: str, to_path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.move_file, name, from_path, to_path, **opts)
+
+    @staticmethod
+    async def make_dir(name: str, path: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.make_dir, name, path, **opts)
+
+    @staticmethod
     async def delete(name: str, **opts: Any) -> bool:
         return await _call(Volume.delete, name, **opts)
+
+
+class AsyncTemplate(Template):
+    """Template's builder, with its API calls as coroutines."""
+
+    @staticmethod
+    async def build(template: Template, name: str, **opts: Any) -> Dict[str, Any]:  # type: ignore[override]
+        return await _call(Template.build, template, name, **opts)
+
+    @staticmethod
+    async def list(**opts: Any) -> List[Dict[str, Any]]:  # type: ignore[override]
+        return await _call(Template.list, **opts)
+
+    @staticmethod
+    async def exists(name: str, **opts: Any) -> bool:  # type: ignore[override]
+        return await _call(Template.exists, name, **opts)
+
+    @staticmethod
+    async def delete(name: str, **opts: Any) -> bool:  # type: ignore[override]
+        return await _call(Template.delete, name, **opts)

@@ -53,7 +53,8 @@ func (l *Loop) Health(now time.Time) HealthStatus {
 		"quota":          l.cfg.QuotaInterval,
 		"stripe":         l.cfg.StripeInterval,
 		"upstream_probe": l.cfg.UpstreamProbeInterval,
-		"upstream_part":  l.cfg.UpstreamPartitionCreateInterval,
+
+		"upstream_probe_retention": l.cfg.UpstreamProbeRetentionInterval,
 	}
 	if l.dunning != nil {
 		intervals["dunning"] = l.cfg.DunningInterval
@@ -64,9 +65,7 @@ func (l *Loop) Health(now time.Time) HealthStatus {
 	}
 	if l.probe == nil {
 		delete(intervals, "upstream_probe")
-	}
-	if l.partitionCreate == nil {
-		delete(intervals, "upstream_part")
+		delete(intervals, "upstream_probe_retention")
 	}
 	return l.health(now, intervals)
 }

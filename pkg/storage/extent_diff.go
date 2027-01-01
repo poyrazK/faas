@@ -8,6 +8,7 @@ package storage
 
 import (
 	"errors"
+	"os"
 	"sort"
 )
 
@@ -112,4 +113,14 @@ func CloneFile(dst, src string) (cloned bool, err error) {
 		return false, errors.New("storage: clone needs both paths")
 	}
 	return cloneFile(dst, src)
+}
+
+// CloneOpenFile is CloneFile for a source the caller already has open, for a
+// file whose later opens are watched (a volume still loading,
+// ADR-20261227150000): cloning it by name would wait for its data.
+func CloneOpenFile(dst string, src *os.File) (cloned bool, err error) {
+	if dst == "" || src == nil {
+		return false, errors.New("storage: clone needs a path and a source")
+	}
+	return cloneOpenFile(dst, src)
 }

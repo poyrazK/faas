@@ -530,6 +530,11 @@ func ValidRunKey(key string) bool {
 	return true
 }
 
+// HostedKey reports a key the platform gives the runs it starts itself.
+func HostedKey(key string) bool {
+	return strings.HasPrefix(key, "agent-run:") || strings.HasPrefix(key, "run:") || strings.HasPrefix(key, SuiteContextPrefix)
+}
+
 // HostedRunKey is the context run key of a hosted agent run or a
 // disposable Run (§4): agent-run:<id> or run:<id>.
 func HostedRunKey(source, id string) string {

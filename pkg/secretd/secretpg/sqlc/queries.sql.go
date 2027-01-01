@@ -67,8 +67,10 @@ const buildRunner = `-- name: BuildRunner :one
 SELECT d.app_id, b.status, coalesce(b.started_at, '-infinity'::timestamptz)::timestamptz AS started_at,
        coalesce(b.builder_node_name, '')::text AS builder_node_name,
        (d.build_registry_scope IS NOT NULL)::boolean AS scope_recorded,
-       coalesce(d.build_registry_scope, '{}'::text[])::text[] AS build_registry_scope
-  FROM builds b JOIN deployments d ON d.id = b.deployment_id
+       coalesce(d.build_registry_scope, '{}'::text[])::text[] AS build_registry_scope,
+       coalesce(nullif(d.inferred_profile->'dockerfile_build', 'null'::jsonb),
+                a.manifest->'dockerfile_build', 'null'::jsonb)::jsonb AS dockerfile_build
+  FROM builds b JOIN deployments d ON d.id = b.deployment_id JOIN apps a ON a.id = d.app_id
  WHERE b.id = $1::uuid
 `
 
@@ -79,11 +81,13 @@ type BuildRunnerRow struct {
 	BuilderNodeName    string
 	ScopeRecorded      bool
 	BuildRegistryScope []string
+	DockerfileBuild    []byte
 }
 
 // The build's app, status, start and claiming node (slice 3j-3), and the
 // registry repositories its deployment may pull (slice 3j-4; not recorded
-// when NULL).
+// when NULL). The Dockerfile options declare its build secrets: the ones the
+// deployment froze win over the app's, as builderd selects them.
 func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (BuildRunnerRow, error) {
 	row := db.QueryRow(ctx, buildRunner, id)
 	var i BuildRunnerRow
@@ -94,6 +98,7 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 		&i.BuilderNodeName,
 		&i.ScopeRecorded,
 		&i.BuildRegistryScope,
+		&i.DockerfileBuild,
 	)
 	return i, err
 }
@@ -454,6 +459,26 @@ func (q *Queries) LogDrainHeaderSealed(ctx context.Context, db DBTX, arg LogDrai
 	return auth_header_sealed, err
 }
 
+const nodeBuildsAgentContextOf = `-- name: NodeBuildsAgentContextOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_context_versions
+     WHERE account_id = $1::uuid AND status = 'building'
+       AND build_owner = $2::text AND build_lease_until > now()
+) AS builds
+`
+
+type NodeBuildsAgentContextOfParams struct {
+	AccountID pgtype.UUID
+	NodeName  string
+}
+
+func (q *Queries) NodeBuildsAgentContextOf(ctx context.Context, db DBTX, arg NodeBuildsAgentContextOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsAgentContextOf, arg.AccountID, arg.NodeName)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
 const nodeBuildsDeployment = `-- name: NodeBuildsDeployment :one
 SELECT EXISTS (
     SELECT 1 FROM builds
@@ -474,6 +499,58 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err
+}
+
+const nodeBuildsSharedImage = `-- name: NodeBuildsSharedImage :one
+SELECT EXISTS (
+    SELECT 1 FROM shared_image_layers
+     WHERE id = $1::uuid AND builder_node = $2::text AND ready_at IS NULL
+) AS builds
+`
+
+type NodeBuildsSharedImageParams struct {
+	ID       pgtype.UUID
+	NodeName string
+}
+
+// The node reserved the shared image copy and has not published it.
+func (q *Queries) NodeBuildsSharedImage(ctx context.Context, db DBTX, arg NodeBuildsSharedImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeBuildsSharedImage, arg.ID, arg.NodeName)
+	var builds bool
+	err := row.Scan(&builds)
+	return builds, err
+}
+
+const nodeHoldsBrowserProfile = `-- name: NodeHoldsBrowserProfile :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_browser_profiles p JOIN sandbox_sessions s ON s.browser_profile_id = p.id
+     WHERE p.id = $1::uuid AND p.account_id = $2::uuid
+       AND (s.node_id = $3::text OR s.placed_node_id = $3::text)
+       AND s.state IN ('starting', 'ready', 'frozen', 'pausing', 'resuming')
+       AND (NOT $4::boolean OR s.browser_profile_mode = 'read_write')
+) AS holds
+`
+
+type NodeHoldsBrowserProfileParams struct {
+	ProfileID pgtype.UUID
+	AccountID pgtype.UUID
+	NodeID    string
+	Write     bool
+}
+
+// A live sandbox session on the node holds the account's profile; to save it,
+// as its writer. The owner may be an organization, so the session's own
+// account is not compared (ADR-20261203195815 §1).
+func (q *Queries) NodeHoldsBrowserProfile(ctx context.Context, db DBTX, arg NodeHoldsBrowserProfileParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeHoldsBrowserProfile,
+		arg.ProfileID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.Write,
+	)
+	var holds bool
+	err := row.Scan(&holds)
+	return holds, err
 }
 
 const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
@@ -529,6 +606,49 @@ func (q *Queries) NodePreparesAppImage(ctx context.Context, db DBTX, arg NodePre
 	var preparing bool
 	err := row.Scan(&preparing)
 	return preparing, err
+}
+
+const nodeRunsAgentImageOf = `-- name: NodeRunsAgentImageOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_images i
+      JOIN agent_runs r ON r.account_id = i.account_id AND r.node_id = $1::text AND r.state = 'running'
+      JOIN agent_versions v ON v.agent_id = r.agent_id AND v.version = r.agent_version
+     WHERE i.app_id = $2::uuid AND v.harness_image = 'build:sha256:' || i.digest
+) AS runs
+`
+
+type NodeRunsAgentImageOfParams struct {
+	NodeID string
+	AppID  pgtype.UUID
+}
+
+// The node runs an agent run whose version uses the image the app builds.
+func (q *Queries) NodeRunsAgentImageOf(ctx context.Context, db DBTX, arg NodeRunsAgentImageOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsAgentImageOf, arg.NodeID, arg.AppID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
+}
+
+const nodeRunsAgentRunOf = `-- name: NodeRunsAgentRunOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_runs
+     WHERE account_id = $1::uuid AND node_id = $2::text AND state = 'running'
+) AS runs
+`
+
+type NodeRunsAgentRunOfParams struct {
+	AccountID pgtype.UUID
+	NodeID    string
+}
+
+// agentd records the node before the run's VM may boot, so before its drives
+// are read.
+func (q *Queries) NodeRunsAgentRunOf(ctx context.Context, db DBTX, arg NodeRunsAgentRunOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeRunsAgentRunOf, arg.AccountID, arg.NodeID)
+	var runs bool
+	err := row.Scan(&runs)
+	return runs, err
 }
 
 const nodeRunsApp = `-- name: NodeRunsApp :one
@@ -591,12 +711,18 @@ func (q *Queries) NodeRunsJob(ctx context.Context, db DBTX, arg NodeRunsJobParam
 }
 
 const nodeRunsSandboxOf = `-- name: NodeRunsSandboxOf :one
-SELECT EXISTS (
+SELECT (EXISTS (
     SELECT 1 FROM sandbox_sessions
      WHERE account_id = $1::uuid
        AND (node_id = $2::text OR placed_node_id = $2::text)
        AND state IN ('starting', 'ready', 'frozen')
-) AS runs
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE account_id = $1::uuid AND kind = 'persistent'
+       AND (node_id = $2::text OR placed_node_id = $2::text)
+       AND state IN ('pausing', 'paused', 'resuming')
+       AND (state <> 'paused' OR paused_at > now() - interval '24 hours')
+))::boolean AS runs
 `
 
 type NodeRunsSandboxOfParams struct {
@@ -604,7 +730,9 @@ type NodeRunsSandboxOfParams struct {
 	NodeID    string
 }
 
-// A live sandbox session of the account placed on the node.
+// A live sandbox session of the account placed on the node, or one paused
+// there within a day: its capture and its volumes' last backups upload after
+// the pause (ADR-20261122132055 §2, §4). Two lookups, for an index each.
 func (q *Queries) NodeRunsSandboxOf(ctx context.Context, db DBTX, arg NodeRunsSandboxOfParams) (bool, error) {
 	row := db.QueryRow(ctx, nodeRunsSandboxOf, arg.AccountID, arg.NodeID)
 	var runs bool
@@ -632,6 +760,28 @@ func (q *Queries) NodeRunsSandboxTemplateOf(ctx context.Context, db DBTX, arg No
 	var runs bool
 	err := row.Scan(&runs)
 	return runs, err
+}
+
+const nodeWritesSandboxVolumeOf = `-- name: NodeWritesSandboxVolumeOf :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_volume_uploads
+     WHERE account_id = $1::uuid AND state = 'pending' AND claimed_until > now()
+       AND $2::text = ANY(writer_node_ids)
+) AS writes
+`
+
+type NodeWritesSandboxVolumeOfParams struct {
+	AccountID pgtype.UUID
+	NodeID    string
+}
+
+// The node may be writing files into one of the account's named volumes, for
+// no session (ADR-20261228053000 §3).
+func (q *Queries) NodeWritesSandboxVolumeOf(ctx context.Context, db DBTX, arg NodeWritesSandboxVolumeOfParams) (bool, error) {
+	row := db.QueryRow(ctx, nodeWritesSandboxVolumeOf, arg.AccountID, arg.NodeID)
+	var writes bool
+	err := row.Scan(&writes)
+	return writes, err
 }
 
 const postgresCutoverVerification = `-- name: PostgresCutoverVerification :one

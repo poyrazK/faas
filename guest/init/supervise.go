@@ -54,6 +54,9 @@ type Supervisor struct {
 	// swapped atomically on every restart. nil until the first fork.
 	// Read by characterize_linux.go's AppPID() callback.
 	lastCmd atomic.Pointer[exec.Cmd]
+	// wait is the current command's shared wait (waitCmd).
+	waitMu sync.Mutex
+	wait   *commandWait
 	// workloadLeaf is the cgroup v2 leaf the workload last started in (empty
 	// for the root cgroup). The healthcheck poll joins it so probes share the
 	// workload's resource scope.
@@ -208,6 +211,32 @@ func (s *Supervisor) TrackCommand(cmd *exec.Cmd) {
 	s.runtimeSecretStart = nil
 	s.lastCmd.Store(cmd)
 	s.startSignalMu.Unlock()
+}
+
+// commandWait is the one Wait call for a command, and its result.
+type commandWait struct {
+	cmd  *exec.Cmd
+	once sync.Once
+	err  error
+}
+
+// waitCmd waits for the workload to exit. Run and Stop both need to know, and
+// exec.Cmd.Wait must not be called twice at once: os/exec hands the result of
+// copying a sidecar's output to one caller only, so the other could block
+// forever. That made Stop sit out its whole grace period and kept the VM of a
+// crashed app up.
+func (s *Supervisor) waitCmd(cmd *exec.Cmd) error {
+	if s == nil {
+		return cmd.Wait() // run without a supervisor: nobody else waits
+	}
+	s.waitMu.Lock()
+	if s.wait == nil || s.wait.cmd != cmd {
+		s.wait = &commandWait{cmd: cmd}
+	}
+	wait := s.wait
+	s.waitMu.Unlock()
+	wait.once.Do(func() { wait.err = cmd.Wait() })
+	return wait.err
 }
 
 // LastAppPID returns the PID of the most-recently-forked customer
@@ -452,7 +481,7 @@ func (s *Supervisor) Stop(ctx context.Context, sig syscall.Signal, grace time.Du
 		// signals; whichever fires first wins.
 		waitDone := make(chan struct{})
 		go func() {
-			_ = cmd.Wait()
+			_ = s.waitCmd(cmd)
 			close(waitDone)
 		}()
 		graceTimer := time.NewTimer(grace)

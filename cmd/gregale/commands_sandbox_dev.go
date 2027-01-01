@@ -28,12 +28,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 const (
-	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--keep] [-- <program> [args...]]"
+	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--commits] [--keep] [--sync-only | -- <program> [args...]]"
 	// sandboxDevStopWait is how long an interrupted command has to exit
 	// after SIGTERM before it is killed.
 	sandboxDevStopWait = 5 * time.Second
@@ -52,6 +53,8 @@ type sandboxDevOptions struct {
 	ports   []int
 	keep    bool
 	command []string
+	// defaultPreset is set when nobody named what to start from.
+	defaultPreset bool
 }
 
 func cmdSandboxDev(args []string) int {
@@ -98,16 +101,21 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	fs.Var(&ports, "port", "forward this local port to the same port in the sandbox (repeatable)")
 	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
+	commits := fs.Bool("commits", false, "bring commits made in the sandbox to a branch here, and send the last commit when the sandbox cannot fetch origin")
 	fs.BoolVar(&o.keep, "keep", false, "leave the session this command starts running")
-	flags, positional := splitArgsForFlags(args, "docker", "git", "keep")
+	syncOnly := fs.Bool("sync-only", false, "run no program, not even the one gregale.yaml names")
+	flags, positional := splitArgsForFlags(args, "docker", "git", "commits", "keep", "sync-only")
 	if err := fs.Parse(flags); err != nil {
 		return o, errSandboxDevUsage
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) > 1 || (o.create.Preset != "" && o.create.Template != "") || *lifetime < 0 {
+	if rejectUnexpectedFlagArgs(fs) || len(positional) > 1 || (o.create.Preset != "" && o.create.Template != "") || *lifetime < 0 || (*syncOnly && len(o.command) > 0) {
 		return o, errSandboxDevUsage
 	}
 	if jsonOutput {
 		return o, errors.New("sandbox dev has no --json output; use gregale sandbox session create, sync and exec in scripts")
+	}
+	if *commits && !*gitFast {
+		return o, errors.New("--commits needs Git: leave out --git=false")
 	}
 	if err := checkSandboxDevSession(fs, *session); err != nil {
 		return o, err
@@ -122,10 +130,6 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	if err := wsync.ValidPolicy(wsync.DirectionBoth, *onConflict); err != nil {
 		return o, err
 	}
-	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
-	if !inside {
-		return o, errors.New("--to must be a directory inside /workspace")
-	}
 	local, err := filepath.Abs(append(positional, ".")[0])
 	if err != nil {
 		return o, err
@@ -135,15 +139,73 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	} else if !info.IsDir() {
 		return o, fmt.Errorf("%s is not a directory", local)
 	}
+	if err := o.manifestDefaults(local, fs, network, to); err != nil {
+		return o, err
+	}
+	if *syncOnly {
+		o.command = nil
+	}
+	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
+	if !inside {
+		return o, errors.New("--to must be a directory inside /workspace")
+	}
 	if o.create.Preset == "" && o.create.Template == "" {
-		o.create.Preset = api.SandboxPresetUbuntu
+		o.create.Preset, o.defaultPreset = api.SandboxPresetUbuntu, true
 	}
 	if *network != "" {
 		o.create.Network = &api.SandboxNetwork{Mode: *network}
 	}
+	if *commits {
+		if err := checkSandboxSyncCommits(local); err != nil {
+			return o, err
+		}
+	}
 	o.create.LifetimeS = int((*lifetime + time.Second - 1) / time.Second)
-	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, Resume: true, Brief: true, Merge: true}
+	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, GitSnapshot: *commits, Commits: *commits, Resume: true, Brief: true, Merge: true}
 	return o, nil
+}
+
+// manifestDefaults fills what no flag set from the directory's gregale.yaml
+// dev.sandbox block (ADR-20261218140941 amendment 7). The keys that shape a
+// session do not apply to one named with --session.
+func (o *sandboxDevOptions) manifestDefaults(local string, fs *flag.FlagSet, network, to *string) error {
+	manifest, found, err := gregalemanifest.Load(local)
+	if err != nil {
+		return err
+	}
+	if !found || manifest == nil || manifest.Dev == nil || manifest.Dev.Sandbox == nil {
+		return nil
+	}
+	c, set := manifest.Dev.Sandbox, map[string]bool{}
+	if err := c.Validate(); err != nil {
+		return fmt.Errorf("gregale.yaml: %w", err)
+	}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if len(o.command) == 0 && strings.TrimSpace(c.Command) != "" {
+		o.command = []string{"sh", "-c", c.Command}
+	}
+	if !set["port"] {
+		o.ports = slices.Clone(c.Ports)
+	}
+	if !set["to"] && c.To != "" {
+		*to = c.To
+	}
+	if set["session"] {
+		return nil
+	}
+	if !set["preset"] && !set["template"] {
+		o.create.Preset, o.create.Template = c.Preset, c.Template
+	}
+	if !set["ram-mb"] {
+		o.create.RAMMB = c.RAMMB
+	}
+	if !set["network"] {
+		*network = c.Network
+	}
+	if !set["docker"] {
+		o.create.Docker = c.Docker
+	}
+	return nil
 }
 
 // checkSandboxDevSession refuses flags that shape a new session when an
@@ -179,14 +241,9 @@ type sandboxDev struct {
 func (d *sandboxDev) run(ctx context.Context) int {
 	if d.o.sync.ID == "" {
 		_, _ = fmt.Fprintln(osStderr, "Starting a sandbox...")
-		// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
-		// was told.
-		s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
-		if err != nil {
+		if err := d.create(ctx); err != nil {
 			return printErr("Could not start a sandbox", err)
 		}
-		d.o.sync.ID, d.started = s.ID, true
-		_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
 	}
 	if code := runSandboxSync(ctx, d.client, d.o.sync); code != 0 || ctx.Err() != nil {
 		// Nothing ran in the sandbox yet: a new one holds nothing to keep.
@@ -211,6 +268,27 @@ func (d *sandboxDev) run(ctx context.Context) int {
 		return 1
 	}
 	return code
+}
+
+// create starts the session.
+func (d *sandboxDev) create(ctx context.Context) error {
+	// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
+	// was told.
+	s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
+		// A platform may not offer the Ubuntu image: nobody asked for it
+		// by name, so sandbox create's default does. apid has none of
+		// its own and refuses an empty preset.
+		_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
+		d.o.create.Preset = api.AgentPresetCodex
+		s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	}
+	if err != nil {
+		return err
+	}
+	d.o.sync.ID, d.started = s.ID, true
+	_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
+	return nil
 }
 
 // work runs the command, or without one waits, until Ctrl-C or until the
@@ -300,12 +378,12 @@ func (d *sandboxDev) runCommand(ctx context.Context) int {
 func followSandboxDevCommand(ctx context.Context, session *sandboxSessionConnection, handle string, opts *sandboxLogOptions) (int, error) {
 	failed := 0
 	for {
-		at := *opts
+		stdout, stderr := opts.stdoutOffset, opts.stderrOffset
 		code, err := readSandboxLogs(ctx, session, handle, opts)
 		if err == nil || ctx.Err() != nil {
 			return code, err
 		}
-		if at != *opts {
+		if stdout != opts.stdoutOffset || stderr != opts.stderrOffset {
 			failed = 0
 		}
 		var apiErr *api.APIError
@@ -366,6 +444,10 @@ func (d *sandboxDev) finish(ctx context.Context) bool {
 	}
 	switch {
 	case !d.started:
+	case report.Commits != nil && report.Commits.staysThere() && !d.o.keep:
+		saySandboxHandoffCommits(osStderr, report.Local, *report.Commits, true)
+		_, _ = fmt.Fprintf(osStderr, "Closing sandbox %s would delete those commits, so it is still running.\n  Close it:  gregale sandbox session delete %s\n", id, id)
+		return false
 	case d.o.keep:
 		_, _ = fmt.Fprintf(osStderr, "Sandbox %s is still running. Go on with: gregale sandbox dev %q --to %q --session %s\n", id, d.o.sync.Local, d.remote(), id)
 	default:

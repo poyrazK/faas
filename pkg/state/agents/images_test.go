@@ -194,3 +194,38 @@ func TestSweepImages(t *testing.T) {
 		t.Fatalf("image %+v, %v", image, err)
 	}
 }
+
+// The image of the version that takes the runs is kept: the next rollout
+// starts from it, however many releases without agent changes came between.
+func TestSweepImagesKeepsTheRunningVersion(t *testing.T) {
+	pool, s := deployFixture(t)
+	dep := buildAgent(t, pool, s, "live", "released", 100)
+	if _, err := s.AddImage(context.Background(), account, imageDigest, imageApp(t, pool, "sbt-a")); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `DELETE FROM agent_runs WHERE id=$1`, admit(t, s, agents.Admission{}).ID)
+	setDeployment(t, pool, dep, "superseded", "released", 0)
+	resolve(t, s, shopApp, "two")
+	var last string
+	for range 4 {
+		if last != "" {
+			setDeployment(t, pool, last, "superseded", "complete", 0)
+		}
+		last = deployment(t, pool, `{"triage":2}`, "live", "complete", 100)
+	}
+	sweep := func() int {
+		t.Helper()
+		n, err := s.SweepImages(context.Background(), time.Now().Add(time.Hour), 5, func(context.Context, string, string) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := sweep(); n != 0 {
+		t.Fatal("removed the image a rollout would start from")
+	}
+	exec(t, pool, `DELETE FROM agent_runs WHERE id=$1`, admit(t, s, agents.Admission{}).ID)
+	if n := sweep(); n != 1 {
+		t.Fatalf("removed %d images once version 2 takes the runs", n)
+	}
+}

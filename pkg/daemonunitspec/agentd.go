@@ -25,10 +25,12 @@ func UnitAgentd() daemonunit.Unit {
 		RestartSec: "2s",
 
 		Slice: FaasCPSlice,
-		// Run output and delivery bodies are bounded (result.json 64 KiB
-		// inline, comments 60 KB); checkouts stream through to the artifact
-		// store under their archive cap.
-		MemoryMax: "256M",
+		// Checkouts stream through to the artifact store under their archive cap.
+		// But a run's result passes through agentd whole: with the most output
+		// files (AgentRunOutputFilesMaxBytes) it takes about 60 MB for a
+		// moment. 1G is room for about 16 of those ending together at the
+		// 150 runs production drives at once.
+		MemoryMax: "1G",
 
 		// The database URL arrives in agentd's own secret env file, as schedd's
 		// does; the artifact store in the control plane's storage.env.

@@ -23,10 +23,14 @@ type PlatformTenantWebhookStore interface {
 	ListPlatformTenantWebhookDeliveries(context.Context, string, string, string, int, string) ([]AppWebhookDelivery, string, error)
 }
 
+// platformTenantWebhookEventsMax is the size of the vocabulary below;
+// app_webhooks_scope_chk allows as many.
+const platformTenantWebhookEventsMax = 12
+
 // ValidPlatformTenantWebhookFilter accepts the closed platform-tenant
 // webhook vocabulary and rejects empty, duplicate, or unknown subscriptions.
 func ValidPlatformTenantWebhookFilter(events []string) bool {
-	if len(events) == 0 || len(events) > 8 {
+	if len(events) == 0 || len(events) > platformTenantWebhookEventsMax {
 		return false
 	}
 	seen := make(map[string]struct{}, len(events))
@@ -35,7 +39,9 @@ func ValidPlatformTenantWebhookFilter(events []string) bool {
 		case PlatformTenantStatementFinalizedEvent, PlatformTenantHostnameVerifiedEvent,
 			PlatformTenantSurfaceCertificateChangedEvent, PlatformTenantSurfaceDeploymentChangedEvent,
 			PlatformTenantCustomerLinkedEvent, PlatformTenantCustomerOffboardedEvent,
-			PlatformTenantReconciliationAppliedEvent, OperationEffectEvent:
+			PlatformTenantReconciliationAppliedEvent, OperationEffectEvent,
+			api.CustomerAgentRunFinishedWebhookEvent, api.CustomerAgentSchedulePausedWebhookEvent, api.CustomerAgentLimitWebhookEvent,
+			api.CustomerAgentChargeDisputeDecidedWebhookEvent:
 		default:
 			return false
 		}

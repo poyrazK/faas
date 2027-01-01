@@ -35,10 +35,14 @@ const (
 const (
 	SandboxToolErrSourceCheckpoint = "source_checkpoint_failed"
 	SandboxToolErrCleanBoot        = "clean_boot_failed"
-	SandboxToolErrReadyCheckpoint  = "ready_checkpoint_failed"
-	SandboxToolErrExample          = "example_failed"
-	SandboxToolErrTimeout          = "publish_timeout"
-	SandboxToolErrDeleted          = "deleted"
+	// SandboxToolErrSecretFound: a file the version would ship holds a
+	// credential; SandboxToolErrSecretCheck: that could not be checked.
+	SandboxToolErrSecretFound     = "secret_found"
+	SandboxToolErrSecretCheck     = "secret_check_failed"
+	SandboxToolErrReadyCheckpoint = "ready_checkpoint_failed"
+	SandboxToolErrExample         = "example_failed"
+	SandboxToolErrTimeout         = "publish_timeout"
+	SandboxToolErrDeleted         = "deleted"
 )
 
 // Problem codes of the sandbox tool routes.

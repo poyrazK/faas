@@ -310,3 +310,30 @@ func TestManagerWakeExecutionRestoreSkipsAppReadiness(t *testing.T) {
 		t.Fatalf("network commands = %#v, want none", runner.commands)
 	}
 }
+
+// Only a Run that asked for the start-up boost gets it, and it ends sooner
+// than an app's (ADR-171 amendment 14).
+func TestManagerWakeExecutionCarriesTheStartupCPUBoost(t *testing.T) {
+	for _, boost := range []bool{true, false} {
+		m := NewManager(&fakeRunner{}, &fakeVMM{}, Paths{Kernel: "kernel/test"}, "1.0.0", nil, nil)
+		inst, err := m.WakeExecution(t.Context(), ExecutionWakeRequest{
+			Instance: "exec-boost", AccountID: "acct-1", Plan: api.PlanHobby,
+			Runtime: string(api.ExecutionRuntimeNode24), KernelKey: "kernel/test",
+			BaseKey: "base/test", LayerKey: "layer/test", VcpuCount: 1,
+			MemSizeMiB: 128, CPUMillicores: 250, StartupCPUBoost: boost,
+		})
+		if err != nil {
+			t.Fatalf("WakeExecution: %v", err)
+		}
+		want := StartupCPUBoostTailDuration
+		if boost {
+			want = api.ExecutionStartupCPUBoost
+		}
+		if inst.Lease.executionCPUBoost != boost || inst.Lease.CPUMillicores != 250 || restoredCPUBoostTail(inst.Lease) != want {
+			t.Fatalf("boost %t: lease = %+v", boost, inst.Lease)
+		}
+		if err := m.Destroy(context.Background(), "exec-boost"); err != nil {
+			t.Fatalf("Destroy: %v", err)
+		}
+	}
+}

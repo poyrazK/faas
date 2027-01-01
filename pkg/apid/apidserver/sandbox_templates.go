@@ -40,7 +40,7 @@ func (s *server) createSandboxTemplateApp(ctx context.Context, r *http.Request, 
 		case errors.As(err, &qe) && qe.Kind == state.QuotaErrorKindSandboxTemplates:
 			return "", api.ErrAgentLimit(acct.Plan, "SandboxTemplatesMax", qe.Limit, qe.Observed+1)
 		case errors.As(err, &qe):
-			return "", appaccess.QuotaProblem(qe, limits)
+			return "", acct.NamePlanOwner(appaccess.QuotaProblem(qe, limits))
 		case errors.Is(err, state.ErrConflict) && attempt == 0:
 			continue
 		case state.ServiceCapacityProblem(err) != nil:

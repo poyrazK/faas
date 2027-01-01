@@ -51,16 +51,18 @@ func TestPKIRenewWorkflowUsesRoleScopedSSHIdentities(t *testing.T) {
 
 // Renewal ran only against the production environment on the faas-fleet
 // runner, so production-us compute leaves were never renewed and
-// FaasInternalMTLSRenewalNeverCompleted paged on both nodes. The schedule
-// renews every fleet on that fleet's runner with that fleet's secrets, and a
+// FaasInternalMTLSRenewalNeverCompleted paged on both nodes. A dispatch
+// renews any fleet on that fleet's runner with that fleet's secrets, and a
 // fleet whose runner is offline cannot hold another fleet's renewal behind a
-// shared concurrency group.
+// shared concurrency group. The schedule names only fleets that have a runner:
+// the production fleet's job waited a day for one, so the run's failure on
+// production-us was reported a day late, after a cancelled job.
 func TestPKIRenewTargetsEveryFleet(t *testing.T) {
 	workflow := readWorkflow(t, "pki-renew.yml")
 	for _, want := range []string{
 		"      deploy_environment:\n",
 		"          - production\n          - production-us\n",
-		`deploy_environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.deploy_environment) || '["production","production-us"]') }}`,
+		`deploy_environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.deploy_environment) || '["production-us"]') }}`,
 		"fail-fast: false",
 		"group: internal-pki-renewal-${{ matrix.deploy_environment }}",
 		"environment: ${{ matrix.deploy_environment }}",
@@ -78,5 +80,22 @@ func TestPKIRenewTargetsEveryFleet(t *testing.T) {
 			trimmed == "runs-on: [self-hosted, linux, faas-fleet]" {
 			t.Errorf("pki-renew.yml pins one fleet: %s", trimmed)
 		}
+	}
+}
+
+// The control plane's group_vars read faas_environment, which only the rollout
+// staged: from 2026-12-23 every renewal stopped at its first undefined use,
+// before the compute nodes' relay, signd and secretd leaves, and agentd's leaf
+// was skipped without an error because agentd counted as not managed.
+func TestPKIRenewStagesTheDeployEnvironment(t *testing.T) {
+	workflow := readWorkflow(t, "pki-renew.yml")
+	environment := strings.Index(workflow, "DEPLOY_ENVIRONMENT: ${{ matrix.deploy_environment }}")
+	controlVars := strings.Index(workflow, `control_vars="$inventory_root/inventory/host_vars/${control_host}.yml"`)
+	stage := strings.Index(workflow, `bash scripts/ci/faas_environment_vars.sh "$control_vars"`)
+	playbook := strings.Index(workflow, "ansible-playbook -i")
+	if environment < 0 || controlVars < 0 || stage < 0 || playbook < 0 ||
+		!(environment < controlVars && controlVars < stage && stage < playbook) {
+		t.Fatalf("pki-renew.yml does not stage faas_environment for the control plane before the playbook: environment=%d control_vars=%d stage=%d playbook=%d",
+			environment, controlVars, stage, playbook)
 	}
 }

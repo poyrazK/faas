@@ -80,7 +80,7 @@ func cmdStaticEgressIPsList(args []string) int {
 func cmdStaticEgressIPsSet(args []string) int {
 	fs := flag.NewFlagSet("set", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
-	ip := fs.String("ip", "", "the public IPv4 address")
+	ip := fs.String("ip", "", "the public IPv4 address, or for sandbox_pool the node's IPv6 address")
 	node := fs.String("node", "", "compute node name the provider routes the address to")
 	account := fs.String("account-id", "", "account UUID the address is assigned to; omit to leave it unassigned")
 	note := fs.String("note", "", "free text, e.g. the provider's order reference (at most 200 bytes)")
@@ -132,7 +132,7 @@ func cmdStaticEgressIPsSet(args []string) int {
 func cmdStaticEgressIPsMove(args []string) int {
 	fs := flag.NewFlagSet("move", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
-	ip := fs.String("ip", "", "the public IPv4 address")
+	ip := fs.String("ip", "", "the public IPv4 address, or for sandbox_pool the node's IPv6 address")
 	node := fs.String("node", "", "compute node name the provider now routes the address to")
 	traceIDFlag := fs.String("trace-id", "", "OTel 32-char-hex trace id (auto-generated when empty)")
 	if err := fs.Parse(args); err != nil {
@@ -191,7 +191,7 @@ func cmdStaticEgressIPsMove(args []string) int {
 func cmdStaticEgressIPsRemove(args []string) int {
 	fs := flag.NewFlagSet("remove", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
-	ip := fs.String("ip", "", "the public IPv4 address")
+	ip := fs.String("ip", "", "the public IPv4 address, or for sandbox_pool the node's IPv6 address")
 	ack := fs.Bool("yes", false, "acknowledge the removal")
 	traceIDFlag := fs.String("trace-id", "", "OTel 32-char-hex trace id (auto-generated when empty)")
 	if err := fs.Parse(args); err != nil {
@@ -241,11 +241,11 @@ func staticEgressIPArg(fs *flag.FlagSet, action, raw string) (netip.Addr, bool) 
 		return netip.Addr{}, false
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
-	if err != nil || !addr.Is4() {
-		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips %s: --ip must be a dotted-quad IPv4 address\n", action)
+	if err != nil {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips %s: --ip must be an IPv4 address, or a node's own IPv6 address\n", action)
 		return netip.Addr{}, false
 	}
-	if err := api.ValidateStaticEgressIP(addr); err != nil {
+	if err := api.ValidateStaticEgressInventoryIP(addr); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "gregalectl static-egress-ips %s: --ip %v\n", action, err)
 		return netip.Addr{}, false
 	}

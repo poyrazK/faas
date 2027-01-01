@@ -49,7 +49,7 @@ type ToolStore interface {
 	RenewSandboxToolCallLease(ctx context.Context, id, token string) error
 	SandboxDiskOnlyBooted(ctx context.Context, accountID, sessionID string) (bool, error)
 	PruneSandboxToolCalls(ctx context.Context) error
-	SandboxConcurrencyFull(ctx context.Context, accountID string) (bool, error)
+	SandboxCapacityFull(ctx context.Context, accountID string, ramMB int) (bool, error)
 }
 
 // toolsCapability is the product capability of the sandbox tool routes.
@@ -67,7 +67,7 @@ func (h *Handler) tools(w http.ResponseWriter, acct state.Account) (ToolStore, b
 		return nil, false
 	}
 	store, ok := h.Store.(ToolStore)
-	if !ok || !h.toolsOn() || !h.capabilityOn(acct, toolsCapability) {
+	if !ok || !h.toolsOn() || !h.capabilityOn(nil, acct, toolsCapability) {
 		api.WriteProblem(w, api.ErrSandboxUnsupported("tool", "sandbox tools are not available on this platform yet"))
 		return nil, false
 	}
@@ -109,10 +109,25 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", err))
 		return
 	}
+	if RepairSession(sb) {
+		api.WriteProblem(w, h.problem(acct, "sandbox.tool.publish", agentstore.ErrNotFound))
+		return
+	}
+	// The session ID is in the body, so the route's path gate for a job's
+	// session never saw it: a version is a checkpoint of the session's
+	// disk, which a job that uses secrets must not hand out.
+	if prob := h.CheckJobSandboxAccess(r.Context(), acct.ID, sb.ID); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
 		// The version would run with the linked app's access, as a
 		// checkpoint of the session would.
 		api.WriteProblem(w, linkedAppAccessDenied())
+		return
+	}
+	if prob := identityCopyProblem(sb, "published as a tool"); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	if len(sb.Credentials) > 0 {

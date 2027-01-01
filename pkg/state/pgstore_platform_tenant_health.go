@@ -182,7 +182,7 @@ func (s *PgStore) AccountPlatformTenantHealthDays(ctx context.Context, accountID
 
 func (s *PgStore) PlatformTenantHealthSignals(ctx context.Context, accountID string, now, since time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error) {
 	out := PlatformTenantHealthSignals{OverdueStatements: map[string]int{}, AILimitRefusals: map[string]int64{},
-		TrialsEnding: map[string]PlatformTenantTrialEnding{}}
+		BudgetRefusalDays: map[string]int64{}, TrialsEnding: map[string]PlatformTenantTrialEnding{}}
 	account := issueUUID(accountID)
 	if !account.Valid {
 		return out, nil
@@ -203,6 +203,14 @@ func (s *PgStore) PlatformTenantHealthSignals(ctx context.Context, accountID str
 	}
 	for _, r := range refusals {
 		out.AILimitRefusals[r.TenantID] = r.Refusals
+	}
+	budgets, err := q.CountPlatformTenantBudgetRefusalDays(ctx, s.pool, sqlc.CountPlatformTenantBudgetRefusalDaysParams{
+		AccountID: account, Since: healthDate(&since)})
+	if err != nil {
+		return out, fmt.Errorf("platform tenant budget refusals: %w", err)
+	}
+	for _, r := range budgets {
+		out.BudgetRefusalDays[r.TenantID] = r.Days
 	}
 	trials, err := q.ListPlatformTenantTrialsEnding(ctx, s.pool, sqlc.ListPlatformTenantTrialsEndingParams{
 		AccountID: account, Now: issueTime(now.UTC()), Until: issueTime(now.Add(ahead).UTC())})

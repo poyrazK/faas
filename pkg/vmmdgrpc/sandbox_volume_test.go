@@ -18,16 +18,20 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-func newVolumeClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, volumes *fcvm.SandboxVolumes) vmmdpb.VmmdClient {
+func newVolumeClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, volumes *fcvm.SandboxVolumes, stores ...storage.StorageBackend) vmmdpb.VmmdClient {
 	t.Helper()
 	srv := grpc.NewServer()
 	s := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_volume_test"), "1.0.0", nil).WithAgentRuns(true)
 	if volumes != nil {
 		s.WithSandboxVolumes(volumes)
+	}
+	for _, store := range stores {
+		s.WithSandboxWorkspaces(store)
 	}
 	s.Register(srv)
 	lis := bufconn.Listen(1 << 20)

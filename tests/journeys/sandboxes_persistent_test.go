@@ -106,6 +106,15 @@ func (j *sandboxJourney) persistent(t *testing.T) {
 	if out := j.run(t, fork, forkToken, "", "kill -0 "+pid); out.ExitCode != 0 {
 		t.Errorf("the fork has no copy of the source's process (pid %s)", pid)
 	}
+	// A fork made through the API alone knows what it started with, so a
+	// transfer between the two takes nothing for a conflict.
+	if res := j.tg.run(t, 2*time.Minute, "sandbox", "session", "transfer", fork, id, "--dry-run", "--json"); res.exit != 0 {
+		if !strings.Contains(string(res.stderr), "nknown sandbox session subcommand") {
+			t.Errorf("transfer --dry-run from the fork: exit %d: %s", res.exit, j.tg.redact(tail(string(res.stderr), 500)))
+		}
+	} else if got := object(t, res.stdout); field(got, "first") == true || field(got, "conflicts") != nil {
+		t.Errorf("a new fork and its source share no starting point: %v", got)
+	}
 	// The source runs on, unchanged by the fork.
 	if got := j.mustRunIn(t, id, token, "cat /workspace/kept.txt"); got != "kept" {
 		t.Errorf("after the fork the source's /workspace/kept.txt holds %q, want kept", got)

@@ -24,6 +24,16 @@ func waitWithin(t *testing.T, d time.Duration, what string, cond func() bool) {
 	}
 }
 
+// listen returns once sbx hears requests: one sent before then is missed.
+func listen(ctx context.Context, t *testing.T, sbx *agentd.Sandboxes) {
+	t.Helper()
+	serve := sbx.SubscribeRequests(ctx)
+	if serve == nil {
+		t.Fatal("sandbox requests cannot be heard")
+	}
+	go serve()
+}
+
 func TestSandboxRequestsWakeTheHoldingReplica(t *testing.T) {
 	_, store := openStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -32,7 +42,7 @@ func TestSandboxRequestsWakeTheHoldingReplica(t *testing.T) {
 	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
 	// A one-minute lease renews every 20 s: anything sooner is the nudge.
 	sbx := newSandboxesLease(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}}, time.Minute)
-	go sbx.ListenRequests(ctx)
+	listen(ctx, t, sbx)
 	done := holdSandbox(t, sbx)
 	waitFor(t, "ready", func() bool { return sandboxState(t, store, src).State == agentstore.SandboxReady })
 
@@ -60,7 +70,7 @@ func TestSandboxPauseWakesTheHoldingReplica(t *testing.T) {
 	src := queuePersistent(t, store, time.Hour)
 	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
 	sbx := newSandboxesLease(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}}, time.Minute)
-	go sbx.ListenRequests(ctx)
+	listen(ctx, t, sbx)
 	done := holdSandbox(t, sbx)
 	waitFor(t, "ready", func() bool { return sandboxState(t, store, src).State == agentstore.SandboxReady })
 

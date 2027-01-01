@@ -39,7 +39,8 @@ type browserProfileStore interface {
 	CompleteBrowserProfileSave(ctx context.Context, saveID, sandboxID string, bytes int64, sha256 string, sealedKey []byte) error
 	DropBrowserProfileSave(ctx context.Context, saveID string) error
 	SweepableBrowserProfileSaves(ctx context.Context, pendingTTL time.Duration, limit int) ([]agentstore.SweepableArchive, error)
-	MarkIdleBrowserProfiles(ctx context.Context, idleDays [4]int) (int64, error)
+	WarnIdleBrowserProfiles(ctx context.Context) (int64, error)
+	MarkIdleBrowserProfiles(ctx context.Context) (int64, error)
 	SweepableBrowserProfiles(ctx context.Context, limit int) ([]agentstore.SweepableArchive, error)
 	DeleteSweptBrowserProfile(ctx context.Context, profileID string) error
 }
@@ -115,6 +116,9 @@ func bootsNewBrowser(claim agentstore.SandboxClaim) bool {
 	return claim.Reattach == nil && claim.Resume == nil
 }
 
+// profileSave is a reserved save: its row and its archive.
+type profileSave struct{ id, key string }
+
 // grantProfileSave answers a profile save's persist request with a
 // reservation or a refusal.
 func (s *Sandboxes) grantProfileSave(ctx context.Context, ss *session, requestID string, send func(*scheddpb.SandboxRunRequest) error) {
@@ -124,7 +128,7 @@ func (s *Sandboxes) grantProfileSave(ctx context.Context, ss *session, requestID
 		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.profileSaves[requestID] = save.ID
+		ss.profileSaves[requestID] = profileSave{save.ID, save.StorageKey}
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = save.ID, save.StorageKey, save.ReservedBytes
 	}
@@ -177,7 +181,8 @@ func profileSaveOwner(claim agentstore.SandboxClaim, p *agentstore.SessionBrowse
 // the request was a profile save's.
 func (s *Sandboxes) recordProfileSave(ctx context.Context, ss *session, done *scheddpb.SandboxRunPersistDone, send func(*scheddpb.SandboxRunRequest) error) bool {
 	ss.mu.Lock()
-	id, ok := ss.profileSaves[done.GetRequestId()]
+	save, ok := ss.profileSaves[done.GetRequestId()]
+	id := save.id
 	delete(ss.profileSaves, done.GetRequestId())
 	ss.mu.Unlock()
 	if !ok {
@@ -188,7 +193,7 @@ func (s *Sandboxes) recordProfileSave(ctx context.Context, ss *session, done *sc
 	switch {
 	case id != done.GetSnapshotId() || store == nil:
 	case done.GetFailed():
-		if err := store.DropBrowserProfileSave(ctx, id); err != nil {
+		if err := s.dropFailedArchive(ctx, save.key, func() error { return store.DropBrowserProfileSave(ctx, id) }); err != nil {
 			s.log.Warn("agentd: drop browser profile save failed", "sandbox_id", ss.claim.ID, "save_id", id, "err", err)
 		}
 	default:
@@ -219,19 +224,6 @@ func deleteSealedArchive(ctx context.Context, backend storage.StorageBackend, ke
 	return errors.Join(errs...)
 }
 
-// browserProfileIdleDays is each plan's idle days; a plan without profiles
-// (0) keeps a downgraded account's profiles for the downgrade grace, so a
-// downgrade never deletes recently used profiles at once.
-func browserProfileIdleDays() [4]int {
-	days := api.SandboxBrowserProfileIdleDays
-	for i, d := range days {
-		if d <= 0 {
-			days[i] = api.SandboxBrowserProfileDowngradeGraceDays
-		}
-	}
-	return days
-}
-
 // sweepBrowserProfiles deletes replaced generations, unused reservations,
 // and profiles asked to be deleted or idle that no live session holds. An
 // archive that cannot be deleted keeps its row for the next sweep.
@@ -241,7 +233,12 @@ func (s *Sandboxes) sweepBrowserProfiles(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	if _, err := store.MarkIdleBrowserProfiles(ctx, browserProfileIdleDays()); err != nil {
+	// A profile is warned about first and deleted only once that notice is
+	// SandboxBrowserProfileExpiryNoticeDays old (§2 amendment 1).
+	if _, err := store.WarnIdleBrowserProfiles(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := store.MarkIdleBrowserProfiles(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	saves, err := store.SweepableBrowserProfileSaves(ctx, time.Duration(api.SandboxSnapshotPendingSec)*time.Second, snapshotSweepBatch)

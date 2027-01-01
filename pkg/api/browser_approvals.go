@@ -7,6 +7,9 @@ import "context"
 type BrowserPromotionApprovalRequest struct {
 	PromotionToken string `json:"promotion_token"`
 	Reason         string `json:"reason"`
+	// ExpiresInSeconds is how long the review link works; 0 means
+	// PromotionReviewTTLDefault. At most PromotionReviewTTLMax.
+	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
 }
 
 // BrowserPromotionApprovalResponse carries a public review link and private

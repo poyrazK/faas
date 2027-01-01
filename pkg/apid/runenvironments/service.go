@@ -26,7 +26,7 @@ func (s Service) Create(ctx context.Context, a Access, r api.CreateExecutionEnvi
 	if !s.Enabled {
 		return api.ExecutionEnvironmentResponse{}, api.ErrCapacity("new Run environment builds are disabled")
 	}
-	if !a.Account.Plan.ExecutionsAllowed() {
+	if !a.Account.Plan.ExecutionExtensionsAllowed() {
 		return api.ExecutionEnvironmentResponse{}, api.ErrExecutionsNotAllowed(a.Account.Plan)
 	}
 	if s.Store == nil {

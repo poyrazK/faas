@@ -96,6 +96,11 @@ type BuildInput struct {
 	// name (extract, stage, sbom, mkfs, publish, sign) so the caller can
 	// time them. It must not block.
 	Phase func(name string)
+	// BeforeSign, when set, runs after the layer is published and before it
+	// is signed, and may block. signd signs a storage key once, so anything
+	// that can still ask for this layer to be built again belongs here: its
+	// error leaves the key unsigned (ErrHeldBeforeSign).
+	BeforeSign func(ctx context.Context) error
 	// Layers are the above-base OCI layers for main, or all OCI layers for
 	// an independent sidecar, bottom-to-top and gzip-compressed.
 	Layers []io.Reader
@@ -214,6 +219,9 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	// the absence of the /upper staging step (full-rootfs images
 	// become drive0+vda in the guest, not drive1).
 	if in.FullRootfs {
+		if in.BeforeSign != nil {
+			return BuildResult{}, errors.New("rootfs: full-rootfs builds do not support BeforeSign")
+		}
 		return b.BuildFullRootfs(ctx, BuildFullRootfsInput{
 			Layers:              in.Layers,
 			Manifest:            in.Manifest,
@@ -579,6 +587,9 @@ func (b *Builder) publishExt4(ctx context.Context, in BuildInput, staging string
 		return 0, ArtifactIdentity{}, fmt.Errorf("rootfs: publish %q: %w", in.StorageKey, err)
 	}
 	in.phase("publish")
+	if err := runBeforeSign(ctx, in.BeforeSign, in.StorageKey); err != nil {
+		return 0, ArtifactIdentity{}, err
+	}
 	// ADR-038: sign the published ext4 so schedd's cold-boot verify
 	// (pkg/cosign.LocalVerifier) can detect tampering. Signing
 	// failure is build-fatal — an unsigned layer cannot be cold-
@@ -599,6 +610,20 @@ func (in BuildInput) phase(name string) {
 	if in.Phase != nil {
 		in.Phase(name)
 	}
+}
+
+// ErrHeldBeforeSign marks a layer that was published but left unsigned,
+// because the caller's BeforeSign failed. The layer can be built again.
+var ErrHeldBeforeSign = errors.New("rootfs: layer left unsigned")
+
+func runBeforeSign(ctx context.Context, before func(context.Context) error, key string) error {
+	if before == nil {
+		return nil
+	}
+	if err := before(ctx); err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrHeldBeforeSign, key, err)
+	}
+	return nil
 }
 
 // digestSigner is a Signer that can sign a layer whose SHA-256 the caller

@@ -33,6 +33,7 @@ type Invoice struct {
 	TaxCents                 int64
 	AmountRefundedCents      int64
 	AmountRefundPendingCents int64
+	Details                  []byte
 	CreatedAt                pgtype.Timestamptz
 }
 

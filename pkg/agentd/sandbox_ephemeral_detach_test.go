@@ -78,3 +78,20 @@ func TestEphemeralSandboxEndsWithItsStreamWithoutEphemeralDetach(t *testing.T) {
 		t.Fatalf("after the lost stream: %s %q, want failed vm_lost", sb.State, sb.OutcomeCode)
 	}
 }
+
+// A session whose VM ended has nothing to reattach to, so it fails at once
+// where a lost stream would wait (ADR-20261116191801 amendment "headroom
+// scales with RAM").
+func TestDetachableSandboxFailsAtOnceWhenItsVMEnded(t *testing.T) {
+	_, store := openStore(t)
+	store.WithSandboxEphemeralDetach(true)
+	id := queueEphemeral(t, store)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{id: "vm-ended"}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{EphemeralDetach: true})
+	if found, err := sbx.ClaimOnce(context.Background()); err != nil || !found {
+		t.Fatalf("claim = %v %v", found, err)
+	}
+	if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxFailed || sb.OutcomeCode != "vm_lost" {
+		t.Fatalf("after the VM ended: %s %q, want failed vm_lost", sb.State, sb.OutcomeCode)
+	}
+}

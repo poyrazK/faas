@@ -21,9 +21,14 @@ type recordingAsyncRouteEnqueuer struct {
 	err     error
 }
 
-func (e *recordingAsyncRouteEnqueuer) EnqueueAsyncRoute(_ context.Context, request AsyncRouteRequest) (AsyncRouteAccepted, error) {
+func (e *recordingAsyncRouteEnqueuer) EnqueueAsyncRoute(ctx context.Context, request AsyncRouteRequest) (AsyncRouteAccepted, error) {
 	e.request = request
 	e.calls++
+	if request.BeforeStore != nil {
+		if err := request.BeforeStore(ctx, "inv_async_123"); err != nil {
+			return AsyncRouteAccepted{}, err
+		}
+	}
 	if e.err != nil {
 		return AsyncRouteAccepted{}, e.err
 	}

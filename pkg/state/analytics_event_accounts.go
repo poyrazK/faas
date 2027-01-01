@@ -65,7 +65,7 @@ func (m *MemStore) AnalyticsEventAccountsPage(_ context.Context, match Analytics
 	groups := map[string]AnalyticsEventAccount{}
 	out := AnalyticsEventAccounts{Accounts: []AnalyticsEventAccount{}}
 	for _, event := range m.analyticsTrendEventsLocked(match.LiveCohortID) {
-		if !event.matches(match, false) {
+		if event.customerID == "" || !event.matches(match, false) {
 			continue
 		}
 		row := groups[event.customerID]
@@ -121,7 +121,7 @@ func (m *MemStore) AnalyticsEventAccountCount(_ context.Context, match Analytics
 	defer m.mu.Unlock()
 	accounts := map[string]struct{}{}
 	for _, event := range m.analyticsTrendEventsLocked(match.LiveCohortID) {
-		if !event.matches(match, false) {
+		if event.customerID == "" || !event.matches(match, false) {
 			continue
 		}
 		if propertyKey != "" {

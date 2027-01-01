@@ -96,7 +96,9 @@ func (r *AgentRunner) placeStaticEgress(ctx context.Context, a *SandboxAdmission
 	var nodes []string
 	var dedicated map[string]netip.Addr
 	for _, addr := range addrs {
-		if addr.Kind != kind || addr.NodeID == "" || slices.Contains(nodes, addr.NodeID) {
+		// An IPv6 pool address is published beside its node's IPv4 one; alone
+		// it does not make the node one of the pool's.
+		if !addr.IP.Is4() || addr.Kind != kind || addr.NodeID == "" || slices.Contains(nodes, addr.NodeID) {
 			continue
 		}
 		nodes = append(nodes, addr.NodeID)

@@ -41,6 +41,7 @@ const (
 	SpansWriter_IngestGuestSpans_FullMethodName              = "/onebox.faas.apid.v1.SpansWriter/IngestGuestSpans"
 	SpansWriter_IngestGuestLogs_FullMethodName               = "/onebox.faas.apid.v1.SpansWriter/IngestGuestLogs"
 	SpansWriter_IngestGuestMetrics_FullMethodName            = "/onebox.faas.apid.v1.SpansWriter/IngestGuestMetrics"
+	SpansWriter_IngestGuestIssue_FullMethodName              = "/onebox.faas.apid.v1.SpansWriter/IngestGuestIssue"
 	SpansWriter_IngestInstanceResourceMinutes_FullMethodName = "/onebox.faas.apid.v1.SpansWriter/IngestInstanceResourceMinutes"
 )
 
@@ -87,6 +88,13 @@ type SpansWriterClient interface {
 	// cap, translates the export like the public OTLP metrics endpoint and
 	// stores the app's custom metrics. Outcomes ride on the response.
 	IngestGuestMetrics(ctx context.Context, in *IngestGuestSpansRequest, opts ...grpc.CallOption) (*IngestGuestMetricsResponse, error)
+	// IngestGuestIssue accepts one JSON issue event from the automatic capture
+	// hooks (ADR-20261223211542), for apps whose issue_capture is auto. Same
+	// host-owned identity as IngestGuestSpans; codec is JSON (issues signal bit
+	// cleared). apid checks the release flag and plan, then records the event
+	// exactly like POST /v1/apps/{slug}/issue-events. Outcomes ride on the
+	// response.
+	IngestGuestIssue(ctx context.Context, in *IngestGuestSpansRequest, opts ...grpc.CallOption) (*IngestGuestIssueResponse, error)
 	// IngestInstanceResourceMinutes stores what each app instance's cgroup
 	// did per minute (ADR-20261121170000), as vmmd folded it from guest-init's
 	// ten-second slots. Rows carry the host-owned identity; apid checks each
@@ -138,6 +146,16 @@ func (c *spansWriterClient) IngestGuestMetrics(ctx context.Context, in *IngestGu
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(IngestGuestMetricsResponse)
 	err := c.cc.Invoke(ctx, SpansWriter_IngestGuestMetrics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *spansWriterClient) IngestGuestIssue(ctx context.Context, in *IngestGuestSpansRequest, opts ...grpc.CallOption) (*IngestGuestIssueResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IngestGuestIssueResponse)
+	err := c.cc.Invoke(ctx, SpansWriter_IngestGuestIssue_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +215,13 @@ type SpansWriterServer interface {
 	// cap, translates the export like the public OTLP metrics endpoint and
 	// stores the app's custom metrics. Outcomes ride on the response.
 	IngestGuestMetrics(context.Context, *IngestGuestSpansRequest) (*IngestGuestMetricsResponse, error)
+	// IngestGuestIssue accepts one JSON issue event from the automatic capture
+	// hooks (ADR-20261223211542), for apps whose issue_capture is auto. Same
+	// host-owned identity as IngestGuestSpans; codec is JSON (issues signal bit
+	// cleared). apid checks the release flag and plan, then records the event
+	// exactly like POST /v1/apps/{slug}/issue-events. Outcomes ride on the
+	// response.
+	IngestGuestIssue(context.Context, *IngestGuestSpansRequest) (*IngestGuestIssueResponse, error)
 	// IngestInstanceResourceMinutes stores what each app instance's cgroup
 	// did per minute (ADR-20261121170000), as vmmd folded it from guest-init's
 	// ten-second slots. Rows carry the host-owned identity; apid checks each
@@ -225,6 +250,9 @@ func (UnimplementedSpansWriterServer) IngestGuestLogs(context.Context, *IngestGu
 }
 func (UnimplementedSpansWriterServer) IngestGuestMetrics(context.Context, *IngestGuestSpansRequest) (*IngestGuestMetricsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IngestGuestMetrics not implemented")
+}
+func (UnimplementedSpansWriterServer) IngestGuestIssue(context.Context, *IngestGuestSpansRequest) (*IngestGuestIssueResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method IngestGuestIssue not implemented")
 }
 func (UnimplementedSpansWriterServer) IngestInstanceResourceMinutes(context.Context, *IngestInstanceResourceMinutesRequest) (*IngestInstanceResourceMinutesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IngestInstanceResourceMinutes not implemented")
@@ -322,6 +350,24 @@ func _SpansWriter_IngestGuestMetrics_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SpansWriter_IngestGuestIssue_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IngestGuestSpansRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SpansWriterServer).IngestGuestIssue(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SpansWriter_IngestGuestIssue_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SpansWriterServer).IngestGuestIssue(ctx, req.(*IngestGuestSpansRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SpansWriter_IngestInstanceResourceMinutes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(IngestInstanceResourceMinutesRequest)
 	if err := dec(in); err != nil {
@@ -362,6 +408,10 @@ var SpansWriter_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IngestGuestMetrics",
 			Handler:    _SpansWriter_IngestGuestMetrics_Handler,
+		},
+		{
+			MethodName: "IngestGuestIssue",
+			Handler:    _SpansWriter_IngestGuestIssue_Handler,
 		},
 		{
 			MethodName: "IngestInstanceResourceMinutes",

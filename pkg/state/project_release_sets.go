@@ -208,7 +208,7 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	rows, err := tx.Query(ctx, `select id, coalesce(manifest, '{}'::jsonb)
 		from apps where project_id = $1 and account_id = $2 and status <> 'deleted'
 		  and coalesce(preview_of_slug, '') = ''
-		order by id for update`, projectID, accountID)
+		order by id for no key update`, projectID, accountID)
 	if err != nil {
 		return ProjectReleaseSet{}, fmt.Errorf("state: publish release list workloads: %w", err)
 	}
@@ -439,7 +439,7 @@ func (s *PgStore) deactivateProjectReleaseSet(ctx context.Context, accountID, pr
 	}
 	rows, err := tx.Query(ctx, `select id::text from apps
 		where project_id = $1 and account_id = $2 and status <> 'deleted'
-		  and coalesce(preview_of_slug, '') = '' order by id for update`, projectID, accountID)
+		  and coalesce(preview_of_slug, '') = '' order by id for no key update`, projectID, accountID)
 	if err != nil {
 		return ProjectReleaseSet{}, fmt.Errorf("state: lock workloads for release rollback: %w", err)
 	}
@@ -754,7 +754,7 @@ func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx,
 	rows, err := tx.Query(ctx, `select id, coalesce(manifest, '{}'::jsonb)
 		from apps where project_id = $1 and account_id = $2 and status <> 'deleted'
 		  and coalesce(preview_of_slug, '') = ''
-		order by id for update`, projectID, accountID)
+		order by id for no key update`, projectID, accountID)
 	if err != nil {
 		return ProjectReleaseSet{}, fmt.Errorf("state: publish release list workloads: %w", err)
 	}
@@ -970,7 +970,7 @@ func validatePromotionFallbackTx(ctx context.Context, tx pgx.Tx, promotion Proje
 		from apps a left join project_environment_promotion_workloads w
 		on w.promotion_id = $1 and w.workload_slug = a.slug
 		where a.project_id = $2 and a.account_id = $3 and a.status <> 'deleted'
-		and coalesce(a.preview_of_slug, '') = '' order by a.id for update of a`, promotion.ID, promotion.ProjectID, promotion.AccountID)
+		and coalesce(a.preview_of_slug, '') = '' order by a.id for no key update of a`, promotion.ID, promotion.ProjectID, promotion.AccountID)
 	if err != nil {
 		return mapErr(err)
 	}

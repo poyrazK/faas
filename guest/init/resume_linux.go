@@ -109,6 +109,8 @@ func runResumeHookTimed(hostTimeUnixNano int64, hostEntropy []byte, t *resumetim
 	if t == nil {
 		t = &resumetimingproto.Timings{}
 	}
+	// First, so that little runs before it.
+	noteRestoreClock(time.Now(), hostTimeUnixNano)
 	step := time.Now()
 	lap := func(dst *int64) {
 		now := time.Now()

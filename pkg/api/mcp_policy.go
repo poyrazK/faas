@@ -57,6 +57,11 @@ const (
 // deleted policy fails closed (ADR-20261122194324).
 const MCPGatewayAuthorizedHeader = "Gregale-Mcp-Gateway-Authorized"
 
+// MCPProbeAdmitHeader is "true" on apid's exact-instance probe to the gateway
+// when the caller may reach a gateway-only server without passing its policy.
+// The gateway then sets MCPGatewayAuthorizedHeader on the guest request.
+const MCPProbeAdmitHeader = "MCP-Probe-Admit"
+
 // CodeMCPToolRateLimited is the problem code of a tools/call refused by an
 // MCP policy tool limit.
 const CodeMCPToolRateLimited = "mcp_tool_rate_limited"

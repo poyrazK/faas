@@ -30,9 +30,12 @@ func TestSandboxActionKindCheckTakesEveryKind(t *testing.T) {
 		inCheck = append(inCheck, m[1])
 	}
 	// request_rules is no posted kind but apid queues it for the live rules
-	// route (ADR-20261214102716 §3).
+	// route (ADR-20261214102716 §3), and browser_help_status is agentd's own
+	// (ADR-20261223230500 §4), as is desktop_run_files (ADR-20261215080439
+	// amendment 8).
 	want := slices.Concat(api.SandboxBrowserActionKinds, api.SandboxDesktopActionKinds, api.SandboxExecActionKinds,
-		[]string{api.SandboxBrowserActionRequestRules})
+		[]string{api.SandboxBrowserActionRequestRules, api.SandboxBrowserActionHelpStatus,
+			api.SandboxDesktopActionRunFiles})
 	for _, kind := range want {
 		if !slices.Contains(inCheck, kind) {
 			t.Errorf("%s refuses action kind %q", checks[0][1], kind)

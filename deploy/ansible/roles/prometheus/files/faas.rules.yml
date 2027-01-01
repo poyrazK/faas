@@ -1270,10 +1270,10 @@ groups:
 
       - alert: FaasHostSecurityEvent
         expr: |
-          sum by (host, event) (increase(faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"}[15m])) > 0
+          sum by (host, event) (increase(faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"}[15m])) > 0
             or sum by (host, event) (
-              faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"}
-                unless faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"} offset 15m
+              faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"}
+                unless faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"} offset 15m
             )
         labels:
           severity: warn
@@ -1294,6 +1294,26 @@ groups:
         annotations:
           summary: "Tetragon is not running on {{ $labels.instance }}"
           description: "tetragon.service is installed but not active on {{ $labels.instance }}, so guest-escape signals (setuid to root, secret opens, module loads, ptrace) are not reported. `journalctl -u tetragon -n 200` first; a crash loop stops restarting after 10 starts in 2 minutes (`systemctl reset-failed tetragon`)."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
+
+      # ADR-20261110183000 amendment 2: Tetragon runs but its events do not
+      # arrive, or nothing reads them. systemd alone asks for root several
+      # times a minute, so the stream is never quiet on a healthy node. The
+      # last leg is Tetragon without a reader: never installed, or its file
+      # and unit removed.
+      - alert: FaasTetragonBlind
+        expr: |
+          (time() - faas_tetragon_last_event_timestamp_seconds) > 900
+            or node_systemd_unit_state{name="faas-tetragon-events.service", state="active"} == 0
+            or (node_systemd_unit_state{name="tetragon.service", state="active"} == 1)
+              unless on (instance) faas_tetragon_last_event_timestamp_seconds
+        for: 5m
+        labels:
+          severity: warn
+          family: host_security
+        annotations:
+          summary: "Guest-escape detection is blind on {{ $labels.instance }}"
+          description: "No Tetragon event reached the alerts from {{ $labels.instance }} for 15 minutes, or faas-tetragon-events.service is not running, so an escaped guest would not page. Check `systemctl status tetragon faas-tetragon-events` and whether /var/log/tetragon/tetragon.log still grows. If nobody stopped it on purpose, treat it as part of a possible compromise."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
 
   # ADR-20261110210000 §4: an app's owner node is the control plane's
@@ -4447,6 +4467,54 @@ groups:
           description: "Prometheus has been unable to scrape {{ $labels.job }} for 2m. Check systemd status + recent logs."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonDown.md"
 
+      # `up == 0` needs a scrape job. A daemon whose job is missing from
+      # prometheus.yml has no `up` series at all, so FaasDaemonDown stays
+      # quiet and every alert on its metrics is blind: agentd ran unscraped
+      # for days in 2026-12. systemd's own view of the control plane does not
+      # depend on the scrape config. Compute nodes have
+      # FaasComputeMetricsScrapeCoverageLow. A test ties the unit list to
+      # prom_targets (pkg/promqlrules/daemon_not_scraped_test.go).
+      - alert: FaasDaemonNotScraped
+        expr: |
+          (
+            max by (job, name) (
+              label_replace(
+                label_replace(
+                  label_replace(
+                    node_systemd_unit_state{job="node",state="active",name=~"faas-(agentd|apid|builderd|edgednsd|gatewayd-internal|gatewayd-public|githubd|imaged|livequeryd|mcp-bridge|meterd|neond|outboundd|realtimed|s3-gatewayd|schedd|secretd|vmmd)[.]service"} == 1,
+                    "job", "$1", "name", "faas-(.+)[.]service"
+                  ),
+                  "job", "gatewayd", "name", "faas-gatewayd-public[.]service"
+                ),
+                "job", "mcp-bridged", "name", "faas-mcp-bridge[.]service"
+              )
+            )
+            unless on (job) up
+          )
+          or absent(up{job="node"})
+        for: 10m
+        labels:
+          severity: warn
+          component: prometheus
+          family: daemon_not_scraped
+        annotations:
+          summary: "Prometheus has no scrape job for {{ $labels.job }}"
+          description: "{{ $labels.job }} should be scraped on the control plane, but Prometheus has had no target for it for 10m. Its metrics are missing and its alerts cannot fire. Compare /etc/prometheus/prometheus.yml with prom_targets; the job's enabled variable was probably unset when the file was rendered."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonNotScraped.md"
+
+      # Agent runs and sandboxes are in beta, so this warns, not pages.
+      - alert: FaasAgentdDown
+        expr: up{job="agentd"} == 0
+        for: 5m
+        labels:
+          severity: warn
+          component: agentd
+          family: agentd
+        annotations:
+          summary: "agentd is down"
+          description: "Prometheus has not scraped agentd for 5m, so agent runs and sandboxes do not start. Check systemctl status faas-agentd and its journal."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasDaemonDown.md"
+
       # A scrape target can be up while the daemon is still warming,
       # dependency-degraded, or draining. Alert on the readiness state
       # separately so an HTTP 200 metrics endpoint is not mistaken for a
@@ -4682,6 +4750,69 @@ groups:
         annotations:
           summary: "Most AI gateway calls are failing at the provider"
           description: "More than half of AI calls returned provider errors for 15m. Check provider status, key pool cooldowns and circuit breaker events before suspecting the gateway."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      # ADR-20261223123851 amendment 1: one supplier account serves every
+      # customer of its models, so a fault there is Gregale's to fix. A
+      # refused request of the caller's own (outcome "request") never counts.
+      # A counter starts at its first call, which increase() cannot see, so a
+      # series younger than the window counts with its whole value.
+      - alert: FaasAIModelSupplierRefusing
+        expr: sum by (supplier) ((outbound_ai_supplier_calls_total{outcome="refused"} unless outbound_ai_supplier_calls_total{outcome="refused"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome="refused"}[15m])) >= 3
+        labels:
+          severity: page
+          component: outboundd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} refuses Gregale's account"
+          description: "Supplier {{ $labels.supplier }} refused at least three calls in 15m for a reason that is not the customer's: Gregale's key, its balance there, or a model name it no longer serves. Customers get 502 or 503."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierFailing
+        expr: (sum by (supplier) ((outbound_ai_supplier_calls_total{outcome=~"failed|busy"} unless outbound_ai_supplier_calls_total{outcome=~"failed|busy"} offset 15m) or increase(outbound_ai_supplier_calls_total{outcome=~"failed|busy"}[15m])) / sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) > 0.2) and sum by (supplier) ((outbound_ai_supplier_calls_total unless outbound_ai_supplier_calls_total offset 15m) or increase(outbound_ai_supplier_calls_total[15m])) >= 10
+        for: 5m
+        labels:
+          severity: warn
+          component: outboundd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} is failing calls"
+          description: "More than a fifth of the calls to supplier {{ $labels.supplier }} failed, timed out or hit its rate limit over 15m. Customers of its models see the errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierNearDailyLimit
+        expr: (max by (supplier) (meterd_ai_model_supplier_daily_spend_ratio) >= 0.8) < 1
+        for: 5m
+        labels:
+          severity: warn
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} is near its daily limit"
+          description: "Supplier {{ $labels.supplier }} has used {{ $value | humanizePercentage }} of its daily cost limit. At 100% its models are paused for every customer until midnight UTC."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelSupplierPaused
+        expr: max by (supplier) (meterd_ai_model_supplier_daily_spend_ratio) >= 1
+        for: 2m
+        labels:
+          severity: page
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "AI model supplier {{ $labels.supplier }} reached its daily limit"
+          description: "Supplier {{ $labels.supplier }} reached its daily cost limit, so every call to its models is refused with 503 gregale_model_paused until midnight UTC or until the limit is raised."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
+
+      - alert: FaasAIModelCreditUnmatched
+        expr: max(meterd_ai_model_unmatched_purchases) > 0
+        labels:
+          severity: warn
+          component: meterd
+          family: ai_gateway
+        annotations:
+          summary: "A paid AI credit pack matched no account"
+          description: "{{ $value }} paid AI credit pack(s) of the last 24h were credited to nobody because the account no longer exists or the order is malformed. The customer paid and got nothing: refund the order."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasAIGateway.md"
 
       # ADR-1340: one canary rolling back is a customer's new model doing
@@ -11563,6 +11694,19 @@ groups:
           summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
           description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+      # ADR-20261230101742: sessions queue for volume disk, which more time
+      # does not make; a node that stays full needs budget or disk.
+      - alert: FaasSandboxVolumeDiskRefused
+        expr: sum by (instance) (increase(vmmd_sandbox_volume_refusals_total[30m])) > 0
+        for: 30m
+        labels:
+          severity: info
+          component: vmmd
+          family: sandboxes
+        annotations:
+          summary: "{{ $labels.instance }} has refused sandbox sessions for volume disk for 30 minutes"
+          description: "The node has no disk left to promise the sessions' volumes: vmmd_sandbox_volume_claimed_bytes is near vmmd_sandbox_volume_budget_bytes, or the free disk is near sandbox_node_min_free_disk_gb. The sessions wait in the queue and are tried again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxVolumeDiskRefused.md"
       # ADR-20261218142233: only failures that are ours count. tool_error,
       # example_failed and source_checkpoint_failed are usually the tool's
       # or its publisher's, and plan_limit is the owner's own limit.
@@ -11611,6 +11755,23 @@ groups:
           summary: "apid's sandbox tool {{ $labels.worker }} worker keeps failing"
           description: "Steps of the sandbox tool {{ $labels.worker }} worker fail and are retried, so publishes or calls wait or time out. apid's journal says why (process sandbox tool version, process sandbox tool call)."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxToolsFailing.md"
+      # ADR-20261218140941 amendment 2: failed is a 5xx answer. Conflicts,
+      # refusals, sessions not ready and clients that went away are ordinary.
+      - alert: FaasSandboxSyncFailing
+        expr: |
+          sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal",result="failed"}[30m])) > 4.5
+          and
+          sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal",result="failed"}[30m])) > 0.1 * sum(increase(gateway_sandbox_sync_calls_total{job="gatewayd-internal"}[30m]))
+        for: 5m
+        labels:
+          severity: warn
+          component: gatewayd-internal
+          family: sandboxes
+          public_status: internal
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} workspace sync calls failed on our side in 30 minutes"
+          description: "More than a tenth of sandbox workspace sync calls answered with a server error, so gregale sandbox session sync, sandbox dev and the SDKs' sync fail or retry. A failed sync changes nothing it did not report. The dashboard panel Workspace sync failures shows which operation."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSyncFailing.md"
   - name: faas_code_run_templates
     interval: 60s
     rules:
@@ -11630,6 +11791,22 @@ groups:
           summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
           description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+      # ADR-20261224160000 amendment 1: the same for the templates of runs that
+      # name hosts, which plain runs cannot use. Without one those runs cold
+      # boot. Only configured networked shapes export the gauge.
+      - alert: FaasExecutionNetworkedTemplateNotReady
+        expr: schedd_execution_networked_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready networked code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready networked {{ $labels.runtime }} template on this node for 30 minutes, so runs that name hosts cold boot. Check schedd's journal for execution template publication failed with networked=true."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutionnetworkedtemplatenotready"
 
       # ADR-171 amendments 5 and 6: a ready template that no run restores
       # from. A template serves a run only on an exact runtime, memory and

@@ -15,6 +15,16 @@ type WorkflowRunEnd struct {
 	Output api.WorkflowAgentStepOutput
 }
 
+// WorkflowRunFansOut reports whether the run admitted for a workflow step's
+// event fans out (ADR-20261224162000), which takes longer than one run.
+func (s *Store) WorkflowRunFansOut(ctx context.Context, event string) (bool, error) {
+	fansOut, err := s.q.WorkflowAgentRunFansOut(ctx, s.pool, event)
+	if err != nil {
+		return false, fmt.Errorf("read the step's fan-out: %w", err)
+	}
+	return fansOut, nil
+}
+
 // UndeliveredWorkflowRunEnds lists up to limit finished agent step runs whose
 // active workflow run has no event for them yet. The event schedd records is
 // the receipt, so a delivery interrupted before it is retried and one that

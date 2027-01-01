@@ -139,7 +139,7 @@ func traceFromRequest(ctx context.Context, client *Client, ref traceRequestRef, 
 		return code
 	}
 	// Same rule as renderTraceResult's JSON branch.
-	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 {
+	if traceEmpty(result) {
 		return 1
 	}
 	return 0
@@ -348,7 +348,7 @@ func watchTrace(ctx context.Context, client *Client, traceID string, options tra
 			if result.Partial {
 				return 3
 			}
-			if len(result.Matches) == 0 && len(result.Invocations) == 0 {
+			if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.AgentRuns) == 0 {
 				return 1
 			}
 			return 0
@@ -427,8 +427,13 @@ func traceSnapshotKey(result api.AccountTraceLookupResponse) string {
 }
 
 func traceWatchComplete(result api.AccountTraceLookupResponse) bool {
+	for _, run := range result.AgentRuns {
+		if run.FinishedAt == nil {
+			return false
+		}
+	}
 	if len(result.Invocations) == 0 {
-		return len(result.Matches) > 0 || len(result.Logs) > 0 || len(result.Spans) > 0
+		return len(result.AgentRuns) > 0 || len(result.Matches) > 0 || len(result.Logs) > 0 || len(result.Spans) > 0
 	}
 	for _, invocation := range result.Invocations {
 		switch invocation.State {
@@ -446,13 +451,13 @@ func renderTraceResult(traceID string, result api.AccountTraceLookupResponse) in
 		if code != 0 {
 			return code
 		}
-		if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 {
+		if traceEmpty(result) {
 			return 1
 		}
 		return 0
 	}
 
-	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 {
+	if traceEmpty(result) {
 		if result.Partial {
 			_, _ = fmt.Fprintf(osStdout, "Trace %s was not found; some trace data could not be queried.\n", traceID)
 		} else {
@@ -461,6 +466,7 @@ func renderTraceResult(traceID string, result api.AccountTraceLookupResponse) in
 		}
 	} else {
 		_, _ = fmt.Fprintf(osStdout, "TRACE %s · %d app match(es) · %d invocation(s) · %d HTTP log(s) · %d span(s)\n", traceID, len(result.Matches), len(result.Invocations), len(result.Logs), len(result.Spans))
+		renderTraceAgentRuns(osStdout, result.AgentRuns)
 		if len(result.Matches) > 0 {
 			_, _ = fmt.Fprintln(osStdout, "MATCHES")
 			for _, match := range result.Matches {
@@ -522,10 +528,32 @@ func renderTraceResult(traceID string, result api.AccountTraceLookupResponse) in
 	if result.Partial {
 		return 3
 	}
-	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 {
+	if traceEmpty(result) {
 		return 1
 	}
 	return 0
+}
+
+// traceEmpty reports a lookup that found nothing to show.
+func traceEmpty(result api.AccountTraceLookupResponse) bool {
+	return len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 && len(result.AgentRuns) == 0
+}
+
+// renderTraceAgentRuns shows the hosted agent runs of a trace: the one whose
+// steps made these requests, or the ones a request started.
+func renderTraceAgentRuns(w io.Writer, runs []api.AccountTraceAgentRun) {
+	if len(runs) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "AGENT RUNS")
+	for _, run := range runs {
+		how := "this trace is the run's own"
+		if run.Relation == api.AccountTraceAgentRunStarted {
+			how = "started by a request of this trace"
+		}
+		_, _ = fmt.Fprintf(w, "  %s@%d · %s · %s · %s · gregale agent run trace %s\n", terminalSafe(run.Agent), run.AgentVersion, run.State,
+			run.QueuedAt.UTC().Format(time.RFC3339), how, run.ID)
+	}
 }
 
 func validTraceID(value string) bool {

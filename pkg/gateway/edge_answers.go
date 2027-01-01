@@ -301,11 +301,21 @@ func (h *Handler) serveEdgeAnswer(w http.ResponseWriter, r *http.Request, app Ap
 	return false
 }
 
+// isSyntheticProbe reports a Gregale synthetic check probe. The gateway never
+// answers one on the app's behalf: a check that is not served by the app
+// reported a broken app healthy (ADR-748 amendment 2026-12-24). The cookie is
+// not a credential: it only sends the request to the app, like any other path
+// already does, and every access gate still runs.
+func isSyntheticProbe(r *http.Request) bool {
+	c, err := r.Cookie(api.SyntheticProbeCookieName)
+	return err == nil && c.Value == "1"
+}
+
 // edgeHealthPath reports whether path is the app's health path and the
 // gateway, not the app, answers it.
 func (h *Handler) edgeHealthPath(r *http.Request, app App, path string) bool {
 	probeApp, _ := r.Context().Value(servingProbeAppKey{}).(string)
-	return path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes &&
+	return path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes && !isSyntheticProbe(r) &&
 		(probeApp == "" || probeApp != app.ID) && !h.authorizedDeploymentSmoke(r, app)
 }
 
@@ -368,7 +378,12 @@ func (h *Handler) serveGatedEdgeAnswer(w http.ResponseWriter, r *http.Request, a
 	if path != "/" {
 		return false
 	}
-	if r.Method != http.MethodHead || app.HeadWakes || h.headWakes {
+	if r.Method != http.MethodHead || app.HeadWakes || h.headWakes || isSyntheticProbe(r) {
+		return false
+	}
+	// An authorized smoke asks for the deployment's own answer. This one says
+	// nothing about it and wakes nothing, so a parked app never gave another.
+	if h.authorizedDeploymentSmoke(r, app) {
 		return false
 	}
 	// The cached headers come from a live response to a client the

@@ -2,6 +2,7 @@
 // (ADR-20261027090013 §12). Written from E2B's public documentation; code
 // moves by changing the import and the API key.
 
+import { randomBytes } from 'node:crypto';
 import { Api, toSandboxError, type ApiOptions } from './api.js';
 import * as browser from './browser.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
@@ -9,13 +10,25 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
+import { runSynced, type RunSyncedOpts, type RunSyncedResult } from './syncrun.js';
+import { watchWorkspace, type SyncWatch, type SyncWatchOpts } from './syncwatch.js';
+import { transfer, type TransferOpts, type TransferResult } from './transfer.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
+import { ensureTemplate, TemplateBuilder } from './template.js';
 import { controlCall, deleted } from './volume.js';
 
 /** The harness presets a template name may be. */
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
+
+/**
+ * How getOrCreate says its session is still being set up (ADR-20261224200000
+ * amendment 2): the label holds a value of that call's own, and the file gets
+ * it once the setup is done. All the SDKs use the same two.
+ */
+const SETUP_LABEL = 'gregale-workspace';
+const SETUP_FILE = `${WORKSPACE}/.gregale-workspace`;
 
 /** A browser session's viewport (ADR-20261205144118 §1). */
 export type Viewport = {
@@ -37,13 +50,41 @@ export type Geolocation = {
 
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
+/**
+ * One MCP server of your own (SandboxOpts.mcp). The sandbox sees each tool as
+ * `<name>__<tool>`, and no tool that is not listed.
+ */
+export interface McpServer {
+  /** 1 to 24 lowercase letters, digits and hyphens. */
+  name: string;
+  /** The ID of the outbound integration that holds the origin and credential. */
+  integration: string;
+  /** The server's path on that origin, such as /mcp. */
+  path: string;
+  tools: string[];
+}
+
 export type SandboxOpts = ConnectionOpts & {
+  /**
+   * Gregale only: names the session among the account's open ones (1-63
+   * lowercase letters, digits and inner hyphens). A taken name is refused;
+   * Sandbox.getOrCreate returns the session that has it instead.
+   */
+  name?: string;
   /**
    * A preset (codex, opencode, claude-code, code-interpreter for runCode),
    * "base" for the default preset,
    * or the name of a template built with `gregale sandbox template publish`.
    */
   template?: string;
+  /**
+   * Gregale only: boot an OCI image in place of a template. Its first pull can
+   * take minutes, so raise `readyTimeoutMs`.
+   */
+  image?: string;
+  /** Gregale only: domain rules for the `web` network, in force from the start. */
+  allow?: string[];
+  deny?: string[];
   /** Labels on the session. */
   metadata?: Record<string, string>;
   /**
@@ -69,7 +110,7 @@ export type SandboxOpts = ConnectionOpts & {
    * value in only on HTTPS requests to the credential's hosts. Implies
    * network web unless network is registries.
    */
-  credentials?: SandboxCredential[];
+  credentials?: (SandboxCredential | TypedCredential)[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -80,6 +121,11 @@ export type SandboxOpts = ConnectionOpts & {
   portVisibility?: 'private' | 'public';
   /** Start from a workspace snapshot. */
   snapshotId?: string;
+  /**
+   * Gregale only: folders saved with snapshotFolder, each unpacked into this
+   * session as its own writable copy before create returns.
+   */
+  folders?: FolderMount[];
   /**
    * Gregale only: start from a checkpoint's memory and disk
    * (createCheckpoint). The checkpoint fixes the session's shape, so a
@@ -103,6 +149,13 @@ export type SandboxOpts = ConnectionOpts & {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * lifecycle.pausedRetentionMs: how long a persistent session stays paused
+   * before it is deleted, 1 hour to 100 years in whole seconds; null keeps it
+   * until it is killed. Left out, the plan's 7, 30 or 90 days apply
+   * (ADR-20261227171500).
+   */
+  lifecycle?: { pausedRetentionMs?: number | null };
   /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
   resolution?: [number, number];
   /**
@@ -124,6 +177,13 @@ export type SandboxOpts = ConnectionOpts & {
    * password. The key needs the registry_credentials:read scope.
    */
   registryCredentials?: { project: string; registries: string[] };
+  /**
+   * MCP servers of your own that code in the sandbox may call at
+   * getMcpUrl() (ADR-20261231093237). Each one names the outbound integration that
+   * holds its address and credential, which never enters the sandbox, and the
+   * tools to offer. E2B's catalogue of ready-made servers is not available.
+   */
+  mcp?: { servers: McpServer[]; callsPerDay?: number };
   /**
    * The most desktop or browser actions the session runs, below the plan's
    * SandboxBrowserActionsMax; the plan's when omitted.
@@ -177,7 +237,27 @@ export type SandboxOpts = ConnectionOpts & {
   storageState?: Record<string, unknown> | string | Uint8Array;
 };
 
+/**
+ * How a pause keeps the session. mode 'full' (the default) keeps memory and
+ * files; 'filesystem' keeps the files alone, so processes start again on
+ * resume. keepMemory is E2B's older spelling; passing both is an error.
+ */
+export type PauseOpts = { mode?: 'full' | 'filesystem'; /** @deprecated Use mode. */ keepMemory?: boolean; signal?: AbortSignal };
+
+function pauseMode(opts: PauseOpts): 'full' | 'filesystem' | undefined {
+  if (opts.mode !== undefined && opts.keepMemory !== undefined) throw new InvalidArgumentError('pass mode or keepMemory, not both');
+  const mode = opts.mode ?? (opts.keepMemory === undefined ? undefined : opts.keepMemory ? 'full' : 'filesystem');
+  if (mode !== undefined && mode !== 'full' && mode !== 'filesystem') throw new InvalidArgumentError('mode must be "full" or "filesystem"');
+  return mode;
+}
+
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
+  /**
+   * A name the account's other open sessions do not have: the fork's own,
+   * or with several forks name-1, name-2 and so on. If one is taken, no
+   * fork starts.
+   */
+  name?: string;
   /** The forks' kind; ephemeral by default. */
   kind?: 'ephemeral' | 'persistent';
   /** Labels on the forks; the source's by default. */
@@ -229,11 +309,13 @@ export type SandboxInfo = {
   state: SandboxState;
   cpuCount: number;
   memoryMB: number;
+  /** Gregale only: the session's name, when it has one. */
+  name?: string;
 };
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string; allowed_ips?: string[] };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -245,6 +327,7 @@ function info(view: SandboxView): SandboxInfo {
     state: view.state === 'frozen' || PAUSED.has(view.state) ? 'paused' : 'running',
     cpuCount: view.vcpu || Math.max(1, Math.round(view.ram_mb / 1024)),
     memoryMB: view.ram_mb,
+    name: view.name || undefined,
   };
 }
 
@@ -326,43 +409,142 @@ export class Sandbox {
     return syncWorkspace(this.#conn, localDir, opts);
   }
 
-  /** Creates a session and waits until it runs. */
+  /**
+   * Gregale only: syncs localDir, runs cmd in the synced directory (cwd by
+   * default) as commands.run does, and syncs again to bring back the files it
+   * changed. Nothing runs when the first sync is not applied. A non-zero exit
+   * is returned in command, not thrown.
+   */
+  async runSynced(localDir: string, cmd: string | string[], opts?: RunSyncedOpts): Promise<RunSyncedResult> {
+    return runSynced(this.#conn, this.commands, localDir, cmd, opts);
+  }
+
+  /**
+   * Gregale only: syncs localDir as sync does, then again whenever either
+   * side changes, until stop() or the session ends. Watching does not keep
+   * the session awake; a local change resumes a paused one.
+   */
+  async syncWatch(localDir: string, opts?: SyncWatchOpts): Promise<SyncWatch> {
+    return watchWorkspace(this.#conn, localDir, opts);
+  }
+
+  /**
+   * Gregale only: brings this sandbox's file changes into target, such as a
+   * fork's work back into the sandbox it was forked from
+   * (ADR-20261218140941). Only files that changed here since the two last had
+   * the same files are written or deleted. A path changed in both stops it
+   * and is returned in conflicts (applied: false) unless onConflict says
+   * whose to take.
+   */
+  async transferTo(target: Sandbox, opts?: TransferOpts): Promise<TransferResult> {
+    return transfer(this.#conn, target.#conn, opts);
+  }
+
+  /**
+   * Creates a session and waits until it runs. A Template() is built the
+   * first time its content is used and reused after that.
+   */
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
-  static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    const opts = sandboxOpts(a, b);
+  static async create<S extends typeof Sandbox>(this: S, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async create<S extends typeof Sandbox>(this: S, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+    return (await Sandbox.#open(this, await sandboxOpts(a, b), false)) as InstanceType<S>;
+  }
+
+  /**
+   * Gregale only: the account's open session named `name`, or a new one with
+   * these options when there is none. Two calls at once get the same session.
+   * The options shape only a new session: an open one is returned as it is,
+   * resumed first when it is paused.
+   *
+   * A session another getOrCreate is still setting up (envs, folders, ports,
+   * storageState) is returned once that is done. If it is not within
+   * readyTimeoutMs, or that call failed, this one throws. A new session with
+   * any of those gets the label gregale-workspace and the file
+   * /workspace/.gregale-workspace for that.
+   */
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>>;
+  static async getOrCreate<S extends typeof Sandbox>(this: S, name: string, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
+    if (!name) throw new InvalidArgumentError('getOrCreate needs a name');
+    return (await Sandbox.#open(this, { ...(await sandboxOpts(a, b)), name }, true)) as InstanceType<S>;
+  }
+
+  static async #open(cls: typeof Sandbox, opts: SandboxOpts, getOrCreate: boolean): Promise<Sandbox> {
+    const setsUp = Object.keys(opts.envs ?? {}).length > 0 || !!opts.folders?.length || !!opts.ports?.length || opts.storageState !== undefined;
+    const setup = getOrCreate && setsUp ? randomBytes(8).toString('hex') : undefined;
+    const body = createBody(opts);
+    if (setup) {
+      // A checkpoint's own labels apply only when the request has none.
+      const labels = opts.metadata ?? (opts.checkpoint ? (await Sandbox.getCheckpoint(opts.checkpoint, opts)).labels : undefined);
+      body.labels = { ...labels, [SETUP_LABEL]: setup };
+    }
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: createBody(opts),
+        json: { ...body, get_or_create: getOrCreate || undefined },
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
     } catch (err) {
-      throw toSandboxError(err, 'Sandbox.create');
+      throw toSandboxError(err, getOrCreate ? 'Sandbox.getOrCreate' : 'Sandbox.create');
     }
-    const sandbox = new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>;
+    const conn = new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs });
+    const sandbox = new cls(conn, opts.portVisibility);
+    if (view.reused) {
+      // Someone else's work may be in it: a failure here never closes it.
+      await resumeIfPaused(conn, opts.signal);
+      await conn.waitReady({ signal: opts.signal });
+      const pending = view.labels?.[SETUP_LABEL];
+      if (pending) await sandbox.#waitForSetup(pending, opts.signal);
+      await sandbox.#loadPorts();
+      return sandbox;
+    }
     try {
       await sandbox.#start(opts);
+      if (setup) await sandbox.files.write(SETUP_FILE, setup, { signal: opts.signal });
     } catch (err) {
-      await sandbox.kill().catch(() => undefined);
+      // With nothing to set up, another getOrCreate may already work in it.
+      // Otherwise the others are still waiting, and a half-made session under
+      // the name would only make them wait in vain.
+      if (setup || !getOrCreate) await sandbox.kill().catch(() => undefined);
       throw err;
     }
     return sandbox;
+  }
+
+  /** Waits until the getOrCreate that started the session has set it up. */
+  async #waitForSetup(setup: string, signal?: AbortSignal): Promise<void> {
+    const deadline = Date.now() + this.#conn.readyTimeoutMs;
+    for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+      try {
+        if ((await this.files.read(SETUP_FILE, { signal })) === setup) return;
+      } catch (err) {
+        if (!(err instanceof NotFoundError)) throw err;
+      }
+      if (Date.now() >= deadline) {
+        throw new TimeoutError(
+          `sandbox ${this.sandboxId} is still being set up by the getOrCreate that started it, or that call stopped partway: close it to start again, or use it as it is with Sandbox.connect`,
+        );
+      }
+      await sleep(delay);
+      // Throws once the call that started it has given up and closed it.
+      await this.#conn.waitReady({ signal });
+    }
   }
 
   /**
    * Gregale only: creates `count` sessions alike in one request and waits
    * until they all run. The batch is admitted whole or not at all, so a plan
    * cap reached partway starts none; if one session then fails to start,
-   * every session of the batch is closed and the error is thrown.
+   * every session of the batch is closed and the error is thrown. A `name`
+   * names them name-1, name-2 and so on.
    */
   static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
-  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string | TemplateBuilder, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
     if (!Number.isInteger(count) || count < 1) throw new InvalidArgumentError('count must be a whole number of at least 1');
-    const opts = sandboxOpts(a, b);
+    const opts = await sandboxOpts(a, b);
     const api = new Api(opts);
     let views: SandboxView[];
     try {
@@ -391,6 +573,7 @@ export class Sandbox {
   async #start(opts: SandboxOpts): Promise<void> {
     await this.#conn.waitReady({ signal: opts.signal });
     if (opts.envs && Object.keys(opts.envs).length > 0) await this.setEnvs(opts.envs, { signal: opts.signal });
+    for (const f of opts.folders ?? []) await this.mountFolder(f.snapshotId, f.path, { signal: opts.signal });
     for (const port of opts.ports ?? []) await this.exposePort(port);
     if (opts.storageState !== undefined) await this.browserLoadStorageState(opts.storageState);
   }
@@ -405,7 +588,7 @@ export class Sandbox {
     await resumeIfPaused(conn, opts.signal, opts.acceptOlderVolumeVersions);
     await conn.waitReady({ signal: opts.signal });
     const sandbox = new this(conn, opts.portVisibility) as InstanceType<S>;
-    for (const p of await sandbox.#listPorts()) sandbox.#ports.set(p.port, p);
+    await sandbox.#loadPorts();
     return sandbox;
   }
 
@@ -424,16 +607,21 @@ export class Sandbox {
   }
 
   /** Pauses a persistent session by ID; false when it was already paused. */
-  static async betaPause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
-    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).betaPause();
+  static async betaPause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
+    return await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).pause(opts);
   }
 
-  static async pause(sandboxId: string, opts: ConnectionOpts = {}): Promise<boolean> {
+  static async pause(sandboxId: string, opts: ConnectionOpts & PauseOpts = {}): Promise<boolean> {
     return await Sandbox.betaPause(sandboxId, opts);
   }
 
   static async setTimeout(sandboxId: string, timeoutMs: number, opts: ConnectionOpts = {}): Promise<void> {
     await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setTimeout(timeoutMs);
+  }
+
+  /** Sets a persistent session's paused retention by ID; see the instance method. */
+  static async setPausedRetention(sandboxId: string, pausedRetentionMs: number | null, opts: ConnectionOpts = {}): Promise<void> {
+    await new Sandbox(new Connection({ api: new Api(opts), sandboxId })).setPausedRetention(pausedRetentionMs);
   }
 
   /** Waits until the session runs, resuming it first if it is paused. */
@@ -460,6 +648,24 @@ export class Sandbox {
   /** Changes the idle time before the session freezes. */
   async setTimeout(timeoutMs: number): Promise<void> {
     await this.#conn.control('PATCH', '', { json: { idle_timeout_s: Math.ceil(timeoutMs / 1000) } });
+  }
+
+  /**
+   * Sets how long a persistent session stays paused before it is deleted: 1
+   * hour to 100 years, in milliseconds. null keeps it until it is killed, as
+   * in E2B (100 years here). A paused session's clock starts again from this
+   * call; a running one takes it at its next pause.
+   */
+  async setPausedRetention(pausedRetentionMs: number | null): Promise<void> {
+    await this.#conn.control('PATCH', '', { json: { paused_retention_s: pausedRetentionS(pausedRetentionMs) } });
+  }
+
+  /**
+   * Gregale only: moves the session's end to `lifetimeMs` after its start,
+   * within the plan's longest. A persistent session has no lifetime.
+   */
+  async setLifetime(lifetimeMs: number): Promise<void> {
+    await this.#conn.control('PATCH', '', { json: { lifetime_s: Math.ceil(lifetimeMs / 1000) } });
   }
 
   /**
@@ -539,8 +745,12 @@ export class Sandbox {
    * Sandbox.connect resumes it (ADR-20261122132055). Resolves once it is
    * paused; false when it already was. An ephemeral session cannot pause:
    * it freezes on its own when idle.
+   *
+   * mode: 'filesystem' keeps the files alone: it pauses faster, whatever the
+   * session's memory, and its processes start again on resume.
    */
-  async pause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async pause(opts: PauseOpts = {}): Promise<boolean> {
+    const mode = pauseMode(opts);
     const view = await this.#conn.read({ signal: opts.signal });
     if (view.kind !== 'persistent') {
       throw new UnsupportedError(
@@ -549,7 +759,7 @@ export class Sandbox {
       );
     }
     if (view.state === 'paused') return false;
-    await this.#conn.control('POST', '/pause', { signal: opts.signal });
+    await this.#conn.control('POST', '/pause', { json: mode ? { mode } : {}, signal: opts.signal });
     const deadline = Date.now() + this.#conn.readyTimeoutMs;
     for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
       const now = await this.#conn.read({ signal: opts.signal });
@@ -562,7 +772,7 @@ export class Sandbox {
     }
   }
 
-  async betaPause(opts: { signal?: AbortSignal } = {}): Promise<boolean> {
+  async betaPause(opts: PauseOpts = {}): Promise<boolean> {
     return await this.pause(opts);
   }
 
@@ -570,18 +780,25 @@ export class Sandbox {
    * Gregale only: starts count new sessions from this one's memory and
    * /workspace as they are now, and waits until they run. A running
    * session is captured without stopping; a paused one forks from its
-   * pause. Within the plan's SandboxForkMax.
+   * pause. Within the plan's SandboxForkMax. If one fork fails to start,
+   * every fork of the call is closed and the error is thrown.
    */
   async fork(count = 1, opts: ForkOpts = {}): Promise<Sandbox[]> {
     const res = await this.#conn.control<{ forks: SandboxView[] }>('POST', '/fork', {
-      json: { count, kind: opts.kind, labels: opts.metadata },
+      json: { count, name: opts.name || undefined, kind: opts.kind, labels: opts.metadata },
       signal: opts.signal,
     });
     const api = opts.apiKey || opts.apiBase || opts.fetch ? new Api(opts) : this.#conn.api;
     const forks = res.forks.map(
       (v) => new (this.constructor as typeof Sandbox)(new Connection({ api, sandboxId: v.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility ?? this.#portVisibility),
     );
-    await Promise.all(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const started = await Promise.allSettled(forks.map((f) => f.#conn.waitReady({ signal: opts.signal })));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      // The caller never gets their ids: left open, they would run on and keep their names.
+      await Promise.all(forks.map((f) => f.kill().catch(() => undefined)));
+      throw failed.reason;
+    }
     return forks;
   }
 
@@ -594,12 +811,22 @@ export class Sandbox {
    * gives it up. Left out, a TCP port the port holds is kept. A public TCP
    * port is open to anyone who knows its address, whatever the visibility;
    * a paused session refuses its connections until it resumes.
+   *
+   * `allowedIps` lets only these client addresses or CIDR ranges reach the
+   * port, over its preview and its TCP port; a private port still needs its
+   * token. Left out, the port keeps its list; `[]` removes it. A network
+   * with IPv6 needs its IPv6 range in the list too.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean; allowedIps?: string[] } = {}): Promise<string> {
     const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
     if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    if (opts.allowedIps !== undefined) json.allowed_ips = opts.allowedIps;
     const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.allowedIps?.length && !view.allowed_ips?.length) {
+      // An apid that ignores allowed_ips leaves the port open.
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${port} to allowedIps; the port stays exposed without the restriction`);
+    }
     if (opts.tcp === true && !view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
     }
@@ -670,6 +897,11 @@ export class Sandbox {
     return link.url.startsWith('/') ? `${this.#conn.api.apiBase.replace(/\/+$/, '')}${link.url}` : link.url;
   }
 
+  /** Learns the ports an existing session already exposes. */
+  async #loadPorts(): Promise<void> {
+    for (const p of await this.#listPorts()) this.#ports.set(p.port, p);
+  }
+
   async #listPorts(): Promise<PortView[]> {
     try {
       return (await this.#conn.control<{ items: PortView[] }>('GET', '/ports')).items;
@@ -716,8 +948,15 @@ export class Sandbox {
     return await deleted(opts, `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, `checkpoint ${name}`);
   }
 
-  async getMcpUrl(): Promise<never> {
-    throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
+  /**
+   * The address of the sandbox's MCP gateway, for a sandbox created with
+   * `mcp`. Unlike E2B's it answers inside the sandbox only and needs no token:
+   * give it to the agent that runs there.
+   */
+  async getMcpUrl(): Promise<string> {
+    const { mcp } = await this.#conn.read();
+    if (!mcp?.url) throw new UnsupportedError('getMcpUrl', 'this sandbox has no MCP servers; create it with mcp: { servers: [...] }');
+    return mcp.url;
   }
 
   get #browser(): browser.BrowserDeps {
@@ -745,7 +984,8 @@ export class Sandbox {
    * url, ref, selector, text, submit, key, direction, values, wait_for,
    * wait_ms, paths, tab, max_chars, screenshot, full_page, dialog, button,
    * click_count, to_ref, to_selector, checked (ADR-20261211201414), and
-   * request_help's reason (ADR-20261202083459 amendment 1). For
+   * request_help's reason and type_secret's name (ADR-20261202083459
+   * amendments 1 and 2). For
    * example `browserAct('click', { selector: '#row', click_count: 2 })` or
    * `browserAct('wait', { wait_for: 'network_idle' })`.
    */
@@ -876,11 +1116,52 @@ export class Sandbox {
     }
   }
 
+  /**
+   * Saves the files in /workspace and answers an id for
+   * Sandbox.create({ snapshotId }). Unlike E2B's call it keeps no memory,
+   * processes or files outside /workspace: createCheckpoint keeps those.
+   */
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
   }
+
+  /**
+   * Gregale only: saves one folder of /workspace, such as node_modules, and
+   * answers an id that mountFolder and create's folders take. It is kept for
+   * the plan's snapshot retention.
+   */
+  async snapshotFolder(path: string): Promise<{ snapshotId: string }> {
+    if (!path) throw new InvalidArgumentError('path is required');
+    const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: { path } });
+    return { snapshotId: res.snapshot_id };
+  }
+
+  /**
+   * Gregale only: unpacks a saved folder at path, a new or empty directory
+   * inside /workspace. This session gets its own writable copy: its changes
+   * never reach the snapshot or another session.
+   */
+  async mountFolder(snapshotId: string, path: string, opts: { signal?: AbortSignal } = {}): Promise<{ path: string }> {
+    const res = await this.#conn.control<{ path: string }>('POST', '/folders', {
+      json: { snapshot_id: snapshotId, path },
+      signal: opts.signal,
+      timeoutMs: FOLDER_MOUNT_TIMEOUT_MS,
+    });
+    return { path: res.path };
+  }
 }
+
+/** A mount copies the files into the session within 90 s, or fails. */
+const FOLDER_MOUNT_TIMEOUT_MS = 100_000;
+
+/** A saved folder mounted at create. */
+export type FolderMount = {
+  /** The id snapshotFolder (or createSnapshot) answered. */
+  snapshotId: string;
+  /** A new or empty directory inside /workspace. */
+  path: string;
+};
 
 /** A named volume attached at create. */
 export type VolumeAttach = {
@@ -907,7 +1188,9 @@ export type CheckpointInfo = {
   ready_at?: string;
 };
 
-function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
+/** The options of one call; a template in code is built first, or found. */
+async function sandboxOpts(a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<SandboxOpts> {
+  if (a instanceof TemplateBuilder) return { ...b, template: await ensureTemplate(a, b) };
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
 
@@ -918,16 +1201,31 @@ export type SandboxNetworkUpdate = {
   /** live: the running session applied it; next_start: it applies when the session next starts. */
   applied: 'live' | 'next_start';
   network: { mode: string; allow?: string[]; deny?: string[] };
-  credentials: { env: string; hosts: string[]; source: string; placeholder: string }[];
+  credentials: { use?: string; env?: string; hosts: string[]; source: string; placeholder?: string }[];
 };
 
 /** One brokered credential (ADR-20261208174206 §1). */
 export type SandboxCredential = {
-  /** The guest variable that holds the placeholder. */
-  env: string;
+  /**
+   * broker (the default) puts a placeholder in `env`. npm sends a registry
+   * token with package reads; hosts defaults to registry.npmjs.org. model
+   * gives the session one AI gateway integration, with an access token as
+   * the value. forward sends the requests `allow` names to your own HTTPS
+   * `url`, signed with the value, which is never sent. rules holds no value:
+   * only the requests `allow` names reach `hosts`.
+   */
+  use?: 'broker' | 'npm' | 'model' | 'forward' | 'rules';
+  /** The guest variable that holds the placeholder (broker only). */
+  env?: string;
   /** Where the value may go: api.example.com, or *.example.com. */
-  hosts: string[];
-  /** A secret group value; give this or value. */
+  hosts?: string[];
+  /** The only requests let through to `hosts`; another one gets a 403. */
+  allow?: SandboxCredentialRule[];
+  /** The AI integration's id (model only). */
+  integration?: string;
+  /** Where forwarded requests go (forward only). */
+  url?: string;
+  /** A secret group value; give this or value, and neither with use rules. */
   secret?: { group: string; key: string };
   /** The value itself, sealed at once and never returned. */
   value?: string;
@@ -937,13 +1235,66 @@ export type SandboxCredential = {
   query?: string[];
 };
 
+/** One kind of request a credential allows; every part that is set must match. */
+export type SandboxCredentialRule = {
+  /** HTTP methods in capitals. */
+  methods?: string[];
+  /** Absolute paths; `*` is one segment and a final `**` is the rest. */
+  paths?: string[];
+  /** Query parameters and headers that must be sent with exactly this value. */
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+};
+
+/**
+ * A credential a browser or desktop session's type_secret action types by
+ * name into a page on one of its hosts (ADR-20261202083459 amendment 2). The
+ * session's agent and code are never given the value.
+ */
+export type TypedCredential = {
+  use: 'type';
+  /** The name type_secret takes: lower-case letters, digits, - and _. */
+  name: string;
+  /** The sites whose https pages it may be typed into. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** The value is a TOTP seed (base32): its current code is typed. */
+  totp?: boolean;
+};
+
+/** 100 years of 365 days, the longest paused retention: E2B's "until you kill it". */
+const PAUSED_RETENTION_MAX_S = 100 * 365 * 86_400;
+
+/** A paused retention in the API's seconds, null being the longest; the API checks its range. */
+function pausedRetentionS(ms: number | null): number {
+  if (ms === null) return PAUSED_RETENTION_MAX_S;
+  if (!Number.isInteger(ms) || ms % 1000 !== 0 || ms <= 0) {
+    throw new InvalidArgumentError(`pausedRetentionMs must be a positive whole number of seconds in milliseconds; got ${ms}`);
+  }
+  return ms / 1000;
+}
+
+function mcpBody(mcp: SandboxOpts['mcp']): Record<string, unknown> | undefined {
+  if (!mcp) return undefined;
+  if (!Array.isArray(mcp.servers)) {
+    throw new UnsupportedError('mcp', "E2B's ready-made MCP servers are not available; name your own with mcp: { servers: [{ name, integration, path, tools }] }");
+  }
+  return { servers: mcp.servers, calls_per_day: mcp.callsPerDay || undefined };
+}
+
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   checkBrowserOpts(opts);
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
+  if (opts.image && opts.template) throw new InvalidArgumentError('give a template or an image, not both');
   const source = opts.checkpoint
     ? { checkpoint: opts.checkpoint }
+    : opts.image
+    ? { image: opts.image }
     : PRESETS.has(template)
       ? { preset: template }
       : DEFAULT_TEMPLATES.has(template)
@@ -960,10 +1311,15 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
     network ??= 'web';
   }
+  if (opts.allow?.length || opts.deny?.length) {
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("allow and deny need network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
+    name: opts.name || undefined,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined, allow: opts.allow?.length ? opts.allow : undefined, deny: opts.deny?.length ? opts.deny : undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,
@@ -971,12 +1327,14 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     kind: opts.kind,
     volume_gb: opts.volumeGb,
     vcpu: opts.vcpu,
+    paused_retention_s: opts.lifecycle?.pausedRetentionMs === undefined ? undefined : pausedRetentionS(opts.lifecycle.pausedRetentionMs),
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
     docker: opts.docker || undefined,
     registry_credentials: opts.registryCredentials
       ? { project: opts.registryCredentials.project, registries: opts.registryCredentials.registries }
       : undefined,
+    mcp: mcpBody(opts.mcp),
     max_actions: opts.maxActions || undefined,
     locale: opts.locale || undefined,
     timezone: opts.timezone || undefined,

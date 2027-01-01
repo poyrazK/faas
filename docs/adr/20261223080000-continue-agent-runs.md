@@ -56,10 +56,13 @@ because they need persistent disks, reattach and longer caps.
 | `AgentRunWorkspaceSaveSec` | 20 |
 | `AgentRunWorkspaceRestoreSec` | 60 |
 
+The size counts only what changed since the run's commit (ADR-20261224211500
+amendment 3).
+
 ## Rollout
 
 Deploy every agentd, schedd, vmmd and agent guest first, then set
-`FAAS_AGENTD_RUN_WORKSPACES=1`, then turn on the `agent_run_workspaces` platform
+`FAAS_AGENTD_RUN_WORKSPACES=1` (`faas_agentd_run_workspaces`), then turn on the `agent_run_workspaces` platform
 flag. An older schedd or vmmd drops the request's `keep_workspace`, so nothing is kept;
 an older guest refuses the request, which is why agentd has its own switch.
 
@@ -78,6 +81,26 @@ an older guest refuses the request, which is why agentd has its own switch.
   Firecracker and guest kernel versions.
 - Runs with an agent context keep no workspace: their working directory is an
   overlay over the context's drives.
+
+## Amendment 1 (2026-12-31): files of a run that did not succeed
+
+A continued run returns only the files in `output/` that it writes or changes
+(ADR-20261224213000 amendment 3). After a run that failed or timed out this lost
+files: a finished report was not delivered with the failed run, and the next run,
+which rightly left it alone, did not return it either.
+
+- When the earlier run did not succeed, the new one also returns the files it leaves
+  as they were. They come after its own and only as far as the limits allow, so they
+  never fail it. The same holds for a rewind of such a run.
+- A run that was stopped may have left half a file. The prompt of a preset's agent says
+  that those files are returned, and to finish or delete them. An agent with its own
+  command is not told.
+- The run's log names the files that did not fit.
+- A file that an even earlier run had delivered can be delivered again.
+- Not for a conversation's turn: its workspace holds the files of every turn.
+- agentd tells the guest in the environment (`GREGALE_RETURN_KEPT_OUTPUTS=1`), because
+  an older guest refuses a request field it does not know. It ignores this, and returns
+  what it did before.
 
 ## Rejected
 

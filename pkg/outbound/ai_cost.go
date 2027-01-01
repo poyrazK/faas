@@ -168,6 +168,14 @@ func matchAIPrice(prices []AIPrice, model string) (AIPrice, bool) {
 // list first, where "*" catches every model, then the built-in catalog for
 // the integration's provider.
 func aiPriceFor(integration Integration, model string) (AIPrice, bool) {
+	if integration.GregaleSupplied() {
+		// The customer pays the called model's price, whatever name the
+		// supplier's answer carries, and never a catalog price.
+		if integration.Supplied == nil {
+			return AIPrice{}, false
+		}
+		return integration.Supplied.Price, true
+	}
 	if price, ok := matchAIPrice(integration.AIPrices, model); ok {
 		return price, true
 	}
@@ -181,7 +189,7 @@ func aiPriceFor(integration Integration, model string) (AIPrice, bool) {
 		entry.Price.AudioMinute, entry.Price.Characters, entry.Price.VideoSecond)
 	resolveToolPrices(&price, entry.Price.WebSearch, entry.Price.FileSearch, entry.Price.CodeSessionGB)
 	resolveAudioPrices(&price, entry.Price.InputAudio, entry.Price.CachedInputAudio, entry.Price.OutputAudio)
-	if tier, ok := aiprices.LongContextTierFor(entry.Model); ok {
+	if tier, ok := aiprices.LongContextTierFor(integration.AIProvider, entry.Model); ok {
 		price.LongContext = &tier
 	}
 	return price, true
@@ -232,6 +240,16 @@ func (c aiExactCost) roundedUp() int64 {
 		return c.Millicents + 1
 	}
 	return c.Millicents
+}
+
+// plus adds two costs exactly, up to the most one settlement records.
+func (c aiExactCost) plus(other aiExactCost) aiExactCost {
+	fraction := c.Fraction + other.Fraction
+	millicents := c.Millicents + other.Millicents + fraction/aiCostFractionScale
+	if millicents >= api.MaxOutboundAICostMillicents {
+		return aiExactCost{Millicents: api.MaxOutboundAICostMillicents}
+	}
+	return aiExactCost{Millicents: millicents, Fraction: fraction % aiCostFractionScale}
 }
 
 // priceCostMillicents prices one call, rounding up to a whole millicent so

@@ -17,6 +17,8 @@ var alertNonNegativeMetrics = map[string]bool{
 	"request_count": true, "failed_invocations": true, "oom_kills": true,
 	"queue_depth": true, "queue_backlog": true, "queue_oldest_age_seconds": true,
 	"log_error_lines": true, "log_warn_lines": true,
+	AlertMetricAgentRunFailures: true, AlertMetricAgentMissedRuns: true,
+	AlertMetricAgentRunLoops: true, AlertMetricAgentRunSpend: true, AlertMetricAgentRunScore: true,
 }
 
 // AlertThresholdUnreachable explains a plain-comparison rule that can never

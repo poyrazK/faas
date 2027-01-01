@@ -79,7 +79,7 @@ func (s *Store) createSuiteContext(ctx context.Context, w SuiteTrialWork, name s
 	req, err := agentcontext.NormalizeContext(api.CreateAgentContextRequest{Name: name,
 		Description: fmt.Sprintf("Suite %s, %s arm: %s@%d. Deleted when the suite ends.", w.SuiteID, w.Arm, w.Package, w.Version),
 		Refresh:     api.AgentContextRefreshManual,
-		Sources:     []api.AgentContextSource{{Name: w.Package, Kind: api.AgentContextSourcePackage, Package: fmt.Sprintf("%s@%d", w.Package, w.Version)}}}, 1)
+		Sources:     []api.AgentContextSource{{Name: w.SourceName, Kind: api.AgentContextSourcePackage, Package: fmt.Sprintf("%s@%d", w.Package, w.Version)}}}, 1)
 	if err != nil {
 		return sqlc.AgentContext{}, err
 	}

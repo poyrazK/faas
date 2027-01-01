@@ -51,6 +51,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/buildimagepins"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
+	"github.com/onebox-faas/faas/pkg/apid/projectapps"
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
 	"github.com/onebox-faas/faas/pkg/apid/projectselection"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
@@ -1274,7 +1275,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		manifest, manifestProblem := loadSourceRefManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct))
+		manifest, manifestProblem := loadProjectSourceManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct, sourceApp.OrgID))
 		if manifestProblem != nil {
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
@@ -1334,7 +1335,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				continue
 			}
 			settings.baselineDeploymentID = baseline.ID
-			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, &settings); problem != nil {
+			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, environment, &settings); problem != nil {
 				_ = os.Remove(staged)
 				if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
 					s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
@@ -1436,10 +1437,10 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		buildDependencies = append(buildDependencies, pins...)
 		settled, agentProblem := settleAgentsOnlyApp(ctx, s.store, app, manifest)
-		var agentVersions json.RawMessage
+		var agents agentPins
 		if agentProblem == nil {
 			app = settled
-			agentVersions, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
+			agents, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
 		}
 		if agentProblem != nil {
 			_ = os.Remove(staged)
@@ -1496,7 +1497,8 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			ReleaseCommandShell: releaseCommand.shell,
 			ServiceRollout:      !safe && app.Manifest.ExecutionMode == api.ExecutionModeService,
 			Workflows:           marshalWorkflowDefinitions(workflowDefinitions),
-			AgentVersions:       agentVersions,
+			AgentVersions:       agents.versions,
+			AgentTeams:          agents.teams,
 		}
 		// A project apply into production gets the same default canary and
 		// first-wake rollback as a single-app deploy (ADR-1446 amendment 1).
@@ -1508,7 +1510,14 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if localImage.uploadID != "" {
 			useProjectLocalImage(&enqParams, localImage)
 		}
-		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		var enqRes apidsource.EnqueueResult
+		var enqErr error
+		if p := enqueueIngressProblem(ctx, s.store, s.log, app, environment, enqParams); p != nil {
+			enqErr = p
+			_ = os.Remove(staged)
+		} else {
+			enqRes, enqErr = apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
+		}
 		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
 			_ = os.Remove(staged)
 		}
@@ -1849,6 +1858,9 @@ func (s *server) scanService(
 			"Gregale could not load your apps for this project scan.",
 			"Retry the scan in a moment; if it continues, contact support.", listErr)
 	}
+	// The organization a project this scan creates belongs to: the company's,
+	// or the personal one the account's own apps carry.
+	ownerOrgID := projectaccess.OrganizationID(r.Context())
 	if _, shared := projectaccess.From(r.Context()); shared {
 		acctApps = projectaccess.FilterScanApps(r.Context(), acctApps)
 	} else {
@@ -1868,6 +1880,9 @@ func (s *server) scanService(
 			}
 			if org.Personal {
 				personal = append(personal, app)
+				if app.AccountID == acct.ID {
+					ownerOrgID = org.ID
+				}
 			}
 		}
 		acctApps = personal
@@ -1909,9 +1924,12 @@ func (s *server) scanService(
 		return nil, state.Project{}, nil, nil, nil, nil, slugProblem
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
-	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
+	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, ownerOrgID, appSlugs)
+	if adoptProblem == nil && req.Adopt && !req.Migration && projectID == "" {
+		adoptProblem = projectapps.UnmatchedAdoptionProblem(req.ProjectSlug, result.Workloads, acctApps, acct.ID, ownerOrgID, adoptions)
+	}
 	if adoptProblem == nil {
-		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, req.RepoFullName, adoptions)
+		adoptProblem = s.checkProjectAdoptions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: ownerOrgID, Slug: req.ProjectSlug}, req.RepoFullName, adoptions)
 	}
 	if adoptProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem
@@ -2802,12 +2820,12 @@ func (s *server) scanService(
 		case tooFrequentCronProblem(acct.Plan, limits, desiredCrons) != nil:
 			prob = tooFrequentCronProblem(acct.Plan, limits, desiredCrons)
 		case projectedApps > limits.DeployedApps:
-			prob = api.ErrPlanLimitApps(limits, projectedApps)
+			prob = api.ErrPlanLimitApps(limits, projectedApps).
+				WithPlanUpgrade(acct.Plan, api.PlanFitsApps(projectedApps))
 		default:
-			prob = api.ErrPlanCronQuota(acct.Plan, "account",
-				limits.CronLimitPerAccount, projectedCrons)
+			prob = api.ErrPlanCronTotal(acct.Plan, api.PlanQuotaScopeAccount, limits.CronLimitPerAccount, projectedCrons)
 		}
-		return resp, state.Project{}, nil, nil, nil, nil, prob
+		return resp, state.Project{}, nil, nil, nil, nil, acct.NamePlanOwner(prob)
 	}
 
 	if req.SafeRelease != nil {
@@ -2880,7 +2898,9 @@ func (s *server) scanService(
 	// Production branch / install_id / scan_source are kept from
 	// the original row — the request's values are applied only on
 	// the first insert; re-applies leave them alone. Customers
-	// change those via the dashboard, not by re-applying.
+	// change those via the dashboard, not by re-applying. A project
+	// created empty takes them from its first deploy
+	// (ADR-20261231200000).
 	//
 	// Race window: two concurrent applies with the same slug both
 	// miss ProjectBySlug, both call CreateProject, one wins and the
@@ -2894,7 +2914,11 @@ func (s *server) scanService(
 	case lookupErr == nil:
 		// Reuse existing row. Don't rollback if reconcile fails —
 		// the project pre-dated this apply.
-		project = existing
+		bound, prob := s.bindFirstDeployRepository(r.Context(), existing, project)
+		if prob != nil {
+			return resp, state.Project{}, nil, nil, nil, nil, prob
+		}
+		project = bound
 		projectCreated = false
 	case errors.Is(lookupErr, state.ErrNotFound):
 		created, projErr := s.store.CreateProject(r.Context(), project)
@@ -2908,11 +2932,7 @@ func (s *server) scanService(
 				} else if owner, ok := s.projectOwningRepo(r.Context(), project); ok {
 					// An account has one project per repository
 					// (projects_account_install_repo_uniq); the slug was free.
-					prob := api.NewProblem(http.StatusConflict,
-						api.CodeValidation, "Repository already has a project",
-						fmt.Sprintf("%s is already deployed as project %q; deploy to it with --project-slug %s, or delete that project first",
-							project.RepoFullName, owner.Slug, owner.Slug))
-					return resp, state.Project{}, nil, nil, nil, nil, prob
+					return resp, state.Project{}, nil, nil, nil, nil, repositoryHasProject(project.RepoFullName, owner.Slug)
 				} else {
 					prob := api.NewProblem(http.StatusConflict,
 						api.CodeValidation, "Project slug collision",
@@ -3059,7 +3079,7 @@ func (s *server) scanService(
 		if mapped != nil {
 			var prob *api.Problem
 			if mapped.Quota != nil {
-				prob = quotaProblem(acct.Plan, limits, mapped.Quota)
+				prob = acct.NamePlanOwner(quotaProblem(acct.Plan, limits, mapped.Quota))
 			} else {
 				prob = trafficproblem.Policy(recErr, api.NewProblem(mapped.Status, mapped.Code, mapped.Msg, ""))
 			}

@@ -251,6 +251,71 @@ func TestOutputRing(t *testing.T) {
 	}
 }
 
+// A folder mount renames its unpacked files onto the destination, which may
+// be an empty directory (ADR-20261225190000).
+func TestSandboxRename(t *testing.T) {
+	for name, tc := range map[string]struct {
+		from, to string
+		code     string // empty: the rename succeeds
+		message  string
+	}{
+		"onto a new name":             {"stage", "new", "", ""},
+		"onto an empty directory":     {"stage", "empty", "", ""},
+		"onto a directory with files": {"stage", "full", sandboxproto.CodeNotEmpty, "full is not empty"},
+		"onto a link to a directory":  {"stage", "linked", sandboxproto.CodeNotADirectory, ""},
+		"a file onto a file":          {"full/f", "stage/f", "", ""},
+		"a file onto a directory":     {"full/f", "empty", sandboxproto.CodeExists, "empty already exists"},
+		"through a link inside":       {"stage", "linked/sub", "", ""},
+		"through a link outside":      {"stage", "out/sub", sandboxproto.CodeOutsideWorkspace, ""},
+		"from a missing name":         {"missing", "new", sandboxproto.CodeNotFound, "missing does not exist"},
+		"into a missing directory":    {"stage", "missing/new", sandboxproto.CodeNotFound, "missing/new does not exist"},
+		"onto itself":                 {"empty", "empty", "", ""},
+		"a directory into itself":     {"stage", "stage/sub", sandboxproto.CodeInternal, ""},
+		"under a file":                {"stage", "full/f/sub", sandboxproto.CodeNotADirectory, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSandboxFixture(t)
+			for _, dir := range []string{"stage", "empty", "full"} {
+				if err := os.Mkdir(filepath.Join(f.workspace, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for file, content := range map[string]string{"stage/f": "staged", "full/f": "kept"} {
+				if err := os.WriteFile(filepath.Join(f.workspace, file), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for link, target := range map[string]string{"linked": "empty", "out": t.TempDir()} {
+				if err := os.Symlink(target, filepath.Join(f.workspace, link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := f.call(t, sandboxproto.Request{Op: sandboxproto.OpFileRename, Path: tc.from, To: tc.to}, nil, nil)
+			if tc.code != "" {
+				var ge *sandboxproto.GuestError
+				if r.code() != tc.code || !errors.As(r.err, &ge) || tc.message != "" && ge.Message != tc.message {
+					t.Fatalf("rename = %v, want %s %q", r.err, tc.code, tc.message)
+				}
+				for file, content := range map[string]string{"stage/f": "staged", "full/f": "kept"} {
+					if got, err := os.ReadFile(filepath.Join(f.workspace, file)); err != nil || string(got) != content {
+						t.Errorf("%s after a refused rename = %q, %v", file, got, err)
+					}
+				}
+				return
+			}
+			r.decode(t, &struct{}{})
+			if _, err := os.Lstat(filepath.Join(f.workspace, tc.from)); tc.from != tc.to && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s is still there: %v", tc.from, err)
+			}
+			if tc.from == "stage" {
+				if got, err := os.ReadFile(filepath.Join(f.workspace, tc.to, "f")); err != nil || string(got) != "staged" {
+					t.Errorf("%s/f = %q, %v", tc.to, got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSandboxFiles(t *testing.T) {
 	f := newSandboxFixture(t)
 	write := func(path, content string, parents bool) *callResult {

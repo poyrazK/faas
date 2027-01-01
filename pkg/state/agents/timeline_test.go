@@ -70,6 +70,7 @@ func TestRunTimelineFollowsTheRun(t *testing.T) {
 		if err := s.Requeue(ctx, run, claim()); err != nil {
 			t.Fatal(err)
 		}
+		retryNow(t, pool)
 	}
 	lease := claim()
 	if err := s.MarkRunning(ctx, run, lease, "agents-1", "agent-"+run, 1000); err != nil {

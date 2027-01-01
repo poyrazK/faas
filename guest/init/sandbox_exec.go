@@ -99,6 +99,7 @@ func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
 	s.envMu.Lock()
 	s.forkedFrom = source
 	s.envMu.Unlock()
+	s.startForkPoint(source)
 	n := s.commands.signalFork()
 	s.log.Info("sandbox: forked", "forked_from", source, "signaled", n)
 	return sandboxproto.ForkedResult{Signaled: n}

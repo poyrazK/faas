@@ -179,6 +179,93 @@ func TestRequestAnalyticsWindowValidation(t *testing.T) {
 	}
 }
 
+// The server widens window ends past the minute horizon to whole hours
+// (analyticsrollup.AlignWindow); such an answer is not a changed selection.
+func TestRequestAnalyticsWidenedWindow(t *testing.T) {
+	const asOf = "2026-10-16T11:20:00Z"
+	for _, tc := range []struct {
+		name, since, until, gotSince, from, gotUntil string
+		clamped, bad                                 bool
+	}{
+		{name: "three_days", since: "3d", gotSince: "72h20m0s", from: "2026-10-13T11:00:00Z", gotUntil: asOf},
+		{name: "retention_edge", since: "3d", gotSince: "71h20m0s", from: "2026-10-13T12:00:00Z", gotUntil: asOf},
+		{name: "both_ends", since: "2026-10-12T10:15:00Z", until: "2026-10-12T12:15:00Z", gotSince: "3h", from: "2026-10-12T10:00:00Z", gotUntil: "2026-10-12T13:00:00Z"},
+		{name: "duration_from_requested_until", since: "2h", until: "2026-10-12T12:15:00Z", gotSince: "3h", from: "2026-10-12T10:00:00Z", gotUntil: "2026-10-12T13:00:00Z"},
+		{name: "clamped", since: "30d", gotSince: "167h20m0s", from: "2026-10-09T12:00:00Z", gotUntil: asOf, clamped: true},
+		{name: "two_hours_wider", since: "3d", gotSince: "74h20m0s", from: "2026-10-13T09:00:00Z", gotUntil: asOf, bad: true},
+		{name: "recent_widened", since: "1h30m", gotSince: "2h20m0s", from: "2026-10-16T09:00:00Z", gotUntil: asOf, bad: true},
+		{name: "until_moved_back", since: "2026-10-12T10:00:00Z", until: "2026-10-12T12:15:00Z", gotSince: "2h", from: "2026-10-12T10:00:00Z", gotUntil: "2026-10-12T12:00:00Z", bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := api.AppRequestAnalyticsOptions{Since: tc.since, Until: tc.until, GroupBy: "route"}
+			err := validateAnalyticsTimeRange("alpha", opts, analyticsWindowMetadata{Slug: "alpha", Since: tc.gotSince, From: tc.from, Until: tc.gotUntil, AsOf: asOf, WindowClamped: tc.clamped})
+			if (err != nil) != tc.bad {
+				t.Fatalf("window validation: %v", err)
+			}
+		})
+	}
+}
+
+func TestRequestAnalyticsStatusAndComparison(t *testing.T) {
+	for _, mode := range []string{"observed", "unavailable", "changed_status", "bad_previous"} {
+		t.Run(mode, func(t *testing.T) {
+			b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/apps/alpha" {
+					_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-1", Slug: "alpha"})
+					return
+				}
+				if q := r.URL.Query(); q.Get("status") != "5xx" || q.Get("compare") != "previous" {
+					t.Errorf("query = %q, want status=5xx and compare=previous", r.URL.RawQuery)
+				}
+				n := requestAnalyticsFixture()
+				n.Status = "5xx"
+				n.Previous = &api.RequestAnalyticsPreviousPeriod{From: "2026-10-16T09:00:03Z", Until: "2026-10-16T10:00:03Z", Requests: 4, ErrorRequests: 4, ErrorRatePct: 100, P95MS: 9, P99MS: 9}
+				n.Groups = []api.RequestAnalyticsGroup{
+					{Value: "/orders?excluded-query", Method: "GET", Previous: &api.RequestAnalyticsGroupPrevious{Requests: 4, ErrorRequests: 4, ErrorRatePct: 100, P95MS: 9}},
+					{Value: "/zero", Method: "GET", Previous: &api.RequestAnalyticsGroupPrevious{Requests: 1}},
+				}
+				switch mode {
+				case "unavailable":
+					n.Previous, n.Groups, n.Omitted = nil, nil, []string{"previous_period"}
+				case "changed_status":
+					n.Status = ""
+				case "bad_previous":
+					n.Previous.ErrorRequests = 5
+				}
+				_ = json.NewEncoder(w).Encode(n)
+			}))
+			defer b.Close()
+			cs, ctx := connectTestServer(t, b, 0, "2026-07-28")
+			bad := mode == "changed_status" || mode == "bad_previous"
+			out := callTool(t, ctx, cs, "gregale_get_request_analytics", requestAnalyticsArgs{App: "alpha", Since: "1h", Until: analyticsUntil, Status: "5XX", ComparePrevious: true}, bad)
+			if bad {
+				return
+			}
+			encoded, _ := json.Marshal(out)
+			var v requestAnalyticsView
+			_ = json.Unmarshal(encoded, &v)
+			if v.StatusFilter != "5xx" || v.PreviousStatus != mode {
+				t.Fatalf("status filter %q, previous status %q", v.StatusFilter, v.PreviousStatus)
+			}
+			if mode == "unavailable" {
+				if v.Previous != nil || v.Routes[0].Previous != nil {
+					t.Fatal("invented a comparison")
+				}
+				return
+			}
+			if v.Previous == nil || v.Previous.Requests != 4 || v.Previous.Until != "2026-10-16T10:00:03Z" ||
+				v.Routes[0].Previous == nil || v.Routes[0].Previous.P95MS == nil || *v.Routes[0].Previous.P95MS != 9 || v.Routes[1].Previous != nil {
+				t.Fatalf("comparison lost, or taken from another method: %s", encoded)
+			}
+		})
+	}
+	for _, status := range []string{"6xx", "99", "4x", "4x4", "abc", " 5xx"} {
+		if _, _, err := analyticsSelection(requestAnalyticsArgs{App: "alpha", Status: status}); err == nil {
+			t.Errorf("accepted status %q", status)
+		}
+	}
+}
+
 func TestRequestAnalyticsEvidenceGuards(t *testing.T) {
 	for _, mode := range []string{"empty", "redacted", "method_prefix", "app_changed", "plan_gated", "native_error", "bad_metadata", "unknown_argument"} {
 		t.Run(mode, func(t *testing.T) {

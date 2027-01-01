@@ -1,0 +1,16 @@
+definition: stored_workflow.yaml
+scenarios:
+  - name: bigger-plan-helps
+    input_file: sample-input.json
+    mock_outputs_file: mock-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      plan_helps: {state: mocked}
+      no_plan_helps: {state: skipped}
+  - name: top-plan-customer
+    input_file: sample-no-plan.json
+    mock_outputs_file: mock-no-plan-outputs.json
+    mock_attempts_file: mock-attempts.json
+    expect:
+      plan_helps: {state: skipped}
+      no_plan_helps: {state: mocked}

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,9 @@ type BuildRun struct {
 	// dockerfilebase repository keys.
 	ScopeRecorded bool
 	Scope         []string
+	// Secrets are the build secrets and SSH keys the build's Dockerfile
+	// options declare: the only values its builder VM may be given.
+	Secrets []string
 }
 
 // ErrUnknownJob is returned by Store.JobMaterializationLease.
@@ -311,16 +315,26 @@ func (s *Server) OpenAppSecrets(ctx context.Context, req *secretdpb.OpenAppSecre
 	if err != nil {
 		return nil, err
 	}
-	appID := req.GetAppId()
-	if appID == "" || len(req.GetEntries()) > MaxEntriesPerRequest {
-		return nil, rpcErr(codes.InvalidArgument, "secretd needs an app id and at most 512 entries")
+	appID, buildID := req.GetAppId(), req.GetBuildId()
+	if (appID == "") == (buildID == "") || len(req.GetEntries()) > MaxEntriesPerRequest {
+		return nil, rpcErr(codes.InvalidArgument, "secretd needs either an app id or a build id, and at most 512 entries")
+	}
+	if buildID != "" {
+		if appID, err = s.authorizeBuildSecrets(ctx, buildID, name, req.GetEntries()); err != nil {
+			return nil, err
+		}
 	}
 	target, err := s.store.AppTarget(ctx, appID)
 	if err != nil {
 		s.log.Warn("secretd: app lookup", "app_id", logsanitize.Field(appID), "err", err)
 		return nil, rpcErr(codes.NotFound, "secretd found no such app")
 	}
-	via, err := s.authorize(ctx, appID, nodeID, target)
+	// The claim the scheduler's queue gave a builder node is recorded as a
+	// grant, as for its registry pulls.
+	via := "grant"
+	if buildID == "" {
+		via, err = s.authorize(ctx, appID, nodeID, target)
+	}
 	if err != nil {
 		s.log.Warn("secretd: refused open", "node", logsanitize.Field(name), "app_id", logsanitize.Field(appID), "err", err)
 		s.metrics.refuse(rpcOpenAppSecrets, ReasonNotAuthorized)
@@ -346,6 +360,24 @@ func (s *Server) OpenAppSecrets(ctx context.Context, req *secretdpb.OpenAppSecre
 	}
 	s.metrics.open(rpcOpenAppSecrets, via)
 	return &secretdpb.OpenAppSecretsResponse{Values: values}, nil
+}
+
+// authorizeBuildSecrets admits the node that runs the build, for the secrets
+// the build declares, and returns the build's app.
+func (s *Server) authorizeBuildSecrets(ctx context.Context, buildID, name string, entries []*secretdpb.SealedEntry) (string, error) {
+	run, err := s.runningBuild(ctx, rpcOpenAppSecrets, buildID, name)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !slices.Contains(run.Secrets, entry.GetKey()) {
+			s.log.Warn("secretd: refused a secret the build does not declare", "node", logsanitize.Field(name),
+				"build_id", logsanitize.Field(buildID), "key", logsanitize.Field(entry.GetKey()))
+			s.metrics.refuse(rpcOpenAppSecrets, ReasonOutOfScope)
+			return "", rpcErr(codes.PermissionDenied, "secretd refused: the build does not declare one of the secrets")
+		}
+	}
+	return run.AppID, nil
 }
 
 func (s *Server) authorize(ctx context.Context, appID, nodeID string, target AppTarget) (string, error) {

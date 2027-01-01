@@ -119,6 +119,12 @@ func TestReconcileManifestRealtimeTriggers(t *testing.T) {
 			want:      map[string]string{"orders": "billing"},
 		},
 		{
+			name:      "creates a trigger that names no app",
+			triggers:  []gregalemanifest.Trigger{realtimeManifestTrigger("", "orders", "billing", 0)},
+			wantCalls: []string{"create orders"},
+			want:      map[string]string{"orders": "billing"},
+		},
+		{
 			name:     "leaves a matching trigger alone",
 			existing: []api.Trigger{existingRealtimeTrigger("e1", "orders", "billing", 0)},
 			triggers: []gregalemanifest.Trigger{realtimeManifestTrigger("orders-fn", "orders", "billing", 1)},

@@ -1101,6 +1101,24 @@ func TestChangesSourceWaitsForQueueBindingAndRefusesGenericEvents(t *testing.T) 
 	if blocked != nil || e.pending(t) != 1 {
 		t.Fatalf("missing binding blocked the change (%v) or dropped it", blocked)
 	}
+	// Every poll says so, also the ones between retries, which claim nothing.
+	var reports []string
+	e.manager.Report = func(_, code string, _ int) { reports = append(reports, code) }
+	if _, err := e.customer.Exec(ctx, `UPDATE public.gregale_outbox SET next_attempt_at = clock_timestamp()`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		e.makeDue(t)
+		if err := e.manager.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if src, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || src.RelayStatus != "handoff_pending" {
+			t.Fatalf("relay status = %q, %v; want handoff_pending", src.RelayStatus, err)
+		}
+	}
+	if len(reports) != 2 || reports[0] != relayQueueUnbound || reports[1] != relayQueueUnbound {
+		t.Fatalf("reports = %v, want %s twice", reports, relayQueueUnbound)
+	}
 	// A changes source never takes events through the generic path.
 	inv := state.Invocation{AccountID: e.account.ID, AppID: e.app.ID, Source: state.InvocationAsyncInvoke, DueAt: time.Now()}
 	if _, err := e.store.AcceptCommitEvent(ctx, e.account.ID, e.source.ID, uuid.NewString(), "x", json.RawMessage(`{}`), inv, 100); err == nil {
@@ -1119,6 +1137,9 @@ func TestChangesSourceWaitsForQueueBindingAndRefusesGenericEvents(t *testing.T) 
 	}
 	if n := e.pending(t); n != 0 {
 		t.Fatalf("change not delivered once the binding exists: %d pending", n)
+	}
+	if src, _, err := e.store.CommitChangesSourceForApp(ctx, e.account.ID, e.app.ID); err != nil || src.RelayStatus != "healthy" {
+		t.Fatalf("relay status after delivery = %q, %v", src.RelayStatus, err)
 	}
 	// The receipt replays unchanged.
 	var event string

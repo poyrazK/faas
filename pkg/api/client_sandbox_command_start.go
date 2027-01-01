@@ -29,6 +29,7 @@ type SandboxCommandStartRequest struct {
 	Rows           uint16                `json:"rows,omitempty"`
 	Cols           uint16                `json:"cols,omitempty"`
 	ReseedOnFork   bool                  `json:"reseed_on_fork,omitempty"`
+	KeepAwake      *SandboxKeepAwake     `json:"keep_awake,omitempty"`
 }
 
 // SandboxCommandStartResult describes the original process on a retry.
@@ -68,6 +69,9 @@ func DecodeSandboxCommandStart(raw json.RawMessage, keyed bool) (SandboxCommandS
 // With no IdempotencyKey each call starts a new process.
 func (c *Client) StartSandboxCommand(ctx context.Context, id, token string, req SandboxCommandStartRequest) (SandboxCommandStartResult, error) {
 	if prob := req.Limits.Validate(req.RunAs); prob != nil {
+		return SandboxCommandStartResult{}, prob
+	}
+	if prob := req.KeepAwake.Validate(); prob != nil {
 		return SandboxCommandStartResult{}, prob
 	}
 	if (len(req.Command) == 0) == (req.Shell == "") {

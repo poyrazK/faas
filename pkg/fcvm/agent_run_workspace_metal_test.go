@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -40,6 +41,13 @@ type kept struct {
 	agentrunproto.Result
 	archive []byte
 	took    time.Duration
+	steps   []checkpoint
+}
+
+// checkpoint is one checkpoint a run sent.
+type checkpoint struct {
+	agentrunproto.Checkpoint
+	archive []byte
 }
 
 func (r workspaceRunner) wake(id, input string, snap *Snapshot) AgentRunWakeRequest {
@@ -60,23 +68,37 @@ func (r workspaceRunner) run(t *testing.T, id string, req agentrunproto.Request,
 		t.Fatalf("%s woke by %s, want %s: %q (%s)", id, inst.Method, want, inst.RestoreError, inst.RestoreFallbackReason)
 	}
 	var archive bytes.Buffer
+	var steps []checkpoint
 	begun := time.Now()
 	result, _, err := r.m.RunAgent(ctx, id, req, func(_ context.Context, stream string, chunk []byte) error {
-		if stream == agentrunproto.StreamWorkspace {
+		switch stream {
+		case agentrunproto.StreamWorkspace:
 			_, _ = archive.Write(chunk)
+		case agentrunproto.StreamCheckpoint:
+			var cp checkpoint
+			steps = append(steps, cp)
+			return json.Unmarshal(chunk, &steps[len(steps)-1].Checkpoint)
+		case agentrunproto.StreamCheckpointData:
+			last := &steps[len(steps)-1]
+			last.archive = append(last.archive, chunk...)
 		}
 		return nil
 	}, cancel)
 	if err != nil {
 		t.Fatalf("run %s: %v", id, err)
 	}
-	out := kept{Result: result, archive: archive.Bytes(), took: time.Since(begun)}
+	out := kept{Result: result, archive: archive.Bytes(), took: time.Since(begun), steps: steps}
 	if live := r.m.LiveCount(); live != 0 {
 		t.Fatalf("run %s left %d live VMs", id, live)
 	}
 	if w := result.Workspace; w != nil && w.Reason == "" {
 		if sum := sha256.Sum256(out.archive); hex.EncodeToString(sum[:]) != w.SHA256 || int64(len(out.archive)) != w.Bytes {
 			t.Fatalf("%s: the %d bytes received do not match the guest's report %+v", id, len(out.archive), *w)
+		}
+	}
+	for _, cp := range steps {
+		if sum := sha256.Sum256(cp.archive); hex.EncodeToString(sum[:]) != cp.SHA256 {
+			t.Fatalf("%s: checkpoint %d does not match its digest", id, cp.Step)
 		}
 	}
 	return out
@@ -277,24 +299,9 @@ func workspacePresetResumes(t *testing.T, r workspaceRunner, name string) {
 i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process.exit(1))'; do i=$((i+1)); [ $i -lt 50 ] || exit 90; sleep 0.2; done
 "$@" </dev/null; rc=$?; cat /tmp/requests; exit $rc`
 	request := func(command []string, prompt string) agentrunproto.Request {
-		args := []string{"sh", "-c", script, "sh", command[0]}
-		if name == "codex" { // as agentd's wireModels routes it to the relay
-			args = append(args, "-c", `model_provider="stub"`, "-c", `model_providers.stub.name="stub"`, "-c", `model_providers.stub.base_url="`+origin+`/v1"`,
-				"-c", `model_providers.stub.env_key="OPENAI_API_KEY"`, "-c", `model_providers.stub.wire_api="responses"`, "-c", "model_providers.stub.supports_websockets=false")
-		}
-		for _, arg := range command[1:] {
-			args = append(args, strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt))
-		}
-		req := workspaceRequest(180, preset.SessionPaths, args...)
-		req.Files = append(req.Files, agentrunproto.File{Path: "model.py", Content: agentModelStub})
-		anthropic := origin
-		if name == "opencode" {
-			anthropic += "/v1"
-		}
-		req.Env = map[string]string{"OPENAI_API_KEY": "stub", "ANTHROPIC_API_KEY": "stub", "ANTHROPIC_BASE_URL": anthropic}
-		for k, v := range preset.Env {
-			req.Env[k] = v
-		}
+		args, env := presetCommand(preset, command, prompt, origin)
+		req := workspaceRequest(180, preset.SessionPaths, append([]string{"sh", "-c", script, "sh"}, args...)...)
+		req.Files, req.Env = append(req.Files, agentrunproto.File{Path: "model.py", Content: agentModelStub}), env
 		return req
 	}
 	first := r.run(t, "agent-ws-"+name, request(preset.Run, "FIRSTWORD"), "", nil, nil)
@@ -309,4 +316,26 @@ i=0; until node -e 'fetch("` + origin + `").then(()=>process.exit(0),()=>process
 		t.Fatalf("no model request held the whole conversation\nstdout %s\nstderr %s", next.Stdout, next.Stderr)
 	}
 	t.Logf("%s: %d KiB archive; first run %s, continued run %s", name, len(first.archive)>>10, first.took, next.took)
+}
+
+// presetCommand is a preset's own command line with prompt, and its
+// environment, for a stand-in model server at origin, as agentd wires them.
+func presetCommand(preset agentpresets.Preset, command []string, prompt, origin string) (args []string, env map[string]string) {
+	args = []string{command[0]}
+	if preset.Name == "codex" { // as agentd's wireModels routes it to the relay
+		args = append(args, "-c", `model_provider="stub"`, "-c", `model_providers.stub.name="stub"`, "-c", `model_providers.stub.base_url="`+origin+`/v1"`,
+			"-c", `model_providers.stub.env_key="OPENAI_API_KEY"`, "-c", `model_providers.stub.wire_api="responses"`, "-c", "model_providers.stub.supports_websockets=false")
+	}
+	for _, arg := range command[1:] {
+		args = append(args, strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt))
+	}
+	anthropic := origin
+	if preset.Name == "opencode" {
+		anthropic += "/v1"
+	}
+	env = map[string]string{"OPENAI_API_KEY": "stub", "ANTHROPIC_API_KEY": "stub", "ANTHROPIC_BASE_URL": anthropic}
+	for k, v := range preset.Env {
+		env[k] = v
+	}
+	return args, env
 }

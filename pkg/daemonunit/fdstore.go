@@ -32,7 +32,12 @@ type FDStore struct {
 
 	mu     sync.Mutex
 	passed map[string]*net.UnixListener
+	files  map[string]*os.File
 }
+
+// filePrefix starts the name of a stored descriptor that is not a listener
+// (StoreFile), so OpenFDStore keeps it for TakeFile.
+const filePrefix = "file-"
 
 // OpenFDStore takes the unix listeners systemd passed this process and
 // clears the activation environment so children cannot mistake them for
@@ -41,7 +46,7 @@ type FDStore struct {
 // descriptor that is not a unix listener is closed and removed from the
 // store.
 func OpenFDStore() (*FDStore, error) {
-	s := &FDStore{socket: os.Getenv("NOTIFY_SOCKET"), passed: make(map[string]*net.UnixListener)}
+	s := &FDStore{socket: os.Getenv("NOTIFY_SOCKET"), passed: make(map[string]*net.UnixListener), files: make(map[string]*os.File)}
 	names, err := listenFDNames(os.Getenv, os.Getpid())
 	for k := range names {
 		syscall.CloseOnExec(listenFDsStart + k)
@@ -52,6 +57,10 @@ func OpenFDStore() (*FDStore, error) {
 	var drop []string
 	for k, name := range names {
 		f := os.NewFile(uintptr(listenFDsStart+k), name)
+		if file, ok := strings.CutPrefix(name, filePrefix); ok && s.files[file] == nil {
+			s.files[file] = f
+			continue
+		}
 		ln, lerr := net.FileListener(f)
 		_ = f.Close()
 		ul, ok := ln.(*net.UnixListener)
@@ -117,6 +126,46 @@ func (s *FDStore) Take(name string) *net.UnixListener {
 	delete(s.passed, name)
 	return ln
 }
+
+// TakeFile returns, once, the file a predecessor stored under name with
+// StoreFile. It stays in systemd's store until RemoveFile.
+func (s *FDStore) TakeFile(name string) *os.File {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.files[name]
+	delete(s.files, name)
+	return f
+}
+
+// StoreFile hands systemd a duplicate of f's descriptor under name, which
+// keeps what it refers to open while no process does. FDPOLL=0 keeps
+// systemd from dropping it on a hangup.
+func (s *FDStore) StoreFile(name string, f *os.File) error {
+	name = filePrefix + name
+	if err := validFDName(name); err != nil {
+		return err
+	}
+	if s == nil || s.socket == "" {
+		return nil
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("daemonunit: fd store %s: %w", name, err)
+	}
+	var sendErr error
+	if err := rc.Control(func(fd uintptr) {
+		sendErr = s.send("FDSTORE=1\nFDPOLL=0\nFDNAME="+name, int(fd))
+	}); err != nil {
+		return fmt.Errorf("daemonunit: fd store %s: %w", name, err)
+	}
+	return sendErr
+}
+
+// RemoveFile drops the descriptors StoreFile stored under name.
+func (s *FDStore) RemoveFile(name string) error { return s.Remove(filePrefix + name) }
 
 // Untaken closes every passed listener nobody took and removes it from the
 // store, returning their names.

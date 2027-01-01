@@ -27,11 +27,34 @@ daemons applied the current version.
    for a week.
 3. **All entitled accounts.** `gregalectl flags default --key ai_gateway
    --value true` (or a `rollout` first). Free accounts stay closed by plan
-   (`402` from apid, `403` from outboundd).
+   (`402` from apid, `403` from outboundd), except for one agent once
+   `ai_gateway_free_agents` allows them.
 
 Until an operator writes the flag, it falls back to `ai_gateway_enabled` /
 `FAAS_AI_GATEWAY_ENABLED` and `ai_gateway_accounts` /
 `FAAS_AI_GATEWAY_ACCOUNTS` as each daemon read them at boot.
+
+### Agents on Free
+
+`ai_gateway_free_agents` gives a Free account one Claude integration on its
+own key, 1,000 calls a day and 2 at once
+([ADR-20261223163000](../adr/20261223163000-agents-on-any-site.md) slice 3).
+
+Every write below also needs `--reason <why> --yes`.
+
+1. `gregalectl flags enable --key ai_gateway_free_agents`, then `gregalectl
+   flags allow --key ai_gateway_free_agents --account-id <Free fixture>`.
+   `allow` alone does nothing: the flag ships disabled.
+2. Run the `free-plan-journeys` workflow. `TestWebAgentFreePlan` must pass in
+   its report, not skip.
+3. `gregalectl flags rollout --key ai_gateway_free_agents --percent 10 --plans
+   free`. Watch outboundd's memory and the settlement panel for a day. Before
+   going higher, repeat [Many open streams](#many-open-streams) on a quiet
+   Linux host.
+4. `--percent 100`.
+
+To undo: `gregalectl flags disable --key ai_gateway_free_agents`. Agents on Free then answer that they are unavailable; paid
+plans are not affected.
 
 ## Rollback
 
@@ -83,6 +106,75 @@ gateway is usually not the cause:
 
 Act only if errors come from the gateway itself, such as
 `outbound_ai_translation_unsupported` after a release.
+
+## Gregale-supplied models
+
+These alerts are about the suppliers behind the models Gregale sells
+([operator guide](../ops/gregale-models.md)). One supplier account serves every
+customer of its models, so Gregale has to fix the cause. `gregalectl ai-models
+list` shows the suppliers, their settings and today's cost.
+
+`gregalectl ai-models supplier` replaces every setting except the key. Take the
+current values from the list and pass them all: without `--enabled` it turns the
+supplier off for every customer.
+
+```sh
+gregalectl auth step-up
+gregalectl ai-models supplier --name <name> --origin <origin> \
+  --resale-approval "<reference>" --daily-limit <usd> --enabled
+```
+
+Add `--key-stdin` to enter a new key.
+
+### FaasAIModelSupplierRefusing
+
+Page. The supplier refused at least three calls in 15 minutes for a reason that
+is not the customer's request. Customers get `502 gregale_model_unavailable`, or
+`503 outbound_provider_credential_unavailable` when outboundd cannot read the key.
+
+1. Look for `supplier key is unusable` in outboundd's log. If it is there, enter
+   the key again: the full command above with `--key-stdin`.
+2. Sign in to the supplier: is the key valid, is the account paid up, and does it
+   still serve the `--supplier-model` names? Correct the key, balance or model.
+3. If that takes time, run the full command without `--enabled`. Its
+   models leave the price list, and AI routes use their next target.
+
+### FaasAIModelSupplierFailing
+
+Warn. More than a fifth of the supplier's calls failed over 15 minutes.
+`sum by (outcome) (increase(outbound_ai_supplier_calls_total{supplier="<name>"}[15m]))`
+separates `busy` (Gregale's rate limit there: ask for a higher one) from
+`failed` (an outage: check the supplier's status page). In a long outage turn
+the supplier off as above.
+
+### FaasAIModelSupplierNearDailyLimit
+
+Warn. The supplier has cost 80% of its daily limit. If the use is real customer
+demand, run the full command above with a higher `--daily-limit`; check first that no single account explains it:
+
+```sql
+SELECT integration.account_id, sum(usage.cost_millicents) / 100000.0 AS usd
+  FROM outbound_ai_usage_daily usage
+  JOIN outbound_integrations integration ON integration.id = usage.integration_id
+ WHERE integration.credential_source = 'gregale' AND usage.usage_date = (now() AT TIME ZONE 'UTC')::date
+ GROUP BY 1 ORDER BY 2 DESC LIMIT 10;
+```
+
+### FaasAIModelSupplierPaused
+
+Page. The daily limit is reached and calls answer `503 gregale_model_paused`
+until midnight UTC. Work through the previous section, then raise the limit;
+the next call goes through.
+
+### FaasAIModelCreditUnmatched
+
+Warn. A customer paid for credit and got none. Find the orders and refund them
+in Polar. The alert clears a day after the last one.
+
+```sql
+SELECT at, data FROM events
+ WHERE kind = 'ai_model.credit_purchase_unmatched' ORDER BY at DESC LIMIT 20;
+```
 
 ## Canaries, log export and moderation
 
@@ -338,6 +430,76 @@ a few calls in both builds got `503` from `out of shared memory`.
 
 On the production control plane, watch time to first byte against the
 provider's and the settlement panel during rollout step 1.
+
+## Host loss and load on two hosts
+
+`pkg/outbound/ai_gateway_hosts_test.go` starts gateway processes that share only
+Postgres. `TestAIGatewayHostLoss` kills one with calls mid-stream and runs
+wherever `DATABASE_URL` is set. What it shows is in ADR-20261223121730,
+Amendments 1 and 2. `TestAIGatewayFailover` shows that new calls wait out a
+restart or move to another gateway (ADR-989 amendment 1). After a crash of
+outboundd (not a planned stop):
+
+- new calls wait up to 10 seconds for it, then get `503
+  outbound_relay_unavailable`. vmmd logs "outbound relay: gateway is not
+  answering" on each compute node;
+- the calls it cut off settle at their reservation one to two minutes after
+  their leases expire. outboundd logs "settled AI calls of a lost gateway host",
+  and `outbound_ai_usage_record_events_total{event="lost"}` counts them. The
+  provider's bill for that hour can be lower than the usage;
+- `event="lost_dropped"` means a call could not be settled for an hour and is
+  missing from the usage. The log line before it says why;
+- a running canary leaves the measured tasks that lost a call out of its
+  comparison, up to 2% of each half (`control_lost_tasks` and
+  `candidate_lost_tasks` in its review). If the review says `incomplete_spend`
+  while enrollment is open, more tasks can bring the share back under 2%. After
+  that the canary cannot be promoted, so stop it and launch a new one.
+
+`TestAIGatewayLoad` is opt-in. It takes turns between calling the provider
+directly, through the gateway, and as canary tasks (enroll, call, outcome):
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_LOAD_SECONDS=4 FAAS_AI_LOAD_ROUNDS=3 FAAS_AI_LOAD_WORKERS=32 \
+  DATABASE_URL=postgres://... go test -run TestAIGatewayLoad -v ./pkg/outbound/
+```
+
+Results on 2026-12-25 on a busy laptop (load average 20 to 30, local Postgres
+16), indicative only. Added time is over the direct median, for a 100 ms
+provider stream; a canary's first byte includes its enrollment. 32 callers ran
+three times.
+
+| Callers | Call | Calls/s | First byte added, p50 | p95 | p99 |
+| --- | --- | --- | --- | --- | --- |
+| 2 | plain | 16 | 6 ms | 15 ms | 205 ms |
+| 2 | canary | 14 | 18 ms | 40 ms | 78 ms |
+| 8 | plain | 68 | 6 ms | 17 ms | 36 ms |
+| 8 | canary | 52 | 26 ms | 74 ms | 105 ms |
+| 32 | plain | 228–248 | 7–11 ms | 45–75 ms | 113–228 ms |
+| 32 | canary | 130–176 | 35–78 ms | 154–213 ms | 261–305 ms |
+
+### Many open streams
+
+`TestAIGatewayOpenStreams` holds Claude streams open on one gateway process,
+two for each Free account, then ends them all at once. It shows memory, which
+is what runs out first when many agents stream:
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_STREAMS=1000 FAAS_AI_STREAM_BODY_KB=32 \
+  go test ./pkg/outbound -run '^TestAIGatewayOpenStreams$' -v
+```
+
+On 2026-12-30, on a laptop with a pool of 2 connections and one text delta
+every 250 ms per stream:
+
+| Streams | Request | Memory, idle | Memory, at most | First byte p50 / p99 | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 for 40 s | 32 KB | 62 MB | 385 MB | 88 / 254 ms | no stream broke, all settled 0.9 s after they ended |
+| 1,000 for 15 s | 128 KB | 63 MB | 562 MB | 101 / 214 ms | the same, 0.4 s |
+| 1,000 for 15 s, `GOMEMLIMIT=400MiB` | 128 KB | 62 MB | 449 MB | 158 / 471 ms | the same, 0.8 s |
+| 2,000 for 15 s | 32 KB | 62 MB | 663 MB | 154 / 351 ms | the same, 3 s |
+
+The unit sets `GOMEMLIMIT=384MiB` and `MemoryMax=768M`, because a release runs
+two gateway processes side by side for a while.
 
 ## FaasAIGatewayOnlineEvaluationsFailing
 

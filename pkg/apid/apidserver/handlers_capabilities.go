@@ -45,7 +45,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case "openapi-contract-preview":
 			available = api.ApiContractDiffEnabled()
 		case disposableRunsCapabilityKey:
-			available = s.executionAPIEnabled
+			available = s.executionAPIEnabled && s.executionsEntitled(acct.Plan)
 		case "object-storage":
 			available = s.object.ObjectStorageProvisioningReady()
 		case "github-deploys", "pr-previews":
@@ -103,7 +103,7 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		case desktopRunsCapability:
 			// A beta, so it is listed, unlike the internal sandbox
 			// switches: the list has to say what the routes do.
-			available = s.sandboxAPI != nil && s.sandboxAPI.DesktopRuns
+			available = s.sandboxAPI != nil && (s.sandboxAPI.DesktopRuns || s.sandboxAPI.BrowserRuns)
 			if flagKey, ok := platformflags.FlagForCapability(capabilities.Capabilities[i].Key); ok {
 				available = available && s.platformFlagFor(flagKey, flagSubject(r, acct))
 			}
@@ -157,13 +157,19 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 // capabilities with flags of their own, and their routes also answer
 // sandbox_unsupported while apid's switch is off. Desktop runs
 // (ADR-20261215080439 amendment 4) answer sandbox_desktop_run_unavailable
-// while FAAS_SANDBOX_DESKTOP_RUNS is off. The view hides them then too, so
+// while FAAS_SANDBOX_DESKTOP_RUNS is off, and one-call browser runs
+// (ADR-20261223230500 §6) while FAAS_SANDBOX_BROWSER_RUNS is. The view hides them then too, so
 // the CLI and the MCP server drop their commands and tools.
 const (
-	sandboxCheckpointsCapability  = "sandbox-checkpoints"
-	sandboxNamedVolumesCapability = "sandbox-named-volumes"
-	desktopRunsCapability         = "desktop-runs"
-	sandboxToolsCapability        = "sandbox-tools"
+	sandboxCheckpointsCapability     = "sandbox-checkpoints"
+	sandboxNamedVolumesCapability    = "sandbox-named-volumes"
+	sandboxCodeInterpreterCapability = "sandbox-code-interpreter"
+	sandboxUbuntuCapability          = "sandbox-ubuntu"
+	desktopRunsCapability            = "desktop-runs"
+	browserRunsCapability            = "browser-runs"
+	sandboxToolsCapability           = "sandbox-tools"
+
+	sandboxPrivateNetworkingCapability = "sandbox-private-networking"
 )
 
 func (s *server) sandboxSwitchesHidden() []string {
@@ -175,8 +181,27 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
-	if h == nil || !h.DesktopRuns {
+	if !s.appVolumesOn() {
+		hidden = append(hidden, appVolumesCapability)
+	}
+	// ADR-20261027090013 step 14: the preset needs its published image.
+	if h == nil || h.CodeInterpreterImage == "" {
+		hidden = append(hidden, sandboxCodeInterpreterCapability)
+	}
+	// ADR-20261128180407 amendment 8: so does Ubuntu, unless it is a platform base.
+	if h == nil || !h.UbuntuBase && h.UbuntuImage == "" {
+		hidden = append(hidden, sandboxUbuntuCapability)
+	}
+	// ADR-20261225075804 amendment 2: one flag for the three kinds of access,
+	// each with its own switch.
+	if h == nil || !h.PrivateApps && !h.PrivateCallers && !h.PrivateGroups {
+		hidden = append(hidden, sandboxPrivateNetworkingCapability)
+	}
+	if h == nil || !h.DesktopRuns && !h.BrowserRuns {
 		hidden = append(hidden, desktopRunsCapability)
+	}
+	if h == nil || !h.BrowserRuns {
+		hidden = append(hidden, browserRunsCapability)
 	}
 	// ADR-20261218142233: tools ride on checkpoints.
 	if h == nil || !h.Persistent || !h.Checkpoints || !h.Tools {
@@ -345,4 +370,11 @@ func runtimeUnavailableDetail(key string) string {
 			"This is not about traffic between your own apps. Contact support if you need a public port."
 	}
 	return "This feature is not available on this Gregale installation right now. Contact support for availability."
+}
+
+// publicListenerUnavailableProblem refuses a new public TCP or UDP listener on
+// an installation whose edge does not run them. Existing listeners can still
+// be read, disabled and removed.
+func publicListenerUnavailableProblem(capability string) *api.Problem {
+	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Public listeners are not available", runtimeUnavailableDetail(capability))
 }

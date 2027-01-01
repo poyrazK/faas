@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,16 @@ type CreateAgentDevRunRequest struct {
 	// Test runs one test case: the run has only the tools a release's test
 	// run has, and makes no deliveries.
 	Test *AgentDevTest `json:"test,omitempty"`
+	// ReplayOf is a past run of the agent whose prompt, inputs, checkout and
+	// context this run starts from. It is a test run, with Test's tools.
+	ReplayOf string `json:"replay_of,omitempty"`
+}
+
+// AgentRunInputs is what a run was started with.
+type AgentRunInputs struct {
+	// Prompt is the run's own prompt, if it had one beside its agent's.
+	Prompt *string         `json:"prompt,omitempty"`
+	Inputs json.RawMessage `json:"inputs"`
 }
 
 // AgentDevTest is the test case a dev run is for.
@@ -131,10 +142,41 @@ func (c *Client) GetAgentRun(ctx context.Context, id string) (AgentRun, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id), nil, &out)
 }
 
+// ListAgentRuns reads a page of an agent's runs, newest first, from before
+// the given run.
+func (c *Client) ListAgentRuns(ctx context.Context, agent, before string) (AgentRunList, error) {
+	q := url.Values{"agent": {agent}}
+	if before != "" {
+		q.Set("before", before)
+	}
+	var out AgentRunList
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs?"+q.Encode(), nil, &out)
+}
+
+// GetAgentRunInputs reads what a run was started with.
+func (c *Client) GetAgentRunInputs(ctx context.Context, id string) (AgentRunInputs, error) {
+	var out AgentRunInputs
+	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id)+"/inputs", nil, &out)
+}
+
 // GetAgentRunOutputs reads a finished run's result, files and log tail.
 func (c *Client) GetAgentRunOutputs(ctx context.Context, id string) (AgentRunOutputs, error) {
 	var out AgentRunOutputs
 	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id)+"/outputs", nil, &out)
+}
+
+// GetAgentRunOutputFile reads the contents of one of a run's output files.
+func (c *Client) GetAgentRunOutputFile(ctx context.Context, id, name string) ([]byte, error) {
+	var out bytes.Buffer
+	_, err := c.streamRealtimeRelease(ctx, "/v1/agent-runs/"+url.PathEscape(id)+"/outputs/files/"+url.PathEscape(name), &out, nil)
+	return out.Bytes(), err
+}
+
+// ChooseAgentRunWinner makes a candidate the winner of a run that fanned out
+// and has ended.
+func (c *Client) ChooseAgentRunWinner(ctx context.Context, id string, req ChooseAgentRunWinnerRequest) (AgentRun, error) {
+	var out AgentRun
+	return out, c.do(ctx, http.MethodPost, "/v1/agent-runs/"+url.PathEscape(id)+"/winner", req, &out)
 }
 
 // CancelAgentRun asks a run to stop.

@@ -39,10 +39,10 @@ func TestBrowserRecordingSegments(t *testing.T) {
 		t.Fatalf("a retried reservation %+v, %v", again, err)
 	}
 	sha := strings.Repeat("a", 64)
-	if err := s.CompleteBrowserRecordingSegment(ctx, seg.RecordingID, 1, 2500, sha, false); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
+	if err := s.CompleteBrowserRecordingSegment(ctx, agents.StoredBrowserRecordingSegment{RecordingID: seg.RecordingID, N: 1, Bytes: 2500, SHA256: sha}); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
 		t.Fatalf("past the reservation = %v", err)
 	}
-	if err := s.CompleteBrowserRecordingSegment(ctx, seg.RecordingID, 1, 1800, sha, false); err != nil {
+	if err := s.CompleteBrowserRecordingSegment(ctx, agents.StoredBrowserRecordingSegment{RecordingID: seg.RecordingID, N: 1, Bytes: 1800, SHA256: sha}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reserve(1, 2000, 1<<30); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
@@ -53,7 +53,7 @@ func TestBrowserRecordingSegments(t *testing.T) {
 	if err != nil || seg2.ReservedBytes != 1200 {
 		t.Fatalf("second segment %+v, %v", seg2, err)
 	}
-	if err := s.CompleteBrowserRecordingSegment(ctx, seg.RecordingID, 2, 1200, sha, true); err != nil {
+	if err := s.CompleteBrowserRecordingSegment(ctx, agents.StoredBrowserRecordingSegment{RecordingID: seg.RecordingID, N: 2, Bytes: 1200, SHA256: sha, Truncated: true}); err != nil {
 		t.Fatal(err)
 	}
 	var limit *agents.LimitError
@@ -148,7 +148,7 @@ func TestBrowserRecordingQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CompleteBrowserRecordingSegment(ctx, first.ID, 1, 10, strings.Repeat("a", 64), false); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
+	if err := s.CompleteBrowserRecordingSegment(ctx, agents.StoredBrowserRecordingSegment{RecordingID: first.ID, N: 1, Bytes: 10, SHA256: strings.Repeat("a", 64)}); !errors.Is(err, agents.ErrBrowserRecordingSegmentGone) {
 		t.Fatalf("completing an expired reservation = %v", err)
 	}
 	if segs, err := s.SweepableBrowserRecordingSegments(ctx, 10); err != nil || len(segs) != 1 || segs[0].N != 1 {

@@ -1,6 +1,6 @@
 # ADR-20261214155209 · Sandbox usage and live stats
 
-- **Status:** proposed (owner decisions 2026-12-14; amendment 1, billing, 2026-12-16)
+- **Status:** proposed (owner decisions 2026-12-14; amendment 1, billing, 2026-12-16; amendment 3, agent runs, 2026-12-24)
 - **Date:** 2026-12-14
 - **Amends:** ADR-20261027090013 step 11 (session usage is measured but not
   shown); ADR-20261027090013 §4 (sandbox data plane).
@@ -306,3 +306,147 @@ nodes without the ladder.
 **Cost.** One `fs_usage` round trip over vsock per call that leaves the
 session quiet. A session with calls in flight back to back is read once its
 last one ends, and at the interval.
+
+## Amendment 3: hosted agent runs bill into the same meter (owner decision 2026-12-24)
+
+**Problem.** agentd records a hosted agent run's measured compute in
+`agent_run_usage` (ADR-20261027090011), and nothing billed it: the `agent`
+meter of that ADR's rollout step 3 was never built. A run drew on neither
+the plan's GB-hours nor the spend cap. With the `agents` capability about to
+open to every plan (ADR-20261222150000), an account on Hobby or above could
+run agents at its full concurrency for free: at the $0.05 rate about $74,
+$370 and $2,900 a month on Hobby, Pro and Scale.
+
+**Owner decision (2026-12-24).** Bill agent runs before the beta opens, in
+the meter apps and sandbox sessions share.
+
+**Design.**
+
+- A run's VM is a sandbox VM, and its usage record already carries
+  `billable_mb_ms` under the same floor and overhead as a session. apid's
+  sweep meters each record once, in whole MB-seconds, under
+  `sandbox_running_billing_mode`, into the meter amendment 1 built: `live`
+  writes a `usage_minutes` row of `meter_kind 'sandbox'` for the minute the
+  usage was recorded, keyed by the run's id in `instance_id` and
+  `sandbox_id`, at k = `AgentUsedRAMConversion`. `shadow` adds it to the
+  account's shadow month, and `off` only records the run as metered.
+- No new meter kind. A fifth `meter_kind` means replacing three CHECK
+  constraints on the partitioned usage tables and teaching every reader of
+  them a new value, for a VM that is priced exactly as a session is. The
+  cost: usage lists a run's row under sandbox running time, by its run id.
+- `agent_run_billing` is the cursor: one row per metered run, with the mode
+  it was metered under and what was billed. A run has one usage record, so
+  it is never metered again under another mode. The migration seeds every
+  run recorded before it as metered under `off`: nothing measured before
+  billing existed is billed. The pass reads the last week of records.
+- Everything downstream is unchanged, because the rows are ordinary sandbox
+  usage rows: the plan's included GB-hours, the $0.05 overage, the spend
+  cap's count, the Free allowance stop and the push to the billing
+  provider. Free cannot start an agent run (`AgentsPerAccount` is 0).
+- A sandbox session an agent run opens is a session and is billed as one,
+  as before. Model tokens are the customer's own provider bill.
+
+**Not in this amendment.** Network egress of sandbox and agent VMs, a stop
+at the spend cap, and a stop for non-payment follow in their own changes.
+
+## Amendment 4: the spend cap stops sandboxes and agent runs (owner decision 2026-12-24)
+
+**Finding.** Running sessions bill as compute and count toward the account's
+spend cap (amendment 1), but nothing acted on the cap for them. schedd
+refuses an app's wake at the cap; a sandbox session is not an app, so it
+kept running, and billing, until its own limit (up to 24 hours, or 7 days
+for a persistent one), and new sessions and agent runs still started. A
+customer who set a $5 cap could be billed well past it.
+
+**Owner decision.** At the cap, refuse new sessions and agent runs, close
+ephemeral sessions and pause persistent ones. An account stopped for
+non-payment gets the same stop; ADR-20261224160500 already does that for
+every suspended account, so this amendment adds only the cap.
+
+**Change.**
+
+1. **meterd still decides.** The cap is reached when meterd writes the
+   account's spend cap hold (ADR-20261026120843): it prices every meter the
+   cap counts, sandbox running time included. apid and the agents store read
+   the hold. It applies for the current UTC month and only while its cap is
+   the account's cap in effect (the stored one, or the plan's default), so a
+   raised cap lifts the stop at once, without waiting for meterd.
+2. **The guard pass stops running sessions.** apid's 30-second sandbox pass
+   lists the accounts (and organizations) with a hold and a session queued or
+   running, and stops them as it stops a blocked account's: queued sessions
+   close, running sessions that keep nothing are asked to close, and running
+   persistent sessions are asked to pause. The `outcome_code` is
+   `spend_cap_reached`, and each stop is audited as
+   `sandbox.spend_cap_stopped` with the cap and the observed spend. The pause
+   waits for the calls in flight, as a used-up Free allowance's does: the
+   customer set this limit, and a call is not cut for it.
+3. **New and resumed sessions are refused.** Creating a session, forking one,
+   starting one from a checkpoint and resuming a paused one answer
+   `402 admission_refused` with the cap and the observed spend, the answer a
+   refused app wake gives. A data-plane call, a preview or a file link to a
+   paused session does not resume it; the session stays paused.
+4. **New agent runs are refused in the store.** `AdmitRun` checks the hold in
+   its admission transaction, so the API, the MCP tool, broker triggers and
+   workflow steps are all covered. The API answers the same 402. A trigger's
+   record retries, as for a plan limit; a workflow's agent step fails with
+   the reason. A request whose dedupe key already holds a run still gets that
+   run.
+
+**Not covered.** A hosted agent run that is already running, or was queued
+before the cap was reached, ends at its own timeout (60 minutes at most).
+The overshoot past the cap is bounded by meterd's pass plus the 30-second
+guard pass, and for a running persistent session by its calls in flight.
+
+**Compatibility.** No migration and no new limit. An apid from before this
+amendment stops nothing at the cap, as before.
+
+## Amendment 5: sandbox egress is metered (owner decision 2026-12-24)
+
+**Finding.** An app's transmitted bytes count against its plan's monthly
+egress. A sandbox session's did not: vmmd reports every VM's cumulative
+transmit counters, but schedd joins a tick's rows with `instances` rows,
+which sandbox VMs do not have, so their bytes were dropped. A session in
+`web` mode could send any amount of data and none of it was counted.
+
+**Owner decision.** Meter it now, bill it later: sandbox bytes join the
+account's egress usage. Billing follows egress billing as a whole: an
+account that turned on egress overage pays for them once
+`FAAS_POLAR_EGRESS_BILLING_MODE` is live (off today), as for its apps.
+
+**Change.**
+
+1. **schedd records.** The stats poller hands each sandbox VM's counters to
+   a recorder: when it first sees the VM, every 30 seconds while the counter
+   moves, and once more when the VM leaves the node's report.
+   `sandbox_session_egress` keeps the last counter and what the session sent
+   in total. A counter below the last one, or one from another node, is a
+   new VM's (a resume, a vmmd restart) and counts whole. A reading older
+   than the stored one is ignored, so a late write cannot pass for a reset.
+2. **apid meters.** The sandbox pass moves the bytes not yet metered into
+   the session's `usage_minutes` row (`meter_kind 'sandbox'`,
+   `net_tx_bytes`) for the minute they were observed, under
+   `sandbox_running_billing_mode`: `live` writes them, `off` and `shadow`
+   only move the cursor. From there the month totals, the plan's egress
+   allowance and, once it is live, egress billing count them as they count
+   an app's bytes, with no change.
+3. **Gregale's own addresses are not egress.** The bytes vmmd counts as sent
+   to internal destinations are subtracted, always. (For apps meterd does so
+   only under `FAAS_INTERNAL_EGRESS_UNBILLED`.)
+4. **Hosted agent runs have nothing to meter.** Their VMs have no network
+   interface (ADR-20261117185346 §2); model calls go through outboundd. A
+   sandbox session a run opens is metered as a session.
+
+**Consequences.**
+
+- Sandbox bytes count toward the plan's monthly egress (10 / 100 / 500 /
+  2,000 GiB). An account that reaches it is stopped as it is for app egress,
+  and that stop now ends its sandboxes too (ADR-20261224160500).
+- Counted bytes are interface bytes, as for apps. Up to one poll tick of a
+  VM's last bytes can be missed, and bytes sent between a counter reset and
+  the next reading are undercounted when the new counter passes the old one
+  in that time. The error is always in the customer's favour.
+- Bytes sent before this release are not counted, except by sessions still
+  running at the release, whose counter is recorded whole once.
+
+**Compatibility.** One expand migration (`sandbox_session_egress`). A schedd
+from before it records nothing; an apid from before it meters nothing.

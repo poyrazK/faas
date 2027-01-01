@@ -67,6 +67,10 @@ func RunJob(log *slog.Logger) error {
 			LeaseToken: "",
 		}, log)
 	}
+	if err := mountJobVolumes(*manifest, log); err != nil {
+		log.Error("runJob: volumes", "err", err)
+		return shipAndPoweroff(JobExitPayload{ExitCode: 75, ErrorClass: "infra", LeaseToken: manifest.LeaseToken}, log)
+	}
 	secrets, err := loadSecrets(log)
 	if err != nil {
 		// A one-shot attempt must not silently run with a partial environment.
@@ -214,6 +218,14 @@ func superviseJobCommandWithStdio(m JobManifest, proc jobProcess, grace time.Dur
 		// stdio chooses the process group or session; the identity is the
 		// image's USER or the -u override (ADR-1790).
 		cmd.SysProcAttr.Credential = proc.Credential
+	}
+	if err == nil && proc.Cgroup != "" {
+		var cgroup *os.File
+		//nolint:forbidigo // the guest's own cgroup2 mount
+		if cgroup, err = os.Open(proc.Cgroup); err == nil {
+			defer func() { _ = cgroup.Close() }()
+			cmd.SysProcAttr.UseCgroupFD, cmd.SysProcAttr.CgroupFD = true, int(cgroup.Fd())
+		}
 	}
 	if err != nil {
 		log.Error("runJob: attach command stdio", "err", err)
@@ -703,6 +715,7 @@ func shipAndPoweroff(payload JobExitPayload, log *slog.Logger) error {
 	if payload.FinishedAtUnixNano == 0 {
 		payload.FinishedAtUnixNano = time.Now().UnixNano()
 	}
+	payload = sealJobVolumes(payload, log)
 	shipErr := shipExitEnvelope(payload, log)
 	unix.Sync()
 	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)

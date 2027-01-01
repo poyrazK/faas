@@ -46,8 +46,21 @@ func (s *PgStore) CreatePlatformTenantCreditGrant(ctx context.Context, g Platfor
 		return PlatformTenantCreditGrant{}, fmt.Errorf("begin tenant credit grant: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	created, err := insertPlatformTenantCreditGrant(ctx, tx, g)
+	if err != nil {
+		return PlatformTenantCreditGrant{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PlatformTenantCreditGrant{}, fmt.Errorf("commit tenant credit grant: %w", err)
+	}
+	return created, nil
+}
+
+// insertPlatformTenantCreditGrant records a grant in the caller's
+// transaction under the open-grant limit.
+func insertPlatformTenantCreditGrant(ctx context.Context, tx pgx.Tx, g PlatformTenantCreditGrant) (PlatformTenantCreditGrant, error) {
 	var open int
-	err = tx.QueryRow(ctx, `select (select count(*) from platform_tenant_credit_grants
+	err := tx.QueryRow(ctx, `select (select count(*) from platform_tenant_credit_grants
 			where platform_tenant_id = t.id and remaining_millicents > 0)
 		from platform_tenants t where t.id = $1::uuid and t.account_id = $2::uuid for update`,
 		g.TenantID, g.AccountID).Scan(&open)
@@ -71,9 +84,6 @@ func (s *PgStore) CreatePlatformTenantCreditGrant(ctx context.Context, g Platfor
 	}
 	if err != nil {
 		return PlatformTenantCreditGrant{}, fmt.Errorf("insert tenant credit grant: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return PlatformTenantCreditGrant{}, fmt.Errorf("commit tenant credit grant: %w", err)
 	}
 	return created, nil
 }

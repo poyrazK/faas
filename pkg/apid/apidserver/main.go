@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/agenttrial"
 	"github.com/onebox-faas/faas/pkg/aidev"
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
@@ -114,6 +115,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 	artifactstorage "github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/trace"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/webhookdedupe"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -871,11 +873,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionHealthWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresPromotionCaptureWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMailOutbox(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runVisualChecks(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretRotationDigest(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runHostingReconciler(ctx) })
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
 		// verifies a candidate.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runVerificationQueryWorker(ctx) })
+		// ADR-20261225110748: read-only SQL checks of finished agent runs.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentOutcomeChecks(ctx, backgroundPool) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeReleaseEmergencyAbort(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runServiceRolloutBindingWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseAutomationWorker(ctx) })
@@ -904,12 +909,20 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
 		// ADR-20261220191127: customers' health scores and their events.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
+		// ADR-20261224150000: the emails to customers that pass queued.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerOutreachSender(ctx) })
+		// ADR-20261222164500 amendment 8: runs customers scheduled, and
+		// their emails.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentCustomerWork(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
 			go background.Staggered(ctx, background.StartSpread, func() { orgpurge.Run(ctx, purge, srv.audit, srv.log) })
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.claim.RunExpiry(ctx) })
+		// ADR-20261224104108: lost marketplace calls give their
+		// reservation back.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runMarketSweep(ctx) })
 		// ADR-20261111140000: complimentary accounts return to Free at
 		// their end date.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runComplimentaryExpiry(ctx) })
@@ -933,6 +946,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseNotesDeliveryWorker(ctx) })
 		// ADR-20261205155648: announce held changes that expired undecided.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
@@ -959,7 +973,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretVersionSweeper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextRunSweep(ctx) })
+		// A listener, not a sweep: open streams rely on it from the start.
+		go srv.runConversationWakes(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextSuites(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentContextGitSync(ctx) })
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {
 			slog.Error("apid: env exec stays off", "err", err)
 		}
@@ -972,6 +989,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureA2ACredentials(ctx, os.Getenv); err != nil {
 			slog.Error("apid: outside agents refuse secret group credentials", "err", err)
 		}
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAgentTelemetry(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
@@ -1749,6 +1767,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithExecutionPipelinesEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PIPELINES_ENABLED")) == "1").
 		WithExtendedExecutionsEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_EXTENDED_ENABLED")) == "1").
 		WithPythonDataProfileEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED")) == "1").
+		WithExecutionNetworkAllowlistEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED")) == "1").
+		WithFreePlanExecutionsEnabled(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_FREE_PLAN_ENABLED")) == "1").
 		WithExecutionEnvironments(strings.TrimSpace(deps.getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED")) == "1", executionEnvironmentBases(deps.getenv)).
 		WithAppTaskAPIEnabled(appTaskAPIEnabledFromEnv(deps.getenv)).
 		WithListenersEnabled(strings.TrimSpace(deps.getenv("FAAS_TCP_LISTENERS_ENABLED")) == "1", strings.TrimSpace(deps.getenv("FAAS_UDP_LISTENERS_ENABLED")) == "1").
@@ -1841,6 +1861,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureFeatureFlags(*cfg, deps.getenv); err != nil {
 		return err
 	}
+	if srv.browserSigner, err = webbotauth.FromEnv(deps.getenv); err != nil {
+		// Only the key directory needs it; the API serves without.
+		log.Error("apid: browser signing key unavailable", "err", err)
+	}
 	if err := srv.configureWorkloadTrust(*cfg, deps.getenv); err != nil {
 		return err
 	}
@@ -1901,10 +1925,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			ops.Registry().MustRegister(newCustomMetricExporter(exportStore, time.Now, srv.log))
 		}
 	}
-	srv.devBridgeURL = deps.getenv("FAAS_DEV_BRIDGE_RELAY_URL")
-	if srv.devBridgeURL == "" {
-		srv.devBridgeURL = "http://127.0.0.1:9098"
-	}
+	srv.devBridgeURL = devBridgeRelayURL(deps.getenv)
 	objectRegistry, err := objectstorage.Load(deps.getenv)
 	if err != nil {
 		return fmt.Errorf("apid object storage configuration: %w", err)
@@ -1979,16 +2000,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	srv.configureAgents(deps.pool)
 	if deps.pool != nil {
+		srv.gregaleModels.Store = aimodels.New(deps.pool)
 		srv.outboundAI.Development = aidev.New(deps.pool)
 		srv.outboundAI.Tasks = aitasks.New(deps.pool)
 		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
+	srv.agentAPI.LongRuns = strings.TrimSpace(deps.getenv("FAAS_AGENT_LONG_RUNS")) == "1"
+	srv.configureMarket(deps.pool)
+	srv.configureWebAgents(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
-	if srv.agentAPI.ConnectionsEnabled {
-		srv.configureTenantConnections(deps.pool)
-	}
+	srv.agentAPI.ToolRulesEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_TOOL_RULES")) == "1"
+	srv.agentAPI.CallerToolsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
+	srv.configureTenantConnections(deps.pool)
 	presetTools, err := agents.ParsePresetDefaultTools(deps.getenv("FAAS_AGENT_PRESET_DEFAULT_TOOLS"))
 	if err != nil {
 		return fmt.Errorf("apid agents: %w", err)
@@ -2556,6 +2581,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	//      deployments.
 	//   3. FAIL — boot refuses, as for the recovery-code key below. A
 	//      zero key would make every audit email hash reversible.
+	if path := deps.getenv("FAAS_HOST_HASH_SALT_PATH"); path != "" {
+		secretbox.SetHostHashSaltPath(path)
+	}
 	auditHMACKey, err := loadOrGenerateAuditHMACKey(deps.getenv, log)
 	if err != nil {
 		return fmt.Errorf("apid: load or generate audit HMAC key: %w", err)
@@ -2675,6 +2703,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runRouteProbeWorker(ctx)
 	if srv.sandboxAPI != nil {
 		go srv.sandboxAPI.RunJobs(ctx)
+		go srv.sandboxAPI.RunBrowserBatches(ctx)
+		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
+		go srv.sandboxAPI.RunNetworkPolicySweep(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
@@ -2907,7 +2938,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.agentsAsCodeAllowed)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgeBuild, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.observePullRequestEvent, srv, srv.preparePreviewConfiguration, srv.firstGitPreviewNativeCheckAllowed, srv.deploymentAgents, srv.declaredAgentsAllowed, srv)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -2971,7 +3002,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	var guestSpans *receivers.GuestSpansIngester
 	if deps.getenv("FAAS_OTEL_SPANS_WRITER_ENABLED") != "false" {
 		guestSpans = receivers.NewGuestSpansIngester(srv.store, spansLimiter, log).WithLogs(srv.store).
-			WithMetrics(guestMetricsSink{s: srv}).WithTracingRelease(tracing).WithRouteResources(routeResources)
+			WithMetrics(guestMetricsSink{s: srv}).WithIssues(guestIssueSink{s: srv}).WithTracingRelease(tracing).WithRouteResources(routeResources)
 		// Multi-box: a node's vmmd/apid-client leaf names the node, so its
 		// spans and logs must come from instances on that node.
 		if nodes, ok := nodeVerifier.(wire.NodeIdentityResolver); ok {
@@ -3007,6 +3038,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// every request telemetry listener and flushes them together.
 	// A store without rollups (the in-memory dev store) leaves them off.
 	var rollups *receivers.RequestAnalyticsRollups
+	stopRollups, stopAPIStatus := func() {}, func() {}
+	// For early returns; a shutdown stops them once the side servers have.
+	defer func() { stopRollups(); stopAPIStatus() }()
 	if rollupStore, ok := srv.store.(state.RequestAnalyticsRollupStore); ok {
 		// Amendment 4: a marker in apid's StateDirectory tells the next start that
 		// this apid stopped without writing its pending rollups. apid runs
@@ -3014,7 +3048,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// on prod every start logged "crash marker unavailable" there.
 		marker := envOr("FAAS_ANALYTICS_ROLLUP_CRASH_MARKER", "/var/lib/faas-apid/analytics-rollups.running")
 		rollups = receivers.NewRequestAnalyticsRollups(rollupStore, srv.ops.Registry(), log).WithCrashMarker(marker)
-		go rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval)
+		stopRollups = startFinalFlusher(ctx, func(ctx context.Context) { rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval) })
 	}
 	// ADR-20261209184217: apps' hourly call status from consumer usage
 	// events, on every plan. Off with a store that does not keep it.
@@ -3022,7 +3056,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if statusStore, ok := srv.store.(state.APIStatusStore); ok {
 		agg := apistatus.NewAggregator(api.APIStatusMaxPendingRows)
 		flusher := &apistatus.Flusher{Agg: agg, Store: statusStore, Log: log, Interval: api.APIStatusFlushInterval}
-		go flusher.Run(ctx)
+		stopAPIStatus = startFinalFlusher(ctx, flusher.Run)
 		apiStatus = receivers.NewAPIStatus(agg)
 	}
 	// ADR-20261209184217 §5: breaking tool changes emailed to the consumers
@@ -3171,25 +3205,30 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 
 	// The retained service-spans writer is independent from optional customer
-	// app-error reporting. Split-box deployments register it on the shared
-	// AppErrors mTLS listener; only the single-box topology needs a dedicated
-	// Unix socket here.
+	// app-error reporting. Compute nodes reach it on the shared AppErrors mTLS
+	// listener. The daemons beside apid (outboundd, a control-plane gateway)
+	// dial the Unix socket in every topology: without it on split-box hosts,
+	// every outbound call's span was lost (2026-12-24).
 	if deps.getenv("FAAS_OTEL_SPANS_WRITER_ENABLED") != "false" {
-		swTarget := cfg.GetSpansWriterTarget(deps.getenv)
-		if isUnixSocketPath(swTarget) {
-			var swLis net.Listener
-			var listenErr error
-			spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, sideDrain, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
-			if listenErr != nil {
-				_ = l.Close()
-				return fmt.Errorf("apid: otel spans writer server: %w", listenErr)
-			}
+		configured := cfg.GetSpansWriterTarget(deps.getenv)
+		swTarget := localSpansWriterTarget(configured)
+		var swLis net.Listener
+		var listenErr error
+		spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, sideDrain, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
+		switch {
+		case listenErr == nil:
 			go func() {
 				log.Info("apid otel spans writer server listening", "target", swTarget)
 				if err := spansWriterSrv.Serve(swLis); err != nil {
 					log.Error("apid otel spans writer serve", "err", err)
 				}
 			}()
+		case swTarget == configured:
+			_ = l.Close()
+			return fmt.Errorf("apid: otel spans writer server: %w", listenErr)
+		default:
+			// Beside the shared listener it carries only local daemons' spans.
+			log.Error("apid local otel spans writer unavailable", "target", swTarget, "err", listenErr)
 		}
 	}
 
@@ -3214,11 +3253,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// shutdown deliver its request; net/http drops one it reads after
 	// Shutdown began (ADR-1736).
 	httpDrain := wire.NewHTTPDrain(httpSrv)
-	// Requests run under streamsCtx so a hand-off's old generation can end
-	// its SSE streams and long polls before its drain bound cuts them.
-	streamsCtx, endStreams := context.WithCancel(context.WithoutCancel(stopping))
-	defer endStreams()
-	httpSrv.BaseContext = func(net.Listener) context.Context { return streamsCtx }
+	// A stop ends SSE streams at once; ordinary requests get a short grace.
+	requests := newRequestLifetime(stopping)
+	defer requests.endRequests()
+	httpSrv.BaseContext = func(net.Listener) context.Context { return requests.base }
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("apid listening", "addr", listenBind)
@@ -3242,14 +3280,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
+			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, requests.end, log)
 		default:
-			// A plain stop (a restart, not a hand-off) ends SSE streams and
-			// long polls at once. Left open, they held Shutdown for its whole
-			// bound while faas-apid.socket queued new connections no one
-			// accepted: an apid restart stalled the public API ~10 s
-			// (2026-12-10, a host-config converge rolled back by the SLO gate).
-			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
+			// A plain stop (a restart, not a hand-off) ends SSE streams at
+			// once and long polls restartRequestGrace into Shutdown. Left open, they
+			// held Shutdown for its whole bound while faas-apid.socket queued
+			// new connections no one accepted: an apid restart stalled the
+			// public API ~10 s (2026-12-10, a host-config converge rolled back
+			// by the SLO gate).
+			requests.graceFromShutdown(httpSrv)
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, requests.endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either
@@ -3258,6 +3298,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go func() {
 			defer close(sideStopped)
 			stopAPIDSideServers(stopping, sideDrain, metricsSrv, advisorySrv, bridgeSrv, appErrSrv, spansWriterSrv)
+			// No more telemetry arrives: write what it left buffered.
+			stopRollups()
+			stopAPIStatus()
 		}()
 		//nolint:contextcheck // shutdown context must outlive request ctx; detached from caller per net/http contract.
 		_ = httpDrain.Shutdown(shutdownCtx, httpSrv)
@@ -3664,7 +3707,7 @@ func runAdvisoryServer(ctx context.Context, drain *wire.StreamDrain, target stri
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(state.Account) bool) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool, deploymentAgents bridgeAgentPinner, agentsAsCode func(acct state.Account, orgID string) (agents, teams bool), sandboxJobs bridgeSandboxJobs) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3690,7 +3733,7 @@ func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target
 	// apid_githubd_bridge_enqueued_total on each landed build.
 	// The accessor is nil-receiver safe so the metric stays zero
 	// when ops is nil (test path).
-	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode)
+	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration, previewVerificationAllowed, deploymentAgents, agentsAsCode, sandboxJobs)
 	return srv, lis, nil
 }
 

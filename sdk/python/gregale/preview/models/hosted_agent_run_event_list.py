@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.hosted_agent_run_event import HostedAgentRunEvent
 
@@ -24,6 +26,8 @@ class HostedAgentRunEventList:
     """Events left out because the timeline was full."""
     finished: bool
     """The run has ended and this page reaches the end of its timeline."""
+    content_dropped: int | Unset = UNSET
+    """Events kept without their content because a content limit was reached."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +42,8 @@ class HostedAgentRunEventList:
 
         finished = self.finished
 
+        content_dropped = self.content_dropped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -48,6 +54,8 @@ class HostedAgentRunEventList:
                 "finished": finished,
             }
         )
+        if content_dropped is not UNSET:
+            field_dict["content_dropped"] = content_dropped
 
         return field_dict
 
@@ -69,11 +77,14 @@ class HostedAgentRunEventList:
 
         finished = d.pop("finished")
 
+        content_dropped = d.pop("content_dropped", UNSET)
+
         hosted_agent_run_event_list = cls(
             items=items,
             next_after=next_after,
             dropped=dropped,
             finished=finished,
+            content_dropped=content_dropped,
         )
 
         hosted_agent_run_event_list.additional_properties = d

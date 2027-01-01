@@ -8,6 +8,7 @@
     - restart faas-imaged for seal domains
     - restart faas-gatewayd-internal for seal domains
     - restart faas-gatewayd-public-edge for seal domains
+    - restart faas-gatewayd-public for seal domains
     - restart faas-edgednsd for seal domains
     - restart faas-neond for seal domains
     - restart faas-meterd for seal domains
@@ -77,6 +78,11 @@
   changed_when: true
   listen: restart faas-gatewayd-public-edge for seal domains
   when: not (faas_join_defer_service_handlers | default(false) | bool)
+
+- name: seal_domains — try-restart faas-gatewayd-public
+  ansible.builtin.command: systemctl try-restart faas-gatewayd-public.service  # noqa: command-instead-of-module
+  changed_when: true
+  listen: restart faas-gatewayd-public for seal domains
 
 - name: seal_domains — try-restart faas-edgednsd
   ansible.builtin.command: systemctl try-restart faas-edgednsd.service  # noqa: command-instead-of-module

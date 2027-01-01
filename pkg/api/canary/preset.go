@@ -39,6 +39,9 @@ type Stage struct {
 	MinDuration time.Duration
 	Duration    time.Duration
 	MirrorClean *MirrorCleanCondition
+	// Audience marks a customer stage (ADR-20261224150000): 0% of general
+	// traffic, and all traffic of these customers.
+	Audience *Audience
 }
 
 // Preset is a named ordered list of Stages. The catalog names map
@@ -246,6 +249,9 @@ func (p Preset) Validate() error {
 				return fmt.Errorf("canary preset %q stage %d: mirror_clean.window_s must be positive", p.Name, i)
 			}
 		}
+		if s.Audience != nil && (i != 0 || s.Percent != 0 || s.Duration <= 0 || s.Audience.Empty()) {
+			return fmt.Errorf("canary preset %q stage %d: a customer stage must be the first stage, at 0%%, with a duration and at least one customer, plan or cohort", p.Name, i)
+		}
 		if i > 0 && s.Percent <= p.Stages[i-1].Percent {
 			return fmt.Errorf("canary preset %q stage %d: percent %d must be greater than previous stage percent %d", p.Name, i, s.Percent, p.Stages[i-1].Percent)
 		}
@@ -289,7 +295,13 @@ func LookupCustomPreset(stages []CustomStage) (Preset, error) {
 			condition := *s.MirrorClean
 			mirrorClean = &condition
 		}
-		parsed = append(parsed, Stage{Percent: s.Percent, Duration: d, MirrorClean: mirrorClean})
+		var minDuration time.Duration
+		if s.MinDuration != "" {
+			if minDuration, err = time.ParseDuration(s.MinDuration); err != nil {
+				return Preset{}, fmt.Errorf("canary: custom stage %d: min duration %q: %w", i, s.MinDuration, err)
+			}
+		}
+		parsed = append(parsed, Stage{Percent: s.Percent, MinDuration: minDuration, Duration: d, MirrorClean: mirrorClean, Audience: s.Audience})
 	}
 	p := Preset{Name: "custom", Stages: parsed}
 	if err := p.Validate(); err != nil {

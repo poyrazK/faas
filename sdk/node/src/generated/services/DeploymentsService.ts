@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AcceptVisualCheckRequest } from '../models/AcceptVisualCheckRequest.js';
 import type { ActivateManagedPostgresMigrationRequest } from '../models/ActivateManagedPostgresMigrationRequest.js';
 import type { ActiveProductionRollout } from '../models/ActiveProductionRollout.js';
 import type { AdvanceCanaryRequest } from '../models/AdvanceCanaryRequest.js';
@@ -54,6 +55,7 @@ import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitch
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
 import type { CreateReleaseFreezeRequest } from '../models/CreateReleaseFreezeRequest.js';
 import type { CreateReleaseGateRequest } from '../models/CreateReleaseGateRequest.js';
+import type { CreateReleaseNotesSummaryRequest } from '../models/CreateReleaseNotesSummaryRequest.js';
 import type { DatabaseRestoreSwitchPreview } from '../models/DatabaseRestoreSwitchPreview.js';
 import type { DatabaseSwitch } from '../models/DatabaseSwitch.js';
 import type { DatabaseSwitchList } from '../models/DatabaseSwitchList.js';
@@ -91,6 +93,7 @@ import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditR
 import type { ListReleaseApprovalsResponse } from '../models/ListReleaseApprovalsResponse.js';
 import type { ListReleaseFreezesResponse } from '../models/ListReleaseFreezesResponse.js';
 import type { ListReleaseGatesResponse } from '../models/ListReleaseGatesResponse.js';
+import type { MigrationCheck } from '../models/MigrationCheck.js';
 import type { MigrationDatabaseSwitch } from '../models/MigrationDatabaseSwitch.js';
 import type { MigrationDatabaseSwitchList } from '../models/MigrationDatabaseSwitchList.js';
 import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
@@ -147,8 +150,12 @@ import type { ReleaseEventRoutingRetryBatchRequest } from '../models/ReleaseEven
 import type { ReleaseFreeze } from '../models/ReleaseFreeze.js';
 import type { ReleaseFreezeStatus } from '../models/ReleaseFreezeStatus.js';
 import type { ReleaseGate } from '../models/ReleaseGate.js';
+import type { ReleaseNotes } from '../models/ReleaseNotes.js';
+import type { ReleaseNotesDelivery } from '../models/ReleaseNotesDelivery.js';
+import type { ReleaseNotesSummary } from '../models/ReleaseNotesSummary.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
 import type { ReleaseRebuildLookup } from '../models/ReleaseRebuildLookup.js';
+import type { ReleaseReport } from '../models/ReleaseReport.js';
 import type { ReleaseTimeline } from '../models/ReleaseTimeline.js';
 import type { RepairSubmissionApply } from '../models/RepairSubmissionApply.js';
 import type { RepairSubmissionReport } from '../models/RepairSubmissionReport.js';
@@ -170,16 +177,60 @@ import type { SetDeploymentAliasRequest } from '../models/SetDeploymentAliasRequ
 import type { SetDeploymentCheckPolicyRequest } from '../models/SetDeploymentCheckPolicyRequest.js';
 import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprovalPolicyRequest.js';
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
+import type { SetReleaseNotesDeliveryRequest } from '../models/SetReleaseNotesDeliveryRequest.js';
+import type { SetVisualCheckRequest } from '../models/SetVisualCheckRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
 import type { UnfinishedWork } from '../models/UnfinishedWork.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
+import type { VisualCheck } from '../models/VisualCheck.js';
+import type { VisualCheckSettings } from '../models/VisualCheckSettings.js';
 import type { WorkerRolloutObservation } from '../models/WorkerRolloutObservation.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class DeploymentsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Count production releases, failed releases and the time to recover.
+   * Counts releases by when they first took production traffic, and compares the period with the same number of days before it. A failed release was rolled back, or aborted after it took traffic.
+   * @returns ReleaseReport The report.
+   * @throws ApiError
+   */
+  public static getReleaseReport({
+    app,
+    days = 30,
+  }: {
+    /**
+     * Report on one app. The default covers every app of the account.
+     */
+    app?: string,
+    /**
+     * Days in the period.
+     */
+    days?: number,
+  }): CancelablePromise<ReleaseReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/release-report',
+      query: {
+        'app': app,
+        'days': days,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
   /**
    * List deploy work left in progress, with the step that continues each item.
    * Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
@@ -3812,6 +3863,7 @@ export class DeploymentsService {
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -3846,6 +3898,7 @@ export class DeploymentsService {
       },
       errors: {
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -4064,6 +4117,7 @@ export class DeploymentsService {
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -4104,6 +4158,7 @@ export class DeploymentsService {
       },
       errors: {
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -5330,6 +5385,513 @@ export class DeploymentsService {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show which pages are compared when an app is released.
+   * `enabled` is false when the app's releases are not checked.
+   * @returns VisualCheckSettings The app's visual check settings.
+   * @throws ApiError
+   */
+  public static getVisualCheckSettings({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<VisualCheckSettings> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Compare an app's pages in each production release.
+   * Turns the check on or replaces its settings. Needs the admin scope and a plan with sandbox browsers. After each production release goes live, a sandbox browser opens the pages in the serving release and in the new one; its time counts as the account's sandbox usage. With `hold`, a release that looks different stays in its first canary stage until someone accepts it.
+   * @returns VisualCheckSettings The saved visual check settings.
+   * @throws ApiError
+   */
+  public static setVisualCheckSettings({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetVisualCheckRequest,
+  }): CancelablePromise<VisualCheckSettings> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Stop comparing an app's pages.
+   * Needs the admin scope. A release held by its visual check goes on at the canary's next step.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteVisualCheckSettings({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/visual-check',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show what looks different in a release.
+   * 404 when the release was not checked: the check was off, or the release never went live in production.
+   * @returns VisualCheck The release's visual check.
+   * @throws ApiError
+   */
+  public static getVisualCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<VisualCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/visual-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Accept how a release looks.
+   * A release held by its visual check goes on at the canary's next step. The first acceptance stands. 409 `visual_check_not_ready` while the pages are still compared.
+   * @returns VisualCheck The accepted visual check.
+   * @throws ApiError
+   */
+  public static acceptVisualCheck({
+    id,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    requestBody?: AcceptVisualCheckRequest,
+  }): CancelablePromise<VisualCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/visual-check/accept',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Download a picture of a checked page.
+   * A JPEG of the whole page. `difference` is the page in the new release with what changed in red. Pictures are deleted 30 days after the check once the release no longer serves.
+   * @returns binary The picture.
+   * @throws ApiError
+   */
+  public static getVisualCheckPicture({
+    id,
+    page,
+    picture,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * The page's place in the check, from 1.
+     */
+    page: number,
+    /**
+     * Which picture of the page.
+     */
+    picture: 'before' | 'after' | 'difference',
+  }): CancelablePromise<Blob> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      responseType: 'blob',
+      method: 'GET',
+      url: '/v1/deployments/{id}/visual-check/pages/{page}/{picture}',
+      path: {
+        'id': id,
+        'page': page,
+        'picture': picture,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Show where an app's release notes are sent.
+   * enabled is false when they are not sent. last is the newest release announced and how its channels took it.
+   * @returns ReleaseNotesDelivery The app's release notes delivery.
+   * @throws ApiError
+   */
+  public static getReleaseNotesDelivery({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<ReleaseNotesDelivery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Send an app's release notes when a release takes over.
+   * Turns delivery on or replaces its channels. Each production release that takes over from then on is announced once. Webhooks get the notes when their event filter names release.notes.ready; without notify_channels at least one such webhook must exist. Needs the admin scope (a signed-in session or an admin key).
+   * @returns ReleaseNotesDelivery The saved delivery.
+   * @throws ApiError
+   */
+  public static setReleaseNotesDelivery({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetReleaseNotesDeliveryRequest,
+  }): CancelablePromise<ReleaseNotesDelivery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop sending an app's release notes.
+   * Succeeds when they were not sent. Needs the admin scope (a signed-in session or an admin key).
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteReleaseNotesDelivery({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/release-notes-delivery',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a release's new SQL migrations can break.
+   * Compares the SQL migrations of a source deploy that has a release command with those of the release that was serving, and lists new statements that can break that release or lock a table it uses. The status is not_checked for other deployments.
+   * @returns MigrationCheck The migration check.
+   * @throws ApiError
+   */
+  public static getMigrationCheck({
+    id,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+  }): CancelablePromise<MigrationCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/migration-check',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List what a release brought.
+   * Returns the commits, pull requests and authors since the release before it, and the release diff. Commits need the project's GitHub repository to be connected; otherwise commits_known is false and commits_note says why.
+   * @returns ReleaseNotes The release notes.
+   * @throws ApiError
+   */
+  public static getReleaseNotes({
+    id,
+    against,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Start from this release of the app instead of the one that served before.
+     */
+    against?: string,
+  }): CancelablePromise<ReleaseNotes> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/release-notes',
+      path: {
+        'id': id,
+      },
+      query: {
+        'against': against,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a release's newest AI summary.
+   * @returns ReleaseNotesSummary The newest summary, which may still be written.
+   * @throws ApiError
+   */
+  public static getReleaseNotesSummary({
+    id,
+    against,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * The earlier release the summary starts from.
+     */
+    against?: string,
+  }): CancelablePromise<ReleaseNotesSummary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/release-notes/summary',
+      path: {
+        'id': id,
+      },
+      query: {
+        'against': against,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Ask an AI model to summarize a release's commits.
+   * Sends commit subjects and pull request titles to a model. A Gregale-supplied model is paid from the account's AI allowance; integration_id uses the account's own provider key. An unfinished summary is returned instead of starting another.
+   * @returns ReleaseNotesSummary The summary that exists already.
+   * @throws ApiError
+   */
+  public static createReleaseNotesSummary({
+    id,
+    idempotencyKey,
+    requestBody,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+    requestBody?: CreateReleaseNotesSummaryRequest,
+  }): CancelablePromise<ReleaseNotesSummary> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/deployments/{id}/release-notes/summary',
+      path: {
+        'id': id,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `There are no commits to summarize, or they cannot be read.`,
+        422: `No usable AI model was named.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -7218,6 +7780,7 @@ export class DeploymentsService {
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -7252,6 +7815,7 @@ export class DeploymentsService {
       },
       errors: {
         401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

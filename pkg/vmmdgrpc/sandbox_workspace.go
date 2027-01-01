@@ -10,6 +10,8 @@ package vmmdgrpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,10 +141,11 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxPersistTimeoutSec)*time.Second)
 	defer cancel()
 	// A pause capturing the VM refuses the persist, as it does a call.
-	if !act.tryBegin() {
+	ctx, end, ok := act.beginCall(ctx)
+	if !ok {
 		return nil, status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
 	}
-	defer func() { act.end(time.Now()) }()
+	defer end()
 	s.beginActivity(instance)
 	defer s.endActivity(instance)
 	if err := s.thawSandbox(ctx, instance, act); err != nil {
@@ -265,13 +268,15 @@ func (s *Server) writeWorkspaceArchive(ctx context.Context, instance, sandboxID,
 }
 
 // writeGuestArchive streams the guest's archive_create req into key in
-// store. A failure deletes whatever was written.
+// store. A failure deletes whatever was written. The size and SHA-256 it
+// returns are the host's own count of the stream, since agentd records and
+// bills them; the guest's are only claims.
 func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID string, req sandboxproto.Request, store storage.StorageBackend, key string) (sandboxproto.ArchiveResult, error) {
 	sessions, ok := s.vmm.(sandboxSessions)
 	if !ok {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd serves no sandbox sessions")
 	}
-	conn, err := sessions.DialSandboxSession(ctx, instance, sandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, instance, sandboxID)
 	if errors.Is(err, fcvm.ErrSandboxNotFound) {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.NotFound, "no such sandbox session")
 	}
@@ -286,10 +291,22 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 		stored <- err
 	}()
 	var result sandboxproto.ArchiveResult
+	var received int64
+	sum := sha256.New()
 	guestErr := sandboxproto.Do(ctx, conn, req, func(_ uint32, body []byte) error {
-		_, err := pw.Write(body)
+		n, err := io.MultiWriter(pw, sum).Write(body)
+		received += int64(n)
 		return err
 	}, &result)
+	if guestErr == nil && (result.Entries < 0 || (result.UnpackedBytes != nil && *result.UnpackedBytes < 0)) {
+		guestErr = fmt.Errorf("%w: a negative count", sandboxproto.ErrDownloadMismatch)
+	}
+	// Even an empty workspace has an archive header, and a store may not keep
+	// an empty object, so the record would name nothing.
+	if guestErr == nil && received == 0 {
+		guestErr = fmt.Errorf("%w: an empty archive", sandboxproto.ErrDownloadMismatch)
+	}
+	result.Bytes, result.SHA256 = received, hex.EncodeToString(sum.Sum(nil))
 	_ = pw.CloseWithError(guestErr)
 	storeErr := <-stored
 	if guestErr == nil && storeErr == nil {
@@ -300,6 +317,10 @@ func (s *Server) writeGuestArchive(ctx context.Context, instance, sandboxID stri
 	switch {
 	case errors.As(guestErr, &refused):
 		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(sandboxproto.Problem(sandboxproto.ErrorFrame{Code: refused.Code, Message: refused.Message}))
+	case errors.Is(guestErr, sandboxproto.ErrDownloadMismatch):
+		// The store failed too, but only because its input ended with guestErr.
+		s.log.Warn("sandbox: guest misreported its archive; not kept", "instance", instance, "err", guestErr)
+		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox reported a size that does not match the archive it sent; it was not kept")
 	case guestErr != nil && ctx.Err() == nil && storeErr == nil:
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox session closed before the archive was written")
 	case ctx.Err() != nil:
@@ -322,8 +343,16 @@ func (s *Server) persistFailed(ctx context.Context, act *sandboxActivity, grant 
 // An unanswered report may have committed. The snapshot sweep owns cleanup
 // if that reservation never becomes ready.
 func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult) error {
+	return s.persistRecordIn(ctx, act, grant, result, s.sandboxStorage, false)
+}
+
+// persistRecordIn is persistRecord for an archive written through store;
+// sealed says store encrypted it to the grant's recipient.
+func (s *Server) persistRecordIn(ctx context.Context, act *sandboxActivity, grant *vmmdpb.RunSandboxPersistGrant, result sandboxproto.ArchiveResult,
+	store storage.StorageBackend, sealed bool) error {
 	done := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_PersistDone{PersistDone: &vmmdpb.RunSandboxPersistDone{
-		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes}}}
+		RequestId: grant.GetRequestId(), SnapshotId: grant.GetSnapshotId(), Bytes: result.Bytes, Sha256: result.SHA256, UnpackedBytes: result.UnpackedBytes,
+		Sealed: sealed}}}
 	msg, err := act.exchange(ctx, grant.GetRequestId(), done, sandboxRecordTimeout)
 	if err != nil {
 		return sandboxExchangeStatus(err)
@@ -335,7 +364,7 @@ func (s *Server) persistRecord(ctx context.Context, act *sandboxActivity, grant 
 	if recorded.GetRecorded() {
 		return nil
 	}
-	s.deleteArchive(ctx, s.sandboxStorage, grant.GetStorageKey())
+	s.deleteArchive(ctx, store, grant.GetStorageKey())
 	return grpcerr.ToStatus(api.NewProblem(http.StatusServiceUnavailable, api.CodeSandboxWorkspaceUnavailable, "Workspace not persisted",
 		"the snapshot could not be recorded; persist again"))
 }
@@ -382,7 +411,7 @@ func (s *Server) hydrateSandboxWorkspace(ctx context.Context, wake fcvm.SandboxW
 		return unavailable("the persisted workspace could not be read")
 	}
 	defer func() { _ = archive.Close() }()
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return unavailable("the session's VM is unreachable")
 	}

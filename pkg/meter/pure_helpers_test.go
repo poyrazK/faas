@@ -5,13 +5,14 @@
 //
 // Targets:
 //   - CPUHours (the usec → hour arithmetic)
-//   - Loop.WithEgress / WithProbe / WithPartitionCreate (setters)
+//   - Loop.WithEgress / WithProbe (setters)
 //
 // Whitebox `package meter`.
+//
+// adr: 098 (the upstream probe retention tick)
 package meter
 
 import (
-	"context"
 	"testing"
 )
 
@@ -74,16 +75,5 @@ func TestLoop_WithProbe_NilNoop(t *testing.T) {
 	l.WithProbe(nil)
 	if l.probe == nil {
 		t.Error("WithProbe(nil): probe set to nil (should be no-op)")
-	}
-}
-
-func TestLoop_WithPartitionCreate_NonNilSets(t *testing.T) {
-	l := &Loop{}
-	pc := func(_ context.Context) {}
-	if got := l.WithPartitionCreate(pc); got != l {
-		t.Error("WithPartitionCreate did not return receiver")
-	}
-	if l.partitionCreate == nil {
-		t.Error("partitionCreate = nil, want non-nil")
 	}
 }

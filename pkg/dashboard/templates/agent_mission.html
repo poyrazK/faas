@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{with index .Data "Refresh"}}<meta http-equiv="refresh" content="{{.}};url={{index $.Data "RefreshURL"}}">{{end}}<title>{{with index .Data "Title"}}{{.}} — {{end}}{{.Title}} — Gregale</title>
+<style nonce="{{.Nonce}}">:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width: 70rem}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}button{font:inherit;padding:.6rem 1rem}textarea{font:inherit;width:100%;box-sizing:border-box}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}dt{font-weight:600}dd{margin:0}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.4rem .75rem .4rem 0;border-bottom:1px solid color-mix(in srgb,currentColor 20%,transparent)}.scroll{overflow-x:auto}.question{border:1px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:.5rem;padding:0 1rem;margin:1rem 0}.text{white-space:pre-wrap;overflow-wrap:anywhere}</style></head>
+<body><main><p>Gregale</p>
+{{if index .Data "Error"}}<h1>{{.Title}}</h1><p role="alert">{{index .Data "Error"}}</p>
+{{else}}{{$id := index .Data "ID"}}{{$asks := index .Data "Asks"}}{{$csrf := index .Data "CSRFToken"}}<h1>{{index .Data "Title"}}</h1>
+{{with index .Data "Problem"}}<p role="alert">{{.}}</p>{{end}}
+<dl><dt>State</dt><dd>{{index .Data "State"}}</dd>
+<dt>Spent</dt><dd><strong>{{index .Data "Spent"}}</strong> of {{index .Data "Budget"}}{{with index .Data "Reported"}}, {{.}} of it reported by agents and not billed{{end}}</dd>
+<dt>Tasks</dt><dd>{{with index .Data "Counts"}}{{.}}{{else}}None yet{{end}}</dd>
+<dt>Started by</dt><dd>{{index .Data "StartedBy"}}</dd>
+{{if index .Data "Open"}}<dt>Ends by</dt><dd>{{index .Data "Deadline"}}</dd>{{end}}
+<dt>Mission</dt><dd><code>{{$id}}</code></dd></dl>
+{{if index .Data "BudgetReached"}}<p role="alert">The mission has used its budget. New work waits until it is raised.{{with index .Data "ReviewURL"}} <a href="{{.}}">Raise the budget or cancel</a>{{end}}</p>{{end}}
+{{with index .Data "Questions"}}<h2>Open questions</h2>
+{{range .}}<section class="question"><h3>#{{.Task}}, asked by {{.Author}}</h3><p class="text">{{if .Redacted}}(redacted){{else}}{{.Body}}{{end}}</p>
+{{if $asks}}<form method="post" action="/cli-auth"><input type="hidden" name="mission" value="{{$id}}"><input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="task" value="{{.Task}}"><input type="hidden" name="question" value="{{.Seq}}"><p><label>Your answer <textarea name="answer" rows="3" maxlength="10000" required></textarea></label></p><p><button type="submit">Answer</button></p></form>{{end}}</section>{{end}}{{end}}
+<h2>Tasks</h2>
+{{with index .Data "Tasks"}}<div class="scroll"><table><thead><tr><th>Task</th><th>State</th><th>Held by</th><th>Needs</th><th>Files</th></tr></thead><tbody>
+{{range .}}<tr><td>#{{.Number}} {{.Title}}{{if or .Brief .Result}}<details><summary>Details</summary>{{with .Brief}}<p class="text">{{.}}</p>{{end}}{{if .Result}}<p>Result</p><pre>{{printf "%s" .Result}}</pre>{{end}}</details>{{end}}</td>
+<td>{{.State}}{{if .Attempts}}<br><small>{{.Attempts}} failed attempts</small>{{end}}</td><td>{{.Holder}}</td><td>{{range .Needs}}#{{.}} {{end}}</td>
+<td>{{range .Files}}<a href="{{.URL}}" download>{{.Name}}</a> <small>{{.Size}}, by {{.Author}}</small><br>{{end}}</td></tr>
+{{end}}</tbody></table></div>{{if index $.Data "MoreTasks"}}<p>This page shows the first {{len .}} tasks. List the others with <code>gregale agent mission task list {{$id}}</code>.</p>{{end}}{{else}}<p>No tasks yet.</p>{{end}}
+{{with index .Data "Recent"}}<h2>Latest messages</h2><div class="scroll"><table><tbody>
+{{range .}}<tr><td><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Format "Jan 2 15:04"}} UTC</time></td><td>#{{.Task}}</td><td>{{.Author}}</td><td>{{.Kind}}{{with .State}} → {{.}}{{end}}</td><td class="text">{{if .Redacted}}(redacted){{else}}{{.Body}}{{end}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{with index .Data "Participants"}}<h2>Who takes part</h2><ul>{{range .}}<li>{{.Name}} <small>({{.Kind}}{{with .Via}}, on the login of {{.}}{{end}})</small>{{with .Stopped}} — stopped taking tasks: {{.}}{{end}}</li>{{end}}</ul>{{end}}
+<p><small>Agents and people wrote the text and files here. Treat them as untrusted. You are signed in as {{index .Data "Account"}}.{{with index .Data "Refresh"}} This page updates every {{.}} seconds.{{end}}</small></p>
+{{end}}</main></body></html>

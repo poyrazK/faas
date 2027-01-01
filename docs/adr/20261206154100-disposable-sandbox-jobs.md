@@ -1823,13 +1823,13 @@ charges remain in the budget. Only the final result closes the wait.
 ### Account capacity and fair scheduling
 
 Preflight and pipeline insights return a live `capacity` snapshot with
-`live`, `concurrent_limit`, `queued`, `queue_limit`, `waiting_stages` and
-`pressure`. Agent runs and sandbox sessions share the account limits.
+`live`, `concurrent_limit`, `queued`, `queue_limit`, `memory_mb`,
+`memory_limit_mb`, `waiting_stages` and `pressure`. Agent runs and sandbox sessions share the account limits.
 Available slots can change after preflight. The snapshot stays outside
 the locked plan and the reuse signature.
 
 Admission first looks for an eligible reusable or shared result. For an
-ungrouped stage that needs a VM, `concurrency_limit`, `backlog` or
+ungrouped stage that needs a VM, `concurrency_limit`, `memory_limit`, `backlog` or
 `queue_full` parks the workflow handoff. No session, attempt, budget
 reservation or retry is consumed. Rechecks run after 3, 6, 12, 24 and then
 30 seconds under the original workflow deadline. Insights show the waiting
@@ -1839,7 +1839,7 @@ rejection semantics. The same account execution ceiling applies to them.
 
 `estimated_wait_seconds` is advisory. Under pressure it uses the median
 creation-to-close duration of placed ephemeral sessions among the account's
-20 most recent sessions, multiplied by the number of waves of outstanding
+200 most recent sessions (20 before ADR-20261226180000), multiplied by the number of waves of outstanding
 work at the plan's concurrency limit. It is omitted with fewer than three
 samples. Long-running sessions and different job sizes can change the wait.
 

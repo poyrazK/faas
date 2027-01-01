@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -121,81 +122,29 @@ func (h *Handler) materializeClaimedJobWork(ctx context.Context, images state.Jo
 		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("resolve image: %v", err))
 	}
 	resolvedRef := (oci.Reference{Registry: ref.Registry, Repository: ref.Repository, Digest: digest}).String()
-	manifest, err := pullManifestWithAuth(ctx, mp, resolvedRef, jobAuth)
-	if err != nil {
-		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("pull manifest: %v", err))
-	}
-	config, err := pullImageConfigWithAuth(ctx, h.oci, resolvedRef, jobAuth)
-	if err != nil {
-		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("pull image config: %v", err))
-	}
-	// Image runs (ADR-1161) resolve Docker-style commands from the image's
-	// own ENTRYPOINT and CMD, so keep them before the fallback below.
-	imageEntrypoint := append([]string{}, config.Entrypoint...)
-	imageCmd := append([]string{}, config.Cmd...)
-	// A job's command is staged later in job.json, but BuildFullRootfs also
-	// injects the stable app.json contract. Use the job command only when the
-	// source image has no command of its own so a valid manifest can be built.
-	if len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
-		config.Cmd = append([]string(nil), job.Command...)
-	}
-	appManifest, err := manifestFromImageConfig(config)
-	if err != nil {
-		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("image config: %v", err))
-	}
-
-	repo := repoWithHost(resolvedRef)
-	if repo == "" {
-		return h.failJobMaterialization(ctx, images, job, owner, "cannot derive image repository")
-	}
-	readers := make([]io.Reader, 0, len(manifest.Layers))
-	closers := make([]io.Closer, 0, len(manifest.Layers))
-	closeAll := func() {
-		for _, c := range closers {
-			_ = c.Close()
-		}
-	}
-	defer closeAll()
-	for _, layer := range manifest.Layers {
-		rc, pullErr := pullBlobWithAuth(ctx, mp, repo, layer.Digest, jobAuth)
-		if pullErr != nil {
-			return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("pull layer %s: %v", layer.Digest, pullErr))
-		}
-		closers = append(closers, rc)
-		readers = append(readers, rc)
-	}
 	acct, err := h.store.AccountByID(ctx, job.AccountID)
 	if err != nil {
 		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("load account: %v", err))
+	}
+	if shared, ok := h.sharedImageStoreFor(job, acct, jobAuth); ok {
+		return h.materializeSharedImage(ctx, images, shared, mp, job, owner, acct.Plan, resolvedRef)
+	}
+	src, err := h.pullImageRootfsSource(ctx, mp, resolvedRef, jobAuth)
+	if err != nil {
+		return h.failJobMaterialization(ctx, images, job, owner, err.Error())
 	}
 	be, err := h.storageFor()
 	if err != nil {
 		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("storage backend: %v", err))
 	}
-	// Jobs boot the generic drive0 even when no ordinary app has ever been
-	// deployed to this node. Publish readiness only after its producer has
-	// staged that base, using the same gate as plain-image deployments.
-	if h.runtimeBaseStagingEnabled {
-		if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
-			return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("ensure job boot base: %v", err))
-		}
-	}
 	key := storagekey.JobLayerAttempt(job.ID, uuid.NewString())
-	if _, err := h.builder.BuildFullRootfs(ctx, rootfs.BuildFullRootfsInput{
-		Layers:        readers,
-		Manifest:      appManifest,
-		GuestInitPath: h.guestInitPath,
-		Plan:          acct.Plan,
-		Storage:       be,
-		StorageKey:    key,
-	}); err != nil {
-		h.cleanupJobMaterializationArtifact(ctx, be, key, false)
-		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("build ext4: %v", err))
+	if err := h.buildImageRootfs(ctx, mp, be, src, job.Command, acct.Plan, key); err != nil {
+		return h.failJobMaterialization(ctx, images, job, owner, err.Error())
 	}
 	var publishErr error
 	_, claimAware := h.store.(state.JobImageMaterializationClaimer)
 	if publisher, ok := h.store.(state.JobImageMaterializationPublisher); ok && claimAware {
-		publishErr = recordJobImageConfig(ctx, h.store, job, owner, imageEntrypoint, imageCmd)
+		publishErr = recordJobImageConfig(ctx, h.store, job, owner, src.config.Entrypoint, src.config.Cmd)
 		if publishErr == nil {
 			_, publishErr = publisher.JobPublishImageMaterialization(ctx, job.ID, job.ImageRef, owner, job.ImageMaterializationAttempts, digest, key)
 		}
@@ -213,6 +162,84 @@ func (h *Handler) materializeClaimedJobWork(ctx context.Context, images state.Jo
 	}
 	h.markJobRegistryCredentialUsed(ctx, job, ref.APIHost(), jobAuth)
 	h.log.Info("imaged: materialized job image", "job", job.ID, "digest", digest, "key", key)
+	return nil
+}
+
+// imageRootfsSource is a resolved image ready to be built into a rootfs. Its
+// config is the image's own, before any fallback command.
+type imageRootfsSource struct {
+	ref      string // digest-pinned
+	auth     *oci.BasicAuth
+	manifest oci.Manifest
+	config   oci.ImageConfig
+}
+
+func (h *Handler) pullImageRootfsSource(ctx context.Context, mp oci.ManifestPuller, resolvedRef string, auth *oci.BasicAuth) (imageRootfsSource, error) {
+	manifest, err := pullManifestWithAuth(ctx, mp, resolvedRef, auth)
+	if err != nil {
+		return imageRootfsSource{}, fmt.Errorf("pull manifest: %w", err)
+	}
+	config, err := pullImageConfigWithAuth(ctx, h.oci, resolvedRef, auth)
+	if err != nil {
+		return imageRootfsSource{}, fmt.Errorf("pull image config: %w", err)
+	}
+	return imageRootfsSource{ref: resolvedRef, auth: auth, manifest: manifest, config: config}, nil
+}
+
+// buildImageRootfs builds src's complete ext4 for plan and stores it, signed,
+// at key. A failed build leaves nothing at key.
+func (h *Handler) buildImageRootfs(ctx context.Context, mp oci.ManifestPuller, be storage.StorageBackend, src imageRootfsSource, command []string, plan api.Plan, key string) error {
+	config := src.config
+	// A job's command is staged later in job.json, but BuildFullRootfs also
+	// injects the stable app.json contract. Use the job command only when the
+	// source image has no command of its own so a valid manifest can be built.
+	if len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
+		config.Cmd = append([]string(nil), command...)
+	}
+	appManifest, err := manifestFromImageConfig(config)
+	if err != nil {
+		return fmt.Errorf("image config: %w", err)
+	}
+	repo := repoWithHost(src.ref)
+	if repo == "" {
+		return errors.New("cannot derive image repository")
+	}
+	readers := make([]io.Reader, 0, len(src.manifest.Layers))
+	for _, layer := range src.manifest.Layers {
+		rc, err := pullBlobWithAuth(ctx, mp, repo, layer.Digest, src.auth)
+		if err != nil {
+			return fmt.Errorf("pull layer %s: %w", layer.Digest, err)
+		}
+		defer func() { _ = rc.Close() }()
+		readers = append(readers, rc)
+	}
+	if err := h.ensureJobBootBase(ctx); err != nil {
+		return err
+	}
+	if _, err := h.builder.BuildFullRootfs(ctx, rootfs.BuildFullRootfsInput{
+		Layers:        readers,
+		Manifest:      appManifest,
+		GuestInitPath: h.guestInitPath,
+		Plan:          plan,
+		Storage:       be,
+		StorageKey:    key,
+	}); err != nil {
+		h.cleanupJobMaterializationArtifact(ctx, be, key, false)
+		return fmt.Errorf("build ext4: %w", err)
+	}
+	return nil
+}
+
+// ensureJobBootBase stages the generic drive0 jobs boot, which this node may
+// lack when no ordinary app was ever deployed to it. Readiness is published
+// only after it, through the same gate as plain-image deployments.
+func (h *Handler) ensureJobBootBase(ctx context.Context) error {
+	if !h.runtimeBaseStagingEnabled {
+		return nil
+	}
+	if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
+		return fmt.Errorf("ensure job boot base: %w", err)
+	}
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -78,7 +79,11 @@ func (s *server) postMCPInstanceProtocolProbe(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, api.ErrValidation("MCP probe bearer token contains invalid header characters or exceeds its limit"))
 		return
 	}
-	result, problem := s.probeMCPInstanceProtocol(r.Context(), app, deploymentID, instanceID, probe, token)
+	// An admitted probe lists the tools of an api-key or oauth-proxy server
+	// without an MCP credential. Only a caller who can deploy the server may
+	// do that; a read-only key gets the server's own 401.
+	admit := middleware.HasScope(r, api.ScopesDeployWriteSurface...)
+	result, problem := s.probeMCPInstanceProtocol(r.Context(), app, deploymentID, instanceID, probe, token, admit)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -88,8 +93,9 @@ func (s *server) postMCPInstanceProtocolProbe(w http.ResponseWriter, r *http.Req
 }
 
 // probeMCPInstanceProtocol shares the bounded gateway wire operation with
-// platform-held publication verification. Callers establish app/replica authority.
-func (s *server) probeMCPInstanceProtocol(ctx context.Context, app state.App, deploymentID, instanceID string, probe api.MCPInstanceProtocolProbeRequest, token string) (api.MCPInstanceProtocolProbeResponse, *api.Problem) {
+// platform-held publication verification. Callers establish app/replica
+// authority, and admit only a caller allowed past the server's gateway policy.
+func (s *server) probeMCPInstanceProtocol(ctx context.Context, app state.App, deploymentID, instanceID string, probe api.MCPInstanceProtocolProbeRequest, token string, admit bool) (api.MCPInstanceProtocolProbeResponse, *api.Problem) {
 	controlURL := s.gatewayControlURL(ctx)
 	if controlURL == "" {
 		return api.MCPInstanceProtocolProbeResponse{}, api.ErrCapacity("gateway instance probe is unavailable")
@@ -112,6 +118,9 @@ func (s *server) probeMCPInstanceProtocol(ctx context.Context, app state.App, de
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("MCP-Probe-Authorization", token)
+	}
+	if admit {
+		req.Header.Set(api.MCPProbeAdmitHeader, "true")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, mcpInstanceProtocolProbeTimeout)
 	defer cancel()

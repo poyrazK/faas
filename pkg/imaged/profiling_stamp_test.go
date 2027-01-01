@@ -105,3 +105,28 @@ func TestStampProfilingFollowsCapabilityRelease(t *testing.T) {
 		t.Fatalf("subjects = %+v", asked)
 	}
 }
+
+// adr: 20261223211542 — a guest loads the capture hooks only for an app that
+// asks, on a plan with Issues, where the feature is released.
+func TestStampIssueCapture(t *testing.T) {
+	released := func(s platformflags.Subject) bool { return s.AccountID == "released" && s.OrgID == "org-1" }
+	for _, tc := range []struct {
+		setting, account string
+		plan             api.Plan
+		released         func(platformflags.Subject) bool
+		want             string
+	}{
+		{api.IssueCaptureAuto, "released", api.PlanHobby, released, api.IssueCaptureAuto},
+		{api.IssueCaptureAuto, "released", api.PlanFree, released, ""},
+		{api.IssueCaptureAuto, "held", api.PlanPro, released, ""},
+		{api.IssueCaptureAuto, "released", api.PlanPro, nil, ""},
+		{api.IssueCaptureOff, "released", api.PlanPro, released, ""},
+		{"", "released", api.PlanPro, released, ""},
+	} {
+		h := (&Handler{}).WithIssueCaptureRelease(tc.released)
+		got := h.stampIssueCapture(api.AppManifest{IssueCapture: tc.setting}, state.App{OrgID: "org-1"}, state.Account{ID: tc.account, Plan: tc.plan})
+		if got.IssueCapture != tc.want {
+			t.Errorf("%+v: issue_capture = %q, want %q", tc, got.IssueCapture, tc.want)
+		}
+	}
+}

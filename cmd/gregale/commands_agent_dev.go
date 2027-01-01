@@ -81,7 +81,7 @@ func parseAgentDev(args []string) (agentDevOptions, bool) {
 	fs.StringVar(&o.app, "app", "", "app whose buckets the agent names")
 	fs.StringVar(&o.input, "input", "", "JSON inputs, or @FILE")
 	fs.StringVar(&o.checkout, "checkout", "", "start from a GitHub commit instead of local files, as OWNER/REPO@COMMIT")
-	fs.StringVar(&o.github, "github", "", "issue or pull request for github_comment deliveries, as OWNER/REPO#NUMBER")
+	fs.StringVar(&o.github, "github", "", "issue or pull request for GitHub deliveries, as OWNER/REPO#NUMBER")
 	fs.BoolVar(&o.noFiles, "no-files", false, "start without working files")
 	fs.BoolVar(&o.deliver, "deliver", false, "make the agent's deliveries")
 	fs.BoolVar(&o.local, "local", false, "run in a container on this machine, with your own model key")
@@ -113,7 +113,11 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 		return req, err
 	}
 	// Only this agent leaves the machine, not the rest of the manifest.
-	section, err := yaml.Marshal(map[string]any{"agents": m.Agents[i : i+1]})
+	// Flow style, because yaml.v3 writes a block string that starts with a
+	// blank line or a space, such as an inline script, as invalid YAML.
+	section, err := yaml.Marshal(struct {
+		Agents []gregalemanifest.AgentConfig `yaml:"agents,flow"`
+	}{m.Agents[i : i+1]})
 	if err != nil {
 		return req, err
 	}
@@ -121,22 +125,36 @@ func agentDevRequest(o agentDevOptions) (api.CreateAgentDevRunRequest, error) {
 	if req.Inputs, err = agentDevInputs(o.input); err != nil {
 		return req, err
 	}
-	if o.checkout != "" {
-		repository, commit, ok := strings.Cut(o.checkout, "@")
-		if !ok {
-			return req, errors.New("--checkout must be OWNER/REPO@COMMIT")
-		}
-		req.Checkout = &api.AgentCheckout{Repository: repository, Commit: commit}
+	if req.Checkout, err = agentCheckoutFlag(o.checkout); err != nil {
+		return req, err
 	}
-	if o.github != "" {
-		repository, raw, _ := strings.Cut(o.github, "#")
-		number, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || number < 1 {
-			return req, errors.New("--github must be OWNER/REPO#NUMBER")
-		}
-		req.GitHub = &api.AgentGitHubTarget{Repository: repository, Number: number}
+	req.GitHub, err = agentGitHubFlag(o.github)
+	return req, err
+}
+
+// agentCheckoutFlag reads --checkout; nil without one.
+func agentCheckoutFlag(value string) (*api.AgentCheckout, error) {
+	if value == "" {
+		return nil, nil
 	}
-	return req, nil
+	repository, commit, ok := strings.Cut(value, "@")
+	if !ok {
+		return nil, errors.New("--checkout must be OWNER/REPO@COMMIT")
+	}
+	return &api.AgentCheckout{Repository: repository, Commit: commit}, nil
+}
+
+// agentGitHubFlag reads --github; nil without one.
+func agentGitHubFlag(value string) (*api.AgentGitHubTarget, error) {
+	if value == "" {
+		return nil, nil
+	}
+	repository, raw, _ := strings.Cut(value, "#")
+	number, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || number < 1 {
+		return nil, errors.New("--github must be OWNER/REPO#NUMBER")
+	}
+	return &api.AgentGitHubTarget{Repository: repository, Number: number}, nil
 }
 
 func agentDevInputs(value string) (json.RawMessage, error) {
@@ -262,13 +280,12 @@ func followAgentRun(ctx context.Context, client *Client, id string) error {
 		if ended || ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if last != before {
+		if last != before || err == nil {
+			// The server ends a long stream in order; a run that fans out may
+			// have had nothing to say on it.
 			failures = 0
 		}
 		if failures++; failures > 5 {
-			if err == nil {
-				err = errors.New("the event stream keeps closing")
-			}
 			return err
 		}
 		select {
@@ -315,6 +332,7 @@ func readAgentRunEvents(ctx context.Context, client *Client, id string, last *st
 type agentRunEventData struct {
 	State          string `json:"state"`
 	OutcomeCode    string `json:"outcome_code"`
+	Attempt        int    `json:"attempt"`
 	BootMS         int    `json:"boot_ms"`
 	Tool           string `json:"tool"`
 	Status         string `json:"status"`
@@ -326,6 +344,21 @@ type agentRunEventData struct {
 	InputTokens    int64  `json:"input_tokens"`
 	OutputTokens   int64  `json:"output_tokens"`
 	CostMillicents int64  `json:"cost_millicents"`
+	Step           int    `json:"step"`
+	StepMS         int64  `json:"step_ms"`
+	Cached         bool   `json:"cached"`
+	Thread         string `json:"thread"`
+	Repeats        int    `json:"repeats"`
+	Calls          int    `json:"calls"`
+	Stopped        bool   `json:"stopped"`
+	ToolCalls      []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"tool_calls"`
+	ToolResults []struct {
+		ID    string `json:"id"`
+		Error bool   `json:"error"`
+	} `json:"tool_results"`
 }
 
 func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
@@ -337,6 +370,9 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 	switch e.Type {
 	case api.AgentRunEventState:
 		line = strings.TrimSpace(d.State + " " + d.OutcomeCode)
+		if d.Attempt > 1 {
+			line = strings.TrimSpace(fmt.Sprintf("%s, attempt %d %s", d.State, d.Attempt, d.Reason))
+		}
 	case api.AgentRunEventBoot:
 		line = fmt.Sprintf("booted in %d ms", d.BootMS)
 	case api.AgentRunEventToolStarted:
@@ -351,8 +387,22 @@ func printAgentRunEvent(w io.Writer, runID string, e api.AgentRunEvent) {
 		line = fmt.Sprintf("approval for %s: %s", d.Tool, d.Outcome)
 	case api.AgentRunEventTainted:
 		line = "read untrusted content through " + d.Tool
+	case api.AgentRunEventLoopDetected:
+		line = fmt.Sprintf("loop: %s called %d times in a row with the same result", d.Tool, d.Repeats)
+		if d.Calls > 1 {
+			line = fmt.Sprintf("loop: the same %d tool calls, the last one to %s, %d times in a row", d.Calls, d.Tool, d.Repeats)
+		}
+		if d.Stopped {
+			line += "; loop_limit stopped the run"
+		}
 	case api.AgentRunEventModelCall:
 		line = fmt.Sprintf("model %s %s: %d in, %d out, %s", d.Model, d.Outcome, d.InputTokens, d.OutputTokens, financialMoney(d.CostMillicents))
+		if d.DurationMS > 0 {
+			line += fmt.Sprintf(" (%d ms)", d.DurationMS)
+		}
+		if d.Cached {
+			line += ", from the response cache"
+		}
 	default:
 		line = strings.ReplaceAll(e.Type, "_", " ")
 	}
@@ -397,15 +447,25 @@ func printAgentDevResult(client *Client, id string) int {
 		}
 		return code
 	}
+	if outputs.Partial {
+		PrintWarn(osStdout, "The run did not succeed; its result and files may be incomplete")
+	}
 	if len(outputs.Result) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "\nresult.json\n%s\n", terminalSafe(string(outputs.Result)))
 	}
 	for _, f := range outputs.Files {
 		_, _ = fmt.Fprintf(osStdout, "file %s (%d bytes)\n", terminalSafe(f.Name), f.Size)
 	}
+	printAgentRunFanout(osStdout, run.Fanout)
+	if run.NoResult {
+		PrintWarn(osStdout, "The run succeeded but wrote no result.json and no files")
+	}
 	if run.Usage != nil {
 		_, _ = fmt.Fprintf(osStdout, "model spend %s, %d model call(s), %d tool call(s)\n",
 			financialMoney(run.Usage.ModelSpendMillicents), run.Usage.ModelCalls, run.Usage.ToolCalls)
+	}
+	if n := len(run.OutcomeChecks); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d outcome check(s) not run: only runs of a released agent are checked\n", n)
 	}
 	if code == 0 {
 		PrintOK(osStdout, "Run succeeded")
@@ -421,4 +481,8 @@ func printAgentDevResult(client *Client, id string) int {
 	return printErr("Run did not succeed", errors.New(message))
 }
 
-const agentRunSucceeded = "succeeded"
+const (
+	agentRunSucceeded = "succeeded"
+	agentRunFailed    = "failed"
+	agentRunCancelled = "cancelled"
+)

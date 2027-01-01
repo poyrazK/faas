@@ -552,8 +552,19 @@ func (f *fakeVmmdClient) StreamDatabaseArchiveImport(context.Context, ...grpc.Ca
 	panic("StreamDatabaseArchiveImport: not stubbed")
 }
 
+func (f *fakeVmmdClient) WriteSandboxVolumeFiles(context.Context, *vmmdpb.WriteSandboxVolumeFilesRequest, ...grpc.CallOption) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	panic("WriteSandboxVolumeFiles: not stubbed")
+}
+
+func (f *fakeVmmdClient) CopySandboxCapture(context.Context, *vmmdpb.CopySandboxCaptureRequest, ...grpc.CallOption) (*vmmdpb.CopySandboxCaptureResponse, error) {
+	panic("CopySandboxCapture: not stubbed")
+}
+
 func (f *fakeVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
 	panic("DeleteSandboxVolume: not stubbed")
+}
+func (f *fakeVmmdClient) SandboxVolumeRoom(context.Context, *vmmdpb.SandboxVolumeRoomRequest, ...grpc.CallOption) (*vmmdpb.SandboxVolumeRoomResponse, error) {
+	panic("SandboxVolumeRoom: not stubbed")
 }
 
 // All other RPCs panic — the forwarder only calls ForwardHTTPStream.

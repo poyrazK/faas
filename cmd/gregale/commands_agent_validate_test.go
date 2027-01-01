@@ -54,6 +54,38 @@ func TestValidateAgentSource(t *testing.T) {
 	}
 }
 
+// adr: 20261225110748 — a check that could pass without the run having done
+// its work is warned about, not refused.
+func TestValidateReportsOutcomeChecks(t *testing.T) {
+	const manifest = `agents:
+  - name: triage
+    harness: { preset: codex }
+    prompt: triage.md
+    outcome_checks:
+      - name: written
+        sql: { database: main, query: "SELECT 1 FROM invoices WHERE run_id = $1", params: ["{{run.id}}"], expect: { rows: 1 } }
+      - name: any-row
+        sql: { database: main, query: "SELECT 1 FROM invoices", expect: { rows: 1 } }
+`
+	dir := t.TempDir()
+	writeAgentManifestFixture(t, filepath.Join(dir, "triage.md"))
+	path := filepath.Join(dir, "gregale.yaml")
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := validateAgentSource(dir, api.PlanPro)
+	if err != nil || len(report.Agents) != 1 || report.Agents[0].OutcomeChecks != 2 || len(report.Agents[0].Warnings) != 1 ||
+		!strings.HasPrefix(report.Agents[0].Warnings[0], "outcome_checks.any-row: ") {
+		t.Fatalf("report %+v, %v", report, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(manifest, "run_id = $1", "run_id = $2", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateAgentSource(dir, api.PlanPro); err == nil || !strings.Contains(err.Error(), "written") {
+		t.Fatalf("a value the check does not declare passed: %v", err)
+	}
+}
+
 func writeAgentManifestFixture(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("Triage"), 0o600); err != nil {

@@ -49,6 +49,35 @@ func (q *Queries) EdgeTLSCertificateChains(ctx context.Context, db DBTX) ([]stri
 	return items, nil
 }
 
+const failSandboxPreviewCertificate = `-- name: FailSandboxPreviewCertificate :execrows
+INSERT INTO sandbox_preview_certificates (domain_id, ca, failures, last_error, next_attempt_at)
+SELECT d.id, $1::text, 1, $2::text, $3::timestamptz
+FROM sandbox_preview_domains d WHERE d.id = $4::text::uuid
+ON CONFLICT (domain_id) DO UPDATE SET failures = sandbox_preview_certificates.failures + 1, last_error = EXCLUDED.last_error,
+    attempted_at = now(), next_attempt_at = EXCLUDED.next_attempt_at
+`
+
+type FailSandboxPreviewCertificateParams struct {
+	Ca            string
+	LastError     string
+	NextAttemptAt pgtype.Timestamptz
+	DomainID      string
+}
+
+// Keeps the certificate being served and the CA it came from.
+func (q *Queries) FailSandboxPreviewCertificate(ctx context.Context, db DBTX, arg FailSandboxPreviewCertificateParams) (int64, error) {
+	result, err := db.Exec(ctx, failSandboxPreviewCertificate,
+		arg.Ca,
+		arg.LastError,
+		arg.NextAttemptAt,
+		arg.DomainID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertEdgeTLSCertificate = `-- name: InsertEdgeTLSCertificate :one
 
 INSERT INTO edge_tls_certificates
@@ -188,4 +217,162 @@ SELECT pg_notify('edge_tls_certificate', $1::text)
 func (q *Queries) NotifyEdgeTLSCertificate(ctx context.Context, db DBTX, payload string) error {
 	_, err := db.Exec(ctx, notifyEdgeTLSCertificate, payload)
 	return err
+}
+
+const notifySandboxPreviewDomain = `-- name: NotifySandboxPreviewDomain :exec
+SELECT pg_notify('sandbox_preview_domains', $1::text)
+`
+
+func (q *Queries) NotifySandboxPreviewDomain(ctx context.Context, db DBTX, domainID string) error {
+	_, err := db.Exec(ctx, notifySandboxPreviewDomain, domainID)
+	return err
+}
+
+const putSandboxPreviewCertificate = `-- name: PutSandboxPreviewCertificate :execrows
+INSERT INTO sandbox_preview_certificates
+    (domain_id, ca, sha256, chain_pem, key_sealed, key_kid, not_before, not_after)
+SELECT d.id, $1::text, $2::text, $3::text, $4::bytea, $5::text, $6::timestamptz, $7::timestamptz
+FROM sandbox_preview_domains d WHERE d.id = $8::text::uuid
+ON CONFLICT (domain_id) DO UPDATE SET ca = EXCLUDED.ca, sha256 = EXCLUDED.sha256, chain_pem = EXCLUDED.chain_pem,
+    key_sealed = EXCLUDED.key_sealed, key_kid = EXCLUDED.key_kid, not_before = EXCLUDED.not_before, not_after = EXCLUDED.not_after,
+    failures = 0, last_error = '', attempted_at = now(), next_attempt_at = NULL
+`
+
+type PutSandboxPreviewCertificateParams struct {
+	Ca        string
+	Sha256    string
+	ChainPem  string
+	KeySealed []byte
+	KeyKid    string
+	NotBefore pgtype.Timestamptz
+	NotAfter  pgtype.Timestamptz
+	DomainID  string
+}
+
+// Selects from the domain, so a domain deleted during its order stores
+// nothing instead of failing.
+func (q *Queries) PutSandboxPreviewCertificate(ctx context.Context, db DBTX, arg PutSandboxPreviewCertificateParams) (int64, error) {
+	result, err := db.Exec(ctx, putSandboxPreviewCertificate,
+		arg.Ca,
+		arg.Sha256,
+		arg.ChainPem,
+		arg.KeySealed,
+		arg.KeyKid,
+		arg.NotBefore,
+		arg.NotAfter,
+		arg.DomainID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sandboxPreviewDomainsToOrder = `-- name: SandboxPreviewDomainsToOrder :many
+SELECT d.id::text AS id, d.account_id::text AS account_id, d.domain, coalesce(c.failures, 0)::integer AS failures
+FROM sandbox_preview_domains d
+JOIN accounts a ON a.id = d.account_id
+LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id
+WHERE d.verified_at IS NOT NULL AND d.missing_since IS NULL AND d.delegation_ok AND a.plan = ANY($1::text[])
+  AND (c.not_after IS NULL OR c.ca <> $2::text OR c.key_kid <> $3::text OR c.not_after < $4::timestamptz)
+  AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= $5::timestamptz)
+ORDER BY c.not_after NULLS FIRST, d.created_at
+LIMIT $6::int
+`
+
+type SandboxPreviewDomainsToOrderParams struct {
+	Plans       []string
+	Ca          string
+	KeyKid      string
+	RenewBefore pgtype.Timestamptz
+	Now         pgtype.Timestamptz
+	Max         int32
+}
+
+type SandboxPreviewDomainsToOrderRow struct {
+	ID        string
+	AccountID string
+	Domain    string
+	Failures  int32
+}
+
+// Verified preview domains of accounts on plans that serve them, with the
+// challenge record delegated, whose certificate is missing, from another CA,
+// sealed to an old recipient or due for renewal, and whose retry wait is over.
+func (q *Queries) SandboxPreviewDomainsToOrder(ctx context.Context, db DBTX, arg SandboxPreviewDomainsToOrderParams) ([]SandboxPreviewDomainsToOrderRow, error) {
+	rows, err := db.Query(ctx, sandboxPreviewDomainsToOrder,
+		arg.Plans,
+		arg.Ca,
+		arg.KeyKid,
+		arg.RenewBefore,
+		arg.Now,
+		arg.Max,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxPreviewDomainsToOrderRow{}
+	for rows.Next() {
+		var i SandboxPreviewDomainsToOrderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Domain,
+			&i.Failures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const servedSandboxPreviewDomains = `-- name: ServedSandboxPreviewDomains :many
+SELECT d.domain, coalesce(c.ca, '')::text AS ca, coalesce(c.sha256, '')::text AS sha256, coalesce(c.chain_pem, '')::text AS chain_pem,
+       coalesce(c.key_sealed, '')::bytea AS key_sealed
+FROM sandbox_preview_domains d
+JOIN accounts a ON a.id = d.account_id
+LEFT JOIN sandbox_preview_certificates c ON c.domain_id = d.id AND c.not_before <= now() AND c.not_after > now()
+WHERE d.verified_at IS NOT NULL AND a.plan = ANY($1::text[])
+ORDER BY d.domain
+`
+
+type ServedSandboxPreviewDomainsRow struct {
+	Domain    string
+	Ca        string
+	Sha256    string
+	ChainPem  string
+	KeySealed []byte
+}
+
+// What the control-plane edge answers TLS for: every verified preview domain
+// on a plan that serves them, with its certificate when one is valid.
+func (q *Queries) ServedSandboxPreviewDomains(ctx context.Context, db DBTX, plans []string) ([]ServedSandboxPreviewDomainsRow, error) {
+	rows, err := db.Query(ctx, servedSandboxPreviewDomains, plans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ServedSandboxPreviewDomainsRow{}
+	for rows.Next() {
+		var i ServedSandboxPreviewDomainsRow
+		if err := rows.Scan(
+			&i.Domain,
+			&i.Ca,
+			&i.Sha256,
+			&i.ChainPem,
+			&i.KeySealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalyticsReleaseReviewSummary } from './AnalyticsReleaseReviewSummary.js';
+import type { FunnelDeploymentComparisonEvidence } from './FunnelDeploymentComparisonEvidence.js';
 import type { FunnelReleaseComparisonEvidence } from './FunnelReleaseComparisonEvidence.js';
 import type { InsightFunnel } from './InsightFunnel.js';
 import type { InsightFunnelRequest } from './InsightFunnelRequest.js';
@@ -19,5 +20,6 @@ export type AnalyticsReleaseReview = (AnalyticsReleaseReviewSummary & {
   requests?: InsightRequests;
   retention?: RetentionReleaseEvidence;
   release_comparison?: FunnelReleaseComparisonEvidence;
+  deployment_comparison?: FunnelDeploymentComparisonEvidence;
 });
 

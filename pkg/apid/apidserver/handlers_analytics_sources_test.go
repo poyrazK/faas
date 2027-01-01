@@ -100,9 +100,24 @@ func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
 		got.Accepted != 2 || got.Dropped.UnknownCustomer != 1 || got.Dropped.Invalid != 1 {
 		t.Fatalf("server ingest = %d %s; want 2 accepted, 1 unknown, 1 reserved", res.Code, res.Body.String())
 	}
+	if got.Month.Limit != api.PlanPro.FlagEventsPerMonth() || got.Month.Accepted != 2 {
+		t.Fatalf("server ingest month = %+v; want the account's usage", got.Month)
+	}
 	res = e.Do(t, http.MethodPost, "/v1/events", batch, bearer(browser.Key, "Origin", "https://shop.example"))
 	if res.Code != http.StatusOK || res.Header().Get("Access-Control-Allow-Origin") != "https://shop.example" {
 		t.Fatalf("browser ingest = %d %s %v", res.Code, res.Body.String(), res.Header())
+	}
+	if strings.Contains(res.Body.String(), `"month"`) {
+		t.Fatalf("browser ingest = %s; the account's monthly usage is not for a public key", res.Body.String())
+	}
+
+	// A device whose clock is two hours fast keeps its events.
+	fast := now.Add(2 * time.Hour)
+	res = e.Do(t, http.MethodPost, "/v1/events", api.IngestEventsRequest{SentAt: fast, Events: []api.IngestEvent{
+		{FlagEvent: api.FlagEvent{Name: "order_completed", CustomerID: customer, At: fast}},
+	}}, bearer(server.Key))
+	if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil || got.Accepted != 1 {
+		t.Fatalf("ingest from a fast clock = %d %s; want 1 accepted", res.Code, res.Body.String())
 	}
 
 	if res := e.Do(t, http.MethodDelete, analyticsSourcesBase+"/keys/"+server.ID, nil, nil); res.Code != http.StatusNoContent {
@@ -183,4 +198,40 @@ func TestAnalyticsIngestKeyLookupFailureIsRetryable(t *testing.T) {
 	if res := e.Do(t, http.MethodPost, "/v1/events", batch, headers); res.Code != http.StatusOK {
 		t.Fatalf("after the store recovers = %d %s; want 200 (the failures must not count as auth failures)", res.Code, res.Body.String())
 	}
+}
+
+// ADR-20261220100138 §3: a browser key's event may leave out the customer
+// when it carries a subject and analytics_anonymous_visitors is on; server
+// keys always name one.
+func TestAnalyticsIngestAnonymousVisitors(t *testing.T) {
+	e, _, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	server := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"})
+	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "web", Kind: "browser", AllowedOrigins: []string{"https://shop.example"}})
+	now := time.Now().UTC()
+	batch := api.IngestEventsRequest{Events: []api.IngestEvent{
+		{FlagEvent: api.FlagEvent{Name: "landing", Subject: "anon-1", At: now}},
+		{FlagEvent: api.FlagEvent{Name: "landing", At: now}},
+		{FlagEvent: api.FlagEvent{Name: "landing", Subject: "anon-1", At: now}, CustomerRef: "nobody"},
+	}}
+	send := func(name string, headers map[string]string, accepted, unknown, invalid int) {
+		t.Helper()
+		res := e.Do(t, http.MethodPost, "/v1/events", batch, headers)
+		var got api.FlagEventsResponse
+		if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil ||
+			got.Accepted != accepted || got.Dropped.UnknownCustomer != unknown || got.Dropped.Invalid != invalid {
+			t.Fatalf("%s = %d %s; want %d accepted, %d unknown, %d invalid", name, res.Code, res.Body.String(), accepted, unknown, invalid)
+		}
+	}
+	web := map[string]string{"Authorization": "Bearer " + browser.Key, "Origin": "https://shop.example"}
+	send("flag off", web, 0, 1, 2)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.AnalyticsAnonymousVisitors)
+	send("name no other event registered", web, 0, 1, 1)
+	backend := map[string]string{"Authorization": "Bearer " + server.Key}
+	register := api.IngestEventsRequest{Events: []api.IngestEvent{{FlagEvent: api.FlagEvent{Name: "landing", CustomerID: customer, At: now}}}}
+	if res := e.Do(t, http.MethodPost, "/v1/events", register, backend); res.Code != http.StatusOK {
+		t.Fatalf("register the name = %d %s", res.Code, res.Body.String())
+	}
+	send("browser key", web, 1, 1, 1)
+	send("server key", backend, 0, 1, 2)
 }

@@ -704,7 +704,11 @@ func (r *VMMRouter) RestoreExecution(ctx context.Context, nodeID string, req Exe
 		return nil, api.NewProblem(501, api.CodeNotImplemented,
 			"Execution unavailable", "vmmd client does not support disposable VM restore")
 	}
-	return restoreClient.RestoreExecution(ctx, req)
+	// A claim can beat the notice by a moment. No customer code has reached the
+	// VM yet, so the restore may be repeated.
+	return withRestartNoticeRetry(ctx, r.notices, nodeID, func() (*ExecutionRestoreOutcome, error) {
+		return restoreClient.RestoreExecution(ctx, req)
+	})
 }
 
 // RestoreAppTask routes the command-free app runtime envelope to one node.
@@ -721,6 +725,7 @@ func (r *VMMRouter) RestoreAppTask(ctx context.Context, nodeID string, spec AppT
 		return nil, api.NewProblem(501, api.CodeNotImplemented,
 			"App tasks unavailable", "vmmd client does not support app task restore")
 	}
+	r.secretGrants.Ensure(ctx, nodeID, spec.App.AppID)
 	return restoreClient.RestoreAppTask(ctx, spec)
 }
 
@@ -798,6 +803,9 @@ func (r *VMMRouter) JobColdBoot(ctx context.Context, spec JobVmmSpec) (JobVmmRes
 			return JobVmmResult{}, api.NewProblem(501, api.CodeNotImplemented,
 				"Held job start unavailable", "vmmd client does not support held job start release")
 		}
+	}
+	if len(spec.SealedEnvEntries) > 0 {
+		r.secretGrants.Ensure(ctx, spec.NodeID, spec.SecretsAppID)
 	}
 	return jobClient.JobColdBoot(ctx, spec)
 }
@@ -1112,6 +1120,7 @@ func (r *VMMRouter) AdoptMigratedInstance(ctx context.Context, newOwnerNodeID, i
 			return LiveMigrationAdopt{}, err
 		}
 	}
+	r.secretGrants.Ensure(ctx, newOwnerNodeID, app.AppID)
 	return cli.AdoptMigratedInstance(ctx, newOwnerNodeID, instanceID, app, memKey, vmstateKey, leaseToken)
 }
 

@@ -66,7 +66,8 @@ export type GregaleBrowserAction = {
     | 'extract'
     | 'drag'
     | 'check'
-    | 'request_help';
+    | 'request_help'
+    | 'type_secret';
   url?: string;
   ref?: number;
   /**
@@ -89,6 +90,12 @@ export type GregaleBrowserAction = {
    * (ADR-20261202083459 amendment 1).
    */
   reason?: 'payment' | 'sign_in' | 'verification_code' | 'captcha' | 'confirmation' | 'other';
+  /**
+   * The typed credential (`use: 'type'`) a type_secret types into its ref or
+   * selector; the value is never sent or returned (ADR-20261202083459
+   * amendment 2).
+   */
+  name?: string;
   text?: string;
   submit?: boolean;
   key?: string;
@@ -460,6 +467,7 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     to_selector: a.toSelector,
     checked: a.checked,
     reason: a.reason,
+    name: a.name,
   };
 }
 
@@ -504,6 +512,13 @@ export type GregaleWorkspaceSnapshot = {
 export type GregaleSessionOptions = {
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
+  /**
+   * The only client addresses and CIDR ranges that reach the ports
+   * resolveExposedPort and exposeTcpPort expose; a private port still needs
+   * its token. Left out, a port keeps the list it has. A network with IPv6
+   * needs its IPv6 range in the list too.
+   */
+  portAllowedIps?: string[];
   /** How long to wait for a session to boot; 120 s by default. */
   readyTimeoutMs?: number;
 };
@@ -809,11 +824,21 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Gregale only: sets how long a persistent session stays paused before it
+   * is deleted, in seconds (1 hour to 100 years); 0 goes back to the plan's.
+   * A paused session's clock starts again from this call.
+   */
+  async setPausedRetention(seconds: number): Promise<void> {
+    await this.#api.control('PATCH', `/v1/sandboxes/${this.sandboxId}`, { json: { paused_retention_s: seconds } });
+  }
+
+  /**
    * Gregale only: pauses a persistent session. Its memory and /workspace
    * are kept; client.resume() resumes it. Resolves once it is paused; false
-   * when it already was.
+   * when it already was. mode "filesystem" keeps the files alone: it pauses
+   * faster, and processes start again on resume.
    */
-  async pause(): Promise<boolean> {
+  async pause(options: { mode?: 'full' | 'filesystem' } = {}): Promise<boolean> {
     const view = await this.refresh();
     if (view.kind !== 'persistent') {
       throw new SandboxUnsupportedFeatureError('only a session created with options.kind "persistent" pauses; an ephemeral one freezes on its own when idle', {
@@ -821,7 +846,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       });
     }
     if (view.state === 'paused') return false;
-    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`);
+    await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/pause`, { json: options.mode ? { mode: options.mode } : {} });
     this.#processes.clear();
     const timeout = this.#options.readyTimeoutMs ?? 120_000;
     const deadline = Date.now() + timeout;
@@ -845,16 +870,22 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * Gregale only: changes the session's domain rules or brokered
    * credentials while it lives (ADR-20261210094342). allow and deny replace
    * the session's rules whole when either is given; credentials replace its
-   * credentials whole, and [] removes them. What is not given is kept. A
+   * credentials whole, and [] removes them. What is not given is kept. policy
+   * moves the session to a named network policy, or off it with 'none', and
+   * drops the session's own rules unless allow or deny give them again. A
    * running session applies the change before this resolves, cutting
    * connections to addresses it no longer allows; a paused one takes it
    * when it resumes. Resolves to 'live' or 'next_start'.
    */
-  async updateNetwork(update: { allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+    // An unset variable passed as '' must not clear the session's own rules.
+    if (update.policy === '') throw new TypeError("updateNetwork: policy is empty; name a network policy, or give 'none' to leave it");
     const json: Record<string, unknown> = {};
-    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.policy !== undefined || update.allow !== undefined || update.deny !== undefined) {
+      json.network = { policy: update.policy, allow: update.allow ?? [], deny: update.deny ?? [] };
+    }
     if (update.credentials !== undefined) json.credentials = update.credentials;
-    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give allow, deny or credentials');
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny or credentials');
     const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
     return out.applied;
   }
@@ -1674,8 +1705,9 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    */
   async resolveExposedPort(port: number): Promise<ExposedPortEndpoint> {
     const view = await this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, {
-      json: { port, visibility: this.#options.portVisibility ?? 'private' },
+      json: { port, visibility: this.#options.portVisibility ?? 'private', ...this.#portAllowlist() },
     });
+    this.#checkAllowlist(view);
     const url = new URL(view.url);
     return {
       host: url.hostname,
@@ -1695,7 +1727,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * The public port is given up by releaseTcpPort, or when the session ends.
    */
   async exposeTcpPort(port: number): Promise<GregaleTcpPort> {
-    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private');
+    const view = await this.#exposeTcp(port, true, this.#options.portVisibility ?? 'private', this.#portAllowlist());
+    this.#checkAllowlist(view);
     if (!view.tcp_address) {
       throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`, 'exposed_port_unavailable', { port });
     }
@@ -1724,8 +1757,19 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     }
   }
 
-  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public'): Promise<SandboxPortView> {
-    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp } });
+  #exposeTcp(port: number, tcp: boolean, visibility: 'private' | 'public', extra: { allowed_ips?: string[] } = {}): Promise<SandboxPortView> {
+    return this.#api.control<SandboxPortView>('POST', `/v1/sandboxes/${this.sandboxId}/ports`, { json: { port, visibility, tcp, ...extra } });
+  }
+
+  #portAllowlist(): { allowed_ips?: string[] } {
+    return this.#options.portAllowedIps ? { allowed_ips: this.#options.portAllowedIps } : {};
+  }
+
+  /** An apid that ignores allowed_ips leaves the port open. */
+  #checkAllowlist(view: SandboxPortView): void {
+    if (this.#options.portAllowedIps?.length && !view.allowed_ips?.length) {
+      throw new SandboxError(`this Gregale did not restrict sandbox port ${view.port} to portAllowedIps; the port stays exposed without the restriction`, 'provider_error', { port: view.port });
+    }
   }
 }
 

@@ -9,7 +9,10 @@ package vmmdgrpc_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -67,6 +70,11 @@ func (v *adoptingVMM) record(instance string) (fcvm.AdoptedSandbox, bool) {
 }
 
 func newAdoptingServer(t *testing.T, vmm *adoptingVMM) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
+	t.Helper()
+	return serveAdopting(t, vmm)
+}
+
+func serveAdopting(t *testing.T, vmm vmmdgrpc.VmmdAPI) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
 	t.Helper()
 	srv := grpc.NewServer()
 	impl := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_adopt_test"), "1.0.0", nil).WithAgentRuns(true).
@@ -246,4 +254,94 @@ func TestAdoptedSandboxUsageContinues(t *testing.T) {
 		got.BillableMBMillis != 5_700_000 || got.PeakPrivateMB != 300 || got.Method != 2 || !got.ColdBoot {
 		t.Fatalf("continued usage = %+v", got)
 	}
+}
+
+// adr: 20261227150000 §1 — a VM with a named volume that still lacks data is
+// not adopted: only the vmmd that loads it answers its reads.
+func TestSuccessorDestroysSandboxWithALoadingNamedVolume(t *testing.T) {
+	vmm := newAdoptingVMM()
+	cli, _ := newAdoptingServer(t, vmm)
+	if _, _, ev, err := openSandbox(t, cli, detachableStart()); err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot = %v %v", ev, err)
+	}
+	waitUntil(t, func() bool { _, ok := vmm.record("sbx-vm"); return ok })
+	a, _ := vmm.record("sbx-vm")
+	var session map[string]json.RawMessage
+	var wake fcvm.SandboxWakeRequest
+	if err := json.Unmarshal(a.Session, &session); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(session["wake"], &wake); err != nil {
+		t.Fatal(err)
+	}
+	volume := filepath.Join(t.TempDir(), "data.ext4")
+	wake.NamedVolumes = []fcvm.SandboxNamedVolumeDrive{{Path: volume, MountPath: "/data"}}
+	raw, err := json.Marshal(wake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session["wake"] = raw
+	if raw, err = json.Marshal(session); err != nil {
+		t.Fatal(err)
+	}
+	for _, loading := range []bool{false, true} {
+		if loading {
+			if err := os.WriteFile(volume+".loading", []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		next := newAdoptingVMM()
+		if _, err := next.SetSandboxAdoptable("sbx-vm", "sbx-1", raw); err != nil {
+			t.Fatal(err)
+		}
+		_, srv := newAdoptingServer(t, next)
+		if kept := srv.AdoptSandboxes(context.Background()) == 1; kept == loading {
+			t.Fatalf("volume loading %v: session kept %v", loading, kept)
+		}
+	}
+}
+
+// adr: 20261230101742 — an adopted VM's volumes count against the node's
+// budget until the VM is gone.
+func TestAdoptedSandboxHoldsItsVolumeDisk(t *testing.T) {
+	vmm := newAdoptingVMM()
+	cli, _ := newAdoptingServer(t, vmm)
+	if _, _, ev, err := openSandbox(t, cli, detachableStart()); err != nil || ev.GetBooted() == nil {
+		t.Fatalf("boot = %v %v", ev, err)
+	}
+	waitUntil(t, func() bool { _, ok := vmm.record("sbx-vm"); return ok })
+	a, _ := vmm.record("sbx-vm")
+	var session map[string]json.RawMessage
+	var wake fcvm.SandboxWakeRequest
+	if err := errors.Join(json.Unmarshal(a.Session, &session), json.Unmarshal(session["wake"], &wake)); err != nil {
+		t.Fatal(err)
+	}
+	const size = 3 << 30
+	wake.Volume = filepath.Join(t.TempDir(), "ws.ext4")
+	if err := errors.Join(os.WriteFile(wake.Volume, nil, 0o600), os.Truncate(wake.Volume, size)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(wake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session["wake"] = raw
+	if raw, err = json.Marshal(session); err != nil {
+		t.Fatal(err)
+	}
+	next := newAdoptingVMM()
+	if _, err := next.SetSandboxAdoptable("sbx-vm", "sbx-1", raw); err != nil {
+		t.Fatal(err)
+	}
+	_, srv := newAdoptingServer(t, next)
+	volumes := fcvm.NewSandboxVolumes(t.TempDir())
+	srv.WithSandboxVolumes(volumes)
+	if kept := srv.AdoptSandboxes(context.Background()); kept != 1 {
+		t.Fatalf("kept %d sessions, want 1", kept)
+	}
+	if got := volumes.ClaimedBytes(); got != size {
+		t.Fatalf("claimed %d bytes for the adopted VM, want %d", got, size)
+	}
+	srv.StopDetachingSandboxes(context.Background())
+	waitUntil(t, func() bool { return volumes.ClaimedBytes() == 0 })
 }

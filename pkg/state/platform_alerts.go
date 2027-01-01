@@ -30,12 +30,15 @@ const (
 	// PlatformAlertSLOBurnRate and no alert rule names it. SubjectID is the
 	// SLO ID.
 	PlatformAlertSLOBurn PlatformAlertKind = "slo_burn"
+	// PlatformAlertRollbackFailed: an alert rule asked for a rollback that
+	// did not happen. SubjectID is the alert fire's ID.
+	PlatformAlertRollbackFailed PlatformAlertKind = "rollback_failed"
 )
 
 // validPlatformAlertKind mirrors platform_alert_notices' kind CHECK.
 func validPlatformAlertKind(k PlatformAlertKind) bool {
 	switch k {
-	case PlatformAlertAppOutage, PlatformAlertCronFailingPaused, PlatformAlertCheckFailing, PlatformAlertSLOBurn:
+	case PlatformAlertAppOutage, PlatformAlertCronFailingPaused, PlatformAlertCheckFailing, PlatformAlertSLOBurn, PlatformAlertRollbackFailed:
 		return true
 	}
 	return false

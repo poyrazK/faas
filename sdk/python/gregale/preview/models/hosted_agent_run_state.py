@@ -1,7 +1,16 @@
 from typing import Literal
 
 HostedAgentRunState = Literal[
-    "cancelled", "delivering", "failed", "out_of_memory", "queued", "running", "starting", "succeeded", "timed_out"
+    "cancelled",
+    "delivering",
+    "failed",
+    "out_of_memory",
+    "queued",
+    "running",
+    "starting",
+    "succeeded",
+    "timed_out",
+    "verifying",
 ]
 
 HOSTED_AGENT_RUN_STATE_VALUES: set[HostedAgentRunState] = {
@@ -14,6 +23,7 @@ HOSTED_AGENT_RUN_STATE_VALUES: set[HostedAgentRunState] = {
     "starting",
     "succeeded",
     "timed_out",
+    "verifying",
 }
 
 

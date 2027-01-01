@@ -202,7 +202,7 @@ func waitFor(t *testing.T, logs *lockedBuffer, want string) {
 // the client fails closed and drops the registration it made.
 func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	var deletes int
 	older := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +221,7 @@ func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil, netip.Addr{}); !errors.Is(err, ErrUpstreamIgnored) {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil, netip.Addr{}, false); !errors.Is(err, ErrUpstreamIgnored) {
 		t.Fatalf("register = %v", err)
 	}
 	if _, ok := reg.Lookup(vm); ok || deletes != 1 {
@@ -229,7 +229,7 @@ func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 	}
 	// The current gateway echoes the proxy.
 	older = false
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil, netip.Addr{}, false); err != nil {
 		t.Fatal(err)
 	}
 }

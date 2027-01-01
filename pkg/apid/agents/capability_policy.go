@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentsearch"
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -56,7 +57,7 @@ func PresetDefaultPolicy(tools []string) *api.AgentCapabilityPolicy {
 // step has not shipped are refused, not ignored: a seller must never believe
 // a rule is enforced that is not. A policy that allows nothing and sets no
 // budget is dropped.
-func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled, connectionsEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
+func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchEnabled, connectionsEnabled, callerToolsEnabled bool) (*api.AgentCapabilityPolicy, *api.Problem) {
 	if in == nil {
 		return nil, nil
 	}
@@ -68,6 +69,8 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		return nil, api.ErrValidation("capability_policy.web is not available yet; allow web_fetch under tools instead")
 	case !connectionsEnabled && in.Data != nil:
 		return nil, api.ErrValidation("capability_policy.data is not available yet")
+	case !callerToolsEnabled && len(in.CallerTools) > 0:
+		return nil, api.ErrValidation("capability_policy.caller_tools is not available yet")
 	case len(in.Tools) > api.AgentCapabilityPolicyToolsMax:
 		return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools has %d entries; at most %d are allowed",
 			len(in.Tools), api.AgentCapabilityPolicyToolsMax))
@@ -88,15 +91,21 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		case t.Mode != api.AgentCapabilityAllow && t.Mode != api.AgentCapabilityApprove && t.Mode != api.AgentCapabilityDeny:
 			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d].mode must be %q, %q or %q", i,
 				api.AgentCapabilityAllow, api.AgentCapabilityApprove, api.AgentCapabilityDeny))
+		case t.Approver != "" && t.Approver != api.AgentApproverSeller && t.Approver != api.AgentApproverCustomer:
+			return nil, api.ErrValidation(fmt.Sprintf("capability_policy.tools[%d].approver must be %q (the default) or %q", i,
+				api.AgentApproverSeller, api.AgentApproverCustomer))
 		}
 		seen[t.Name] = true
-		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode})
+		out.Tools = append(out.Tools, api.AgentCapabilityTool{Name: t.Name, Mode: t.Mode, Approver: t.Approver})
 	}
 	data, problem := validConnections(in.Data)
 	if problem != nil {
 		return nil, problem
 	}
 	out.Data = data
+	if out.CallerTools, problem = validCallerTools(in.CallerTools); problem != nil {
+		return nil, problem
+	}
 	for i, name := range in.Sensitive {
 		switch {
 		case !out.Lists(name):
@@ -125,7 +134,14 @@ func validCapabilityPolicy(in *api.AgentCapabilityPolicy, plan api.Plan, searchE
 		}
 		out.Budgets = &api.AgentCapabilityBudgets{ToolCalls: b.ToolCalls}
 	}
-	if len(out.Tools) == 0 && out.Data == nil && out.Budgets == nil {
+	if in.Unattended {
+		return nil, api.ErrValidation("capability_policy.unattended is set by Gregale for test runs; leave it out")
+	}
+	if err := agenttools.CheckRules(in.Rules, in.Limits, out.Lists); err != nil {
+		return nil, api.ErrValidation("capability_policy: " + err.Error())
+	}
+	out.Rules, out.Limits = in.Rules, in.Limits
+	if len(out.Tools) == 0 && out.Data == nil && len(out.CallerTools) == 0 && out.Budgets == nil {
 		return nil, nil
 	}
 	return out, nil

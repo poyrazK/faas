@@ -29,6 +29,36 @@ func TestProductMCPRouteMemory(t *testing.T) {
 	})
 }
 
+// adr: 20261223083954 — a custom domain bound to one project environment is
+// not the product's own address, verified or not.
+func TestProductMCPRouteSkipsEnvironmentDomain(t *testing.T) {
+	s, ctx := NewMemStore(), t.Context()
+	f := newProductPlanFixture(ctx, t, s)
+	f.spec.MCP, f.spec.AuthApp = &api.ProductMCPPolicy{}, "product-auth"
+	if _, err := s.PutProductCatalog(ctx, f.scope.AccountID, f.scope.AppID, f.spec); err != nil {
+		t.Fatal(err)
+	}
+	domain := "preview-" + strings.ToLower(uuid.NewString()[:8]) + ".example.com"
+	if _, err := s.CreateCustomDomain(ctx, domain, f.scope.AppID, "token-"+uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	bind := func(environment string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		d := s.domains[domain]
+		d.VerifiedAt, d.EnvironmentID = time.Now(), environment
+		s.domains[domain] = d
+	}
+	bind("")
+	if _, err := s.ProductMCPRoute(ctx, "", domain); err != nil {
+		t.Fatalf("the app's verified domain: %v", err)
+	}
+	bind(uuid.NewString())
+	if got, err := s.ProductMCPRoute(ctx, "", domain); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a domain bound to an environment = %+v %v; want not found", got, err)
+	}
+}
+
 // adr: 20261223083954 — a public host serves a product's customer MCP
 // server when it is the app's own host or a verified custom domain of it,
 // and the app's current catalog has an mcp block.
@@ -52,7 +82,7 @@ func productMCPRouteContract(t *testing.T, s productMCPHostTestStore, verify fun
 	if _, err := s.PutProductCatalog(ctx, f.scope.AccountID, f.scope.AppID, f.spec); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := route(app.Slug, app.Slug+".gregale.dev"); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/mcp"}) {
+	if got, err := route(app.Slug, app.Slug+".gregale.dev"); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/mcp", AccountID: app.AccountID}) {
 		t.Fatalf("the app's own host = %+v %v", got, err)
 	}
 	for _, tc := range [][2]string{{"", ""}, {"missing-" + uuid.NewString()[:8], ""}, {"", domain}, {"", app.Slug + ".gregale.dev"}} {
@@ -72,7 +102,7 @@ func productMCPRouteContract(t *testing.T, s productMCPHostTestStore, verify fun
 		t.Fatal(err)
 	}
 	for _, host := range []string{domain, strings.ToUpper(domain)} {
-		if got, err := route("", host); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/agents/mcp"}) {
+		if got, err := route("", host); err != nil || got != (ProductMCPRoute{Slug: app.Slug, Path: "/agents/mcp", AccountID: app.AccountID}) {
 			t.Fatalf("verified custom domain %s = %+v %v", host, got, err)
 		}
 	}

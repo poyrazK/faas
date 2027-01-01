@@ -16,6 +16,8 @@ fleet CA client certificate.
 - `99-faas-node-name.conf.j2` (linked from `_shared/`) — exposes this box's
   compute_node identity to githubd so the multi-box bridge handler reads
   the right name without a TOML edit.
+- `99-faas-github-events.conf.j2` — production only: `FAAS_SANDBOX_JOB_PULL_REQUESTS`
+  and `FAAS_GITHUBD_AUTOMATION_EVENTS`, from `group_vars/control_plane/sandbox_sessions.yml`.
 - `99-faas-role.conf.j2` — wires the per-box role gate through to githubd
   via `FAAS_GITHUBD_ROLE` so `cmd/githubd/config.go::LoadConfig` picks the
   right `role.FromConfig` sentinel. Without this drop-in githubd falls

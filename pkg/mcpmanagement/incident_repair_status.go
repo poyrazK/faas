@@ -14,7 +14,7 @@ import (
 const incidentRepairStatusTool = "gregale_get_incident_repair"
 
 type incidentRepairStatusArgs struct {
-	IncidentID string `json:"incident_id" jsonschema:"Production regression incident ID"`
+	IncidentID string `json:"incident_id"`
 }
 
 type incidentRepairStatusView struct {

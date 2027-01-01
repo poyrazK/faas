@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -50,6 +51,9 @@ type GitHubPullRequestEvent struct {
 }
 
 type GitHubEventRepository struct {
+	// ID is GitHub's own, which a rename or a transfer keeps. Events from an
+	// older githubd have none.
+	ID            int64  `json:"id,omitempty"`
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch,omitempty"`
 	Private       bool   `json:"private"`
@@ -62,12 +66,15 @@ type GitHubEventPullRequest struct {
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
 	// Fork is true when the head branch lives in another repository.
-	Fork   bool           `json:"fork"`
-	URL    string         `json:"url,omitempty"`
-	Author string         `json:"author,omitempty"`
-	Labels []string       `json:"labels,omitempty"`
-	Head   GitHubEventRef `json:"head"`
-	Base   GitHubEventRef `json:"base"`
+	Fork bool `json:"fork"`
+	// UpdatedAt is GitHub's time of the change, which orders events that
+	// arrive late. Events from an older githubd have none.
+	UpdatedAt *time.Time     `json:"updated_at,omitempty"`
+	URL       string         `json:"url,omitempty"`
+	Author    string         `json:"author,omitempty"`
+	Labels    []string       `json:"labels,omitempty"`
+	Head      GitHubEventRef `json:"head"`
+	Base      GitHubEventRef `json:"base"`
 }
 
 type GitHubEventRef struct {
@@ -81,15 +88,22 @@ func (e GitHubPullRequestEvent) Type() string { return GitHubPullRequestEventPre
 
 // Validate bounds every field apid publishes.
 func (e GitHubPullRequestEvent) Validate() error {
+	if !GitHubPullRequestEventAction(e.Action) {
+		return fmt.Errorf("%w: unsupported pull_request action", ErrGitHubEventInvalid)
+	}
+	return e.validate()
+}
+
+func (e GitHubPullRequestEvent) validate() error {
 	invalid := func(why string) error { return fmt.Errorf("%w: %s", ErrGitHubEventInvalid, why) }
 	pr := e.PullRequest
 	switch {
-	case !GitHubPullRequestEventAction(e.Action):
-		return invalid("unsupported pull_request action")
 	case e.InstallationID <= 0:
 		return invalid("installation_id is required")
 	case !validAgentRepository(e.Repository.FullName):
 		return invalid("repository must be owner/name")
+	case e.Repository.ID < 0:
+		return invalid("repository.id must be positive")
 	case pr.Number <= 0:
 		return invalid("pull_request.number is required")
 	case pr.State != "open" && pr.State != "closed":

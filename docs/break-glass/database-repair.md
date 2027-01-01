@@ -132,3 +132,30 @@ SET receipt_limit=greatest(previous.receipt_limit,excluded.receipt_limit),
     payload_bytes_limit=greatest(previous.payload_bytes_limit,excluded.payload_bytes_limit);
 COMMIT;
 ```
+
+### Clear an abandoned post-quantum seal-domain probe
+
+Use this only when a move of seal domain `<d>` to a post-quantum key was
+abandoned after readers published the `<d>-pq` probe, and no writer was ever
+switched to that recipient (runbook: seal-domain-key-escrow). Until the row is
+gone, verify refuses every new post-quantum key for the domain, because only
+the abandoned key can move that probe. Never run it while any writer seals to
+the recipient in that row: values sealed to it would be stranded.
+
+Read the row first and bind the recipient it shows, together with the domain,
+as the psql variables `pq_domain` (`<d>-pq`) and `abandoned_recipient`. The
+recipient predicate makes the delete a no-op if the probe has moved since.
+
+```sql
+BEGIN;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '2s';
+DELETE FROM seal_domain_probe
+ WHERE domain = :'pq_domain'
+   AND domain LIKE '%-pq'
+   AND recipient = :'abandoned_recipient'
+RETURNING domain, recipient, updated_at;
+COMMIT;
+```
+
+Then publish the new key's probe with `seal-domain verify --publish`.

@@ -1,5 +1,6 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .accept_visual_check_request import AcceptVisualCheckRequest
 from .account_abuse_hold import AccountAbuseHold
 from .account_abuse_hold_action import AccountAbuseHoldAction
 from .account_abuse_hold_action_response import AccountAbuseHoldActionResponse
@@ -56,6 +57,8 @@ from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
+from .account_trace_agent_run import AccountTraceAgentRun
+from .account_trace_agent_run_relation import AccountTraceAgentRunRelation
 from .account_trace_invocation import AccountTraceInvocation
 from .account_trace_lookup_error import AccountTraceLookupError
 from .account_trace_lookup_response import AccountTraceLookupResponse
@@ -150,6 +153,12 @@ from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
+from .agent_plan_mandate_request import AgentPlanMandateRequest
+from .agent_plan_mandate_request_max_plan import AgentPlanMandateRequestMaxPlan
+from .agent_plan_mandate_response import AgentPlanMandateResponse
+from .agent_plan_mandate_response_max_plan import AgentPlanMandateResponseMaxPlan
+from .agent_plan_upgrade_request import AgentPlanUpgradeRequest
+from .agent_plan_upgrade_request_plan import AgentPlanUpgradeRequestPlan
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -189,9 +198,20 @@ from .ai_development_secret import AIDevelopmentSecret
 from .ai_development_suite import AIDevelopmentSuite
 from .ai_development_token import AIDevelopmentToken
 from .ai_development_token_environment import AIDevelopmentTokenEnvironment
+from .ai_model_allowances import AIModelAllowances
+from .ai_model_balance import AIModelBalance
+from .ai_model_catalog import AIModelCatalog
+from .ai_model_credit_entry import AIModelCreditEntry
+from .ai_model_credit_entry_kind import AIModelCreditEntryKind
+from .ai_model_credit_grant import AIModelCreditGrant
+from .ai_model_supplier import AIModelSupplier
+from .ai_supplied_model import AISuppliedModel
+from .ai_supplied_model_kind import AISuppliedModelKind
+from .ai_supplied_model_output_limit_field import AISuppliedModelOutputLimitField
 from .ai_task_agent_pins import AITaskAgentPins
 from .ai_task_assignment import AITaskAssignment
 from .ai_task_assignment_arm import AITaskAssignmentArm
+from .ai_task_ci_evidence import AITaskCIEvidence
 from .ai_task_config import AITaskConfig
 from .ai_task_fallback_arm import AITaskFallbackArm
 from .ai_task_fallback_group import AITaskFallbackGroup
@@ -216,7 +236,6 @@ from .ai_task_recommendation_action import AITaskRecommendationAction
 from .ai_task_report import AITaskReport
 from .ai_task_rollout import AITaskRollout
 from .ai_task_rollout_config import AITaskRolloutConfig
-from .ai_task_rollout_config_ci import AITaskRolloutConfigCi
 from .ai_task_rollout_decision import AITaskRolloutDecision
 from .ai_task_rollout_decision_action import AITaskRolloutDecisionAction
 from .ai_task_rollout_launch import AITaskRolloutLaunch
@@ -479,6 +498,7 @@ from .app_costs_response import AppCostsResponse
 from .app_deploy_settings_condition import AppDeploySettingsCondition
 from .app_deploy_settings_condition_expected_settings import AppDeploySettingsConditionExpectedSettings
 from .app_effective_limits import AppEffectiveLimits
+from .app_effective_limits_issue_capture import AppEffectiveLimitsIssueCapture
 from .app_effective_limits_pause import AppEffectiveLimitsPause
 from .app_env_list_response import AppEnvListResponse
 from .app_env_list_response_env_by_scope import AppEnvListResponseEnvByScope
@@ -556,6 +576,8 @@ from .app_manifest_execution_mode_type_1 import AppManifestExecutionModeType1
 from .app_manifest_execution_mode_type_2_type_1 import AppManifestExecutionModeType2Type1
 from .app_manifest_execution_mode_type_3_type_1 import AppManifestExecutionModeType3Type1
 from .app_manifest_healthcheck import AppManifestHealthcheck
+from .app_manifest_issue_capture import AppManifestIssueCapture
+from .app_manifest_migration_check import AppManifestMigrationCheck
 from .app_manifest_pause import AppManifestPause
 from .app_manifest_release_policy import AppManifestReleasePolicy
 from .app_manifest_restart_policy_type_1 import AppManifestRestartPolicyType1
@@ -633,6 +655,7 @@ from .app_response_eviction_priority import AppResponseEvictionPriority
 from .app_response_function_callables import AppResponseFunctionCallables
 from .app_response_function_input_schema import AppResponseFunctionInputSchema
 from .app_response_managed_kind import AppResponseManagedKind
+from .app_response_migration_check import AppResponseMigrationCheck
 from .app_response_preview_pr_state import AppResponsePreviewPrState
 from .app_response_release_policy import AppResponseReleasePolicy
 from .app_response_runtime import AppResponseRuntime
@@ -1000,6 +1023,7 @@ from .bulk_issue_action_request import BulkIssueActionRequest
 from .bulk_issue_action_response import BulkIssueActionResponse
 from .bulk_issue_lifecycle_action import BulkIssueLifecycleAction
 from .bulk_issue_lifecycle_action_action import BulkIssueLifecycleActionAction
+from .buy_gregale_ai_credit_request import BuyGregaleAICreditRequest
 from .cache_check_request import CacheCheckRequest
 from .cache_check_request_method import CacheCheckRequestMethod
 from .cache_check_result import CacheCheckResult
@@ -1044,6 +1068,8 @@ from .cache_wake_refill_impact_state import CacheWakeRefillImpactState
 from .cache_wake_refill_pause import CacheWakeRefillPause
 from .cache_wake_refill_window import CacheWakeRefillWindow
 from .canary_advance_response import CanaryAdvanceResponse
+from .canary_audience import CanaryAudience
+from .canary_audience_request import CanaryAudienceRequest
 from .canary_cache_preparation import CanaryCachePreparation
 from .canary_cache_preparation_policy import CanaryCachePreparationPolicy
 from .canary_cache_preparation_recovery_action import CanaryCachePreparationRecoveryAction
@@ -1110,6 +1136,7 @@ from .checked_project_release_response import CheckedProjectReleaseResponse
 from .checked_project_release_response_bindings_checks import CheckedProjectReleaseResponseBindingsChecks
 from .checkout_referral_status_response_200 import CheckoutReferralStatusResponse200
 from .checkout_referral_status_response_200_reason import CheckoutReferralStatusResponse200Reason
+from .choose_hosted_agent_run_winner_request import ChooseHostedAgentRunWinnerRequest
 from .claim_api_consumer_usage_statement_request import ClaimAPIConsumerUsageStatementRequest
 from .claim_link_response import ClaimLinkResponse
 from .clear_obsolete_deployments_body import ClearObsoleteDeploymentsBody
@@ -1292,6 +1319,7 @@ from .create_app_request_cpu_millicores import CreateAppRequestCpuMillicores
 from .create_app_request_crawler_policy import CreateAppRequestCrawlerPolicy
 from .create_app_request_eviction_priority import CreateAppRequestEvictionPriority
 from .create_app_request_execution_mode import CreateAppRequestExecutionMode
+from .create_app_request_issue_capture import CreateAppRequestIssueCapture
 from .create_app_request_managed_kind import CreateAppRequestManagedKind
 from .create_app_request_pause import CreateAppRequestPause
 from .create_app_request_release_policy import CreateAppRequestReleasePolicy
@@ -1374,6 +1402,7 @@ from .create_image_run_request_env import CreateImageRunRequestEnv
 from .create_image_run_request_pull import CreateImageRunRequestPull
 from .create_inbound_webhook_endpoint_request import CreateInboundWebhookEndpointRequest
 from .create_inbound_webhook_endpoint_request_provider import CreateInboundWebhookEndpointRequestProvider
+from .create_issue_browser_key_request import CreateIssueBrowserKeyRequest
 from .create_issue_ingest_token_request import CreateIssueIngestTokenRequest
 from .create_job_request import CreateJobRequest
 from .create_job_request_env_overrides import CreateJobRequestEnvOverrides
@@ -1495,6 +1524,7 @@ from .create_project_environment_qualification_request_workload_config_hashes im
 from .create_project_environment_request import CreateProjectEnvironmentRequest
 from .create_project_migration_request import CreateProjectMigrationRequest
 from .create_project_migration_request_build_dependencies import CreateProjectMigrationRequestBuildDependencies
+from .create_project_request import CreateProjectRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -1505,6 +1535,7 @@ from .create_release_gate_request import CreateReleaseGateRequest
 from .create_release_gate_request_comparison import CreateReleaseGateRequestComparison
 from .create_release_gate_request_kind import CreateReleaseGateRequestKind
 from .create_release_gate_request_labels import CreateReleaseGateRequestLabels
+from .create_release_notes_summary_request import CreateReleaseNotesSummaryRequest
 from .create_release_recovery_request import CreateReleaseRecoveryRequest
 from .create_release_recovery_validation_cohort_request import CreateReleaseRecoveryValidationCohortRequest
 from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
@@ -2045,6 +2076,8 @@ from .deployment_staging_snapshot import DeploymentStagingSnapshot
 from .deployment_staging_snapshot_settings import DeploymentStagingSnapshotSettings
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
+from .deployment_traffic_change import DeploymentTrafficChange
+from .deployment_traffic_change_list import DeploymentTrafficChangeList
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .detach_environment_git_source_request import DetachEnvironmentGitSourceRequest
 from .detach_secret_sync_key_request import DetachSecretSyncKeyRequest
@@ -2118,6 +2151,10 @@ from .dispatch_invocation_batch_response_200_results_item_status import (
 from .dns_record_instruction import DNSRecordInstruction
 from .dns_record_instruction_purpose import DNSRecordInstructionPurpose
 from .dns_record_instruction_type import DNSRecordInstructionType
+from .docs_feedback_item import DocsFeedbackItem
+from .docs_feedback_list import DocsFeedbackList
+from .docs_feedback_receipt import DocsFeedbackReceipt
+from .docs_feedback_request import DocsFeedbackRequest
 from .domain_apply_request import DomainApplyRequest
 from .domain_apply_response import DomainApplyResponse
 from .domain_binding_change import DomainBindingChange
@@ -2258,6 +2295,7 @@ from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseW
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_field_exclusion import EdgeWAFFieldExclusion
 from .edge_waf_promotion import EdgeWAFPromotion
 from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
@@ -3081,11 +3119,14 @@ from .flag_variant import FlagVariant
 from .flags_bundle import FlagsBundle
 from .flags_config import FlagsConfig
 from .flags_config_groups import FlagsConfigGroups
+from .function_image import FunctionImage
 from .funnel_alert_history_entry import FunnelAlertHistoryEntry
 from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransition
 from .funnel_alert_history_page import FunnelAlertHistoryPage
 from .funnel_alert_release_timeline import FunnelAlertReleaseTimeline
 from .funnel_alert_snapshot import FunnelAlertSnapshot
+from .funnel_deployment_comparison_evidence import FunnelDeploymentComparisonEvidence
+from .funnel_deployment_comparison_preview import FunnelDeploymentComparisonPreview
 from .funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
 from .funnel_release_comparison_pending import FunnelReleaseComparisonPending
 from .funnel_release_comparison_preview import FunnelReleaseComparisonPreview
@@ -3162,9 +3203,11 @@ from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRol
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
+from .get_org_project_environment_include import GetOrgProjectEnvironmentInclude
 from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
+from .get_project_environment_include import GetProjectEnvironmentInclude
 from .get_project_insight_event_catalog_response_200 import GetProjectInsightEventCatalogResponse200
 from .get_project_insight_event_catalog_response_200_events_item import (
     GetProjectInsightEventCatalogResponse200EventsItem,
@@ -3182,6 +3225,7 @@ from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEd
 from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
+from .get_visual_check_picture_picture import GetVisualCheckPicturePicture
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .get_workflow_agent_approval_response_200 import GetWorkflowAgentApprovalResponse200
 from .get_workflow_agent_patch_response_200 import GetWorkflowAgentPatchResponse200
@@ -3235,7 +3279,14 @@ from .github_recovery_status_response import GithubRecoveryStatusResponse
 from .github_webhook_delivery_record import GithubWebhookDeliveryRecord
 from .github_webhook_delivery_record_status import GithubWebhookDeliveryRecordStatus
 from .grace_window_response import GraceWindowResponse
+from .grant_ai_model_credit_request import GrantAIModelCreditRequest
 from .grant_platform_tenant_feature_request import GrantPlatformTenantFeatureRequest
+from .gregale_ai_connection import GregaleAIConnection
+from .gregale_ai_credit import GregaleAICredit
+from .gregale_ai_credit_checkout import GregaleAICreditCheckout
+from .gregale_ai_model import GregaleAIModel
+from .gregale_ai_model_kind import GregaleAIModelKind
+from .gregale_ai_model_list import GregaleAIModelList
 from .guarded_debug_regression_action_request import GuardedDebugRegressionActionRequest
 from .guarded_debug_regression_action_request_action import GuardedDebugRegressionActionRequestAction
 from .held_link_review import HeldLinkReview
@@ -3252,15 +3303,31 @@ from .hosted_agent_outputs import HostedAgentOutputs
 from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
 from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
 from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_caller import HostedAgentRunCaller
 from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_checkpoints import HostedAgentRunCheckpoints
+from .hosted_agent_run_checkpoints_stopped import HostedAgentRunCheckpointsStopped
 from .hosted_agent_run_event import HostedAgentRunEvent
+from .hosted_agent_run_event_content import HostedAgentRunEventContent
 from .hosted_agent_run_event_data import HostedAgentRunEventData
 from .hosted_agent_run_event_list import HostedAgentRunEventList
 from .hosted_agent_run_event_type import HostedAgentRunEventType
+from .hosted_agent_run_fanout import HostedAgentRunFanout
+from .hosted_agent_run_fanout_candidate import HostedAgentRunFanoutCandidate
+from .hosted_agent_run_fanout_candidate_verdict import HostedAgentRunFanoutCandidateVerdict
+from .hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
+from .hosted_agent_run_fanout_member_role import HostedAgentRunFanoutMemberRole
+from .hosted_agent_run_fanout_pick import HostedAgentRunFanoutPick
+from .hosted_agent_run_fanout_picked_by import HostedAgentRunFanoutPickedBy
 from .hosted_agent_run_github import HostedAgentRunGithub
 from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
+from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
+from .hosted_agent_run_workspace import HostedAgentRunWorkspace
+from .hosted_agent_run_workspace_status import HostedAgentRunWorkspaceStatus
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -3323,6 +3390,7 @@ from .ingest_event import IngestEvent
 from .ingest_event_flags import IngestEventFlags
 from .ingest_event_properties import IngestEventProperties
 from .ingest_events_request import IngestEventsRequest
+from .ingest_issue_browser_events_request import IngestIssueBrowserEventsRequest
 from .ingest_issue_otlp_body import IngestIssueOTLPBody
 from .ingest_issue_otlp_response_200 import IngestIssueOTLPResponse200
 from .ingest_issue_otlp_response_200_partial_success import IngestIssueOTLPResponse200PartialSuccess
@@ -3346,6 +3414,7 @@ from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
 from .insight_event_accounts_request import InsightEventAccountsRequest
 from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_names_registered import InsightEventNamesRegistered
 from .insight_event_path_account import InsightEventPathAccount
 from .insight_event_path_accounts_page import InsightEventPathAccountsPage
 from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
@@ -3372,6 +3441,7 @@ from .insight_funnel_accounts_request_outcome import InsightFunnelAccountsReques
 from .insight_funnel_accounts_request_sort import InsightFunnelAccountsRequestSort
 from .insight_funnel_breakdown import InsightFunnelBreakdown
 from .insight_funnel_cohort_comparison import InsightFunnelCohortComparison
+from .insight_funnel_deployment_comparison import InsightFunnelDeploymentComparison
 from .insight_funnel_drop_off_path import InsightFunnelDropOffPath
 from .insight_funnel_drop_off_request import InsightFunnelDropOffRequest
 from .insight_funnel_drop_off_result import InsightFunnelDropOffResult
@@ -3493,10 +3563,20 @@ from .issue_action_request import IssueActionRequest
 from .issue_action_request_action import IssueActionRequestAction
 from .issue_activity import IssueActivity
 from .issue_activity_details import IssueActivityDetails
+from .issue_automatic_capture import IssueAutomaticCapture
+from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
+from .issue_browser_activity import IssueBrowserActivity
+from .issue_browser_activity_kind import IssueBrowserActivityKind
+from .issue_browser_context import IssueBrowserContext
 from .issue_browser_csrf_token_action import IssueBrowserCSRFTokenAction
+from .issue_browser_event import IssueBrowserEvent
+from .issue_browser_event_tags import IssueBrowserEventTags
+from .issue_browser_events_dropped import IssueBrowserEventsDropped
+from .issue_browser_events_response import IssueBrowserEventsResponse
+from .issue_browser_key import IssueBrowserKey
 from .issue_cause import IssueCause
 from .issue_cause_frame_order import IssueCauseFrameOrder
 from .issue_compound_alert_policy import IssueCompoundAlertPolicy
@@ -3704,6 +3784,7 @@ from .list_hosted_agent_runs_state import ListHostedAgentRunsState
 from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
+from .list_issue_browser_keys_response import ListIssueBrowserKeysResponse
 from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
 from .list_issue_saved_views_response import ListIssueSavedViewsResponse
 from .list_issue_teams_response import ListIssueTeamsResponse
@@ -4415,6 +4496,9 @@ from .mfa_recover_response import MFARecoverResponse
 from .mfa_regenerate_recovery_codes_body import MfaRegenerateRecoveryCodesBody
 from .mfa_verify_request import MFAVerifyRequest
 from .mfa_verify_response import MFAVerifyResponse
+from .migration_check import MigrationCheck
+from .migration_check_policy import MigrationCheckPolicy
+from .migration_check_status import MigrationCheckStatus
 from .migration_cutover import MigrationCutover
 from .migration_cutover_action_request import MigrationCutoverActionRequest
 from .migration_cutover_action_request_action import MigrationCutoverActionRequestAction
@@ -4429,6 +4513,8 @@ from .migration_database_switch_phase import MigrationDatabaseSwitchPhase
 from .migration_dependency_checks import MigrationDependencyChecks
 from .migration_dns_record import MigrationDNSRecord
 from .migration_dns_record_type import MigrationDNSRecordType
+from .migration_risk import MigrationRisk
+from .migration_risk_effect import MigrationRiskEffect
 from .migration_service_connection_check import MigrationServiceConnectionCheck
 from .migration_verification import MigrationVerification
 from .migration_verification_check import MigrationVerificationCheck
@@ -6009,9 +6095,13 @@ from .plan_managed_not_provisioned_reason import PlanManagedNotProvisionedReason
 from .plan_managed_provision import PlanManagedProvision
 from .plan_platform_tenant_reconciliation_request import PlanPlatformTenantReconciliationRequest
 from .plan_project_backup_schedule_change_request import PlanProjectBackupScheduleChangeRequest
+from .plan_project_release_start_environment import PlanProjectReleaseStartEnvironment
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
+from .plan_upgrade import PlanUpgrade
+from .plan_upgrade_currency import PlanUpgradeCurrency
+from .plan_upgrade_plan import PlanUpgradePlan
 from .plan_workload import PlanWorkload
 from .plan_workload_access import PlanWorkloadAccess
 from .plan_workload_action import PlanWorkloadAction
@@ -6201,6 +6291,7 @@ from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
 from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_delivery_issue import PostgresChangesDeliveryIssue
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_database_task import PostgresDatabaseTask
@@ -6755,6 +6846,7 @@ from .project_environment_clone_operation_response_status import ProjectEnvironm
 from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
 from .project_environment_clone_resource_response_status import ProjectEnvironmentCloneResourceResponseStatus
 from .project_environment_clone_response import ProjectEnvironmentCloneResponse
+from .project_environment_clone_response_not_copied_item import ProjectEnvironmentCloneResponseNotCopiedItem
 from .project_environment_clone_response_shared_resources_item import ProjectEnvironmentCloneResponseSharedResourcesItem
 from .project_environment_config_change import ProjectEnvironmentConfigChange
 from .project_environment_config_change_kind import ProjectEnvironmentConfigChangeKind
@@ -6763,6 +6855,8 @@ from .project_environment_config_response import ProjectEnvironmentConfigRespons
 from .project_environment_config_response_values import ProjectEnvironmentConfigResponseValues
 from .project_environment_config_version import ProjectEnvironmentConfigVersion
 from .project_environment_config_versions_response import ProjectEnvironmentConfigVersionsResponse
+from .project_environment_deletion_plan import ProjectEnvironmentDeletionPlan
+from .project_environment_deletion_resource import ProjectEnvironmentDeletionResource
 from .project_environment_diff_response import ProjectEnvironmentDiffResponse
 from .project_environment_domain_diff_response import ProjectEnvironmentDomainDiffResponse
 from .project_environment_domain_diff_response_kind import ProjectEnvironmentDomainDiffResponseKind
@@ -7045,6 +7139,9 @@ from .project_release_stabilization_status import ProjectReleaseStabilizationSta
 from .project_release_stage import ProjectReleaseStage
 from .project_release_stage_member import ProjectReleaseStageMember
 from .project_release_stage_status import ProjectReleaseStageStatus
+from .project_release_start_app import ProjectReleaseStartApp
+from .project_release_start_blocker import ProjectReleaseStartBlocker
+from .project_release_start_plan import ProjectReleaseStartPlan
 from .project_release_verification import ProjectReleaseVerification
 from .project_release_verification_actions_item import ProjectReleaseVerificationActionsItem
 from .project_release_verification_percent import ProjectReleaseVerificationPercent
@@ -7152,6 +7249,7 @@ from .purge_deleted_app_body import PurgeDeletedAppBody
 from .push_outbound_ai_prompt_version_request import PushOutboundAIPromptVersionRequest
 from .push_outbound_ai_prompt_version_request_defaults import PushOutboundAIPromptVersionRequestDefaults
 from .push_outbound_ai_prompt_version_response import PushOutboundAIPromptVersionResponse
+from .put_ai_model_supplier_request import PutAIModelSupplierRequest
 from .put_api_consumer_billing_policy_request import PutAPIConsumerBillingPolicyRequest
 from .put_api_consumer_spend_cap_request import PutAPIConsumerSpendCapRequest
 from .put_api_consumer_trial_request import PutAPIConsumerTrialRequest
@@ -7227,7 +7325,6 @@ from .queue_dead_letter_message import QueueDeadLetterMessage
 from .queue_dead_letter_response import QueueDeadLetterResponse
 from .queue_lease_message import QueueLeaseMessage
 from .queue_lease_message_headers import QueueLeaseMessageHeaders
-from .queue_lease_message_payload import QueueLeaseMessagePayload
 from .queue_lease_receipt_failure import QueueLeaseReceiptFailure
 from .queue_lease_receipt_failure_reason import QueueLeaseReceiptFailureReason
 from .queue_lease_receipts_request import QueueLeaseReceiptsRequest
@@ -7237,8 +7334,6 @@ from .queue_lease_response import QueueLeaseResponse
 from .queue_peek_message import QueuePeekMessage
 from .queue_peek_response import QueuePeekResponse
 from .queue_receive_response import QueueReceiveResponse
-from .queue_receive_response_payload import QueueReceiveResponsePayload
-from .queue_receive_response_result import QueueReceiveResponseResult
 from .queue_release_requirements import QueueReleaseRequirements
 from .queue_release_requirements_additional_property import QueueReleaseRequirementsAdditionalProperty
 from .queue_send_batch_message import QueueSendBatchMessage
@@ -7390,6 +7485,7 @@ from .refresh_automatic_route_check_response_202_status import RefreshAutomaticR
 from .refund_account_invoice_body import RefundAccountInvoiceBody
 from .register_event_schema_request import RegisterEventSchemaRequest
 from .register_event_schema_response import RegisterEventSchemaResponse
+from .register_insight_event_names_request import RegisterInsightEventNamesRequest
 from .register_managed_realtime_push_device_response_200 import RegisterManagedRealtimePushDeviceResponse200
 from .register_scenario_test_request import RegisterScenarioTestRequest
 from .register_scenario_test_request_action_evidence_version import RegisterScenarioTestRequestActionEvidenceVersion
@@ -7627,6 +7723,16 @@ from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmok
 from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
 from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
+from .release_notes import ReleaseNotes
+from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_delivery import ReleaseNotesDelivery
+from .release_notes_delivery_last import ReleaseNotesDeliveryLast
+from .release_notes_delivery_last_channel_state import ReleaseNotesDeliveryLastChannelState
+from .release_notes_delivery_last_state import ReleaseNotesDeliveryLastState
+from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_ready_webhook_payload import ReleaseNotesReadyWebhookPayload
+from .release_notes_summary import ReleaseNotesSummary
+from .release_notes_summary_state import ReleaseNotesSummaryState
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -7683,6 +7789,9 @@ from .release_recovery_validation_setup import ReleaseRecoveryValidationSetup
 from .release_recovery_validation_setup_window_days import ReleaseRecoveryValidationSetupWindowDays
 from .release_recovery_validation_target import ReleaseRecoveryValidationTarget
 from .release_recovery_validation_window_days import ReleaseRecoveryValidationWindowDays
+from .release_report import ReleaseReport
+from .release_report_app import ReleaseReportApp
+from .release_report_period import ReleaseReportPeriod
 from .release_restore_point import ReleaseRestorePoint
 from .release_retention_assessment import ReleaseRetentionAssessment
 from .release_retention_assessment_status import ReleaseRetentionAssessmentStatus
@@ -8622,6 +8731,7 @@ from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
 from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
+from .set_release_notes_delivery_request import SetReleaseNotesDeliveryRequest
 from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
 from .set_release_recovery_fix_request_validation_window_days import SetReleaseRecoveryFixRequestValidationWindowDays
 from .set_route_health_gate_request import SetRouteHealthGateRequest
@@ -8643,6 +8753,7 @@ from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
 from .set_stored_workflow_publish_policy_request import SetStoredWorkflowPublishPolicyRequest
 from .set_stored_workflow_publish_policy_request_mode import SetStoredWorkflowPublishPolicyRequestMode
+from .set_visual_check_request import SetVisualCheckRequest
 from .set_workflow_recovery_policy_request import SetWorkflowRecoveryPolicyRequest
 from .severity_counts import SeverityCounts
 from .sidecar import Sidecar
@@ -8711,6 +8822,9 @@ from .start_managed_postgres_restore_drill_request import StartManagedPostgresRe
 from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
 from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
+from .start_project_release_environment import StartProjectReleaseEnvironment
+from .start_project_release_request import StartProjectReleaseRequest
+from .start_project_release_response import StartProjectReleaseResponse
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .startup_probe_failure import StartupProbeFailure
@@ -9085,6 +9199,10 @@ from .update_app_request_execution_mode_type_2_type_1 import UpdateAppRequestExe
 from .update_app_request_execution_mode_type_3_type_1 import UpdateAppRequestExecutionModeType3Type1
 from .update_app_request_function_callables_type_0 import UpdateAppRequestFunctionCallablesType0
 from .update_app_request_function_input_schema_type_0 import UpdateAppRequestFunctionInputSchemaType0
+from .update_app_request_issue_capture import UpdateAppRequestIssueCapture
+from .update_app_request_migration_check_type_1 import UpdateAppRequestMigrationCheckType1
+from .update_app_request_migration_check_type_2_type_1 import UpdateAppRequestMigrationCheckType2Type1
+from .update_app_request_migration_check_type_3_type_1 import UpdateAppRequestMigrationCheckType3Type1
 from .update_app_request_pause import UpdateAppRequestPause
 from .update_app_request_release_policy_type_1 import UpdateAppRequestReleasePolicyType1
 from .update_app_request_release_policy_type_2_type_1 import UpdateAppRequestReleasePolicyType2Type1
@@ -9221,6 +9339,12 @@ from .validate_stored_workflow_request import ValidateStoredWorkflowRequest
 from .validate_stored_workflow_response import ValidateStoredWorkflowResponse
 from .verification_contract import VerificationContract
 from .verification_contract_contract import VerificationContractContract
+from .visual_check import VisualCheck
+from .visual_check_page import VisualCheckPage
+from .visual_check_page_pictures_item import VisualCheckPagePicturesItem
+from .visual_check_page_state import VisualCheckPageState
+from .visual_check_settings import VisualCheckSettings
+from .visual_check_state import VisualCheckState
 from .vulnerability import Vulnerability
 from .vulnerability_severity import VulnerabilitySeverity
 from .wake_timeline_app import WakeTimelineApp
@@ -9505,6 +9629,7 @@ from .workspace_route_regression_outcome import WorkspaceRouteRegressionOutcome
 from .workspace_route_regressions_response import WorkspaceRouteRegressionsResponse
 
 __all__ = (
+    "AcceptVisualCheckRequest",
     "AccountAbuseHold",
     "AccountAbuseHoldAction",
     "AccountAbuseHoldActionResponse",
@@ -9559,6 +9684,8 @@ __all__ = (
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
+    "AccountTraceAgentRun",
+    "AccountTraceAgentRunRelation",
     "AccountTraceInvocation",
     "AccountTraceLookupError",
     "AccountTraceLookupResponse",
@@ -9653,6 +9780,12 @@ __all__ = (
     "AgentHumanInputState",
     "AgentLimitValue",
     "AgentMCPOAuthBinding",
+    "AgentPlanMandateRequest",
+    "AgentPlanMandateRequestMaxPlan",
+    "AgentPlanMandateResponse",
+    "AgentPlanMandateResponseMaxPlan",
+    "AgentPlanUpgradeRequest",
+    "AgentPlanUpgradeRequestPlan",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -9692,9 +9825,20 @@ __all__ = (
     "AIDevelopmentSuite",
     "AIDevelopmentToken",
     "AIDevelopmentTokenEnvironment",
+    "AIModelAllowances",
+    "AIModelBalance",
+    "AIModelCatalog",
+    "AIModelCreditEntry",
+    "AIModelCreditEntryKind",
+    "AIModelCreditGrant",
+    "AIModelSupplier",
+    "AISuppliedModel",
+    "AISuppliedModelKind",
+    "AISuppliedModelOutputLimitField",
     "AITaskAgentPins",
     "AITaskAssignment",
     "AITaskAssignmentArm",
+    "AITaskCIEvidence",
     "AITaskConfig",
     "AITaskFallbackArm",
     "AITaskFallbackGroup",
@@ -9719,7 +9863,6 @@ __all__ = (
     "AITaskReport",
     "AITaskRollout",
     "AITaskRolloutConfig",
-    "AITaskRolloutConfigCi",
     "AITaskRolloutDecision",
     "AITaskRolloutDecisionAction",
     "AITaskRolloutLaunch",
@@ -9980,6 +10123,7 @@ __all__ = (
     "AppDeploySettingsCondition",
     "AppDeploySettingsConditionExpectedSettings",
     "AppEffectiveLimits",
+    "AppEffectiveLimitsIssueCapture",
     "AppEffectiveLimitsPause",
     "AppEnvListResponse",
     "AppEnvListResponseEnvByScope",
@@ -10152,6 +10296,8 @@ __all__ = (
     "AppManifestExecutionModeType2Type1",
     "AppManifestExecutionModeType3Type1",
     "AppManifestHealthcheck",
+    "AppManifestIssueCapture",
+    "AppManifestMigrationCheck",
     "AppManifestPause",
     "AppManifestReleasePolicy",
     "AppManifestRestartPolicyType1",
@@ -10229,6 +10375,7 @@ __all__ = (
     "AppResponseFunctionCallables",
     "AppResponseFunctionInputSchema",
     "AppResponseManagedKind",
+    "AppResponseMigrationCheck",
     "AppResponsePreviewPrState",
     "AppResponseReleasePolicy",
     "AppResponseRuntime",
@@ -10495,6 +10642,7 @@ __all__ = (
     "BulkIssueActionResponse",
     "BulkIssueLifecycleAction",
     "BulkIssueLifecycleActionAction",
+    "BuyGregaleAICreditRequest",
     "CacheCheckRequest",
     "CacheCheckRequestMethod",
     "CacheCheckResult",
@@ -10539,6 +10687,8 @@ __all__ = (
     "CacheWakeRefillPause",
     "CacheWakeRefillWindow",
     "CanaryAdvanceResponse",
+    "CanaryAudience",
+    "CanaryAudienceRequest",
     "CanaryCachePreparation",
     "CanaryCachePreparationPolicy",
     "CanaryCachePreparationRecoveryAction",
@@ -10599,6 +10749,7 @@ __all__ = (
     "CheckRouteRequirementsRequest",
     "CheckStoredWorkflowPublicationRequest",
     "CheckStoredWorkflowPublicationResponse",
+    "ChooseHostedAgentRunWinnerRequest",
     "ClaimAPIConsumerUsageStatementRequest",
     "ClaimLinkResponse",
     "ClearObsoleteDeploymentsBody",
@@ -10781,6 +10932,7 @@ __all__ = (
     "CreateAppRequestCrawlerPolicy",
     "CreateAppRequestEvictionPriority",
     "CreateAppRequestExecutionMode",
+    "CreateAppRequestIssueCapture",
     "CreateAppRequestManagedKind",
     "CreateAppRequestPause",
     "CreateAppRequestReleasePolicy",
@@ -10858,6 +11010,7 @@ __all__ = (
     "CreateImageRunRequestPull",
     "CreateInboundWebhookEndpointRequest",
     "CreateInboundWebhookEndpointRequestProvider",
+    "CreateIssueBrowserKeyRequest",
     "CreateIssueIngestTokenRequest",
     "CreateJobRequest",
     "CreateJobRequestEnvOverrides",
@@ -10961,6 +11114,7 @@ __all__ = (
     "CreateProjectEnvironmentRequest",
     "CreateProjectMigrationRequest",
     "CreateProjectMigrationRequestBuildDependencies",
+    "CreateProjectRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -10971,6 +11125,7 @@ __all__ = (
     "CreateReleaseGateRequestComparison",
     "CreateReleaseGateRequestKind",
     "CreateReleaseGateRequestLabels",
+    "CreateReleaseNotesSummaryRequest",
     "CreateReleaseRecoveryRequest",
     "CreateReleaseRecoveryValidationCohortRequest",
     "CreateReleaseRecoveryValidationRequest",
@@ -11497,6 +11652,8 @@ __all__ = (
     "DeploymentStagingSnapshotSettings",
     "DeploymentSubmissionReceipt",
     "DeploymentSummaryResponse",
+    "DeploymentTrafficChange",
+    "DeploymentTrafficChangeList",
     "DeploymentWorkerDrainStatus",
     "DeployTokenResponse",
     "DeployTokenResponseScopesItem",
@@ -11571,6 +11728,10 @@ __all__ = (
     "DNSRecordInstruction",
     "DNSRecordInstructionPurpose",
     "DNSRecordInstructionType",
+    "DocsFeedbackItem",
+    "DocsFeedbackList",
+    "DocsFeedbackReceipt",
+    "DocsFeedbackRequest",
     "DomainApplyRequest",
     "DomainApplyResponse",
     "DomainBindingChange",
@@ -11711,6 +11872,7 @@ __all__ = (
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFFieldExclusion",
     "EdgeWAFPromotion",
     "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
@@ -12496,11 +12658,14 @@ __all__ = (
     "FlagsConfig",
     "FlagsConfigGroups",
     "FlagVariant",
+    "FunctionImage",
     "FunnelAlertHistoryEntry",
     "FunnelAlertHistoryEntryTransition",
     "FunnelAlertHistoryPage",
     "FunnelAlertReleaseTimeline",
     "FunnelAlertSnapshot",
+    "FunnelDeploymentComparisonEvidence",
+    "FunnelDeploymentComparisonPreview",
     "FunnelReleaseComparisonEvidence",
     "FunnelReleaseComparisonPending",
     "FunnelReleaseComparisonPreview",
@@ -12575,9 +12740,11 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
+    "GetOrgProjectEnvironmentInclude",
     "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
+    "GetProjectEnvironmentInclude",
     "GetProjectInsightEventCatalogResponse200",
     "GetProjectInsightEventCatalogResponse200EventsItem",
     "GetProjectInsightEventsAlign",
@@ -12593,6 +12760,7 @@ __all__ = (
     "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
+    "GetVisualCheckPicturePicture",
     "GetWorkerRolloutObservationScope",
     "GetWorkflowAgentApprovalResponse200",
     "GetWorkflowAgentPatchResponse200",
@@ -12644,7 +12812,14 @@ __all__ = (
     "GithubWebhookDeliveryRecord",
     "GithubWebhookDeliveryRecordStatus",
     "GraceWindowResponse",
+    "GrantAIModelCreditRequest",
     "GrantPlatformTenantFeatureRequest",
+    "GregaleAIConnection",
+    "GregaleAICredit",
+    "GregaleAICreditCheckout",
+    "GregaleAIModel",
+    "GregaleAIModelKind",
+    "GregaleAIModelList",
     "GuardedDebugRegressionActionRequest",
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
@@ -12660,15 +12835,31 @@ __all__ = (
     "HostedAgentOutputsDeliveriesItem",
     "HostedAgentOutputsFilesItem",
     "HostedAgentRun",
+    "HostedAgentRunCaller",
     "HostedAgentRunCheckout",
+    "HostedAgentRunCheckpoints",
+    "HostedAgentRunCheckpointsStopped",
     "HostedAgentRunEvent",
+    "HostedAgentRunEventContent",
     "HostedAgentRunEventData",
     "HostedAgentRunEventList",
     "HostedAgentRunEventType",
+    "HostedAgentRunFanout",
+    "HostedAgentRunFanoutCandidate",
+    "HostedAgentRunFanoutCandidateVerdict",
+    "HostedAgentRunFanoutMember",
+    "HostedAgentRunFanoutMemberRole",
+    "HostedAgentRunFanoutPick",
+    "HostedAgentRunFanoutPickedBy",
     "HostedAgentRunGithub",
     "HostedAgentRunList",
+    "HostedAgentRunOutcomeCheck",
+    "HostedAgentRunOutcomeCheckState",
+    "HostedAgentRunOutcomeCheckStatus",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
+    "HostedAgentRunWorkspace",
+    "HostedAgentRunWorkspaceStatus",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -12732,6 +12923,7 @@ __all__ = (
     "IngestEventFlags",
     "IngestEventProperties",
     "IngestEventsRequest",
+    "IngestIssueBrowserEventsRequest",
     "IngestIssueOTLPBody",
     "IngestIssueOTLPResponse200",
     "IngestIssueOTLPResponse200PartialSuccess",
@@ -12755,6 +12947,7 @@ __all__ = (
     "InsightEventAccountsPage",
     "InsightEventAccountsRequest",
     "InsightEventAccountsRequestWhere",
+    "InsightEventNamesRegistered",
     "InsightEventPathAccount",
     "InsightEventPathAccountsPage",
     "InsightEventPathAccountsRequest",
@@ -12781,6 +12974,7 @@ __all__ = (
     "InsightFunnelAccountsRequestSort",
     "InsightFunnelBreakdown",
     "InsightFunnelCohortComparison",
+    "InsightFunnelDeploymentComparison",
     "InsightFunnelDropOffPath",
     "InsightFunnelDropOffRequest",
     "InsightFunnelDropOffResult",
@@ -12902,10 +13096,20 @@ __all__ = (
     "IssueActionRequestAction",
     "IssueActivity",
     "IssueActivityDetails",
+    "IssueAutomaticCapture",
+    "IssueAutomaticCaptureSetting",
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",
+    "IssueBrowserActivity",
+    "IssueBrowserActivityKind",
+    "IssueBrowserContext",
     "IssueBrowserCSRFTokenAction",
+    "IssueBrowserEvent",
+    "IssueBrowserEventsDropped",
+    "IssueBrowserEventsResponse",
+    "IssueBrowserEventTags",
+    "IssueBrowserKey",
     "IssueCause",
     "IssueCauseFrameOrder",
     "IssueCompoundAlertPolicy",
@@ -13103,6 +13307,7 @@ __all__ = (
     "ListIncidentsStatus",
     "ListInstancesResponse",
     "ListInvocationsResponse",
+    "ListIssueBrowserKeysResponse",
     "ListIssueIngestTokensResponse",
     "ListIssueSavedViewsResponse",
     "ListIssuesResponse",
@@ -13754,6 +13959,9 @@ __all__ = (
     "MfaRegenerateRecoveryCodesBody",
     "MFAVerifyRequest",
     "MFAVerifyResponse",
+    "MigrationCheck",
+    "MigrationCheckPolicy",
+    "MigrationCheckStatus",
     "MigrationCutover",
     "MigrationCutoverActionRequest",
     "MigrationCutoverActionRequestAction",
@@ -13768,6 +13976,8 @@ __all__ = (
     "MigrationDependencyChecks",
     "MigrationDNSRecord",
     "MigrationDNSRecordType",
+    "MigrationRisk",
+    "MigrationRiskEffect",
     "MigrationServiceConnectionCheck",
     "MigrationVerification",
     "MigrationVerificationCheck",
@@ -15228,9 +15438,13 @@ __all__ = (
     "PlanManagedProvision",
     "PlanPlatformTenantReconciliationRequest",
     "PlanProjectBackupScheduleChangeRequest",
+    "PlanProjectReleaseStartEnvironment",
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
+    "PlanUpgrade",
+    "PlanUpgradeCurrency",
+    "PlanUpgradePlan",
     "PlanWorkload",
     "PlanWorkloadAccess",
     "PlanWorkloadAction",
@@ -15399,6 +15613,7 @@ __all__ = (
     "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesDeliveryIssue",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresDatabaseTask",
@@ -15938,6 +16153,7 @@ __all__ = (
     "ProjectEnvironmentCloneResourceResponse",
     "ProjectEnvironmentCloneResourceResponseStatus",
     "ProjectEnvironmentCloneResponse",
+    "ProjectEnvironmentCloneResponseNotCopiedItem",
     "ProjectEnvironmentCloneResponseSharedResourcesItem",
     "ProjectEnvironmentConfigChange",
     "ProjectEnvironmentConfigChangeKind",
@@ -15946,6 +16162,8 @@ __all__ = (
     "ProjectEnvironmentConfigResponseValues",
     "ProjectEnvironmentConfigVersion",
     "ProjectEnvironmentConfigVersionsResponse",
+    "ProjectEnvironmentDeletionPlan",
+    "ProjectEnvironmentDeletionResource",
     "ProjectEnvironmentDiffResponse",
     "ProjectEnvironmentDomainDiffResponse",
     "ProjectEnvironmentDomainDiffResponseKind",
@@ -16192,6 +16410,9 @@ __all__ = (
     "ProjectReleaseStage",
     "ProjectReleaseStageMember",
     "ProjectReleaseStageStatus",
+    "ProjectReleaseStartApp",
+    "ProjectReleaseStartBlocker",
+    "ProjectReleaseStartPlan",
     "ProjectReleaseVerification",
     "ProjectReleaseVerificationActionsItem",
     "ProjectReleaseVerificationPercent",
@@ -16299,6 +16520,7 @@ __all__ = (
     "PushOutboundAIPromptVersionRequest",
     "PushOutboundAIPromptVersionRequestDefaults",
     "PushOutboundAIPromptVersionResponse",
+    "PutAIModelSupplierRequest",
     "PutAPIConsumerBillingPolicyRequest",
     "PutAPIConsumerSpendCapRequest",
     "PutAPIConsumerTrialRequest",
@@ -16374,7 +16596,6 @@ __all__ = (
     "QueueDeadLetterResponse",
     "QueueLeaseMessage",
     "QueueLeaseMessageHeaders",
-    "QueueLeaseMessagePayload",
     "QueueLeaseReceiptFailure",
     "QueueLeaseReceiptFailureReason",
     "QueueLeaseReceiptsRequest",
@@ -16384,8 +16605,6 @@ __all__ = (
     "QueuePeekMessage",
     "QueuePeekResponse",
     "QueueReceiveResponse",
-    "QueueReceiveResponsePayload",
-    "QueueReceiveResponseResult",
     "QueueReleaseRequirements",
     "QueueReleaseRequirementsAdditionalProperty",
     "QueueSendBatchMessage",
@@ -16531,6 +16750,7 @@ __all__ = (
     "RefundAccountInvoiceBody",
     "RegisterEventSchemaRequest",
     "RegisterEventSchemaResponse",
+    "RegisterInsightEventNamesRequest",
     "RegisterManagedRealtimePushDeviceResponse200",
     "RegisterScenarioTestRequest",
     "RegisterScenarioTestRequestActionEvidenceVersion",
@@ -16740,6 +16960,16 @@ __all__ = (
     "ReleaseGitHubWorkflowDelivery",
     "ReleaseNextAction",
     "ReleaseNextActionKind",
+    "ReleaseNotes",
+    "ReleaseNotesCommit",
+    "ReleaseNotesDelivery",
+    "ReleaseNotesDeliveryLast",
+    "ReleaseNotesDeliveryLastChannelState",
+    "ReleaseNotesDeliveryLastState",
+    "ReleaseNotesPullRequest",
+    "ReleaseNotesReadyWebhookPayload",
+    "ReleaseNotesSummary",
+    "ReleaseNotesSummaryState",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",
@@ -16794,6 +17024,9 @@ __all__ = (
     "ReleaseRecoveryValidationSetupWindowDays",
     "ReleaseRecoveryValidationTarget",
     "ReleaseRecoveryValidationWindowDays",
+    "ReleaseReport",
+    "ReleaseReportApp",
+    "ReleaseReportPeriod",
     "ReleaseRestorePoint",
     "ReleaseRetentionAssessment",
     "ReleaseRetentionAssessmentStatus",
@@ -17709,6 +17942,7 @@ __all__ = (
     "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
+    "SetReleaseNotesDeliveryRequest",
     "SetReleaseRecoveryFixRequest",
     "SetReleaseRecoveryFixRequestValidationWindowDays",
     "SetRouteHealthGateRequest",
@@ -17730,6 +17964,7 @@ __all__ = (
     "SetStoredWorkflowFailurePolicyRequest",
     "SetStoredWorkflowPublishPolicyRequest",
     "SetStoredWorkflowPublishPolicyRequestMode",
+    "SetVisualCheckRequest",
     "SetWorkflowRecoveryPolicyRequest",
     "SeverityCounts",
     "Sidecar",
@@ -17796,6 +18031,9 @@ __all__ = (
     "StartPostgresAppRehearsalRequest",
     "StartProjectBackupScheduleRecoveryRequest",
     "StartProjectEnvironmentBackupBatchRequest",
+    "StartProjectReleaseEnvironment",
+    "StartProjectReleaseRequest",
+    "StartProjectReleaseResponse",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StartupProbeFailure",
@@ -18160,6 +18398,10 @@ __all__ = (
     "UpdateAppRequestExecutionModeType3Type1",
     "UpdateAppRequestFunctionCallablesType0",
     "UpdateAppRequestFunctionInputSchemaType0",
+    "UpdateAppRequestIssueCapture",
+    "UpdateAppRequestMigrationCheckType1",
+    "UpdateAppRequestMigrationCheckType2Type1",
+    "UpdateAppRequestMigrationCheckType3Type1",
     "UpdateAppRequestPause",
     "UpdateAppRequestReleasePolicyType1",
     "UpdateAppRequestReleasePolicyType2Type1",
@@ -18276,6 +18518,12 @@ __all__ = (
     "ValidateStoredWorkflowResponse",
     "VerificationContract",
     "VerificationContractContract",
+    "VisualCheck",
+    "VisualCheckPage",
+    "VisualCheckPagePicturesItem",
+    "VisualCheckPageState",
+    "VisualCheckSettings",
+    "VisualCheckState",
     "Vulnerability",
     "VulnerabilitySeverity",
     "WakeTimelineApp",

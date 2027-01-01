@@ -76,16 +76,6 @@ func (h *Handler) CreateSuite(w http.ResponseWriter, r *http.Request, acct state
 		problem(w, http.StatusBadRequest, api.CodeValidation, p)
 		return
 	}
-	switch {
-	case req.Agent != "" && h.SuiteAgent == nil:
-		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable",
-			"Suites cannot run a hosted agent on this control-plane host; give a run command")
-		return
-	case req.Agent == "" && h.SuiteCheckpoint == nil:
-		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_checkpoints_unavailable",
-			"Suites cannot start sandbox sessions on this control-plane host; give a hosted agent")
-		return
-	}
 	if p := h.suiteTargets(r, acct, req); p != nil {
 		api.WriteProblem(w, p)
 		return
@@ -97,8 +87,18 @@ func (h *Handler) CreateSuite(w http.ResponseWriter, r *http.Request, acct state
 	httpkit.WriteJSON(w, http.StatusAccepted, suite)
 }
 
-// suiteTargets checks the checkpoint and the hosted agent a request names.
+// suiteTargets checks that this host can run the suite, and the checkpoint or
+// the hosted agent it names.
 func (h *Handler) suiteTargets(r *http.Request, acct state.Account, req api.AgentContextSuiteRequest) *api.Problem {
+	unavailable := func(code, detail string) *api.Problem {
+		return api.NewProblem(http.StatusUnprocessableEntity, code, http.StatusText(http.StatusUnprocessableEntity), detail)
+	}
+	switch {
+	case req.Agent != "" && h.SuiteAgent == nil:
+		return unavailable("agent_context_suite_agent_unavailable", "Suites cannot run a hosted agent on this control-plane host; give a run command")
+	case req.Agent == "" && h.SuiteCheckpoint == nil:
+		return unavailable("agent_context_suite_checkpoints_unavailable", "Suites cannot start sandbox sessions on this control-plane host; give a hosted agent")
+	}
 	if req.Agent != "" {
 		return h.SuiteAgent(r, acct, req.Agent)
 	}

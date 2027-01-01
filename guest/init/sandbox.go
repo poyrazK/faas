@@ -182,6 +182,8 @@ type sandboxServer struct {
 	ops      chan struct{}
 	now      func() time.Time
 	log      *slog.Logger
+	// private is the session's private access (ADR-20261223130000).
+	private privateAccess
 	// templateStarted is set once a template's commands ran, at boot or by
 	// template_start, so they never run twice.
 	templateStarted atomic.Bool
@@ -190,6 +192,8 @@ type sandboxServer struct {
 	// syncCache keeps workspace sync's file hashes between manifests
 	// (ADR-20261218140941).
 	syncCache *wsync.MemoryCache
+	// namedVolumes are the volumes the session attached at boot.
+	namedVolumes []namedVolume
 	// chunkIndex finds chunks inside workspace files for chunked transfers.
 	chunkIndex *wsync.ChunkIndex
 	// searches bounds concurrent directory walks and their read buffers.
@@ -223,6 +227,9 @@ type sandboxServer struct {
 	// docker is the session's Docker Engine, which docker_start starts
 	// (ADR-20261207161113 §3).
 	docker *dockerEngine
+	// captureClock answers when the restored capture was taken, for a
+	// fork's record of its workspace.
+	captureClock func() (time.Time, bool)
 }
 
 func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, log *slog.Logger) *sandboxServer {
@@ -231,7 +238,7 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 	}
 	s := &sandboxServer{workspace: workspace, home: home, profileArea: sandboxBrowserProfileArea, recordingArea: sandboxBrowserRecordingArea,
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
-		now: time.Now, log: log, startLog: sandboxStartLog,
+		now: time.Now, captureClock: captureClock, log: log, startLog: sandboxStartLog,
 		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine(),
 		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries), chunkIndex: wsync.NewChunkIndex(sandboxChunkIndexEntries)}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
@@ -309,17 +316,21 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpSessionEnv:
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
-		return s.forked(req.ForkedFrom), nil
+		return s.forked(req.ForkedFrom), nil //nolint:contextcheck // recording the fork point outlives the request
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpEgressTrust:
 		return s.egressTrust(req)
+	case sandboxproto.OpPrivateStart:
+		return s.privateStart(req) //nolint:contextcheck // the relay outlives the request
 	case sandboxproto.OpDockerStart:
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpSessionState:
 		return s.sessionState(), nil
 	case sandboxproto.OpFsUsage:
 		return sandboxFsUsage(sandboxWorkspace)
+	case sandboxproto.OpAwakeWait:
+		return s.commands.awakeWait(ctx, time.Duration(req.WaitMillis)*time.Millisecond, call.Inbound())
 	case sandboxproto.OpSync:
 		syscall.Sync()
 		return sandboxproto.SyncResult{Synced: true}, nil

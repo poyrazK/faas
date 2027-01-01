@@ -263,6 +263,196 @@ func TestBrokerBatchCarriesTheRestAndDeadLettersOversizedRecords(t *testing.T) {
 	}
 }
 
+// adr: 20261231100000 — a record the filter cannot decide was acknowledged
+// and lost. It is now dead-lettered with its payload, a definite mismatch is
+// still acknowledged, and a payload that is not JSON is recorded without it.
+func TestBrokerFilterDeadLettersUndecidedRecords(t *testing.T) {
+	record := func(item, payload string) sched.SourceRecord {
+		return sched.SourceRecord{ItemIdentifier: item, StableIdentifier: item, Payload: []byte(payload)}
+	}
+	for _, tc := range []struct {
+		name, filter string
+		want         []string
+		dispatched   [][]string
+	}{
+		{"clause that fails", `{"payload":[{"op":"eq","path":"$.keep","value":true},{"op":"eq","path":"$.a[*]","value":1}]}`,
+			[]string{"ack drop", "nack poison_record keep", "nack poison_record text"}, nil},
+		{"filter that does not decode", `{"payload":"nonsense"}`,
+			[]string{"nack poison_record drop", "nack poison_record keep", "nack poison_record text"}, nil},
+		{"payload that is not JSON", `{"payload":[{"op":"eq","path":"$.keep","value":true}]}`,
+			[]string{"ack drop", "ack keep", "nack poison_record text"}, [][]string{{"keep"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broker := newScriptedBroker(record("keep", `{"keep":true}`), record("drop", `{"keep":false}`), record("text", `plain text`))
+			f := newDeliveryFixture(t, broker, 10, 1<<20)
+			f.trigger.FilterCriteria = []byte(tc.filter)
+			f.dispatch(t)
+			if got := f.dispatched(); !slices.EqualFunc(got, tc.dispatched, slices.Equal[[]string]) {
+				t.Fatalf("dispatched = %v, want %v", got, tc.dispatched)
+			}
+			if got := broker.takeCalls(); !slices.Equal(got, tc.want) {
+				t.Fatalf("broker calls = %q, want %q", got, tc.want)
+			}
+			states := f.states(t, "keep", "text")
+			for _, call := range tc.want {
+				item, dead := strings.CutPrefix(call, "nack poison_record ")
+				if row, stored := states[item]; dead && stored && (row.State != "dead_letter" || row.DeadLetterReason != sched.TriggerReasonPoisonRecord) {
+					t.Fatalf("record %s = %+v, want a poison_record dead letter", item, row)
+				}
+			}
+			rows, err := f.store.ListTriggerRecordsForTrigger(context.Background(), f.trigger.ID.String(), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				switch row.ItemIdentifier {
+				case "keep":
+					if string(row.Payload) != `{"keep":true}` {
+						t.Fatalf("record keep lost its payload: %s", row.Payload)
+					}
+				case "text":
+					if string(row.Payload) != `"cGxhaW4gdGV4dA=="` || !strings.Contains(string(row.Metadata), `"payload_encoding":"base64"`) {
+						t.Fatalf("record text stored payload %s metadata %s", row.Payload, row.Metadata)
+					}
+				}
+			}
+		})
+	}
+}
+
+// adr: 20261231180000 — a record its broker no longer has goes on from
+// storage when it is stored, and is dead-lettered when it is not. Neither is
+// delivered as an empty one.
+func TestBrokerRecordsGoneFromTheBroker(t *testing.T) {
+	gone := func(item string) sched.SourceRecord {
+		return sched.SourceRecord{ItemIdentifier: item, StableIdentifier: item, Missing: true}
+	}
+	broker := newScriptedBroker(gone("stored"), gone("lost"), payloadRecord("here", 1))
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	f.seed(t, "stored", "retry", nil)
+	f.dispatch(t)
+	if got := broker.takeCalls(); !slices.Equal(got, []string{"ack here", "ack stored", "nack poison_record lost"}) {
+		t.Fatalf("broker calls = %q", got)
+	}
+	states := f.states(t, "stored", "lost", "here")
+	if states["stored"].State != "retry" || states["here"].State != "succeeded" ||
+		states["lost"].State != "dead_letter" || states["lost"].DeadLetterReason != sched.TriggerReasonPoisonRecord {
+		t.Fatalf("states = %+v", states)
+	}
+	if got := f.dispatched(); len(got) != 1 || !slices.Equal(got[0], []string{"here"}) {
+		t.Fatalf("dispatched = %v, want only the record the broker still has", got)
+	}
+	// The next tick of a real broker kind delivers it from storage
+	// (TestBrokerE2ERedisTrimmedRetryIsDeliveredFromStorage).
+	rows, err := f.store.ListTriggerRecordsForTrigger(context.Background(), f.trigger.ID.String(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.OperatorReplay != (row.ItemIdentifier == "stored") {
+			t.Fatalf("record %s from storage = %t", row.ItemIdentifier, row.OperatorReplay)
+		}
+	}
+}
+
+// adr: 20261231200000 — a record its broker never hands over again goes on
+// from storage once it is long overdue; one that is merely due does not.
+func TestOverdueBrokerRecordsGoOnFromStorage(t *testing.T) {
+	broker := newScriptedBroker()
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	sched.InstallPollerFactory(t, string(api.TriggerKindNATS), func(sqlc.Trigger) (sched.TriggerSource, error) { return broker, nil })
+	f.trigger.Kind = string(api.TriggerKindNATS)
+	ctx := context.Background()
+	for item, due := range map[string]time.Duration{"overdue": -10 * time.Minute, "due": -time.Second} {
+		id, err := f.store.InsertTriggerRecord(ctx, f.trigger.ID.String(), item, []byte(`{}`), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := f.store.ClaimTriggerRecordsByItems(ctx, f.trigger.ID.String(), []string{item})
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("claim %s = %+v, %v", item, claimed, err)
+		}
+		if err := f.store.RetryClaimedTriggerRecord(ctx, id, claimed[0].ClaimGeneration, "earlier failure", time.Now().Add(due)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.dispatch(t)
+	rows, err := f.store.ListTriggerRecordsForTrigger(ctx, f.trigger.ID.String(), 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("records = %d, %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.OperatorReplay != (row.ItemIdentifier == "overdue") {
+			t.Errorf("record %s from storage = %t", row.ItemIdentifier, row.OperatorReplay)
+		}
+	}
+}
+
+// adr: 20261231200000 — a record stored without its payload, whose dead
+// letter a restart cut short, is dead-lettered and not delivered as "{}".
+func TestStoredRecordWithoutPayloadIsDeadLettered(t *testing.T) {
+	for _, metadata := range []string{`{"payload_omitted_bytes":2000000}`, `{"payload_missing":true}`} {
+		t.Run(metadata, func(t *testing.T) {
+			broker := newScriptedBroker()
+			f := newDeliveryFixture(t, broker, 10, 1<<20)
+			sched.InstallPollerFactory(t, string(api.TriggerKindNATS), func(sqlc.Trigger) (sched.TriggerSource, error) { return broker, nil })
+			ctx := context.Background()
+			var err error
+			f.trigger, err = f.store.CreateTriggerIfUnderQuota(ctx, strings.ReplaceAll(f.trigger.AppID.String(), "-", ""), string(api.TriggerKindNATS), "stored", true,
+				[]byte(`{}`), "", 10, 1000, 5, 1<<20, "commit", api.MustLimitsFor(api.PlanScale))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := f.store.InsertTriggerRecord(ctx, f.trigger.ID.String(), "big", []byte(`{}`), nil, []byte(metadata))
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := f.store.ClaimTriggerRecordsByItems(ctx, f.trigger.ID.String(), []string{"big"})
+			if err != nil || len(claimed) != 1 {
+				t.Fatalf("claim = %+v, %v", claimed, err)
+			}
+			if err := f.store.RetryClaimedTriggerRecord(ctx, id, claimed[0].ClaimGeneration, "stopped", time.Now().Add(-10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			f.dispatch(t)
+			if got := f.dispatched(); len(got) != 0 {
+				t.Errorf("the app was sent %v", got)
+			}
+			rows, err := f.store.ListTriggerRecordsForTrigger(ctx, f.trigger.ID.String(), 10)
+			if err != nil || len(rows) != 1 || rows[0].State != "dead_letter" {
+				t.Fatalf("records = %+v, %v, want one dead letter", rows, err)
+			}
+		})
+	}
+}
+
+// adr: 20261231100000 — after a downgrade a broker trigger the plan no longer
+// includes kept consuming. It is not polled, and its health says why.
+func TestBrokerTriggerOffPlanIsNotPolled(t *testing.T) {
+	broker := newScriptedBroker(payloadRecord("a", 1))
+	f := newDeliveryFixture(t, broker, 10, 1<<20)
+	sched.InstallPollerFactory(t, string(api.TriggerKindKafka), func(sqlc.Trigger) (sched.TriggerSource, error) { return broker, nil })
+	f.trigger.Kind = string(api.TriggerKindKafka)
+	dispatchOn := func(plan api.Plan) {
+		t.Helper()
+		if err := f.loop.DispatchOneTrigger(context.Background(), f.trigger, f.store, func(string) api.Plan { return plan }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatchOn(api.PlanHobby)
+	if got := broker.takeCalls(); len(got) != 0 || len(f.dispatched()) != 0 {
+		t.Fatalf("a Hobby app consumed a Kafka record: %q", got)
+	}
+	health, err := f.store.TriggerConsumerHealth(context.Background(), f.trigger.ID.String())
+	if err != nil || !strings.Contains(health.LastError, "not available on the hobby plan") {
+		t.Fatalf("health = %+v, %v, want the plan as its error", health, err)
+	}
+	dispatchOn(api.PlanPro)
+	if got := broker.takeCalls(); !slices.Equal(got, []string{"ack a"}) {
+		t.Fatalf("after an upgrade the broker calls = %q, want the record delivered", got)
+	}
+}
+
 // A dead-lettered record was neither terminal nor claimable, so its
 // redelivery went back to the broker forever; a Kafka partition whose dead
 // letter waited for lower offsets stopped committing after a restart. Each

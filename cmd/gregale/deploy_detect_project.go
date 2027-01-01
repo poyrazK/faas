@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -101,4 +102,12 @@ func nestedServiceCount(root string) int {
 		}
 	}
 	return n
+}
+
+var errStaticOnlySource = errors.New("this folder holds only static files (index.html), and an app needs a server; add a Dockerfile, for example `FROM nginx:alpine` with `COPY . /usr/share/nginx/html`, or a package.json whose start script serves the folder, then deploy again")
+
+// staticOnlySource reports a folder with an index.html and nothing that names
+// how to run it (prod hunt r177).
+func staticOnlySource(dir string) bool {
+	return fileExists(filepath.Join(dir, "index.html")) && detectShape(dir) == shapeUnknown
 }

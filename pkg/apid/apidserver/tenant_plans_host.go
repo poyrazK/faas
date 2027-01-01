@@ -11,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // tenantPlansHost adapts *server to tenantplans.Host (ADR-982, ADR-1307).
@@ -71,6 +72,18 @@ func (h tenantPlansHost) Audit(ctx context.Context, event, accountID string, fie
 
 func (h tenantPlansHost) FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) ([]string, bool) {
 	return h.s.flagRulesNamingTenantPlan(ctx, accountID, plan, api.FlagsTenantPlanRenameListed)
+}
+
+func (h tenantPlansHost) IsSignupPlan(ctx context.Context, accountID, planID string) (bool, error) {
+	offers := agentOffersHost(h).Offers()
+	if offers == nil {
+		return false, nil
+	}
+	page, err := offers.PublicPage(ctx, accountID)
+	if errors.Is(err, agentstore.ErrPublicPageNotFound) {
+		return false, nil
+	}
+	return err == nil && page.SignupPlanID == planID, err
 }
 
 func (h tenantPlansHost) Released(accountID string) bool { return h.s.apiMonetizationFor(accountID) }

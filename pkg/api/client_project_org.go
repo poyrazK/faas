@@ -132,12 +132,24 @@ func (c *Client) orgRoute(method, path string) (string, error) {
 			"--org does not apply to personal API keys",
 			"organization keys have their own commands: gregale org key list|create|rotate|delete --org "+c.projectOrg)
 	}
+	if bare == agentPlanUpgradePath {
+		return "", ErrAgentOrganizationPlan(c.projectOrg)
+	}
 	if personalAccountOnly(method, bare) {
 		return "", NewProblem(http.StatusBadRequest, CodeUnsupportedByCLI,
 			"--org does not apply to this command",
 			"this command reads or changes your personal account, not the organization "+c.projectOrg+"; run it without --org")
 	}
 	return path, nil
+}
+
+// ErrAgentOrganizationPlan refuses an agent key's plan change under --org. An
+// agent upgrades only its person's own account (ADR-20261225143614 §2), so
+// dropping --org would buy the plan for the wrong one.
+func ErrAgentOrganizationPlan(org string) *Problem {
+	return NewProblem(http.StatusForbidden, CodeUnsupportedByCLI,
+		"An agent cannot change an organization's plan",
+		"only a person changes the plan of "+org+"; ask one of its owners or admins to run gregale --org "+org+" billing plan <plan>")
 }
 
 func under(path, prefix string) bool {

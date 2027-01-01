@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -201,7 +202,14 @@ func ReadRehearsalBody(r io.Reader) (RehearsalInput, error) {
 	return in, in.Validate()
 }
 
-type SnapshotExporter struct{ SourceURL, DumpBinary string }
+type SnapshotExporter struct {
+	SourceURL, DumpBinary string
+	// ExcludeTables are operator-chosen tables the snapshot leaves out, so a
+	// large unrelated table does not take the whole size limit.
+	ExcludeTables []string
+	// readSource replaces the source catalog lookup in tests.
+	readSource func(context.Context, *pgx.ConnConfig, []string) (snapshotSource, error)
+}
 
 func (x SnapshotExporter) Export(ctx context.Context, p Plan, checks string) (RehearsalInput, error) {
 	return x.ExportWithChecks(ctx, p, checks, nil)

@@ -783,3 +783,80 @@ func (c *Client) SaveReleaseRecoveryRetentionSnapshot(ctx context.Context, proje
 	err := c.do(ctx, http.MethodPut, analyticsQueryPath("/v1/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/release-reviews/"+url.PathEscape(review)+"/recoveries/"+url.PathEscape(recovery)+"/validation/retention/snapshot", query), req, &out)
 	return out, err
 }
+
+// ListOrgProjectDeploymentTrafficChanges calls GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/deployment-changes: list recent deploys a saved funnel can be compared around. app and deployment narrow the list; empty matches all.
+func (c *Client) ListOrgProjectDeploymentTrafficChanges(ctx context.Context, org string, project, environment, app, deployment string) (DeploymentTrafficChangeList, error) {
+	query := url.Values{}
+	if app != "" {
+		query.Set("app", app)
+	}
+	if deployment != "" {
+		query.Set("deployment", deployment)
+	}
+	var out DeploymentTrafficChangeList
+	err := c.do(ctx, http.MethodGet, analyticsQueryPath("/v1/orgs/"+url.PathEscape(org)+"/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/deployment-changes", query), nil, &out)
+	return out, err
+}
+
+// CompareOrgProjectFunnelDeployment calls GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}: compare the saved funnel before and after a deploy. Until the first day after it has had time to convert, only the pending result is set.
+func (c *Client) CompareOrgProjectFunnelDeployment(ctx context.Context, org string, project, environment, keyKey, change string, query url.Values) (*FunnelDeploymentComparisonPreview, *FunnelReleaseComparisonPending, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, http.MethodGet, analyticsQueryPath("/v1/orgs/"+url.PathEscape(org)+"/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/saved/"+url.PathEscape(keyKey)+"/deployment-comparison/"+url.PathEscape(change), query), nil, &raw); err != nil {
+		return nil, nil, err
+	}
+	return decodeFunnelDeployment(raw)
+}
+
+// SaveOrgProjectFunnelDeploymentComparison calls POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}: save the displayed comparison to Release reviews.
+func (c *Client) SaveOrgProjectFunnelDeploymentComparison(ctx context.Context, org string, project, environment, keyKey, change string, req SaveFunnelReleaseComparisonRequest) (AnalyticsReleaseReview, error) {
+	var out AnalyticsReleaseReview
+	err := c.do(ctx, http.MethodPost, "/v1/orgs/"+url.PathEscape(org)+"/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/saved/"+url.PathEscape(keyKey)+"/deployment-comparison/"+url.PathEscape(change), req, &out)
+	return out, err
+}
+
+// ListProjectDeploymentTrafficChanges calls GET /v1/projects/{slug}/environments/{environment}/insights/deployment-changes: list recent deploys a saved funnel can be compared around. app and deployment narrow the list; empty matches all.
+func (c *Client) ListProjectDeploymentTrafficChanges(ctx context.Context, project, environment, app, deployment string) (DeploymentTrafficChangeList, error) {
+	query := url.Values{}
+	if app != "" {
+		query.Set("app", app)
+	}
+	if deployment != "" {
+		query.Set("deployment", deployment)
+	}
+	var out DeploymentTrafficChangeList
+	err := c.do(ctx, http.MethodGet, analyticsQueryPath("/v1/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/deployment-changes", query), nil, &out)
+	return out, err
+}
+
+// CompareProjectFunnelDeployment calls GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}: compare the saved funnel before and after a deploy. Until the first day after it has had time to convert, only the pending result is set.
+func (c *Client) CompareProjectFunnelDeployment(ctx context.Context, project, environment, keyKey, change string, query url.Values) (*FunnelDeploymentComparisonPreview, *FunnelReleaseComparisonPending, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, http.MethodGet, analyticsQueryPath("/v1/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/saved/"+url.PathEscape(keyKey)+"/deployment-comparison/"+url.PathEscape(change), query), nil, &raw); err != nil {
+		return nil, nil, err
+	}
+	return decodeFunnelDeployment(raw)
+}
+
+// SaveProjectFunnelDeploymentComparison calls POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/deployment-comparison/{change}: save the displayed comparison to Release reviews.
+func (c *Client) SaveProjectFunnelDeploymentComparison(ctx context.Context, project, environment, keyKey, change string, req SaveFunnelReleaseComparisonRequest) (AnalyticsReleaseReview, error) {
+	var out AnalyticsReleaseReview
+	err := c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/environments/"+url.PathEscape(environment)+"/insights/saved/"+url.PathEscape(keyKey)+"/deployment-comparison/"+url.PathEscape(change), req, &out)
+	return out, err
+}
+
+// decodeFunnelDeployment tells a comparison from the 202 body, which only has
+// ready_at.
+func decodeFunnelDeployment(raw json.RawMessage) (*FunnelDeploymentComparisonPreview, *FunnelReleaseComparisonPending, error) {
+	var pending FunnelReleaseComparisonPending
+	if err := json.Unmarshal(raw, &pending); err != nil {
+		return nil, nil, err
+	}
+	if !pending.ReadyAt.IsZero() {
+		return nil, &pending, nil
+	}
+	var out FunnelDeploymentComparisonPreview
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, nil, err
+	}
+	return &out, nil, nil
+}

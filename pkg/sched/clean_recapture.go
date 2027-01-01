@@ -25,6 +25,9 @@ const (
 	// CleanRecaptureQueued: a park destroyed its instance instead of
 	// capturing it and queued a clean recapture.
 	CleanRecaptureQueued = "queued"
+	// CleanRecaptureHeld: as queued, but the app's after_restore hook keeps
+	// rejecting its restores, so the recapture waits (restore_hook_hold.go).
+	CleanRecaptureHeld = "held"
 	// CleanRecaptureRefreshed: the clean boot captured and parked.
 	CleanRecaptureRefreshed = "refreshed"
 	// CleanRecaptureDeferred: the node lacked headroom, or the app had a live
@@ -40,7 +43,7 @@ const (
 )
 
 var cleanRecaptureOutcomes = []string{
-	CleanRecaptureQueued, CleanRecaptureRefreshed, CleanRecaptureDeferred,
+	CleanRecaptureQueued, CleanRecaptureHeld, CleanRecaptureRefreshed, CleanRecaptureDeferred,
 	CleanRecaptureFailed, CleanRecaptureDropped,
 }
 
@@ -83,19 +86,22 @@ func (e *Engine) parkForCleanRecapture(ctx context.Context, ins state.Instance) 
 	e.ledger.Release(ins.ID)
 	e.transitionWithKind(ctx, ins.ID, ins.AppID, state.StateStopped, "park_clean_recapture", "init_snapshot_missing")
 	e.log.Info("sched: park: no init snapshot on node; queued a clean recapture instead of capturing a used instance",
-		"instance", ins.ID, "app", ins.AppID, "deployment", ins.DeploymentID, "node", ins.NodeID)
+		"instance", ins.ID, "app", ins.AppID, "deployment", ins.DeploymentID, "node", ins.NodeID, "held", e.restoreHooks.held(ins.DeploymentID, e.clock()))
 	e.cleanRecapture.RequestCleanRecapture(ins.AppID, ins.DeploymentID, ins.NodeID)
 	return nil
 }
 
-// cleanRecaptureRequest is one queued recapture, keyed by app and node.
+// cleanRecaptureRequest is one queued recapture, keyed by app, node and
+// deployment: in a traffic split each side has its own snapshot to remake.
 type cleanRecaptureRequest struct {
 	appID, deploymentID, nodeID string
 	attempts                    int
 	notBefore                   time.Time
 }
 
-func cleanRecaptureKey(appID, nodeID string) string { return appID + "\x00" + nodeID }
+func cleanRecaptureKey(appID, nodeID, deploymentID string) string {
+	return appID + "\x00" + nodeID + "\x00" + deploymentID
+}
 
 // cleanRecaptureBackoff is the wait before attempt n+1 after n failures.
 func cleanRecaptureBackoff(failures int) time.Duration {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -384,5 +385,23 @@ func TestOnDemandTLSWildcardMissRecoveryRespectsExactReservation(t *testing.T) {
 	}
 	if ok, decision := p.Decide(ctx, host); ok || decision != OnDemandTLSDenyUnverified {
 		t.Fatalf("pending exact reservation must still shadow wildcard = %v, %s", ok, decision)
+	}
+}
+
+// A sandbox's host on a preview domain is covered by the domain's wildcard
+// certificate and never draws one of its own, even below a verified wildcard
+// custom domain; other names below it are decided as before.
+func TestOnDemandTLSPolicyRefusesSandboxPreviewHosts(t *testing.T) {
+	covers := func(host string) bool { return strings.HasSuffix(host, ".preview.theirs.com") }
+	p := NewOnDemandTLSPolicy(state.NewMemStore(), "gregale.dev", prometheus.NewRegistry(), nil).RefuseSandboxPreviews(covers)
+	const label = "3000-0b8f6f0e-6f3e-4a53-9a53-0c8de3c0f7a1"
+	for host, want := range map[string]string{
+		label + ".preview.theirs.com": OnDemandTLSDenySandboxPreview,
+		"shop.preview.theirs.com":     OnDemandTLSDenyUnknown,
+		label + ".other.com":          OnDemandTLSDenyUnknown,
+	} {
+		if ok, got := p.Decide(t.Context(), host); ok || got != want {
+			t.Errorf("%s = %v %s, want %s", host, ok, got, want)
+		}
 	}
 }

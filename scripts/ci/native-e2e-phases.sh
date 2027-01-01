@@ -49,7 +49,7 @@ native_e2e_phase_files() {
     # Source -> builderd -> builder microVM -> OCI image. The most expensive
     # phase by far (a stalled build rides out its 10-minute budget), and the
     # one everything below depends on.
-    build) printf '%s\n' build_metal_test.go catalog_runtime_metal_test.go source_start_pin_metal_test.go binary_function_metal_test.go \
+    build) printf '%s\n' build_metal_test.go catalog_runtime_metal_test.go source_start_pin_metal_test.go binary_function_metal_test.go function_image_metal_test.go \
       dockerfile_healthcheck_metal_test.go deferred_cache_export_metal_test.go buildkit_seed_metal_test.go \
       elastic_builder_slots_metal_test.go reserved_builder_slots_metal_test.go ;;
     # Deploy and safe-release paths: image, canary progression, healthcheck,
@@ -65,6 +65,7 @@ native_e2e_phase_files() {
       project_progressive_concurrent_metal_test.go \
       project_rollback_retention_metal_test.go \
       project_release_secrets_metal_test.go \
+      project_release_start_metal_test.go \
       queue_push_parallel_metal_test.go \
       dev_loop_metal_test.go \
       dev_watch_metal_test.go \
@@ -278,7 +279,7 @@ native_e2e_assert_phase_partition() {
 # its selected tests are blocking independently of the full matrix's phases.
 # customer-http-operations-only derives every ordinary HTTP Operations scenario
 # (ADR-521); it is the native gate before a customer preview cohort opens.
-NATIVE_E2E_LANES=(smoke containers app-task-interactive-only dev-loop-only exclusive-operations-only managed-operation-only managed-redis-only storage-grants-only customer-job-operations-only customer-workflow-operations-only customer-http-operations-only project-worker-release-only project-progressive-release-only project-progressive-http-only project-concurrent-release-only project-rollback-retention-only project-release-secrets-only project-migration-contract-only project-migration-sql-only project-environment-promotion-only financial-system route-resource-peaks-only js-frameworks-free-only dockerfile-runner-base-only)
+NATIVE_E2E_LANES=(smoke containers app-task-interactive-only dev-loop-only exclusive-operations-only managed-operation-only managed-redis-only storage-grants-only customer-job-operations-only customer-workflow-operations-only customer-http-operations-only function-image-only project-worker-release-only project-progressive-release-only project-progressive-http-only project-concurrent-release-only project-rollback-retention-only project-release-secrets-only project-migration-contract-only project-migration-sql-only project-environment-promotion-only financial-system route-resource-peaks-only js-frameworks-free-only dockerfile-runner-base-only)
 
 # NATIVE_E2E_SMOKE_TESTS lists the smoke lane by NAME. Hand-picked on purpose
 # (see above); native_e2e_assert_lanes below fails if any name is not a real
@@ -349,6 +350,12 @@ native_e2e_lane_tests() {
       # ADR-20261124160000: Next.js standalone and Bun builds that fit the
       # Free plan, without the whole deploy phase.
       grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/js_framework_free_metal_test.go" "${root}/cmd/e2e/node_trace_real_apps_metal_test.go" |
+        sed -E 's/^func //; s/\($//' | sort -u
+      ;;
+    function-image-only)
+      # ADR-20261225170000: packages and commands declared in a function's code,
+      # from the builder VM to the running function, without the build phase.
+      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/function_image_metal_test.go" |
         sed -E 's/^func //; s/\($//' | sort -u
       ;;
     dockerfile-runner-base-only)

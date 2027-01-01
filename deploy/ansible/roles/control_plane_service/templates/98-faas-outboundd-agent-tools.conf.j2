@@ -1,5 +1,25 @@
 [Service]
+# ADR-20261027090010 §7: outboundd answers agent runs' model calls and serves
+# the capability gateway's tools. It follows schedd's agent runs, so a host
+# that starts runs also serves them; empty keeps agent_runs_enabled in the
+# operator-owned outboundd.toml.
+Environment=FAAS_OUTBOUNDD_AGENT_RUNS={{ (faas_schedd_agent_runs | default(false) | bool) | ternary('1', '') }}
 # ADR-20261027090016 amendment 4: the capability gateway's gregale_browse,
 # for agent runs whose version allows it. Each call is a browser sandbox
 # task, so it follows production browser sessions (faas_sandbox_browser).
 Environment=FAAS_OUTBOUND_AGENT_TOOL_BROWSE={{ (faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_agent_run_browse | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261027090016 amendment 6: keep large tool results out of the answers.
+Environment=FAAS_OUTBOUND_AGENT_LARGE_RESULTS={{ (faas_environment == 'production' and (faas_agent_large_results | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261027090017: the MCP servers a version names, and the sign-in worker.
+Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production' and (faas_agent_connections | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261231093237: the MCP servers a sandbox session was created with.
+Environment=FAAS_SANDBOX_MCP={{ (faas_environment == 'production' and (faas_sandbox_mcp | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261227160000: tools that the account's own code answers.
+Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}
+# ADR-20261224201500: facts runs learn, and the search over them.
+Environment=FAAS_OUTBOUND_AGENT_MEMORY={{ (faas_agent_memory | default(false) | bool) | ternary('1', '0') }}
+# ADR-20261222121500 amendment 8: a model grades a sample of finished runs.
+Environment=FAAS_OUTBOUND_AGENT_SCORING={{ (faas_agent_scoring | default(false) | bool) | ternary('1', '0') }}
+# ADR-20261222121500 amendment 6: web_fetch puts requests to the account's own
+# apps in the run's trace, and finds them by this domain.
+Environment=FAAS_APPS_DOMAIN={{ gatewayd_apps_domain | default('gregale.dev') }}

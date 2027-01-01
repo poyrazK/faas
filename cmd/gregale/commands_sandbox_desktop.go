@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	sandboxDesktopUsage         = "usage: gregale sandbox desktop <profiles|run|runs> [args]"
+	sandboxDesktopUsage         = "usage: gregale sandbox desktop <profiles|run|runs|batches|schedules> [args]"
 	sandboxDesktopProfilesUsage = "usage: gregale sandbox desktop profiles <list|rm> [args]"
 )
 
@@ -29,6 +29,10 @@ func cmdSandboxDesktop(args []string) int {
 		return cmdSandboxDesktopRun(args[1:])
 	case "runs":
 		return cmdSandboxDesktopRuns(args[1:])
+	case "batches":
+		return cmdSandboxDesktopBatches(args[1:])
+	case "schedules":
+		return cmdSandboxDesktopSchedules(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox desktop subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-desktop", parent, args[0])
@@ -74,8 +78,8 @@ func cmdSandboxDesktopProfileList(args []string) int {
 		if p.InUseBy != "" {
 			holder = p.InUseBy
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
-			p.LastUsedAt.Local().Format(time.DateOnly), holder)
+		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  deleted if unused %-10s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
+			p.LastUsedAt.Local().Format(time.DateOnly), profileExpiry(p), holder)
 	}
 	return 0
 }

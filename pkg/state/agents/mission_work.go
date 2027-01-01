@@ -27,6 +27,8 @@ const (
 	MissionWorkTask     = "task"
 	MissionWorkPipeline = "pipeline"
 	MissionWorkSandbox  = "sandbox"
+	// MissionWorkMarket is a paid call to a marketplace service.
+	MissionWorkMarket = "market"
 )
 
 // MissionWork is one tool call that may start mission work.
@@ -37,6 +39,10 @@ type MissionWork struct {
 	Kind     string
 	Queue    string // jobs only
 	Units    int
+	// MarketCallID names a marketplace call before it is made, and
+	// MaxMillicents is the most it can cost.
+	MarketCallID  string
+	MaxMillicents int64
 }
 
 // MissionWorkCancel is started work of an ended mission, with the identity
@@ -93,12 +99,13 @@ func (s *Store) ReserveMissionWork(ctx context.Context, w MissionWork, now time.
 		var r sqlc.AgentMissionWork
 		if prior.ID.Valid {
 			r, err = s.q.ReserveAgentMissionWorkAgain(ctx, tx, sqlc.ReserveAgentMissionWorkAgainParams{ID: prior.ID,
-				Units: int32(w.Units), CreatedAt: eventTime(now)})
+				Units: int32(w.Units), MaxMillicents: w.MaxMillicents, CreatedAt: eventTime(now)})
 		} else {
 			r, err = s.q.InsertAgentMissionWork(ctx, tx, sqlc.InsertAgentMissionWorkParams{MissionID: member.MissionID, Kind: w.Kind,
 				EndpointID: member.EndpointID, ThreadID: member.ThreadID, CallID: w.CallID, AppID: member.AppID, App: app.Slug,
 				Depth: member.Depth, Lineage: member.Lineage, Units: int32(w.Units), Queue: w.Queue, IssuedAt: eventTime(w.IssuedAt),
-				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision, CreatedAt: eventTime(now)})
+				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision, CreatedAt: eventTime(now),
+				MarketCallID: eventID(w.MarketCallID), MaxMillicents: w.MaxMillicents})
 		}
 		id = r.ID.String()
 		return err
@@ -129,6 +136,17 @@ func (s *Store) admitMissionWork(ctx context.Context, tx pgx.Tx, member sqlc.Age
 		r := refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
 		r.full = true
 		return r
+	}
+	// As a paid handoff: recorded spend plus every price reserved or charged
+	// and this one must fit the budget.
+	if w.MaxMillicents > 0 && m.BudgetCents > 0 {
+		priced, err := s.missionPriceMillicents(ctx, tx, m.ID, now)
+		if err != nil {
+			return err
+		}
+		if after := saturatingAdd(saturatingAdd(m.SpentMillicents, priced), w.MaxMillicents); after > m.BudgetCents*api.MillicentsPerCent {
+			return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(after/api.MillicentsPerCent))
+		}
 	}
 	// A worker that claims the job joins one level down.
 	if depth := int(member.Depth) + 1; w.Kind == MissionWorkJob && depth > int(m.MaxDepth) {

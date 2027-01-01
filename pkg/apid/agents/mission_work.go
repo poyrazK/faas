@@ -93,6 +93,8 @@ func missionWorkFor(inv rapInvocation) (kind string, units int, queue string) {
 		return agentstore.MissionWorkTask, 1, ""
 	case toolPipeline:
 		return agentstore.MissionWorkPipeline, 1, ""
+	case toolMarketCall:
+		return agentstore.MissionWorkMarket, 1, ""
 	case toolSandbox:
 		if args.Action == "open" || args.Action == "restore" || args.Action == "fork" {
 			return agentstore.MissionWorkSandbox, 1, ""
@@ -103,7 +105,7 @@ func missionWorkFor(inv rapInvocation) (kind string, units int, queue string) {
 
 // missionWorkHandle reserves the call's work against the thread's mission
 // and wraps the handler to settle it. A refusal becomes the tool result.
-func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv rapInvocation, handle toolHandler) (toolHandler, *api.Problem) {
+func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, handle toolHandler) (toolHandler, *api.Problem) {
 	store := h.missionWorkStore()
 	kind, units, queue := missionWorkFor(inv)
 	if store == nil || kind == "" || !inv.validToolCallIDs() {
@@ -111,8 +113,19 @@ func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv ra
 	}
 	owner := agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID,
 		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion}
+	most, call := int64(0), ""
+	if kind == agentstore.MissionWorkMarket {
+		var ok bool
+		var err error
+		if most, ok, err = h.marketMost(ctx, g, inv, caller); err != nil {
+			return nil, api.ErrCapacity("could not read the service's price")
+		} else if !ok {
+			return handle, nil // the tool refuses it, so nothing starts
+		}
+		call = marketCallID(g, inv)
+	}
 	id, err := store.ReserveMissionWork(ctx, agentstore.MissionWork{Owner: owner, IssuedAt: g.IssuedAt, CallID: inv.ID,
-		Kind: kind, Queue: queue, Units: units}, h.now())
+		Kind: kind, Queue: queue, Units: units, MarketCallID: call, MaxMillicents: most}, h.now())
 	var refusal *agentstore.MissionRefusal
 	switch {
 	case errors.As(err, &refusal):

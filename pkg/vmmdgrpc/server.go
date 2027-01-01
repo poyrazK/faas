@@ -284,6 +284,8 @@ type Server struct {
 	// hostCPU is the host CPU busy window Stats reports (ADR 20261030100950).
 	// The zero value is ready to use.
 	hostCPU hostCPUSampler
+	// executions counts the code runs a stopping vmmd waits for.
+	executions executionDrain
 	// sandboxRuns tracks the calls of each sandbox session VM RunSandbox
 	// keeps (ADR-20261027090013 §5), keyed by instance. The zero value is
 	// ready to use.
@@ -318,9 +320,16 @@ type Server struct {
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
 	sandboxVolumes *fcvm.SandboxVolumes
+	// namedBackupEvery is WithSandboxVolumeBackupEvery's.
+	namedBackupEvery time.Duration
 	// namedVolumeReads counts the VMs reading each materialised named
 	// volume version (ADR-20261209094558 §2.4).
-	namedVolumeReads     materialised
+	namedVolumeReads materialised
+	// volumeWrite holds a token while uploaded files are written into a
+	// volume: one at a time on a node.
+	volumeWrite chan struct{}
+	// captureCopies holds a token per CopySandboxCapture that runs.
+	captureCopies        chan struct{}
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -361,6 +370,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxDeadGuestKill ends the VM process of a session whose guest
+	// stopped answering (sandboxGuestMissed); off, vmmd only logs it.
+	sandboxDeadGuestKill bool
 	// sandboxStatsEvery is the session stats sampling interval;
 	// api.SandboxStatsSampleSec when zero. Tests shorten it.
 	sandboxStatsEvery time.Duration
@@ -508,7 +520,8 @@ func NewWithCPUAndNetAndActivity(vmm VmmdAPI, ops *wire.OpsMetrics, fcVer string
 		// never exported. Tests that don't assert metrics use this path.
 		ops = wire.NewOpsMetrics("vmmd_test")
 	}
-	s := &Server{vmm: vmm, ops: ops, fcVer: fcVer, log: log, cpuCache: cpu, netCache: net, activity: act, migrations: newMigrationTracker(), streamBridges: newStreamBridgeManager(log)}
+	s := &Server{vmm: vmm, ops: ops, fcVer: fcVer, log: log, cpuCache: cpu, netCache: net, activity: act, migrations: newMigrationTracker(), streamBridges: newStreamBridgeManager(log),
+		captureCopies: make(chan struct{}, api.SandboxCaptureCopiesMax)}
 	if j, ok := vmm.(instanceBridgeJournal); ok {
 		s.streamBridges.journal = j
 	}
@@ -1055,6 +1068,8 @@ func (s *Server) ReleaseJobStart(ctx context.Context, req *vmmdpb.ReleaseJobStar
 // disposable VM. Manager owns the final teardown, including netns, cgroup,
 // lease, and live-map cleanup, before this handler returns.
 func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecutionRequest) (*vmmdpb.ExecuteExecutionResponse, error) {
+	defer s.executions.begin()()
+	s.executions.settled(req.GetInstance())
 	const op = "ExecuteExecution"
 	start := time.Now()
 	executionVMM, ok := s.vmm.(ExecutionVMMAPI)
@@ -1086,10 +1101,16 @@ func (s *Server) ExecuteExecution(ctx context.Context, req *vmmdpb.ExecuteExecut
 	return executionResponseFromResult(wireReq.ExecutionID, result), nil
 }
 
-// RestoreExecution creates one fresh networkless execution VM. The request is
+// RestoreExecution creates one fresh execution VM, networkless unless the
+// request names hosts it may reach (ADR-20261224160000). The request is
 // payload-free; source and input are delivered only by ExecuteExecution after
 // this handler returns successfully.
 func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecutionRequest) (*vmmdpb.RestoreExecutionResponse, error) {
+	restored, refused := s.executions.admit(ctx)
+	if refused != nil {
+		return nil, refused
+	}
+	defer restored()
 	const op = "RestoreExecution"
 	start := time.Now()
 	executionVMM, ok := s.vmm.(ExecutionRestoreVMMAPI)
@@ -1117,11 +1138,13 @@ func (s *Server) RestoreExecution(ctx context.Context, req *vmmdpb.RestoreExecut
 			"Execution restore failed", "vmmd returned an empty instance")
 		return nil, grpcerr.ToStatus(err)
 	}
+	s.executions.ready(inst.Lease.Instance)
 	return &vmmdpb.RestoreExecutionResponse{
 		Instance:        inst.Lease.Instance,
 		LeaseUid:        int32(inst.Lease.UID),
 		Method:          wakeMethodFrom(inst.Method),
 		RequestedMethod: wakeMethodFrom(fcvm.PlanWake(wakeReq.Snapshot, s.fcVer)),
+		EgressApplied:   len(wakeReq.EgressAllow) > 0 && inst.Net.SandboxWeb,
 	}, nil
 }
 
@@ -1620,6 +1643,7 @@ func (s *Server) Destroy(ctx context.Context, req *vmmdpb.DestroyRequest) (*vmmd
 		s.ops.Observe(op, time.Since(start), err)
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
+	s.executions.settled(req.GetInstance())
 	s.forgetForwarding(ctx, req.GetInstance())
 	s.ForgetCPU(req.GetInstance())
 	s.ForgetNet(req.GetInstance())
@@ -1996,7 +2020,9 @@ func (s *Server) Ping(ctx context.Context, _ *vmmdpb.PingRequest) (*vmmdpb.PingR
 	const op = "Ping"
 	start := time.Now()
 	defer func() { s.ops.Observe(op, time.Since(start), nil) }()
+	_, appVolumes := s.appVolumes()
 	resp := &vmmdpb.PingResponse{
+		SupportsAppVolumes:                 appVolumes,
 		FcVersion:                          s.fcVer,
 		ServerTime:                         timestamppb.Now(),
 		SupportsSecretAliases:              true,
@@ -2719,6 +2745,9 @@ func toProblem(err error) *api.Problem {
 	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
 		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
 	}
+	if pe := (*fcvm.SandboxPrivateError)(nil); errors.As(err, &pe) {
+		return api.NewProblem(409, api.CodeSandboxPrivateUnavailable, "Private access unavailable", pe.Detail)
+	}
 	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
 		return api.NewProblem(503, api.CodeCapacity,
 			"Dedicated egress unavailable", "the node could not send the session from its dedicated egress address")
@@ -2742,6 +2771,10 @@ func toProblem(err error) *api.Problem {
 	if errors.Is(err, fcvm.ErrSandboxDiskLow) {
 		return api.NewProblem(503, api.CodeCapacity,
 			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
+	}
+	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Node volume disk full", "this node has no disk left to promise the session's volumes (sandbox_volume_node_budget_gb)")
 	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,

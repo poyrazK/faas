@@ -24,10 +24,12 @@ type sandboxCheckpointArgs struct {
 }
 
 type startSandboxCheckpointArgs struct {
-	Name   string            `json:"name" jsonschema:"Ready checkpoint name or ID"`
-	Count  int               `json:"count,omitempty" jsonschema:"Sessions to start, 1 (default) to the plan's SandboxForkMax; all or none start"`
-	Kind   string            `json:"kind,omitempty" jsonschema:"Kind of the sessions: ephemeral (default) or persistent"`
-	Labels map[string]string `json:"labels,omitempty" jsonschema:"Labels for the sessions; default the checkpoint's"`
+	Name string `json:"name" jsonschema:"Ready checkpoint name or ID"`
+	// Name is the checkpoint's, so the sessions' is SessionName.
+	SessionName string            `json:"session_name,omitempty" jsonschema:"Name of the session among the account's open ones; with count, name-1, name-2 and so on. A taken name starts none"`
+	Count       int               `json:"count,omitempty" jsonschema:"Sessions to start, 1 (default) to the plan's SandboxForkMax; all or none start"`
+	Kind        string            `json:"kind,omitempty" jsonschema:"Kind of the sessions: ephemeral (default) or persistent"`
+	Labels      map[string]string `json:"labels,omitempty" jsonschema:"Labels for the sessions; default the checkpoint's"`
 }
 
 type createSandboxVolumeArgs struct {
@@ -65,6 +67,13 @@ var sandboxSubCapability = map[string]string{
 	"gregale_list_sandbox_volume_versions": "sandbox-named-volumes",
 	"gregale_publish_sandbox_volume":       "sandbox-named-volumes",
 	"gregale_delete_sandbox_volume":        "sandbox-named-volumes",
+	"gregale_rollback_sandbox_volume":      "sandbox-named-volumes",
+	"gregale_list_sandbox_volume_files":    "sandbox-named-volumes",
+	"gregale_read_sandbox_volume_file":     "sandbox-named-volumes",
+	"gregale_write_sandbox_volume_file":    "sandbox-named-volumes",
+	"gregale_get_sandbox_volume_upload":    "sandbox-named-volumes",
+	"gregale_edit_sandbox_volume_files":    "sandbox-named-volumes",
+	"gregale_diff_sandbox_volume":          "sandbox-named-volumes",
 }
 
 func registerSandboxCheckpoints(s *mcp.Server, m *management) {
@@ -73,6 +82,7 @@ func registerSandboxCheckpoints(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_sandbox_volumes", "List this account's named sandbox volumes with size, current writer and stored bytes.", m.listSandboxVolumes)
 	register(s, m, "gregale_get_sandbox_volume", "Read one named sandbox volume: size, current writer session, newest stored version and stored bytes.", m.getSandboxVolume)
 	register(s, m, "gregale_list_sandbox_volume_versions", "List a named sandbox volume's stored versions, newest first. Pin one with a read-only attach in gregale_create_sandbox.", m.listSandboxVolumeVersions)
+	registerSandboxVolumeFiles(s, m)
 	registerTool(s, m, "gregale_create_sandbox_checkpoint", "Capture a running sandbox session's memory and disk once as a named checkpoint. It saves in the background: read it with gregale_get_sandbox_checkpoint until ready. It lives until deleted and bills for its stored GB-months.", false, m.createSandboxCheckpoint)
 	registerTool(s, m, "gregale_start_sandbox_checkpoint", "Start sessions from a ready sandbox checkpoint, each from its memory and disk. All or none start; each bills as a session.", false, m.startSandboxCheckpoint)
 	registerTool(s, m, "gregale_delete_sandbox_checkpoint", "Delete a sandbox checkpoint and its stored memory and disk. Sessions started from it keep running.", false, m.deleteSandboxCheckpoint)
@@ -117,7 +127,7 @@ func (m *management) startSandboxCheckpoint(ctx context.Context, a startSandboxC
 	if a.Kind != "" && a.Kind != api.SandboxKindEphemeral && a.Kind != api.SandboxKindPersistent {
 		return nil, invalid("invalid_argument", "kind must be ephemeral or persistent")
 	}
-	res, err := m.client.StartSandboxCheckpoint(ctx, a.Name, api.StartSandboxCheckpointRequest{Count: a.Count, Kind: a.Kind, Labels: a.Labels})
+	res, err := m.client.StartSandboxCheckpoint(ctx, a.Name, api.StartSandboxCheckpointRequest{Name: a.SessionName, Count: a.Count, Kind: a.Kind, Labels: a.Labels})
 	if err != nil {
 		return nil, err
 	}

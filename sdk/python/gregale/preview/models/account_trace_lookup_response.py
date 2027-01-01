@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.account_trace_agent_run import AccountTraceAgentRun
     from ..models.account_trace_invocation import AccountTraceInvocation
     from ..models.account_trace_lookup_error import AccountTraceLookupError
     from ..models.account_trace_match import AccountTraceMatch
@@ -33,6 +34,8 @@ class AccountTraceLookupResponse:
     logs_truncated: bool
     spans: list[DebugTelemetrySpan]
     spans_truncated: bool
+    agent_runs: list[AccountTraceAgentRun] | Unset = UNSET
+    """The hosted agent runs of the trace."""
     partial: bool | Unset = UNSET
     errors: list[AccountTraceLookupError] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -68,6 +71,13 @@ class AccountTraceLookupResponse:
 
         spans_truncated = self.spans_truncated
 
+        agent_runs: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.agent_runs, Unset):
+            agent_runs = []
+            for agent_runs_item_data in self.agent_runs:
+                agent_runs_item = agent_runs_item_data.to_dict()
+                agent_runs.append(agent_runs_item)
+
         partial = self.partial
 
         errors: list[dict[str, Any]] | Unset = UNSET
@@ -92,6 +102,8 @@ class AccountTraceLookupResponse:
                 "spans_truncated": spans_truncated,
             }
         )
+        if agent_runs is not UNSET:
+            field_dict["agent_runs"] = agent_runs
         if partial is not UNSET:
             field_dict["partial"] = partial
         if errors is not UNSET:
@@ -101,6 +113,7 @@ class AccountTraceLookupResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.account_trace_agent_run import AccountTraceAgentRun
         from ..models.account_trace_invocation import AccountTraceInvocation
         from ..models.account_trace_lookup_error import AccountTraceLookupError
         from ..models.account_trace_match import AccountTraceMatch
@@ -146,6 +159,15 @@ class AccountTraceLookupResponse:
 
         spans_truncated = d.pop("spans_truncated")
 
+        _agent_runs = d.pop("agent_runs", UNSET)
+        agent_runs: list[AccountTraceAgentRun] | Unset = UNSET
+        if _agent_runs is not UNSET:
+            agent_runs = []
+            for agent_runs_item_data in _agent_runs:
+                agent_runs_item = AccountTraceAgentRun.from_dict(agent_runs_item_data)
+
+                agent_runs.append(agent_runs_item)
+
         partial = d.pop("partial", UNSET)
 
         _errors = d.pop("errors", UNSET)
@@ -167,6 +189,7 @@ class AccountTraceLookupResponse:
             logs_truncated=logs_truncated,
             spans=spans,
             spans_truncated=spans_truncated,
+            agent_runs=agent_runs,
             partial=partial,
             errors=errors,
         )

@@ -20,7 +20,7 @@ import (
 
 const sandboxBrowserActUsage = "usage: gregale sandbox browser action run <sandbox-id> <kind> [--ref N | --selector CSS] [--url URL] " +
 	"[--text TEXT] [--submit] [--key KEY] [--direction up|down] [--value V]... [--path P]... [--wait-for C] [--wait-ms N] [--tab N] " +
-	"[--button left|middle|right] [--clicks N] [--to-ref N | --to-selector CSS] [--checked | --unchecked] [--reason R] [--screenshot FILE]"
+	"[--button left|middle|right] [--clicks N] [--to-ref N | --to-selector CSS] [--checked | --unchecked] [--reason R] [--name CREDENTIAL] [--screenshot FILE]"
 
 // sandboxBrowserActFlags are an action's fields as flags.
 type sandboxBrowserActFlags struct {
@@ -55,6 +55,7 @@ func newSandboxBrowserActFlagSet(f *sandboxBrowserActFlags) *flag.FlagSet {
 	fs.BoolVar(&f.checked, "checked", false, "check ticks the element")
 	fs.BoolVar(&f.unchecked, "unchecked", false, "check unticks the element")
 	fs.StringVar(&f.req.Reason, "reason", "", "request_help's reason: "+strings.Join(api.SandboxBrowserHelpReasons, ", "))
+	fs.StringVar(&f.req.Name, "name", "", "type_secret's typed credential, by name (sandbox session create --type-credential)")
 	fs.StringVar(&f.screenshot, "screenshot", "", "also capture the viewport and write the JPEG to this file")
 	return fs
 }
@@ -106,7 +107,7 @@ func (f *sandboxBrowserActFlags) request(kind string, fs *flag.FlagSet) (api.San
 	if !slices.Contains(api.SandboxBrowserActionKinds, kind) || kind == api.SandboxBrowserActionMCP || api.IsSandboxBrowserCaptureKind(kind) ||
 		api.IsSandboxBrowserStorageStateKind(kind) || kind == api.SandboxBrowserActionPDF || kind == api.SandboxBrowserActionExtract {
 		return req, "kind must be a page action: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, " +
-			"tab_open, tab_switch, tab_close, drag, check or request_help (gregale sandbox browser pdf generate, data extract and state import " +
+			"tab_open, tab_switch, tab_close, drag, check, request_help or type_secret (gregale sandbox browser pdf generate, data extract and state import " +
 			"have their own commands)"
 	}
 	if kind == api.SandboxBrowserActionRequestHelp {
@@ -115,6 +116,16 @@ func (f *sandboxBrowserActFlags) request(kind string, fs *flag.FlagSet) (api.San
 		}
 	} else if req.Reason != "" {
 		return req, "--reason goes with request_help"
+	}
+	if kind == api.SandboxBrowserActionTypeSecret {
+		if problem := api.ValidateSandboxBrowserTypeSecret(req.Name); problem != "" {
+			return req, problem
+		}
+		if req.Text != nil {
+			return req, "type_secret takes --name, never the value"
+		}
+	} else if req.Name != "" {
+		return req, "--name goes with type_secret"
 	}
 	return req, api.ValidateSandboxBrowserForm(kind, req.Ref, req.Button, req.WaitFor, req.SandboxBrowserForm)
 }

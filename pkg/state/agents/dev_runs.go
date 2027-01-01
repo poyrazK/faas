@@ -42,6 +42,8 @@ func (s *Store) AdmitDevRun(ctx context.Context, a Admission, target DeployTarge
 			}
 			target.AppID = released.AppID
 		}
+		// A dev run tries the agent once (ADR-20261224162000).
+		declared.Spec.Fanout = nil
 		if err := s.resolveNames(ctx, tx, target, &declared); err != nil {
 			return err
 		}
@@ -57,7 +59,7 @@ func (s *Store) AdmitDevRun(ctx context.Context, a Admission, target DeployTarge
 		if err := s.useDevSource(ctx, tx, &a); err != nil {
 			return err
 		}
-		id, err = s.admitVersion(ctx, tx, a, agent.ID, number)
+		id, err = s.admitVersion(ctx, tx, a, agent.ID, number, Offer{})
 		return err
 	})
 	if err != nil {
@@ -142,4 +144,20 @@ func (s *Store) SweepDevSources(ctx context.Context, accountID string, cutoff ti
 		}
 	}
 	return limit, nil
+}
+
+// RunInputUntrusted reports whether a run started with text an outsider may
+// have written, so that its replay does too.
+func (s *Store) RunInputUntrusted(ctx context.Context, accountID, id string) (bool, error) {
+	if !isUUID(id) {
+		return false, ErrNotFound
+	}
+	untrusted, err := s.q.AgentRunInputUntrusted(ctx, s.pool, sqlc.AgentRunInputUntrustedParams{RunID: id, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the run's input origin: %w", err)
+	}
+	return untrusted, nil
 }

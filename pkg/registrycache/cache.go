@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
@@ -220,6 +221,10 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, kind, ref, ok := parsePath(r.URL.Path)
 	if !ok {
 		registryError(w, http.StatusNotFound, "NAME_UNKNOWN", "the Docker Hub cache serves only manifests and blobs")
+		return
+	}
+	if kind == "manifests" && len(requestAccept(r)) > api.SandboxRegistryCacheAcceptMaxBytes {
+		registryError(w, http.StatusRequestHeaderFieldsTooLarge, "UNSUPPORTED", "the Accept header lists too many media types")
 		return
 	}
 	switch {

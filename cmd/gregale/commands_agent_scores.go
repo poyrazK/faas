@@ -1,0 +1,132 @@
+package main
+
+// `gregale agent score` (ADR-20261222121500 amendment 7): scores of a run,
+// from 0 to 1.
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"text/tabwriter"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const (
+	agentScoreUsage       = "usage: gregale agent score <list|set|delete> <run-id> [args]"
+	agentScoreListUsage   = "usage: gregale agent score list <run-id> [--json]"
+	agentScoreSetUsage    = "usage: gregale agent score set <run-id> --value 0..1 [--name NAME] [--comment TEXT] [--rater ID] [--json]"
+	agentScoreDeleteUsage = "usage: gregale agent score delete <run-id> --name NAME [--rater ID]"
+)
+
+func cmdAgentScore(args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case subList:
+			return cmdAgentScoreList(args[1:])
+		case "set":
+			return cmdAgentScoreSet(args[1:])
+		case "delete":
+			return cmdAgentScoreDelete(args[1:])
+		}
+	}
+	PrintUsage(os.Stderr, agentScoreUsage, "agents")
+	return 1
+}
+
+func cmdAgentScoreList(args []string) int {
+	fs := newFlagSet("agents score list", flag.ContinueOnError)
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" {
+		PrintUsage(os.Stderr, agentScoreListUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	scores, err := client.ListAgentRunScores(context.Background(), fs.Arg(0))
+	if err != nil {
+		return printErr("Could not read the run's scores", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(scores))
+	}
+	if len(scores.Items) == 0 {
+		_, _ = fmt.Fprintf(osStdout, "No scores. Give one: gregale agent score set %s --value 1\n", terminalSafe(fs.Arg(0)))
+		return 0
+	}
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tVALUE\tFROM\tRATER\tUPDATED\tCOMMENT")
+	for _, s := range scores.Items {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", terminalSafe(s.Name), scoreText(s.Value), terminalSafe(s.Source), terminalSafe(orDash(s.Rater)),
+			s.UpdatedAt.UTC().Format(time.RFC3339), terminalSafe(terminalSafeLine(orDash(s.Comment), 120)))
+	}
+	_ = tw.Flush()
+	return 0
+}
+
+func scoreText(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+
+func cmdAgentScoreSet(args []string) int {
+	fs := newFlagSet("agents score set", flag.ContinueOnError)
+	name := fs.String("name", api.AgentRunScoreNameDefault, "what the score is about")
+	value := fs.Float64("value", -1, "from 0, the worst, to 1")
+	comment := fs.String("comment", "", "why")
+	rater := fs.String("rater", "", "your own ID of who scores")
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" || *name == "" || !(*value >= 0 && *value <= 1) {
+		PrintUsage(os.Stderr, agentScoreSetUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	score, err := client.PutAgentRunScore(context.Background(), fs.Arg(0), *name, api.PutAgentRunScoreRequest{Value: value, Comment: *comment, Rater: *rater})
+	if err != nil {
+		return printErr("Could not score the run", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(score))
+	}
+	PrintOK(osStdout, "%s of the run is %s", terminalSafe(score.Name), scoreText(score.Value))
+	return 0
+}
+
+func cmdAgentScoreDelete(args []string) int {
+	fs := newFlagSet("agents score delete", flag.ContinueOnError)
+	name := fs.String("name", "", "the score's name")
+	rater := fs.String("rater", "", "only this rater's score")
+	if err := parseInterspersed(fs, args); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" || *name == "" {
+		PrintUsage(os.Stderr, agentScoreDeleteUsage, "agents")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	var only *string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "rater" {
+			only = rater
+		}
+	})
+	if err := client.DeleteAgentRunScore(context.Background(), fs.Arg(0), *name, only); err != nil {
+		return printErr("Could not delete the score", err)
+	}
+	if !jsonOutput {
+		PrintOK(osStdout, "Deleted the score %s", terminalSafe(*name))
+	}
+	return 0
+}

@@ -64,6 +64,15 @@ func (s *server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 			level = slog.LevelWarn
 		}
 		s.log.Log(r.Context(), level, "polar_webhook.unknown_customer", "customer_id", ev.CustomerID, "event_type", ev.Type.Name())
+		// A paid AI credit pack goes to the account its order names, or is
+		// recorded for an operator to refund.
+		if ev.AICreditPackCents > 0 {
+			if _, err := s.gregaleModels.ApplyBillingEvent(r.Context(), string(webhookdedupe.ProviderPolar), "", ev); err != nil {
+				s.log.Error("polar webhook AI credit failed", "event_id", logsanitize.Field(ev.EventID), "err", err)
+				api.WriteProblem(w, api.ErrCapacity("billing webhook temporarily unavailable"))
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -74,6 +83,20 @@ func (s *server) polarWebhook(w http.ResponseWriter, r *http.Request) {
 	if err := s.persistBillingInvoice(r.Context(), string(webhookdedupe.ProviderPolar), acct, ev.PlanID, ev.Invoice); err != nil {
 		s.log.Error("polar webhook invoice persistence failed", "event_id", logsanitize.Field(ev.EventID), "err", err)
 		api.WriteProblem(w, api.ErrCapacity("billing webhook temporarily unavailable"))
+		return
+	}
+	// An AI credit pack is a one-time purchase: it must not reach the
+	// subscription and dunning steps below. The credit ledger keys on the
+	// order or refund, so a redelivery changes nothing.
+	if done, err := s.gregaleModels.ApplyBillingEvent(r.Context(), string(webhookdedupe.ProviderPolar), acct.ID, ev); err != nil {
+		s.log.Error("polar webhook AI credit failed", "event_id", logsanitize.Field(ev.EventID), "err", err)
+		api.WriteProblem(w, api.ErrCapacity("billing webhook temporarily unavailable"))
+		return
+	} else if done {
+		if ev.Type == billing.EventPaymentSucceeded {
+			s.startPolarInvoicePDF(r.Context(), ev)
+		}
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	// An order carrying a credit discount draws it from the credits once,

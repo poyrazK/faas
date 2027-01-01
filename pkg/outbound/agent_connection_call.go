@@ -41,7 +41,7 @@ func (t *connectionTool) invoke(ctx context.Context, run AgentRunIdentity, targe
 	case got.callErr != nil:
 		return t.callFailure(got.callErr, got.sent, target), nil, true
 	case got.result.NeedsInput():
-		return t.Name() + ": the server asked for input, which a run cannot give; the call did not finish", nil, true
+		return t.Name() + ": the server asked for input, which cannot be given here; the call did not finish", nil, true
 	}
 	text, image := connectionResult(got.result, target.authorization)
 	return text, image, got.result.IsError
@@ -101,14 +101,15 @@ func (t *connectionTool) callFailure(err error, sent connectionExchange, target 
 // server's answer and are not one, so the call may have happened.
 func clientErrorCode(code int64) bool { return code >= -32005 && code <= -32003 }
 
-// clientContext keeps a request's deadline, cancellation and approval, and
-// hides its other values. The MCP library keeps the protocol version of
+// clientContext keeps a request's deadline, cancellation, approval and tool
+// call, and hides its other values. The MCP library keeps the protocol version of
 // the run's request there, and its client would send that version to the
 // seller's server in place of the one it negotiates.
 type clientContext struct{ context.Context }
 
 func (c clientContext) Value(key any) any {
-	if _, ok := key.(runToolApprovalKey); ok {
+	switch key.(type) {
+	case runToolApprovalKey, toolCallKey:
 		return c.Context.Value(key)
 	}
 	return nil
@@ -301,12 +302,19 @@ func (t *connectionTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		return &http.Response{StatusCode: http.StatusMethodNotAllowed, Status: "405 Method Not Allowed", Proto: "HTTP/1.1",
 			ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 	}
-	req = req.Clone(req.Context())
+	ctx := req.Context()
+	req = req.Clone(ctx)
 	req.Header.Set("Authorization", t.target.authorization)
 	req.Header.Del(api.AgentConnectionRunHeader)
 	req.Header.Del(api.AgentConnectionTenantHeader)
-	// Only the seller's own server learns whose run it is.
-	if t.target.grant == nil {
+	req.Header.Del(api.SandboxMCPSandboxHeader)
+	// Only the seller's own server learns whose run or session it is.
+	switch {
+	case t.target.grant != nil:
+	case t.run.SandboxID != "":
+		req.Header.Set(api.SandboxMCPSandboxHeader, t.run.SandboxID)
+	default:
+		setRunTrace(ctx, req.Header, t.run)
 		req.Header.Set(api.AgentConnectionRunHeader, t.run.RunID)
 	}
 	if t.target.grant == nil && t.run.TenantID != "" {

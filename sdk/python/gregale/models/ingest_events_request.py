@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -22,6 +23,9 @@ class IngestEventsRequest:
 
     events: list[IngestEvent]
     """1 to 100 events, or none when the batch carries only identities or profiles."""
+    sent_at: datetime.datetime | Unset = UNSET
+    """The sender's clock when it sent this batch. When it is more than a minute off, the events' `at` times are
+    corrected by the difference, so a device with a wrong clock does not lose its events."""
     identities: list[AnalyticsIdentify] | Unset = UNSET
     """Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as
     its user's."""
@@ -34,6 +38,10 @@ class IngestEventsRequest:
         for events_item_data in self.events:
             events_item = events_item_data.to_dict()
             events.append(events_item)
+
+        sent_at: str | Unset = UNSET
+        if not isinstance(self.sent_at, Unset):
+            sent_at = self.sent_at.isoformat()
 
         identities: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.identities, Unset):
@@ -56,6 +64,8 @@ class IngestEventsRequest:
                 "events": events,
             }
         )
+        if sent_at is not UNSET:
+            field_dict["sent_at"] = sent_at
         if identities is not UNSET:
             field_dict["identities"] = identities
         if profiles is not UNSET:
@@ -77,6 +87,13 @@ class IngestEventsRequest:
 
             events.append(events_item)
 
+        _sent_at = d.pop("sent_at", UNSET)
+        sent_at: datetime.datetime | Unset
+        if isinstance(_sent_at, Unset):
+            sent_at = UNSET
+        else:
+            sent_at = datetime.datetime.fromisoformat(_sent_at)
+
         _identities = d.pop("identities", UNSET)
         identities: list[AnalyticsIdentify] | Unset = UNSET
         if _identities is not UNSET:
@@ -97,6 +114,7 @@ class IngestEventsRequest:
 
         ingest_events_request = cls(
             events=events,
+            sent_at=sent_at,
             identities=identities,
             profiles=profiles,
         )

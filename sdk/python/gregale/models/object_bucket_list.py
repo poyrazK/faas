@@ -29,6 +29,8 @@ class ObjectBucketList:
     default_region: str
     max_upload_bytes: int
     max_buckets_per_app: int
+    default_scope: str | Unset = UNSET
+    """Environment of a bucket created without one. It is production for an app in a production release."""
     max_single_put_bytes: int | Unset = UNSET
     """Largest single PUT accepted by the configured upload profile."""
     max_part_bytes: int | Unset = UNSET
@@ -55,6 +57,8 @@ class ObjectBucketList:
 
         max_buckets_per_app = self.max_buckets_per_app
 
+        default_scope = self.default_scope
+
         max_single_put_bytes = self.max_single_put_bytes
 
         max_part_bytes = self.max_part_bytes
@@ -77,6 +81,8 @@ class ObjectBucketList:
                 "max_buckets_per_app": max_buckets_per_app,
             }
         )
+        if default_scope is not UNSET:
+            field_dict["default_scope"] = default_scope
         if max_single_put_bytes is not UNSET:
             field_dict["max_single_put_bytes"] = max_single_put_bytes
         if max_part_bytes is not UNSET:
@@ -110,6 +116,8 @@ class ObjectBucketList:
 
         max_buckets_per_app = d.pop("max_buckets_per_app")
 
+        default_scope = d.pop("default_scope", UNSET)
+
         max_single_put_bytes = d.pop("max_single_put_bytes", UNSET)
 
         max_part_bytes = d.pop("max_part_bytes", UNSET)
@@ -130,6 +138,7 @@ class ObjectBucketList:
             default_region=default_region,
             max_upload_bytes=max_upload_bytes,
             max_buckets_per_app=max_buckets_per_app,
+            default_scope=default_scope,
             max_single_put_bytes=max_single_put_bytes,
             max_part_bytes=max_part_bytes,
             transfer_timeout_seconds=transfer_timeout_seconds,

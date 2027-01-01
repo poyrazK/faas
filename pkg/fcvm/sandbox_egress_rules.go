@@ -66,7 +66,7 @@ func sandboxRuleSets(allow, deny []string, denySet netns.DenySet) ([]netns.Sandb
 			continue
 		}
 		for _, p := range r.Ports() {
-			ranges = append(ranges, netns.SandboxEgressRuleRange{Prefix: r.Prefix, Port: p})
+			ranges = append(ranges, netns.SandboxEgressRuleRange{Prefix: r.Prefix, Port: p, UDP: r.UDP})
 		}
 	}
 	for _, s := range deny {
@@ -160,10 +160,11 @@ func rulePairList(pairs map[databaseEgressKey]time.Time) []netns.SandboxRulePair
 }
 
 // rangeCut is a range whose open flows a live update cuts: on port, or on
-// every port when port is 0.
+// every port when port is 0. A port is a TCP one unless udp is set.
 type rangeCut struct {
 	prefix netip.Prefix
 	port   uint16
+	udp    bool
 }
 
 // sandboxRangeCuts lists what an update from the old sets to the new ones
@@ -174,25 +175,25 @@ func sandboxRangeCuts(oldRanges, newRanges []netns.SandboxEgressRuleRange, oldDe
 	for _, o := range oldRanges {
 		held := false
 		for _, n := range newRanges {
-			if n.Port == o.Port && n.Prefix.Bits() <= o.Prefix.Bits() && n.Prefix.Contains(o.Prefix.Addr()) {
+			if n.Port == o.Port && n.UDP == o.UDP && n.Prefix.Bits() <= o.Prefix.Bits() && n.Prefix.Contains(o.Prefix.Addr()) {
 				held = true
 				break
 			}
 		}
 		if !held {
-			cuts = append(cuts, rangeCut{o.Prefix, o.Port})
+			cuts = append(cuts, rangeCut{o.Prefix, o.Port, o.UDP})
 		}
 	}
 	for _, d := range newDeny {
 		if !slices.Contains(oldDeny, d) {
-			cuts = append(cuts, rangeCut{d, 0})
+			cuts = append(cuts, rangeCut{prefix: d})
 		}
 	}
 	return cuts
 }
 
 // cutConntrackRange deletes the VM namespace's conntrack entries to a
-// range, on one TCP port or on every port, as cutConntrackFlows does for an
+// range, on one TCP or UDP port or on every port, as cutConntrackFlows does for an
 // address.
 func (m *Manager) cutConntrackRange(ctx context.Context, namespace string, c rangeCut) error {
 	family := "ipv4"
@@ -206,7 +207,11 @@ func (m *Manager) cutConntrackRange(ctx context.Context, namespace string, c ran
 	}
 	filter := []string{"-f", family, "-d", c.prefix.Addr().String(), "--mask-dst", maskAddr.String()}
 	if c.port != 0 {
-		filter = append(filter, "-p", "tcp", "--dport", strconv.Itoa(int(c.port)))
+		protocol := "tcp"
+		if c.udp {
+			protocol = "udp"
+		}
+		filter = append(filter, "-p", protocol, "--dport", strconv.Itoa(int(c.port)))
 	}
 	return m.cutConntrack(ctx, namespace, filter)
 }

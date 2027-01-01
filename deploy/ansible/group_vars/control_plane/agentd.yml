@@ -10,7 +10,35 @@ faas_agentd_managed: "{{ (faas_environment | default('')) == 'production' }}"
 # Peer authentication: the faas OS user maps to faas_shared (pg_ident), so
 # the URL carries no secret.
 faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
-faas_agentd_concurrency: 4
+# Agent runs at once for the whole platform; no account may take the last one.
+# It was 4, so a Scale account ran 3 at once although its plan allows 20
+# (AgentRunConcurrentPerAccount). Node admission still decides what fits.
+faas_agentd_concurrency: 150
+# ADR-20261224190100: one turn to fix a result its schema refuses, and pull
+# requests with a run's changes. On since every agent node runs rc.423. Before
+# a node goes back to a release without #9367, turn it off: its guest refuses
+# the request fields and those runs fail.
+faas_agentd_run_results: true
+# ADR-20261224213000: a conversation's next turn gets the files of the last
+# one. On since every agent node runs rc.423. Conversations need no other
+# switch; agent versions with keep_workspace also need the
+# agent_run_workspaces platform flag. Turning it off fails one turn of every
+# conversation that holds files; the next goes on from the transcript.
+faas_agentd_run_workspaces: true
+# ADR-20261224211500: agent versions with checkpoints can be taken back to a
+# model call, for accounts with the agent_run_checkpoints platform flag. Every
+# node runs rc.425. Turn it off for a release that adds a field to the guest's
+# request, until every node has its guest, and before a node goes back to a
+# release without #9532: an older guest refuses the request and the run fails.
+faas_agentd_run_checkpoints: true
+# ADR-20261027090010 amendment 2: a run that did not succeed keeps what it left
+# in output/. On since 2026-12-26 under the same condition as above, and off
+# again before a node goes back to a release without #9333.
+faas_agentd_partial_outputs: true
+# ADR-20261225190100: a stopping agentd hands its runs to the next one. On
+# since 2026-12-26; schedd runs rc.423. Before schedd goes back to a release
+# without #9425, turn it off, or a stopping agentd waits 10 s and loses them.
+faas_agentd_run_handover: true
 faas_agentd_sandboxes: true
 faas_agentd_sandbox_concurrency: 500
 faas_agentd_sandbox_workspaces: true

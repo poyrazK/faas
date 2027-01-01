@@ -80,6 +80,7 @@
       "acceptance_test": "pkg/apid/agentcontexts/handler_test.go::TestHandlerLifecycle",
       "parent": "agents",
       "routes": [
+        "/v1/agent-context-agent-bindings",
         "/v1/agent-context-bindings",
         "/v1/agent-context-needs",
         "/v1/agent-context-packages",
@@ -91,8 +92,100 @@
         "agent-contexts"
       ],
       "consumers": [
+        "githubd",
         "outboundd"
       ]
+    },
+    {
+      "id": "agent-conversations",
+      "name": "Agent conversations",
+      "category": "runtime",
+      "description": "Talk with a hosted agent over many messages, with live text, saved replies and browser access to one conversation.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224213000-agent-conversations",
+      "acceptance_test": "pkg/state/agents/conversations_test.go::TestConversationTurns",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-chat",
+        "/v1/agent-conversations",
+        "/v1/agents/{}/conversations"
+      ]
+    },
+    {
+      "id": "agent-insights",
+      "name": "Agent failure explanations",
+      "category": "runtime",
+      "description": "Ask a hosted agent run to explain why an agent's runs keep failing the same way, suggest a better prompt, test it on past runs, and open a draft pull request with it.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224201600-agent-failure-insights",
+      "acceptance_test": "pkg/apid/apidserver/agent_failure_explanations_test.go::TestFailureExplanationsNeedTheirCapability",
+      "parent": "agents",
+      "routes": [
+        "/v1/agents/{}/failures/{}/explanations",
+        "/v1/agents/{}/failures/{}/fixes",
+        "/v1/agents/{}/fixes",
+        "/v1/agents/{}/fixes/{}",
+        "/v1/agents/{}/fixes/{}/apply"
+      ],
+      "cli": [
+        "agents failures-explain",
+        "agents failures-explanations",
+        "agents failures-fix",
+        "agents failures-fixes",
+        "agents failures-fix-apply"
+      ]
+    },
+    {
+      "id": "agent-offers",
+      "name": "Agent offers",
+      "category": "runtime",
+      "description": "Offer a hosted agent to your own customers at a price per successful run, include runs in their plans, and bill them on their statements.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261222164500-agents-sold-to-customers",
+      "acceptance_test": "pkg/state/agent_charges_test.go::TestPgAgentRunCharges",
+      "parent": "agents",
+      "routes": [
+        "/v1/agent-offers",
+        "/v1/account/platform-tenant-plans/{}/agents",
+        "/v1/account/platform-tenants/{}/agent-charges",
+        "/v1/account/platform-tenants/{}/agent-model-keys",
+        "/v1/platform-tenant-self/agent-model-keys",
+        "/v1/account/agent-charge-disputes",
+        "/v1/account/agent-customer-settings",
+        "/v1/account/platform-tenants/{}/agent-settings",
+        "/v1/platform-tenant-self/agents",
+        "/v1/platform-tenant-self/agent-usage",
+        "/v1/platform-tenant-self/agent-runs",
+        "/v1/platform-tenant-self/agent-schedules",
+        "/v1/platform-tenant-self/agent-conversations",
+        "/v1/platform-tenant-self/agent-webhook",
+        "/v1/account/platform-tenants/{}/agent-schedules",
+        "/v1/account/agent-page",
+        "/v1/account/agent-signups",
+        "/v1/account/agent-widget",
+        "/v1/account/platform-tenants/{}/agent-standing",
+        "/v1/account/platform-tenants/{}/agents-link",
+        "/v1/customer-agents",
+        "=/v1/customer-agents.js",
+        "=/v1/customer-agents.css"
+      ],
+      "cli": [
+        "agents offers"
+      ]
+    },
+    {
+      "id": "agent-outcome-checks",
+      "name": "Agent outcome checks",
+      "category": "runtime",
+      "description": "Declare what must be true after an agent's run, and let Gregale check it before the run succeeds or delivers.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225110748-agent-outcome-checks",
+      "acceptance_test": "pkg/state/agents/outcome_checks_test.go::TestVerifiedRunDelivers",
+      "parent": "agents-as-code"
     },
     {
       "id": "agents",
@@ -111,7 +204,13 @@
       "routes": [
         "/v1/agent-callbacks",
         "/v1/agent-runs",
+        "/v1/agent-score",
+        "/v1/agent-telemetry",
+        "/v1/agent-tool-calls",
         "/v1/agent-tools",
+        "/v1/agent-trace-settings",
+        "/v1/agent-trace-stats",
+        "/v1/agent-traces",
         "/v1/agents",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
@@ -119,35 +218,63 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-connectors",
         "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
+        "/v1/sandbox-network-policies",
         "/v1/sandbox-jobs",
         "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
+        "/v1/sandbox-telemetry",
         "/v1/sandbox-templates",
         "/v1/sandboxes",
         "=/v1/sandboxes:batch_create",
         "/v1/sandbox-job-definitions",
         "/v1/sandbox-pipelines",
-        "/dashboard/agent-mcp"
+        "/v1/sandbox-preview-domains",
+        "/v1/sandbox-preview-policy",
+        "/dashboard/agent-mcp",
+        "/v1/a2a",
+        "/v1/agent-directory",
+        "/v1/agent-listing-offers",
+        "/v1/agent-listings",
+        "/v1/agent-missions",
+        "/v1/orgs/{}/agent-allowances",
+        "/v1/orgs/{}/agent-approvals",
+        "/v1/orgs/{}/agent-remotes",
+        "/v1/oauth-clients",
+        "/v1/tenant-connections",
+        "/oauth/connect",
+        "/oauth/connections",
+        "/v1/sandbox-usage"
       ],
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-connector",
         "sandbox-desktop",
         "sandbox-dev",
         "sandbox-egress-addresses",
         "sandbox-egress-policy",
         "sandbox-jobs",
+        "sandbox-network-policy",
+        "sandbox-preview-domains",
+        "sandbox-preview-policy",
         "sandbox-sdk",
         "sandbox-sessions",
         "sandbox-templates"
       ],
       "consumers": [
         "schedd"
+      ],
+      "settings": [
+        "manifest.agent",
+        "app.sandbox_caller_environments",
+        "app.sandbox_target_environments",
+        "app.tenant_sandbox_caller_environments"
       ]
     },
     {
@@ -161,18 +288,31 @@
       "acceptance_test": "pkg/apid/apidserver/source_agents_test.go::TestLoadSourceRefManifestAgents",
       "parent": "agents",
       "settings": [
-        "manifest.agents"
+        "manifest.agents",
+        "manifest.agents_only",
+        "manifest.teams"
       ],
       "routes": [
+        "/v1/agent-runs/{}/inputs",
         "/v1/agent-tests",
         "/v1/agents/{}/adoption",
         "/v1/agents/{}/dev-runs",
-        "/v1/agents/{}/dev-sources"
+        "/v1/agents/{}/dev-sources",
+        "/v1/agents/{}/rollout",
+        "/v1/apps/{}/agent-teams"
       ],
       "cli": [
         "agents adopt",
         "agents dev",
         "agents pull",
+        "agents replay",
+        "agents capture",
+        "agents export",
+        "agents scoring get",
+        "agents rollout get",
+        "agents rollout promote",
+        "agents rollout rollback",
+        "agents team",
         "agents test",
         "agents tests",
         "agents validate"
@@ -223,6 +363,27 @@
       ]
     },
     {
+      "id": "ai-development-credentials",
+      "name": "AI development credentials",
+      "category": "data",
+      "description": "Issue expiring AI gateway credentials for a laptop or CI job, limited to one app, integration, model list and budget.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-ci",
+      "acceptance_test": "pkg/apid/outboundai/development_test.go::TestDevelopmentGateAndPilot",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-development"
+      ],
+      "cli": [
+        "ai dev"
+      ]
+    },
+    {
       "id": "ai-gateway",
       "name": "AI gateway",
       "category": "data",
@@ -243,13 +404,28 @@
         "/v1/outbound/integrations/{}/ai",
         "/v1/outbound/integrations/{}/ai-quality-alerts",
         "/v1/outbound/integrations/{}/ai-traces",
-        "/v1/apps/{}/ai-development",
-        "/v1/apps/{}/ai-rollouts",
-        "/v1/apps/{}/ai-task-studies",
         "/v1/outbound/integrations/{}/ai-customer-limits"
       ],
       "cli": [
         "ai"
+      ]
+    },
+    {
+      "id": "ai-model-comparisons",
+      "name": "AI model comparisons",
+      "category": "data",
+      "description": "Compare two models on your own examples with a judge model, within a set test budget, before a canary.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/comparisons_test.go::TestComparisonReleaseGateAndApproval",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/ai-routes/{}/comparisons"
       ]
     },
     {
@@ -319,6 +495,48 @@
       ]
     },
     {
+      "id": "ai-task-canaries",
+      "name": "AI task canaries",
+      "category": "data",
+      "description": "Send a measured share of an app's tasks to a second model route and promote it on completed tasks, quality, time and cost.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_rollouts_test.go::TestRolloutDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-rollouts"
+      ],
+      "cli": [
+        "ai task-canaries"
+      ]
+    },
+    {
+      "id": "ai-task-studies",
+      "name": "AI task studies",
+      "category": "data",
+      "description": "Compare two model routes by what an app's tasks cost and how they end, without changing traffic.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/ai-gateway-evaluation",
+      "acceptance_test": "pkg/apid/outboundai/task_studies_test.go::TestTaskDiscovery",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/apps/{}/ai-task-studies"
+      ],
+      "cli": [
+        "ai studies"
+      ]
+    },
+    {
       "id": "ai-usage-limits",
       "name": "AI usage, prices and limits",
       "category": "data",
@@ -369,7 +587,7 @@
       "name": "Alert-triggered rollbacks",
       "category": "delivery",
       "description": "Roll back automatically when an alert fires after a deploy.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -605,6 +823,27 @@
       ]
     },
     {
+      "id": "app-volumes",
+      "name": "Volumes for apps, functions and jobs",
+      "category": "runtime",
+      "description": "Apps and functions read stored versions of named volumes, fixed at each deploy; jobs read them and write new ones. Needs apid's FAAS_APP_VOLUMES switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261228093500-volumes-for-functions-and-jobs",
+      "acceptance_test": "pkg/state/agents/app_volumes_test.go::TestDeploymentsKeepTheVolumeVersionsTheyRead",
+      "routes": [
+        "/v1/apps/{}/volumes",
+        "/v1/jobs/{}/runs/{}/volumes",
+        "/v1/jobs/{}/volumes"
+      ],
+      "settings": [
+        "manifest.volumes"
+      ],
+      "cli": [
+        "app-volumes"
+      ]
+    },
+    {
       "id": "application-auth",
       "name": "Application Auth",
       "category": "data",
@@ -644,11 +883,7 @@
         "/dashboard/apps/{}/inbox",
         "/dashboard/apps/{}/outbox",
         "/v1/apps/{}/inbox",
-        "/v1/apps/{}/outbox",
-        "/v1/apps/{}/queues/send",
-        "/v1/apps/{}/queues/send-batch",
-        "/v1/orgs/{}/apps/{}/queues/send",
-        "/v1/orgs/{}/apps/{}/queues/send-batch"
+        "/v1/apps/{}/outbox"
       ],
       "cli": [
         "send",
@@ -741,7 +976,8 @@
         "/v1/apps/{}/replay-comparisons/{}/repair",
         "/v1/deployments/{}/check-retries",
         "/v1/deployments/{}/rebuilds",
-        "/v1/releases/rebuild-lookup"
+        "/v1/releases/rebuild-lookup",
+        "/v1/runtime/web-agent"
       ],
       "cli": [
         "app",
@@ -980,6 +1216,30 @@
       ]
     },
     {
+      "id": "browser-runs",
+      "name": "Browser runs",
+      "category": "runtime",
+      "description": "Hand a web page a goal in one call and let a hosted model work it in a browser session that closes with the run, through the account's Anthropic or OpenAI integration. Needs apid's FAAS_SANDBOX_BROWSER_RUNS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223230500-sandbox-browser-runs",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestBrowserRunsFollowTheirSwitch",
+      "parent": "agents",
+      "routes": [
+        "/v1/browser-recipes",
+        "/v1/browser-run-batches",
+        "/v1/browser-run-schedules",
+        "=/v1/browser-runs"
+      ],
+      "cli": [
+        "sandbox-browser batches",
+        "sandbox-browser recipes",
+        "sandbox-browser run",
+        "sandbox-browser runs",
+        "sandbox-browser schedules"
+      ]
+    },
+    {
       "id": "bucket-access-grants",
       "name": "Bucket access grants",
       "category": "data",
@@ -1093,6 +1353,22 @@
       "settings": [
         "manifest.trace_dependencies"
       ]
+    },
+    {
+      "id": "canary-audience",
+      "name": "Canary by customer",
+      "category": "delivery",
+      "description": "Release to chosen customers, customer plans or cohorts first, then continue the canary to everyone.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/rollouts#start-with-chosen-customers",
+      "acceptance_test": "pkg/apid/apidserver/canary_audience_test.go::TestDeployWithCanaryAudience",
+      "parent": "progressive-rollouts"
     },
     {
       "id": "change-timeline",
@@ -1379,7 +1655,7 @@
       "name": "SLOs and error budgets",
       "category": "observability",
       "description": "Define availability and latency objectives per app and track how much of each error budget is left over a 7- or 30-day window, with live burn rates.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1435,6 +1711,33 @@
       "parent": "customer-360",
       "routes": [
         "/v1/platform-tenant-self/health"
+      ]
+    },
+    {
+      "id": "customer-outreach",
+      "name": "Customer outreach",
+      "category": "account",
+      "description": "Email customers when a trial ends, a statement is overdue, their plan is too small or their health drops, through your Gregale Auth app, as drafts to approve or automatically.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/outreach/pass_pg_test.go::TestDraftAccountPG",
+      "parent": "customer-360",
+      "routes": [
+        "/v1/account/customer-outreach",
+        "/v1/account/platform-tenants/{}/outreach-stop"
+      ],
+      "cli": [
+        "platform-tenants outreach",
+        "platform-tenants outreach-set",
+        "platform-tenants outreach-connect",
+        "platform-tenants outreach-disconnect",
+        "platform-tenants outreach-messages",
+        "platform-tenants outreach-message",
+        "platform-tenants outreach-approve",
+        "platform-tenants outreach-dismiss",
+        "platform-tenants outreach-stop",
+        "platform-tenants outreach-allow"
       ]
     },
     {
@@ -1597,7 +1900,7 @@
       "name": "Dead-letter queues",
       "category": "async",
       "description": "Inspect, replay and purge failed work from invocations, triggers, webhooks and event deliveries in one ledger.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1769,14 +2072,14 @@
       "name": "Deploy freezes",
       "category": "delivery",
       "description": "Block deploys during freezes and outside release windows.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#deploy-freezes",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseFreezeRefusesProductionReleasesUntilOverriddenOrLifted",
       "routes": [
         "/dashboard/apps/{}/freeze-status",
@@ -1911,7 +2214,7 @@
       "id": "desktop-runs",
       "name": "Desktop runs",
       "category": "runtime",
-      "description": "Hand a desktop session a goal and let a hosted computer-use model work it with the account's Anthropic or OpenAI integration, with a limit on active runs per plan.",
+      "description": "Hand a desktop session a goal, or have one opened for it, and let a hosted computer-use model work it with the account's Anthropic or OpenAI integration, with a limit on active runs per plan.",
       "maturity": "beta",
       "plans": [
         "pro",
@@ -1921,10 +2224,15 @@
       "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestDesktopRunsFollowItsSwitch",
       "parent": "agents",
       "routes": [
+        "/v1/desktop-run-batches",
+        "/v1/desktop-run-schedules",
+        "=/v1/desktop-runs",
         "=/v1/sandboxes/{}/runs"
       ],
       "cli": [
-        "sandbox-desktop run"
+        "sandbox-desktop batches",
+        "sandbox-desktop run",
+        "sandbox-desktop schedules"
       ]
     },
     {
@@ -1978,6 +2286,7 @@
       "description": "Execute untrusted Node.js or Python source in a fresh, networkless Firecracker microVM with bounded time, memory, and output.",
       "maturity": "beta",
       "plans": [
+        "free",
         "hobby",
         "pro",
         "scale"
@@ -2014,7 +2323,8 @@
         "/docs",
         "/privacy",
         "/terms",
-        "=/v1/analytics/organic"
+        "=/v1/analytics/organic",
+        "/v1/docs/feedback"
       ]
     },
     {
@@ -2511,12 +2821,11 @@
     },
     {
       "id": "environment-clones",
-      "name": "Environment clones",
+      "name": "Full environment clones",
       "category": "delivery",
-      "description": "Clone an environment, including its databases.",
+      "description": "Clone an environment as one operation you can follow, with an isolated copy of all its data.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -2528,7 +2837,6 @@
         "/v1/projects/{}/environment-clones"
       ],
       "cli": [
-        "env create",
         "env clone-status"
       ]
     },
@@ -2551,21 +2859,23 @@
         "/dashboard/projects/{}/environments/{}/gitops",
         "/v1/environment-field-ownership",
         "/v1/projects/{}/environments/{}/gitops"
+      ],
+      "cli": [
+        "projects environments gitops"
       ]
     },
     {
       "id": "environment-promotions",
       "name": "Environment promotions",
       "category": "delivery",
-      "description": "Promote releases between environments with approvals.",
-      "maturity": "preview",
+      "description": "Promote the exact build that serves one environment into another, and roll it back.",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
+      "docs_url": "/docs/environment-promotion",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_promotion_test.go::TestProjectEnvironmentPromotionBlockedWhilePastDue",
       "parent": "environments",
       "routes": [
@@ -2577,7 +2887,17 @@
         "/v1/projects/{}/environments/{}/approvals",
         "/v1/projects/{}/environments/{}/promote",
         "/v1/projects/{}/environments/{}/promotion-preview",
-        "/v1/projects/{}/environments/{}/promotions"
+        "/v1/projects/{}/environments/{}/promotions",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotion-attempts",
+        "/v1/projects/{}/environments/{}/promotion-attempts"
+      ],
+      "cli": [
+        "projects environments history",
+        "projects environments preview",
+        "projects environments promote",
+        "projects environments resume",
+        "projects environments rollback",
+        "projects environments status"
       ]
     },
     {
@@ -2587,7 +2907,6 @@
       "description": "Release several services together as a release set.",
       "maturity": "preview",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
@@ -2597,25 +2916,35 @@
       "parent": "environments",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments/{}/release-sets",
-        "/v1/orgs/{}/projects/{}/environments/{}/releases",
         "/v1/projects/{}/environments/{}/release-sets",
-        "/v1/projects/{}/environments/{}/releases"
+        "/v1/orgs/{}/projects/{}/environments/{}/qualifications",
+        "/v1/projects/{}/environments/{}/qualifications",
+        "/v1/orgs/{}/projects/{}/environments/{}/promotions/{}/recover-migration",
+        "/v1/projects/{}/environments/{}/promotions/{}/recover-migration"
+      ],
+      "cli": [
+        "projects environments abort",
+        "projects environments preflight",
+        "projects environments qualify",
+        "projects environments recover",
+        "projects environments recover-migration",
+        "projects environments release-sets"
       ]
     },
     {
       "id": "environments",
       "name": "Environments",
       "category": "delivery",
-      "description": "Run named project environments, clone them and manage them from Git.",
-      "maturity": "preview",
+      "description": "Run a project in named environments such as staging, each with its own deployments, variables and secrets, and copy one environment to start another.",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/env",
-      "acceptance_test": "pkg/environmentsync/pgintegration/store_test.go::TestEnvironmentGitOpsApprovalAndScope",
+      "docs_url": "/docs/project-environments",
+      "acceptance_test": "tests/journeys/environment_promotion_test.go::TestEnvironmentPromotion",
       "routes": [
         "/v1/orgs/{}/projects/{}/environments",
         "/v1/projects/{}/environments",
@@ -2623,6 +2952,7 @@
       ],
       "cli": [
         "diff",
+        "env create",
         "projects environments"
       ]
     },
@@ -2644,6 +2974,10 @@
         "/v1/apps/{}/event-deliveries/{}/acknowledgment",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-history",
         "/v1/apps/{}/event-subscriptions/{}/acknowledgment-policy"
+      ],
+      "cli": [
+        "events delivery-dead-letter",
+        "events delivery-retry"
       ]
     },
     {
@@ -2665,6 +2999,50 @@
         "/v1/apps/{}/event-subscriptions/{}/delivery-control",
         "/v1/apps/{}/event-subscriptions/{}/execution-reconciliation",
         "/v1/apps/{}/event-subscriptions/{}/retry-policy"
+      ],
+      "cli": [
+        "events deadline-alert-investigate",
+        "events subscription-capacity",
+        "events subscription-capacity-command",
+        "events subscription-capacity-commands",
+        "events subscription-capacity-preview",
+        "events subscription-circuit-disable",
+        "events subscription-circuit-reset",
+        "events subscription-circuit-set",
+        "events subscription-circuit-status",
+        "events subscription-execution-reconciliation",
+        "events subscription-lineage-case-backfill",
+        "events subscription-lineage-case-backfill-cancel",
+        "events subscription-lineage-case-backfill-pause",
+        "events subscription-lineage-case-backfill-request",
+        "events subscription-lineage-case-backfill-resume",
+        "events subscription-lineage-cases",
+        "events subscription-lineage-retry",
+        "events subscription-lineage-retry-control-plan-apply",
+        "events subscription-lineage-retry-control-plan-export",
+        "events subscription-lineage-retry-control-plan-preflight",
+        "events subscription-lineage-retry-control-plan-reconcile",
+        "events subscription-lineage-retry-export",
+        "events subscription-lineage-retry-job",
+        "events subscription-lineage-retry-job-cancel",
+        "events subscription-lineage-retry-job-controls",
+        "events subscription-lineage-retry-job-controls-export",
+        "events subscription-lineage-retry-job-controls-inspect",
+        "events subscription-lineage-retry-job-create",
+        "events subscription-lineage-retry-job-export",
+        "events subscription-lineage-retry-job-pause",
+        "events subscription-lineage-retry-job-resume",
+        "events subscription-lineage-retry-job-watch",
+        "events subscription-lineage-retry-jobs",
+        "events subscription-lineage-retry-preflight",
+        "events subscription-lineage-retry-preview",
+        "events subscription-pause",
+        "events subscription-reconcile-execution",
+        "events subscription-resume",
+        "events subscription-retry-reset",
+        "events subscription-retry-set",
+        "events subscription-retry-status",
+        "events subscription-status"
       ]
     },
     {
@@ -2685,6 +3063,28 @@
         "/dashboard/apps/{}/event-recoveries",
         "/v1/apps/{}/event-recoveries",
         "/v1/event-recoveries"
+      ],
+      "cli": [
+        "events notification-retry-apply",
+        "events notification-retry-backlog",
+        "events notification-retry-plan",
+        "events notification-retry-reconcile",
+        "events recovery-cancel",
+        "events recovery-create",
+        "events recovery-health",
+        "events recovery-history",
+        "events recovery-items",
+        "events recovery-list",
+        "events recovery-notification-retry",
+        "events recovery-notification-retry-history",
+        "events recovery-notification-retry-preview",
+        "events recovery-notifications",
+        "events recovery-pause",
+        "events recovery-preflight",
+        "events recovery-preview",
+        "events recovery-rate",
+        "events recovery-resume",
+        "events recovery-status"
       ]
     },
     {
@@ -2692,7 +3092,7 @@
       "name": "Event replays",
       "category": "async",
       "description": "Replay past events to a subscription or workflow.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2717,7 +3117,7 @@
       "name": "Event schemas",
       "category": "async",
       "description": "Register event schemas and preview schema rollouts.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2736,7 +3136,7 @@
       "name": "Event subscriptions",
       "category": "async",
       "description": "Subscribe apps to event types and inspect delivery health.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -2758,13 +3158,13 @@
       "name": "Event triggers",
       "category": "async",
       "description": "Consume Kafka, NATS JetStream and Redis Streams records and Gregale queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/broker-triggers",
       "acceptance_test": "pkg/apid/apidserver/handlers_triggers_caps_test.go::TestTriggerRetryPolicyRoundTripsAndUpdates",
       "consumers": [
         "schedd"
@@ -2791,7 +3191,7 @@
       "name": "Events",
       "category": "async",
       "description": "Publish events with schemas, subscriptions, replays and dead-letter queues.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3009,6 +3409,7 @@
       "acceptance_test": "pkg/builderd/profile_test.go::TestFunctionRuntimeFramework",
       "settings": [
         "app.function_callables",
+        "app.function_image",
         "app.function_input_schema",
         "manifest.function",
         "manifest.functions",
@@ -3120,6 +3521,24 @@
       ],
       "cli": [
         "commit"
+      ]
+    },
+    {
+      "id": "gregale-models",
+      "name": "Gregale-supplied AI models",
+      "category": "data",
+      "description": "Call AI models without a provider account, paid from the plan's monthly allowance and prepaid credit.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223123851-gregale-supplied-models",
+      "acceptance_test": "pkg/outbound/supplied_models_test.go::TestSuppliedModelSpendsAllowanceThenCredit",
+      "parent": "ai-gateway",
+      "routes": [
+        "/v1/outbound/gregale-models"
+      ],
+      "cli": [
+        "ai credit",
+        "ai models"
       ]
     },
     {
@@ -3296,6 +3715,24 @@
       ]
     },
     {
+      "id": "issue-browser-errors",
+      "name": "Browser errors",
+      "category": "observability",
+      "description": "Report the errors of a web page to Issues with a public key limited to the site's addresses.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261230093736-browser-issue-capture",
+      "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
+      "parent": "issue-ingest",
+      "routes": [
+        "/v1/apps/{}/issue-browser-keys",
+        "/v1/issue-events/browser"
+      ],
+      "cli": [
+        "issues browser-key"
+      ]
+    },
+    {
       "id": "issue-explanations",
       "name": "Issue explanations",
       "category": "observability",
@@ -3311,6 +3748,26 @@
       "cli": [
         "issues explain",
         "issues explanations"
+      ]
+    },
+    {
+      "id": "issue-fixes",
+      "name": "Issue fixes",
+      "category": "observability",
+      "description": "Ask a hosted agent run to draft a fix from an issue's explanation, review its diff, and open it as a draft pull request.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261226173000-fix-an-issue-with-a-draft-pull-request",
+      "acceptance_test": "pkg/apid/apidserver/issue_fixes_test.go::TestIssueFixesNeedTheirCapability",
+      "parent": "issue-explanations",
+      "routes": [
+        "/v1/apps/{}/issues/{}/fixes"
+      ],
+      "cli": [
+        "issues fix",
+        "issues fixes",
+        "issues fix-show",
+        "issues fix-open-pr"
       ]
     },
     {
@@ -3472,6 +3929,9 @@
       ],
       "cli": [
         "issues"
+      ],
+      "settings": [
+        "app.issue_capture=auto"
       ]
     },
     {
@@ -3997,6 +4457,30 @@
       ]
     },
     {
+      "id": "migration-check",
+      "name": "Migration check",
+      "category": "delivery",
+      "description": "Show the new SQL migrations of a deploy that can break the serving release or lock its tables, or refuse the deploy.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/migration-check",
+      "acceptance_test": "pkg/apid/apidserver/migration_check_test.go::TestMigrationCheckAPI",
+      "routes": [
+        "/v1/deployments/{}/migration-check"
+      ],
+      "cli": [
+        "deployment migrations"
+      ],
+      "settings": [
+        "app.migration_check"
+      ]
+    },
+    {
       "id": "multipart-uploads",
       "name": "Multipart uploads",
       "category": "data",
@@ -4151,7 +4635,9 @@
         "postgres restore-drill",
         "postgres sessions",
         "postgres tables",
-        "postgres upgrade-rehearsal"
+        "postgres upgrade-rehearsal",
+        "projects environments backup-policy",
+        "projects environments writer-evidence"
       ]
     },
     {
@@ -4194,6 +4680,7 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_mfa_test.go::TestMFARecover_SendsBurnEmail",
       "core": true,
       "routes": [
+        "/v1/customer-outreach/stop",
         "/v1/webhooks/resend"
       ]
     },
@@ -4398,6 +4885,24 @@
         "bucket versioning",
         "bucket version-delete"
       ]
+    },
+    {
+      "id": "old-tab-protection",
+      "name": "Old tab protection",
+      "category": "delivery",
+      "description": "Browser tabs opened before a deploy keep loading their release's scripts, styles and images, and in Next.js its page data and server actions, for up to 7 days.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/old-browser-tabs",
+      "acceptance_test": "pkg/gateway/old_tabs_test.go::TestOldTabGetsItsFilesFromItsRelease",
+      "settings": [
+        "app.old_tab_protection"
+      ],
+      "parent": "progressive-rollouts"
     },
     {
       "id": "openapi-contract-preview",
@@ -5225,8 +5730,8 @@
       "id": "production-debugger",
       "name": "Production debugger",
       "category": "observability",
-      "description": "Capture request evidence in production and replay it safely.",
-      "maturity": "preview",
+      "description": "Inspect single production requests: their timing, errors, traces and logs, and how a route changed between releases.",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5442,7 +5947,7 @@
       "name": "Queue bindings",
       "category": "async",
       "description": "Bind queues to workloads.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5470,7 +5975,7 @@
       "name": "Queue pull leases",
       "category": "async",
       "description": "Pull work from a queue with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5493,7 +5998,7 @@
       "name": "Queues",
       "category": "async",
       "description": "Send work to managed queues and pull it with leases.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -5509,7 +6014,11 @@
         "/dashboard/apps/{}/queue-bindings",
         "/dashboard/apps/{}/queue-workload",
         "/dashboard/apps/{}/queues",
+        "/v1/apps/{}/queues/send",
+        "/v1/apps/{}/queues/send-batch",
         "/v1/apps/{}/queues/{}",
+        "/v1/orgs/{}/apps/{}/queues/send",
+        "/v1/orgs/{}/apps/{}/queues/send-batch",
         "/v1/orgs/{}/apps/{}/queues/{}",
         "/v1/orgs/{}/queue-usage"
       ],
@@ -5730,14 +6239,13 @@
       "name": "Release approvals",
       "category": "delivery",
       "description": "Require named approvers before a release proceeds.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#release-approvals",
       "acceptance_test": "pkg/alerts/release_approvals_test.go::TestEvaluator_DeliversReleaseApprovalEvents",
       "routes": [
         "/dashboard/apps/{}/release-approval-policy",
@@ -5776,14 +6284,13 @@
       "name": "Release gates",
       "category": "delivery",
       "description": "Hold a rollout until SLO, error and metric gates pass.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
-        "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/releases#release-gates",
       "acceptance_test": "pkg/apid/apidserver/release_guards_test.go::TestReleaseGatesRoundTripAndValidate",
       "routes": [
         "/dashboard/apps/{}/release-gates",
@@ -5791,6 +6298,50 @@
       ],
       "cli": [
         "release-gates"
+      ]
+    },
+    {
+      "id": "release-notes",
+      "name": "Release notes",
+      "category": "delivery",
+      "description": "List the commits, pull requests and changes each release brought, with an AI summary on request, and send them to Slack, email or a webhook.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-notes",
+      "acceptance_test": "pkg/apid/apidserver/release_notes_test.go::TestReleaseNotesAPI",
+      "routes": [
+        "/v1/deployments/{}/release-notes",
+        "/v1/apps/{}/release-notes-delivery"
+      ],
+      "cli": [
+        "deployment notes",
+        "deployment notes-delivery"
+      ]
+    },
+    {
+      "id": "release-report",
+      "name": "Release report",
+      "category": "delivery",
+      "description": "See how often you release to production, how many releases were taken back and how fast.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-report",
+      "acceptance_test": "pkg/apid/apidserver/release_report_test.go::TestReleaseReportAPI",
+      "routes": [
+        "/v1/release-report"
+      ],
+      "cli": [
+        "deployment report"
       ]
     },
     {
@@ -6305,6 +6856,31 @@
       ]
     },
     {
+      "id": "sandbox-code-interpreter",
+      "name": "Sandbox code interpreter",
+      "category": "runtime",
+      "description": "Run Python as notebook cells in a sandbox session: the code-interpreter preset, whose Jupyter kernels keep variables between runs and answer charts and tables. Needs apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261027090013-sandbox-sessions",
+      "acceptance_test": "pkg/apid/sandboxes/code_interpreter_test.go::TestCodeInterpreterNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
+      "id": "sandbox-handoff",
+      "name": "Sandbox handoff",
+      "category": "runtime",
+      "description": "Send a local Claude Code task, with its files, Git history and conversation, to a sandbox session and go on with it there. A client feature: the flag hides the command.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/sandbox-handoff",
+      "acceptance_test": "cmd/gregale/commands_sandbox_handoff_test.go::TestSandboxHandoffSendsTheTask",
+      "parent": "agents",
+      "cli": [
+        "sandbox-handoff"
+      ]
+    },
+    {
       "id": "sandbox-named-volumes",
       "name": "Named sandbox volumes",
       "category": "runtime",
@@ -6320,6 +6896,17 @@
       "cli": [
         "sandbox-volumes"
       ]
+    },
+    {
+      "id": "sandbox-private-networking",
+      "name": "Sandbox private networking",
+      "category": "runtime",
+      "description": "Private calls between sandbox sessions and apps, and between sessions of a group (private.apps, private.callers and private.group on create). Needs apid's FAAS_SANDBOX_PRIVATE_* switches as well as this flag. Connectors to a customer's own network are separate.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225075804-apps-call-sandboxes-and-shared-private-access",
+      "acceptance_test": "pkg/apid/sandboxes/private_test.go::TestSandboxPrivateNetworkingNeedsTheAccountsFlag",
+      "parent": "agents"
     },
     {
       "id": "sandbox-tools",
@@ -6339,6 +6926,17 @@
       "cli": [
         "sandbox-tools"
       ]
+    },
+    {
+      "id": "sandbox-ubuntu",
+      "name": "Ubuntu sandbox",
+      "category": "runtime",
+      "description": "Start a sandbox session on Ubuntu 24.04 (glibc) with the ubuntu preset, for tools that do not support Alpine Linux, such as VS Code and Cursor over SSH. Needs apid's FAAS_SANDBOX_UBUNTU_IMAGE or FAAS_SANDBOX_UBUNTU_BASE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261128180407-sandbox-ubuntu-computer-and-ephemeral-shapes",
+      "acceptance_test": "pkg/apid/sandboxes/ubuntu_flag_test.go::TestUbuntuNeedsTheAccountsFlag",
+      "parent": "agents"
     },
     {
       "id": "saved-insights",
@@ -6405,14 +7003,14 @@
       "name": "Scheduled releases",
       "category": "delivery",
       "description": "Schedule a release to start at a chosen time.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "free",
         "hobby",
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/deploys",
+      "docs_url": "/docs/release-controls#scheduled-releases",
       "acceptance_test": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines",
       "routes": [
         "/v1/deployments/{}/schedule",
@@ -6575,6 +7173,23 @@
       "routes": [
         "/dashboard/service-map",
         "/v1/service-map"
+      ]
+    },
+    {
+      "id": "service-marketplace",
+      "name": "Service marketplace",
+      "category": "billing",
+      "description": "Publishers list a route of their app as a service; organizations in other accounts enable it with a monthly limit and call it with their own key. Only successful calls are charged, in test money.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261224104108-service-marketplace",
+      "acceptance_test": "pkg/state/market/store_test.go::TestParallelCallsCannotPassALimit",
+      "routes": [
+        "/v1/market",
+        "/v1/orgs/{}/market-subscriptions"
+      ],
+      "cli": [
+        "market"
       ]
     },
     {
@@ -6909,7 +7524,7 @@
       "name": "Synthetic checks",
       "category": "observability",
       "description": "Request a path on your app every 5, 15 or 60 minutes through the public edge and track uptime, latency and failures, even when no users are calling it.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -6976,7 +7591,7 @@
       "name": "Tracing",
       "category": "observability",
       "description": "Trace requests in the guest and ingest your own OTLP traces.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -7060,6 +7675,17 @@
       ]
     },
     {
+      "id": "upgrade-signals",
+      "name": "Upgrade signals",
+      "category": "account",
+      "description": "Show which customers keep reaching what their plan includes, with the plan that would help, rank customers by it, and publish an event.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/upgrade_test.go::TestUpgradeSignal",
+      "parent": "customer-360"
+    },
+    {
       "id": "verification-contracts",
       "name": "Verification contracts",
       "category": "delivery",
@@ -7081,6 +7707,28 @@
       ],
       "cli": [
         "verify"
+      ]
+    },
+    {
+      "id": "visual-checks",
+      "name": "Visual checks of releases",
+      "category": "delivery",
+      "description": "Compare pictures of your pages in each release with the one before it, and hold a release that looks different until someone accepts it.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/visual-checks",
+      "acceptance_test": "pkg/apid/apidserver/visual_check_test.go::TestVisualCheckHoldsAChangedRelease",
+      "routes": [
+        "/v1/apps/{}/visual-check",
+        "/v1/deployments/{}/visual-check"
+      ],
+      "cli": [
+        "deployment visual",
+        "deployment visual-check"
       ]
     },
     {
@@ -7146,6 +7794,24 @@
       ]
     },
     {
+      "id": "web-agents",
+      "name": "Web agents without a CLI",
+      "category": "runtime",
+      "description": "Create an AI agent for a website from its address, change what it says and looks like without a deploy, and test a change before visitors get it.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261223163000-agents-on-any-site",
+      "acceptance_test": "pkg/apid/webagents/webagents_test.go::TestCreateFromAnAddressAndAKey",
+      "routes": [
+        "/v1/apps/{}/web-agent",
+        "/v1/web-agents"
+      ],
+      "cli": [
+        "web-agents settings",
+        "web-agents tests"
+      ]
+    },
+    {
       "id": "wildcard-domains",
       "name": "Wildcard domains",
       "category": "edge",
@@ -7189,7 +7855,7 @@
       "name": "Worker pools",
       "category": "async",
       "description": "Run long-lived non-HTTP OCI workers with queue bindings and queue-depth scaling.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

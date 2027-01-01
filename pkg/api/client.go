@@ -254,7 +254,11 @@ func newClientTransport() http.RoundTripper {
 		clone.ResponseHeaderTimeout = DefaultClientTimeout
 		recheck := clone.Clone()
 		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
-		return agentReasonTransport{next: clone, cacheRecheck: recheck}
+		releaseStart := clone.Clone()
+		releaseStart.ResponseHeaderTimeout = ProjectReleaseStartTimeout
+		longAnswer := clone.Clone()
+		longAnswer.ResponseHeaderTimeout = max(MarketPublishTimeout, IssueFixClientTimeout)
+		return agentReasonTransport{next: clone, cacheRecheck: recheck, releaseStart: releaseStart, longAnswer: longAnswer}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -2543,6 +2547,13 @@ func (c *Client) DeleteDeploymentScopeExclusion(ctx context.Context, projectSlug
 	return c.do(ctx, "DELETE", path, nil, nil)
 }
 
+// CreateProject creates an empty project with a production environment. The
+// first deploy into it reuses it.
+func (c *Client) CreateProject(ctx context.Context, req CreateProjectRequest) (ProjectResponse, error) {
+	var out ProjectResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/create", req, &out)
+}
+
 // ListProjects returns durable projects owned by the current account.
 func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummaryResponse, error) {
 	var out []ProjectSummaryResponse
@@ -2597,6 +2608,14 @@ func (c *Client) GetProjectEnvironment(ctx context.Context, projectSlug, environ
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
+// GetProjectEnvironmentDeletionPlan returns the environment with the databases
+// and buckets that deleting it removes. Deletion is nil from an older server.
+func (c *Client) GetProjectEnvironmentDeletionPlan(ctx context.Context, projectSlug, environmentSlug string) (ProjectEnvironmentResponse, error) {
+	var out ProjectEnvironmentResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(environmentSlug) + "?include=deletion"
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
 // GetProjectEnvironmentReleases returns the current non-secret live release
 // inventory for every workload in one project environment.
 func (c *Client) GetProjectEnvironmentReleases(ctx context.Context, projectSlug, environmentSlug string) (ProjectEnvironmentReleaseListResponse, error) {
@@ -2642,6 +2661,7 @@ func (c *Client) CreateProjectEnvironment(ctx context.Context, projectSlug strin
 	}
 	var out ProjectEnvironmentResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments"
+	c, ctx = c.longOperation(ctx)
 	return out, c.do(ctx, http.MethodPost, path, req, &out)
 }
 
@@ -2909,6 +2929,7 @@ func (c *Client) GetProjectsSlugEnvironmentsEnvironmentApprovalsApproval(ctx con
 func (c *Client) PromoteProjectEnvironment(ctx context.Context, projectSlug, targetEnvironment string, req PromoteProjectEnvironmentRequest) (ProjectEnvironmentPromotionResponse, error) {
 	var out ProjectEnvironmentPromotionResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promote"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, req, &out, environmentPromotionHeaders(ctx))
 }
 
@@ -2917,6 +2938,7 @@ func (c *Client) PromoteProjectEnvironment(ctx context.Context, projectSlug, tar
 func (c *Client) PromoteProjectEnvironmentWithIdempotencyKey(ctx context.Context, projectSlug, targetEnvironment string, req PromoteProjectEnvironmentRequest, idempotencyKey string) (ProjectEnvironmentPromotionResponse, error) {
 	var out ProjectEnvironmentPromotionResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promote"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithClientAndHeadersAndIdempotencyKey(ctx, c.http, http.MethodPost, path, req, &out, idempotencyKey, environmentPromotionHeaders(ctx))
 }
 
@@ -2994,7 +3016,17 @@ func (c *Client) GetProjectsSlugEnvironmentsEnvironmentPromotionsPromotion(ctx c
 func (c *Client) RollbackProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionStatusResponse, error) {
 	var out ProjectEnvironmentPromotionStatusResponse
 	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/rollback"
+	c, ctx = c.longOperation(ctx)
 	return out, c.doWithHeaders(ctx, http.MethodPost, path, nil, &out, environmentRollbackHeaders(ctx))
+}
+
+// ResumeProjectEnvironmentPromotion finishes a promotion that stopped part way,
+// from its stored record. A promotion that already succeeded is returned.
+func (c *Client) ResumeProjectEnvironmentPromotion(ctx context.Context, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionResponse, error) {
+	var out ProjectEnvironmentPromotionResponse
+	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/resume"
+	c, ctx = c.longOperation(ctx)
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
 // PostProjectsSlugEnvironmentsEnvironmentPromotionsPromotionRollback is the
@@ -4806,6 +4838,12 @@ func (c *Client) QueuePeek(ctx context.Context, slug string, limit int, before s
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
+// ReplayQueueDeadLetter sends a dead-lettered queue message again.
+func (c *Client) ReplayQueueDeadLetter(ctx context.Context, slug, id string) (AsyncInvokeResponse, error) {
+	var out AsyncInvokeResponse
+	return out, c.do(ctx, "POST", "/v1/apps/"+url.PathEscape(slug)+"/queues/dead_letter/"+url.PathEscape(id)+"/replay", nil, &out)
+}
+
 // QueueDeadLetter lists messages that exhausted the plan's retry
 // budget (state='dead_letter'). Read-only: no lease, no mutation.
 // Ordered newest-first; same cursor convention as QueuePeek.
@@ -6175,6 +6213,11 @@ type AppRequestAnalyticsOptions struct {
 	GroupBy string
 	Status  string
 	Compare string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6198,6 +6241,12 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.Compare != "" {
 		q.Set("compare", opts.Compare)
 	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6216,9 +6265,17 @@ type AppRequestAnalyticsTimeseriesOptions struct {
 	Method  string
 	GroupBy string
 	Status  string
+	// Bucket is 1h (the default) or 5m; the server answers 5m only for an
+	// ungrouped window of at most six recent hours, else 1h.
+	Bucket string
+	// Country (US) or ConsumerID (an API consumer's UUID) keeps only that
+	// country's or consumer's requests; neither goes with the other, with
+	// GroupBy or with the route, method and status filters.
+	Country    string
+	ConsumerID string
 }
 
-// GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
+// GetAppRequestAnalyticsTimeseries returns the zero-filled request
 // analytics series for slug. The effective window is bounded by plan
 // retention and echoed in the response.
 func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug string, opts AppRequestAnalyticsTimeseriesOptions) (RequestAnalyticsTimeseriesResponse, error) {
@@ -6242,6 +6299,15 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.Status != "" {
 		q.Set("status", opts.Status)
+	}
+	if opts.Bucket != "" {
+		q.Set("bucket", opts.Bucket)
+	}
+	if opts.Country != "" {
+		q.Set("country", opts.Country)
+	}
+	if opts.ConsumerID != "" {
+		q.Set("consumer_id", opts.ConsumerID)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

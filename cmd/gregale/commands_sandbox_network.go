@@ -16,20 +16,25 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow RULE]... [--deny RULE]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--policy NAME|none] [--allow RULE]... [--deny RULE]... [--report-only] [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
-func sandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
 	var req api.UpdateSandboxNetworkRequest
 	switch {
 	case clearRules && (len(allow) > 0 || len(deny) > 0):
 		return req, "--clear-rules cannot be combined with --allow or --deny"
+	case reportOnly && len(allow)+len(deny) == 0:
+		return req, "--report-only needs --allow or --deny, the rules to report on"
 	case clearCreds && len(creds) > 0:
 		return req, "--clear-credentials cannot be combined with --credential or --credential-value"
 	}
-	if clearRules || len(allow) > 0 || len(deny) > 0 {
-		req.Network = &api.SandboxNetwork{Allow: allow, Deny: deny}
+	if policy != "" || clearRules || len(allow) > 0 || len(deny) > 0 {
+		req.Network = &api.SandboxNetwork{Policy: policy, Allow: allow, Deny: deny}
+		if reportOnly {
+			req.Network.Enforcement = api.SandboxEnforcementReport
+		}
 	}
 	if clearCreds || len(creds) > 0 {
 		c := creds
@@ -39,20 +44,26 @@ func sandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.Sa
 		req.Credentials = &c
 	}
 	if req.Network == nil && req.Credentials == nil {
-		return req, "give --allow, --deny, --clear-rules, --credential, --credential-value or --clear-credentials"
+		return req, "give --policy, --allow, --deny, --clear-rules, a credential flag or --clear-credentials"
 	}
 	return req, ""
 }
 
 func cmdSandboxSessionNetwork(args []string) int {
-	flags, positional := splitArgsForFlags(args, "clear-rules", "clear-credentials")
+	flags, positional := splitArgsForFlags(args, "report-only", "clear-rules", "clear-credentials")
 	fs := newFlagSet("sandbox session network", flag.ContinueOnError)
 	var allow, deny, credentialArgs, credentialValueArgs multiFlag
 	fs.Var(&allow, "allow", "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's")
 	fs.Var(&deny, "deny", "deny a domain or a public range on every port (repeatable); the rules replace the session's")
-	clearRules := fs.Bool("clear-rules", false, "drop the session's own rules, keeping the account's policy")
+	policy := fs.String("policy", "", "use this network policy, or none to take the session off its policy; the session's own rules go unless --allow or --deny give them again")
+	reportOnly := fs.Bool("report-only", false, "do not enforce --allow and --deny: the traffic log marks what they would have refused; the account's policy stays enforced")
+	clearRules := fs.Bool("clear-rules", false, "drop the session's own rules, keeping the account's policy and its network policy")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials")
+	var npmCredentialArgs, modelArgs multiFlag
+	fs.Var(&npmCredentialArgs, "npm-credential", "npm installs private packages with this secret group token: GROUP/KEY[@REGISTRY_HOST] (repeatable)")
+	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
+	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
 	clearCreds := fs.Bool("clear-credentials", false, "remove every brokered credential")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -69,7 +80,15 @@ func cmdSandboxSessionNetwork(args []string) int {
 			return 1
 		}
 	}
-	req, problem := sandboxNetworkRequest(allow, deny, *clearRules, creds, *clearCreds)
+	extra, err := sandboxExtraCredentials(npmCredentialArgs, modelArgs, *credentialsFile, os.Stdin)
+	if err == nil {
+		creds, err = allSandboxCredentials(creds, extra)
+	}
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	req, problem := sandboxNetworkRequest(*policy, allow, deny, *reportOnly, *clearRules, creds, *clearCreds)
 	if problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		PrintUsage(os.Stderr, sandboxSessionNetworkUsage, "sandbox-sessions")
@@ -91,12 +110,23 @@ func cmdSandboxSessionNetwork(args []string) int {
 		when = "when it next starts"
 	}
 	PrintOK(osStdout, "Sandbox session %s network revision %d applies %s", out.SandboxID, out.Revision, when)
-	if len(out.Network.Allow) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "  allow %s\n", strings.Join(out.Network.Allow, ", "))
+	if out.Network.Policy != "" {
+		_, _ = fmt.Fprintf(osStdout, "  policy %s\n", out.Network.Policy)
 	}
-	if len(out.Network.Deny) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "  deny  %s\n", strings.Join(out.Network.Deny, ", "))
+	printSandboxRules("  ", out.Network.Allow, out.Network.Deny)
+	if r := out.Network.Reported; r != nil {
+		_, _ = fmt.Fprintln(osStdout, "  reported, not enforced:")
+		printSandboxRules("    ", r.Allow, r.Deny)
 	}
 	printSandboxCredentials(out.Credentials)
 	return 0
+}
+
+func printSandboxRules(indent string, allow, deny []string) {
+	if len(allow) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%sallow %s\n", indent, strings.Join(allow, ", "))
+	}
+	if len(deny) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%sdeny  %s\n", indent, strings.Join(deny, ", "))
+	}
 }

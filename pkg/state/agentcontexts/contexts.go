@@ -358,13 +358,40 @@ func (s *Store) ResolveBuild(ctx context.Context, claim BuildClaim, owner string
 		if n == 0 {
 			return ErrBuildLost
 		}
-		return nil
+		return s.q.SupersedePushVersions(ctx, tx, sqlc.SupersedePushVersionsParams{ContextID: ctxID, Version: row.Version, BuildID: buildID})
 	})
 	if err != nil {
 		return api.AgentContextDriveVersion{}, false, err
 	}
 	v, err := driveVersionView(row)
 	return v, reused, err
+}
+
+// RequestPushBuilds asks for a build of every context that reads the pushed
+// branch and refreshes on push, in the accounts allowed admits, and returns
+// how many. agentd reads the branch's head, so deliveries may arrive late or
+// out of order.
+func (s *Store) RequestPushBuilds(ctx context.Context, c GitChange, allowed func(accountID string, plan api.Plan) bool) (int64, error) {
+	rows, err := s.q.PushBuildAccounts(ctx, s.pool, sqlc.PushBuildAccountsParams{InstallationID: c.InstallationID,
+		Repository: c.Repository, Branch: c.Branch})
+	if err != nil {
+		return 0, fmt.Errorf("list accounts of context builds: %w", err)
+	}
+	var accounts []pgtype.UUID
+	for _, r := range rows {
+		if allowed(idString(r.ID), api.Plan(r.Plan)) {
+			accounts = append(accounts, r.ID)
+		}
+	}
+	if len(accounts) == 0 {
+		return 0, nil
+	}
+	n, err := s.q.RequestPushBuilds(ctx, s.pool, sqlc.RequestPushBuildsParams{InstallationID: c.InstallationID,
+		Repository: c.Repository, Branch: c.Branch, Accounts: accounts})
+	if err != nil {
+		return 0, fmt.Errorf("request context builds: %w", err)
+	}
+	return n, nil
 }
 
 // FailBuild records a build that can never resolve as it stands.

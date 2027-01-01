@@ -204,8 +204,14 @@ func (h *Handler) toolset() rapToolset {
 	if h.directoryStore() != nil {
 		manifest.Tools = append(manifest.Tools, directoryTools()...)
 	}
+	if h.Market != nil && h.Market.InUse() {
+		manifest.Tools = append(manifest.Tools, marketTools()...)
+	}
 	if h.missionChannelStore() != nil {
 		manifest.Tools = append(manifest.Tools, missionChannelTools()...)
+	}
+	if h.missionTaskToolStore() != nil {
+		manifest.Tools = append(manifest.Tools, missionTaskTools()...)
 	}
 	return manifest
 }
@@ -256,7 +262,7 @@ func (h *Handler) CloseThread(w http.ResponseWriter, _ *http.Request) {
 // declares its tools.
 func (h *Handler) toolOptions() agenttools.Options {
 	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions,
-		BrowserHelp: h.BrowserHelp, Desktop: h.desktopToolOptions()}
+		BrowserHelp: h.BrowserHelp, BrowserTypeSecret: h.BrowserTypeSecret, Desktop: h.desktopToolOptions()}
 }
 
 // toolListed reports whether the manifest lists a catalog tool: the tools
@@ -347,8 +353,12 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.missionTool
 	case toolFindAgent:
 		return h.findAgentTool
+	case toolMarketSearch, toolMarketCall, toolMarketResult:
+		return h.marketTool
 	case toolMissionPost, toolMissionRead, toolMissionSubscribe:
 		return h.missionChannelTool
+	case toolTaskCreate, toolTaskList, toolTaskGet, toolTaskClaim, toolTaskUpdate, toolTaskSubscribe:
+		return h.missionTaskTool
 	case toolRemember, toolRecall, toolListMemories, toolSearchMemory, toolForget:
 		return h.memoryTool
 	case toolCreatePool, toolGetPool, toolScalePool, toolPausePool, toolDeletePool:

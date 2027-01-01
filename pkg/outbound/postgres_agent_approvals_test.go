@@ -61,7 +61,7 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 	// An exhausted search must not persist an approval or a webhook. The
 	// summary row is shared with reservations by other tools.
 	budget := 1
-	if ok, err := a.ReserveToolCall(ctx, identity, budget); err != nil || !ok {
+	if ok, err := a.ReserveToolCall(ctx, identity, budget, true); err != nil || !ok {
 		t.Fatalf("consume budget: %v %v", ok, err)
 	}
 	search := req
@@ -75,6 +75,15 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 		t.Fatalf("over-budget approvals=%d webhooks=%d err=%v", approvals, deliveries, err)
 	}
 
+	conversation := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_conversations (id, account_id, agent_id, agent_version, expires_at) VALUES ($1, $2, $3, 1, now() + interval '1 day')`,
+		conversation, account, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_conversation_messages (conversation_id, seq, role, content, run_id) VALUES ($1, 1, 'user', 'go', $2)`,
+		conversation, run.ID); err != nil {
+		t.Fatal(err)
+	}
 	first, err := a.RequestApproval(ctx, identity, req)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +97,7 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 		hook, api.AgentRunApprovalRequestedWebhookEvent, first.ID).Scan(&raw); err != nil {
 		t.Fatalf("webhook delivery: %v", err)
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil || payload.ApprovalID != first.ID || payload.RunID != run.ID ||
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.ApprovalID != first.ID || payload.RunID != run.ID || payload.ConversationID != conversation ||
 		payload.AgentID != agent.ID || payload.Tool != req.Tool || payload.ArgumentsSummary != req.ArgumentsSummary {
 		t.Errorf("payload %s: %v", raw, err)
 	}

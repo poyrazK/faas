@@ -3,7 +3,7 @@
 - **Status:** proposed (owner decisions, 2026-12-01: format "Frames + action log", "Opt-in per session", retention "Plan-based days, GB-month", privacy "Pause recording" while a person holds control)
 - **Date:** 2026-12-01
 - **Amends (when accepted):** ADR-20261116182615 §1 (a `record` create option), ADR-20261128180713 §1 (the live view's screencast feeds the recorder; human control pauses it).
-- **Amended by:** ADR-20261124075005 amendment 7 (desktop sessions record too, through `gregale-desktop`).
+- **Amended by:** amendment 1 below (a key of its own for each recording), ADR-20261124075005 amendment 7 (desktop sessions record too, through `gregale-desktop`).
 - **Builds on:** ADR-20261128180713 (live view, control lease, actions API, profiles' reservation and storage meter), ADR-20261117065818 §5 (screenshots in the artifact store, served by apid), ADR-20261122132055 (stored bytes metered per GB-hour, billed per GB-month).
 
 ## Context
@@ -34,7 +34,7 @@ The live view (ADR-20261128180713 §1) already turns the active tab into a strea
 ### 3. Privacy
 
 - **Pause while a person holds control.** While the live view's control lease is held (ADR-20261128180713 §1), `gregale-browser` writes no frames; the timeline gets `paused` (reason `human_control`) and `resumed` when control is handed back. A person typing a password or a 2FA code is never recorded. Card details they leave in a payment form are drawn as dots in the frames after the hand-back (ADR-20261128180713 §4). Watching in `view` mode does not pause it.
-- **Not sealed with a key of its own.** A recording is page content, not a credential: it is stored like screenshots (ADR-20261117065818 §5), in the artifact store under the account's prefix, served only by apid to the account's own credentials, with the storage provider's encryption at rest. Open question 1 asks whether that is enough.
+- **Stored under the account's prefix.** A recording is stored like screenshots (ADR-20261117065818 §5), in the artifact store, served only by apid to the account's own credentials, with the storage provider's encryption at rest. Amendment 1 adds a key of its own for each recording.
 - **Who can read it.** The read surface with MFA where the account requires it, as for screenshots. A session opened by `gregale_browser` is the thread's own; its recording is readable by the account, not by other threads.
 
 ### 4. Upload, limits and retention
@@ -79,7 +79,7 @@ Order: migration, agent-base and vmmd, schedd and agentd, apid. apid admits `rec
 
 ## Open questions
 
-1. **Sealing.** Recordings are stored like screenshots, not sealed with a key of their own. Pages can show personal data; a later amendment could seal segments with a key apid opens (secretd), at the cost of a decrypt per replay.
+1. **Sealing.** Answered by amendment 1.
 2. **Price.** Recordings bill at the stored-bytes price that is still undecided (ADR-20261122132055 §6).
 3. **Console.** A link from the Gregale console's sandbox page to the player belongs to the console's own team; the API-served player works without it.
 
@@ -90,3 +90,17 @@ Order: migration, agent-base and vmmd, schedd and agentd, apid. apid admits `rec
 - **Always-on recording.** Every customer would pay storage and every page with personal data would be kept (owner chose opt-in).
 - **Recording what a person does in control.** Typed credentials would be stored (owner chose to pause).
 - **Recordings in the persisted workspace.** A workspace is restorable state with its own cap and lifetime; a recording outlives its session and has a retention of its own.
+
+## Amendment 1 (2026-12-25): each recording has a key of its own
+
+Pages can show personal data, and a recording is kept for up to 90 days. The provider's encryption at rest does not protect it from anyone who can read the bucket, such as a leaked storage credential or a compute node.
+
+- **The key.** When apid admits `record: true` it makes an age X25519 key pair for that session. The private half is sealed to the account seal domain (`sandbox_sessions.record_key_sealed`), bound to the account and checked against its public half, and only apid opens it. The public half is stored beside it (`record_recipient`). If the key cannot be made, the create fails with `503`: a recording that should be encrypted never starts without its key.
+- **Writing.** agentd puts the public half in each segment's persist grant (`seal_recipient`). vmmd encrypts the archive to it as it streams from the guest and stores only `<storage_key>.age`. The node never holds the private half, so it cannot read back a segment it stored.
+- **Reading.** apid opens the key once per request and decrypts as it serves a segment or reads its events. The API, player, SDKs and CLI do not change. `bytes` and `sha256` remain the archive's own, so billing, quotas and `Content-Length` do not change either.
+- **Mixed segments.** `sandbox_browser_recording_segments.sealed` says how each segment is stored. Segments stored before this amendment, and those of a node too old to encrypt, stay readable; agentd logs a warning for the latter. The sweep deletes both forms.
+- **What it does not cover.** The timeline's joined actions, screenshots and PDFs are stored as before. Someone who holds apid's account-domain identity and the database can still open a recording.
+
+**Rollout.** Off behind apid's `FAAS_SANDBOX_BROWSER_RECORDING_SEALED`. Order: the migration, then vmmd, schedd, agentd and every apid, then the switch. Turning it off stops new keys; recordings that have one still open. Rolling apid back past this amendment makes encrypted segments unreadable until it is rolled forward again.
+
+**Rejected.** *A key per segment made by vmmd*, as browser profiles have: the node would hold every key it makes, and it would need a recipient that apid opens. *Sealing to the fleet identity*: every node could open every recording.

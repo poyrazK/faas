@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -37,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agekey"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -73,6 +75,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
 	"github.com/onebox-faas/faas/pkg/vmmdmount"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
 )
@@ -1113,6 +1116,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// The squeeze inflates the free-page-reporting balloon.
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithSandboxCoreScheduling(cfg.SandboxCoreScheduling).
+		WithSandboxMCPRelay(strings.TrimSpace(os.Getenv("FAAS_SANDBOX_MCP")) == "1").
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
@@ -1217,6 +1221,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
+	startVolumeReads(mgr, cfg.VolumeReadCacheGB, log)
 	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
 	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
@@ -1406,6 +1411,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return err
 		}
 		cfg.Dedicated = dedicated
+		withAgentEdge(&cfg, hostPolicy.AgentEdgeAddrs())
+		if !slices.ContainsFunc(hostPolicy.PublicEntryAddrs, netip.Addr.Is4) {
+			log.Warn("vmmd: no IPv4 public entry address; sandboxes cannot reach apps served by this node's own edge (ADR-20261230090000)",
+				"event", "agent_edge_unreachable")
+		}
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
 		}
@@ -1414,6 +1424,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// for them is stale.
 		if err := mgr.CleanupAgentDedicatedEgress(ctx); err != nil {
 			log.Warn("vmmd: could not clear dedicated egress addresses a previous vmmd left", "err", err)
+		}
+		if err := mgr.SyncAgentEdgeSources(ctx); err != nil {
+			log.Warn("vmmd: sandboxes share one address at this node's edge until the next renewal", "err", err)
 		}
 		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
 			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
@@ -1905,6 +1918,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
 			return fmt.Errorf("register sandbox CLI receiver: %w", err)
 		}
+		if err := mgr.RegisterSandboxPrivateRelay(ctx, jailer, nodeID, dialSandboxPrivate); err != nil {
+			return fmt.Errorf("register sandbox private relay: %w", err)
+		}
 	}
 	// ADR-20261207161113 §6: Docker sessions pull Docker Hub through a
 	// node-local cache on their vsock.
@@ -2062,6 +2078,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if identityErr != nil {
 		log.Warn("vmmd: workload identity signer unavailable", "err", identityErr)
 	}
+	if identitySigner != nil {
+		mgr.UseSandboxIdentitySigner(identitySigner)
+	}
+	// ADR-20261226130000: the key that signs browser sessions' requests.
+	// Without one, sessions that ask browse unsigned.
+	if requestSigner, err := webbotauth.FromEnv(os.Getenv); err != nil {
+		log.Warn("vmmd: browser request signer unavailable", "err", err)
+	} else if requestSigner != nil {
+		mgr.UseSandboxRequestSigner(requestSigner)
+	}
 	identityRecv, identityRecvErr := StartWorkloadIdentityReceiver(ctx, log, mgr, identitySigner, jailer)
 	if identityRecvErr != nil {
 		log.Warn("vmmd: workload identity receiver unavailable", "err", identityRecvErr, "goos", runtime.GOOS)
@@ -2076,7 +2102,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// relay. An unset target, or one whose mTLS material is missing (for
 	// example before the outboundd-client leaf is issued), leaves the relay
 	// closed instead of failing VM hosting; plaintext TCP is never used.
-	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv)
+	relayDial, relayTargetErr := outboundRelayTarget(os.Getenv, log)
 	if relayTargetErr != nil {
 		log.Log(ctx, outboundRelayDisabledLevel(relayTargetErr), "vmmd: outbound relay disabled", "err", relayTargetErr)
 		relayDial = nil
@@ -2279,7 +2305,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		grpc.ChainUnaryInterceptor(vmmdgrpc.CallerPolicyUnaryInterceptor()),
 		grpc.ChainStreamInterceptor(vmmdgrpc.CallerPolicyStreamInterceptor()),
 		vmmdgrpc.StreamWorkers(),
+		grpc.MaxRecvMsgSize(agentrunproto.MaxStartMessageBytes), // an agent run's start
 	)...)
+	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
+	sandboxVolumes.EnableFileWrites(jailer)
+	limitSandboxVolumeDisk(sandboxVolumes, jailer, ops.Registry())
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,
@@ -2298,20 +2328,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
 		WithSandboxFreezeDropCaches(cfg.SandboxFreezeDropCaches).
+		WithSandboxDeadGuestKill(cfg.SandboxDeadGuestKill).
 		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
 		WithSandboxWorkspaces(storageBackend).
 		// ADR-20261122132055 §4: persistent sessions' workspace volumes.
-		WithSandboxVolumes(fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot))
+		WithSandboxVolumes(sandboxVolumes).
+		// ADR-20261227150000 §2: how often a named volume writer is backed up.
+		WithSandboxVolumeBackupEvery(cfg.SandboxVolumeBackupEvery)
 	// ADR-20261122132055 §2, §4: pause captures and volume backups a restart
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
-	// ADR-20261209094558 §2.4: named volume read copies the last process
-	// left are removed before any session can take one.
-	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2322,7 +2352,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
-		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
+		startSandboxDiskWatcher(ctx, store, pool, jailer, sandboxVolumes, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
@@ -2367,6 +2397,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// reattach, which its first stream to this vmmd is.
 		impl.AdoptSandboxes(ctx)
 	}
+	// After the adoption, which keeps no VM whose volume still loads, and
+	// before the first session is served (ADR-20261227150000).
+	startSandboxVolumeLoads(sandboxVolumes, storageBackend, fdStore, cfg.SandboxVolumeLazyLoad, ops, log)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one, and after the VMs of
+	// those still loading ended: their load records go with them.
+	impl.RemoveStaleNamedVolumeReads()
+	// After the adoption, which claims the volumes of the VMs it keeps.
+	go impl.RunSandboxVolumeReclaim(ctx)
+	go sweepJobVolumes(ctx, mgr, log)
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.
@@ -2800,24 +2840,17 @@ heartbeat:
 	// are evacuated: their owners pause persistent ones (kept on this node)
 	// and end the others while vmmd still serves their streams. With
 	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
-	// The planned-restart notice goes out before the wait, so wakes during
-	// it are retried, and again after it, since the wait can outlast the
-	// notice.
+	// Code runs end first: no successor adopts them, and a guest's lookups
+	// need this vmmd (ADR-171 amendment 16). The planned-restart notice goes
+	// out before all of it and is kept up until the stop, so wakes meanwhile
+	// are retried.
+	var announce func()
 	if cfg.AdoptRunningVMs && adoptionReport != nil {
-		// The caller ctx is already done; the notice is shutdown work.
-		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
-	}
-	// Adoptable sessions go to the successor; only the others are evacuated
-	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
-	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
-	impl.HandOffSandboxes(context.WithoutCancel(ctx))
-	evacuateStarted := time.Now()
-	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
-	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
-	if cfg.AdoptRunningVMs && adoptionReport != nil && time.Since(evacuateStarted) > time.Second {
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
-		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
+		announce = func() { announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log) }
 	}
+	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
+	impl.SettleBeforeStop(context.WithoutCancel(ctx), announce, log)
 	// Streams the stop cuts from here on end their VMs, and VMs kept for a
 	// reattach are destroyed: the successor adopts only the sessions handed
 	// off above, which this must therefore follow (HandOffSandboxes takes

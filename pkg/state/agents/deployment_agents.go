@@ -29,17 +29,24 @@ type DeployTarget struct {
 	// Preview is a pull request preview of AppID: it adds versions, and
 	// leaves the description of an agent that exists as it is.
 	Preview bool
+	// MaxOffers is how many agents the account may offer.
+	MaxOffers int
 }
 
 // ReferenceError kinds other than AI integrations.
 const (
-	ReferenceBucket   = "bucket"
-	ReferenceEndpoint = "inbound endpoint"
+	ReferenceBucket      = "bucket"
+	ReferenceEndpoint    = "inbound endpoint"
+	ReferenceIntegration = "outbound integration"
 )
 
 // EndpointBoundError is a webhook trigger on an endpoint that a person bound
 // to another workflow. That binding would win, so the trigger would never fire.
-type EndpointBoundError struct{ Agent, Endpoint, Workflow string }
+type EndpointBoundError struct {
+	Agent, Endpoint, Workflow string
+	// Team marks a trigger of the team named Agent.
+	Team bool
+}
 
 func (e *EndpointBoundError) Error() string {
 	return fmt.Sprintf("agents: %s: endpoint %s already starts workflow %s", e.Agent, e.Endpoint, e.Workflow)
@@ -72,6 +79,8 @@ func (e *UnmanagedError) Error() string {
 type ReferenceError struct {
 	Agent, Kind, Name string
 	Ambiguous         bool
+	// Team marks a trigger of the team named Agent.
+	Team bool
 }
 
 func (e *ReferenceError) Error() string {
@@ -100,8 +109,11 @@ func (s *Store) ResolveDeployment(ctx context.Context, t DeployTarget, declared 
 			if pins[d.Name], err = s.deployedVersion(ctx, tx, t.AccountID, agent, d.Spec); err != nil {
 				return err
 			}
+			if err := s.checkDeployedOffer(ctx, tx, t.AccountID, agent.ID, d.Spec.Offer, pins[d.Name]); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.checkDeployedOfferCount(ctx, tx, t, declared)
 	})
 	if err != nil {
 		return nil, err
@@ -217,34 +229,43 @@ func (s *Store) resolveNames(ctx context.Context, tx pgx.Tx, t DeployTarget, d *
 		deliveries[i].Bucket = id
 	}
 	d.Spec.Deliveries = deliveries
+	if err := s.resolvePolicy(ctx, tx, t.AccountID, d); err != nil {
+		return err
+	}
 	return s.resolveEndpoints(ctx, tx, t, d)
 }
 
 // resolveEndpoints replaces the endpoint each webhook trigger names with the
 // source of that endpoint's events. Endpoints are the deploying app's.
-func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) error {
-	triggers := append([]api.AgentTrigger(nil), d.Spec.Triggers...)
+func (s *Store) resolveEndpoints(ctx context.Context, tx pgx.Tx, t DeployTarget, d *DeployedAgent) (err error) {
+	d.Spec.Triggers, err = s.endpointTriggers(ctx, tx, t.AccountID, t.AppID, d.Name, false, d.Spec.Triggers)
+	return err
+}
+
+// endpointTriggers returns the triggers with their endpoints resolved. owner
+// is the agent or team that declares them.
+func (s *Store) endpointTriggers(ctx context.Context, tx pgx.Tx, accountID, appID, owner string, team bool, declared []api.AgentTrigger) ([]api.AgentTrigger, error) {
+	triggers := append([]api.AgentTrigger(nil), declared...)
 	for i := range triggers {
 		name := triggers[i].Endpoint
 		if triggers[i].Kind != api.AgentTriggerWebhook {
 			continue
 		}
-		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: t.AccountID, AppID: t.AppID, Name: name})
+		endpoint, err := s.q.AgentInboundEndpointNamed(ctx, tx, sqlc.AgentInboundEndpointNamedParams{AccountID: accountID, AppID: appID, Name: name})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return &ReferenceError{Agent: d.Name, Kind: ReferenceEndpoint, Name: name}
+			return nil, &ReferenceError{Agent: owner, Kind: ReferenceEndpoint, Name: name, Team: team}
 		}
 		if err != nil {
-			return fmt.Errorf("find inbound endpoint: %w", err)
+			return nil, fmt.Errorf("find inbound endpoint: %w", err)
 		}
 		if endpoint.BoundWorkflow != "" {
-			return &EndpointBoundError{Agent: d.Name, Endpoint: name, Workflow: endpoint.BoundWorkflow}
+			return nil, &EndpointBoundError{Agent: owner, Endpoint: name, Workflow: endpoint.BoundWorkflow, Team: team}
 		}
 		trigger := *triggers[i].Workflow.Trigger
 		trigger.Source = api.InboundWebhookEventSource(endpoint.Provider, endpoint.ID)
 		triggers[i].Workflow.Trigger = &trigger
 	}
-	d.Spec.Triggers = triggers
-	return nil
+	return triggers, nil
 }
 
 // managingApp is the slug of the app that manages the agent; empty when none
@@ -280,41 +301,98 @@ func (s *Store) deletable(ctx context.Context, tx pgx.Tx, accountID string, agen
 	return nil
 }
 
-// defaultVersion is the version a run that names none gets. The released
+// takeVersion is the version the run being admitted gets when it names none.
+// It counts the run in a rollout, so only admission calls it; runnableVersions
+// answers without counting. The released
 // version is read from the app's deployments, never stored, so releasing or
 // rolling back the app is all it takes to change it (ADR-20261223120000 §2).
-func (s *Store) defaultVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (int, error) {
+// While that version rolls out, only its share of the runs gets it (§11).
+func (s *Store) takeVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID, deploymentID string) (versionChoice, error) {
+	none := versionChoice{}
 	if agent.AppID == "" {
-		return agent.LatestVersion, nil
+		return versionChoice{number: agent.LatestVersion}, nil
 	}
 	app, err := s.managingApp(ctx, tx, accountID, agent)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	if app == "" {
-		return 0, ErrNotReleased
+		return none, ErrNotReleased
 	}
 	if deploymentID != "" {
-		version, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
-		if err == nil && version > 0 {
-			return int(version), nil
+		pin, err := s.q.DeploymentAgentVersion(ctx, tx, sqlc.DeploymentAgentVersionParams{DeploymentID: deploymentID, AppID: agent.AppID, Name: agent.Name})
+		if err == nil && pin.Version > 0 {
+			return s.deploymentVersion(ctx, tx, agent, accountID, int(pin.Version), pin.Production)
 		}
 		if err == nil {
-			return s.adoptedVersion(ctx, tx, agent, deploymentID)
+			version, err := s.adoptedVersion(ctx, tx, agent, deploymentID)
+			return versionChoice{number: version}, err
 		}
 		// Another app's workflow runs the released version.
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return 0, fmt.Errorf("read deployment's agent version: %w", err)
+			return none, fmt.Errorf("read deployment's agent version: %w", err)
 		}
 	}
+	released, err := s.releasedVersion(ctx, tx, agent)
+	if err != nil {
+		return none, err
+	}
+	return s.rolloutVersion(ctx, tx, accountID, agent.ID, released)
+}
+
+// releasedVersion is the version a managed agent's app has released, or the
+// one it was adopted with before the app's next release.
+func (s *Store) releasedVersion(ctx context.Context, tx pgx.Tx, agent Agent) (int, error) {
 	version, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
 	if err != nil {
 		return 0, fmt.Errorf("read released version: %w", err)
 	}
-	if version == 0 {
-		return s.adoptedVersion(ctx, tx, agent, "")
+	if version > 0 {
+		return int(version), nil
 	}
-	return int(version), nil
+	return s.adoptedVersion(ctx, tx, agent, "")
+}
+
+// runnableVersions are the versions a run that names none can get now: one,
+// or the new and the old one while the new one rolls out. It writes nothing.
+func (s *Store) runnableVersions(ctx context.Context, tx pgx.Tx, agent Agent, accountID string) ([]int, error) {
+	if agent.AppID == "" {
+		return []int{agent.LatestVersion}, nil
+	}
+	app, err := s.managingApp(ctx, tx, accountID, agent)
+	if err != nil {
+		return nil, err
+	}
+	if app == "" {
+		return nil, ErrNotReleased
+	}
+	released, err := s.releasedVersion(ctx, tx, agent)
+	if err != nil {
+		return nil, err
+	}
+	at, err := s.q.AgentRolloutPosition(ctx, tx, sqlc.AgentRolloutPositionParams{Version: int32(released), AgentID: agent.ID, AccountID: accountID})
+	if err != nil {
+		return nil, fmt.Errorf("read rollout position: %w", err)
+	}
+	return rolloutVersions(at, released)
+}
+
+// deploymentVersion is the version a run started by one deployment gets: the
+// one it pins, unless that is the released one and still rolls out (§11). A
+// deployment of another environment always gets its own.
+func (s *Store) deploymentVersion(ctx context.Context, tx pgx.Tx, agent Agent, accountID string, pinned int, production bool) (versionChoice, error) {
+	own := versionChoice{number: pinned, fixed: true}
+	if !production {
+		return own, nil
+	}
+	released, err := s.q.ReleasedAgentVersion(ctx, tx, sqlc.ReleasedAgentVersionParams{AppID: agent.AppID, Name: agent.Name})
+	if err != nil {
+		return own, fmt.Errorf("read released version: %w", err)
+	}
+	if int(released) != pinned {
+		return own, nil
+	}
+	return s.rolloutVersion(ctx, tx, accountID, agent.ID, pinned)
 }
 
 // adoptedVersion is the version an adopted agent runs until its app releases

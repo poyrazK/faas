@@ -28,6 +28,8 @@ var openWorldTools = map[string]bool{
 	"gregale_start_sandbox_job":          true,
 	"gregale_run_sandbox_job_definition": true,
 	"gregale_run_sandbox_command":        true,
+	compareSandboxForksTool:              true,
+	sandboxSyncTool:                      true,
 	startSandboxServiceTool:              true,
 	restartSandboxServiceTool:            true,
 	"gregale_probe_sandbox_provider":     true,
@@ -35,6 +37,9 @@ var openWorldTools = map[string]bool{
 	"gregale_expose_sandbox_port":        true,
 	// A desktop opens URLs and runs browsers on the web.
 	"gregale_act_sandbox_desktop": true,
+	// A run calls models and its agent's tools, and delivers its result.
+	startAgentRunTool:        true,
+	chooseAgentRunWinnerTool: true,
 }
 
 // toolOpenWorld is the explicit openWorldHint for a tool.

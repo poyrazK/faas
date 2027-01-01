@@ -32,7 +32,7 @@ function customerStack(err) {
   if (!(err && err.stack)) return err;
   const lines = String(err.stack).split("\n");
   const frame = (line) => line.trimStart().startsWith("at ");
-  const platform = (line) => line.includes("node:internal/") ||
+  const platform = (line) => line.includes("node:internal/") || line.includes("/opt/gregale/") ||
     adapterNames.some((name) => line.includes("(" + name + ":") || line.includes("at " + name + ":"));
   const kept = lines.filter((line) => !frame(line) || !platform(line));
   return kept.some(frame) ? kept.join("\n") : err.stack;
@@ -169,9 +169,15 @@ async function respondFetchBody(out, status, headers, body) {
 // its service-call fetch reads the context (ADR-20261102082606 amendment 2).
 // Without the SDK the handler runs exactly as before.
 const GREGALE_REQUEST_CONTEXT = Symbol.for("gregale.sdk.requestContext.v1");
-function inGregaleRequestContext(headers, run) {
+// Request tracing (ADR-958 amendment 2026-12-24): when the app has tracing on,
+// the platform's bootstrap registers a hook that opens the request's span.
+const GREGALE_REQUEST_TRACE = Symbol.for("gregale.tracing.functionRequest.v1");
+function inGregaleRequestContext(env, run) {
+  const headers = env.headers || {};
   const enter = globalThis[GREGALE_REQUEST_CONTEXT];
-  return typeof enter === "function" ? enter(headers, run) : run();
+  const trace = globalThis[GREGALE_REQUEST_TRACE];
+  const inner = typeof enter === "function" ? () => enter(headers, run) : run;
+  return typeof trace === "function" ? trace({ method: env.method, path: env.path, headers }, inner) : inner();
 }
 
 // runFunctionHook runs one snapshot hook for the runner within its deadline.
@@ -287,7 +293,7 @@ async function handleOne(input, out) {
   }
   postgresResources?.assertReady();
   // The handler, and any body it streams, run in the SDK's request context.
-  await inGregaleRequestContext(headers, async () => {
+  await inGregaleRequestContext(env, async () => {
   const value = await invoke();
   if (value && typeof value === "object" && typeof value.arrayBuffer === "function" &&
       typeof value.status === "number" && value.headers) {

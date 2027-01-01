@@ -23,8 +23,10 @@ func (f *fakeStore) CreateSandboxes(ctx context.Context, a agentstore.SandboxAdm
 	sessions, ports := slices.Clone(f.sessions), maps.Clone(f.ports)
 	f.mu.Unlock()
 	out := make([]agentstore.Sandbox, 0, n)
-	for range n {
-		sb, err := f.CreateSandbox(ctx, a)
+	for i := range n {
+		one := a
+		one.Name = api.SandboxNumberedName(a.Name, i, n)
+		sb, err := f.CreateSandbox(ctx, one)
 		if err != nil {
 			f.mu.Lock()
 			f.sessions, f.ports = sessions, ports

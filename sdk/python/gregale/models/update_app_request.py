@@ -68,6 +68,22 @@ from ..models.update_app_request_execution_mode_type_3_type_1 import (
     UpdateAppRequestExecutionModeType3Type1,
     check_update_app_request_execution_mode_type_3_type_1,
 )
+from ..models.update_app_request_issue_capture import (
+    UpdateAppRequestIssueCapture,
+    check_update_app_request_issue_capture,
+)
+from ..models.update_app_request_migration_check_type_1 import (
+    UpdateAppRequestMigrationCheckType1,
+    check_update_app_request_migration_check_type_1,
+)
+from ..models.update_app_request_migration_check_type_2_type_1 import (
+    UpdateAppRequestMigrationCheckType2Type1,
+    check_update_app_request_migration_check_type_2_type_1,
+)
+from ..models.update_app_request_migration_check_type_3_type_1 import (
+    UpdateAppRequestMigrationCheckType3Type1,
+    check_update_app_request_migration_check_type_3_type_1,
+)
 from ..models.update_app_request_pause import UpdateAppRequestPause, check_update_app_request_pause
 from ..models.update_app_request_release_policy_type_1 import (
     UpdateAppRequestReleasePolicyType1,
@@ -136,6 +152,7 @@ if TYPE_CHECKING:
     from ..models.app_deploy_settings_condition import AppDeploySettingsCondition
     from ..models.before_checkpoint_hook import BeforeCheckpointHook
     from ..models.declared_route import DeclaredRoute
+    from ..models.function_image import FunctionImage
     from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
     from ..models.profiling_config import ProfilingConfig
     from ..models.public_auth_block import PublicAuthBlock
@@ -183,6 +200,15 @@ class UpdateAppRequest:
     allowed_service_callers: list[str] | None | Unset = UNSET
     """Standalone target policy. Omit to keep unchanged, [] to deny all, an array to replace, or null to restore
     same-account access. Project-managed and preview apps reject this PATCH."""
+    sandbox_caller_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose deployments accept private calls from sandbox sessions that name this app.
+    Omit or null to keep unchanged; [] accepts none."""
+    tenant_sandbox_caller_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose deployments accept private calls from platform tenants' sandbox sessions that
+    name this app. Omit or null to keep unchanged; [] accepts none."""
+    sandbox_target_environments: list[str] | None | Unset = UNSET
+    """Replace the environments whose code may connect to sandbox sessions that let this app in with
+    private.callers. Omit or null to keep unchanged; [] allows none."""
     allowed_service_call_scopes: None | ServiceCallerScopes | Unset = UNSET
     """Replace standalone target-side per-caller method/path grants. Omit to keep unchanged, null to clear, or an
     object (including {}) to replace. Project-managed and preview apps reject this PATCH."""
@@ -257,6 +283,12 @@ class UpdateAppRequest:
     idle timeout, when_idle freezes it at the idle timeout, never parks it as before. Omitted uses the default:
     between_requests for functions, when_idle for request-mode apps. Worker, service and job execution modes accept
     only never. Omit to preserve; an empty string restores the default."""
+    issue_capture: UpdateAppRequestIssueCapture | Unset = UNSET
+    """Automatic issue capture: auto loads a small hook into Node and Python apps so that unhandled framework
+    errors, and exceptions deliberately raised with a 5xx status, open Gregale Issues without code. Events carry the
+    route pattern, status, request and trace IDs and the hosts the request called, never URLs, headers, bodies or
+    user data. Omit to preserve. auto applies from the next deployment; off also refuses events from running
+    instances at once."""
     startup_deadline_s: int | None | Unset = UNSET
     """Upper bound on time-to-ready in seconds. Omit for no change; 0 uses the plan default."""
     stop_grace_period_s: int | None | Unset = UNSET
@@ -274,6 +306,9 @@ class UpdateAppRequest:
     function_concurrency: int | None | Unset = UNSET
     """Changes how many requests one Node or Python function worker serves at once. 0 or 1 restores one request per
     worker; capped by the plan's concurrency_per_vm. Existing functions pick up the change on their next deploy."""
+    function_image: FunctionImage | Unset = UNSET
+    """What a function adds to its runtime's base image. Packages install first, then the commands run in order, as
+    root in the build, before the function's source is copied in."""
     function_callables: None | Unset | UpdateAppRequestFunctionCallablesType0 = UNSET
     """Replaces the names a function's typed client may call and their app slugs; {} clears them. Takes effect on
     the next deploy as GREGALE_FUNCTIONS. Function apps only."""
@@ -325,6 +360,18 @@ class UpdateAppRequest:
     change."""
     revision_pin_ttl_seconds: int | None | Unset = UNSET
     """Set the revision pin window in seconds; zero disables future retention. Omit for no change."""
+    old_tab_protection: bool | None | Unset = UNSET
+    """Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for
+    revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for
+    no change."""
+    migration_check: (
+        None
+        | Unset
+        | UpdateAppRequestMigrationCheckType1
+        | UpdateAppRequestMigrationCheckType2Type1
+        | UpdateAppRequestMigrationCheckType3Type1
+    ) = UNSET
+    """Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."""
     release_policy: (
         None
         | Unset
@@ -473,6 +520,33 @@ class UpdateAppRequest:
         else:
             allowed_service_callers = self.allowed_service_callers
 
+        sandbox_caller_environments: list[str] | None | Unset
+        if isinstance(self.sandbox_caller_environments, Unset):
+            sandbox_caller_environments = UNSET
+        elif isinstance(self.sandbox_caller_environments, list):
+            sandbox_caller_environments = self.sandbox_caller_environments
+
+        else:
+            sandbox_caller_environments = self.sandbox_caller_environments
+
+        tenant_sandbox_caller_environments: list[str] | None | Unset
+        if isinstance(self.tenant_sandbox_caller_environments, Unset):
+            tenant_sandbox_caller_environments = UNSET
+        elif isinstance(self.tenant_sandbox_caller_environments, list):
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        else:
+            tenant_sandbox_caller_environments = self.tenant_sandbox_caller_environments
+
+        sandbox_target_environments: list[str] | None | Unset
+        if isinstance(self.sandbox_target_environments, Unset):
+            sandbox_target_environments = UNSET
+        elif isinstance(self.sandbox_target_environments, list):
+            sandbox_target_environments = self.sandbox_target_environments
+
+        else:
+            sandbox_target_environments = self.sandbox_target_environments
+
         allowed_service_call_scopes: dict[str, Any] | None | Unset
         if isinstance(self.allowed_service_call_scopes, Unset):
             allowed_service_call_scopes = UNSET
@@ -600,6 +674,10 @@ class UpdateAppRequest:
         if not isinstance(self.pause, Unset):
             pause = self.pause
 
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
+
         startup_deadline_s: int | None | Unset
         if isinstance(self.startup_deadline_s, Unset):
             startup_deadline_s = UNSET
@@ -643,6 +721,10 @@ class UpdateAppRequest:
             function_concurrency = UNSET
         else:
             function_concurrency = self.function_concurrency
+
+        function_image: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.function_image, Unset):
+            function_image = self.function_image.to_dict()
 
         function_callables: dict[str, Any] | None | Unset
         if isinstance(self.function_callables, Unset):
@@ -765,6 +847,24 @@ class UpdateAppRequest:
             revision_pin_ttl_seconds = UNSET
         else:
             revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
+
+        old_tab_protection: bool | None | Unset
+        if isinstance(self.old_tab_protection, Unset):
+            old_tab_protection = UNSET
+        else:
+            old_tab_protection = self.old_tab_protection
+
+        migration_check: None | str | Unset
+        if isinstance(self.migration_check, Unset):
+            migration_check = UNSET
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        else:
+            migration_check = self.migration_check
 
         release_policy: None | str | Unset
         if isinstance(self.release_policy, Unset):
@@ -967,6 +1067,12 @@ class UpdateAppRequest:
             field_dict["visibility"] = visibility
         if allowed_service_callers is not UNSET:
             field_dict["allowed_service_callers"] = allowed_service_callers
+        if sandbox_caller_environments is not UNSET:
+            field_dict["sandbox_caller_environments"] = sandbox_caller_environments
+        if tenant_sandbox_caller_environments is not UNSET:
+            field_dict["tenant_sandbox_caller_environments"] = tenant_sandbox_caller_environments
+        if sandbox_target_environments is not UNSET:
+            field_dict["sandbox_target_environments"] = sandbox_target_environments
         if allowed_service_call_scopes is not UNSET:
             field_dict["allowed_service_call_scopes"] = allowed_service_call_scopes
         if service_binding_targets is not UNSET:
@@ -999,6 +1105,8 @@ class UpdateAppRequest:
             field_dict["warmup"] = warmup
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
         if startup_deadline_s is not UNSET:
             field_dict["startup_deadline_s"] = startup_deadline_s
         if stop_grace_period_s is not UNSET:
@@ -1013,6 +1121,8 @@ class UpdateAppRequest:
             field_dict["request_timeout_s"] = request_timeout_s
         if function_concurrency is not UNSET:
             field_dict["function_concurrency"] = function_concurrency
+        if function_image is not UNSET:
+            field_dict["function_image"] = function_image
         if function_callables is not UNSET:
             field_dict["function_callables"] = function_callables
         if function_input_schema is not UNSET:
@@ -1049,6 +1159,10 @@ class UpdateAppRequest:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
+        if migration_check is not UNSET:
+            field_dict["migration_check"] = migration_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1116,6 +1230,7 @@ class UpdateAppRequest:
         from ..models.app_deploy_settings_condition import AppDeploySettingsCondition
         from ..models.before_checkpoint_hook import BeforeCheckpointHook
         from ..models.declared_route import DeclaredRoute
+        from ..models.function_image import FunctionImage
         from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
         from ..models.profiling_config import ProfilingConfig
         from ..models.public_auth_block import PublicAuthBlock
@@ -1217,6 +1332,59 @@ class UpdateAppRequest:
             return cast(list[str] | None | Unset, data)
 
         allowed_service_callers = _parse_allowed_service_callers(d.pop("allowed_service_callers", UNSET))
+
+        def _parse_sandbox_caller_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                sandbox_caller_environments_type_0 = cast(list[str], data)
+
+                return sandbox_caller_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        sandbox_caller_environments = _parse_sandbox_caller_environments(d.pop("sandbox_caller_environments", UNSET))
+
+        def _parse_tenant_sandbox_caller_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                tenant_sandbox_caller_environments_type_0 = cast(list[str], data)
+
+                return tenant_sandbox_caller_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        tenant_sandbox_caller_environments = _parse_tenant_sandbox_caller_environments(
+            d.pop("tenant_sandbox_caller_environments", UNSET)
+        )
+
+        def _parse_sandbox_target_environments(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                sandbox_target_environments_type_0 = cast(list[str], data)
+
+                return sandbox_target_environments_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        sandbox_target_environments = _parse_sandbox_target_environments(d.pop("sandbox_target_environments", UNSET))
 
         def _parse_allowed_service_call_scopes(data: object) -> None | ServiceCallerScopes | Unset:
             if data is None:
@@ -1589,6 +1757,13 @@ class UpdateAppRequest:
         else:
             pause = check_update_app_request_pause(_pause)
 
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: UpdateAppRequestIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_update_app_request_issue_capture(_issue_capture)
+
         def _parse_startup_deadline_s(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -1659,6 +1834,13 @@ class UpdateAppRequest:
             return cast(int | None | Unset, data)
 
         function_concurrency = _parse_function_concurrency(d.pop("function_concurrency", UNSET))
+
+        _function_image = d.pop("function_image", UNSET)
+        function_image: FunctionImage | Unset
+        if isinstance(_function_image, Unset):
+            function_image = UNSET
+        else:
+            function_image = FunctionImage.from_dict(_function_image)
 
         def _parse_function_callables(data: object) -> None | Unset | UpdateAppRequestFunctionCallablesType0:
             if data is None:
@@ -1895,6 +2077,63 @@ class UpdateAppRequest:
             return cast(int | None | Unset, data)
 
         revision_pin_ttl_seconds = _parse_revision_pin_ttl_seconds(d.pop("revision_pin_ttl_seconds", UNSET))
+
+        def _parse_old_tab_protection(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        old_tab_protection = _parse_old_tab_protection(d.pop("old_tab_protection", UNSET))
+
+        def _parse_migration_check(
+            data: object,
+        ) -> (
+            None
+            | Unset
+            | UpdateAppRequestMigrationCheckType1
+            | UpdateAppRequestMigrationCheckType2Type1
+            | UpdateAppRequestMigrationCheckType3Type1
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_1 = check_update_app_request_migration_check_type_1(data)
+
+                return migration_check_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_2_type_1 = check_update_app_request_migration_check_type_2_type_1(data)
+
+                return migration_check_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_3_type_1 = check_update_app_request_migration_check_type_3_type_1(data)
+
+                return migration_check_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | Unset
+                | UpdateAppRequestMigrationCheckType1
+                | UpdateAppRequestMigrationCheckType2Type1
+                | UpdateAppRequestMigrationCheckType3Type1,
+                data,
+            )
+
+        migration_check = _parse_migration_check(d.pop("migration_check", UNSET))
 
         def _parse_release_policy(
             data: object,
@@ -2274,6 +2513,9 @@ class UpdateAppRequest:
             tracing=tracing,
             visibility=visibility,
             allowed_service_callers=allowed_service_callers,
+            sandbox_caller_environments=sandbox_caller_environments,
+            tenant_sandbox_caller_environments=tenant_sandbox_caller_environments,
+            sandbox_target_environments=sandbox_target_environments,
             allowed_service_call_scopes=allowed_service_call_scopes,
             service_binding_targets=service_binding_targets,
             service_reliability=service_reliability,
@@ -2290,6 +2532,7 @@ class UpdateAppRequest:
             before_checkpoint=before_checkpoint,
             warmup=warmup,
             pause=pause,
+            issue_capture=issue_capture,
             startup_deadline_s=startup_deadline_s,
             stop_grace_period_s=stop_grace_period_s,
             stop_signal=stop_signal,
@@ -2297,6 +2540,7 @@ class UpdateAppRequest:
             retry_policy=retry_policy,
             request_timeout_s=request_timeout_s,
             function_concurrency=function_concurrency,
+            function_image=function_image,
             function_callables=function_callables,
             function_input_schema=function_input_schema,
             request_rate_limit_rps=request_rate_limit_rps,
@@ -2315,6 +2559,8 @@ class UpdateAppRequest:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
+            migration_check=migration_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             min_instances=min_instances,

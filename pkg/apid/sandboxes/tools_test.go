@@ -6,10 +6,12 @@
 package sandboxes_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -34,9 +37,13 @@ type toolStore struct {
 	starts      []agentstore.SandboxCheckpointStart
 	published   *agentstore.SandboxToolPublish
 	// guest is the fixture's sandbox data API.
-	guest    *guest
-	seq      int
-	calls    []*agentstore.SandboxToolCall
+	guest *guest
+	seq   int
+	calls []*agentstore.SandboxToolCall
+	// paced makes a call's claim honour the delay its last step was saved
+	// with, as Postgres does; nextAt is when each call is due.
+	paced    bool
+	nextAt   map[string]time.Time
 	grants   []agentstore.SandboxToolGrant
 	deleted  []int
 	fenceErr error
@@ -59,7 +66,7 @@ type toolStore struct {
 	overdue  []agentstore.SandboxToolOverdue
 }
 
-func (s *toolStore) SandboxConcurrencyFull(context.Context, string) (bool, error) {
+func (s *toolStore) SandboxCapacityFull(context.Context, string, int) (bool, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
 	return s.full, nil
@@ -239,7 +246,14 @@ func (s *toolStore) setSession(id, st string) {
 func (s *toolStore) readyCheckpoint(id string) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
-	s.checkpoints[id].State = agentstore.SandboxCheckpointReady
+	s.checkpoints[id].State, s.checkpoints[id].Startable = agentstore.SandboxCheckpointReady, true
+}
+
+// captureCheckpoint has the node hold the capture, not yet uploaded.
+func (s *toolStore) captureCheckpoint(id string) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.checkpoints[id].Startable = true
 }
 
 func (s *toolStore) current() agentstore.SandboxToolVersion {
@@ -260,6 +274,28 @@ type guest struct {
 	files bool
 	// syncs counts the publish's syncs of the source session.
 	syncs int
+	// claims opens a session token, whose plan limits bound each command.
+	claims func(token string) (sandboxtoken.Claims, error)
+	// secrets are the files the search for credentials lists, in order;
+	// search changes its answer.
+	secrets []secretFile
+	search  func(w http.ResponseWriter, res *api.SandboxForegroundExecResult) bool
+}
+
+// refuses answers a command past its session token's limits as the gateway
+// does (pkg/gateway/sandboxdata).
+func (g *guest) refuses(w http.ResponseWriter, r *http.Request, timeoutMillis, maxOutput int64) bool {
+	c, err := g.claims(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	switch {
+	case err != nil:
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", err.Error()))
+	case timeoutMillis > c.ExecTimeoutMaxMillis || maxOutput > c.ExecOutputMaxBytes:
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Sandbox limit reached",
+			fmt.Sprintf("timeout_ms %d of %d, max_output_bytes %d of %d", timeoutMillis, c.ExecTimeoutMaxMillis, maxOutput, c.ExecOutputMaxBytes)))
+	default:
+		return false
+	}
+	return true
 }
 
 func (g *guest) serve(t *testing.T) *httptest.Server {
@@ -267,10 +303,16 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Cmd        []string `json:"cmd"`
-			Background bool     `json:"background"`
+			Cmd            []string `json:"cmd"`
+			Background     bool     `json:"background"`
+			RunAs          string   `json:"run_as"`
+			TimeoutMillis  int64    `json:"timeout_ms"`
+			MaxOutputBytes int64    `json:"max_output_bytes"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if g.refuses(w, r, body.TimeoutMillis, body.MaxOutputBytes) {
+			return
+		}
 		if !body.Background {
 			// The publish's sync and the files check run in the foreground.
 			g.mu.Lock()
@@ -278,6 +320,11 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 				g.syncs++
 				g.mu.Unlock()
 				_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{})
+				return
+			}
+			if body.RunAs == sandboxproto.RunAsRoot {
+				g.mu.Unlock()
+				g.secretExec(w, body.Cmd)
 				return
 			}
 			exit := 1
@@ -327,6 +374,13 @@ func toolFixture(t *testing.T, g *guest) (*fixture, *toolStore) {
 	ts := newToolStore(f.store)
 	f.h.Store, f.h.Persistent, f.h.Checkpoints, f.h.Tools = ts, true, true, true
 	f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
+	if g != nil {
+		// The fixture's sessions carry no expiry, so their tokens are read as
+		// of before any.
+		g.claims = func(token string) (sandboxtoken.Claims, error) {
+			return f.signer.Verify(token, time.Time{}.Add(-time.Hour))
+		}
+	}
 	f.h.JobClient = api.NewClient(g.serve(t).URL, "").SetCompletionCache(nil)
 	ts.guest = g
 	f.store.sessions = append(f.store.sessions, agentstore.Sandbox{ID: toolSource, AccountID: account, State: agentstore.SandboxReady})
@@ -486,6 +540,112 @@ func TestToolPipelinePublishesWhenExamplesPass(t *testing.T) {
 	}
 	if _, ok := ts.checkpoints[v.Progress.ReadyCheckpointID]; !ok || len(ts.checkpoints) != 1 {
 		t.Fatalf("checkpoints kept = %+v, want only the ready one", ts.checkpoints)
+	}
+}
+
+// A run asks for no more than any plan that has tools lets one command use.
+func TestToolRunsFitEveryPlansCommandLimits(t *testing.T) {
+	for _, plan := range api.Plans {
+		if api.SandboxToolsMax[plan.PlanIndex()] == 0 {
+			continue
+		}
+		t.Run(string(plan), func(t *testing.T) {
+			f, ts := toolFixture(t, &guest{stdout: `{"score":0.9}`})
+			f.h.JobAccount = func(context.Context, string) (state.Account, error) {
+				return state.Account{ID: account, Plan: plan}, nil
+			}
+			publishAndBoot(t, f, ts)
+			if v := runExample(t, f, ts); v.State != api.SandboxToolReady {
+				t.Fatalf("version = %s: %s", v.State, v.ErrorMessage)
+			}
+		})
+	}
+}
+
+// The gateway's reason for refusing a command is in the log.
+func TestToolRunLogsWhyACommandWasRefused(t *testing.T) {
+	g := &guest{stdout: `{"score":0.9}`}
+	f, ts := toolFixture(t, g)
+	var log bytes.Buffer
+	f.h.Log = slog.New(slog.NewTextHandler(&log, nil))
+	publishAndBoot(t, f, ts)
+	g.claims = func(string) (sandboxtoken.Claims, error) { return sandboxtoken.Claims{}, nil }
+	if v := runExample(t, f, ts); v.State != api.SandboxToolFailed || !strings.Contains(v.ErrorMessage, "could not start the command") {
+		t.Fatalf("version = %s: %s", v.State, v.ErrorMessage)
+	}
+	if got := log.String(); !strings.Contains(got, "max_output_bytes") || !strings.Contains(got, "sandbox_id=") {
+		t.Fatalf("log = %q, want the refusal and the session", got)
+	}
+}
+
+// publishBeforeUploads runs the pipeline to the end of its examples while
+// neither checkpoint's capture is uploaded.
+func publishBeforeUploads(t *testing.T) (*fixture, *toolStore, agentstore.SandboxToolVersion) {
+	t.Helper()
+	f, ts := toolFixture(t, &guest{stdout: `{"score":0.9}` + "\n"})
+	var res api.PublishSandboxToolResponse
+	f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+	ts.captureCheckpoint(ts.current().Progress.SourceCheckpointID)
+	v := step(t, f, ts)
+	if v.Step != api.SandboxToolStepCleanBoot || len(ts.starts) != 1 {
+		t.Fatalf("the clean boot waited for the upload: %+v", v)
+	}
+	ts.setSession(v.Progress.CleanSessionID, agentstore.SandboxReady)
+	v = step(t, f, ts)
+	ts.captureCheckpoint(v.Progress.ReadyCheckpointID)
+	if v = step(t, f, ts); v.Step != api.SandboxToolStepExamples {
+		t.Fatalf("the examples waited for the upload: %+v", v)
+	}
+	v = step(t, f, ts)
+	ts.setSession(v.Progress.Run.SessionID, agentstore.SandboxReady)
+	for range 6 {
+		v = step(t, f, ts)
+	}
+	if v.State != api.SandboxToolPublishing || v.Step != api.SandboxToolStepExamples || len(v.Progress.Results) != 1 || !v.Progress.Results[0].Passed {
+		t.Fatalf("before the ready checkpoint is uploaded, version = %+v", v)
+	}
+	return f, ts, v
+}
+
+func TestToolPipelineRunsWhileCheckpointsUpload(t *testing.T) {
+	f, ts, v := publishBeforeUploads(t)
+	ts.readyCheckpoint(v.Progress.ReadyCheckpointID)
+	step(t, f, ts)
+	if v = step(t, f, ts); v.State != api.SandboxToolReady || len(ts.checkpoints) != 1 {
+		t.Fatalf("version = %+v", v)
+	}
+}
+
+func TestToolPipelineFailsWhenTheReadyCheckpointNeverUploads(t *testing.T) {
+	f, ts, v := publishBeforeUploads(t)
+	ts.tmu.Lock()
+	k := ts.checkpoints[v.Progress.ReadyCheckpointID]
+	k.State, k.Startable, k.OutcomeCode = agentstore.SandboxCheckpointFailed, false, "upload_timeout"
+	ts.tmu.Unlock()
+	step(t, f, ts)
+	if v = step(t, f, ts); v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrReadyCheckpoint || len(ts.checkpoints) != 0 {
+		t.Fatalf("version = %+v checkpoints %d", v, len(ts.checkpoints))
+	}
+}
+
+// A clean session its first node refused stops waiting once the source
+// checkpoint's upload failed.
+func TestToolPipelineFailsWhenTheSourceNeverUploads(t *testing.T) {
+	f, ts := toolFixture(t, &guest{})
+	var res api.PublishSandboxToolResponse
+	f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &res)
+	source := ts.current().Progress.SourceCheckpointID
+	ts.captureCheckpoint(source)
+	step(t, f, ts)
+	if v := step(t, f, ts); v.Step != api.SandboxToolStepCleanBoot {
+		t.Fatalf("version = %+v, want it waiting for the clean session", v)
+	}
+	ts.tmu.Lock()
+	ts.checkpoints[source].State = agentstore.SandboxCheckpointFailed
+	ts.tmu.Unlock()
+	step(t, f, ts)
+	if v := step(t, f, ts); v.State != api.SandboxToolFailed || v.ErrorCode != api.SandboxToolErrSourceCheckpoint || len(liveToolSessions(ts)) != 0 {
+		t.Fatalf("version = %+v", v)
 	}
 }
 

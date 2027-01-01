@@ -244,7 +244,7 @@ value. Deployments that list their secrets explicitly (`env_secrets`) receive
 only what they list, and Git-managed scheduled Jobs receive only their reviewed
 definition.
 
-Creating an environment from another (`gregale environment create
+Creating an [environment](project-environments.md) from another (`gregale environment create
 --from`) copies the source's shared secrets along with the services' own
 secrets. Promotion does not copy them: each environment keeps its own. A
 release qualification records the shared secrets it ran with, and promoting

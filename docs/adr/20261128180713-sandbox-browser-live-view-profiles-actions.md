@@ -40,6 +40,16 @@ The sandbox browser runs Chromium in the session's microVM. SDK users drive it o
 - **Billing.** Saved profile bytes are metered hourly with paused sessions' captures and volumes: `sandbox_storage_hours.browser_profile_bytes`, recorded by agentd's sweep for every account with saved profiles, shown by `GET /v1/sandbox-storage` and counted in its GB-hours (ADR-20261122132055 §8). They are billed per GB-month at the stored-bytes price, so the open pricing decision covers profiles too; until then they are metered, not billed. Profiles also count toward `SandboxSnapshotBytesPerAccount`. A profile unused for `SandboxBrowserProfileIdleDays` is deleted by agentd's sweep; a notice 7 days before is a follow-up.
 - **Limits.** `SandboxBrowserProfilesMax` per account and `SandboxBrowserProfileMaxMB` per profile. A save over the cap fails with the guest's `sandbox_too_large` and keeps the last copy; a save at close or hand-back that fails is logged by vmmd.
 
+#### Amendment 1 (2026-12-25): a warning before an unused profile is deleted
+
+A profile unused for `SandboxBrowserProfileIdleDays` was deleted without a word, and a profile held by one long session was deleted right after that session ended. It holds sign-ins that cannot be brought back.
+
+- **Notice, then deletion.** agentd's sweep stamps `expiry_notice_at` once a profile is within `SandboxBrowserProfileExpiryNoticeDays` (7) of its idle days, and deletes it only when that notice is 7 days old. A profile already overdue when this ships, or when a long session lets go of it, gets the whole 7 days too. A notice counts only while the profile stays unused and only for the plan's current idle days: starting a session with the profile, or moving to a longer plan, takes it back.
+- **Email.** meterd emails the account, or an organization's owners and admins, at a verified address. An owner gets at most one email a day, listing every profile due, so an email can arrive up to a day after the notice. A failed send is tried again each hour. Deletion does not wait for the email: with no verified address or no mail transport the profile still goes on its date. A profile that was never saved is not emailed about.
+- **API.** `expires_at` on each item of `GET /v1/browser-profiles`, `/v1/desktop-profiles` and the organization list; absent while a live session holds the profile. The CLI lists and the TS SDK (`expiresAt`) show it.
+- **Desktop profiles** share the table and the rules.
+- **Rollout.** No switch. The migration only adds nullable columns; during a rolling release an older agentd still deletes at the idle days without a notice.
+
 ### 3. Actions: new kinds, tabs and an HTTP API
 
 - **New kinds** (both `gregale_browser` and the HTTP API):
@@ -88,6 +98,7 @@ Snapshots and actions ran as page scripts in the top document and walked only sa
 | `SandboxBrowserProfilesMax` | 0 | 5 | 50 | 200 |
 | `SandboxBrowserProfileMaxMB` | 0 | 100 | 250 | 500 |
 | `SandboxBrowserProfileIdleDays` | — | 30 | 90 | 90 |
+| `SandboxBrowserProfileExpiryNoticeDays` | 7 | 7 | 7 | 7 |
 | `SandboxBrowserTabsMax` | — | 10 | 10 | 10 |
 
 ## Rollout

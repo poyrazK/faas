@@ -76,6 +76,8 @@ var exempt = map[string]bool{
 	"DELETE /v1/deployments/{}/schedule":      true,
 	"DELETE /v1/agent-connections/{}":         true,
 	"DELETE /v1/orgs/{}/agent-connections/{}": true,
+	// A plan mandate is a person's to clear; an agent is refused.
+	"DELETE /v1/agent-connections/{}/plan-mandate": true,
 }
 
 // exemptPrefixes are developer sandboxes (gregale dev) an agent creates and
@@ -228,6 +230,7 @@ var credentials = map[string]bool{
 	"PATCH /v1/account/keys/grace_window_days":                                 true,
 	"POST /v1/apps/{}/deploy-tokens":                                           true,
 	"POST /v1/apps/{}/ai-access-tokens":                                        true,
+	"POST /v1/apps/{}/ai-development/tokens":                                   true,
 	"POST /v1/apps/{}/issue-ingest-tokens":                                     true,
 	"POST /v1/apps/{}/consumers/{}/keys":                                       true,
 	"POST /v1/account/platform-tenants/{}/access-tokens":                       true,
@@ -387,6 +390,10 @@ var connectRoutes = map[string]bool{
 // UploadCommitRule is the rule of an upload commit to a production app,
 // which deploys like POST /v1/apps/{slug}/deployments.
 var UploadCommitRule = Rule{Category: api.AgentApprovalProduction, Connect: true}
+
+// PlanUpgradeRule is the rule of an agent's plan upgrade, which its handler
+// gates once it knows no plan mandate covers it (ADR-20261225143614 §2).
+var PlanUpgradeRule = Rule{Category: api.AgentApprovalBilling, Required: true}
 
 // ConnectApproves reports whether a Connect grant stands in for a person's
 // approval of a request under rule (ADR-20261127160000 §4): only for a

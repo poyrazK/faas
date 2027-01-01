@@ -13,7 +13,7 @@ const productionPromotionVerifyTool = "gregale_verify_production_promotion"
 
 type productionPromotionVerifyArgs struct {
 	App         string                                  `json:"app" jsonschema:"App slug"`
-	AttemptID   string                                  `json:"attempt_id" jsonschema:"Guarded promotion attempt ID"`
+	AttemptID   string                                  `json:"attempt_id"`
 	Predecessor bool                                    `json:"predecessor,omitempty" jsonschema:"Use after guarded rollback"`
 	Repair      *api.ProductionRepairVerificationTarget `json:"repair,omitempty" jsonschema:"Check the merged repair's original GET"`
 }

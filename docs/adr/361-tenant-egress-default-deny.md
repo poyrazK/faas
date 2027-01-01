@@ -45,3 +45,7 @@
 ## Amendment (2026-11-12)
 
 - [ADR-20261112120603](20261112120603-sustained-cpu-abuse.md): a Free instance recycled for sustained CPU use (90% of its quota for 15 minutes, enforce mode) counts toward the decision 6 escalation like a fan-out or flood recycle, and a hold it tips records reason `cpu_sustained`.
+
+## Amendment (2026-12-24)
+
+- [ADR-20261224160500](20261224160500-blocked-accounts-stop-sandboxes.md): a held account's sandbox sessions stop too. Ephemeral ones close; persistent ones pause instead of being destroyed, because their disk exists nowhere else.

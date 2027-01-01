@@ -38,10 +38,14 @@ const SuiteDispatching = "?"
 // SuiteTrialWork is a claimed trial with what its worker needs of the suite.
 type SuiteTrialWork struct {
 	SuiteID, AccountID, Package, Checkpoint string
-	N, Version, TimeoutSeconds              int
-	Arm, RunKey, Owner                      string
-	CancelRequested                         bool
-	Run                                     []string
+	// SourceName is the package's directory on a hosted agent's /context
+	// drive: the package's name, also when a pull request check runs a
+	// scratch copy of it.
+	SourceName                 string
+	N, Version, TimeoutSeconds int
+	Arm, RunKey, Owner         string
+	CancelRequested            bool
+	Run                        []string
 	// Agent is the hosted agent a trial runs instead of Run.
 	Agent string
 	Task  api.AgentContextSuiteTask
@@ -82,9 +86,13 @@ func (s *Store) ClaimSuiteTrial(ctx context.Context, owner string, commands, age
 			return fmt.Errorf("suite %s: unreadable spec for task %d: %w", idString(suite.ID), t.Task, err)
 		}
 		out = SuiteTrialWork{SuiteID: idString(suite.ID), AccountID: idString(suite.AccountID), Package: row.Name,
+			SourceName: row.Name,
 			Checkpoint: suite.Checkpoint, N: int(t.N), Version: int(t.Version), TimeoutSeconds: int(suite.TimeoutSeconds), Arm: t.Arm,
 			RunKey: t.RunKey, Owner: owner, CancelRequested: suite.CancelRequested, Run: spec.Run, Agent: spec.Agent, Task: spec.Tasks[t.Task],
 			Phase: t.Phase, Outcome: t.Outcome, Handle: t.Handle, Error: t.Error, RunExit: intPtr(t.RunExit), CheckExit: intPtr(t.CheckExit)}
+		if row.CheckOf.Valid {
+			out.SourceName = row.CheckOf.String
+		}
 		if t.SandboxID.Valid {
 			out.SandboxID = idString(t.SandboxID)
 		}

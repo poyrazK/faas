@@ -56,6 +56,21 @@ test('live input becomes only the CDP input it names, inside the viewport', () =
   }
 });
 
+// adr: 20261223230500 §4
+test('a run waits for a hand-back only while its request is open', async () => {
+  const { HELP_HOLD_MS, armHelp, helpHandedBack, helpStatus } = await import('./gregale-browser.mjs');
+  const dir = join(mkdtempSync(join(tmpdir(), 'gb-help-')), 'state');
+  helpHandedBack(dir);
+  assert.deepEqual(helpStatus(dir), { pending: false, controlled: false, ended: 'expired' }, 'nothing was asked');
+  armHelp(dir, 1000);
+  assert.deepEqual(helpStatus(dir, 2000, true), { pending: true, controlled: true });
+  assert.equal(helpStatus(dir, 1001 + HELP_HOLD_MS).ended, 'expired');
+  helpHandedBack(dir);
+  assert.deepEqual(helpStatus(dir, 2000), { pending: false, controlled: false, ended: 'handed_back' });
+  armHelp(dir, 3000);
+  assert.deepEqual(helpStatus(dir, 3000), { pending: true, controlled: false }, 'a new request forgets the last end');
+});
+
 test('control is held only by a live server, and only inside its grace', async () => {
   const { mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -358,6 +373,7 @@ test('the recorder keeps distinct frames at its rate, pauses for a person and tr
   assert.equal(r.frame(jpeg('a')), true);
   now = 100;
   assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  assert.equal(r.wait(), 400, 'until 1/fps after the last frame');
   now = 600;
   assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
   assert.equal(r.frame(jpeg('c')), true);
@@ -1520,6 +1536,66 @@ async function phoneScreenshots(t, scale) {
 // ADR-20261128180713 §4, card details in pictures: values are drawn as solid
 // red blocks, so a covered one leaves only the dots' few red pixels; what
 // must stay visible is green.
+test('a recording keeps the last of two quick changes', { skip: !CHROME && 'no Chromium here', timeout: 60_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-last-'));
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f, what) => {
+    for (const end = Date.now() + 20_000; Date.now() < end;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]), 'the port');
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), 'the page');
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const cdp = capture.cdpSession(ws);
+  const evaluate = async (expression) => (await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value;
+  const area = join(dir, 'rec');
+  mkdirSync(area);
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 1, segment_ms: 600_000 }));
+  const current = join(area, 'current');
+  const frames = () => (existsSync(current) ? readdirSync(current).sort() : []);
+  capture.recordLoop(area, port);
+  await until(() => frames().length > 0, 'a first frame');
+  // The second change comes sooner than fps allows after the first, and
+  // nothing changes after it.
+  await evaluate(`new Promise((done) => { const s = document.documentElement.style; s.background = '#c00';
+    setTimeout(() => { s.background = '#00c'; done(); }, 150); })`);
+  await until(() => evaluate(`(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(current, frames().at(-1))).toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
+    const [red, , blue] = c.getImageData(5, 5, 1, 1).data; return red < 60 && blue > 150; })()`), 'the last change in the recording');
+
+  // So does one that stops while the last change is held: the closing
+  // segment has it.
+  await new Promise((r) => setTimeout(r, 1200));
+  await evaluate(`new Promise((done) => { const s = document.documentElement.style; s.background = '#c00';
+    setTimeout(() => { s.background = '#0a0'; done(); }, 150); })`);
+  await new Promise((r) => setTimeout(r, 100));
+  writeFileSync(join(area, 'flush'), '');
+  await until(() => !existsSync(join(area, 'flush')), 'the segment closes');
+  const segment = join(area, 'segments', readdirSync(join(area, 'segments')).sort().at(-1));
+  const last = readdirSync(segment).filter((f) => f.endsWith('.jpg')).sort().at(-1);
+  assert.equal(await evaluate(`(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(segment, last)).toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
+    const [red, green] = c.getImageData(5, 5, 1, 1).data; return red < 60 && green > 120; })()`), true, 'the last change before the stop');
+});
+
 test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 120_000 }, async (t) => {
   const { PAYMENT_FRAME_SITES } = capture;
   PAYMENT_FRAME_SITES.push('*.pay.test');
@@ -2155,6 +2231,55 @@ test('a mock answers only hosts egress would let out', async () => {
   assert.equal(await gate('not a url'), false);
 });
 
+// adr: 20261226130000
+test('signed requests carry the signature of their own site, and only where no preflight follows', async () => {
+  let t = 0;
+  let down = false;
+  const asked = [];
+  const signer = rr.requestSigner({ now: () => t, warn: () => {}, ask: async (host) => {
+    asked.push(host);
+    if (down) {
+      throw new Error('down');
+    }
+    return { 'Signature-Agent': '"https://a.test"', 'Signature-Input': `sig1 ${host}`, Signature: 's' };
+  } });
+  const store = rr.requestRuleStore({ signer, rules: [{ id: 'to', url: '*://old.test/**', action: 'modify', redirect_url: 'https://new.test/' },
+    { id: 'no', url: '*://bad.test/**', action: 'block' }] });
+  const input = async (url, resourceType = 'Document', headers = {}) => {
+    const [m, p] = await store.decide({ requestId: 'r', resourceType, request: { url, method: 'GET', headers } });
+    assert.equal(p.requestId, 'r');
+    return m === 'Fetch.continueRequest' ? (p.headers || []).find((h) => h.name === 'Signature-Input')?.value : m;
+  };
+  assert.equal(await input('https://shop.test/a', 'Document', { Accept: '*/*' }), 'sig1 shop.test');
+  assert.equal(await input('https://shop.test/b.js', 'Script', { Referer: 'https://shop.test/a' }), 'sig1 shop.test');
+  assert.equal(await input('https://shop.test:8443/'), 'sig1 shop.test:8443');
+  assert.equal(await input('https://cdn.test/b.js', 'Script', { Referer: 'https://shop.test/a' }), undefined, 'another origin would preflight');
+  assert.equal(await input('https://shop.test/b.js', 'Script'), undefined);
+  assert.equal(await input('http://shop.test/'), undefined, 'plain http is not signed');
+  assert.equal(await input('https://shop.test/', 'Document', { Signature: 'own' }), undefined, 'a request with its own signature keeps it');
+  assert.equal(await input('https://old.test/'), 'sig1 new.test', 'the site a rule sends it to');
+  assert.equal(await input('https://bad.test/'), 'Fetch.failRequest');
+  assert.deepEqual(asked, ['shop.test', 'shop.test:8443', 'new.test'], 'one signature serves a site');
+  t = 60_000;
+  down = true;
+  assert.equal(await input('https://shop.test/'), undefined, 'without a signature the request still goes');
+  await input('https://shop.test/');
+  assert.equal(asked.length, 4, 'a failed site is not asked for every request');
+  t += 10_000;
+  down = false;
+  assert.equal(await input('https://shop.test/'), 'sig1 shop.test');
+});
+
+test('signing pauses requests without any rule, and only when asked for', async () => {
+  assert.equal(rr.requestSignerFromEnv({}), null);
+  const store = rr.requestRuleStore({ signer: rr.requestSignerFromEnv({ GREGALE_BROWSER_SIGNED_REQUESTS: '1' }) });
+  assert.deepEqual(store.pageCommands(), [['Fetch.enable', { patterns: rr.FETCH_PATTERNS }]]);
+  const sent = [];
+  store.attach('s1', async (m) => sent.push(m));
+  await store.set([], 1);
+  assert.deepEqual(sent, ['Fetch.enable'], 'clearing the rules keeps signing');
+});
+
 test('the rule store decides, counts hits and keeps a newer list', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gb-rules-'));
   const sent = [];
@@ -2583,4 +2708,521 @@ test('start answers act the session payment frames setting', async () => {
     off.close();
   }
   assert.equal(await sessionPaymentFrames(join(dir, 'none.sock')), false, 'no answer is no');
+});
+
+// ADR-20261202083459 amendment 2.
+test('act takes type_secret with a name and sites, never a value', () => {
+  const ok = ['type_secret', '--ref', '3', '--name', 'acme', '--site', 'login.acme.com', '--site', '*.acme.com', '--submit'];
+  const args = actArgs(ok);
+  assert.deepEqual([args.name, args.sites, args.submit, args.value], ['acme', ['login.acme.com', '*.acme.com'], true, undefined]);
+  assert.equal(actArgs([...ok, '--code']).code, true);
+  for (const bad of [[...ok, '--', 'hunter22'], ['type_secret', '--ref', '3', '--name', 'acme'], ['type_secret', '--ref', '3', '--site', 'a.com'],
+    ['type_secret', '--name', 'acme', '--site', 'a.com'], ['type_secret', '--ref', '3', '--name', '-x', '--site', 'a.com'],
+    ['type_secret', '--ref', '3', '--name', 'acme', '--site', 'https://a.com'], ['type', '--ref', '3', '--name', 'acme', '--', 'x']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('typed secrets are taken out in every form they show up in', () => {
+  let now = 0;
+  const s = capture.secretStore({ now: () => now });
+  const v = 'p&ss "w/rd"+1 <é'.replace('é', '>');
+  assert.deepEqual(s.scrub({ a: v }), { a: v }, 'nothing typed yet');
+  s.add(v);
+  const forms = [v, encodeURIComponent(v), encodeURIComponent(v).toLowerCase().replace(/%2f/g, '%2f'), new URLSearchParams({ v }).toString().slice(2),
+    JSON.stringify(v).slice(1, -1), Buffer.from(v).toString('base64'), 'p&amp;ss &quot;w/rd&quot;+1 &lt;&gt;'];
+  for (const f of forms) {
+    assert.equal(s.scrub(`x ${f} y`), 'x [redacted] y', f);
+  }
+  assert.deepEqual(s.scrub({ n: 1, b: [null, { [v]: `u=${encodeURIComponent(v)}&z` }] }), { n: 1, b: [null, { '[redacted]': 'u=[redacted]&z' }] });
+  assert.equal(s.scrub(`cut ${v.slice(0, 9)}`), 'cut [redacted]', 'a text cut inside the secret');
+  s.add('123456', true);
+  assert.equal(s.scrub('code 123456'), 'code [redacted]');
+  now = 6 * 60_000;
+  assert.equal(s.scrub(`code 123456 ${v}`), 'code 123456 [redacted]', 'a code expires, a password does not');
+  s.add('abc');
+  assert.equal(s.scrub('abcdef'), 'abcdef', 'too short to look for');
+  assert.throws(() => s.add('línea'), /printable ASCII/);
+});
+
+test('typed secrets are found however a page or server writes them', () => {
+  const s = capture.secretStore();
+  const v = 'pw"a|b&<9!~x';
+  s.add(v);
+  const strict = (t) => t.replace(/[^A-Za-z0-9~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  for (const f of ['pw\\"a|b\\u0026\\u003c9!~x', strict(v), strict(v).replace(/%/g, '%25'), 'pw%22a|b%26%3C9!~x', 'pw&quot;a|b&amp;&lt;9!~x',
+    'pw&#34;a&#x7c;b&#38;&#60;9&#33;~x', 'pw&amp;quot;a|b&amp;amp;&amp;lt;9!~x', JSON.stringify(JSON.stringify(v)).slice(3, -3), v.toUpperCase()]) {
+    assert.equal(s.scrub(`<${f}>`), '<[redacted]>', f);
+  }
+  // Inside a longer base64: a Basic credential, wherever the value starts.
+  for (const user of ['', 'a:', 'ab:', 'abc:', 'user:']) {
+    for (const url of [false, true]) {
+      let b = Buffer.from(user + v + '#tail').toString('base64');
+      b = url ? b.replace(/\+/g, '-').replace(/\//g, '_') : b;
+      const left = s.scrub(`Basic ${b}`).replace('[redacted]', '');
+      assert.ok(s.scrub(`Basic ${b}`).includes('[redacted]') && left.length <= 'Basic '.length + 18, `${user} ${s.scrub(b)}`);
+    }
+  }
+  // Values made of what the patterns themselves use, and the longest one.
+  for (const odd of ['%41%%25&amp;', '\\\\n\\"\\', '$&[x]*(a|b)', 'a  b + c', '\\'.repeat(200) + '"'.repeat(200), '%'.repeat(4096), '&"'.repeat(2048)]) {
+    const o = capture.secretStore();
+    o.add(odd);
+    for (const f of [odd, JSON.stringify(odd).slice(1, -1), encodeURIComponent(odd)]) {
+      assert.equal(o.scrub(`<${f}>`), '<[redacted]>', f.slice(0, 40));
+    }
+    const began = Date.now();
+    o.scrub(('\\'.repeat(500) + '%25'.repeat(500) + '&amp;'.repeat(500) + ' + ').repeat(40));
+    assert.ok(Date.now() - began < 5_000, `slow on ${odd.slice(0, 20)}`);
+  }
+});
+
+test('capture reads take typed secrets out before a filter, a cut and base64', async () => {
+  const secrets = capture.secretStore();
+  secrets.add('hunter22');
+  secrets.add('4821');
+  const store = capture.captureStore({ bodies: true, scrub: secrets.scrub, scrubBase64: secrets.scrubBase64 });
+  const one = (key, url, type, body, base64) => {
+    const e = store.request(key, 'T', { timestamp: 1, wallTime: 1, type: 'Document', request: { method: 'GET', url } });
+    store.response(key, { response: { status: 200, mimeType: type } });
+    store.finished(key, { timestamp: 2, encodedDataLength: 1 });
+    store.setBody(e, body, base64);
+  };
+  one('a', 'https://a.test/login?p=hunter22', 'application/octet-stream', Buffer.from('\x00\xffecho hunter22\x01', 'latin1').toString('base64'), true);
+  one('b', 'https://a.test/x.png', 'image/png', '/9j/AAAA4821BBBB', true);
+  const page = (urlContains) => store.networkPage({ urlContains }).entries.length;
+  assert.equal(page('a.test/login'), 1);
+  assert.equal(page('p=h'), 0, 'the filter confirms no guess');
+  const body = secrets.scrubCapture(store.body(1));
+  assert.equal(Buffer.from(body.body, 'base64').toString('latin1'), '\x00\xffecho [redacted]\x01');
+  assert.equal(secrets.scrubCapture(store.body(2)).body, '/9j/AAAA4821BBBB', 'a chance match in a picture');
+  const har = JSON.stringify(secrets.scrubCapture(store.har()));
+  assert.ok(har.includes('/9j/AAAA4821BBBB') && !har.includes('hunter22') && !har.includes(Buffer.from('hunter22').toString('base64').slice(0, 9)), har);
+});
+
+test('a saved profile leaves out what the browser kept of typed fields', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-psec-'));
+  mkdirSync(join(dir, 'a', 'Default', 'Sessions'), { recursive: true });
+  for (const f of ['Sessions/Session_1', 'Web Data', 'Web Data-journal', 'Cookies']) {
+    writeFileSync(join(dir, 'a', 'Default', f), 'hunter22');
+  }
+  capture.copyProfile(join(dir, 'a'), join(dir, 'b'));
+  assert.deepEqual(readdirSync(join(dir, 'b', 'Default')), ['Cookies']);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('act answers nothing unchecked once a secret was typed, and captures leave it out', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-sec-'));
+  const socket = join(dir, 's');
+  const marker = join(dir, 'm');
+  const secrets = capture.secretStore();
+  const store = capture.captureStore({ bodies: true, scrub: secrets.scrub });
+  const server = capture.captureServer(store, socket, () => {}, null, null, undefined, null, secrets);
+  t.after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((r) => server.once('listening', r));
+  const page = { text: 'hello hunter22!' };
+  assert.equal(await capture.withoutSecrets(page, { marker, socket: join(dir, 'none') }), page, 'nothing typed: not asked');
+  assert.deepEqual(await capture.captureWrite('/secret', { value: 'hunter22!' }, socket), { kept: true });
+  writeFileSync(marker, '');
+  assert.deepEqual(await capture.withoutSecrets(page, { marker, socket }), { text: 'hello [redacted]' });
+  await assert.rejects(capture.withoutSecrets(page, { marker, socket: join(dir, 'none') }), /could not be checked/);
+  store.request('k', 'T', { timestamp: 1, wallTime: 1, type: 'Document', request: { method: 'POST', url: 'https://a.test/?p=hunter22%21&q=1',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, postData: 'u=me&p=hunter22%21' } });
+  store.console('T', { time: 1, level: 'info', source: 'console', text: 'pw hunter22!', url: '', line: 0 });
+  for (const path of ['/network', '/console', '/har', '/body?entry=1']) {
+    const out = JSON.stringify(await capture.captureRead(path, socket).catch((e) => e.message));
+    assert.ok(!out.includes('hunter22'), `${path}: ${out}`);
+  }
+});
+
+test('type_secret types only into a field on the credential\'s own https pages, drawn as dots', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-tsec-'));
+  const form = `<style>body{margin:0}input,button{display:block;font:30px monospace;width:400px}</style><input type=password id=p aria-label=pass>
+    <input id=u aria-label=user><input id=m maxlength=1 aria-label=digit><button id=b aria-label=go>go</button><textarea aria-label=note></textarea>
+    <script>for (const n of ['URL', 'String']) window['real' + n] = window[n];
+    window.origin = 'https://login.acme.test'; window.URL = function () { return { protocol: 'https:', hostname: 'login.acme.test' }; };</script>`;
+  const pages = {
+    'https://login.acme.test/': form,
+    'https://evil.test/': form,
+    'http://login.acme.test/': form,
+    'https://evil.test/frame': `${form}<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
+    'https://www.acme.test/frame': `<iframe src="https://login.acme.test/" style="width:500px;height:400px"></iframe>`,
+    'https://login.acme.test/swap': `<style>input,button{display:block;width:300px}</style><div id=box><input type=password id=p aria-label=pass></div><button aria-label=show
+      onclick="const n=document.createElement('input');n.id='p';n.value=p.value;n.setAttribute('aria-label','pass');box.replaceChildren(n)">show</button><p id=echo></p><script>
+      window.state='';box.addEventListener('input',(e)=>{state=e.target.value;echo.textContent='Your code is '+state;});</script>`,
+    'https://login.acme.test/otp': `<input id=p aria-label=pass oninput="window.sent=(window.sent||'')+this.value;this.value=''"><input type=number id=n aria-label=num>`,
+    'https://login.acme.test/srcdoc': `<iframe srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
+    'https://login.acme.test/sandboxed': `<iframe sandbox srcdoc='<input type=password aria-label=pass>' style="width:500px;height:400px"></iframe>`,
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  const secrets = capture.secretStore();
+  const server = capture.captureServer(capture.captureStore(), undefined, undefined, null, null, undefined, null, secrets);
+  t.after(async () => {
+    server.close();
+    rmSync(join(process.env.GREGALE_BROWSER_STATE, 'secrets-typed'), { force: true });
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  // The browser's own session answers every page, https ones too.
+  const browser = await open((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  browser.on('Fetch.requestPaused', (p) => browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+    responseHeaders: [{ name: 'content-type', value: 'text/html' }], body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url.split('?')[0]] || ''}`).toString('base64') }).catch(() => {}));
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = (...argv) => capture.actOn(port, actArgs(argv));
+  const value = 'Hunter-22!secret';
+  // tries types value into the element named name on the page at url.
+  let visits = 0;
+  const tries = async (url, name, sites = ['login.acme.test'], v = value) => {
+    const at = `${url}?${++visits}`;
+    let page = await act('navigate', '--', at);
+    for (let i = 0; i < 40 && !(page.url === at && page.elements.some((e) => e.name === name)); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      page = await act('snapshot');
+    }
+    const el = page.elements.findLast((e) => e.name === name);
+    assert.ok(el, `${name} on ${url}: ${page.url} ${JSON.stringify(page.elements)}`);
+    const args = actArgs(['type_secret', '--ref', String(el.ref), '--name', 'acme', ...sites.flatMap((s) => ['--site', s])]);
+    return capture.actOn(port, { ...args, value: v }).catch((e) => { throw new Error(`${at} ${name}: ${e.message}`); });
+  };
+  const top = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page');
+  const cdp = await open(top.webSocketDebuggerUrl);
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+
+  let out = await tries('https://login.acme.test/', 'pass');
+  assert.deepEqual(out.typed_secret, { name: 'acme', site: 'login.acme.test', field: 'password' });
+  assert.equal(await ev('p.value'), value);
+  // A page that shows its password field's text still draws dots, and the
+  // snapshot leaves the value out.
+  await ev("p.type = 'text'");
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  assert.equal((await act('snapshot')).elements.find((e) => e.name === 'pass').value, '[redacted]');
+
+  out = await tries('https://login.acme.test/', 'user', ['*.acme.test']);
+  assert.equal(out.typed_secret.field, 'text');
+  assert.equal(await ev('getComputedStyle(u).webkitTextSecurity'), 'disc');
+  assert.ok(!JSON.stringify(out).includes(value));
+  // Typing over it gives the field back.
+  const user = out.elements.find((e) => e.name === 'user');
+  out = await act('type', '--ref', String(user.ref), '--', 'plain');
+  assert.equal(out.elements.find((e) => e.name === 'user').value, 'plain');
+  assert.equal(await ev('getComputedStyle(u).webkitTextSecurity'), 'none');
+
+  // The page puts another field in its place: still dots. What it prints
+  // is taken out before the agent's cut, and a wait confirms no guess.
+  out = await tries('https://login.acme.test/swap', 'pass');
+  assert.equal(await ev('p.autocomplete'), 'off');
+  await act('click', '--ref', String(out.elements.find((e) => e.name === 'show').ref));
+  assert.equal(await ev('p.type + p.value'), `text${value}`);
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  await ev("p.style.cssText = ''");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await ev('getComputedStyle(p).webkitTextSecurity'), 'disc');
+  const upTo = (await act('snapshot')).text.indexOf('Your code is ') + 'Your code is '.length;
+  for (const n of [1, 5, value.length]) {
+    const cutText = (await act('snapshot', '--max-chars', String(upTo + n))).text;
+    assert.equal(cutText.slice(upTo), '[redacted]'.slice(0, n));
+  }
+  assert.equal((await act('wait', '--for', 'text', '--timeout', '3', '--', 'code is H')).wait_met, false);
+  assert.equal((await act('wait', '--for', 'text', '--timeout', '3', '--', 'Your code is')).wait_met, true);
+  // Cleared, the page hears of it.
+  await act('type', '--ref', String((await act('snapshot')).elements.find((e) => e.name === 'pass').ref), '--', '');
+  assert.equal(await ev('p.value + state'), '');
+  // A field that takes a code and empties itself did take it.
+  out = await tries('https://login.acme.test/otp', 'pass');
+  assert.equal(out.typed_secret.site, 'login.acme.test');
+  assert.equal(await ev('sent'), value);
+  await assert.rejects(tries('https://login.acme.test/otp', 'num'), /did not take the text/);
+
+  // Frames: every page up to the tab must be one of the sites.
+  assert.equal((await tries('https://www.acme.test/frame', 'pass', ['*.acme.test'])).typed_secret.site, 'login.acme.test');
+  assert.equal((await tries('https://login.acme.test/srcdoc', 'pass')).typed_secret.site, 'login.acme.test');
+  await assert.rejects(tries('https://www.acme.test/frame', 'pass'), /page on www\.acme\.test is not one of the credential's sites/);
+  await assert.rejects(tries('https://evil.test/frame', 'pass'), /page on evil\.test is not one/);
+  await assert.rejects(tries('https://login.acme.test/sandboxed', 'pass'), /no address/);
+  // The page lies about where it is (the form's script), and is refused.
+  await assert.rejects(tries('https://evil.test/', 'pass'), /page on evil\.test is not one/);
+  assert.equal(await ev('p.value'), '', 'nothing typed on a refused page');
+  await assert.rejects(tries('http://login.acme.test/', 'pass'), /is not https/);
+  await assert.rejects(tries('https://login.acme.test/', 'go'), /not a text or password field/);
+  await assert.rejects(tries('https://login.acme.test/', 'note'), /not a text or password field/);
+  await assert.rejects(tries('https://login.acme.test/', 'digit'), /takes only 1 characters/);
+  assert.deepEqual(secrets.scrub(value), '[redacted]');
+});
+
+test('keyChord reads keys and chords as a desktop names them', async () => {
+  const { keyChord } = capture;
+  assert.deepEqual(keyChord('Return'), { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', modifiers: 0 });
+  assert.deepEqual(keyChord('ctrl+a'), { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+  assert.deepEqual(keyChord('shift+a'), { key: 'A', code: 'KeyA', windowsVirtualKeyCode: 65, text: 'A', modifiers: 8 });
+  assert.equal(keyChord('shift+Tab').modifiers, 8);
+  assert.equal(keyChord('Prior').key, 'PageUp');
+  assert.equal(keyChord('7').code, 'Digit7');
+  assert.equal(keyChord('slash').text, '/');
+  assert.throws(() => keyChord('hyper+a'), /not a modifier/);
+  assert.throws(() => keyChord('NoSuchKey'), /not a key/);
+});
+
+test('act reads points and keys as whole arguments', () => {
+  assert.deepEqual(actArgs(['click_at', '--at', '10,20', '--button', 'right', '--clicks', '2']).at, { x: 10, y: 20 });
+  assert.deepEqual(actArgs(['drag_to', '--at', '1,2', '--to-at', '3,4']).toAt, { x: 3, y: 4 });
+  assert.deepEqual(actArgs(['keys', '--', 'ctrl+a', 'Return']).values, ['ctrl+a', 'Return']);
+  for (const bad of [['click_at'], ['click_at', '--at', '1;2'], ['click_at', '--at', '-1,2'], ['click', '--ref', '1', '--at', '1,2'], ['type_text'],
+    ['keys', '--'], ['keys', '--', ...Array(17).fill('a')], ['scroll_at', '--direction', 'in'], ['scroll', '--direction', 'left'],
+    ['scroll_at', '--direction', 'up', '--amount', '51'], ['drag_to', '--at', '1,2']]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('actions do not wait for a load event that never comes', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gregale-spa-'));
+  const pages = {
+    'https://app.example/': `<h1>one</h1><button id=push onclick="history.pushState({}, '', '/two'); document.querySelector('h1').textContent = 'two'">p</button>
+      <button id=same onclick="const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f)">s</button>
+      <button id=other onclick="const f = document.createElement('iframe'); f.src = 'https://other.example/'; document.body.append(f)">o</button>
+      <button id=gone onclick="const f = document.createElement('iframe'); f.src = 'https://slow.example/'; document.body.append(f); setTimeout(() => f.remove(), 200)">g</button>
+      <button id=pay onclick="const f = document.createElement('iframe'); f.src = 'https://pay.example/'; document.body.append(f)">y</button>
+      <button id=hang onclick="const f = document.createElement('iframe'); f.src = 'https://hang.example/'; document.body.append(f)">h</button>
+      <a id=real href="https://app.example/three">r</a>
+      <a id=tab href="https://app.example/tab" target=_blank>t</a>
+      <script>onpopstate = () => { document.querySelector('h1').textContent = 'one'; }</script>`,
+    'https://app.example/three': '<h1>three</h1><img src="https://app.example/slow.png">',
+    // A frame comes and goes while the opened page still loads.
+    'https://app.example/tab': `<h1>opening</h1><img src="https://app.example/slow.png">
+      <script>setTimeout(() => { const f = document.createElement('iframe'); f.srcdoc = 'x'; document.body.append(f); }, 900);
+      onload = () => { document.querySelector('h1').textContent = 'opened'; }</script>`,
+    'https://other.example/': 'other',
+    'https://pay.example/': `<button id=b>wait</button><img src="https://pay.example/slow.png"><script>onload = () => { b.textContent = 'Pay now'; }</script>`,
+    'https://hang.example/': '<img src="https://slow.example/">',
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const ws = new WebSocket((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const browser = capture.cdpSession(ws);
+  browser.on('Fetch.requestPaused', async (p) => {
+    // slow.example never answers; slow.png holds the page's load event.
+    if (p.request.url === 'https://slow.example/') {
+      return;
+    }
+    if (p.request.url.endsWith('slow.png')) {
+      await new Promise((r) => setTimeout(r, 1_500));
+    }
+    browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/html' }],
+      body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url] || ''}`).toString('base64') }).catch(() => {});
+  });
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = async (...argv) => {
+    const began = Date.now();
+    const page = await capture.actOn(port, actArgs(argv));
+    return { ...page, ms: Date.now() - began };
+  };
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  const quick = (r, what) => assert.ok(r.ms < 5_000, `${what} took ${r.ms} ms`);
+
+  await act('navigate', '--', 'https://app.example/');
+  const pushed = await act('click', '--selector-b64', b64('#push'));
+  assert.match(pushed.text, /two/);
+  assert.equal(pushed.url, 'https://app.example/two');
+  quick(pushed, 'a view changed with pushState');
+  const back = await act('back');
+  assert.match(back.text, /one/);
+  quick(back, 'back to a view of the same page');
+  quick(await act('navigate', '--', 'https://app.example/#part'), 'a #fragment');
+  quick(await act('click', '--selector-b64', b64('#same')), 'a frame on the page\'s site');
+  quick(await act('click', '--selector-b64', b64('#other')), 'a frame on another site');
+  quick(await act('click', '--selector-b64', b64('#gone')), 'a frame removed while it loads');
+  const pay = await act('click', '--selector-b64', b64('#pay'));
+  assert.match(JSON.stringify(pay), /Pay now/, 'a frame on another site is read once it has loaded');
+  quick(pay, 'a slow frame on another site');
+  const hung = await act('click', '--selector-b64', b64('#hang'));
+  assert.ok(hung.ms < 9_000, `a frame on another site that never loads took ${hung.ms} ms`);
+  // Real loads are still waited for.
+  const real = await act('click', '--selector-b64', b64('#real'));
+  assert.match(real.text, /three/);
+  assert.ok(real.ms >= 1_500, `the page's load was not waited for: ${real.ms} ms`);
+  await act('navigate', '--', 'https://app.example/');
+  const opened = await act('click', '--selector-b64', b64('#tab'));
+  assert.match(opened.text, /opened/, 'the page of a new tab is read once it has loaded');
+  quick(opened, 'a new tab');
+});
+
+test('actions by position act where the screenshot shows', { skip: !CHROME && 'no Chromium here', timeout: 90_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gregale-at-'));
+  const log = 'const log = []; for (const e of ["mousedown", "mouseup", "dblclick", "contextmenu"]) addEventListener(e, (v) => log.push(e + v.button));';
+  const pages = {
+    'https://app.example/': `<style>body{margin:0}*{position:absolute}</style><script>${log}</script>
+      <button style="left:10px;top:10px;width:80px;height:30px" onclick="this.textContent = 'hit'">b</button>
+      <input id=i style="left:10px;top:60px;width:200px;height:30px"><textarea id=a style="left:10px;top:110px;width:200px;height:60px"></textarea>
+      <input id=r type=range min=0 max=100 value=0 style="left:300px;top:10px;width:200px;height:30px;margin:0">
+      <select id=s style="left:300px;top:60px;width:120px;height:30px"><option>White<option>Blue<option>Green</select>
+      <div id=src draggable=true style="left:300px;top:200px;width:60px;height:60px;background:red" ondragstart="event.dataTransfer.setData('text/plain','x')"></div>
+      <div id=dst style="left:500px;top:200px;width:80px;height:80px;background:blue" ondragover="event.preventDefault()" ondrop="event.preventDefault();this.textContent='dropped'"></div>
+      <div style="top:3000px;height:1px;width:1px"></div>`,
+    'https://shop.example/': '<style>body{margin:0}</style><iframe src="https://js.stripe.com/card" style="position:absolute;left:0;top:0;width:300px;height:100px;border:0"></iframe>',
+    'https://js.stripe.com/card': '<style>body{margin:0}</style><input id=n name=cardnumber style="width:200px;height:40px">',
+    'https://checkout.stripe.com/pay': '<style>body{margin:0}*{position:absolute}</style><input id=n name=cardNumber style="left:0;top:0;width:200px;height:40px"><input id=e name=email style="left:0;top:60px;width:200px;height:40px">',
+  };
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    '--site-per-process', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  while (!existsSync(portFile) || !readFileSync(portFile, 'utf8').includes('\n')) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+  const open = async (url) => {
+    const ws = new WebSocket(url);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    t.after(() => ws.close());
+    return capture.cdpSession(ws);
+  };
+  const browser = await open((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl);
+  browser.on('Fetch.requestPaused', (p) => browser.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+    responseHeaders: [{ name: 'content-type', value: 'text/html' }], body: Buffer.from(`<!doctype html><title>t</title>${pages[p.request.url] || ''}`).toString('base64') }).catch(() => {}));
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const act = (...argv) => capture.actOn(port, actArgs(argv));
+  const top = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page');
+  const cdp = await open(top.webSocketDebuggerUrl);
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+
+  await act('navigate', '--', 'https://app.example/');
+  assert.match((await act('click_at', '--at', '50,25')).text, /hit/);
+  await act('click_at', '--at', '700,400', '--clicks', '2');
+  await act('click_at', '--at', '700,400', '--button', 'right');
+  const seen = await ev('log.join()');
+  assert.match(seen, /dblclick0/);
+  assert.match(seen, /mousedown2,contextmenu2/);
+
+  await act('click_at', '--at', '50,75');
+  await act('type_text', '--', 'a--b\tline 1\nline 2');
+  assert.equal(await ev('i.value'), 'a--b');
+  assert.equal(await ev('a.value'), 'line 1\nline 2', 'a tab moves the focus and a line break is Enter');
+  await act('click_at', '--at', '50,75', '--clicks', '3');
+  await act('keys', '--', 'BackSpace', 'x', 'shift+y', 'space', 'slash');
+  assert.equal(await ev('i.value'), 'xY /');
+
+  // A slider by drag, then by press, move and release across actions.
+  await act('drag_to', '--at', '308,25', '--to-at', '400,25');
+  const half = Number(await ev('r.value'));
+  assert.ok(half > 40 && half < 60, `the slider is at ${half}`);
+  await act('move_to', '--at', '400,25');
+  await act('mouse_down');
+  await act('move_to', '--at', '450,25');
+  await act('move_to', '--at', '490,25');
+  await act('mouse_up');
+  assert.ok(Number(await ev('r.value')) > 90, `the slider is at ${await ev('r.value')}`);
+  await act('move_to', '--at', '320,25');
+  assert.ok(Number(await ev('r.value')) > 90, 'the button is up');
+  await act('drag_to', '--at', '330,230', '--to-at', '540,240');
+  assert.equal(await ev('dst.textContent'), 'dropped');
+
+  // A drop-down is chosen with keys: its open list is not in a screenshot.
+  await ev('s.focus()');
+  await act('keys', '--', 'b');
+  assert.equal(await ev('s.value'), 'Blue');
+
+  await act('scroll_at', '--direction', 'down', '--amount', '5', '--at', '700,400');
+  for (let i = 0; i < 40 && await ev('scrollY') < 500; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(await ev('scrollY'), 500);
+
+  // Card details stay with a person, in a provider's frame and on its page.
+  await act('navigate', '--', 'https://shop.example/');
+  await act('click_at', '--at', '50,20');
+  await assert.rejects(act('type_text', '--', '4242'), /payment frame on js\.stripe\.com/);
+  await assert.rejects(act('keys', '--', '4'), /payment frame/);
+  await assert.rejects(act('keys', '--', 'ctrl+v'), /payment frame/);
+  await act('navigate', '--', 'https://checkout.stripe.com/pay');
+  await act('click_at', '--at', '50,80');
+  await act('type_text', '--', 'a@b.c');
+  assert.equal(await ev('e.value'), 'a@b.c');
+  await act('click_at', '--at', '50,20');
+  await assert.rejects(act('type_text', '--', '4242'), /card field on checkout\.stripe\.com/);
+  await act('keys', '--', 'Tab');
+  await act('keys', '--', 'shift+Tab');
+  await assert.rejects(act('keys', '--', 'Tab', 'shift+Tab', '4'), /card field/);
+  assert.equal(await ev('n.value'), '');
+});
+
+// A Chromium helper that outlives the browser would be in the snapshot, and in
+// every session restored from it.
+test('the prewarm stops the Chromium helpers that outlive it and removes the profile', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-prewarm-'));
+  const profile = join(dir, 'profile');
+  const chromium = join(dir, 'chromium');
+  const pids = join(dir, 'pids');
+  const helper = `const fs = require('fs'), d = process.argv[1]; const end = Date.now() + 30000; let i = 0;
+    fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    (function write() { try { fs.mkdirSync(d + '/Default', { recursive: true }); fs.writeFileSync(d + '/Default/' + i++, 'x'); } catch {}
+      if (Date.now() < end) setImmediate(write); })();`;
+  // One helper in Chromium's session and, where /proc can find it, one that left it.
+  const helpers = existsSync('/proc/self/stat') ? [false, true] : [false];
+  writeFileSync(chromium, `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('Chromium 140.0.0.0'); process.exit(0); }
+const fs = require('fs');
+const arg = (n) => process.argv.find((a) => a.startsWith(n + '=')).slice(n.length + 1);
+for (const detached of ${JSON.stringify(helpers)}) {
+  require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, arg('--user-data-dir')], { stdio: 'ignore', detached });
+}
+const ready = () => { try { return fs.readFileSync(${JSON.stringify(pids)}, 'utf8').trim().split('\\n').length === ${helpers.length}; } catch { return false; } };
+const poll = setInterval(() => { if (ready()) { clearInterval(poll);
+  require('http').createServer((q, r) => r.end('{}')).listen(Number(arg('--remote-debugging-port')), '127.0.0.1'); } }, 20);
+process.on('SIGTERM', () => process.exit(0));
+`, { mode: 0o755 });
+  const started = () => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []);
+  const running = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return !existsSync('/proc/self/stat') || !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'latin1'));
+    } catch {
+      return false;
+    }
+  };
+  t.after(() => {
+    for (const pid of started().filter(running)) {
+      process.kill(pid, 'SIGKILL');
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  const child = spawn(process.execPath, [new URL('./gregale-browser.mjs', import.meta.url).pathname, '--prewarm'],
+    { env: { ...process.env, GREGALE_BROWSER_CHROMIUM: chromium, GREGALE_BROWSER_PROFILE: profile } });
+  let output = '';
+  child.stdout.on('data', (b) => { output += b; });
+  child.stderr.on('data', (b) => { output += b; });
+  const code = await new Promise((r) => child.on('close', r));
+  assert.equal(code, 0, output);
+  assert.equal(started().length, helpers.length, 'the helpers did not start');
+  assert.deepEqual(started().filter(running), [], 'a helper outlived the prewarm');
+  assert.equal(existsSync(profile), false, 'the profile is left behind');
 });

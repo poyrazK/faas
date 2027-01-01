@@ -12,11 +12,11 @@ import (
 
 // TestPgAppConfigUpdateRetriesDeadlockVictim reproduces Hunt 31 H31-10: an
 // app update lost a deadlock to a concurrent cron create in the same account
-// and the customer got 503 "could not update app". The cron insert holds a
-// key-share lock on the account's namespace (its foreign key) and then locks
-// the account (fence_deployment_cron_intent); the app update locks the account,
-// then the namespace. The update waits first, Postgres aborts it, and it must
-// start again instead of failing.
+// and the customer got 503 "could not update app". The other writer holds the
+// account's namespace and then locks the account; the app update locks the
+// account, then the namespace. The update waits first, Postgres aborts it, and
+// it must start again instead of failing. A foreign key's key-share lock no
+// longer blocks the update, so the other writer holds the lock a fence takes.
 func TestPgAppConfigUpdateRetriesDeadlockVictim(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	acct, err := s.CreateAccount(ctx, "app-config-deadlock@example.com", api.PlanPro)
@@ -28,13 +28,13 @@ func TestPgAppConfigUpdateRetriesDeadlockVictim(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The cron side holds the namespace row first, as its foreign key check does.
+	// The cron side holds the namespace row first.
 	cron, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = cron.Rollback(ctx) }()
-	if _, err := cron.Exec(ctx, `select 1 from resource_namespaces where id = $1 for key share`, acct.ID); err != nil {
+	if _, err := cron.Exec(ctx, `select 1 from resource_namespaces where id = $1 for no key update`, acct.ID); err != nil {
 		t.Fatal(err)
 	}
 

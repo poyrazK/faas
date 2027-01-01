@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionproto"
 )
 
@@ -67,6 +68,9 @@ func (m *Manager) ExecuteExecutionWithBroker(ctx context.Context, instance strin
 	if req.OutboundEnabled && len(inst.ExecutionOutboundIntegrationIDs) == 0 {
 		return zero, ErrExecutionInstanceNotFound
 	}
+	if (req.NetworkMode == api.ExecutionNetworkAllowlist) != inst.Net.SandboxWeb {
+		return zero, errors.New("fcvm: execution network mode differs from its VM")
+	}
 	// ADR-990: advertise the streaming relay only when this vmmd serves it.
 	req.OutboundRelay = req.OutboundEnabled && m.outboundRelayEnabled.Load()
 
@@ -98,6 +102,7 @@ func (m *Manager) ExecuteExecutionWithBroker(ctx context.Context, instance strin
 	}
 
 	result, executeErr := session.ExecuteWithOutputAndBroker(requestCtx, req, receive, broker)
+	m.logExecutionEgress(inst)
 	destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), executionDestroyTimeout)
 	sessionDestroyErr := session.Destroy(destroyCtx)
 	// ExecutionSession's destroy hook tears down Firecracker, while Manager

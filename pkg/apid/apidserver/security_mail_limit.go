@@ -95,6 +95,18 @@ var orgInvitationMailSlot = state.MailSlotLimit{
 	MaxPerWindow: api.OrgInvitationMailsPerHour,
 }
 
+// agentPlanUpgradeNoticeKind is the notice of an upgrade a plan mandate let an
+// agent make (ADR-20261225143614 §2).
+const agentPlanUpgradeNoticeKind = "agent_plan_upgrade"
+
+// agentPlanUpgradeMailSlot caps those notices. They are not spaced out: each
+// upgrade is charged, so a second one a few seconds after the first must mail
+// about its own price.
+var agentPlanUpgradeMailSlot = state.MailSlotLimit{
+	Window:       time.Hour,
+	MaxPerWindow: api.AgentPlanUpgradeMailsPerHour,
+}
+
 // securityMailLimitFor is the per-account cap for one kind of security mail.
 func securityMailLimitFor(kind string) state.MailSlotLimit {
 	if kind == orgInvitationMailKind {
@@ -102,6 +114,9 @@ func securityMailLimitFor(kind string) state.MailSlotLimit {
 	}
 	if kind == credentialNoticeKind {
 		return credentialMailSlot
+	}
+	if kind == agentPlanUpgradeNoticeKind {
+		return agentPlanUpgradeMailSlot
 	}
 	if kind == supportActionMailKind {
 		return supportActionMailSlot

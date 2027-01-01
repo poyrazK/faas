@@ -6,6 +6,7 @@ package wire_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/clientlimit"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -41,6 +43,9 @@ const (
 	handoffCheckDoneEnv    = "WIRE_HANDOFF_CHECK_DONE"
 	handoffOldSuccessorEnv = "WIRE_HANDOFF_OLD_SUCCESSOR"
 	handoffErrFileEnv      = "WIRE_HANDOFF_ERR_FILE"
+	// TLS names a PEM file; the daemon then serves TLS behind a handshake
+	// gate, like a compute edge's port 443.
+	handoffTLSEnv = "WIRE_HANDOFF_TLS"
 )
 
 // TestHandoffHelperProcess is one daemon generation. It serves /fast and
@@ -64,6 +69,15 @@ func TestHandoffHelperProcess(t *testing.T) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "listen:", err)
 		os.Exit(2)
+	}
+	if pair := os.Getenv(handoffTLSEnv); pair != "" {
+		cert, err := tls.LoadX509KeyPair(pair, pair)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "certificate:", err)
+			os.Exit(2)
+		}
+		l = clientlimit.NewHandshakeGate(ctx, tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}),
+			256, 10*time.Second, func(string) {}, func(net.Addr, error) {})
 	}
 	long, _ := time.ParseDuration(os.Getenv(handoffLongRequestEnv))
 	checkDelay, _ := time.ParseDuration(os.Getenv(handoffCheckDelayEnv))

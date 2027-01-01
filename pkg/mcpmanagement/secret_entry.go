@@ -69,20 +69,8 @@ func registerSecretEntry(s *mcp.Server, m *management) {
 }
 
 func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) (any, error) {
-	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
-	if call != nil && call.Params != nil && call.Params.RequestState != "" {
-		// The retry after the client opened the page: report what the user did.
-		m.mu.Lock()
-		req := m.secretRequests[call.Params.RequestState]
-		m.mu.Unlock()
-		if req == nil || req.App != args.App || req.Key != args.Key {
-			return nil, invalid("unknown_request", "the secret request expired or belongs to another call; request the secret again")
-		}
-		action := "cancel"
-		if answer, ok := call.Params.InputResponses[secretInputID].(*mcp.ElicitResult); ok {
-			action = answer.Action
-		}
-		return secretRequestResult(req, action), nil
+	if result, answered, err := m.answeredSecretRequest(ctx, args.App, args.Key); answered {
+		return result, err
 	}
 	if err := validateSegment(args.App, "app"); err != nil {
 		return nil, err
@@ -90,13 +78,48 @@ func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) 
 	if prob := api.ValidateSecretKey(args.Key); prob != nil {
 		return nil, invalid("invalid_argument", prob.Detail)
 	}
-	if args.Reason == "" || !utf8.ValidString(args.Reason) || utf8.RuneCountInString(args.Reason) > 280 {
-		return nil, invalid("invalid_argument", "reason must contain between 1 and 280 valid Unicode characters")
+	if err := validateSecretReason(args.Reason); err != nil {
+		return nil, err
 	}
 	entry, err := m.client.RequestSecretEntry(ctx, args.App, api.SecretEntryRequest{Key: args.Key, Reason: args.Reason})
 	if err != nil {
 		return nil, err
 	}
+	return m.openSecretEntry(ctx, args.App, args.Key, api.DefaultEnvScope, entry,
+		fmt.Sprintf("Set %s for %s on Gregale. The value goes straight to Gregale; the agent cannot read it through Gregale, but code deployed to the app can.", args.Key, args.App))
+}
+
+func validateSecretReason(reason string) error {
+	if reason == "" || !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > 280 {
+		return invalid("invalid_argument", "reason must contain between 1 and 280 valid Unicode characters")
+	}
+	return nil
+}
+
+// answeredSecretRequest reports what the user did when the client opened the
+// page of an earlier call and now retries it. answered is false for a new one.
+func (m *management) answeredSecretRequest(ctx context.Context, app, key string) (result any, answered bool, err error) {
+	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
+	if call == nil || call.Params == nil || call.Params.RequestState == "" {
+		return nil, false, nil
+	}
+	m.mu.Lock()
+	req := m.secretRequests[call.Params.RequestState]
+	m.mu.Unlock()
+	if req == nil || req.App != app || req.Key != key {
+		return nil, true, invalid("unknown_request", "the secret request expired or belongs to another call; request the secret again")
+	}
+	action := "cancel"
+	if answer, ok := call.Params.InputResponses[secretInputID].(*mcp.ElicitResult); ok {
+		action = answer.Action
+	}
+	return secretRequestResult(req, action), true, nil
+}
+
+// openSecretEntry keeps the request and has the client open its page, or
+// returns the page's address for the user.
+func (m *management) openSecretEntry(ctx context.Context, app, key, scope string, entry api.SecretEntryResponse, message string) (any, error) {
+	call, _ := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest)
 	expires, err := time.Parse(time.RFC3339Nano, entry.ExpiresAt)
 	if err != nil || entry.EntryURL == "" || len(entry.ExchangeCode) != 43 {
 		return nil, invalid("invalid_response", "API returned an incomplete secret entry")
@@ -105,7 +128,7 @@ func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) 
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
-	req := &secretRequest{ID: hex.EncodeToString(id), App: args.App, Key: args.Key, Scope: api.DefaultEnvScope, EntryURL: entry.EntryURL, ticket: entry.Ticket, exchangeCode: entry.ExchangeCode, expiresAt: expires}
+	req := &secretRequest{ID: hex.EncodeToString(id), App: app, Key: key, Scope: scope, EntryURL: entry.EntryURL, ticket: entry.Ticket, exchangeCode: entry.ExchangeCode, expiresAt: expires}
 	if err := m.saveSecretRequest(req); err != nil {
 		return nil, err
 	}
@@ -115,7 +138,7 @@ func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) 
 	// The client opens the page and retries this call with the user's answer.
 	return &needsInput{state: req.ID, requests: mcp.InputRequestMap{secretInputID: &mcp.ElicitParams{
 		Mode:          "url",
-		Message:       fmt.Sprintf("Set %s for %s on Gregale. The value goes straight to Gregale; the agent cannot read it through Gregale, but code deployed to the app can.", req.Key, req.App),
+		Message:       message,
 		URL:           req.EntryURL,
 		ElicitationID: req.ID,
 	}}}, nil

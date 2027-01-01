@@ -44,7 +44,7 @@ class OutboundIntegrationOffer:
     runs_enabled: bool
     """Whether account policy grants use by stateless Runs."""
     credential_source: OutboundIntegrationOfferCredentialSource
-    """Who supplies the provider Authorization value."""
+    """Who supplies the provider Authorization value; gregale marks the integration for models Gregale supplies."""
     credential_configured: bool
     """Whether the selected source currently has a credential; never reveals its value."""
     owner_kind: OutboundIntegrationOfferOwnerKind

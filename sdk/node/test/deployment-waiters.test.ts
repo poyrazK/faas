@@ -338,6 +338,6 @@ test('typed waiter exports retain required budgets, generated results and existi
     helpers.waitForBuild({ id: 'build' }, { timeoutMs: 1000, maxPolls: '2' });
     void client.flags.getProjectFlags;
     // @ts-expect-error preview surface remains excluded
-    client.queues;
+    client.email;
   }
 });

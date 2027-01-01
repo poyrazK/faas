@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -149,28 +148,13 @@ func validateAnalyticsIngestKey(req api.CreateAnalyticsIngestKeyRequest) ([]stri
 	}
 	out := make([]string, 0, len(req.AllowedOrigins))
 	for _, raw := range req.AllowedOrigins {
-		origin, err := normalizeOrigin(raw)
+		origin, err := api.NormalizeWebOrigin(raw)
 		if err != nil {
 			return nil, api.ErrValidation(err.Error())
 		}
 		out = append(out, origin)
 	}
 	return out, nil
-}
-
-// normalizeOrigin accepts scheme://host[:port] with an optional trailing
-// slash; plain http is allowed only for localhost.
-func normalizeOrigin(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(raw), "/"))
-	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return "", fmt.Errorf("%q is not an origin: use https://host or https://host:port", raw)
-	}
-	host := strings.ToLower(u.Host)
-	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
-	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
-		return "", fmt.Errorf("%q: origins use https (http only for localhost)", raw)
-	}
-	return u.Scheme + "://" + host, nil
 }
 
 // newAnalyticsIngestKey returns the key, its SHA-256 and the prefix shown
@@ -288,7 +272,10 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now)
+	anonymous := key.Kind == state.AnalyticsIngestKeyBrowser &&
+		s.platformFlagFor(platformflags.AnalyticsAnonymousVisitors, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	insights.CorrectEventTimes(req.Events, req.SentAt, now)
+	events, invalid, err := s.analyticsIngestEvents(r, acct.ID, req.Events, now, anonymous)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
 		return
@@ -299,7 +286,8 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{Scope: key.Scope(), Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment,
-		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source})
+		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source,
+		Anonymous: anonymous, AnonymousQuota: api.Plan(acct.Plan).AnonymousEventsPerMonth()})
 	if err != nil {
 		s.log.Error("analytics events ingest", "err", err, "environment", key.EnvironmentID)
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
@@ -313,9 +301,12 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if sources, ok := s.store.(state.AnalyticsSourceStore); ok {
 		_ = sources.TouchAnalyticsIngestKey(r.Context(), key.ID, now)
 	}
-	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
-		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
-		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}})
+	out := api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities, Profiles: profiles,
+		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid}}
+	if key.Kind == state.AnalyticsIngestKeyServer { // a browser key's answer is public
+		out.Month = api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // eventBatchProblem bounds an event batch: at most FlagEventsMaxBatch
@@ -464,7 +455,7 @@ func analyticsIngestOriginProblem(w http.ResponseWriter, r *http.Request, key st
 
 // analyticsIngestEvents resolves customer references, drops reserved and
 // invalid events and returns the rest with the invalid count.
-func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []api.IngestEvent, now time.Time) ([]state.FlagConversionEvent, int, error) {
+func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []api.IngestEvent, now time.Time, anonymous bool) ([]state.FlagConversionEvent, int, error) {
 	refs := []string{}
 	for _, e := range in {
 		if e.CustomerID == "" && e.CustomerRef != "" {
@@ -490,6 +481,6 @@ func (s *server) analyticsIngestEvents(r *http.Request, accountID string, in []a
 		}
 		flat = append(flat, ev)
 	}
-	events, invalid := validFlagEvents(flat, now)
+	events, invalid := validFlagEvents(flat, now, anonymous)
 	return events, invalid, nil
 }

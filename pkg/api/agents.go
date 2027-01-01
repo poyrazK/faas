@@ -1,10 +1,13 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -40,6 +43,11 @@ const (
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
+	// CodeAgentRunToolCallNotFound: the run has no such call of a caller
+	// tool; CodeAgentRunToolCallClosed: nothing waits for its answer any
+	// more (ADR-20261227160000 §2).
+	CodeAgentRunToolCallNotFound = "agent_run_tool_call_not_found"
+	CodeAgentRunToolCallClosed   = "agent_run_tool_call_closed"
 	// CodeAgentRunNotFinished: the run has no outputs until it finishes.
 	CodeAgentRunNotFinished = "agent_run_not_finished"
 	// CodeAgentRunWorkspaceUnavailable: the run to continue left no
@@ -48,6 +56,24 @@ const (
 	// CodeAgentRunWorkspacesUnavailable: runs cannot keep or continue
 	// workspaces on this platform yet.
 	CodeAgentRunWorkspacesUnavailable = "agent_run_workspaces_unavailable"
+	// CodeAgentMemoryUnavailable: agents cannot remember on this platform
+	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
+	// CodeAgentMemoryExists: it already has that fact for the tenant.
+	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
+	// CodeAgentScoringUnavailable: a model cannot grade this account's runs
+	// yet.
+	CodeAgentScoringUnavailable = "agent_scoring_unavailable"
+	CodeAgentMemoryNotFound     = "agent_memory_not_found"
+	CodeAgentMemoryExists       = "agent_memory_exists"
+	// CodeAgentRunCheckpointUnavailable: the run in continue_from has no
+	// checkpoint of from_step, or it expired.
+	CodeAgentRunCheckpointUnavailable = "agent_run_checkpoint_unavailable"
+	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
+	// back to a step on this platform yet.
+	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
+	// CodeAgentEnvironmentsUnavailable: a preset cannot run in the agent's own
+	// image yet (ADR-20261231150500).
+	CodeAgentEnvironmentsUnavailable = "agent_environments_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -97,6 +123,14 @@ const (
 	CodeIssueExplanationIntegration = "issue_explanation_integration_required"
 	// CodeIssueExplanationNotFound: the issue has no such explanation.
 	CodeIssueExplanationNotFound = "issue_explanation_not_found"
+	// CodeAgentPromptFixUnavailable: there is no prompt to test, or the fix
+	// cannot be applied (ADR-20261227160000 §3).
+	CodeAgentPromptFixUnavailable = "agent_prompt_fix_unavailable"
+	// CodeAgentFailureGroupNotFound: the agent has no such failure group.
+	CodeAgentFailureGroupNotFound = "agent_failure_group_not_found"
+	// CodeAgentFailureIntegration: as CodeIssueExplanationIntegration, for an
+	// explanation of failed runs.
+	CodeAgentFailureIntegration = "agent_failure_integration_required"
 )
 
 // Agent delivery destinations (ADR-20261027090010 §8).
@@ -121,10 +155,9 @@ const (
 	AgentDeliveryDefaultPrefix = "agent-runs/"
 )
 
-// AgentDelivery is one delivery a version declares. Field names the string
-// in result.json that becomes a comment's body ("comment" by default) or an
-// email's summary ("summary"); empty takes
-// "comment". Bucket and Prefix name a bucket delivery's bucket (an ID) and
+// AgentDelivery is one delivery a version declares. Field names what in
+// result.json it carries: a string for a comment or an email, an object for
+// a review, a check or a pull request; empty takes AgentDeliveryFieldFor. Bucket and Prefix name a bucket delivery's bucket (an ID) and
 // key prefix. Only a run that succeeded delivers.
 type AgentDelivery struct {
 	Type   string `json:"type"`
@@ -133,8 +166,8 @@ type AgentDelivery struct {
 	Prefix string `json:"prefix,omitempty"`
 }
 
-// AgentGitHubTarget is the issue or pull request a run's github_comment
-// deliveries go to. InstallationID 0 takes the account's most recent GitHub
+// AgentGitHubTarget is the issue or pull request a run's GitHub deliveries
+// go to. InstallationID 0 takes the account's most recent GitHub
 // installation, fixed when the run is admitted.
 type AgentGitHubTarget struct {
 	Repository     string `json:"repository"`
@@ -220,6 +253,94 @@ type AgentVersionSpec struct {
 	// api.AgentRunWorkspaceRetentionDays, so a new run can continue it with
 	// continue_from (ADR-20261223080000). Off by default.
 	KeepWorkspace bool `json:"keep_workspace,omitempty"`
+	// LoopLimit stops a run that made the same tool calls with the same
+	// results this many times in a row: its model calls are refused from then
+	// on (ADR-20261222121500 amendment 5). Omitted, a loop is only marked.
+	LoopLimit int `json:"loop_limit,omitempty"`
+	// Fanout has each run try the task several times and keep the best
+	// result (ADR-20261224162000).
+	Fanout *AgentFanout `json:"fanout,omitempty"`
+	// Memory has the version's runs remember facts for later runs
+	// (ADR-20261224201500). It needs record_content. Off by default.
+	Memory *AgentMemory `json:"memory,omitempty"`
+	// Scoring has a model grade a sample of the version's succeeded runs
+	// (ADR-20261222121500 amendment 8). Off by default.
+	Scoring *AgentScoring `json:"scoring,omitempty"`
+	// Checkpoints also keeps the files and the session as they were before
+	// each model call, so a new run can go back to one of them with from_step
+	// (ADR-20261224211500). It needs KeepWorkspace and a preset harness with
+	// its own command. Off by default.
+	Checkpoints bool `json:"checkpoints,omitempty"`
+	// ResultSchema is a JSON Schema (Draft 2020-12) that result.json must
+	// match for a run to succeed (ADR-20261224190100). A preset's agent gets
+	// one turn to fix a result that does not.
+	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only gregale.yaml declares them; a request that
+	// sets them is refused.
+	OutcomeChecks []AgentOutcomeCheck `json:"outcome_checks,omitempty"`
+}
+
+// AgentCapabilitySearchMemory is the gateway's tool over what an agent
+// remembers. No policy names it: a version with memory has it.
+const AgentCapabilitySearchMemory = "gregale_search_memory"
+
+// AgentCapabilityAskUser is the gateway's tool with which a conversation's
+// turn asks its user. No policy names it: only turns have it.
+const AgentCapabilityAskUser = "gregale_ask_user"
+
+// AgentMemory names the model that reads a succeeded run's recorded content
+// for facts to keep. Provider is a key of the version's integrations and may
+// be left out when there is one; the call runs on, and is billed to, that
+// integration.
+type AgentMemory struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model"`
+}
+
+// The states of a remembered fact. A pending one came from a run that read
+// content an outsider may have written; no run sees it until a person
+// accepts it.
+const (
+	AgentMemoryActive  = "active"
+	AgentMemoryPending = "pending"
+	// AgentMemoryOwnRuns names the account's own runs where a tenant ID is
+	// expected.
+	AgentMemoryOwnRuns = "none"
+)
+
+// AgentRunMemory is one fact an agent remembers between runs.
+type AgentRunMemory struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+	RunID    string `json:"run_id"`
+	// Replaces is the fact this pending one takes the place of when
+	// accepted.
+	Replaces    string    `json:"replaces,omitempty"`
+	DecidedBy   string    `json:"decided_by,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	ConfirmedAt time.Time `json:"confirmed_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// AgentRunMemoryList is a page of facts, newest first.
+type AgentRunMemoryList struct {
+	Items     []AgentRunMemory `json:"items"`
+	NextAfter string           `json:"next_after,omitempty"`
+}
+
+// ChangeAgentRunMemoryRequest edits a fact, accepts a pending one with
+// state "active", or both.
+type ChangeAgentRunMemoryRequest struct {
+	Text  string `json:"text,omitempty"`
+	State string `json:"state,omitempty"`
+}
+
+// DeletedAgentRunMemories is how many facts were forgotten.
+type DeletedAgentRunMemories struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // Capability tool modes (ADR-20261027090016 §3). A tool in approve mode
@@ -237,12 +358,29 @@ const AgentCapabilityWebFetch = "web_fetch"
 // AgentCapabilityWebSearch is opt-in on both apid and outboundd.
 const AgentCapabilityWebSearch = "web_search"
 
+// AgentCapabilityReadResult is the capability gateway's own tool that reads
+// a large result it returned only in part (ADR-20261027090016 amendment 6).
+// No policy names it: a run has it with any tool whose results are kept.
+const AgentCapabilityReadResult = "gregale_read_result"
+
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
 // a run its full URL when its version allows a tool.
 const (
 	AgentCapabilityMCPPath   = "/mcp"
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
+)
+
+// What a run knows about its own limits (ADR-20261027090010 amendment 2): how
+// long it may take, the Unix time it is stopped at, and what its model calls
+// may cost.
+const (
+	// AgentRunIDEnv names the run, so the agent can mark what it writes for
+	// an outcome check to find (ADR-20261225110748).
+	AgentRunIDEnv       = "GREGALE_RUN_ID"
+	AgentRunTimeoutEnv  = "GREGALE_RUN_TIMEOUT_SEC"
+	AgentRunDeadlineEnv = "GREGALE_RUN_DEADLINE"
+	AgentRunBudgetEnv   = "GREGALE_RUN_BUDGET_USD"
 )
 
 // AgentCapabilityBrowse is the capability gateway's gregale_browse tool
@@ -296,12 +434,45 @@ type AgentCapabilityPolicy struct {
 	TaintMode string                  `json:"taint_mode,omitempty"`
 	Web       json.RawMessage         `json:"web,omitempty"`
 	Data      *AgentCapabilityData    `json:"data,omitempty"`
+	// CallerTools are the tools the account's own code runs
+	// (ADR-20261227160000 §2).
+	CallerTools []AgentCallerTool `json:"caller_tools,omitempty"`
+	// Rules decide a call from its arguments, and Limits bound a tool's use
+	// in one run (ADR-20261228090000).
+	Rules  []AgentToolRule  `json:"rules,omitempty"`
+	Limits []AgentToolLimit `json:"limits,omitempty"`
+	// Unattended: nobody can decide, as in a test run, so a call that a rule
+	// or a limit would hold is refused. The platform sets it; a version that
+	// carries it is refused.
+	Unattended bool `json:"unattended,omitempty"`
 }
 
 // AgentCapabilityTool sets one tool's mode.
 type AgentCapabilityTool struct {
 	Name string `json:"name"`
 	Mode string `json:"mode"`
+	// Approver is who may decide a call that waits: only the seller, or also
+	// the platform tenant the run is for (ADR-20261222164500 §8). Empty is
+	// the seller.
+	Approver string `json:"approver,omitempty"`
+}
+
+// Who decides a tool's approvals.
+const (
+	AgentApproverSeller   = "seller"
+	AgentApproverCustomer = "customer"
+)
+
+// Approver is who may decide a waiting call of the tool.
+func (p *AgentCapabilityPolicy) Approver(tool string) string {
+	if p != nil {
+		for _, t := range p.Tools {
+			if t.Name == tool && t.Approver == AgentApproverCustomer {
+				return AgentApproverCustomer
+			}
+		}
+	}
+	return AgentApproverSeller
 }
 
 // AgentCapabilityBudgets are a run's capability budgets. ToolCalls 0 takes
@@ -322,6 +493,9 @@ func (p *AgentCapabilityPolicy) Mode(tool string) string {
 		}
 	}
 	if _, t, ok := p.ConnectionTool(tool); ok {
+		return t.EffectiveMode()
+	}
+	if t, ok := p.CallerTool(tool); ok {
 		return t.EffectiveMode()
 	}
 	return AgentCapabilityDeny
@@ -409,6 +583,10 @@ const (
 	// run is tainted and the call acts.
 	AgentRunApprovalReasonPolicy = "policy"
 	AgentRunApprovalReasonTaint  = "taint"
+	// A rule on the call's arguments, or the tool's limit for one run
+	// (ADR-20261228090000).
+	AgentRunApprovalReasonRule  = "rule"
+	AgentRunApprovalReasonLimit = "limit"
 )
 
 // What taints a run before any tool does (amendment 5): input the seller
@@ -426,8 +604,12 @@ type AgentRunApproval struct {
 	Tool             string `json:"tool"`
 	ArgumentsSHA256  string `json:"arguments_sha256"`
 	ArgumentsSummary string `json:"arguments_summary"`
-	// Reason is why the call waits: policy or taint.
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool `json:"arguments_incomplete,omitempty"`
+	// Reason is why the call waits: policy, taint, rule or limit. Detail is
+	// what the rule or the limit says.
 	Reason    string     `json:"reason,omitempty"`
+	Detail    string     `json:"detail,omitempty"`
 	State     string     `json:"state"`
 	Note      string     `json:"note,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -449,15 +631,31 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string    `json:"approval_id"`
-	RunID            string    `json:"run_id"`
-	AgentID          string    `json:"agent_id"`
-	Tenant           string    `json:"tenant,omitempty"`
-	Tool             string    `json:"tool"`
-	ArgumentsSHA256  string    `json:"arguments_sha256"`
-	ArgumentsSummary string    `json:"arguments_summary"`
-	Reason           string    `json:"reason,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	ApprovalID string `json:"approval_id"`
+	RunID      string `json:"run_id"`
+	// ConversationID is set when the run is a conversation's turn.
+	ConversationID   string `json:"conversation_id,omitempty"`
+	AgentID          string `json:"agent_id"`
+	Tenant           string `json:"tenant,omitempty"`
+	Tool             string `json:"tool"`
+	ArgumentsSHA256  string `json:"arguments_sha256"`
+	ArgumentsSummary string `json:"arguments_summary"`
+	// ArgumentsIncomplete says the summary is not all of what the call sends.
+	ArgumentsIncomplete bool   `json:"arguments_incomplete,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	Detail              string `json:"detail,omitempty"`
+	// Approver is customer when the run's tenant may decide the call too.
+	Approver  string    `json:"approver,omitempty"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AgentRunArgumentsIncomplete reports whether an approval's summary differs
+// from the arguments its digest names: it was cut at
+// AgentRunApprovalSummaryMaxBytes, or it held bytes that cannot be shown. The
+// approver must know, because the call sends all of them.
+func AgentRunArgumentsIncomplete(summary, argumentsSHA256 string) bool {
+	sum := sha256.Sum256([]byte(summary))
+	return hex.EncodeToString(sum[:]) != argumentsSHA256
 }
 
 // ToolCallBudget is the run's tool-call budget on plan: the policy's, capped
@@ -503,6 +701,18 @@ type Agent struct {
 // issues.
 const IssueExplainerAgentPrefix = "gregale-issue-explainer-"
 
+// IssueFixerAgentPrefix names those that draft fixes for issues.
+const IssueFixerAgentPrefix = "gregale-issue-fixer-"
+
+// FailureExplainerAgentPrefix names those that explain failed agent runs.
+const FailureExplainerAgentPrefix = "gregale-failure-explainer-"
+
+// PlatformAgent reports whether the platform made the agent, not the
+// customer.
+func PlatformAgent(name string) bool {
+	return strings.HasPrefix(name, IssueExplainerAgentPrefix) || strings.HasPrefix(name, IssueFixerAgentPrefix) || strings.HasPrefix(name, FailureExplainerAgentPrefix)
+}
+
 // AgentList is a page of agents by name; NextAfter continues it.
 type AgentList struct {
 	Items     []Agent `json:"items"`
@@ -533,6 +743,15 @@ type CreateAgentRunRequest struct {
 	// (ADR-20261223080000). Version, tenant, checkout and github come from
 	// that run and must be omitted; so do its inputs unless given.
 	ContinueFrom string `json:"continue_from,omitempty"`
+	// Fanout replaces the version's fan-out for this run; count 1 runs once.
+	Fanout *AgentFanout `json:"fanout,omitempty"`
+	// FromStep goes back to a step of that run instead of its end: the new
+	// run starts from the files and the conversation as they were just before
+	// that model call was answered (ADR-20261224211500).
+	FromStep *int `json:"from_step,omitempty"`
+	// AIBudgetMillicents caps this run's model spend in place of its
+	// version's cap, for example to continue a run that reached it.
+	AIBudgetMillicents int64 `json:"ai_budget_millicents,omitempty"`
 }
 
 // AgentRunWorkspace says whether a finished run can be continued. Status is
@@ -544,6 +763,16 @@ type AgentRunWorkspace struct {
 	// Session: the harness's conversation was kept too, so a follow-up run
 	// resumes it. Otherwise a follow-up starts a new one on the same files.
 	Session   bool       `json:"session,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// AgentRunCheckpoints are the steps a run can be taken back to with
+// from_step (ADR-20261224211500). A step is a model call, numbered from 1; 0
+// is the run's start. Stopped says why a run took no more before it ended:
+// max_steps, too_large, timeout or failed.
+type AgentRunCheckpoints struct {
+	Steps     []int      `json:"steps"`
+	Stopped   string     `json:"stopped,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -570,10 +799,14 @@ type AgentRunFinishedWebhookPayload struct {
 	ExitCode      *int               `json:"exit_code,omitempty"`
 	Result        json.RawMessage    `json:"result,omitempty"`
 	ResultOmitted bool               `json:"result_omitted,omitempty"`
+	NoResult      bool               `json:"no_result,omitempty"`
 	Files         []AgentOutputFile  `json:"files,omitempty"`
 	LogTruncated  bool               `json:"log_truncated,omitempty"`
 	Deliveries    []AgentRunDelivery `json:"deliveries,omitempty"`
-	FinishedAt    time.Time          `json:"finished_at"`
+	// OutcomeChecks are the run's outcome checks. An advisory one may still
+	// be pending.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	FinishedAt    time.Time              `json:"finished_at"`
 }
 
 // AgentOutputFile is one output file's manifest entry.
@@ -585,6 +818,9 @@ type AgentOutputFile struct {
 
 // AgentRunOutputs is a finished run's stored outputs.
 type AgentRunOutputs struct {
+	// Partial marks what a run that did not succeed left behind: it may be
+	// incomplete, and it is never delivered.
+	Partial      bool               `json:"partial,omitempty"`
 	Result       json.RawMessage    `json:"result,omitempty"`
 	Files        []AgentOutputFile  `json:"files"`
 	LogTail      string             `json:"log_tail"`
@@ -596,6 +832,12 @@ type AgentRunOutputs struct {
 type AgentRunOutcome struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+}
+
+// AgentRunCaller is the W3C trace context a run was started with.
+type AgentRunCaller struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
 }
 
 // AgentRun is one agent run.
@@ -616,16 +858,45 @@ type AgentRun struct {
 	Attempt           int                `json:"attempt"`
 	CancelRequestedAt *time.Time         `json:"cancel_requested_at,omitempty"`
 	Outcome           *AgentRunOutcome   `json:"outcome,omitempty"`
-	QueuedAt          time.Time          `json:"queued_at"`
-	StartedAt         *time.Time         `json:"started_at,omitempty"`
-	RunningAt         *time.Time         `json:"running_at,omitempty"`
-	FinishedAt        *time.Time         `json:"finished_at,omitempty"`
+	// NoResult: the run succeeded but wrote no result.json and no output
+	// file. A conversation turn never sets it: its answer is its reply.
+	NoResult   bool       `json:"no_result,omitempty"`
+	QueuedAt   time.Time  `json:"queued_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	RunningAt  *time.Time `json:"running_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Caller is the trace context of the request that started the run.
+	Caller *AgentRunCaller `json:"caller,omitempty"`
 	// ContinuedFrom is the run this one continues, and Workspace what this
 	// one left for the next, when its version keeps workspaces.
 	ContinuedFrom string             `json:"continued_from,omitempty"`
 	Workspace     *AgentRunWorkspace `json:"workspace,omitempty"`
+	// ContinuedFromStep is the step of ContinuedFrom this run went back to.
+	// ToolCallsAfterStep counts the tool calls that run finished after the
+	// step, which going back did not undo; it is absent when its timeline
+	// cannot tell.
+	ContinuedFromStep  *int   `json:"continued_from_step,omitempty"`
+	ToolCallsAfterStep *int64 `json:"tool_calls_after_step,omitempty"`
+	// Checkpoints are the steps this run can be taken back to; only reading
+	// one run sets them.
+	Checkpoints *AgentRunCheckpoints `json:"checkpoints,omitempty"`
 	// Usage is what the run has used so far; only reading one run sets it.
 	Usage *AgentRunUsage `json:"usage,omitempty"`
+	// OutcomeCheckStatus sums up the run's required outcome checks: passed,
+	// failed, unavailable, pending, skipped or cancelled. A run without any
+	// has none, so its success says only that the agent finished.
+	OutcomeCheckStatus string `json:"outcome_check_status,omitempty"`
+	// OutcomeChecks are the run's checks; only reading one run sets them.
+	OutcomeChecks []AgentRunOutcomeCheck `json:"outcome_checks,omitempty"`
+	// Fanout is set on a run that fans out, and FanoutMember on the runs it
+	// started; only reading one run sets them. A run that fans out has no VM:
+	// its usage is its members' and its outputs are the winner's.
+	Fanout       *AgentRunFanout       `json:"fanout,omitempty"`
+	FanoutMember *AgentRunFanoutMember `json:"fanout_member,omitempty"`
+	// InputUntrusted: the run started with text an outsider may have written,
+	// or on a pull request or issue, so it was tainted before its first call;
+	// only reading one run sets it.
+	InputUntrusted bool `json:"input_untrusted,omitempty"`
 }
 
 // AgentRunUsage is what a run has used so far (ADR-20261222121500).
@@ -655,6 +926,7 @@ const (
 	AgentRunEventApprovalClosed    = "approval_closed"
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
+	AgentRunEventLoopDetected      = "loop_detected"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never
@@ -667,6 +939,46 @@ type AgentRunEvent struct {
 	Data json.RawMessage `json:"data"`
 
 	HasContent bool `json:"has_content,omitempty"`
+}
+
+// Whether a failure group still happens.
+const (
+	AgentFailureOpen     = "open"
+	AgentFailureResolved = "resolved"
+)
+
+// AgentRunFailures are an agent's failed runs of the last Days, grouped by
+// how they failed (ADR-20261224201600). GroupedRuns is below FailedRuns when
+// there are more failures or groups than one view holds.
+type AgentRunFailures struct {
+	Agent        string                 `json:"agent"`
+	Days         int                    `json:"days"`
+	FinishedRuns int64                  `json:"finished_runs"`
+	FailedRuns   int64                  `json:"failed_runs"`
+	GroupedRuns  int64                  `json:"grouped_runs"`
+	Groups       []AgentRunFailureGroup `json:"groups"`
+}
+
+// AgentRunFailureGroup is runs that ended the same way, after the same tool
+// call went wrong if any did. Message is the newest run's, and RunIDs are
+// the newest runs. Resolved means enough runs of newer versions finished
+// since without this failure.
+type AgentRunFailureGroup struct {
+	ID           string    `json:"id"`
+	Status       string    `json:"status"`
+	State        string    `json:"state"`
+	OutcomeCode  string    `json:"outcome_code,omitempty"`
+	Message      string    `json:"message,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+	Tool         string    `json:"tool,omitempty"`
+	ToolStatus   string    `json:"tool_status,omitempty"`
+	Runs         int64     `json:"runs"`
+	Tenants      int64     `json:"tenants"`
+	FirstSeenAt  time.Time `json:"first_seen_at"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+	FirstVersion int       `json:"first_version"`
+	LastVersion  int       `json:"last_version"`
+	RunIDs       []string  `json:"run_ids"`
 }
 
 // AgentRunEventContent is what one event of a run read and wrote, redacted:
@@ -715,13 +1027,90 @@ type AgentRunList struct {
 // limit names the pkg/api/limits.go entry.
 func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 	status := http.StatusForbidden
-	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "IssueExplanationsPerDay" {
+	if limit == "AgentRunsPerDay" || limit == "AgentRunQueuedPerAccount" || limit == "SandboxDesktopRunsActiveMax" || limit == "SandboxBrowserRunsActiveMax" || limit == "IssueExplanationsPerDay" ||
+		limit == "IssueFixesPerDay" || limit == "AgentPromptFixesPerDay" ||
+		limit == "AgentInsightExplanationsPerDay" {
 		status = http.StatusTooManyRequests
 	}
-	return NewProblem(status, CodeAgentLimit, "Agent limit reached",
-		fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)).
+	title := "Agent limit reached"
+	switch {
+	case strings.HasPrefix(limit, "Sandbox"):
+		title = "Sandbox limit reached"
+	case agentLimitShared[limit]:
+		// These bound sandbox sessions as much as agent runs, and a sandbox
+		// create that met one read "Agent limit reached".
+		title = "Plan limit reached"
+	}
+	return NewProblem(status, CodeAgentLimit, title, agentLimitDetail(plan, limit, max, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(docsBase + "/plans")
+}
+
+// agentLimitShared are the Agent-named limits that sandbox sessions and
+// agent runs share, or that only a sandbox's own image meets.
+var agentLimitShared = map[string]bool{
+	"AgentRunQueuedPerAccount": true, "AgentRunConcurrentPerAccount": true, "AgentRunMemoryMBPerAccount": true,
+	"AgentRunRAMMBMax": true, "AgentImageLayerMaxMB": true, "AgentImagesPerAccount": true,
+}
+
+// agentLimitBytes are the limits counted in bytes, which a customer reads in
+// MiB: the limit rounded down, what the request needs rounded up.
+var agentLimitBytes = map[string]bool{"SandboxSnapshotBytesPerAccount": true}
+
+// agentLimitWords says a limit in a customer's words: what the plan allows
+// (with the limit's value), the feature when the plan has none of it, and,
+// for a limit counted against what the account already holds, what is held
+// now. A limit without an entry is named by its limits.go entry alone.
+var agentLimitWords = map[string]struct{ allows, feature, held string }{
+	"AgentRunQueuedPerAccount":       {allows: "%d sandboxes and agent runs waiting to start", held: "%d are waiting now; try again when one starts"},
+	"AgentRunConcurrentPerAccount":   {allows: "%d sandboxes and agent runs at once", feature: "sandboxes or agent runs"},
+	"AgentRunsPerDay":                {allows: "%d agent runs a day", feature: "agent runs", held: "%d ran today"},
+	"AgentRunRAMMBMax":               {allows: "%d MB of memory for a sandbox or agent run"},
+	"AgentRunTimeoutMaxSec":          {allows: "an agent run of %d seconds"},
+	"AgentPromptFixesPerDay":         {allows: "%d tested prompt fixes a day", feature: "prompt fixes", held: "%d were tested today"},
+	"AgentsPerAccount":               {allows: "%d agents", feature: "agents"},
+	"SandboxMaxLifetimeSec":          {allows: "a sandbox lifetime of %d seconds", feature: "sandboxes"},
+	"SandboxPersistentMax":           {allows: "%d persistent sandboxes", feature: "persistent sandboxes"},
+	"SandboxForkMax":                 {allows: "%d forks in one request", feature: "forks"},
+	"SandboxBatchCreateMax":          {allows: "%d sandboxes in one request", feature: "batch creates"},
+	"SandboxExposedPortsMax":         {allows: "%d exposed ports on a sandbox", feature: "exposed ports"},
+	"SandboxTCPPublicPortsMax":       {allows: "%d public TCP ports", feature: "public TCP ports"},
+	"SandboxExecTimeoutMaxSec":       {allows: "a command timeout of %d seconds"},
+	"SandboxTemplatesMax":            {allows: "%d sandbox templates", feature: "sandbox templates"},
+	"SandboxCheckpointsMax":          {allows: "%d checkpoints", feature: "checkpoints"},
+	"SandboxToolsMax":                {allows: "%d sandbox tools", feature: "sandbox tools"},
+	"SandboxNamedVolumesMax":         {allows: "%d volumes", feature: "volumes"},
+	"SandboxNamedVolumeMaxGB":        {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxVolumeMaxGB":             {allows: "a workspace volume of %d GB", feature: "persistent sandboxes"},
+	"SandboxEgressProxiesMax":        {allows: "%d egress proxies", feature: "egress proxies"},
+	"SandboxBrowserProfilesMax":      {allows: "%d browser profiles", feature: "browser profiles"},
+	"SandboxDesktopEnabled":          {feature: "desktop sandboxes"},
+	"SandboxDockerEnabled":           {feature: "Docker in a sandbox"},
+	"SandboxWebDistinctDomains":      {allows: "%d web domains for a sandbox", feature: "the web network mode"},
+	"SandboxBrowserActionsMax":       {allows: "%d browser actions in a sandbox", feature: "the sandbox browser"},
+	"SandboxSnapshotBytesPerAccount": {allows: "%d MiB of saved sandbox snapshots", feature: "sandbox snapshots"},
+	"AgentImageLayerMaxMB":           {allows: "an image layer of %d MB", feature: "your own images"},
+	"SandboxIdentity":                {feature: "sandbox identities"},
+	"SandboxBrokeredCredentials":     {feature: "brokered credentials"},
+	"SandboxStaticEgressShared":      {feature: "a shared static egress address"},
+	"SandboxStaticEgressDedicated":   {feature: "a dedicated static egress address"},
+}
+
+func agentLimitDetail(plan Plan, limit string, max, observed int) string {
+	w, known := agentLimitWords[limit]
+	if known && agentLimitBytes[limit] {
+		const mib = 1 << 20
+		max, observed = max/mib, (observed+mib-1)/mib
+	}
+	switch {
+	case known && max == 0 && w.feature != "":
+		return fmt.Sprintf("The %s plan does not include %s (limit %s).", plan, w.feature, limit)
+	case known && w.allows != "" && w.held != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+", and "+w.held+" (limit %s).", plan, max, observed, limit)
+	case known && w.allows != "":
+		return fmt.Sprintf("The %s plan allows "+w.allows+"; this request needs %d (limit %s).", plan, max, observed, limit)
+	}
+	return fmt.Sprintf("The %s plan allows %s of %d; this request needs %d.", plan, limit, max, observed)
 }
 
 // ErrAgentSandboxCap refuses a session past an agent connection's own cap,
@@ -736,6 +1125,20 @@ func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
 		fmt.Sprintf("%s may hold %d open sandboxes (%s); this request needs %d. Close one first, or a person raises the cap with gregale mcp connection limits.", who, max, limit, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// ErrSandboxCreateRate refuses new sandbox sessions past the account's pace
+// (SandboxCreatesPerMinute): a 429 that clears by itself.
+func ErrSandboxCreateRate(plan Plan, perMinute int, retryAfter time.Duration) *Problem {
+	secs := int64((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Sandbox limit reached",
+		fmt.Sprintf("The %s plan starts %d new sandbox sessions a minute; retry after %d s (limit SandboxCreatesPerMinute). Open sessions are not affected.", plan, perMinute, secs)).
+		WithLimit(int64(perMinute), int64(perMinute)+1).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(docsBase + "/plans")
 }
 
 // ErrAgentWriteRateLimited refuses an agent connection's write beyond its

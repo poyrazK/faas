@@ -5,17 +5,12 @@ caller, meters their requests, prices them with versioned rate cards, and
 produces auditable usage statements that you invoice through your own billing
 system. Gregale does not collect payment from your customers.
 
-API monetization is not released (ADR-20261018090210). It stays off, with
-no customer-facing surface, until an operator sets the `api_monetization_enabled`
-runtime setting, or releases it to an account with the `api_monetization`
-platform flag; `FAAS_API_MONETIZATION_ENABLED=1` is the setting's bootstrap
-value for apid and gateways. The CLI shows the selling commands (consumer
-plans, rate cards, statements, `mcp stats`, `mcp listing`) to a logged-in
-account whose capability view (`GET /v1/capabilities`) does not hide
-`api-monetization`; the variable in your shell still shows them everywhere,
-including the generated reference. Once released it is
-available on Hobby, Pro, and Scale; see [Plans and pricing](plans.md) for
+API monetization is in preview: it works on the accounts Gregale has invited,
+on the Hobby, Pro and Scale plans. See [Plans and pricing](plans.md) for
 consumer key limits.
+
+Selling an MCP server? Start with
+[Sell an MCP server, step by step](#sell-an-mcp-server-step-by-step).
 
 ## 1. Identify your consumers
 
@@ -23,8 +18,8 @@ A consumer is one of your customers. Give each one a stable reference from
 your own system and issue it an API key:
 
 ```bash
-gregale consumers create my-api --external-ref customer-42 --name "Customer 42"
-gregale consumers key-create my-api CONSUMER_ID --name production --scopes read,write
+gregale api consumer create my-api --external-ref customer-42 --name "Customer 42"
+gregale api consumer key create my-api CONSUMER_ID --name production --scopes read,write
 ```
 
 The key secret is shown once. Your customer sends it as
@@ -52,7 +47,7 @@ whatever status your app returns. Two kinds of request record no billable unit:
   they still appear in request and error counts but are not billed.
 
 ```bash
-gregale consumers usage my-api CONSUMER_ID --since 2026-09-01T00:00:00Z
+gregale api consumer usage my-api CONSUMER_ID --since 2026-09-01T00:00:00Z
 ```
 
 ## 3. Set a price
@@ -62,7 +57,7 @@ millicents (100,000 millicents is 1.00), and the minute it takes effect.
 Optionally include free requests each month:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 25 --included-units 10000
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 25 --included-units 10000
 ```
 
 This charges EUR 0.00025 per request after each consumer's first 10,000
@@ -83,7 +78,7 @@ price. Each step lists the monthly position it runs up to and its price; the
 last step is `inf`:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR \
+gregale api consumer rate-card create my-api --currency EUR \
   --tier 10000:0 --tier 1000000:25 --tier inf:10
 ```
 
@@ -102,7 +97,7 @@ To charge every request in the month at the price of the step the month
 reaches, add `--tier-mode volume`:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR \
+gregale api consumer rate-card create my-api --currency EUR \
   --tier 10000:0 --tier 1000000:25 --tier inf:10 --tier-mode volume
 ```
 
@@ -125,7 +120,7 @@ weighted route counts as that many units, and every other request counts as
 one:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 25 \
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 25 \
   --weight "POST /generate=20" --weight "GET /reports/{id}=5"
 ```
 
@@ -145,7 +140,7 @@ gregale consumers rate-card-create my-api --currency EUR --price-millicents 25 \
   one tool. Protocol requests such as `initialize`, `ping` and list calls are
   free and use no monthly units.
 
-`gregale consumers quote` estimates charges for a window at current prices
+`gregale api consumer quote get` estimates charges for a window at current prices
 without creating anything.
 
 ### Compute time and response size
@@ -154,8 +149,8 @@ Charge for what a request costs you instead of counting requests. Set the
 card's `--unit`:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 50 --unit compute_second
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 900 --unit response_megabyte
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 50 --unit compute_second
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 900 --unit response_megabyte
 ```
 
 - **Compute time.** A request's compute time is the execution time the
@@ -186,7 +181,7 @@ Gregale-Usage: input_tokens=1200, output_tokens=332
 ```
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 1 --unit app:output_tokens --included-units 100000
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 1 --unit app:output_tokens --included-units 100000
 ```
 
 - **Meters.** Names are lowercase letters, digits and underscores, up to 32
@@ -236,7 +231,7 @@ Customer-wide tenant statements use their own applicable rates.
 ### Inspect a consumer's meters
 
 Add `--breakdown` to `gregale api consumer usage` to see raw billable requests
-by route and reported units by meter. Add it to `gregale api consumer quote`
+by route and reported units by meter. Add it to `gregale api consumer quote get`
 to see measured, included and charged units and the amount at each applicable
 rate. Requests that lack a route label appear under unattributed requests.
 Within a minute, the quote allocates shared request allowances and tiers to
@@ -297,8 +292,8 @@ Cards of different units price side by side. Add a compute or token card and
 your request card keeps charging too:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 20
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 50 --unit compute_second
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 20
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 50 --unit compute_second
 ```
 
 - **Separate counts.** Each unit has its own free units, tiers and volume
@@ -312,7 +307,7 @@ gregale consumers rate-card-create my-api --currency EUR --price-millicents 50 -
 Add a subscription to usage pricing, or commit customers to a minimum:
 
 ```bash
-gregale consumers rate-card-create my-api --currency EUR --price-millicents 50 \
+gregale api consumer rate-card create my-api --currency EUR --price-millicents 50 \
   --included-units 100000 --base-fee-millicents 4900000 --minimum-millicents 10000000
 ```
 
@@ -350,9 +345,9 @@ Give a new consumer a free trial: its usage is priced at zero and doesn't use
 up included units.
 
 ```bash
-gregale consumers create my-api --external-ref acme --name Acme --trial-days 14
-gregale consumers trial-set my-api CONSUMER_ID --days 30
-gregale consumers trial-end my-api CONSUMER_ID
+gregale api consumer create my-api --external-ref acme --name Acme --trial-days 14
+gregale api consumer trial set my-api CONSUMER_ID --days 30
+gregale api consumer trial end my-api CONSUMER_ID
 ```
 
 - **One trial.** A consumer gets one trial. It starts at the next minute and
@@ -366,11 +361,11 @@ Package prices and limits as named plans, such as a capped free tier and a
 paid tier:
 
 ```bash
-gregale consumers plan-create my-api --name free --max-requests-per-minute 60 --max-units-per-month 1000
-gregale consumers rate-card-create my-api --plan free --currency EUR --price-millicents 0
-gregale consumers plan-create my-api --name pro --max-requests-per-minute 600
-gregale consumers rate-card-create my-api --plan pro --currency EUR --tier 100000:0 --tier inf:20
-gregale consumers set-plan my-api CONSUMER_ID --plan free
+gregale api consumer plan create my-api --name free --max-requests-per-minute 60 --max-units-per-month 1000
+gregale api consumer rate-card create my-api --plan free --currency EUR --price-millicents 0
+gregale api consumer plan create my-api --name pro --max-requests-per-minute 600
+gregale api consumer rate-card create my-api --plan pro --currency EUR --tier 100000:0 --tier inf:20
+gregale api consumer plan set my-api CONSUMER_ID --plan free
 ```
 
 - **What a plan contains.** A plan has its own rate-card history, created
@@ -384,13 +379,13 @@ gregale consumers set-plan my-api CONSUMER_ID --plan free
     `consumer-plan-month`.
   - Rejected requests are not billed.
   - Limit changes apply within 15 seconds.
-- **Changing plans.** `set-plan` moves a consumer from the next minute, or from
+- **Changing plans.** `plan set` moves a consumer from the next minute, or from
   `--effective-from`, which cannot be in the past. Statements price each minute
   with the plan in force then. Free requests and tiers keep counting through
   the month, so an upgrade mid-month does not reset them.
 - **Plan prices first.** The target plan needs a rate card in force before
   consumers can move onto it. Use `--plan default` to return a consumer to the
-  default plan, and `plan-history` to review their changes.
+  default plan, and `plan history` to review their changes.
 - **Cap versus bill.** The monthly cap counts requests when they are admitted,
   so a request that later fails on Gregale's side still uses cap but is not
   billed.
@@ -400,9 +395,9 @@ gregale consumers set-plan my-api CONSUMER_ID --plan free
 Cap one expensive route, or one MCP tool, inside a plan:
 
 ```bash
-gregale consumers plan-create my-api --name free --max-units-per-month 1000 \
+gregale api consumer plan create my-api --name free --max-units-per-month 1000 \
   --route-limit "POST /generate=5/minute,100/month" --tool-limit search=1000/month
-gregale consumers plan-update my-api --plan free --route-limit "POST /generate=none"
+gregale api consumer plan update my-api --plan free --route-limit "POST /generate=none"
 ```
 
 - Limits count requests per consumer, per minute and per UTC month; `0` means
@@ -423,9 +418,9 @@ Warn consumers before they reach their monthly cap. Give a plan up to five
 percentages of its monthly unit limit:
 
 ```bash
-gregale consumers plan-create my-api --name free --max-units-per-month 1000 --alert-at 80,100
-gregale consumers plan-update my-api --plan free --alert-at 50,90
-gregale consumers usage-alerts my-api CONSUMER_ID
+gregale api consumer plan create my-api --name free --max-units-per-month 1000 --alert-at 80,100
+gregale api consumer plan update my-api --plan free --alert-at 50,90
+gregale api consumer alerts my-api CONSUMER_ID
 ```
 
 - **When it fires.** When a consumer's monthly usage reaches a threshold, Gregale
@@ -440,9 +435,9 @@ gregale consumers usage-alerts my-api CONSUMER_ID
 - **Requirements.** Alerts need a monthly unit limit; a plan without one has
   nothing to measure. Subscribe a webhook to `consumer.usage_threshold`, or to
   all events, to receive them.
-- **Missed deliveries.** `usage-alerts` lists the last 100 crossings, so you
+- **Missed deliveries.** `alerts` lists the last 100 crossings, so you
   can catch up on webhooks you missed.
-- **Changing thresholds.** `plan-update --alert-at none` removes alerts.
+- **Changing thresholds.** `plan update --alert-at none` removes alerts.
   Changing thresholds mid-month does not re-send alerts already recorded.
 
 ## 4. Bill with statements
@@ -451,9 +446,9 @@ A statement snapshots one consumer's usage for a period and prices every
 minute with the rate card that was effective then:
 
 ```bash
-gregale consumers statement-draft my-api CONSUMER_ID --month 2026-09
-gregale consumers statement-finalize my-api CONSUMER_ID STATEMENT_ID
-gregale consumers statement-handoff my-api CONSUMER_ID STATEMENT_ID --invoice-id INV-1001
+gregale api consumer statement draft my-api CONSUMER_ID --month 2026-09
+gregale api consumer statement finalize my-api CONSUMER_ID STATEMENT_ID
+gregale api consumer statement handoff my-api CONSUMER_ID STATEMENT_ID --invoice-id INV-1001
 ```
 
 - **Draft.** A draft can be recreated freely. If usage or prices changed, the
@@ -485,7 +480,7 @@ The completeness check compares a consumer's billed requests with Gregale's
 request telemetry, hour by hour:
 
 ```bash
-gregale consumers completeness my-api CONSUMER_ID --month 2026-09
+gregale api consumer completeness my-api CONSUMER_ID --month 2026-09
 ```
 
 Both sides count only successful requests, so unbilled errors, rate-limit
@@ -500,7 +495,7 @@ rejections and platform failures never look like gaps. The result is one of:
 
 Only whole UTC hours that ended at least 10 minutes ago and fall within
 telemetry's 14-day retention are checked. Run it before you finalize a
-month-end statement. `statement-draft` and `statement-finalize` print a
+month-end statement. `statement draft` and `statement finalize` print a
 warning when the check finds gaps. The check is advisory: it never blocks
 finalizing and stores nothing.
 
@@ -514,15 +509,15 @@ and sealed at rest:
 gregale account billing-connection connect stripe < stripe-key.txt
 gregale account billing-connection connect paddle < paddle-key.txt
 gregale account billing-connection connect lago --api-url https://api.eu.getlago.com < lago-key.txt
-gregale consumers statement-export my-api CONSUMER_ID STATEMENT_ID --provider paddle
-gregale platform-tenants statement-export --id TENANT_ID --statement-id STATEMENT_ID
+gregale api consumer statement export my-api CONSUMER_ID STATEMENT_ID --provider paddle
+gregale api tenant statement export --id TENANT_ID --statement-id STATEMENT_ID
 ```
 
 - **Providers.** `--provider` is `stripe` (the default), `paddle` or `lago`:
 
   | Provider | Key | What the export creates |
   |---|---|---|
-  | Stripe | A restricted key with read and write access to invoices and invoice items. | A draft invoice, unless the connection collects. |
+  | Stripe | A restricted key. See [Stripe key permissions](#stripe-key-permissions). | A draft invoice, unless the connection collects. |
   | Paddle | An API key with transaction access and read access to customers. | A draft, manually collected transaction with 30-day payment terms, unless the connection collects. |
   | Lago | An API key. `--api-url` selects the EU region or a self-hosted Lago. | A one-off invoice on the `gregale_usage` add-on. Lago issues it at once, and charges it only if the connection collects. |
 
@@ -557,8 +552,7 @@ gregale platform-tenants statement-export --id TENANT_ID --statement-id STATEMEN
   | `charge` | Finalized and charged to the customer's default payment method | Charged through Lago's payment provider | Not available |
 
   A Paddle invoice billed with `send` also carries the customer's most recently
-  updated active business, and so its tax identifier, when it has one
-  ([ADR-20261020120000](adr/20261020120000-product-control-customer-billing-details.md)).
+  updated active business, and so its tax identifier, when it has one.
   Product Control customers can enter their address and business in the
   portal; for other customers, add them in Paddle.
 
@@ -608,6 +602,36 @@ gregale platform-tenants statement-export --id TENANT_ID --statement-id STATEMEN
   Each invoice shows whether it was paid, how much remains, and its due date.
   Once a day, Gregale emails you a list of invoices that became overdue,
   reporting each invoice only once.
+- **Refunds.** Refund an invoice in your provider. A refunded Stripe invoice
+  stays `paid`, as it does in Stripe, and `amount_refunded_minor` shows what
+  went back; your customer sees it on their statement too. Gregale reads
+  refunds once a day for 30 days after payment, then weekly until day 180. To
+  see one sooner, send `POST /v1/account/statement-invoices/STATEMENT_ID/refresh`
+  with an admin key. A restricted Stripe key also needs read access to
+  charges, or the refund stays unknown. Gregale doesn't read refunds in Paddle
+  or Lago. The refunded usage isn't billed again.
+
+### Stripe key permissions
+
+Create a restricted key in the Stripe dashboard. Give it the permissions for
+the features you use, and leave the rest at **None**:
+
+| Feature | Permission on the key |
+|---|---|
+| Export statements and follow their payment | Invoices and invoice items: write |
+| [Let customers sign up themselves](#let-customers-sign-up-themselves) | Customers: write, Checkout Sessions: write, SetupIntents: read |
+| [Sell credit packs](#let-consumers-buy-credit-packs) | Checkout Sessions: write |
+| [Customer portal link](#customers-manage-their-own-account) | Customer portal: write |
+| Show refunds you make in Stripe | Charges: read |
+
+When you connect, Gregale checks only that the key can read invoices. A
+missing permission shows up later, when a customer first needs that feature:
+failed sign-ups appear in your audit log as `api_consumer.signup_failed`,
+failed portal links as `api_consumer.portal_failed`. If you add a permission
+to the key in Stripe, you don't need to connect again.
+
+Start with a test-mode key (`rk_test_...`) and walk through a sign-up and an
+invoice yourself. Then connect the live key.
 
 ### Bill a month for every customer
 
@@ -651,8 +675,7 @@ completeness. It then finalizes the statement and, with `--export stripe`,
 - **Product Control customers.** With `--sources product_customers` (alone or
   with the other sources), the run also bills each Product Control customer's
   statement for the month, once per app. It is accepted only while Product
-  Control is enabled. See
-  [Product Control billing runs](ops/product-control.md#bill-every-customer-in-a-billing-run).
+  Control is enabled.
 - **Running a month again.** Late usage becomes adjustment statements.
   Statements already invoiced stay `up_to_date`. Every finalized statement of
   the month without a handoff is exported, oldest first. Statements with a
@@ -663,7 +686,7 @@ To bill every month automatically, set a schedule. Each month's run starts
 current month:
 
 ```bash
-gregale account billing-run schedule-set --export stripe --delay-hours 6
+gregale account billing-run schedule set --export stripe --delay-hours 6
 ```
 
 Gregale emails you when a run finishes with held or failed customers, and
@@ -675,9 +698,9 @@ Sell prepaid bundles by granting a consumer credit. Finalized statements in
 the credit's currency draw it down automatically:
 
 ```bash
-gregale consumers credit-grant my-api CONSUMER_ID --currency EUR --amount-millicents 5000000 --note "Starter pack"
-gregale consumers credits my-api CONSUMER_ID
-gregale consumers credit-void my-api CONSUMER_ID CREDIT_ID
+gregale api consumer credit grant my-api CONSUMER_ID --currency EUR --amount-millicents 5000000 --note "Starter pack"
+gregale api consumer credits my-api CONSUMER_ID
+gregale api consumer credit void my-api CONSUMER_ID CREDIT_ID
 ```
 
 - **When it applies.** Credit is drawn when a statement is finalized, from
@@ -745,8 +768,8 @@ requests with `402 consumer_spend_cap_reached`. This lasts until the month
 ends, you raise the cap, or you add credit:
 
 ```bash
-gregale consumers spend-cap-set my-api CONSUMER_ID --currency EUR --monthly-cap-millicents 2000000
-gregale consumers spend-cap my-api CONSUMER_ID
+gregale api consumer spend-cap set my-api CONSUMER_ID --currency EUR --monthly-cap-millicents 2000000
+gregale api consumer spend-cap my-api CONSUMER_ID
 ```
 
 - **Prepaid only.** A cap of 0 stops the consumer as soon as its credit runs
@@ -771,8 +794,8 @@ number of days after its due date, the gateway refuses that consumer with
 `402 consumer_invoice_overdue` until the invoice is paid or voided:
 
 ```bash
-gregale consumers billing-policy-set my-api --block-overdue-after-days 14
-gregale consumers overdue-holds my-api
+gregale api consumer billing-policy set my-api --block-overdue-after-days 14
+gregale api consumer overdue-hold list my-api
 ```
 
 - **What counts.** Exported invoices that are open or uncollectible with an
@@ -793,7 +816,7 @@ month-to-date spend and invoices. Use this to build a billing page in your
 product, or let customers script it:
 
 ```bash
-gregale consumers key-create my-api CONSUMER_ID --name billing --scopes read,billing
+gregale api consumer key create my-api CONSUMER_ID --name billing --scopes read,billing
 curl -H "Authorization: Bearer ck_..." https://api.gregale.dev/v1/consumer-billing/my-api
 curl -H "Authorization: Bearer ck_..." https://api.gregale.dev/v1/consumer-billing/my-api/usage
 curl -H "Authorization: Bearer ck_..." https://api.gregale.dev/v1/consumer-billing/my-api/statements
@@ -820,9 +843,9 @@ a consumer key with the scopes you choose:
 
 ```bash
 gregale account billing-connection connect stripe < stripe-key.txt   # if not connected yet
-gregale consumers signup-set my-api --display-name "Weather API" --plans pro,team --trial-days 14
-gregale consumers signup my-api     # shows the page URL to link to
-gregale consumers signups my-api    # recent sign-ups
+gregale api consumer signup set my-api --display-name "Weather API" --plans pro,team --trial-days 14
+gregale api consumer signup get my-api     # shows the page URL to link to
+gregale api consumer signups my-api    # recent sign-ups
 ```
 
 - **The page.** Link customers to the page URL,
@@ -837,10 +860,11 @@ gregale consumers signups my-api    # recent sign-ups
     they can call your API and [read their own billing](#let-customers-see-their-own-billing).
 - **Nothing is charged at sign-up.** Stripe saves the card and Gregale makes
   it the customer's default. Invoices exported with collection `charge`
-  charge that card; with `send`, Stripe emails the invoice.
+  charge that card; with `send`, Stripe emails the invoice. With the default
+  collection, `none`, invoices stay drafts and the card is never charged.
 - **Stripe only.** Paddle and Lago cannot save a card without charging, so
-  they cannot take sign-ups. A restricted Stripe key needs write access to
-  Customers and Checkout Sessions, and read access to SetupIntents.
+  they cannot take sign-ups. A restricted key needs more than invoice access;
+  see [Stripe key permissions](#stripe-key-permissions).
 - **Your own page.** Build your own page on the same API instead:
   1. `GET /v1/consumer-signup/my-api` returns the form.
   2. `POST /v1/consumer-signup/my-api` with `email`, `name` and `plan_id`
@@ -858,8 +882,8 @@ gregale consumers signups my-api    # recent sign-ups
     a week later.
   - Failed sign-ups show in your audit log as `api_consumer.signup_failed`
     with the reason, such as a rejected Stripe key.
-- **Turning it off.** `gregale consumers signup-delete my-api` closes the
-  page. `signup-set --disabled` closes it but keeps the settings.
+- **Turning it off.** `gregale api consumer signup delete my-api` closes the
+  page. `signup set --disabled` closes it but keeps the settings.
 
 ### Customers manage their own account
 
@@ -878,10 +902,10 @@ curl -X POST -H "Authorization: Bearer ck_..." https://api.gregale.dev/v1/consum
   your portal settings in the Stripe dashboard once. If Stripe refuses,
   your audit log shows `api_consumer.portal_failed` with the reason.
 - **Plans.** `plan` switches between the plans you offer at sign-up, from
-  the next minute. Allow it with `signup-set --customer-plan-changes`.
+  the next minute. Allow it with `signup set --customer-plan-changes`.
 - **Closing.** `close` revokes the customer, so their keys stop working.
   Usage until then is still billed. Allow it with
-  `signup-set --customer-closing`.
+  `signup set --customer-closing`.
 - Anything you have not allowed gets `409 consumer_self_service_unavailable`.
 
 ### A free plan without a card
@@ -890,9 +914,9 @@ Offer a plan whose rate cards charge nothing, and customers can join it
 without Stripe Checkout:
 
 ```bash
-gregale consumers plan-create my-api --name free --max-units-per-month 1000
-gregale consumers rate-card-create my-api --plan free --currency USD --price-millicents 0
-gregale consumers signup-set my-api --display-name "Weather API" --plans free,pro --free-plan free
+gregale api consumer plan create my-api --name free --max-units-per-month 1000
+gregale api consumer rate-card create my-api --plan free --currency USD --price-millicents 0
+gregale api consumer signup set my-api --display-name "Weather API" --plans free,pro --free-plan free
 ```
 
 - **What counts as free.** Every rate card of the plan, in force or
@@ -940,6 +964,65 @@ period's statement again (or run billing for the month again) to get one in
 USD with the agent tasks.
 Invoice exports show one line per skill and price.
 
+### Sell an MCP server, step by step
+
+This takes a deployed MCP server from open to earning. Each step links to the
+section that explains it. You need an MCP server that signs callers in with
+OAuth (see [Control who can call it](mcp-hosting.md#control-who-can-call-it))
+and a Stripe account.
+
+1. **Create a free and a paid plan**, each with a price
+   ([Plans](#plans)). Prices are in thousandths of a cent: `1000` is USD 0.01
+   a call.
+
+   ```bash
+   gregale api consumer plan create my-mcp --name free --max-units-per-month 1000
+   gregale api consumer rate-card create my-mcp --plan free --currency USD --price-millicents 0
+   gregale api consumer plan create my-mcp --name pro --max-requests-per-minute 600
+   gregale api consumer rate-card create my-mcp --plan pro --currency USD --price-millicents 1000
+   ```
+
+2. **Connect Stripe and let it charge cards.** Without `--collection charge`,
+   invoices stay drafts in Stripe and nobody is charged; opening sign-up in
+   the next step warns you about that and a missing schedule. Check the
+   [key's permissions](#stripe-key-permissions) first.
+
+   ```bash
+   gregale account billing-connection connect stripe --collection charge < stripe-key.txt
+   ```
+
+3. **Open sign-up.** People who sign in to your server start on the free plan,
+   and get an upgrade link when they reach its limit
+   ([MCP callers become customers](#mcp-callers-become-customers)).
+
+   ```bash
+   gregale api consumer signup set my-mcp --display-name "Search tools" --plans free,pro \
+     --free-plan free --oauth-consumers --customer-plan-changes --account-tools
+   ```
+
+4. **Bill every month automatically.** Without a schedule or a run you start
+   yourself, no invoice is created
+   ([Bill a month for every customer](#bill-a-month-for-every-customer)).
+
+   ```bash
+   gregale account billing-run schedule set --export stripe
+   ```
+
+5. **Publish the listing**, from the server's source directory, so people can
+   find and install the server ([MCP listing](#mcp-listing)). `--token-env`
+   names the variable holding a valid access token.
+
+   ```bash
+   gregale mcp server listing publish --app my-mcp --title "Web search" \
+     --summary "Search the web from your agent." --token-env MCP_ACCESS_TOKEN
+   ```
+
+6. **Watch sign-ups, usage and revenue** ([Seller stats](#seller-stats)).
+
+   ```bash
+   gregale mcp server stats --app my-mcp
+   ```
+
 ### MCP callers become customers
 
 For an MCP server behind OAuth (`gregale mcp server auth enable --mode
@@ -949,7 +1032,7 @@ sign in can become your customers on the free plan the first time they call
 it:
 
 ```bash
-gregale consumers signup-set my-mcp --display-name "Search tools" --plans free,pro --free-plan free --oauth-consumers
+gregale api consumer signup set my-mcp --display-name "Search tools" --plans free,pro --free-plan free --oauth-consumers
 ```
 
 Gregale must check the tokens itself to know who is calling.
@@ -957,7 +1040,7 @@ Gregale must check the tokens itself to know who is calling.
 tokens` (with `--json`, a public deploy's `gateway_token_checks.status` is
 `on`, `skipped` with a `reason` under `--access-audit guest-only`, or
 `failed` with a `reason` and `fix_commands`), and `gregale edge rule list my-mcp` shows the `jwt` rule it adds.
-Until the rule exists, turning on `signup-set --oauth-consumers` is refused
+Until the rule exists, turning on `signup set --oauth-consumers` is refused
 with `409 mcp_gateway_policy_missing`. The deploy adds the rule only when
 its `--token-env` token would pass it (signed RS256 or ES256, or your
 `--access-audit-algorithms`, with the server's issuer, audience and
@@ -966,7 +1049,7 @@ instead, for example because another `jwt` rule covers the server, fix that
 and run, from the server's source directory:
 
 ```bash
-gregale mcp policy --path . --name my-mcp
+gregale mcp server policy --path . --name my-mcp
 ```
 
 - **Who they are.** A customer is the token's issuer and subject: the same
@@ -977,7 +1060,7 @@ gregale mcp policy --path . --name my-mcp
 - **Daily limit.** New customers count against `--daily-limit` with the
   sign-up page's. Past it, new callers get `429 consumer_signup_daily_limit`
   until the next UTC day; existing customers are not affected.
-- **Closing someone.** `gregale consumers revoke my-mcp CONSUMER` refuses
+- **Closing someone.** `gregale api consumer revoke my-mcp CONSUMER` refuses
   their calls with `403` within 15 seconds.
 - **Turning it on and off.** Changes reach the gateway within five
   minutes. If Gregale cannot reach its API while your server enrolls
@@ -1010,7 +1093,7 @@ Add `--account-tools` and every signed-in customer sees two more tools in
 your server's tool list, answered by Gregale instead of your code:
 
 ```bash
-gregale consumers signup-set my-mcp --display-name "Search tools" --plans free,pro --free-plan free \
+gregale api consumer signup set my-mcp --display-name "Search tools" --plans free,pro --free-plan free \
   --oauth-consumers --customer-plan-changes --account-tools
 ```
 
@@ -1124,7 +1207,7 @@ of usage. Teams are in preview behind a platform flag.
 Allow teams on a plan by giving it more than one seat (at most 100):
 
 ```
-gregale api consumer plan-update my-api --plan team --members 10
+gregale api consumer plan update my-api --plan team --members 10
 ```
 
 Active and invited members count against the seats. A plan change that would
@@ -1202,7 +1285,7 @@ and shows:
 - with `--show-status`, the [server status](#server-status) of the last
   30 days (availability, errors, p50/p95 latency), a 90-day daily strip
   and any open readiness incident. Percentages only: call counts stay
-  private. It needs the server status release.
+  private.
 
 The page serves only while the app takes sign-ups. Its JSON is at
 `GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The
@@ -1292,8 +1375,7 @@ accepted. A production deploy that goes live without a check (a rollback
 to one made before the listing) resets the baseline to the listing's
 contract. The owner API is
 `GET /v1/apps/my-mcp/mcp-contract` and
-`POST /v1/apps/my-mcp/mcp-contract/overrides`
-([ADR-20261127191645](adr/20261127191645-mcp-tool-contract-gate.md)).
+`POST /v1/apps/my-mcp/mcp-contract/overrides`.
 
 ### Tool safety scan
 
@@ -1354,8 +1436,7 @@ The listing page says when the tools were last scanned, with which rule
 set version and whose tools: the ones you published, until a production
 deploy has been checked, then the ones the live deployment served. It
 shows "no high-severity findings", or how many findings the seller
-reviewed. It never shows the rules that matched, the text or your reason
-([ADR-20261128135329](adr/20261128135329-mcp-tool-safety-scan.md)).
+reviewed. It never shows the rules that matched, the text or your reason.
 
 ### Behavior checks
 
@@ -1429,8 +1510,7 @@ gregale mcp server contract allow --app my-mcp --behavior --reason "search now r
 ```
 
 The checks run through the same candidate session and probe secret as the
-contract check, within 60 seconds, at most 15 seconds each
-([ADR-20261129075023](adr/20261129075023-mcp-listing-behavior-checks.md)).
+contract check, within 60 seconds, at most 15 seconds each.
 
 ### Know when customers sign up or change
 
@@ -1455,13 +1535,13 @@ fire for your own deploys.
 To bill one customer across several apps, link their consumers to a
 [platform tenant](platform-tenants.md). You can then create cross-app
 statements and a customer-wide rate card with
-`gregale platform-tenants statement-draft` and `rate-card-create`:
+`gregale api tenant statement draft` and `rate-card create`:
 
 ```bash
-gregale platform-tenants rate-card-create --id TENANT_ID --currency EUR --price-millicents 20 --included-units 50000
-gregale platform-tenants rate-card-create --id TENANT_ID --currency EUR --tier 100000:0 --tier inf:15
-gregale platform-tenants rate-card-create --id TENANT_ID --currency EUR --price-millicents 20 --weight "POST /generate=5"
-gregale platform-tenants statement-draft --id TENANT_ID --month 2026-09
+gregale api tenant rate-card create --id TENANT_ID --currency EUR --price-millicents 20 --included-units 50000
+gregale api tenant rate-card create --id TENANT_ID --currency EUR --tier 100000:0 --tier inf:15
+gregale api tenant rate-card create --id TENANT_ID --currency EUR --price-millicents 20 --weight "POST /generate=5"
+gregale api tenant statement draft --id TENANT_ID --month 2026-09
 ```
 
 - **Shared allowance and tiers.** A tenant card's free requests and tiers
@@ -1500,11 +1580,11 @@ Customer-wide cards take the monthly fees app cards do, customers can have a
 free trial, and you can stop serving customers who don't pay:
 
 ```bash
-gregale platform-tenants rate-card-create --id TENANT_ID --currency EUR --price-millicents 20 \
+gregale api tenant rate-card create --id TENANT_ID --currency EUR --price-millicents 20 \
   --included-units 1000000 --base-fee-millicents 49900000 --prorate-monthly-fees
-gregale platform-tenants trial-set --id TENANT_ID --days 30
-gregale platform-tenants billing-policy-set --block-overdue-after-days 14
-gregale platform-tenants overdue-holds
+gregale api tenant trial set --id TENANT_ID --days 30
+gregale api tenant billing-policy set --block-overdue-after-days 14
+gregale api tenant overdue-hold list
 ```
 
 - **Fees.** A base fee and minimum per customer month, from the card in force
@@ -1524,11 +1604,11 @@ Customers across several apps get prepaid credit and spend caps too,
 counted over all of their apps:
 
 ```bash
-gregale platform-tenants credit-grant --id TENANT_ID --currency USD --amount-millicents 5000000 --note "Annual prepay"
-gregale platform-tenants credits --id TENANT_ID
-gregale platform-tenants credit-void --id TENANT_ID --credit-id CREDIT_ID
-gregale platform-tenants spend-cap-set --id TENANT_ID --currency USD --monthly-cap-millicents 20000000
-gregale platform-tenants spend-cap --id TENANT_ID
+gregale api tenant credit grant --id TENANT_ID --currency USD --amount-millicents 5000000 --note "Annual prepay"
+gregale api tenant credits --id TENANT_ID
+gregale api tenant credit void --id TENANT_ID --credit-id CREDIT_ID
+gregale api tenant spend-cap set --id TENANT_ID --currency USD --monthly-cap-millicents 20000000
+gregale api tenant spend-cap --id TENANT_ID
 ```
 
 - **Credit.** Works like [consumer credit](#prepaid-credit): finalized
@@ -1550,13 +1630,13 @@ Package a customer-wide price and request budget once, and move customers
 onto it:
 
 ```bash
-gregale platform-tenants plan-create --name growth --currency EUR --price-millicents 20 \
+gregale api tenant plan create --name growth --currency EUR --price-millicents 20 \
   --weight "POST /generate=5" --max-requests-per-minute 600 --max-requests-per-day 100000
-gregale platform-tenants set-plan --id TENANT_ID --plan growth
-gregale platform-tenants plan-history --id TENANT_ID
+gregale api tenant plan set --id TENANT_ID --plan growth
+gregale api tenant plan history --id TENANT_ID
 ```
 
-- **Assigning.** `set-plan` adds the plan's rate card for the tenant from the
+- **Assigning.** `plan set` adds the plan's rate card for the tenant from the
   next minute and sets its [request budget](platform-tenants.md) at once. The
   tenant keeps its earlier cards for earlier minutes. The plan is the
   tenant's whole price: any other unit the tenant is charged for gets a free
@@ -1568,8 +1648,8 @@ gregale platform-tenants plan-history --id TENANT_ID
   [AI gateway](ai-gateway-customer-spend.md) integration of your account.
   `--ai-markup-basis-points` bills their AI use at cost plus that markup
   (USD request plans). Pass `none` to clear one.
-- **Changing a plan.** `plan-update` changes the plan for future assignments.
-  Customers already on it keep their price until you run `set-plan` again.
+- **Changing a plan.** `plan update` changes the plan for future assignments.
+  Customers already on it keep their price until you run `plan set` again.
   AI daily limits are the exception: they apply to every customer on the plan
   at once.
 - **Limits.** An account keeps up to 100 tenant plans. A plan's currency must
@@ -1654,8 +1734,6 @@ that includes the feature.
   it is purged.
 - **Limits.** 50 features per account and 100 feature routes per app.
 
-See [ADR-20261221215854](adr/20261221215854-tenant-plan-features.md).
-
 ## Company apps
 
 Billing connections and billing runs belong to your account, so a company
@@ -1663,7 +1741,7 @@ app you created bills its customers through your Stripe connection and your
 runs. That lasts while you are a member of the company: once you leave, your
 runs stop billing the company app's customers, its sign-up page closes and
 its customers' billing portal is unavailable. Customers keep reading their
-own usage and statements. See ADR-20261026151103 amendment 2.
+own usage and statements.
 
 ## Limits
 
@@ -1685,44 +1763,3 @@ own usage and statements. See ADR-20261026151103 amendment 2.
 - The Paddle and Lago exports follow those providers' published API
   references and were tested against recorded-shape fakes, not live
   accounts.
-
-See [ADR-949](adr/949-app-consumer-statement-revisions-and-platform-failure-billing.md),
-[ADR-950](adr/950-api-consumer-monthly-allowances.md),
-[ADR-951](adr/951-api-consumer-graduated-tiers.md),
-[ADR-952](adr/952-api-consumer-route-weights.md),
-[ADR-953](adr/953-api-consumer-plans.md),
-[ADR-954](adr/954-api-consumer-usage-completeness.md),
-[ADR-849](adr/849-api-consumer-usage-alerts.md),
-[ADR-975](adr/975-platform-tenant-allowances-and-tiers.md),
-[ADR-1502](adr/1502-stripe-statement-invoice-exports.md),
-[ADR-1503](adr/1503-month-end-billing-runs.md),
-[ADR-1504](adr/1504-statement-invoice-payment-status.md),
-[ADR-1505](adr/1505-usage-durable-before-response-completes.md),
-[ADR-1506](adr/1506-consumer-billing-self-service.md),
-[ADR-1507](adr/1507-paddle-and-lago-statement-exports.md),
-[ADR-1306](adr/1306-consumer-prepaid-credit-and-spend-caps.md),
-[ADR-1307](adr/1307-platform-tenant-route-weights-and-plans.md),
-[ADR-1308](adr/1308-consumer-compute-and-response-size-pricing.md),
-[ADR-1309](adr/1309-volume-rate-card-tiers.md),
-[ADR-1312](adr/1312-locked-volume-steps.md),
-[ADR-1313](adr/1313-stripe-automatic-tax-on-exports.md),
-[ADR-1314](adr/1314-api-consumer-trials.md),
-[ADR-1315](adr/1315-block-consumers-with-overdue-invoices.md),
-[ADR-1316](adr/1316-monthly-base-fee-and-minimum-spend.md),
-[ADR-1317](adr/1317-parallel-unit-price-streams.md),
-[ADR-1318](adr/1318-app-reported-usage-units.md),
-[ADR-1319](adr/1319-platform-tenant-unit-streams-and-app-units.md),
-[ADR-1322](adr/1322-platform-tenant-fees-and-trials.md),
-[ADR-1324](adr/1324-block-tenants-with-overdue-invoices.md),
-[ADR-1325](adr/1325-prorated-monthly-fees.md),
-[ADR-1310](adr/1310-platform-tenant-resource-pricing-and-source-routes.md),
-[ADR-1311](adr/1311-statement-invoice-collection.md),
-[ADR-20261019100330](adr/20261019100330-statement-currencies.md),
-[ADR-20261019100331](adr/20261019100331-platform-tenant-credit-and-spend-caps.md),
-[ADR-20261019100332](adr/20261019100332-prorated-fees-across-card-changes.md), and
-[ADR-20261019100333](adr/20261019100333-paddle-send-collection.md) for the billing rules.
-
-These decisions were originally numbered ADR-843 through ADR-848. They were
-renumbered to ADR-949 through ADR-954 to resolve collisions with route-health
-decisions. Already merged migrations retain their original comment citations
-so their recorded checksums remain valid.

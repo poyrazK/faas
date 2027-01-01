@@ -38,15 +38,24 @@ class FakeGregale {
   requestRules: Record<string, unknown> = {};
   runStates: string[] = [];
   runRequest?: Record<string, unknown>;
+  runPath?: string;
   runQueries: string[] = [];
   runView(state: string) {
     return {
       id: 'run-1', sandbox_id: ID, state, goal: 'export leads', model: 'claude-sonnet-5-5', steps: 2, max_steps: 40,
       usage: { calls: 2, input_tokens: 300, output_tokens: 40, cache_read_tokens: 100 }, created_at: '2026-12-16T00:00:00Z',
       ...(state === 'waiting_for_person' ? { help: { reason: 'sign_in', asked_at: '2026-12-16T00:01:00Z', watch: 'gregale sandbox session watch x' } } : {}),
-      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z' } : {}),
+      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z', ...this.runFiles } : {}),
     };
   }
+  /** A get_or_create that finds an open session. */
+  reused = false;
+  labels: Record<string, string> = {};
+  /** Runs before each read of the session, as a second client acting meanwhile. */
+  onRead?: () => void;
+  refuseHydrate = false;
+  /** What a succeeded run says about its files (amendment 8). */
+  runFiles: Record<string, unknown> = {};
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -60,6 +69,7 @@ class FakeGregale {
       url: `https://${port}-${ID}.preview.test`,
       created_at: '2026-11-05T00:00:00Z',
       ...(visibility === 'private' ? { preview_token: 'sbxp1.secret', preview_token_expires_at: '2026-11-05T01:00:00Z' } : {}),
+      ...(this.allowlists.get(port)?.length ? { allowed_ips: this.allowlists.get(port) } : {}),
       ...(address ? { tcp_public_port: Number(address.slice(address.lastIndexOf(':') + 1)), tcp_address: address } : {}),
     };
   }
@@ -68,7 +78,11 @@ class FakeGregale {
   /** An apid of the previous release: it ignores tcp. */
   ignoreTcp = false;
   exposed = new Map<number, string>();
+  allowlists = new Map<number, string[]>();
+  /** An apid of the previous release: it ignores allowed_ips. */
+  ignoreAllowlist = false;
   fileLinks: Record<string, unknown>[] = [];
+  patched?: Record<string, unknown>;
   deleted = 0;
   background = new Map<string, { out: string; polls: number; finishAfter: number }>();
   inputs: { handle: string; data: string }[] = [];
@@ -85,6 +99,7 @@ class FakeGregale {
   recordingsDeleted = 0;
   /** ADR-20261209094558: checkpoints, named volumes and the resume refusal. */
   resumeBodies: Record<string, unknown>[] = [];
+  pauseBodies: Record<string, unknown>[] = [];
   refuseResume = false;
   outcome?: { code: string; message?: string };
   checkpointReads = 0;
@@ -124,15 +139,27 @@ class FakeGregale {
     if (control && method === 'POST' && path === '/v1/sandboxes') {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
-      return json(201, this.view());
+      return json(this.reused ? 200 : 201, { ...this.view(), ...(this.reused ? { reused: true } : {}) });
+    }
+    if (control && method === 'PATCH' && path === base) {
+      this.patched = JSON.parse(text);
+      return json(200, this.view());
     }
     if (control && method === 'POST' && path === `${base}/runs`) {
+      this.runRequest = JSON.parse(text);
+      return json(202, this.runView('queued'));
+    }
+    if (control && method === 'POST' && (path === '/v1/browser-runs' || path === '/v1/desktop-runs')) {
+      this.runPath = path;
       this.runRequest = JSON.parse(text);
       return json(202, this.runView('queued'));
     }
     if (control && method === 'GET' && path === `${base}/runs/run-1`) {
       this.runQueries.push(url.search);
       return json(200, this.runView(this.runStates.shift() ?? 'succeeded'));
+    }
+    if (control && method === 'GET' && path === `${base}/runs/run-1/files/q4/leads%20%231.csv`) {
+      return new Response('name\nAda\n');
     }
     if (control && method === 'POST' && path === `${base}/runs/run-1/cancel`) {
       return json(200, this.runView('cancelled'));
@@ -216,10 +243,13 @@ class FakeGregale {
         }
         this.outcome = undefined;
       }
+      if (path.endsWith('/pause')) this.pauseBodies.push(text ? JSON.parse(text) : {});
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints/warm') return json(200, this.checkpointView('ready'));
     if (control && method === 'GET' && path === base) {
+      this.onRead?.();
       this.reads++;
       if (this.state === 'queued') this.state = 'starting';
       else if (this.state === 'starting' || this.state === 'resuming') this.state = 'ready';
@@ -235,6 +265,7 @@ class FakeGregale {
       const req = JSON.parse(text);
       this.ports.push(req);
       this.exposed.set(req.port, req.visibility);
+      if (req.allowed_ips && !this.ignoreAllowlist) this.allowlists.set(req.port, req.allowed_ips);
       if (req.tcp === true && !this.ignoreTcp) this.tcp.set(req.port, this.tcpAnswer ?? `tcp.test:${50000 + req.port}`);
       if (req.tcp === false && !this.ignoreTcp) this.tcp.delete(req.port);
       return json(201, this.portView(req.port));
@@ -273,7 +304,7 @@ class FakeGregale {
       return json(201, { url: `https://9223-${ID}.preview.test/?t=sbxp1.live`, mode: JSON.parse(text).control ? 'control' : 'view', expires_at: '2026-11-05T01:00:00Z' });
     }
     if (control && method === 'GET' && path === '/v1/desktop-profiles') {
-      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l' }] });
+      return json(200, { items: [{ name: 'home', bytes: 4096, generation: 1, created_at: 'c', updated_at: 'u', last_used_at: 'l', expires_at: 'e' }] });
     }
     if (control && method === 'DELETE' && path.startsWith('/v1/desktop-profiles/')) {
       this.desktopProfilesDeleted.push(decodeURIComponent(path.slice('/v1/desktop-profiles/'.length)));
@@ -365,6 +396,7 @@ class FakeGregale {
         });
       }
       case 'POST /workspace:hydrate':
+        if (this.refuseHydrate) return json(507, { code: 'sandbox_disk_full', status: 507 });
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
     }
@@ -404,7 +436,7 @@ class FakeGregale {
       ram_mb: 1024,
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
-      labels: {},
+      labels: this.labels,
       ...(this.outcome ? { outcome: this.outcome } : {}),
       // As apid: every live session's read mints a token; a paused one's
       // names no VM, and a call with it resumes the session.
@@ -438,6 +470,12 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { egressProxy: 'office' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', egressProxy: 'office' } }), TypeError);
+  // adr: 20261230143000 §2 — a named network policy implies web.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { networkPolicy: 'ci' } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', policy: 'ci' } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', networkPolicy: 'ci' } }), TypeError);
+  // §2 — an empty policy, such as an unset variable, never clears the session's rules.
+  await assert.rejects(session.updateNetwork({ policy: '' }), /policy is empty/);
   // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.
   await client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', static_egress: 'shared' } });
@@ -490,6 +528,81 @@ test('createMany creates a batch in one request', async () => {
   fake.refuseBatch = true;
   await assert.rejects(client.createMany(3), /AgentRunQueuedPerAccount|limit/i);
   assert.equal(fake.deleted, 0);
+});
+
+// adr: 20261224200000 amendment 2 — getOrCreate builds a new session's
+// workspace, returns an open one as it is, and deletes only one it started.
+test('getOrCreate', async () => {
+  const manifest = new Manifest({ entries: { 'README.md': { type: 'file', content: 'hello' } }, environment: { MODE: 'ci' } });
+  const made = setup();
+  const first = await made.client.getOrCreate('triage', { manifest, options: { kind: 'persistent' } });
+  assert.equal(made.fake.created?.name, 'triage');
+  assert.equal(made.fake.created?.get_or_create, true);
+  assert.equal(made.fake.hydrated.length, 1);
+  assert.equal(first.state.workspaceReady, true);
+  const setup1 = (made.fake.created?.labels as Record<string, string>)['gregale-workspace']!;
+  assert.equal(new TextDecoder().decode(made.fake.files.get('.gregale-workspace')), setup1);
+
+  const found = setup();
+  found.fake.reused = true;
+  found.fake.state = 'paused';
+  const again = await found.client.getOrCreate('triage', { manifest });
+  assert.deepEqual(found.fake.controls, ['/resume']);
+  assert.equal(found.fake.hydrated.length, 0, 'an open session keeps its files');
+  assert.equal(again.state.workspaceReady, true);
+  assert.deepEqual(again.state.environment, { MODE: 'ci' });
+
+  // A failed start deletes only a session no other call can be using: one
+  // this call started and has not finished filling.
+  for (const [reused, args, deleted] of [[true, { manifest }, 0], [false, undefined, 0], [false, { manifest }, 1]] as const) {
+    const broken = setup();
+    broken.fake.reused = reused;
+    broken.fake.state = 'failed';
+    await assert.rejects(broken.client.getOrCreate('triage', args));
+    assert.equal(broken.fake.deleted, deleted);
+  }
+  const unfilled = setup();
+  unfilled.fake.refuseHydrate = true;
+  await assert.rejects(unfilled.client.getOrCreate('triage', { manifest }));
+  assert.equal(unfilled.fake.deleted, 1);
+  assert.equal(unfilled.fake.files.has('.gregale-workspace'), false);
+  const labelled = setup();
+  await labelled.client.getOrCreate('triage', { manifest, options: { checkpoint: 'warm' } });
+  assert.equal((labelled.fake.created?.labels as Record<string, string>).team, 'a', "the checkpoint's labels are kept");
+  const warm = setup();
+  await warm.client.getOrCreate('triage', { options: { checkpoint: 'warm' } });
+  assert.deepEqual(warm.fake.created, { checkpoint: 'warm', name: 'triage', get_or_create: true });
+  await assert.rejects(made.client.getOrCreate(''), /needs a name/);
+});
+
+// adr: 20261224200000 amendment 2 — a second getOrCreate waits for the first
+// to fill the workspace, and never returns a half-filled one.
+test('getOrCreate waits for the workspace another call fills', async () => {
+  const text = (s: string) => new TextEncoder().encode(s);
+  const { fake, client } = setup();
+  fake.reused = true;
+  fake.labels = { 'gregale-workspace': 'aa' };
+  // A checkpoint's or snapshot's own file is another setup's.
+  fake.files.set('.gregale-workspace', text('old'));
+  fake.onRead = () => {
+    if (fake.reads === 5) fake.files.set('.gregale-workspace', text('aa'));
+  };
+  await client.getOrCreate('triage');
+  assert.ok(fake.reads >= 5, `returned after ${fake.reads} reads`);
+
+  const gone = setup();
+  gone.fake.reused = true;
+  gone.fake.labels = { 'gregale-workspace': 'aa' };
+  gone.fake.onRead = () => {
+    if (gone.fake.reads === 4) gone.fake.state = 'closed';
+  };
+  await assert.rejects(gone.client.getOrCreate('triage'), /is closed/);
+
+  const stuck = setup();
+  stuck.fake.reused = true;
+  stuck.fake.labels = { 'gregale-workspace': 'aa' };
+  await assert.rejects(stuck.client.getOrCreate('triage', { options: { readyTimeoutMs: 600 } }), /still being filled/);
+  assert.equal(stuck.fake.deleted, 0);
 });
 
 test('unsupported manifests fail before a session is created', async () => {
@@ -647,6 +760,24 @@ test('public TCP ports', async () => {
   assert.deepEqual(await session.exposeTcpPort(6379), { port: 6379, host: '2001:db8::1', publicPort: 50001, address: '[2001:db8::1]:50001' });
 });
 
+// adr: 20261224140700 — portAllowedIps goes with every port the session
+// exposes; giving a TCP port up sends none, so the port keeps its list.
+test('portAllowedIps restricts the ports it exposes', async () => {
+  const { fake, client } = setup();
+  const portAllowedIps = ['203.0.113.0/24'];
+  const session = await client.create({ manifest: new Manifest({ entries: {} }), options: { portAllowedIps } });
+  await session.resolveExposedPort(3000);
+  await session.exposeTcpPort(5432);
+  await session.releaseTcpPort(5432);
+  assert.deepEqual(fake.ports, [
+    { port: 3000, visibility: 'private', allowed_ips: portAllowedIps },
+    { port: 5432, visibility: 'private', tcp: true, allowed_ips: portAllowedIps },
+    { port: 5432, visibility: 'private', tcp: false },
+  ]);
+  fake.ignoreAllowlist = true;
+  await assert.rejects(session.resolveExposedPort(8080), /did not restrict/);
+});
+
 test('releasing a TCP port exposes nothing and keeps the visibility', async () => {
   const { fake, client } = setup();
   const session = await client.create();
@@ -789,7 +920,7 @@ test('desktop profiles', async () => {
   assert.equal(fake.created?.browser_profile, undefined);
   assert.deepEqual(await session.saveDesktopProfile(), { bytes: 4096, sha256: 'ef' });
   assert.equal(fake.desktopProfileSaves, 1);
-  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l' }]);
+  assert.deepEqual(await client.listDesktopProfiles(), [{ name: 'home', bytes: 4096, generation: 1, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', expiresAt: 'e' }]);
   await client.deleteDesktopProfile('home');
   assert.deepEqual(fake.desktopProfilesDeleted, ['home']);
 });
@@ -827,6 +958,22 @@ test('state serializes to its identity and resumes only on this API', async () =
   assert.equal(fake.deleted, 1);
   assert.equal(await resumed.running(), false);
   await assert.rejects(client.resume(state), /is closed/);
+});
+
+test('a filesystem pause sends its mode', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent' } });
+  assert.equal(await session.pause({ mode: 'filesystem' }), true);
+  assert.deepEqual(fake.pauseBodies, [{ mode: 'filesystem' }]);
+});
+
+// adr: 20261227171500 — a session's own paused retention.
+test('a paused retention is set at create and changed later', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent', pausedRetentionS: 86_400 } });
+  assert.equal(fake.created?.paused_retention_s, 86_400);
+  await session.setPausedRetention(0);
+  assert.deepEqual(fake.patched, { paused_retention_s: 0 }, "0 is the plan's");
 });
 
 test('a persistent session pauses on stop and resume resumes it', async () => {
@@ -960,6 +1107,17 @@ test('browser storage state: load on create, load, export', async () => {
   assert.equal(`/workspace/${exported}`, exp.storage_state.path);
 });
 
+test('a name, request rules and credential uses go in the create request', async () => {
+  const { fake, client } = setup();
+  const credentials = [
+    { env: 'GITHUB_TOKEN', hosts: ['api.github.com'], secret: { group: 'ci', key: 'GH' }, allow: [{ methods: ['GET'], paths: ['/repos/acme/**'] }] },
+    { use: 'npm' as const, secret: { group: 'ci', key: 'NPM' } },
+  ];
+  await client.create({ options: { name: 'reviewer', credentials } });
+  assert.equal(fake.created?.name, 'reviewer');
+  assert.deepEqual(fake.created?.credentials, credentials);
+});
+
 test('brokered credentials go in the create request and imply web', async () => {
   const { fake, client } = setup();
   const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
@@ -993,7 +1151,7 @@ test('browser pdf and full-page screenshots', async () => {
 test('browser form and page actions', async () => {
   const { fake, client } = setup();
   const session = await client.create({ options: { browser: true } });
-  for (let seq = 1; seq <= 5; seq++) {
+  for (let seq = 1; seq <= 6; seq++) {
     fake.actionResults.set(seq, { kind: 'click', exit_code: 0, result: { url: 'https://e.test/' } });
   }
   await session.browserAction({ kind: 'click', selector: '#row', button: 'right', clickCount: 2 });
@@ -1001,12 +1159,14 @@ test('browser form and page actions', async () => {
   await session.browserAction({ kind: 'check', selector: '#terms', checked: false });
   await session.browserAction({ kind: 'wait', waitFor: 'network_idle' });
   await session.browserAction({ kind: 'request_help', reason: 'payment' });
+  await session.browserAction({ kind: 'type_secret', ref: 4, name: 'crm-password', submit: true });
   assert.deepEqual(fake.actions, [
     { kind: 'click', selector: '#row', button: 'right', click_count: 2 },
     { kind: 'drag', ref: 3, to_selector: '#done' },
     { kind: 'check', selector: '#terms', checked: false },
     { kind: 'wait', wait_for: 'network_idle' },
     { kind: 'request_help', reason: 'payment' },
+    { kind: 'type_secret', ref: 4, name: 'crm-password', submit: true },
   ]);
 });
 
@@ -1093,9 +1253,9 @@ test('checkpoints save a session and start sessions from it', async () => {
   await client.create({ options: { volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro', version: 'v2' }] } });
   assert.deepEqual((fake.created as Record<string, unknown> | undefined)?.volumes, [{ volume: 'data', mount_path: '/data', mode: 'ro', version: 'v2' }]);
 
-  const started = await client.startCheckpoint('warm', { count: 2, labels: { eval: 'run-1' } });
+  const started = await client.startCheckpoint('warm', { count: 2, name: 'run', labels: { eval: 'run-1' } });
   assert.equal(started.length, 2);
-  assert.deepEqual(fake.checkpointStart, { count: 2, labels: { eval: 'run-1' } });
+  assert.deepEqual(fake.checkpointStart, { count: 2, name: 'run', labels: { eval: 'run-1' } });
   assert.ok(started.every((s) => s.state.workspaceReady));
   await assert.rejects(client.startCheckpoint('warm', { count: 0 }), /count must be/);
 
@@ -1140,6 +1300,56 @@ test('a resume from an older volume version needs acceptOlderVolumeVersions', as
   const resumed = await client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } });
   assert.deepEqual(fake.resumeBodies, [{}, { accept_older_volume_versions: true }]);
   assert.equal(await resumed.running(), true);
+});
+
+// adr: 20261223230500 §6
+test('browserRuns.run opens a run on a page and long-polls it on its session', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['thinking', 'succeeded'];
+  const run = await client.browserRuns.run({
+    startUrl: 'https://shop.example.com', goal: 'price', integrationId: 'int-1', model: 'claude-sonnet-5-5',
+    credentials: [{ name: 'shop', hosts: ['shop.example.com'], secret: { group: 'shop', key: 'PASSWORD' } }],
+  });
+  assert.deepEqual(fake.runRequest, {
+    start_url: 'https://shop.example.com', goal: 'price', integration_id: 'int-1', model: 'claude-sonnet-5-5',
+    credentials: [{ use: 'type', name: 'shop', hosts: ['shop.example.com'], secret: { group: 'shop', key: 'PASSWORD' } }],
+  });
+  assert.equal(run.state, 'succeeded');
+  assert.equal(fake.runQueries.length, 2);
+});
+
+// adr: 20261215080439 amendment 7
+test('client.desktopRuns.run opens a desktop for the run and long-polls it', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['thinking', 'succeeded'];
+  const run = await client.desktopRuns.run({
+    goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5', resolution: '1280x800', network: 'none',
+    credentials: [{ name: 'crm', hosts: ['crm.example.com'], secret: { group: 'crm', key: 'PASSWORD' } }],
+  });
+  assert.equal(fake.runPath, '/v1/desktop-runs');
+  assert.deepEqual(fake.runRequest, {
+    goal: 'export leads', integration_id: 'int-1', model: 'claude-sonnet-5-5', resolution: '1280x800', network: { mode: 'none' },
+    credentials: [{ use: 'type', name: 'crm', hosts: ['crm.example.com'], secret: { group: 'crm', key: 'PASSWORD' } }],
+  });
+  assert.equal(run.state, 'succeeded');
+  assert.equal(fake.runQueries.length, 2);
+});
+
+// adr: 20261215080439 amendment 8
+test('client.desktopRuns.readFile reads a file the run left', async () => {
+  const { fake, client } = setup();
+  fake.runStates = ['succeeded'];
+  fake.runFiles = {
+    files: [{ name: 'q4/leads #1.csv', size: 9, sha256: 'sha256:aa', url: '/v1/x' }],
+    files_left_out: 1,
+    files_expire_at: '2026-12-23T00:05:00Z',
+  };
+  const run = await client.desktopRuns.run({ goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5' });
+  assert.deepEqual(run.files, [{ name: 'q4/leads #1.csv', size: 9, sha256: 'sha256:aa' }]);
+  assert.equal(run.filesLeftOut, 1);
+  assert.equal(run.filesExpireAt, '2026-12-23T00:05:00Z');
+  const body = await client.desktopRuns.readFile(run, 'q4/leads #1.csv');
+  assert.equal(new TextDecoder().decode(body), 'name\nAda\n');
 });
 
 // adr: 20261215080439 §1, §5, §8

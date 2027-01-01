@@ -35,7 +35,7 @@ func finishMCPDeploy(ctx context.Context, c *Client, slug string, cfg mcphosting
 	if err != nil {
 		return printErr("MCP endpoint", err)
 	}
-	if cfg.Auth.Mode == "external-oauth" {
+	if cfg.Auth.Mode != "open" {
 		probe.ExpectedAuth = &cfg.Auth
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

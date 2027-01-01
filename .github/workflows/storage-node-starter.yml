@@ -6,6 +6,7 @@ name: managed storage Node starter
 # only when the storage starter's own inputs change; ci.yml runs it nightly.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     paths:
       - "cmd/gregale/templates/object-storage-node/**"
       - "cmd/gregale/templates/object-storage-python/**"
@@ -36,6 +37,7 @@ permissions:
 
 jobs:
   qualify:
+    if: github.event.pull_request.draft != true
     name: managed storage Node (embedded app + gateway journey)
     runs-on: ubuntu-latest
     # A cold cache compiles both the gateway journey and native fixture race

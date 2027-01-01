@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -35,14 +36,22 @@ type SandboxForkAdmission struct {
 	CreatedByKeyID string
 	// Caps bounds the connection's and keyless run's open sessions
 	// (ADR-20261213183141).
-	Caps          CreatorCaps
-	SourceID      string
-	Count         int
+	Caps     CreatorCaps
+	SourceID string
+	Count    int
+	// Name names the forks as api.SandboxNumberedName does; "" names none.
+	Name          string
 	Kind          string
 	Labels        map[string]string
 	ExpiresAt     time.Time
 	QueuedMax     int
 	PersistentMax int
+	// AllowWriters forks a session that writes named volumes too: each fork
+	// gets a private copy of each (ADR-20261227150000 §4).
+	AllowWriters bool
+	// Rules are the current rules of the source's named network policy, or
+	// nil without one (ADR-20261230143000 §3).
+	Rules *SandboxPolicyRules
 }
 
 // ForkSandbox queues a's forks and returns them. A paused source's forks
@@ -86,7 +95,12 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
-	carried, err := s.carriedVolumes(ctx, tx, a.SourceID)
+	// Before the caps, as a create's name is.
+	if err := s.checkSandboxNames(ctx, tx, a.AccountID, a.Name, a.Count); err != nil {
+		return nil, err
+	}
+	paused := src.State == SandboxPaused
+	carried, written, err := s.carriedVolumes(ctx, tx, a.SourceID, a.AllowWriters, paused)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +108,7 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 		return nil, err
 	}
 	capture := ""
-	if src.State == SandboxPaused {
+	if paused {
 		capture = src.PauseCaptureID
 	} else if _, err := s.q.RequestSandboxSessionFork(ctx, tx, sqlc.RequestSandboxSessionForkParams{SessionID: a.SourceID,
 		AccountID: a.AccountID}); err != nil {
@@ -105,8 +119,9 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 		return nil, fmt.Errorf("notify fork request: %w", err)
 	}
 	ids := make([]string, 0, a.Count)
-	for range a.Count {
+	for i := range a.Count {
 		id, err := s.q.InsertSandboxFork(ctx, tx, sqlc.InsertSandboxForkParams{Kind: a.Kind,
+			Name:      optText(api.SandboxNumberedName(a.Name, i, a.Count)),
 			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, ForkCaptureID: capture,
 			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID),
 			CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
@@ -119,9 +134,15 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 				return nil, fmt.Errorf("attach fork volumes: %w", err)
 			}
 		}
+		if written {
+			if _, err := s.q.ForkSandboxSessionWrittenVolumes(ctx, tx, sqlc.ForkSandboxSessionWrittenVolumesParams{Paused: paused,
+				FromSessionID: a.SourceID, ToSessionID: id}); err != nil {
+				return nil, fmt.Errorf("copy fork volumes: %w", err)
+			}
+		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids, s.setPolicyRules(ctx, tx, ids, a.Rules)
 }
 
 // forkable: a running or paused source with a capture to fork, not a task
@@ -173,13 +194,136 @@ func (s *Store) checkForkLimits(ctx context.Context, tx pgx.Tx, a SandboxForkAdm
 // holds: the forks waiting for one restore it, and the request is answered.
 // It returns how many forks it serves.
 func (s *Store) RecordSandboxFork(ctx context.Context, id, token string, c SandboxCapture) (int, error) {
-	n, err := s.q.RecordSandboxSessionFork(ctx, s.pool, sqlc.RecordSandboxSessionForkParams{SessionID: id, LeaseToken: token,
-		CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
-		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID})
+	var n int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if n, err = s.q.RecordSandboxSessionFork(ctx, tx, sqlc.RecordSandboxSessionForkParams{SessionID: id, LeaseToken: token,
+			CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
+			MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID}); err != nil {
+			return err
+		}
+		return s.recordForkVolumeVersions(ctx, tx, id, token, c)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("record session fork: %w", err)
 	}
 	return int(n), nil
+}
+
+// RecordSandboxForkVolumeVersions records the volume versions of a fork
+// capture nobody restores, so they age out like any other.
+func (s *Store) RecordSandboxForkVolumeVersions(ctx context.Context, id, token string, c SandboxCapture) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.recordForkVolumeVersions(ctx, tx, id, token, c) })
+}
+
+// recordForkVolumeVersions records the clones a fork capture took of the
+// named volumes its session writes, still uploading, as what the forks'
+// private volumes are copied from (ADR-20261227150000 §4).
+func (s *Store) recordForkVolumeVersions(ctx context.Context, tx pgx.Tx, id, token string, c SandboxCapture) error {
+	for _, v := range c.NamedVersions {
+		if !isUUID(v.VolumeID) || !isUUID(v.VersionID) {
+			return fmt.Errorf("fork volume version %q of %q", v.VersionID, v.VolumeID)
+		}
+		if _, err := s.q.RecordSandboxForkVolumeVersion(ctx, tx, sqlc.RecordSandboxForkVolumeVersionParams{VolumeID: v.VolumeID,
+			SessionID: id, LeaseToken: token, VersionID: v.VersionID, NodeID: c.NodeID, CaptureID: c.ID}); err != nil {
+			return fmt.Errorf("record fork volume version: %w", err)
+		}
+	}
+	return nil
+}
+
+// SandboxNamedVolumeUpload is a version whose upload agentd has not seen end.
+type SandboxNamedVolumeUpload struct {
+	SandboxNamedVolumeVersionRef
+	CreatedAt time.Time
+}
+
+// UploadingSandboxNamedVolumeVersions lists at most limit versions still
+// uploading, oldest first.
+func (s *Store) UploadingSandboxNamedVolumeVersions(ctx context.Context, limit int) ([]SandboxNamedVolumeUpload, error) {
+	rows, err := s.q.ListUploadingSandboxNamedVolumeVersions(ctx, s.pool, int32(limit)) //nolint:gosec // G115: a small batch size.
+	if err != nil {
+		return nil, fmt.Errorf("list uploading sandbox volume versions: %w", err)
+	}
+	out := make([]SandboxNamedVolumeUpload, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeUpload{CreatedAt: r.CreatedAt.Time, SandboxNamedVolumeVersionRef: SandboxNamedVolumeVersionRef{
+			AccountID: r.AccountID, VolumeID: r.VolumeID, VersionID: r.VersionID}})
+	}
+	return out, nil
+}
+
+// StoreSandboxNamedVolumeVersion records that the shared store holds an
+// uploading version.
+func (s *Store) StoreSandboxNamedVolumeVersion(ctx context.Context, versionID string, sizeBytes int64, dataChunks int) error {
+	if _, err := s.q.StoreSandboxNamedVolumeVersion(ctx, s.pool, sqlc.StoreSandboxNamedVolumeVersionParams{VersionID: versionID,
+		SizeBytes: sizeBytes, DataChunks: int32(dataChunks)}); err != nil { //nolint:gosec // G115: a volume's chunk count.
+		return fmt.Errorf("store sandbox volume version: %w", err)
+	}
+	return nil
+}
+
+// AbandonSandboxNamedVolumeVersion gives up a version that was never stored.
+func (s *Store) AbandonSandboxNamedVolumeVersion(ctx context.Context, versionID string) error {
+	if _, err := s.q.AbandonSandboxNamedVolumeVersion(ctx, s.pool, versionID); err != nil {
+		return fmt.Errorf("abandon sandbox volume version: %w", err)
+	}
+	return nil
+}
+
+// SweepSandboxForkVolumes fails forks whose private volumes will never come
+// and deletes the private volumes of forks that ended.
+func (s *Store) SweepSandboxForkVolumes(ctx context.Context) (failed, deleted int, err error) {
+	f, err := s.q.FailSandboxForksWithoutVolumes(ctx, s.pool)
+	if err != nil {
+		return 0, 0, fmt.Errorf("fail forks without volumes: %w", err)
+	}
+	d, err := s.q.DeleteEndedSandboxForkVolumes(ctx, s.pool)
+	if err != nil {
+		return int(f), 0, fmt.Errorf("delete ended fork volumes: %w", err)
+	}
+	return int(f), int(d), nil
+}
+
+// SandboxVolumeAccounts lists the accounts that ever stored a volume backup.
+func (s *Store) SandboxVolumeAccounts(ctx context.Context) ([]string, error) {
+	ids, err := s.q.ListSandboxVolumeAccounts(ctx, s.pool)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox volume accounts: %w", err)
+	}
+	return ids, nil
+}
+
+// CollectSandboxVolumeChunks runs collect unless another replica collects the
+// account's chunks now, which it reports as false. The lock is a transaction's,
+// so a replica that dies lets it go.
+func (s *Store) CollectSandboxVolumeChunks(ctx context.Context, accountID string, collect func(context.Context) error) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("lock sandbox volume chunks: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	lock, err := s.q.TryLockSandboxVolumeChunks(ctx, tx, accountID)
+	if err != nil {
+		return false, fmt.Errorf("lock sandbox volume chunks: %w", err)
+	}
+	if !lock.Locked {
+		return false, nil
+	}
+	return true, collect(ctx)
+}
+
+// StoredSandboxVolumeManifests lists the backups and versions of an account
+// the shared store must hold.
+func (s *Store) StoredSandboxVolumeManifests(ctx context.Context, accountID string) ([]SandboxNamedVolumeVersionRef, error) {
+	rows, err := s.q.ListStoredSandboxVolumeManifests(ctx, s.pool, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list stored sandbox volume manifests: %w", err)
+	}
+	out := make([]SandboxNamedVolumeVersionRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxNamedVolumeVersionRef{AccountID: accountID, VolumeID: r.VolumeID, VersionID: r.BackupID})
+	}
+	return out, nil
 }
 
 // UnuploadedSandboxForkCaptures lists at most limit captures forks wait for
@@ -191,9 +335,9 @@ func (s *Store) UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([
 	}
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
+		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, NodeID: r.NodeID, StorageKey: r.StorageKey,
 			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID,
-			HasVolume: r.VolumeBackupID != "", DeltaChainKeys: r.DeltaChainKeys})
+			HasVolume: r.VolumeBackupID != "", DiskOnly: r.DiskOnly, DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }

@@ -2504,10 +2504,15 @@ func (x *SealedEntry) GetScope() string {
 	return ""
 }
 
+// Exactly one of app_id and build_id is set.
 type OpenAppSecretsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AppId         string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
-	Entries       []*SealedEntry         `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	AppId   string                 `protobuf:"bytes,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	Entries []*SealedEntry         `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	// The running build whose builder VM the entries are for. secretd admits
+	// only the node that claimed the build, and only entries whose key is a
+	// secret the build's Dockerfile options declare.
+	BuildId       string `protobuf:"bytes,3,opt,name=build_id,json=buildId,proto3" json:"build_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2554,6 +2559,13 @@ func (x *OpenAppSecretsRequest) GetEntries() []*SealedEntry {
 		return x.Entries
 	}
 	return nil
+}
+
+func (x *OpenAppSecretsRequest) GetBuildId() string {
+	if x != nil {
+		return x.BuildId
+	}
+	return ""
 }
 
 type OpenAppSecretsResponse struct {
@@ -3115,10 +3127,11 @@ const file_onebox_faas_secretd_v1_secretd_proto_rawDesc = "" +
 	"ciphertext\x12\x1d\n" +
 	"\n" +
 	"source_key\x18\x03 \x01(\tR\tsourceKey\x12\x14\n" +
-	"\x05scope\x18\x04 \x01(\tR\x05scope\"m\n" +
+	"\x05scope\x18\x04 \x01(\tR\x05scope\"\x88\x01\n" +
 	"\x15OpenAppSecretsRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12=\n" +
-	"\aentries\x18\x02 \x03(\v2#.onebox.faas.secretd.v1.SealedEntryR\aentries\"\xa7\x01\n" +
+	"\aentries\x18\x02 \x03(\v2#.onebox.faas.secretd.v1.SealedEntryR\aentries\x12\x19\n" +
+	"\bbuild_id\x18\x03 \x01(\tR\abuildId\"\xa7\x01\n" +
 	"\x16OpenAppSecretsResponse\x12R\n" +
 	"\x06values\x18\x01 \x03(\v2:.onebox.faas.secretd.v1.OpenAppSecretsResponse.ValuesEntryR\x06values\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +

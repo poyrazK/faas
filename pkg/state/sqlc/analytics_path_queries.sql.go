@@ -17,6 +17,7 @@ WITH anchors AS MATERIALIZED (
            e.at + make_interval(secs => $1::float8) AS closes_at
     FROM analytics_events e
     WHERE e.environment_id = $2::uuid AND e.name = $3::text
+      AND e.customer_id IS NOT NULL
       AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
     ORDER BY e.customer_id, e.at, e.id
     LIMIT $6::int

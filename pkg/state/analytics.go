@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,11 +25,15 @@ import (
 // subject unit resolves anonymous identifiers to the user they link to
 // (ADR-20261220100138 §2). AnalyticsUnitExposureSubject counts subjects as
 // recorded, without links: experiments use it, so a link never moves a unit
-// between variants. It is internal and never part of a request.
+// between variants. AnalyticsUnitExposureCustomer counts customers for
+// experiments and cohorts. Both exposure units leave out browser events,
+// which anyone holding a page's publishable key can send
+// (ADR-20261205221000 §1). They are internal and never part of a request.
 const (
-	AnalyticsUnitCustomer        = "customer"
-	AnalyticsUnitSubject         = "subject"
-	AnalyticsUnitExposureSubject = "exposure_subject"
+	AnalyticsUnitCustomer         = "customer"
+	AnalyticsUnitSubject          = "subject"
+	AnalyticsUnitExposureSubject  = "exposure_subject"
+	AnalyticsUnitExposureCustomer = "exposure_customer"
 )
 
 // analyticsSubjectUnit reports whether unit counts subjects, and whether it
@@ -235,7 +241,7 @@ func decodeStringMap(raw []byte) map[string]string {
 // insertAnalyticsEvents keeps the properties whose keys the environment
 // already holds or can still register, and inserts the batch's raw events.
 func insertAnalyticsEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in FlagEventIngest, acct, env pgtype.UUID, events []FlagConversionEvent) error {
-	known, err := analyticsPropertyKeys(ctx, q, tx, env, events, in.MaxPropertyKeys)
+	known, err := analyticsPropertyKeys(ctx, q, tx, in, env, events)
 	if err != nil {
 		return err
 	}
@@ -277,23 +283,24 @@ func insertAnalyticsEvents(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in F
 	return nil
 }
 
-func analyticsPropertyKeys(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, env pgtype.UUID, events []FlagConversionEvent, maxKeys int) (map[string]bool, error) {
-	set := map[string]bool{}
+// analyticsPropertyKeys registers the events' property keys, except those only
+// anonymous visitors' events carry, and reports which keys are registered.
+func analyticsPropertyKeys(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, in FlagEventIngest, env pgtype.UUID, events []FlagConversionEvent) (map[string]bool, error) {
+	set, register := map[string]bool{}, map[string]bool{}
 	for _, e := range events {
 		for k := range e.Properties {
 			set[k] = false
+			if !in.keepsAnonymous(e) {
+				register[k] = true
+			}
 		}
 	}
 	if len(set) == 0 {
 		return set, nil
 	}
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if _, err := q.AddAnalyticsPropertyKey(ctx, tx, sqlc.AddAnalyticsPropertyKeyParams{EnvironmentID: env, Key: k, MaxKeys: int64(maxKeys)}); err != nil {
+	keys := slices.Sorted(maps.Keys(set))
+	for _, k := range slices.Sorted(maps.Keys(register)) {
+		if _, err := q.AddAnalyticsPropertyKey(ctx, tx, sqlc.AddAnalyticsPropertyKeyParams{EnvironmentID: env, Key: k, MaxKeys: int64(in.MaxPropertyKeys)}); err != nil {
 			return nil, fmt.Errorf("analytics events: property key: %w", err)
 		}
 	}
@@ -369,7 +376,8 @@ func (s *PgStore) AnalyticsEntries(ctx context.Context, m AnalyticsMatch, unit s
 	}
 	rows, err := q.AnalyticsEntriesByCustomer(ctx, s.pool, sqlc.AnalyticsEntriesByCustomerParams{
 		EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, RangeFrom: pgTimestamptzUTC(m.From),
-		RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits)})
+		RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits),
+		ExcludeBrowser: unit == AnalyticsUnitExposureCustomer})
 	if err != nil {
 		return nil, fmt.Errorf("analytics entries: %w", err)
 	}
@@ -423,7 +431,8 @@ func (s *PgStore) AnalyticsNextSteps(ctx context.Context, m AnalyticsMatch, unit
 		ids = append(ids, uuidToPgtype(st.Unit.CustomerID))
 	}
 	rows, err := q.AnalyticsNextStepCustomers(ctx, s.pool, sqlc.AnalyticsNextStepCustomersParams{
-		CustomerIds: ids, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter})
+		CustomerIds: ids, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter,
+		ExcludeBrowser: unit == AnalyticsUnitExposureCustomer})
 	if err != nil {
 		return nil, fmt.Errorf("analytics next step: %w", err)
 	}

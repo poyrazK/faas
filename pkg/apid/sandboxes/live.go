@@ -36,6 +36,11 @@ func (h *Handler) OpenLive(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrSandboxLiveGated(acct.Plan))
 		return
 	}
+	allowed, prob := h.allowedIPs(acct, body.AllowedIPs)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	sb, ok := h.executionSandbox(w, r, acct, "sandbox.live")
 	if !ok {
 		return
@@ -48,7 +53,7 @@ func (h *Handler) OpenLive(w http.ResponseWriter, r *http.Request, acct state.Ac
 	// The live port takes none of the plan's exposed ports (the store
 	// leaves it out of the count). A session that ended or is closing is
 	// ErrSandboxNotLive.
-	if _, err := h.Store.ExposeSandboxPort(r.Context(), acct.ID, sb.ID, api.SandboxBrowserLivePort, api.SandboxPortPrivate,
+	if _, err := h.Store.ExposeSandboxPort(r.Context(), acct.ID, sb.ID, api.SandboxBrowserLivePort, api.SandboxPortPrivate, allowed,
 		api.SandboxExposedPortsMax[idx]+1, false); err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.live", err))
 		return

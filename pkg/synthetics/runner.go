@@ -118,7 +118,7 @@ func (r *Runner) RunOnce(ctx context.Context) (RunStats, error) {
 	for _, c := range due {
 		if !r.start(ctx, c) {
 			stats.Deferred++
-			stats.Backlog = max(stats.Backlog, now.Sub(dueAt(c)))
+			stats.Backlog = max(stats.Backlog, now.Sub(dueAt(c)), 0)
 			continue
 		}
 		stats.Started++
@@ -197,10 +197,16 @@ func (r *Runner) collect(stats RunStats) RunStats {
 	return stats
 }
 
-// Due reports whether a check should run at now: never run, or its interval
-// has elapsed since the last run.
+// dueSlack is how early a check may start. A probe starts moments after the
+// pass that found it due, so the pass one interval later came moments too
+// early and the check waited for the next one: with a 30 s pass a 5-minute
+// check ran every 330 s. It is half meterd's pass interval.
+const dueSlack = 15 * time.Second
+
+// Due reports whether a check should run at now: never run, or its interval,
+// less dueSlack, has elapsed since the last run.
 func Due(c state.RunnableSyntheticCheck, now time.Time) bool {
-	return c.LastRunAt.IsZero() || !now.Before(c.LastRunAt.Add(time.Duration(c.IntervalSeconds)*time.Second))
+	return c.LastRunAt.IsZero() || !now.Before(c.LastRunAt.Add(time.Duration(c.IntervalSeconds)*time.Second-dueSlack))
 }
 
 // URL is the address a check requests: the app's own hostname plus the

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <run|runs|recipes|batches|schedules|watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -31,6 +31,16 @@ func cmdSandboxBrowser(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case "run":
+		return cmdSandboxBrowserRun(args[1:])
+	case "runs":
+		return cmdSandboxBrowserRuns(args[1:])
+	case "recipes":
+		return cmdSandboxBrowserRecipes(args[1:])
+	case "batches":
+		return cmdSandboxBrowserBatches(args[1:])
+	case "schedules":
+		return cmdSandboxBrowserSchedules(args[1:])
 	case "watch", "live": // watch is the tree's verb, live the old name
 		return cmdSandboxBrowserLive(args[1:])
 	case "profiles":
@@ -165,10 +175,19 @@ func cmdSandboxBrowserProfileList(args []string) int {
 		if p.InUseBy != "" {
 			holder = p.InUseBy
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
-			p.LastUsedAt.Local().Format(time.DateOnly), holder)
+		_, _ = fmt.Fprintf(osStdout, "%-32s %10s  gen %-4d used %s  deleted if unused %-10s  held by %s\n", p.Name, formatIECBytes(p.Bytes), p.Generation,
+			p.LastUsedAt.Local().Format(time.DateOnly), profileExpiry(p), holder)
 	}
 	return 0
+}
+
+// profileExpiry is the day an unused profile is deleted, or "-" while a
+// session holds it.
+func profileExpiry(p api.SandboxBrowserProfile) string {
+	if p.ExpiresAt == nil {
+		return "-"
+	}
+	return p.ExpiresAt.Local().Format(time.DateOnly)
 }
 
 // cmdSandboxBrowserProfileCreate creates an organization's empty profile;

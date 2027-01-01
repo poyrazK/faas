@@ -14,10 +14,13 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     slug: str,
     *,
+    scope: str | Unset = UNSET,
     deployment_scope: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    params["scope"] = scope
 
     params["deployment_scope"] = deployment_scope
 
@@ -78,6 +81,7 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    scope: str | Unset = UNSET,
     deployment_scope: str | Unset = UNSET,
 ) -> Response[DataUpstreamListResponse | Problem]:
     r"""List data upstreams on an app.
@@ -97,6 +101,7 @@ def sync_detailed(
 
     Args:
         slug (str):
+        scope (str | Unset):
         deployment_scope (str | Unset):
 
     Raises:
@@ -109,6 +114,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        scope=scope,
         deployment_scope=deployment_scope,
     )
 
@@ -123,6 +129,7 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    scope: str | Unset = UNSET,
     deployment_scope: str | Unset = UNSET,
 ) -> DataUpstreamListResponse | Problem | None:
     r"""List data upstreams on an app.
@@ -142,6 +149,7 @@ def sync(
 
     Args:
         slug (str):
+        scope (str | Unset):
         deployment_scope (str | Unset):
 
     Raises:
@@ -155,6 +163,7 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        scope=scope,
         deployment_scope=deployment_scope,
     ).parsed
 
@@ -163,6 +172,7 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    scope: str | Unset = UNSET,
     deployment_scope: str | Unset = UNSET,
 ) -> Response[DataUpstreamListResponse | Problem]:
     r"""List data upstreams on an app.
@@ -182,6 +192,7 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        scope (str | Unset):
         deployment_scope (str | Unset):
 
     Raises:
@@ -194,6 +205,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        scope=scope,
         deployment_scope=deployment_scope,
     )
 
@@ -206,6 +218,7 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    scope: str | Unset = UNSET,
     deployment_scope: str | Unset = UNSET,
 ) -> DataUpstreamListResponse | Problem | None:
     r"""List data upstreams on an app.
@@ -225,6 +238,7 @@ async def asyncio(
 
     Args:
         slug (str):
+        scope (str | Unset):
         deployment_scope (str | Unset):
 
     Raises:
@@ -239,6 +253,7 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            scope=scope,
             deployment_scope=deployment_scope,
         )
     ).parsed

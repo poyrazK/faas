@@ -20,9 +20,10 @@ func TestMCPInstanceProbesForwardTheTargetInstance(t *testing.T) {
 	resolve := func(context.Context, string, string, string) (gateway.Target, bool, error) { return target, true, nil }
 	lookup := func(string) (string, bool) { return target.AppID, true }
 	tests := []struct {
-		name    string
-		handler func(forward func(gateway.Target) http.Handler) http.HandlerFunc
-		request func() *http.Request
+		name     string
+		handler  func(forward func(gateway.Target) http.Handler) http.HandlerFunc
+		request  func() *http.Request
+		admitted bool
 	}{
 		{
 			name: "health",
@@ -44,6 +45,20 @@ func TestMCPInstanceProbesForwardTheTargetInstance(t *testing.T) {
 				return httptest.NewRequest(http.MethodPost, "/v1/internal/apps/h14-mcp/mcp-probe?deployment_id=dep-1&instance_id=ins-1", strings.NewReader(body))
 			},
 		},
+		{
+			name: "admitted protocol",
+			handler: func(forward func(gateway.Target) http.Handler) http.HandlerFunc {
+				return internalMCPInstanceProtocolProbeHandler(lookup, resolve, forward, nil)
+			},
+			request: func() *http.Request {
+				body := `{"host":"deploy-1-h14-mcp.gregale.dev","endpoint":"/mcp","protocol_version":"` + api.MCPProtocolVersion +
+					`","rpc_request":{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}}`
+				r := httptest.NewRequest(http.MethodPost, "/v1/internal/apps/h14-mcp/mcp-probe?deployment_id=dep-1&instance_id=ins-1", strings.NewReader(body))
+				r.Header.Set(api.MCPProbeAdmitHeader, "true")
+				return r
+			},
+			admitted: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +79,13 @@ func TestMCPInstanceProbesForwardTheTargetInstance(t *testing.T) {
 			// gateway's forwarder reads x-faas-instance for the vmmd stream.
 			if got := forwarded.Get("x-faas-instance"); got != target.InstanceID {
 				t.Fatalf("forwarded x-faas-instance = %q, want %q: vmmd refuses a forward without the instance", got, target.InstanceID)
+			}
+			// api-key and oauth-proxy servers answer 401 without the mark, so
+			// no version of one could ever pass qualification (2026-12-26).
+			// Only apid's admit header sets it: a read-only caller must not
+			// list a gateway-only server's tools.
+			if got := forwarded.Get(api.MCPGatewayAuthorizedHeader); (got != "") != tt.admitted {
+				t.Errorf("%s = %q, want admitted %v", api.MCPGatewayAuthorizedHeader, got, tt.admitted)
 			}
 			if got := forwarded.Get("x-faas-wake-id"); got != target.WakeID {
 				t.Errorf("forwarded x-faas-wake-id = %q, want %q", got, target.WakeID)

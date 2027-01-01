@@ -49,15 +49,19 @@ func (h *Handler) registryAppLayerReuseKey(ctx context.Context, app state.App, a
 // reuseRegistryAppLayer republishes (or patches) the recorded above-base
 // layer of an unsigned registry image and stamps it as the deployment's
 // rootfs. It returns the key a build should record under ("" when not
-// eligible), whether the layer is done, and a stamping error.
+// eligible), whether the layer is done, and an error that a build would not
+// get past.
 func (h *Handler) reuseRegistryAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, prepared preparedContainerWorkload, manifest api.AppManifest, be storage.StorageBackend, key string) (string, bool, error) {
 	reuseKey := h.registryAppLayerReuseKey(ctx, app, acct, prepared, manifest)
 	if reuseKey == "" {
 		return "", false, nil
 	}
-	result, ok := h.reuseAppLayer(ctx, reuseKey, app, dep, rootfs.BuildInput{
+	result, ok, err := h.reuseAppLayer(ctx, reuseKey, app, dep, rootfs.BuildInput{
 		Manifest: manifest, Storage: be, StorageKey: key, SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
 	})
+	if err != nil {
+		return reuseKey, false, err
+	}
 	if !ok {
 		return reuseKey, false, nil
 	}

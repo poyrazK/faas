@@ -3,14 +3,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -30,7 +28,9 @@ type OutboundRelayReceiver struct {
 	log         *slog.Logger
 	mgr         *fcvm.Manager
 	signer      *workloadidentity.Signer
-	dial        outboundRelayDialer
+	dial        outboundRelayDialer // one attempt per gateway
+	wait        outboundRelayDialer // keeps trying; nil never waits
+	waiters     outboundRelayWaiters
 	now         func() time.Time
 	deployments workloadIdentityDeployments
 
@@ -49,19 +49,22 @@ func (r *OutboundRelayReceiver) UseDeployments(d workloadIdentityDeployments) {
 // StartOutboundRelayReceiver binds the relay port. Without a signer or a
 // target the port still accepts and answers an outbound_relay_unavailable 503,
 // so apps fail fast with a reason instead of a dropped connection.
-func StartOutboundRelayReceiver(ctx context.Context, log *slog.Logger, mgr *fcvm.Manager, signer *workloadidentity.Signer, dial outboundRelayDialer, jailer *fcvm.JailerVMM) (*OutboundRelayReceiver, error) {
+func StartOutboundRelayReceiver(ctx context.Context, log *slog.Logger, mgr *fcvm.Manager, signer *workloadidentity.Signer, dialer *relaywire.Dialer, jailer *fcvm.JailerVMM) (*OutboundRelayReceiver, error) {
 	if ctx == nil || jailer == nil {
 		return nil, errors.New("outbound relay vsock: context and jailer are required")
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	r := &OutboundRelayReceiver{ctx: ctx, log: log, mgr: mgr, signer: signer, dial: dial, now: time.Now}
+	r := &OutboundRelayReceiver{ctx: ctx, log: log, mgr: mgr, signer: signer, now: time.Now}
+	if dialer != nil {
+		r.dial, r.wait = dialer.DialNow, dialer.Dial
+	}
 	if err := jailer.RegisterGuestVsockStreamHandler(VsockOutboundRelayHostPort, r.handleGuestStream); err != nil {
 		return nil, fmt.Errorf("outbound relay receiver register port %d: %w", VsockOutboundRelayHostPort, err)
 	}
 	log.Info("outbound relay receiver registered", "vsock_host_port", VsockOutboundRelayHostPort,
-		"enabled", signer != nil && dial != nil)
+		"enabled", signer != nil && dialer != nil)
 	return r, nil
 }
 
@@ -84,34 +87,6 @@ func (r *OutboundRelayReceiver) warnUnconfigured(instance string) {
 			"instance", instance, "signer", r.signer != nil, "target", r.dial != nil)
 	}
 }
-
-// writeOutboundRelayUnavailable answers the app's first HTTP request with an
-// RFC 7807 503. It reads the request head first (bounded) so closing does not
-// reset the connection over unread bytes and discard the response.
-func writeOutboundRelayUnavailable(conn net.Conn, identityMissing bool) {
-	_ = conn.SetDeadline(time.Now().Add(outboundRelayUnavailableDeadline))
-	head := make([]byte, 0, 1024)
-	buf := make([]byte, 1024)
-	for len(head) < outboundRelayUnavailableMaxHead && !bytes.Contains(head, []byte("\r\n\r\n")) {
-		n, err := conn.Read(buf)
-		head = append(head, buf[:n]...)
-		if err != nil {
-			break
-		}
-	}
-	detail := "Managed outbound integrations are not available on this node: its workload identity is not configured."
-	if !identityMissing {
-		detail = "Managed outbound integrations are not available on this node: no outbound gateway is configured."
-	}
-	body := `{"type":"about:blank","title":"Outbound integrations unavailable","status":503,"code":"outbound_relay_unavailable","detail":"` + detail + `"}`
-	_, _ = io.WriteString(conn, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nConnection: close\r\nContent-Length: "+
-		strconv.Itoa(len(body))+"\r\n\r\n"+body)
-}
-
-const (
-	outboundRelayUnavailableDeadline = 2 * time.Second
-	outboundRelayUnavailableMaxHead  = 16 << 10
-)
 
 func (r *OutboundRelayReceiver) handleGuestStream(instance string, guest net.Conn) (string, error) {
 	if r.mgr == nil {
@@ -136,17 +111,23 @@ func (r *OutboundRelayReceiver) handleGuestStream(instance string, guest net.Con
 		// outboundd target. Tell the app instead of dropping the connection,
 		// so the failure is visible to the customer and in vmmd's log.
 		r.warnUnconfigured(instance)
-		writeOutboundRelayUnavailable(guest, r.signer == nil)
+		detail := outboundRelayNoGateway
+		if r.signer == nil {
+			detail = outboundRelayNoIdentity
+		}
+		writeOutboundRelayUnavailable(guest, guest, detail)
 		return "", nil
 	}
 	preamble, err := r.relayPreamble(instance)
 	if err != nil {
 		return "protocol", err
 	}
-	dialCtx, cancel := context.WithTimeout(r.ctx, outboundRelayDialTimeout)
-	upstream, err := r.dial(dialCtx)
-	cancel()
+	upstream, fromGuest, err := r.connect(instance, guest)
+	if errors.Is(err, errOutboundRelayGuestGone) {
+		return "", nil
+	}
 	if err != nil {
+		writeOutboundRelayUnavailable(guest, fromGuest, outboundRelayNoAnswer)
 		return "write", fmt.Errorf("outbound relay: dial outboundd: %w", err)
 	}
 	defer func() { _ = upstream.Close() }()
@@ -158,14 +139,29 @@ func (r *OutboundRelayReceiver) handleGuestStream(instance string, guest net.Con
 	// are written to it.
 	if relay := r.mgr.AgentRelayOpened(instance); relay != nil {
 		defer relay.Close()
-		spliceOutboundRelayReaders(guest, upstream, relay.Reader(r.ctx, guest, false), relay.Reader(r.ctx, upstream, true))
+		spliceOutboundRelayReaders(guest, upstream, relay.Reader(r.ctx, fromGuest, false), relay.Reader(r.ctx, upstream, true))
 		return "", nil
 	}
-	spliceOutboundRelay(guest, upstream)
+	spliceOutboundRelayReaders(guest, upstream, fromGuest, upstream)
 	return "", nil
 }
 
+// connect opens a gateway connection for guest and returns the reader that
+// yields the guest's bytes from the start. When no gateway answers at once it
+// waits, unless too many streams already do.
+func (r *OutboundRelayReceiver) connect(instance string, guest net.Conn) (net.Conn, io.Reader, error) {
+	ctx, cancel := context.WithTimeout(r.ctx, relaywire.DialWindow)
+	defer cancel()
+	upstream, err := r.dial(ctx)
+	if err == nil || r.wait == nil || !r.waiters.enter(instance) {
+		return upstream, guest, err
+	}
+	defer r.waiters.leave(instance)
+	return waitOutboundRelay(ctx, r.wait, guest)
+}
+
 // relayPreamble identifies the instance as an agent run (ADR-20261027090010 §7), a
+// sandbox session (ADR-20261231093237), a
 // Run with granted integrations (ADR-990) or an app (ADR-989). A Run
 // without grants, an agent run without a relay principal, or any other
 // instance, gets no relay.
@@ -190,6 +186,19 @@ func (r *OutboundRelayReceiver) relayPreamble(instance string) (relaywire.Preamb
 			workloadidentity.OutboundRelayAudience)
 		if mintErr != nil {
 			return relaywire.Preamble{}, fmt.Errorf("outbound relay: mint agent run assertion: %w", mintErr)
+		}
+		return relaywire.Preamble{Assertion: token.BearerValue()}, nil
+	}
+	accountID, sandboxID, err := r.mgr.SandboxRelayIdentity(instance)
+	if errors.Is(err, fcvm.ErrSandboxRelayLimited) {
+		return relaywire.Preamble{}, err
+	}
+	if err == nil {
+		// ADR-20261231093237: a session's relay reaches its MCP gateway alone;
+		// outboundd reads what it may call on every request.
+		token, mintErr := r.signer.MintSandboxRelay(r.now(), accountID, sandboxID, instance)
+		if mintErr != nil {
+			return relaywire.Preamble{}, fmt.Errorf("outbound relay: mint sandbox assertion: %w", mintErr)
 		}
 		return relaywire.Preamble{Assertion: token.BearerValue()}, nil
 	}
@@ -218,14 +227,9 @@ func (r *OutboundRelayReceiver) relayPreamble(instance string) (relaywire.Preamb
 	return relaywire.Preamble{Assertion: token.AccessToken}, nil
 }
 
-// spliceOutboundRelay copies both directions and forwards half-closes. When
-// either direction fails rather than reaching EOF, both connections close so
-// the other copy cannot block forever.
-func spliceOutboundRelay(guest, upstream net.Conn) {
-	spliceOutboundRelayReaders(guest, upstream, guest, upstream)
-}
-
-// spliceOutboundRelayReaders is spliceOutboundRelay reading the guest's bytes
+// spliceOutboundRelayReaders copies both directions and forwards half-closes.
+// When either direction fails rather than reaching EOF, both connections
+// close so the other copy cannot block forever. It reads the guest's bytes
 // from fromGuest and outboundd's from fromUpstream, readers that wrap the two
 // connections.
 func spliceOutboundRelayReaders(guest, upstream net.Conn, fromGuest, fromUpstream io.Reader) {

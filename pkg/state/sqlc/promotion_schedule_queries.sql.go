@@ -61,6 +61,42 @@ func (q *Queries) ClaimNextPromotionHealth(ctx context.Context, db DBTX, arg Cla
 	return i, err
 }
 
+const environmentPromotionRunning = `-- name: EnvironmentPromotionRunning :one
+SELECT EXISTS(SELECT 1 FROM project_environment_promotions p
+ WHERE p.project_id=$1::uuid AND p.to_environment=$2::text AND p.status='running'
+ AND p.idempotency_key<>$3::text
+ AND p.updated_at>now()-make_interval(secs=>$4::double precision)
+ AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_health h WHERE h.promotion_id=p.id))::boolean
+`
+
+type EnvironmentPromotionRunningParams struct {
+	ProjectID      pgtype.UUID
+	ToEnvironment  string
+	IdempotencyKey string
+	StaleSeconds   float64
+}
+
+func (q *Queries) EnvironmentPromotionRunning(ctx context.Context, db DBTX, arg EnvironmentPromotionRunningParams) (bool, error) {
+	row := db.QueryRow(ctx, environmentPromotionRunning,
+		arg.ProjectID,
+		arg.ToEnvironment,
+		arg.IdempotencyKey,
+		arg.StaleSeconds,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const lockEnvironmentPromotionTarget = `-- name: LockEnvironmentPromotionTarget :exec
+SELECT pg_advisory_xact_lock(hashtextextended('environment-promotion:' || $1::text, 0))
+`
+
+func (q *Queries) LockEnvironmentPromotionTarget(ctx context.Context, db DBTX, target string) error {
+	_, err := db.Exec(ctx, lockEnvironmentPromotionTarget, target)
+	return err
+}
+
 const lockPromotionHealthDispatch = `-- name: LockPromotionHealthDispatch :exec
 SELECT pg_advisory_xact_lock(hashtextextended('promotion-health-dispatch',0))
 `

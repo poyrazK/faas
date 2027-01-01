@@ -1,7 +1,7 @@
 from typing import Literal
 
 RequestAnalyticsTimeseriesResponseGroupBy = Literal[
-    "consumer_id", "country", "referrer_host", "route", "status", "ua_family"
+    "consumer_id", "country", "referrer_host", "route", "status", "status_class", "ua_family"
 ]
 
 REQUEST_ANALYTICS_TIMESERIES_RESPONSE_GROUP_BY_VALUES: set[RequestAnalyticsTimeseriesResponseGroupBy] = {
@@ -10,6 +10,7 @@ REQUEST_ANALYTICS_TIMESERIES_RESPONSE_GROUP_BY_VALUES: set[RequestAnalyticsTimes
     "referrer_host",
     "route",
     "status",
+    "status_class",
     "ua_family",
 }
 

@@ -25,7 +25,8 @@ type A2ACredentialStore interface {
 
 // OpenA2ACredential implements secretdpb.SecretdServer. Only apid's
 // a2a-credentials leaf may call it, to send an organization's secret group
-// value to an outside A2A agent the organization allows. secretd reads the
+// value to an outside A2A agent the organization allows, or to an endpoint its
+// agent traces go to (ADR-20261222121500 amendment 4). secretd reads the
 // value itself and answers with it; apid keeps it for the one call.
 func (s *Server) OpenA2ACredential(ctx context.Context, req *secretdpb.OpenA2ACredentialRequest) (*secretdpb.OpenA2ACredentialResponse, error) {
 	refuse := func(reason string, code codes.Code, msg string) (*secretdpb.OpenA2ACredentialResponse, error) {

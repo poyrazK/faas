@@ -104,7 +104,10 @@ type ProjectEnvironmentCloneResult struct {
 	// StoredWorkflowsCopied counts the stored workflows a full clone copied
 	// disabled (ADR-20261104120000 amendment 2026-11-29).
 	StoredWorkflowsCopied int
-	SharedResources       []string
+	// NotCopied names the CloneLeft kinds the source has and a plain clone
+	// did not copy.
+	NotCopied       []string
+	SharedResources []string
 }
 
 // ProjectEnvironmentCloneManagedBindingsError prevents provider credentials
@@ -154,6 +157,11 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	}
 	if _, err := m.projectEnvironmentBySlugLocked(clone.ProjectID, clone.TargetSlug); err == nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrConflict
+	}
+	if clone.countsTowardEnvironmentLimit() {
+		if err := m.checkProjectEnvironmentLimitLocked(clone.ProjectID); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
 	}
 	apps := m.projectCloneAppsLocked(clone.ProjectID, clone.SourceSlug)
 	if clone.CloneOperationID != "" {
@@ -215,12 +223,12 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 		if hash != clone.ExpectedSourceValuesHash {
-			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrConflict
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrProjectEnvironmentCloneSourceChanged
 		}
 	}
 	for _, env := range m.envs {
 		if _, ok := apps[env.AppID]; ok && env.Scope == clone.TargetSlug {
-			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrConflict
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrProjectEnvironmentCloneTargetValues
 		}
 	}
 	preparedBindings := make(map[string]struct{}, len(clone.PreparedManagedBindingIDs))
@@ -272,7 +280,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 			continue
 		}
 		if !clone.ManagedBindingsPrepared || (secret.ManagedPostgresBindingID == "") == (secret.ManagedObjectStorageCredentialID == "") {
-			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrConflict
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, ErrProjectEnvironmentCloneTargetValues
 		}
 		preparedID := secret.ManagedPostgresBindingID
 		if preparedID == "" {
@@ -431,6 +439,9 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	}
 	result := m.copyProjectEnvironmentConfigLocked(clone, created.CreatedAt, frozenConfig)
 	result.WorkloadsCopied = len(apps)
+	if clone.countsTowardEnvironmentLimit() {
+		result.NotCopied = m.plainCloneLeftBehindLocked(clone, source, apps)
+	}
 	if clone.capturedValues != nil {
 		result.VariablesCopied, result.SecretsCopied = m.copyCapturedCloneValuesLocked(clone, created.CreatedAt)
 	} else {

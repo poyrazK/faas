@@ -14,6 +14,10 @@ export type ObjectBucketList = {
   max_upload_bytes: number;
   max_buckets_per_app: number;
   /**
+   * Environment of a bucket created without one. It is production for an app in a production release.
+   */
+  default_scope?: string;
+  /**
    * Largest single PUT accepted by the configured upload profile.
    */
   max_single_put_bytes?: number;

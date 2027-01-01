@@ -95,6 +95,18 @@ func TestAppRollbackUndo(t *testing.T) {
 			t.Fatalf("concurrent admissions %+v %+v", one, two)
 		}
 		undo := finish(one.op)
+		// The undo went forward to current: only current was ever taken back,
+		// at the time of the first rollback.
+		outcomes, err := s.(state.ReleaseReportStore).ReleaseOutcomes(ctx, state.ReleaseOutcomeQuery{AppIDs: []string{app.ID},
+			From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Limit: 10})
+		if err != nil || len(outcomes) != 2 {
+			t.Fatalf("release outcomes %+v: %v", outcomes, err)
+		}
+		for _, o := range outcomes {
+			if failed := o.FailedAt != nil; failed != (o.DeploymentID == current.ID) || failed && o.FailedAt.Sub(*source.CompletedAt).Abs() > time.Millisecond {
+				t.Fatalf("release outcome %+v; the rollback completed at %v", o, source.CompletedAt)
+			}
+		}
 		original, err := store.GetCheckedRollback(ctx, a.ID, app.ID, source.ID)
 		if err != nil || original.UndoOperationID != undo.ID || undo.UndoOf != source.ID || undo.UndoUntil != nil || undo.AuditID == source.AuditID {
 			t.Fatalf("link %+v %+v: %v", original, undo, err)

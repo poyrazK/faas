@@ -17,14 +17,14 @@ func TestPublicReferenceListsOnlyGAAndBetaCommands(t *testing.T) {
 	var buf bytes.Buffer
 	main.RenderMarkdownReference(&buf, main.CliTreeManifest(main.PublicReferenceCommands()))
 	ref := buf.String()
-	for _, heading := range []string{"## deploy\n", "## logs\n", "### domain list\n", "### workflow stored\n"} {
+	for _, heading := range []string{"## deploy\n", "## logs\n", "### domain list\n", "### workflow stored\n", "## event\n", "## dlq\n"} {
 		if !strings.Contains(ref, heading) {
 			t.Errorf("public reference lost the GA heading %q", strings.TrimSpace(heading))
 		}
 	}
-	// events are preview and release mirroring is internal. (MCP hosting is
+	// Event recoveries are preview and release mirroring is internal. (MCP hosting is
 	// beta, so `mcp` is documented.)
-	for _, heading := range []string{"## event\n", "### release mirror\n"} {
+	for _, heading := range []string{"### event recovery\n", "### release mirror\n"} {
 		if strings.Contains(ref, heading) {
 			t.Errorf("public reference documents the preview or internal heading %q", strings.TrimSpace(heading))
 		}

@@ -48,6 +48,8 @@ The parts exist. Firecracker captures and restores a VM's memory. Captures are s
   - guest-init's resume hook runs as for any restore. Network connections the guest held are gone, as after any pause; listening sockets survive.
 - **A capture is used once.** Resuming consumes the capture, and the next pause makes a new one. Nothing else may restore a session capture; fork has its own (§3).
 - **Cold boot still works (ADR-005).** A capture that cannot be restored (lost, stale Firecracker version, a CPU the node cannot carry, a failed integrity check) resumes the session by cold-booting its image on its workspace volume, and the session reports `resumed_cold: true`. Memory state is lost then, never the volume. **Invariant (new, enforced like invariant 3):** a paused session always has a restorable capture or a backed-up workspace volume, never neither.
+- **Files alone.** ADR-20261224185300 (proposed) adds a pause that leaves the memory out.
+- **Its own retention.** ADR-20261227171500 (proposed) lets a session set how long it stays paused, over `SandboxPausedRetentionDays`.
 - **Diffs.** After the first full capture, later pauses capture only the pages written since the last restore (Firecracker diff snapshots), merged into a full image in the background. This shortens pause and upload; restores always use a full image.
 
 ### 3. Fork
@@ -64,7 +66,7 @@ The parts exist. Firecracker captures and restores a VM's memory. Captures are s
 
 ### 4. Workspace volumes
 
-- **A persistent session's `/workspace` is a volume:** an ext4 block device on the node's `/srv/fc` (XFS, reflinks), sized at create within `SandboxVolumeMaxGB` (default 10 GB). Guests get block devices only, never shared host directories.
+- **A persistent session's `/workspace` is a volume:** an ext4 block device on the node's `/srv/fc` (XFS, reflinks), sized at create within `SandboxVolumeMaxGB` (default 5 GB). Guests get block devices only, never shared host directories.
 - **Backed up to object storage.** On every pause, and every `SandboxVolumeBackupSec` while running, vmmd uploads the blocks changed since the last backup, using a changed-block map kept from the volume's reflink snapshot. The backup is sealed and account-bound like captures. A volume is restorable from its newest backup when its node copy is gone.
 - **Point in time.** A pause's capture names the backup that matches it, so a cold resume and a fork get the workspace as it was at the capture.
 - **Fork** clones the volume with a reflink on the source's node, or restores the backup elsewhere.
@@ -93,7 +95,7 @@ Proposed values; the owner confirms them with the prices (§8).
 | `SandboxCaptureUploadSec` (a node uploads a capture this long, then leaves its copy to eviction) | 86,400 |
 | `SandboxResumeRetrySec` (a resume refused for want of its capture's node is claimed again after) | 30 |
 | `SandboxForkMax` (per request) | 0 / 1 / 10 / 100 |
-| `SandboxVolumeMaxGB` | — / 10 / 50 / 200 |
+| `SandboxVolumeMaxGB` | — / 5 / 10 / 20 (ADR-20261230101742; — / 10 / 50 / 200 before) |
 | `SandboxVolumeBackupSec` | 600 |
 | `SandboxPersistentRAMMBMax` | — / 2,048 / 8,192 / 16,384 (32,768 by contract) |
 | `SandboxPersistentVCPUMax` | — / 2 / 4 / 8 (16 by contract) |
@@ -325,6 +327,7 @@ gateway holds no database credentials and signs nothing, so it asks apid.
 - **Owner.** agentd already reattaches a persistent session whose stream ended `Unavailable` (Step 7). An ephemeral session without a task becomes detachable too, behind its own switch on the control plane. Until that switch is on, ephemeral sessions are evacuated as before.
 - **Not adopted, evacuated as before:** sessions that use an egress proxy (the proxy registration holds credentials that are not journaled), sessions running a task, and sessions with a pause or fork in flight.
 - **Fallbacks.** A session the successor cannot adopt answers the reattach with `NotFound`. A persistent session then resumes from its capture or volume, and an ephemeral one ends with `vm_lost`. Evacuation stays as the path for sessions that are not adopted.
+- **Adoption off (2026-12-27).** A vmmd that starts without restart adoption ends the VMs of the sessions a crashed vmmd left behind, before it serves. Nothing can reattach to such a VM, and no orphan sweep takes it, because its journal record protects it. Left running, it would hold its memory and keep its volume image open while the session resumes from that same image. Its slot stays quarantined until the restart after that.
 
 **Rollout (expand, then contract).** The journal reader refuses an unknown kind or field, and a vmmd that cannot read its journal does not start, so:
 
@@ -415,6 +418,11 @@ Owner's decisions, 2026-12-13. They answer open question 1 for stored bytes; `k`
 
   agentd stays the only writer of `sandbox_storage_hours`; apid only reads it. The "meterd, `sandbox_storage` meter kind" wording above is superseded.
 - **Shipping:** dark in three PRs: (1) this amendment and the limits; (2) the month records and the loop, policy `off`; (3) the provider meter, the spend cap and the `docs/plans.md` section. Customers see the price only once (3) is live. The financial model gets the same line.
+
+### Amendment to §2: a resume that cannot restore, or is slow to (2026-12-27)
+
+- **The captured drive mounts by itself.** guest-init syncs drive1 right after it grows its filesystem. ext4 checks the group descriptors before it replays its journal, so a capture taken while the new descriptors were only in the journal did not mount, and a resume whose memory could not restore ended the session. vmmd syncs the guest before a capture, but captures it anyway when the guest does not answer.
+- **A session's own capture gets 20 s for its resume hook,** not the 5 s of an app's snapshot. An app's snapshot is a cache. A session's capture is the only copy of its processes and memory, and the cold boot that follows a missed limit loses them and takes longer than the wait. Warm snapshots and apps keep 5 s.
 
 ## Open questions
 

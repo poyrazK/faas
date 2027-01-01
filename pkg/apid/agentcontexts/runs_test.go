@@ -83,7 +83,7 @@ func TestHandlerContextRuns(t *testing.T) {
 	}{
 		{"POST", runs + "/task-1/outcome", `{"result":"great"}`, http.StatusBadRequest},
 		{"POST", runs + "/task-1/outcome", `{"result":"success","score":2}`, http.StatusBadRequest},
-		{"POST", runs + "/nobody/outcome", `{"result":"success"}`, http.StatusNotFound},
+		{"POST", runs + "/agent-run:nobody/outcome", `{"result":"success"}`, http.StatusNotFound},
 		{"GET", runs + "/nobody", "", http.StatusNotFound},
 		{"GET", runs + "/task-1/turns/0", "", http.StatusBadRequest},
 		{"GET", runs + "/task-1/turns/9", "", http.StatusNotFound},

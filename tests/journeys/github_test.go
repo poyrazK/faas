@@ -335,13 +335,22 @@ func TestGitHubDeploys(t *testing.T) {
 // gh runs the GitHub CLI and fails the test on error.
 func gh(t *testing.T, args ...string) string {
 	t.Helper()
+	out, err := ghTry(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// ghTry is gh for a poll, which must outlive one lost request.
+func ghTry(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "gh", args...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("gh %s: %v: %s", strings.Join(args, " "), err, tail(string(out), 500))
+		return "", fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, tail(string(out), 500))
 	}
-	return string(out)
+	return string(out), nil
 }
 
 // ghQuiet runs the GitHub CLI for cleanup, ignoring errors.

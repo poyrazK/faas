@@ -170,6 +170,34 @@ func TestSandboxTemplateBuildFailure(t *testing.T) {
 	}
 }
 
+// Folders the packer drops unasked are named, because a Dockerfile may copy
+// them: caches and folders an ignore file decides on are not.
+func TestSandboxTemplateBuildNamesLeftOutFolders(t *testing.T) {
+	dir := templateDir(t, map[string]string{"Dockerfile": "FROM alpine\nCOPY . /app\n", ".gregaleignore": "!keep/vendor/\n"})
+	for _, name := range []string{"vendor", "web/node_modules", "keep/vendor", "__pycache__"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "f"), []byte("1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var errOut strings.Builder
+	old := *main.OsStderr
+	*main.OsStderr = &errOut
+	t.Cleanup(func() { *main.OsStderr = old })
+	f := &fakeTemplateAPI{}
+	if code, out := runTemplateCLI(t, f.serve(t), "sandbox", "template", "build", dir, "--name", "web-dev"); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got := errOut.String(); !strings.Contains(got, "Left out of the build: vendor, web/node_modules. To send one, add a line such as !vendor/ to .gregaleignore") {
+		t.Fatalf("stderr: %s", got)
+	}
+	if f.archive["vendor/f"] != "" || f.archive["keep/vendor/f"] == "" {
+		t.Fatalf("archive %v", f.archive)
+	}
+}
+
 // Bad names and Dockerfiles outside the directory fail before any request.
 func TestSandboxTemplateBuildRejectsBadInput(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

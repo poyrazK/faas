@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -184,5 +186,101 @@ func TestControlPlaneProxyServesProductMCPOnAppHosts(t *testing.T) {
 	}
 	if newProductMCPRoutes(nil, nil) != nil {
 		t.Fatal("no reader, no routes")
+	}
+}
+
+// adr: 20261223083954 am. 1 — a product whose owner has lost Product Control
+// gets its MCP path back: the edge decides the product_control flag for the
+// owner's account on every request.
+func TestControlPlaneProxyLeavesMCPPathOfUnreleasedOwnerWithApp(t *testing.T) {
+	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("control-plane")) }))
+	defer controlPlane.Close()
+	handler, err := newControlPlaneProxy(controlPlane.URL, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("app")) }), slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const released, revoked = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	reader := &fakeProductMCPReader{routes: map[string]state.ProductMCPRoute{
+		"exports": {Slug: "exports", Path: "/mcp", AccountID: released},
+		"reports": {Slug: "reports", Path: "/mcp", AccountID: revoked},
+	}}
+	flags := platformflags.NewSet(nil)
+	routes := newProductMCPRoutes(reader, slog.Default())
+	stale := false
+	routes.released = productControlReleased(flags, func() bool { return stale })
+	handler.(*controlPlaneProxy).productMCP = routes
+	send := func(host, authorization string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/mcp", strings.NewReader("{}"))
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	call := func(host string) string {
+		t.Helper()
+		return strings.TrimSpace(send(host, "").Body.String())
+	}
+	write := func(version int64, def platformflags.Definition) {
+		t.Helper()
+		raw, err := json.Marshal(def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := flags.Apply(platformflags.ConfigKey(platformflags.ProductControl), raw, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on := true
+
+	// No operator has written the flag: apid's startup switch decides, which
+	// the edge cannot see, so the edge serves and the API answers.
+	for _, host := range []string{"exports.gregale.dev", "reports.gregale.dev"} {
+		if body := call(host); body != "control-plane" {
+			t.Fatalf("%s before the flag is written = %q; want the API", host, body)
+		}
+	}
+	write(1, platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{{ID: "owners", Accounts: []string{released}, Value: &on}}})
+	if body := call("exports.gregale.dev"); body != "control-plane" {
+		t.Fatalf("a released owner's path = %q; want the API", body)
+	}
+	if body := call("reports.gregale.dev"); body != "app" {
+		t.Fatalf("an unreleased owner's path = %q; want the app", body)
+	}
+	// A customer's key is a credential for the API: the edge answers 404
+	// itself and the unreleased owner's app never sees it. Any other
+	// request, a token of the owner's own Auth app included, is the app's.
+	for _, key := range []string{"Bearer gpk_0123abcd_secret", "bearer  gpk_0123abcd_secret"} {
+		if rec := send("reports.gregale.dev", key); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), api.CodeNotFound) {
+			t.Fatalf("a customer key to an unreleased owner's path (%q) = %d %q; want the edge's 404", key, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := send("reports.gregale.dev", "Bearer eyJhbGciOi.token"); strings.TrimSpace(rec.Body.String()) != "app" {
+		t.Fatalf("another bearer token to an unreleased owner's path = %d %q; want the app", rec.Code, rec.Body.String())
+	}
+	if rec := send("exports.gregale.dev", "Bearer gpk_0123abcd_secret"); strings.TrimSpace(rec.Body.String()) != "control-plane" {
+		t.Fatalf("a customer key to a released owner's path = %d %q; want the API", rec.Code, rec.Body.String())
+	}
+	// The newest value could not be applied here: the value held is not the
+	// one apid decides by, so the edge serves and the API decides.
+	stale = true
+	if body := call("reports.gregale.dev"); body != "control-plane" {
+		t.Fatalf("with an unapplied flag value = %q; want the API", body)
+	}
+	stale = false
+	// The decision is made on each request, not remembered with the route.
+	lookups := reader.lookups
+	write(2, platformflags.Definition{Enabled: true, Rules: []platformflags.Rule{{ID: "owners", Accounts: []string{released, revoked}, Value: &on}}})
+	if body := call("reports.gregale.dev"); body != "control-plane" || reader.lookups != lookups {
+		t.Fatalf("after release = %q with %d new lookups; want the API and none", body, reader.lookups-lookups)
+	}
+	write(3, platformflags.Definition{})
+	for _, host := range []string{"exports.gregale.dev", "reports.gregale.dev"} {
+		if body := call(host); body != "app" {
+			t.Fatalf("%s with the flag off = %q; want the app", host, body)
+		}
 	}
 }

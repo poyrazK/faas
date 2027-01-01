@@ -343,6 +343,20 @@ func TestConfig_GetHelpersEnvOverlay(t *testing.T) {
 	}
 }
 
+// outboundd dials the Unix socket on apid's host in every topology; split-box
+// apid served only the shared listener and every outbound span was lost.
+func TestLocalSpansWriterTarget(t *testing.T) {
+	for target, want := range map[string]string{
+		"tcp://apid.faas:9093":             "/run/faas/otel_spans_writer.sock",
+		"unix:///run/faas/custom.sock":     "unix:///run/faas/custom.sock",
+		"/run/faas/otel_spans_writer.sock": "/run/faas/otel_spans_writer.sock",
+	} {
+		if got := apidserver.LocalSpansWriterTarget(target); got != want {
+			t.Errorf("LocalSpansWriterTarget(%q) = %q, want %q", target, got, want)
+		}
+	}
+}
+
 func TestConfig_GetSpansWriterTargetFollowsTopology(t *testing.T) {
 	t.Run("explicit target wins", func(t *testing.T) {
 		c := &apidserver.Config{AppErrorsTarget: "tcp://apid.toml:9093"}

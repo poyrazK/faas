@@ -181,8 +181,8 @@ func (s *Store) PostToMission(ctx context.Context, in MissionPostIn, now time.Ti
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if m.Posts >= api.AgentMissionPostsMax {
-			return &LimitError{Limit: "AgentMissionPostsMax", Max: api.AgentMissionPostsMax, Observed: int(m.Posts) + 1}
+		if posts := m.Posts + m.TaskPosts; posts >= api.AgentMissionPostsMax {
+			return &LimitError{Limit: "AgentMissionPostsMax", Max: api.AgentMissionPostsMax, Observed: int(posts) + 1}
 		}
 		if _, err := s.ensureTopic(ctx, tx, m.ID, in.Topic, in.Audience, now); err != nil {
 			return err

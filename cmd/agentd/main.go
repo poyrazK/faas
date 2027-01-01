@@ -93,7 +93,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 		}()
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
-			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
+			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns, "browser_runs", scfg.BrowserRuns)
 	}
 	// ADR-20261027090019 §3: attach context drives to runs that name a
 	// context. Off until the runtime release whose guest-init mounts them
@@ -146,7 +146,7 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 		}
 	}
 	if checkouts {
-		replica.WithCheckouts(&agentd.Checkouts{Source: github, Storage: backend})
+		replica.WithCheckouts(&agentd.Checkouts{Source: github, Storage: backend}).WithPullRequests(github)
 		log.Info("agentd: checkouts enabled")
 	}
 	if outputs {
@@ -160,8 +160,9 @@ func withOptionalFeatures(ctx context.Context, getenv func(string) string, repli
 		// Those kept before the switch went off still expire.
 		replica.WithWorkspaceCleanup(f.store, storage.BackendFromEnvContext)
 	}
+	replica.WithConversations(f.store, storage.BackendFromEnvContext)
 	if deliveries {
-		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics)
+		deliverer := agentd.NewDeliverer(f.store, github, agentd.DeliveryConfig{}, log).WithMetrics(f.metrics).WithGitHubResults(github, backend)
 		if buckets {
 			deliverer.WithBuckets(&agentd.Buckets{Grants: f.grants, Files: backend, Endpoint: endpoint,
 				HTTP: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
@@ -237,10 +238,27 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 	scfg.EphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
 	// ADR-20261215080439: hosted computer-use runs, off unless their switch is on.
 	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
+	scfg.BrowserRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_BROWSER_RUNS")) == "1"
 	// Amendment 1: a turn's actions in one call, and the screen after it.
 	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	// Amendment 5: a wait between them no longer ends the group.
 	scfg.DesktopRunWaitSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS")) == "1"
+	// Amendment 11: the one before the screenshot ends once the screen is quiet.
+	scfg.DesktopRunQuietWaits = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS")) == "1"
+	// ADR-20261228185458: sessions' connections by minute and their refusals.
+	scfg.TrafficLog = strings.TrimSpace(getenv("FAAS_SANDBOX_TRAFFIC_LOG")) == "1"
+	// ADR-20261227150000 §2, §3: volumes backed up more often than the
+	// default need their unused chunks collected, or the store only grows.
+	scfg.CollectVolumeChunks = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC")) == "1"
+	every, err := api.ParseSandboxVolumeBackupSec(getenv("FAAS_SANDBOX_VOLUME_BACKUP_SEC"))
+	if err != nil {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: %w", err)
+	}
+	if every < time.Duration(api.SandboxVolumeBackupSec)*time.Second && !scfg.CollectVolumeChunks {
+		return agentd.SandboxConfig{}, fmt.Errorf("agentd: FAAS_SANDBOX_VOLUME_BACKUP_SEC below %d needs FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC=1",
+			api.SandboxVolumeBackupSec)
+	}
+	scfg.VolumeBackupEvery = every
 	return scfg, nil
 }
 
@@ -266,6 +284,21 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	// ADR-20261027090016 amendment 3: off until every node's guest accepts
 	// the higher timeout ceiling.
 	cfg.ApprovalDeadlineCredit = strings.TrimSpace(getenv("FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT")) == "1"
+	// ADR-20261224110000: off until every outboundd counts read-only calls.
+	cfg.RestartLostRuns = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESTARTS")) == "1"
+	// ADR-20261027090010 amendment 2: off until every node knows the field.
+	cfg.PartialOutputs = strings.TrimSpace(getenv("FAAS_AGENTD_PARTIAL_OUTPUTS")) == "1"
+	// ADR-20261224201500: tell runs what earlier runs learned.
+	cfg.Memory = strings.TrimSpace(getenv("FAAS_AGENTD_MEMORY")) == "1"
+	// ADR-20261224211500: likewise, and only with kept workspaces.
+	cfg.Checkpoints = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_CHECKPOINTS")) == "1"
+	// ADR-20261224211500 amendment 3: off until every node knows the field.
+	cfg.SaveSinceCheckout = strings.TrimSpace(getenv("FAAS_AGENTD_SAVE_SINCE_CHECKOUT")) == "1"
+	cfg.RunResults = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_RESULTS")) == "1"
+	// ADR-20261225110748: off until every apid runs the checks.
+	cfg.OutcomeChecks = strings.TrimSpace(getenv("FAAS_AGENTD_OUTCOME_CHECKS")) == "1"
+	// ADR-20261225190100: off until schedd knows the hand-over frames.
+	cfg.RunHandover = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_HANDOVER")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"

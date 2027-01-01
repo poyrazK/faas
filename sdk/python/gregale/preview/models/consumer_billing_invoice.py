@@ -23,6 +23,8 @@ class ConsumerBillingInvoice:
     amount_minor: int
     payment_status: ConsumerBillingInvoicePaymentStatus | Unset = UNSET
     amount_remaining_minor: int | Unset = UNSET
+    amount_refunded_minor: int | Unset = UNSET
+    """What was refunded of a paid invoice. Absent until it was read."""
     due_at: datetime.datetime | Unset = UNSET
     paid_at: datetime.datetime | Unset = UNSET
     hosted_invoice_url: str | Unset = UNSET
@@ -37,6 +39,8 @@ class ConsumerBillingInvoice:
             payment_status = self.payment_status
 
         amount_remaining_minor = self.amount_remaining_minor
+
+        amount_refunded_minor = self.amount_refunded_minor
 
         due_at: str | Unset = UNSET
         if not isinstance(self.due_at, Unset):
@@ -59,6 +63,8 @@ class ConsumerBillingInvoice:
             field_dict["payment_status"] = payment_status
         if amount_remaining_minor is not UNSET:
             field_dict["amount_remaining_minor"] = amount_remaining_minor
+        if amount_refunded_minor is not UNSET:
+            field_dict["amount_refunded_minor"] = amount_refunded_minor
         if due_at is not UNSET:
             field_dict["due_at"] = due_at
         if paid_at is not UNSET:
@@ -82,6 +88,8 @@ class ConsumerBillingInvoice:
 
         amount_remaining_minor = d.pop("amount_remaining_minor", UNSET)
 
+        amount_refunded_minor = d.pop("amount_refunded_minor", UNSET)
+
         _due_at = d.pop("due_at", UNSET)
         due_at: datetime.datetime | Unset
         if isinstance(_due_at, Unset):
@@ -102,6 +110,7 @@ class ConsumerBillingInvoice:
             amount_minor=amount_minor,
             payment_status=payment_status,
             amount_remaining_minor=amount_remaining_minor,
+            amount_refunded_minor=amount_refunded_minor,
             due_at=due_at,
             paid_at=paid_at,
             hosted_invoice_url=hosted_invoice_url,

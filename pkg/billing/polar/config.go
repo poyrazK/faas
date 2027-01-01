@@ -127,6 +127,10 @@ type Config struct {
 	SandboxStorageBillingFrom    string `toml:"sandbox_storage_billing_from"`
 	SandboxStorageUsageEventName string `toml:"sandbox_storage_usage_event_name"`
 	SandboxStorageMeterID        string `toml:"sandbox_storage_meter_id"`
+	// AICreditPacks sells credit for the AI models Gregale supplies, as
+	// "<price in cents>=<one-time product id>" separated by commas. Empty
+	// sells none.
+	AICreditPacks string `toml:"ai_credit_packs"`
 	// SuccessURL and ReturnURL are optional hosted-checkout redirects.
 	SuccessURL string `toml:"success_url"`
 	ReturnURL  string `toml:"return_url"`

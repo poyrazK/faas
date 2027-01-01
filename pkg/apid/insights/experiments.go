@@ -21,12 +21,13 @@ import (
 // Subject units (ADR 20261119173702 §1) match analytics events by subject
 // hash, and also convert on a conversion metric: the metric event at or
 // after first exposure, with no deadline. The result is keyed by unit.
+// Browser events never convert a unit (ADR-20261205221000 §1).
 func ExperimentConversions(ctx context.Context, store Store, x state.FlagExperiment, units []state.FlagExperimentUnitRef) (map[string]time.Time, error) {
 	out := map[string]time.Time{}
 	if len(units) == 0 {
 		return out, nil
 	}
-	kind := state.AnalyticsUnitCustomer
+	kind := state.AnalyticsUnitExposureCustomer
 	ref := func(u state.FlagExperimentUnitRef) state.AnalyticsUnitRef {
 		return state.AnalyticsUnitRef{CustomerID: u.CustomerID}
 	}

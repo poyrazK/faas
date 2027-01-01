@@ -139,4 +139,7 @@ func TestManagedPostgresFreeCreateIsNotInPlan(t *testing.T) {
 	if r.Code != http.StatusForbidden || !strings.Contains(r.Body.String(), "managed_postgres_not_in_plan") {
 		t.Fatalf("free create under shadow caps = %d %s, want a plan refusal", r.Code, r.Body)
 	}
+	if !strings.Contains(r.Body.String(), `"plan_upgrade":{"plan":"hobby","monthly_price_cents":1000,"currency":"usd"}`) {
+		t.Fatalf("free create = %s, want an offer of the lowest plan with Postgres", r.Body)
+	}
 }

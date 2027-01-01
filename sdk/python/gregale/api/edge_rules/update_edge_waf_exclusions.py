@@ -104,9 +104,9 @@ def sync_detailed(
     body: EdgeWAFExclusionsRequest,
     if_match: str | Unset = UNSET,
 ) -> Response[EdgeRuleResponse | Problem]:
-    """Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+    """Add or remove a kind=waf rule's exclusions.
 
-     Changes exclude_rule_ids and keeps the rest of
+     Changes exclude_rule_ids and exclude_fields and keeps the rest of
     the rule's action and its penalty, so silencing a false positive does
     not mean restating the whole action. Recorded as a new rule-set
     version like any PATCH.
@@ -114,8 +114,8 @@ def sync_detailed(
     Args:
         id (str):
         if_match (str | Unset):
-        body (EdgeWAFExclusionsRequest): CRS rule IDs to add to and remove from a kind=waf rule's
-            exclude_rule_ids.
+        body (EdgeWAFExclusionsRequest): CRS rule IDs and field exclusions to add to and remove
+            from a kind=waf rule's exclude_rule_ids and exclude_fields.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,9 +145,9 @@ def sync(
     body: EdgeWAFExclusionsRequest,
     if_match: str | Unset = UNSET,
 ) -> EdgeRuleResponse | Problem | None:
-    """Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+    """Add or remove a kind=waf rule's exclusions.
 
-     Changes exclude_rule_ids and keeps the rest of
+     Changes exclude_rule_ids and exclude_fields and keeps the rest of
     the rule's action and its penalty, so silencing a false positive does
     not mean restating the whole action. Recorded as a new rule-set
     version like any PATCH.
@@ -155,8 +155,8 @@ def sync(
     Args:
         id (str):
         if_match (str | Unset):
-        body (EdgeWAFExclusionsRequest): CRS rule IDs to add to and remove from a kind=waf rule's
-            exclude_rule_ids.
+        body (EdgeWAFExclusionsRequest): CRS rule IDs and field exclusions to add to and remove
+            from a kind=waf rule's exclude_rule_ids and exclude_fields.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,9 +181,9 @@ async def asyncio_detailed(
     body: EdgeWAFExclusionsRequest,
     if_match: str | Unset = UNSET,
 ) -> Response[EdgeRuleResponse | Problem]:
-    """Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+    """Add or remove a kind=waf rule's exclusions.
 
-     Changes exclude_rule_ids and keeps the rest of
+     Changes exclude_rule_ids and exclude_fields and keeps the rest of
     the rule's action and its penalty, so silencing a false positive does
     not mean restating the whole action. Recorded as a new rule-set
     version like any PATCH.
@@ -191,8 +191,8 @@ async def asyncio_detailed(
     Args:
         id (str):
         if_match (str | Unset):
-        body (EdgeWAFExclusionsRequest): CRS rule IDs to add to and remove from a kind=waf rule's
-            exclude_rule_ids.
+        body (EdgeWAFExclusionsRequest): CRS rule IDs and field exclusions to add to and remove
+            from a kind=waf rule's exclude_rule_ids and exclude_fields.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,9 +220,9 @@ async def asyncio(
     body: EdgeWAFExclusionsRequest,
     if_match: str | Unset = UNSET,
 ) -> EdgeRuleResponse | Problem | None:
-    """Add or remove CRS rule IDs on a kind=waf rule's exclusions.
+    """Add or remove a kind=waf rule's exclusions.
 
-     Changes exclude_rule_ids and keeps the rest of
+     Changes exclude_rule_ids and exclude_fields and keeps the rest of
     the rule's action and its penalty, so silencing a false positive does
     not mean restating the whole action. Recorded as a new rule-set
     version like any PATCH.
@@ -230,8 +230,8 @@ async def asyncio(
     Args:
         id (str):
         if_match (str | Unset):
-        body (EdgeWAFExclusionsRequest): CRS rule IDs to add to and remove from a kind=waf rule's
-            exclude_rule_ids.
+        body (EdgeWAFExclusionsRequest): CRS rule IDs and field exclusions to add to and remove
+            from a kind=waf rule's exclude_rule_ids and exclude_fields.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

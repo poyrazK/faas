@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,10 +29,14 @@ func TestOutboundRelayTarget(t *testing.T) {
 			"FAAS_VMMD_OUTBOUND_CLIENT_TLS_CERT_PATH": cert, "FAAS_VMMD_OUTBOUND_CLIENT_TLS_KEY_PATH": key, "FAAS_VMMD_OUTBOUND_CLIENT_TLS_CA_PATH": ca,
 		}, enabled: true},
 		{name: "tcp without port", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "tcp://outboundd.faas"}, wantErr: "tcp target"},
+		{name: "two gateways", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "unix:///run/faas/a.sock, unix:///run/faas/b.sock"}, enabled: true},
+		{name: "one gateway listed twice", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "unix:///run/faas/a.sock,unix:///run/faas/a.sock"}, wantErr: "listed twice"},
+		{name: "a second tcp gateway without client TLS", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "unix:///run/faas/a.sock,tcp://outboundd.faas:8096"}, wantErr: "requires vmmd outbound client mTLS"},
+		{name: "a trailing comma", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "unix:///run/faas/a.sock,"}, wantErr: "must start with"},
 		{name: "unknown scheme", env: map[string]string{"FAAS_VMMD_OUTBOUND_RELAY_TARGET": "http://outboundd.faas:8096"}, wantErr: "must start with"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dial, err := outboundRelayTarget(func(name string) string { return tc.env[name] })
+			dial, err := outboundRelayTarget(func(name string) string { return tc.env[name] }, slog.New(slog.DiscardHandler))
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tc.wantErr)
@@ -76,11 +81,11 @@ func TestOutboundRelayUnixTargetDialsTheSocket(t *testing.T) {
 			return "unix://" + path
 		}
 		return ""
-	})
+	}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := dial(context.Background())
+	conn, err := dial.Dial(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

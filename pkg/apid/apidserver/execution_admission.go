@@ -159,6 +159,9 @@ func (s *server) requireExecutionRequestFeatures(request api.CreateExecutionRequ
 	if request.Profile.Normalized() == api.ExecutionProfilePythonDataV1 && !s.executionPythonDataEnabled {
 		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Run profile unavailable", "the python-data-v1 profile is not enabled; use the standard profile")
 	}
+	if request.Network != nil && request.Network.Mode == api.ExecutionNetworkAllowlist && !s.executionNetworkAllowlistEnabled {
+		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Run network unavailable", "network mode allowlist is not enabled; use none")
+	}
 	if request.UsesExtendedExecution() && !s.executionV2Enabled {
 		return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Extended Runs unavailable", "new file and contract admissions are not enabled")
 	}

@@ -93,6 +93,15 @@ func TestSandboxToolSpendCapHoldsThenSettles(t *testing.T) {
 		t.Fatalf("claim = %+v, %v", c, err)
 	}
 	session := newSession()
+	// A step's delay keeps its fraction of a second.
+	c.State = api.SandboxToolCallRunning
+	if err := store.SaveSandboxToolCall(ctx, c, 700*time.Millisecond, false); err != nil {
+		t.Fatal(err)
+	}
+	var wait float64
+	if err := pool.QueryRow(ctx, "SELECT extract(epoch FROM next_at-updated_at)::float8 FROM sandbox_tool_calls WHERE id=$1", c.ID).Scan(&wait); err != nil || wait != 0.7 {
+		t.Fatalf("the next step is due in %v s, %v; want 0.7", wait, err)
+	}
 	c.State, c.Run.SessionID = api.SandboxToolCallRunning, session
 	if err := store.SaveSandboxToolCall(ctx, c, 0, false); err != nil {
 		t.Fatal(err)

@@ -53,7 +53,7 @@ func TestResolveDeploymentBuildsTheVersion(t *testing.T) {
 	if prob != nil || string(pins) != `{"triage":1}` {
 		t.Fatalf("pins %s, problem %+v", pins, prob)
 	}
-	if store.target != (agentstore.DeployTarget{AccountID: "acct", AppID: "app", Scope: "default"}) || store.maxAgents != api.AgentsPerAccount[api.PlanPro.PlanIndex()] {
+	if store.target != (agentstore.DeployTarget{AccountID: "acct", AppID: "app", Scope: "default", MaxOffers: api.AgentOffersPerAccount[api.PlanPro.PlanIndex()]}) || store.maxAgents != api.AgentsPerAccount[api.PlanPro.PlanIndex()] {
 		t.Fatalf("target %+v, max %d", store.target, store.maxAgents)
 	}
 	got := store.declared[0]
@@ -113,5 +113,96 @@ func TestResolveDeploymentProblems(t *testing.T) {
 		if prob == nil || prob.Status != tc.status || prob.Code != tc.code || !strings.Contains(prob.Detail, tc.detail) {
 			t.Errorf("%v: %+v", tc.err, prob)
 		}
+	}
+}
+
+// A file asks for kept workspaces as the API does: only once they are released.
+func TestResolveDeploymentKeepsWorkspaces(t *testing.T) {
+	store, on := &fakeStore{}, false
+	h := newHandler(store)
+	h.RunWorkspacesEnabled = func(state.Account) bool { return on }
+	m := manifestWithPrompt(t, "agents:\n  - { name: plain, harness: { preset: codex }, prompt: p.md, keep_workspace: true }\n")
+	acct := state.Account{ID: "acct", Plan: api.PlanPro}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentRunWorkspacesUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("kept before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil || !store.declared[0].Spec.KeepWorkspace {
+		t.Fatalf("problem %+v", prob)
+	}
+
+	h.RunCheckpointsEnabled = func(state.Account) bool { return on }
+	on = false
+	h.RunWorkspacesEnabled = func(state.Account) bool { return true }
+	m.Agents[0].Checkpoints = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentRunCheckpointsUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("checkpoints before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil || !store.declared[0].Spec.Checkpoints {
+		t.Fatalf("problem %+v", prob)
+	}
+}
+
+// adr: 20261222164500 — amendment 9: a file sells its agent, and the block is
+// checked before anything is stored.
+func TestResolveDeploymentOffer(t *testing.T) {
+	const sold = agentsYAML + "    offer: { title: Triage, price_usd: 0.50, trial_runs: 2 }\n"
+	store, asked := &fakeStore{}, api.AgentOfferRequest{}
+	h := newHandler(store)
+	resolve := func(yaml string) *api.Problem {
+		_, prob := h.ResolveDeployment(context.Background(), state.Account{ID: "acct", Plan: api.PlanPro}, agentstore.DeployTarget{AppID: "app"}, manifestWithPrompt(t, yaml))
+		return prob
+	}
+	if prob := resolve(sold); prob == nil || !strings.Contains(prob.Detail, "agents.triage.offer") || store.declared != nil {
+		t.Fatalf("an offer where none can be made: %+v", prob)
+	}
+	h.CheckOffer = func(_ context.Context, _ state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		asked = *deployed[agent]
+		return agentstore.OfferSpec{Title: agent + asked.Title}, nil
+	}
+	if prob := resolve(sold); prob != nil || *asked.Pricing.PriceMillicents != 50_000 || asked.TrialRuns != 2 || store.declared[0].Spec.Offer.Title != "triageTriage" {
+		t.Fatalf("%+v, asked %+v", prob, asked)
+	}
+	if prob := resolve(agentsYAML); prob != nil || store.declared[0].Spec.Offer != nil {
+		t.Fatalf("an agent that is not sold: %+v, %+v", prob, store.declared[0].Spec.Offer)
+	}
+	h.CheckOffer = func(context.Context, state.Account, string, map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		return agentstore.OfferSpec{}, api.ErrValidation("no")
+	}
+	store.declared = nil
+	if prob := resolve(sold); prob == nil || store.declared != nil {
+		t.Fatalf("a refused offer was stored: %+v", prob)
+	}
+}
+
+// adr: 20261231150500 §2 — a preset runs in the agent's own image, once every
+// agent node supports it.
+func TestResolveDeploymentPresetInOwnImage(t *testing.T) {
+	store, on := &fakeStore{}, false
+	h := newHandler(store)
+	h.EnvironmentsEnabled = func(state.Account) bool { return on }
+	m := manifestWithPrompt(t, "agents:\n  - { name: plain, harness: { build: agents/plain, preset: codex }, prompt: p.md }\n")
+	digest := strings.Repeat("a", 64)
+	if err := m.ResolveAgentBuilds(map[string]string{"agents/plain": digest}); err != nil {
+		t.Fatal(err)
+	}
+	acct := state.Account{ID: "acct", Plan: api.PlanPro}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob == nil || prob.Code != api.CodeAgentEnvironmentsUnavailable || !strings.Contains(prob.Detail, "agents.plain") {
+		t.Fatalf("before the release: %+v", prob)
+	}
+	on = true
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil {
+		t.Fatalf("problem %+v", prob)
+	}
+	if got := store.declared[0].Spec.Harness; got.Preset != "codex" || !strings.Contains(got.Image, digest) || len(got.Run) == 0 || got.Models["openai"] == "" {
+		t.Fatalf("harness %+v", got)
+	}
+
+	// An image with its own command needs no release.
+	on = false
+	m.Agents[0].Harness.Preset, m.Agents[0].Harness.Run = "", []string{"node", "agent.mjs"}
+	if _, prob := h.ResolveDeployment(t.Context(), acct, agentstore.DeployTarget{AppID: "app"}, m); prob != nil {
+		t.Fatalf("an image without a preset: %+v", prob)
 	}
 }

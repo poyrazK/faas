@@ -110,6 +110,9 @@ func (s *devLocalServer) serveFunctionCall(w http.ResponseWriter, r *http.Reques
 			s.serveWorkflowRuns(w, r, callerName, strings.TrimPrefix(strings.TrimPrefix(route, "v1/workflow-runs"), "/"))
 			return true
 		}
+		if s.serveFunctionMap(w, r, rest) {
+			return true
+		}
 		s.serveInvocationRead(w, r, rest)
 		return true
 	}
@@ -142,6 +145,16 @@ func (s *devLocalServer) serveFunctionCall(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return true
 	}
+	id := s.startSend(fn, callerName, r, body, onComplete)
+	w.Header().Set("content-type", "application/json")
+	w.Header().Set(api.InvocationIDHeader, id)
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(api.AsyncInvokeResponse{ID: id})
+	return true
+}
+
+// startSend runs one durable send in the background and returns its id.
+func (s *devLocalServer) startSend(fn *localFunction, callerName string, r *http.Request, body []byte, onComplete *localFunction) string {
 	id := uuid.NewString()
 	sent := httptest.NewRequest(r.Method, r.URL.RequestURI(), bytes.NewReader(body))
 	sent.Header = r.Header.Clone()
@@ -155,11 +168,7 @@ func (s *devLocalServer) serveFunctionCall(w http.ResponseWriter, r *http.Reques
 			s.deliverCompletion(onComplete, fn.Name, st)
 		}
 	}()
-	w.Header().Set("content-type", "application/json")
-	w.Header().Set(api.InvocationIDHeader, id)
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(api.AsyncInvokeResponse{ID: id})
-	return true
+	return id
 }
 
 // invokeCall runs a sibling call. A Go function has no in-language adapter,

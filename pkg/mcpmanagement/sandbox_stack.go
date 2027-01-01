@@ -29,7 +29,7 @@ func (m *management) startSandboxStack(ctx context.Context, a startSandboxStackA
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.StartSandboxStack(ctx, a.SandboxID, token, req)
+	out, err := m.edgeClient().StartSandboxStack(ctx, a.SandboxID, token, req)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -46,7 +46,7 @@ func (m *management) waitSandboxStack(ctx context.Context, a waitSandboxStackArg
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.WaitSandboxStack(ctx, a.SandboxID, token, a.WaitMillis)
+	out, err := m.edgeClient().WaitSandboxStack(ctx, a.SandboxID, token, a.WaitMillis)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
@@ -63,17 +63,17 @@ func (m *management) retrySandboxStack(ctx context.Context, a retrySandboxStackA
 	if err != nil {
 		return nil, err
 	}
-	out, err := m.client.RetrySandboxStack(ctx, a.SandboxID, token, a.SandboxStackRetryRequest)
+	out, err := m.edgeClient().RetrySandboxStack(ctx, a.SandboxID, token, a.SandboxStackRetryRequest)
 	return out, m.sandboxDataError(a.SandboxID, err)
 }
 
-func (m *management) stackAction(call func(context.Context, string, string) (api.SandboxStack, error)) func(context.Context, sandboxArgs) (any, error) {
+func (m *management) stackAction(call func(*api.Client, context.Context, string, string) (api.SandboxStack, error)) func(context.Context, sandboxArgs) (any, error) {
 	return func(ctx context.Context, a sandboxArgs) (any, error) {
 		token, err := m.sessionToken(ctx, a.SandboxID)
 		if err != nil {
 			return nil, err
 		}
-		out, err := call(ctx, a.SandboxID, token)
+		out, err := call(m.edgeClient(), ctx, a.SandboxID, token)
 		return out, m.sandboxDataError(a.SandboxID, err)
 	}
 }

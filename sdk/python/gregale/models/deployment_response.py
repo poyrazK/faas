@@ -50,6 +50,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.app_release_review import AppReleaseReview
     from ..models.build_plan import BuildPlan
+    from ..models.canary_audience_request import CanaryAudienceRequest
     from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.database_switch import DatabaseSwitch
     from ..models.deployment_cache_preflight import DeploymentCachePreflight
@@ -100,6 +101,7 @@ class DeploymentResponse:
     kind: str
     status: str
     created_at: datetime.datetime
+    task_rollouts_enabled: bool | Unset = UNSET
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     """Retained-event evidence and the gate decision for a production promotion."""
     canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
@@ -288,7 +290,10 @@ class DeploymentResponse:
     Action ${{ github.event.pull_request.number }}). NULL for push-to-main with no inferred PR."""
     canary_preset: DeploymentResponseCanaryPreset | Unset = UNSET
     """Canary preset used by the deployment's progressive rollout. `none` preserves the default 100% deployment
-    path."""
+    path; `custom` is a ladder given in the request, or one that starts with a customer stage."""
+    canary_audience: CanaryAudienceRequest | Unset = UNSET
+    """A customer stage: only these customers get the new release first, then the canary continues to everyone.
+    Preview."""
     canary_step: int | Unset = UNSET
     """Current zero-based canary ladder step."""
     canary_total_steps: int | Unset = UNSET
@@ -344,6 +349,8 @@ class DeploymentResponse:
         status = self.status
 
         created_at = self.created_at.isoformat()
+
+        task_rollouts_enabled = self.task_rollouts_enabled
 
         event_loss_promotion: dict[str, Any] | Unset = UNSET
         if not isinstance(self.event_loss_promotion, Unset):
@@ -651,6 +658,10 @@ class DeploymentResponse:
         if not isinstance(self.canary_preset, Unset):
             canary_preset = self.canary_preset
 
+        canary_audience: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.canary_audience, Unset):
+            canary_audience = self.canary_audience.to_dict()
+
         canary_step = self.canary_step
 
         canary_total_steps = self.canary_total_steps
@@ -729,6 +740,8 @@ class DeploymentResponse:
                 "created_at": created_at,
             }
         )
+        if task_rollouts_enabled is not UNSET:
+            field_dict["task_rollouts_enabled"] = task_rollouts_enabled
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
         if canary_cache_preflight is not UNSET:
@@ -851,6 +864,8 @@ class DeploymentResponse:
             field_dict["pr_number"] = pr_number
         if canary_preset is not UNSET:
             field_dict["canary_preset"] = canary_preset
+        if canary_audience is not UNSET:
+            field_dict["canary_audience"] = canary_audience
         if canary_step is not UNSET:
             field_dict["canary_step"] = canary_step
         if canary_total_steps is not UNSET:
@@ -886,6 +901,7 @@ class DeploymentResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.app_release_review import AppReleaseReview
         from ..models.build_plan import BuildPlan
+        from ..models.canary_audience_request import CanaryAudienceRequest
         from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.database_switch import DatabaseSwitch
         from ..models.deployment_cache_preflight import DeploymentCachePreflight
@@ -928,6 +944,8 @@ class DeploymentResponse:
         status = d.pop("status")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        task_rollouts_enabled = d.pop("task_rollouts_enabled", UNSET)
 
         _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
         event_loss_promotion: EventLossPromotionReport | Unset
@@ -1478,6 +1496,13 @@ class DeploymentResponse:
         else:
             canary_preset = check_deployment_response_canary_preset(_canary_preset)
 
+        _canary_audience = d.pop("canary_audience", UNSET)
+        canary_audience: CanaryAudienceRequest | Unset
+        if isinstance(_canary_audience, Unset):
+            canary_audience = UNSET
+        else:
+            canary_audience = CanaryAudienceRequest.from_dict(_canary_audience)
+
         canary_step = d.pop("canary_step", UNSET)
 
         canary_total_steps = d.pop("canary_total_steps", UNSET)
@@ -1608,6 +1633,7 @@ class DeploymentResponse:
             kind=kind,
             status=status,
             created_at=created_at,
+            task_rollouts_enabled=task_rollouts_enabled,
             event_loss_promotion=event_loss_promotion,
             canary_cache_preflight=canary_cache_preflight,
             canary_cache_preparation=canary_cache_preparation,
@@ -1669,6 +1695,7 @@ class DeploymentResponse:
             deployed_by=deployed_by,
             pr_number=pr_number,
             canary_preset=canary_preset,
+            canary_audience=canary_audience,
             canary_step=canary_step,
             canary_total_steps=canary_total_steps,
             canary_step_started_at=canary_step_started_at,

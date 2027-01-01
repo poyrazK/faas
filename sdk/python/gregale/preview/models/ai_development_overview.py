@@ -19,7 +19,7 @@ T = TypeVar("T", bound="AIDevelopmentOverview")
 
 @_attrs_define
 class AIDevelopmentOverview:
-    """An app's scoped development usage and the account's pilot totals."""
+    """An app's development credentials, their usage and recent calls."""
 
     tokens: list[AIDevelopmentToken]
     calls: list[AIDevelopmentCall]

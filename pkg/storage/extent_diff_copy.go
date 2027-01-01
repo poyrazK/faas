@@ -15,6 +15,37 @@ func cloneFile(dst, src string) (cloned bool, err error) {
 		return false, fmt.Errorf("storage: clone %s: %w", src, err)
 	}
 	defer func() { _ = in.Close() }()
+	return cloneOpenFile(dst, in)
+}
+
+// ReflinkFile makes dst, which it replaces, a copy-on-write clone of src. It
+// never copies: ErrBlockSharingUnsupported says the filesystem cannot clone,
+// and any other error that this clone failed.
+func ReflinkFile(dst, src string) (err error) {
+	in, err := os.Open(src) //nolint:forbidigo // a node-owned volume path the caller resolved.
+	if err != nil {
+		return fmt.Errorf("storage: reflink %s: %w", src, err)
+	}
+	defer func() { _ = in.Close() }()
+	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("storage: reflink %s: %w", dst, err)
+	}
+	out, err := os.OpenFile(dst, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:forbidigo // see above.
+	if err != nil {
+		return fmt.Errorf("storage: reflink %s: %w", dst, err)
+	}
+	defer func() {
+		err = errors.Join(err, out.Close())
+		if err != nil {
+			_ = os.Remove(dst)
+		}
+	}()
+	return ficloneFile(out, in)
+}
+
+// cloneOpenFile is cloneFile for a source the caller has open.
+func cloneOpenFile(dst string, in *os.File) (cloned bool, err error) {
+	src := in.Name()
 	info, err := in.Stat()
 	if err != nil {
 		return false, fmt.Errorf("storage: clone %s: %w", src, err)

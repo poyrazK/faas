@@ -83,6 +83,8 @@ type SandboxPipelineCapacity struct {
 	ConcurrentLimit      int    `json:"concurrent_limit"`
 	Queued               int    `json:"queued"`
 	QueueLimit           int    `json:"queue_limit"`
+	MemoryMB             int    `json:"memory_mb,omitempty"`
+	MemoryLimitMB        int    `json:"memory_limit_mb,omitempty"`
 	WaitingStages        int    `json:"waiting_stages"`
 	Pressure             string `json:"pressure"`
 	EstimatedWaitSeconds *int64 `json:"estimated_wait_seconds,omitempty"`

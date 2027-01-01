@@ -333,6 +333,30 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261224104108 service marketplace; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/market/queries.sql"
+    schema: "pkg/state/market/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/market/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
+  # ADR-20261223163000 web agents' live settings; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/webagents/queries.sql"
+    schema: "pkg/state/webagents/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/webagents/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261019102108 Data API usage; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/dataapiusage/queries.sql"
@@ -380,6 +404,7 @@ sql:
       - "pkg/state/audit_anchor_queries.sql"
       - "pkg/state/audit_outbox_delivery_queries.sql"
       - "pkg/state/storage_object_deletion_queries.sql"
+      - "pkg/state/shared_image_queries.sql"
       - "pkg/state/stored_workflow_live_queries.sql"
       - "pkg/state/billing_run_product_queries.sql"
       - "pkg/state/binding_verification_run_queries.sql"
@@ -461,8 +486,13 @@ sql:
       - "pkg/state/issue_frequency_alert_queries.sql"
       - "pkg/state/issue_lifecycle_alert_queries.sql"
       - "pkg/state/customer_360_queries.sql"
+      - "pkg/state/agent_charge_queries.sql"
+      - "pkg/state/agent_seller_page_queries.sql"
+      - "pkg/state/agent_customer_webhook_queries.sql"
       - "pkg/state/customer_margin_queries.sql"
       - "pkg/state/platform_tenant_health_queries.sql"
+      - "pkg/state/platform_tenant_refusal_queries.sql"
+      - "pkg/state/customer_outreach_queries.sql"
       - "pkg/state/platform_tenant_feature_queries.sql"
       - "pkg/state/flag_tenant_plan_queries.sql"
       - "pkg/state/outbound_ai_customer_queries.sql"
@@ -485,6 +515,7 @@ sql:
       - "pkg/state/agent_activity_queries.sql"
       - "pkg/state/agent_guardrail_queries.sql"
       - "pkg/state/agent_budget_queries.sql"
+      - "pkg/state/agent_plan_mandate_queries.sql"
       - "pkg/state/agent_undo_queries.sql"
       - "pkg/state/key_project_limit_queries.sql"
       - "pkg/state/keyed_replay_queries.sql"
@@ -602,6 +633,12 @@ sql:
       - "pkg/state/release_database_switch_queries.sql"
       - "pkg/state/release_freeze_queries.sql"
       - "pkg/state/release_gate_queries.sql"
+      - "pkg/state/release_notes_queries.sql"
+      - "pkg/state/visual_check_queries.sql"
+      - "pkg/state/release_notes_delivery_queries.sql"
+      - "pkg/state/migration_check_queries.sql"
+      - "pkg/state/old_tab_queries.sql"
+      - "pkg/state/release_report_queries.sql"
       - "pkg/state/release_review_queries.sql"
       - "pkg/state/request_analytics_rollup_queries.sql"
       - "pkg/state/canary_impact_queries.sql"
@@ -631,6 +668,7 @@ sql:
       - "pkg/state/custom_metric_queries.sql"
       - "pkg/state/log_drain_analytics_queries.sql"
       - "pkg/state/trigger_metrics_queries.sql"
+      - "pkg/state/trigger_record_state_queries.sql"
       - "pkg/state/work_admission_queries.sql"
       - "pkg/state/worker_recovery_queries.sql"
       - "pkg/state/workload_oom_queries.sql"
@@ -866,6 +904,16 @@ sql:
       go:
         package: sqlc
         out: pkg/state/signupfacts/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/state/docsfeedback/queries.sql
+    schema: pkg/state/docsfeedback/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/docsfeedback/sqlc
         sql_package: pgx/v5
         emit_methods_with_db_argument: true
         omit_unused_structs: true

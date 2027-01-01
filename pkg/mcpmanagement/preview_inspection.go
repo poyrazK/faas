@@ -14,7 +14,7 @@ const previewInspectionTool = "gregale_inspect_preview"
 type previewInspectionArgs struct {
 	App          string `json:"app,omitempty" jsonschema:"Root app slug"`
 	PRNumber     int    `json:"pr_number,omitempty"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"UUID"`
+	DeploymentID string `json:"deployment_id,omitempty"`
 	Method       string `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
 	Path         string `json:"path,omitempty" jsonschema:"Required for dashboard URL"`
 	Workload     string `json:"workload,omitempty" jsonschema:"Default root"`

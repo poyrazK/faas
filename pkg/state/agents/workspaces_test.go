@@ -53,8 +53,11 @@ func TestContinueRun(t *testing.T) {
 			t.Fatalf("reserved without the lease: %v", err)
 		}
 		if w.Reason == "" {
-			if err := s.ReserveWorkspace(ctx, account, claim.RunID, lease, "k/"+claim.RunID); err != nil {
-				t.Fatal(err)
+			// A lost attempt may have saved its files in the other form.
+			for _, key := range []string{"lost/" + claim.RunID, "k/" + claim.RunID} {
+				if err := s.ReserveWorkspace(ctx, account, claim.RunID, lease, key); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if err := s.FinishRun(ctx, account, claim.RunID, lease, agents.Finish{State: agents.StateFailed, Workspace: w}); err != nil {
@@ -113,7 +116,7 @@ func TestContinueRun(t *testing.T) {
 		t.Errorf("continued an expired run: %v", err)
 	}
 	claim := finish(&agents.SavedWorkspace{Reason: "too_large"})
-	if c := claim.Continue; c == nil || *c != (agents.Continuation{FromRunID: run.ID, Key: "k/" + run.ID, SHA256: digest, Bytes: 42, Session: true}) {
+	if c := claim.Continue; c == nil || *c != (agents.Continuation{FromRunID: run.ID, FromUnsuccessful: true, Key: "k/" + run.ID, SHA256: digest, Bytes: 42, Session: true}) {
 		t.Fatalf("claimed continuation %+v", c)
 	}
 	if got, err := s.Run(ctx, account, second.ID); err != nil || got.Workspace == nil || got.Workspace.Kept || got.Workspace.Reason != "too_large" {
@@ -124,7 +127,7 @@ func TestContinueRun(t *testing.T) {
 		t.Errorf("continued a run without a workspace: %v", err)
 	}
 	due, err := s.ExpiredWorkspaces(ctx)
-	if err != nil || len(due) != 1 || due[0] != (agents.ExpiredWorkspace{RunID: run.ID, Key: "k/" + run.ID}) {
+	if err != nil || len(due) != 1 || due[0] != (agents.ExpiredWorkspace{RunID: run.ID, AccountID: account, Key: "k/" + run.ID}) {
 		t.Fatalf("due %+v %v", due, err)
 	}
 	if err := s.DeleteWorkspace(ctx, run.ID); err != nil {
@@ -200,5 +203,93 @@ func TestContinueRunCheckoutAndSession(t *testing.T) {
 			t.Errorf("run %d: workspace %+v, want session %v: %v", i, got.Workspace, want, err)
 		}
 		from = run.ID
+	}
+}
+
+// adr: 20261225190000 — a follow-up goes on from the last run of the same
+// version about the same pull request and commit, and otherwise starts afresh.
+func TestFollowUpRun(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := t.Context()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account, prompt, commit := uuid.NewString(), "fix the second point too", strings.Repeat("a", 40)
+	exec(`INSERT INTO accounts (id, plan) VALUES ($1, 'hobby')`, account)
+	exec(`INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 7)`, account)
+	version := spec()
+	version.KeepWorkspace = true
+	if _, _, err := s.CreateAgent(ctx, account, "triage", "", version, 10); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(number int64, commit string) agents.Run {
+		t.Helper()
+		return admit(t, s, agents.Admission{AccountID: account, Agent: "triage", Trigger: "workflow", Limits: roomy, Prompt: &prompt, FollowUp: true,
+			Inputs: json.RawMessage(`{"n":1}`), GitHub: &agents.GitHubTarget{Repository: "Acme/App", Number: number}, Checkout: &agents.Checkout{Repository: "Acme/App", Commit: commit}})
+	}
+	from := func(run agents.Run) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx, `SELECT coalesce((SELECT from_run_id::text FROM agent_run_continuations WHERE run_id=$1),'')`, run.ID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	finish := func(run agents.Run) {
+		t.Helper()
+		lease := uuid.NewString()
+		exec(`UPDATE agent_runs SET state='starting', lease_token=$2, lease_expires_at=now()+interval '1 minute', started_at=now() WHERE id=$1`, run.ID, lease)
+		if err := s.MarkRunning(ctx, run.ID, lease, "agents-1", "agent-"+run.ID, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReserveWorkspace(ctx, account, run.ID, lease, "k/"+run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, account, run.ID, lease, agents.Finish{State: agents.StateSucceeded, DeliveriesOff: true,
+			Workspace: &agents.SavedWorkspace{SHA256: strings.Repeat("ab", 32), Bytes: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := ask(7, commit)
+	if got := from(first); got != "" {
+		t.Fatalf("the first run continues %s", got)
+	}
+	if got := from(ask(7, commit)); got != "" {
+		t.Fatalf("continued %s, which has not finished", got)
+	}
+	finish(first)
+	second := ask(7, commit)
+	if got := from(second); got != first.ID {
+		t.Fatalf("follow-up continues %q, want %s", got, first.ID)
+	}
+	if second.Checkout == nil || second.Checkout.InstallationID != 7 || second.GitHub == nil || string(second.Inputs) == "" {
+		t.Fatalf("follow-up %+v", second)
+	}
+	finish(second)
+	if got := from(ask(7, commit)); got != second.ID {
+		t.Fatalf("follow-up continues %q, want the newest %s", got, second.ID)
+	}
+	// adr: 20261229103500 §4 — a run of a mission's task did other work.
+	exec(`BEGIN; SET LOCAL session_replication_role = replica;
+	 INSERT INTO agent_mission_task_claims (mission_id, number, claim_number, participant_id, participant, claimed_at, run_id, run_budget_millicents)
+	 VALUES (gen_random_uuid(), 1, 1, gen_random_uuid(), 'triage', now(), '` + second.ID + `', 1); COMMIT`)
+	if got := from(ask(7, commit)); got != first.ID {
+		t.Fatalf("follow-up continues %q, want %s, not the mission task's run", got, first.ID)
+	}
+	for name, run := range map[string]agents.Run{"another pull request": ask(8, commit), "new commits": ask(7, strings.Repeat("b", 40))} {
+		if got := from(run); got != "" {
+			t.Errorf("%s: continues %s", name, got)
+		}
+	}
+	version.PromptTemplate += " Be brief."
+	if _, _, err := s.AddVersion(ctx, account, "triage", version, 10); err != nil {
+		t.Fatal(err)
+	}
+	if got := from(ask(7, commit)); got != "" {
+		t.Errorf("a new version continues a run of the old one: %s", got)
 	}
 }

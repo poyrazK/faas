@@ -24,25 +24,38 @@ func sandboxLayerBytes(plan api.Plan, volume string) int64 {
 	return int64(api.SandboxWorkspaceMaxMB[plan.PlanIndex()]) << 20
 }
 
-// ErrSandboxDiskLow refuses a sandbox session whose drive1 would be extended
-// on a filesystem below the operator's free-disk floor
+// ErrSandboxDiskLow refuses a sandbox session, agent run or code run whose drive1
+// would be extended on a filesystem below the operator's free-disk floor
 // (sandbox_node_min_free_disk_gb); vmmd answers it as a capacity refusal so
 // schedd tries again.
 var ErrSandboxDiskLow = errors.New("fcvm: the node's sandbox disk is below its free-space floor")
 
 // sandboxDiskFloor holds sandbox_node_min_free_disk_gb in bytes. Its zero
 // value is the default floor, so a vmmd that never read the setting still
-// keeps it.
+// keeps it. Whatever live code runs may still write comes on top.
 type sandboxDiskFloor struct {
 	set   atomic.Bool
 	value atomic.Int64
+	// reserved is the disk promised to live code runs, which their sparse
+	// drives do not take from the filesystem until they write (run_disk.go).
+	reserved func() int64
+	// volumes is what live sessions may still write to their volumes
+	// (CountVolumeDisk).
+	volumes func() int64
 }
 
 func (f *sandboxDiskFloor) bytes() int64 {
-	if !f.set.Load() {
-		return int64(api.SandboxNodeMinFreeDiskGBDefault) << 30
+	floor := int64(api.SandboxNodeMinFreeDiskGBDefault) << 30
+	if f.set.Load() {
+		floor = f.value.Load()
 	}
-	return f.value.Load()
+	if floor > 0 && f.reserved != nil {
+		floor += f.reserved()
+	}
+	if floor > 0 && f.volumes != nil {
+		floor += f.volumes()
+	}
+	return floor
 }
 
 // SandboxMinFreeDiskBytes is sandbox_node_min_free_disk_gb in bytes (0: no
@@ -78,6 +91,26 @@ func growStagedDrive(root, name string, size, minFree int64) (bool, error) {
 		return false, fmt.Errorf("vmm: grow %s to %d bytes: %w", name, size, err)
 	}
 	return grown, nil
+}
+
+// errRunDiskOutdated means an agent preset or a code run template holds a
+// smaller disk than runs now get. The run cold boots.
+var errRunDiskOutdated = errors.New("fcvm: the snapshot was captured with a smaller run disk")
+
+// checkRestoredRunDisk checks an agent or code run's staged drive1 before its
+// snapshot loads (ADR-20261027090010 amendment 3, ADR-171 amendment 15). A capture holds the drive
+// at full size, so one that staging had to grow is outdated: the restored
+// guest would not see the added space. A full-size drive never met
+// growStagedDrive's free-disk floor, so it does here.
+func checkRestoredRunDisk(root string, grown bool, minFree int64) error {
+	if grown {
+		return errRunDiskOutdated
+	}
+	err := checkDiskBackedFloor(filepath.Join(root, layerImageName), minFree)
+	if err != nil && !errors.Is(err, ErrSandboxDiskLow) {
+		return fmt.Errorf("free space under %s: %w", layerImageName, err)
+	}
+	return err
 }
 
 // sandboxLayerRescanner has Firecracker re-read a running VM's drive1 size,

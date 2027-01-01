@@ -23,6 +23,10 @@ type requestTimeseriesView struct {
 	SeriesScope        string               `json:"series_scope"`
 	Route              string               `json:"route,omitempty"`
 	Method             string               `json:"method,omitempty"`
+	StatusFilter       string               `json:"status_filter,omitempty"`
+	Country            string               `json:"country,omitempty"`
+	ConsumerID         string               `json:"consumer_id,omitempty"`
+	UnlistedRequests   int64                `json:"unlisted_requests,omitempty"`
 	Status             string               `json:"status"`
 	Since              string               `json:"since"`
 	From               string               `json:"from"`
@@ -61,13 +65,17 @@ func analyticsTimeseriesGrid(n api.RequestAnalyticsTimeseriesResponse) (from, un
 }
 
 func projectRequestTimeseries(slug, appID string, n api.RequestAnalyticsTimeseriesResponse, limit int) (requestTimeseriesView, error) {
-	v := requestTimeseriesView{App: slug, AppID: appID, Scope: "app_wide", SeriesScope: "app_wide", Route: n.Route, Method: n.Method,
+	v := requestTimeseriesView{App: slug, AppID: appID, Scope: "app_wide", SeriesScope: "app_wide", Route: n.Route, Method: n.Method, StatusFilter: n.Status, Country: n.Country, ConsumerID: n.ConsumerID, UnlistedRequests: n.UnlistedRequests,
 		Status: "no_retained_requests", Since: n.Since, From: n.From, Until: n.Until, AsOf: n.AsOf, WindowClamped: n.WindowClamped, Bucket: n.Bucket,
 		Points: []analyticsPointView{}, NativePointCount: len(n.Points), PointsTruncated: len(n.Points) > limit, Order: "oldest_first",
 		SourceCompleteness: analyticsSourceCompleteness(n.TelemetryComplete), TelemetryGaps: n.TelemetryGaps, Freshness: "unknown", Basis: "retained_requests_weighted_by_collapse_count", ErrorBasis: "http_status_gte_400",
-		Limitations: "Native UTC hourly grid, validated before prefix projection. Status describes all native points, including omitted buckets. Zero-filled buckets mean no retained requests, not zero incoming traffic, complete capture or health. Positive-count zero latency is observed; missing latency is omitted. Partial hours cover only window_from/window_until; do not compare their counts as full-hour rates. PostgreSQL microsecond precision can yield no buckets for a sub-microsecond window. Later points omitted by the output limit are not zero traffic. Counts/latency ranks use collapsed request weights, not independent samples. Errors include HTTP 4xx and 5xx. Do not average/sum percentiles or infer deployment causality, statistical significance or guest execution/CPU/memory data. Native plan/retention limits apply. Overview, trends and discovery are independent, not an atomic snapshot; discovery has neither method filtering nor historical until. No grouped dimensions/consumer identities, raw requests, spans, SQL, headers, bodies, costs or deployment payloads are exposed. No request examples are fetched and diagnostic consent grants no other environment/log/write access."}
+		Limitations: "Native UTC hourly grid, validated before prefix projection. Status describes all native points, including omitted buckets. Zero-filled buckets mean no retained requests, not zero incoming traffic, complete capture or health. Positive-count zero latency is observed; missing latency is omitted. Partial hours cover only window_from/window_until; do not compare their counts as full-hour rates. PostgreSQL microsecond precision can yield no buckets for a sub-microsecond window. Later points omitted by the output limit are not zero traffic. Counts/latency ranks use collapsed request weights, not independent samples. Errors include HTTP 4xx and 5xx. Do not average/sum percentiles or infer deployment causality, statistical significance or guest execution/CPU/memory data. Native plan/retention limits apply. Overview, trends and discovery are independent, not an atomic snapshot; discovery has neither method filtering nor historical until. No grouped dimensions, consumer names, raw requests, spans, SQL, headers, bodies, costs or deployment payloads are exposed. No request examples are fetched and diagnostic consent grants no other environment/log/write access."}
 	if n.Route != "" {
 		v.SeriesScope = "route_method"
+	} else if n.Country != "" {
+		v.SeriesScope = "country"
+	} else if n.ConsumerID != "" {
+		v.SeriesScope = "consumer"
 	}
 	from, until, first, count, err := analyticsTimeseriesGrid(n)
 	if err != nil {

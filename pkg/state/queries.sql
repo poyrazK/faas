@@ -3301,10 +3301,9 @@ WHERE account_id = $1
 -- data_upstreams_dedupe_uniq on (app_id, scope,
 -- deployment_scope, kind, host, port) per ADR-098 amendment
 -- (issue #954 / 00281_data_upstreams_deployment_scope.sql).
--- On conflict: bump last_seen_at; refresh last_rtt_ms /
--- last_probed_at / declared_region / deployment_scope
--- from EXCLUDED so a re-classification re-stamps the
--- deployment overlay on the latest observation. id is
+-- On conflict: bump last_seen_at and keep a known
+-- declared_region. last_rtt_ms / last_probed_at belong to
+-- meterd's probe loop, so naming an upstream again keeps them. id is
 -- caller-supplied (uuidv7) so the row identity is stable
 -- across the dedupe-merge.
 INSERT INTO data_upstreams (
@@ -3320,10 +3319,7 @@ INSERT INTO data_upstreams (
 )
 ON CONFLICT (app_id, scope, deployment_scope, kind, host, port) DO UPDATE SET
     source          = EXCLUDED.source,
-    declared_region = EXCLUDED.declared_region,
-    last_rtt_ms     = EXCLUDED.last_rtt_ms,
-    last_probed_at  = EXCLUDED.last_probed_at,
-    deployment_scope = EXCLUDED.deployment_scope,
+    declared_region = COALESCE(EXCLUDED.declared_region, data_upstreams.declared_region),
     last_seen_at    = now()
 RETURNING id;
 
@@ -3350,11 +3346,14 @@ RETURNING id;
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE app_id = sqlc.arg('app_id')::uuid
   AND (sqlc.arg('cursor_deployment_scope')::text IS NULL OR sqlc.arg('cursor_deployment_scope')::text = ''
        OR deployment_scope = sqlc.arg('cursor_deployment_scope')::text)
+  AND (sqlc.arg('cursor_scope')::text = '' OR scope = sqlc.arg('cursor_scope')::text)
   AND (sqlc.arg('cursor_created_at')::timestamptz IS NULL
        OR (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz,
                               sqlc.arg('cursor_id')::uuid))
@@ -3370,7 +3369,9 @@ LIMIT sqlc.arg('page_limit')::int;
 SELECT
     id, account_id, app_id, source, scope, deployment_scope, kind, host, port,
     host_redacted_hash, coalesce(declared_region, ''),
-    last_rtt_ms, last_probed_at, last_seen_at, created_at
+    last_rtt_ms, last_probed_at, last_seen_at, created_at,
+    circuit_breaker_enabled, circuit_breaker_failure_threshold,
+    circuit_breaker_min_samples, circuit_breaker_open_seconds
 FROM data_upstreams
 WHERE id = $1;
 
@@ -3394,11 +3395,41 @@ DELETE FROM data_upstreams WHERE id = $1;
 -- partitions wholesale.
 INSERT INTO data_upstream_probes (
     id, host_redacted_hash, region, kind, sampled_at, rtt_ms,
-    ok, error_class, probe_node
+    ok, error_class, probe_node, port
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9
+    $7, $8, $9, $10
 );
+
+-- name: StampDataUpstreamProbeSuccess :exec
+-- The last successful sample, kept on every upstream row naming the target.
+-- An upstream that never had one is not reachable from the prober (a database
+-- that only accepts the app's address, say), so its failures prove nothing
+-- and never open a circuit.
+UPDATE data_upstreams
+SET last_rtt_ms = sqlc.arg('rtt_ms')::integer, last_probed_at = sqlc.arg('sampled_at')::timestamptz
+WHERE host_redacted_hash = sqlc.arg('host_redacted_hash') AND port = sqlc.arg('port')
+  AND (last_probed_at IS NULL OR last_probed_at < sqlc.arg('sampled_at')::timestamptz);
+
+-- name: LockAppForDataUpstreams :one
+-- Serializes the per-app upstream and breaker counts with the write that
+-- follows them.
+SELECT id FROM apps WHERE id = $1 AND account_id = $2 FOR NO KEY UPDATE;
+
+-- name: CountOtherDataUpstreams :one
+-- The rows an insert would join. Zero when it replaces one: that adds nothing,
+-- also for an app over the cap after a downgrade.
+SELECT count(*)::integer FROM data_upstreams
+WHERE data_upstreams.app_id = sqlc.arg('app_id')
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.app_id = sqlc.arg('app_id')
+      AND same.scope = sqlc.arg('scope')::text AND same.deployment_scope = sqlc.arg('deployment_scope')::text
+      AND same.kind = sqlc.arg('kind')::text AND same.host = sqlc.arg('host')::text AND same.port = sqlc.arg('port')::integer);
+
+-- name: CountOtherEnabledEgressCircuitBreakers :one
+-- The breakers one more would join. Zero when this one is already on.
+SELECT count(*)::integer FROM data_upstreams
+WHERE data_upstreams.app_id = $1 AND data_upstreams.circuit_breaker_enabled
+  AND NOT EXISTS (SELECT 1 FROM data_upstreams same WHERE same.id = $2 AND same.circuit_breaker_enabled);
 
 -- name: ListDataUpstreamProbesByHostRegion :many
 -- schedd's wake-side read path (PR-B/C). Returns the
@@ -3421,16 +3452,8 @@ ORDER BY sampled_at DESC
 LIMIT $4;
 
 -- name: PruneDataUpstreamProbesOlderThan :exec
--- Retention purge. The meterd cron calls this
--- hourly with `cutoff = now() - interval '30 days'`
--- (matches the §12 prom_retention_days:15 floor +
--- a 2× safety margin). The partition pruning on
--- sampled_at makes this O(affected partitions),
--- not O(table size). The PR-C partition creator
--- DROPs whole partitions for ranges entirely older
--- than cutoff; this query handles the partial-
--- partition tail (rows in the default partition or
--- the current month that are older than cutoff).
+-- Retention purge, hourly from meterd (api.UpstreamProbeRetention). Samples
+-- all live in the default partition: meterd's login has no DDL to add others.
 DELETE FROM data_upstream_probes WHERE sampled_at < $1;
 
 -- Issue #757 / ADR-0NN — Trigger primitive (event-source mappings).
@@ -5046,6 +5069,7 @@ WITH filtered AS (
             WHEN 'referrer_host' THEN referrer_host
             WHEN 'ua_family' THEN ua_family
             WHEN 'status' THEN status::text
+            WHEN 'status_class' THEN (status / 100)::text || 'xx'
             WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
             ELSE route
         END::text AS dimension,
@@ -5440,6 +5464,7 @@ WITH buckets AS (
                WHEN 'referrer_host' THEN referrer_host
                WHEN 'ua_family' THEN ua_family
                WHEN 'status' THEN status::text
+               WHEN 'status_class' THEN (status / 100)::text || 'xx'
                WHEN 'consumer_id' THEN COALESCE(consumer_id::text, '__anonymous__')
                ELSE route
            END::text AS dimension,
@@ -7418,6 +7443,9 @@ FOR NO KEY UPDATE;
 SELECT count(*) FROM object_storage_s3_credentials
 WHERE bucket_id=$1 AND status='active' AND rotation_parent_id IS NULL AND url_request IS NULL;
 
+-- name: ObjectBucketScope :one
+SELECT scope FROM object_buckets WHERE id=$1;
+
 -- name: ObjectS3BindingLockApp :one
 SELECT a.id FROM apps a JOIN object_buckets b ON b.app_id=a.id
 WHERE a.id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid
@@ -7597,6 +7625,12 @@ SELECT count(*) FROM executions
 WHERE account_id = sqlc.arg(account_id)
   AND status IN ('queued', 'restoring', 'running');
 
+-- name: ExecutionCountSince :one
+-- ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+SELECT count(*) FROM executions
+WHERE account_id = sqlc.arg(account_id)
+  AND created_at > sqlc.arg(since)::timestamptz;
+
 -- name: ExecutionCountExtendedActive :one
 SELECT count(*) FROM executions WHERE account_id = sqlc.arg(account_id)
 AND execution_class = 'extended' AND status IN ('queued', 'restoring', 'running');
@@ -7606,14 +7640,15 @@ INSERT INTO executions (
   account_id, runtime, profile, execution_class, status, network_mode, timeout_ms, memory_mb,
   cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max,
   source_bytes, input_bytes, deadline_at, created_at, updated_at, runs_principal_id,
-  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest
+  workflow_id, step_label, max_artifact_bytes, input_file_bytes, environment_id, runtime_image_digest, network_allow
 ) VALUES (
   sqlc.arg(account_id), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(execution_class), 'queued', sqlc.arg(network_mode),
   sqlc.arg(timeout_ms), sqlc.arg(memory_mb), sqlc.arg(cpu_millicores),
   sqlc.arg(ephemeral_disk_mb), sqlc.arg(max_output_bytes), sqlc.arg(pids_max),
   sqlc.arg(source_bytes), sqlc.arg(input_bytes), sqlc.arg(deadline_at),
   sqlc.arg(admitted_at), sqlc.arg(admitted_at), sqlc.narg(runs_principal_id)::uuid,
-  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid)
+  sqlc.narg(workflow_id), sqlc.narg(step_label), sqlc.narg(max_artifact_bytes)::bigint, sqlc.narg(input_file_bytes)::bigint, sqlc.narg(environment_id)::uuid, (SELECT 'sha256:' || image_digest FROM execution_environments WHERE id=sqlc.narg(environment_id)::uuid),
+  sqlc.arg(network_allow)::text[]
 )
 RETURNING *;
 
@@ -7767,6 +7802,25 @@ WHERE executions.status = 'queued'
   AND executions.created_at <= sqlc.arg(at)::timestamptz
   AND executions.deadline_at > sqlc.arg(at)::timestamptz
   AND (sqlc.narg(after_account_id)::uuid IS NULL OR executions.account_id > sqlc.narg(after_account_id)::uuid)
+  -- ADR-20261224120000: a Free account is offered only while no paid standard
+  -- Run waits and Free holds fewer than its share of the fleet's slots.
+  AND (
+    NOT EXISTS (SELECT 1 FROM accounts free WHERE free.id = executions.account_id AND free.plan = 'free')
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM executions waiting JOIN accounts paid ON paid.id = waiting.account_id
+        WHERE waiting.status = 'queued' AND paid.plan <> 'free'
+          AND waiting.execution_class = 'standard'
+          AND waiting.cancel_requested_at IS NULL
+          AND waiting.created_at <= sqlc.arg(at)::timestamptz
+          AND waiting.deadline_at > sqlc.arg(at)::timestamptz
+      )
+      AND (
+        SELECT count(*) FROM executions live JOIN accounts holder ON holder.id = live.account_id
+        WHERE live.status IN ('restoring', 'running') AND holder.plan = 'free'
+      ) < sqlc.arg(free_live_max)::bigint
+    )
+  )
 GROUP BY executions.account_id
 ORDER BY executions.account_id
 LIMIT sqlc.arg(page_limit)::int;
@@ -8107,6 +8161,8 @@ WHERE catalog_key = sqlc.arg(catalog_key) AND state = 'ready';
 -- ADR-570: replay actual recent probe history after restart. Keep unprobed
 -- opted-in upstreams as NULL samples so retirement differs from no evidence.
 -- Collapse region verdicts sharing one probe timestamp conservatively.
+-- An upstream the prober never reached has no samples here: see
+-- StampDataUpstreamProbeSuccess.
 SELECT
     u.app_id,
     u.host_redacted_hash,
@@ -8120,7 +8176,9 @@ SELECT
 FROM data_upstreams u
 LEFT JOIN data_upstream_probes p
     ON p.host_redacted_hash = u.host_redacted_hash
+   AND p.port = u.port
    AND p.sampled_at >= $1
+   AND u.last_probed_at IS NOT NULL
 WHERE u.circuit_breaker_enabled
 GROUP BY u.app_id, u.host_redacted_hash, u.host, u.port,
     u.circuit_breaker_failure_threshold, u.circuit_breaker_min_samples,
@@ -8986,6 +9044,21 @@ SELECT count(*)::bigint FROM alert_rules r JOIN apps a ON a.id = r.app_id
 WHERE a.project_id = sqlc.arg(project_id)::uuid AND a.status <> 'deleted'
   AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
   AND NOT (r.app_id = ANY(sqlc.arg(app_ids)::uuid[]));
+
+-- name: ReadProjectEnvironmentCloneLeftBehind :one
+-- What the source environment holds that a plain clone does not copy. An
+-- environment_id of NULL is production.
+SELECT EXISTS (SELECT 1 FROM crons c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.deployment_scope = sqlc.arg(scope)::text)::boolean AS crons,
+       EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND s.deployment_scope = sqlc.arg(scope)::text)::boolean AS event_subscriptions,
+       EXISTS (SELECT 1 FROM api_consumers c WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND c.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
+           AND c.status = 'active' AND c.revoked_at IS NULL AND c.platform_tenant_id IS NULL)::boolean AS consumers,
+       EXISTS (SELECT 1 FROM alert_rules r WHERE r.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND r.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS alert_rules,
+       EXISTS (SELECT 1 FROM stored_workflows w WHERE w.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+           AND w.environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid)::boolean AS stored_workflows;
 
 -- name: ReadProjectEnvironmentCloneStoredWorkflows :many
 -- One environment's stored workflows of an app (NULL is production), which a
@@ -11429,13 +11502,42 @@ WHERE a.id = ANY(sqlc.arg(app_ids)::uuid[]) AND a.status <> 'deleted' AND a.dele
 -- (ReadPublicRoutingHostPin, ReadPublicRoutingRevision). row_limit + 1 rows per
 -- app tell the reader the list was cut.
 -- name: ReadPublicRoutingViewLive :many
-SELECT app_id, id, scope, traffic_percent, pin_expires_at FROM (
-    SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
-           row_number() OVER (PARTITION BY d.app_id ORDER BY d.id) AS position
-    FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
-    WHERE d.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+SELECT app_id, id, scope, traffic_percent, pin_expires_at, coalesce(audience, 'null'::jsonb)::jsonb AS audience FROM (
+    SELECT live.*, row_number() OVER (PARTITION BY app_id ORDER BY audience IS NULL, id) AS position
+    FROM (
+        SELECT d.app_id, d.id, d.scope, d.traffic_percent, p.expires_at AS pin_expires_at,
+               CASE WHEN d.canary_preset = 'custom' AND d.canary_step < d.canary_total_steps
+                         AND d.rollout_state IN ('pending', 'rolling_out')
+                    THEN d.canary_stages->0->'audience' END AS audience
+        FROM deployments d LEFT JOIN deployment_revision_pins p ON p.deployment_id = d.id
+        WHERE d.app_id = ANY(sqlc.arg(app_ids)::uuid[]) AND d.status = 'live' AND d.deleted_at IS NULL
+    ) live
 ) ranked WHERE position <= sqlc.arg(row_limit)::integer
-ORDER BY app_id, id;
+ORDER BY app_id, position;
+-- name: AppInCanaryAudienceStage :one
+-- Whether one of the app's canaries currently serves only chosen customers.
+SELECT EXISTS (
+    SELECT 1 FROM deployments WHERE app_id = sqlc.arg(app_id)::uuid AND status = 'live' AND deleted_at IS NULL
+      AND canary_preset = 'custom' AND canary_step = 0 AND canary_step < canary_total_steps
+      AND coalesce(nullif(rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
+      AND canary_stages->0->'audience' IS NOT NULL
+)::boolean AS active;
+
+-- name: FirstRolloutHold :one
+-- When the current canary step was first held for a rule.
+SELECT a.at FROM deployment_audit a JOIN deployments d ON d.id = a.deployment_id
+WHERE a.deployment_id = sqlc.arg(deployment_id)::uuid AND a.kind = 'deploy.rollout_held'
+  AND a.at >= d.canary_step_started_at AND a.data->'decision'->>'rule' = sqlc.arg(rule)::text
+ORDER BY a.at, a.id LIMIT 1;
+
+-- name: ReadPublicRoutingAudiences :many
+-- The in-flight canaries of one scope that start with chosen customers
+-- (ADR-20261224150000), as ReadPublicRoutingViewLive reports them.
+SELECT id, (canary_stages->0->'audience')::jsonb AS audience FROM deployments
+WHERE app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text AND status = 'live' AND deleted_at IS NULL
+  AND canary_preset = 'custom' AND canary_step < canary_total_steps AND rollout_state IN ('pending', 'rolling_out')
+  AND canary_stages->0->'audience' IS NOT NULL
+ORDER BY id;
 
 -- Rows of ReadPublicRoutingWeights for every scope; a scope with more than
 -- row_limit rows is refused like the per-request roster.
@@ -11793,10 +11895,14 @@ SELECT octet_length(sqlc.arg(payload)::jsonb::text)::bigint;
 -- Acquire before app/FK locks so different apps and shared presets serialize.
 -- Owners are resource namespaces (#4882): an organization has no account row,
 -- so the namespace row is the lock, after an account's own row when one exists.
+-- FOR NO KEY UPDATE, not FOR UPDATE: a request journal insert takes KEY SHARE
+-- on its app and then the namespace, so a mutation that held the namespace and
+-- waited for the app deadlocked with it, over and over under steady traffic
+-- (ADR-20261223170000). Every other mutation still conflicts.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE NOWAIT) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE NOWAIT) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n NOWAIT;
+FOR NO KEY UPDATE OF n NOWAIT;
 
 -- name: LockTrafficCapacitySnapshot :exec
 -- LOCK takes no data snapshot. Exclude the RowShare locks acquired by the
@@ -12424,6 +12530,13 @@ VALUES (sqlc.arg(account_id)::uuid,sqlc.arg(project_id)::uuid,sqlc.arg(slug)::te
 RETURNING jsonb_build_object('ID',id,'AccountID',account_id,'ProjectID',project_id,'Slug',slug,
     'Protected',protected,'CreatedAt',created_at,'UpdatedAt',updated_at)::jsonb AS data;
 
+-- name: CountStandingProjectEnvironments :one
+-- A project's environments without its branches, which have their own plan
+-- limit (ProjectEnvironmentsMax).
+SELECT count(*)::bigint FROM project_environments e
+WHERE e.project_id = sqlc.arg(project_id)::uuid
+  AND NOT EXISTS (SELECT 1 FROM project_environment_branches b WHERE b.environment_id = e.id);
+
 -- name: RestoreTrafficPolicyStatementTimeout :one
 SELECT set_config('statement_timeout', sqlc.arg(timeout)::text, true)::text;
 
@@ -12613,10 +12726,11 @@ SELECT account_id FROM apps WHERE id=sqlc.arg(app_id)::uuid FOR UPDATE;
 -- App UPDATE triggers lock their parent account. Acquire it before the app
 -- row so account/app foreign-key writers cannot form a reverse lock cycle.
 -- The parent is a resource namespace (#4882), locked after any account row.
+-- FOR NO KEY UPDATE for the reason LockTrafficPolicyAccount gives.
 SELECT n.id FROM resource_namespaces n
-LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR UPDATE) owner_account ON true
+LEFT JOIN LATERAL (SELECT a.id FROM accounts a WHERE a.id = n.id FOR NO KEY UPDATE) owner_account ON true
 WHERE n.id = sqlc.arg(account_id)::uuid
-FOR UPDATE OF n;
+FOR NO KEY UPDATE OF n;
 
 -- name: ReadTrafficDeletionAccountStatus :one
 SELECT status FROM accounts WHERE id=sqlc.arg(account_id)::uuid;
@@ -13039,10 +13153,41 @@ WITH expired AS (
  ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
 )
 DELETE FROM issue_events e USING expired x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountRecentBrowserEvents :one
+SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id) AND browser AND received_at >= sqlc.arg(since);
+-- name: IssueEvictOldestBrowserEvents :execrows
+-- Browser events make room for each other at their share of the cap, so a
+-- noisy page never pushes out what the server side reported.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id) AND e.browser
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
+-- name: IssueCountActiveBrowser :one
+-- Grouping version 6 is browser-v1; only browser events use it.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id) AND i.grouping_version = 6
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssueCountBrowserKeys :one
+SELECT count(*) FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL;
+-- name: IssueInsertBrowserKey :one
+INSERT INTO issue_browser_keys(app_id,environment,name,public_key,allowed_origins)
+VALUES(sqlc.arg(app_id),sqlc.arg(environment),sqlc.arg(name),sqlc.arg(public_key),sqlc.arg(allowed_origins)) RETURNING *;
+-- name: IssueListBrowserKeys :many
+SELECT * FROM issue_browser_keys WHERE app_id=sqlc.arg(app_id) AND revoked_at IS NULL ORDER BY created_at DESC, id;
+-- name: IssueRevokeBrowserKey :execrows
+UPDATE issue_browser_keys SET revoked_at=now() WHERE app_id=sqlc.arg(app_id) AND id=sqlc.arg(id) AND revoked_at IS NULL;
+-- name: IssueFindBrowserKey :one
+SELECT k.* FROM issue_browser_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.public_key=sqlc.arg(public_key) AND k.revoked_at IS NULL AND a.status <> 'deleted';
+-- name: IssueTouchBrowserKey :exec
+-- Written at most once a minute, so a busy page does not rewrite the row.
+UPDATE issue_browser_keys SET last_used_at=sqlc.arg(now)::timestamptz
+WHERE id=sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at < sqlc.arg(now)::timestamptz - interval '1 minute');
 -- name: IssueCreateEventUsage :exec
 INSERT INTO issue_event_usage(app_id) VALUES(sqlc.arg(app_id)) ON CONFLICT (app_id) DO NOTHING;
 -- name: IssueLockEventUsage :one
-SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
+SELECT retained_count, initialized, browser_count FROM issue_event_usage WHERE app_id=sqlc.arg(app_id) FOR UPDATE;
 -- name: IssueInitializeEventUsage :exec
 UPDATE issue_event_usage SET retained_count=sqlc.arg(retained_count), initialized=true
 WHERE app_id=sqlc.arg(app_id) AND NOT initialized;
@@ -13055,9 +13200,13 @@ WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id):
 ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
+-- name: IssueFindBrowserEvent :one
+-- A page retries an event without naming a deployment, so the retry may
+-- resolve to a newer one.
+SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND event_id=sqlc.arg(event_id) AND browser ORDER BY received_at LIMIT 1;
 -- name: IssueInsertEvent :exec
-INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest)
-VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END);
+INSERT INTO issue_events(app_id,deployment_id,event_id,issue_id,original_issue_id,payload_hash,payload,occurred_at,received_at,attribution_checked_at,verified_consumer_id,verified_platform_tenant_id,occurrence_count,attribution_version,occurrence_weight_known,http_time_buckets,verified_subject_digest,browser)
+VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(event_id),sqlc.arg(issue_id),sqlc.narg(original_issue_id),sqlc.arg(payload_hash),sqlc.arg(payload),sqlc.arg(occurred_at),sqlc.arg(received_at),sqlc.arg(received_at),sqlc.narg(consumer_id),sqlc.narg(tenant_id),sqlc.arg(occurrence_count),2,true,sqlc.arg(http_time_buckets),CASE WHEN sqlc.narg(tenant_id)::uuid IS NOT NULL THEN sqlc.narg(subject_digest)::bytea END,sqlc.arg(browser));
 -- name: IssueObserve :one
 UPDATE app_issues SET event_count=event_count+sqlc.arg(occurrence_count)::bigint,first_seen_at=LEAST(first_seen_at,sqlc.arg(occurred_at)),last_seen_at=GREATEST(last_seen_at,COALESCE(sqlc.narg(last_occurred_at)::timestamptz,sqlc.arg(occurred_at))),
 state=CASE WHEN sqlc.arg(regressed)::boolean THEN 'open' ELSE state END,
@@ -15658,6 +15807,24 @@ SELECT d.id, c.app_id, c.account_id, c.card, c.search FROM agent_cards c JOIN de
  WHERE c.deployment_id = sqlc.arg(from_deployment)::uuid AND d.id = sqlc.arg(to_deployment)::uuid
 ON CONFLICT (deployment_id) DO NOTHING;
 
+-- name: SaveDeploymentAgentCard :exec
+-- ADR-20261218143724 §2.1: the agent card a GitOps candidate's reviewed
+-- source declares.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
+-- name: CopyBuildArtifactAgentCard :exec
+-- A candidate that reuses a signed build serves the card of the deployment
+-- that was built.
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, c.app_id, c.account_id, c.card, c.search
+  FROM source_build_rootfs f JOIN agent_cards c ON c.deployment_id = f.deployment_id
+  JOIN deployments d ON d.app_id = c.app_id
+ WHERE f.id = sqlc.arg(artifact_id)::uuid AND d.id = sqlc.arg(deployment_id)::uuid
+ON CONFLICT (deployment_id) DO NOTHING;
+
 -- name: StampDeploymentRuntimeBase :exec
 UPDATE deployments SET runtime_base=sqlc.arg(runtime_base)::text
 WHERE id=sqlc.arg(deployment_id)::uuid AND status IN ('pending','building','imaging','snapshotting');
@@ -15704,6 +15871,16 @@ SELECT * FROM base_image_producers WHERE id=sqlc.arg(id);
 -- name: GetCurrentBaseImageProducer :one
 SELECT p.* FROM base_image_producers p JOIN base_image_producer_current c ON c.producer_id=p.id AND c.storage_key=p.storage_key
 WHERE c.storage_key=sqlc.arg(storage_key);
+
+-- name: LatestBaseImageProducer :one
+SELECT * FROM base_image_producers
+WHERE storage_key=sqlc.arg(storage_key) AND input_snapshot->>'source_reference'=sqlc.arg(source_reference)::text
+ AND input_snapshot->>'guest_init_digest'=sqlc.arg(guest_init_digest)::text
+ORDER BY published_at DESC,id DESC LIMIT 1;
+
+-- name: LatestBaseImageScanID :one
+SELECT id FROM base_image_scans WHERE base_producer_id=sqlc.arg(base_producer_id)::uuid AND storage_key=sqlc.arg(storage_key)::text
+ORDER BY scanned_at DESC,id DESC LIMIT 1;
 
 -- name: LockDeploymentArtifactScan :one
 SELECT lock_deployment_artifact_scan_with_verification(sqlc.arg(producer_id)::uuid,sqlc.narg(verification_id)::uuid)::jsonb AS inputs;
@@ -17471,6 +17648,8 @@ AND (task.occurrence_id IS NULL OR NOT EXISTS (SELECT 1 FROM schedule_occurrence
 WITH candidate AS (
  SELECT task.id FROM app_tasks task JOIN apps app ON app.id=task.app_id
  WHERE task.status='queued' AND task.cancel_requested_at IS NULL
+ -- schedd's reserved release worker claims only what holds up a deploy.
+ AND (NOT sqlc.arg(release_only)::boolean OR task.kind IN ('release','schema'))
  AND EXISTS(SELECT 1 FROM project_migration_task_admission admission WHERE admission.id=task.id)
  AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_migrations m JOIN project_environment_promotions p ON p.id=m.promotion_id
   JOIN project_environment_promotion_health h ON h.promotion_id=p.id WHERE m.task_id=task.id
@@ -20217,7 +20396,9 @@ WHERE route_health_gates.account_id = EXCLUDED.account_id;
 
 -- name: ReadRouteHealthDeployment :one
 SELECT d.id::text AS id, d.app_id::text AS app_id, d.commit_sha, d.status::text AS status, d.traffic_percent,
- d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope
+ d.canary_step, d.canary_total_steps, d.canary_step_started_at, coalesce(d.scope, '')::text AS scope,
+ coalesce(d.canary_preset, '')::text AS canary_preset, coalesce(d.canary_stages, 'null'::jsonb)::jsonb AS canary_stages,
+ coalesce(d.rollout_state, '')::text AS rollout_state
 FROM deployments d WHERE d.id = sqlc.arg(deployment_id)::text::uuid AND d.app_id = sqlc.arg(app_id)::text::uuid;
 
 -- name: RouteHealthStableIDs :many
@@ -22212,7 +22393,8 @@ WHERE t.definition->'workflow'->'trigger'->>'source' = sqlc.arg(source)::text LI
 -- name: ListAgentTriggerScheduleCandidates :many
 SELECT a.id AS app_id, t.deployment_id::uuid AS deployment_id,
        jsonb_agg(t.definition->'workflow' ORDER BY t.definition->'workflow'->>'name')::jsonb AS workflows
-FROM (SELECT DISTINCT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active') managed
+FROM (SELECT g.app_id FROM agents g WHERE g.app_id IS NOT NULL AND g.state = 'active'
+      UNION SELECT v.app_id FROM agent_team_versions v) managed
 JOIN apps a ON a.id = managed.app_id
 JOIN app_resource_accounts ac ON ac.app_id = a.id
 CROSS JOIN LATERAL app_agent_triggers(a.id) t
@@ -22329,20 +22511,67 @@ SELECT * FROM workflow_schedule_cursors WHERE app_id = $1 ORDER BY workflow_name
 -- An app's own workflows and its agents' triggers are admitted from different
 -- deployments, so each prunes only its own cursors.
 DELETE FROM workflow_schedule_cursors c WHERE c.app_id = sqlc.arg(app_id)
-AND starts_with(c.workflow_name, sqlc.arg(agent_prefix)::text) = sqlc.arg(agent_triggers)::boolean
+AND (c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])) = sqlc.arg(agent_triggers)::boolean
 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(sqlc.arg(workflows)::jsonb) definition
     WHERE definition->>'name' = c.workflow_name AND definition->'trigger'->>'type' = 'schedule'
 );
 
+-- name: PruneRetiredAgentScheduleCursors :execrows
+-- The admission that prunes cursors runs only for an app that still has an
+-- agent schedule, so the cursors of its last one would stay. This removes
+-- cursors the schedule pass has stopped visiting, unless the app has no live
+-- release: then the schedule is still wanted, and its times are missed
+-- (ADR-20261225110748).
+DELETE FROM workflow_schedule_cursors c
+USING apps a
+WHERE a.id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
+  AND c.last_evaluated_at < sqlc.arg(idle_before)::timestamptz
+  AND app_released_deployment(a.id, 'default') IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agents g ON g.account_id = a.account_id AND g.app_id = a.id AND g.state = 'active'
+       AND g.name = split_part(c.workflow_name, '.', 3)
+      JOIN agent_versions v ON v.agent_id = g.id AND v.version = (d.agents->>g.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(v.triggers) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM deployments d
+      JOIN agent_team_versions v ON v.app_id = a.id AND v.name = split_part(c.workflow_name, '.', 3)
+       AND v.version = (d.agent_teams->>v.name)::integer
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(v.definition->'triggers', '[]'::jsonb)) t(definition)
+      WHERE d.id = app_released_deployment(a.id, 'default')
+        AND t.definition->>'kind' = 'schedule' AND t.definition->'workflow'->>'name' = c.workflow_name
+  );
+
+-- name: HoldBlockedAgentScheduleCursors :execrows
+-- Scheduled times of an account that may not run schedules are not missed. The
+-- pass moves schedule_since along while the account is blocked, so when it
+-- comes back, times count from then (ADR-20261225110748). The accounts are the
+-- ones ListAgentTriggerScheduleCandidates leaves out, except for their plan:
+-- a schedule the plan does not run is reported with that reason. Each node
+-- runs a pass a minute, and half a minute between moves makes that one write.
+UPDATE workflow_schedule_cursors c SET schedule_since = sqlc.arg(now)::timestamptz
+FROM app_resource_accounts ac
+WHERE ac.app_id = c.app_id AND c.workflow_name ^@ ANY(sqlc.arg(generated_prefixes)::text[])
+  AND (ac.status NOT IN ('active', 'past_due') OR ac.abuse_hold_at IS NOT NULL)
+  AND c.schedule_since < sqlc.arg(now)::timestamptz - interval '30 seconds';
+
 -- name: UpsertWorkflowScheduleCursor :one
+-- schedule_since moves only when the schedule's times change, so a deploy that
+-- keeps them does not reset what counts as missed (ADR-20261225110748).
 INSERT INTO workflow_schedule_cursors (app_id, workflow_name, deployment_id, trigger_snapshot,
     last_evaluated_at, scheduled_for, status, last_run_id, last_admitted_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (app_id, workflow_name) DO UPDATE SET
     deployment_id = EXCLUDED.deployment_id, trigger_snapshot = EXCLUDED.trigger_snapshot,
     last_evaluated_at = EXCLUDED.last_evaluated_at, scheduled_for = EXCLUDED.scheduled_for,
-    status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now()
+    status = EXCLUDED.status, last_run_id = EXCLUDED.last_run_id, last_admitted_at = EXCLUDED.last_admitted_at, updated_at = now(),
+    schedule_since = CASE WHEN workflow_schedule_cursors.trigger_snapshot->>'schedule' IS NOT DISTINCT FROM EXCLUDED.trigger_snapshot->>'schedule'
+        AND workflow_schedule_cursors.trigger_snapshot->>'timezone' IS NOT DISTINCT FROM EXCLUDED.trigger_snapshot->>'timezone'
+        THEN workflow_schedule_cursors.schedule_since ELSE now() END
 RETURNING *;
 
 -- Tenant schedule candidates are one row per active tenant/app binding. The
@@ -23384,9 +23613,14 @@ ORDER BY created_at DESC,id DESC LIMIT 1;
 -- name: ReadPublicHostProductionDeployment :many
 SELECT jsonb_build_object('ID',d.id,'AppID',d.app_id,'Scope',d.scope,'Status',d.status,
     'Revision',d.revision,'CreatedAt',d.created_at,'traffic_percent',d.traffic_percent,'Sidecars',d.sidecars,
+    'canary_preset',d.canary_preset,'canary_step',d.canary_step,'canary_total_steps',d.canary_total_steps,
+    'canary_stages',d.canary_stages,'rollout_state',d.rollout_state,
     'parked_reason',d.parked_reason,'DeletedAt',d.deleted_at)::jsonb AS data
 FROM deployments d WHERE d.app_id=sqlc.arg(app_id)::uuid AND d.scope IN ('production','default')
-    AND d.status='live' AND d.deleted_at IS NULL AND d.traffic_percent>0
+    AND d.status='live' AND d.deleted_at IS NULL
+    -- A customer stage serves its customers at 0% (ADR-20261224150000).
+    AND (d.traffic_percent>0 OR (d.canary_step=0 AND d.canary_step<d.canary_total_steps AND d.canary_preset='custom'
+         AND d.canary_stages->0->'audience' IS NOT NULL AND coalesce(nullif(d.rollout_state,''),'pending') IN ('pending','rolling_out')))
 ORDER BY d.created_at DESC,d.id DESC LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: ReadSnapshotInvocationEnvironmentQueueAdmission :one
@@ -23637,6 +23871,9 @@ SELECT t.* FROM job_tasks t JOIN customer_operations o ON o.job_run_id=t.run_id
  -- ADR-20261018210500: an Operation held by a per-customer concurrency
  -- policy waits until apid's releaser removes its queue row.
  AND NOT EXISTS (SELECT 1 FROM customer_operation_queue q WHERE q.operation_id=o.id)
+ AND (sqlc.narg(node_id)::uuid IS NULL OR NOT EXISTS (
+   SELECT 1 FROM app_environment_workload_intents w JOIN apps a ON a.id=w.app_id
+    WHERE w.job_id=j.id AND a.node_id IS NOT NULL AND a.node_id<>sqlc.narg(node_id)::uuid))
  ORDER BY t.created_at LIMIT sqlc.arg(page_limit)::integer;
 
 -- name: CustomerOperationJobHasOrdinaryActiveTasks :one
@@ -23982,6 +24219,9 @@ SELECT r.receipt FROM alert_rollback_actions r JOIN apps a ON a.id=r.app_id
 -- name: ListPendingAlertRollbacks :many
 SELECT receipt FROM alert_rollback_actions WHERE status IN ('pending','blocked') ORDER BY updated_at,fire_id LIMIT sqlc.arg(batch_size);
 
+-- name: ListUnfinishedAlertRollbacks :many
+SELECT receipt FROM alert_rollback_actions WHERE status IN ('failed','blocked') AND updated_at>=sqlc.arg(since)::timestamptz ORDER BY updated_at DESC,fire_id LIMIT sqlc.arg(batch_size);
+
 -- name: SaveAlertRollback :exec
 UPDATE alert_rollback_actions SET status=sqlc.arg(status),receipt=sqlc.arg(receipt),updated_at=clock_timestamp() WHERE fire_id=sqlc.arg(fire_id);
 
@@ -24004,10 +24244,10 @@ INSERT INTO alert_historical_rollback_claims(deployment_id,fire_id)
 
 -- name: InsertCustomerAlertRule :one
 INSERT INTO alert_rules(account_id,app_id,name,enabled,metric,comparison,threshold,window_spec,failure_source,event_subscription_id,
- edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,observation_started_at)
+ edge_rule_id,action,webhook_url,webhook_secret_sealed,cooldown_minutes,state,post_deploy_rollback_window_seconds,custom_metric_name,slo_id,synthetic_check_id,mcp_min_calls,mcp_for_minutes,mcp_readiness_scope,log_query,created_by_account_id,notify_resolved,custom_metric_labels,observe_only,observation_enabled,environment_scope,recovery_confirmation_checks,environment_id,job_name,cron_id,agent_name,agent_score_name,observation_started_at)
 VALUES(sqlc.arg(account_id),sqlc.narg(app_id),sqlc.arg(name),sqlc.arg(enabled),sqlc.arg(metric),sqlc.arg(comparison),
  sqlc.arg(threshold),sqlc.arg(window_spec),sqlc.narg(failure_source),sqlc.narg(event_subscription_id),sqlc.narg(edge_rule_id),sqlc.arg(action),sqlc.arg(webhook_url),
- sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
+ sqlc.arg(webhook_secret_sealed),sqlc.arg(cooldown_minutes),sqlc.arg(state),sqlc.arg(post_deploy_rollback_window_seconds),sqlc.narg(custom_metric_name),sqlc.narg(slo_id),sqlc.narg(synthetic_check_id),sqlc.arg(mcp_min_calls),sqlc.arg(mcp_for_minutes),sqlc.arg(mcp_readiness_scope),sqlc.narg(log_query),sqlc.narg(created_by_account_id),sqlc.arg(notify_resolved),sqlc.narg(custom_metric_labels)::jsonb,sqlc.arg(observe_only),sqlc.arg(observation_enabled),sqlc.arg(environment_scope),sqlc.arg(recovery_confirmation_checks),sqlc.narg(environment_id)::uuid,sqlc.narg(job_name)::text,sqlc.narg(cron_id)::uuid,sqlc.narg(agent_name)::text,sqlc.narg(agent_score_name)::text,CASE WHEN sqlc.arg(observation_enabled)::boolean THEN now() END)
 RETURNING *;
 
 -- name: LockCustomerAlertRule :one
@@ -24026,6 +24266,8 @@ UPDATE alert_rules SET mcp_min_calls=coalesce(sqlc.narg(mcp_min_calls)::integer,
  notify_resolved=coalesce(sqlc.narg(notify_resolved)::boolean,notify_resolved),
  job_name=CASE WHEN sqlc.narg(job_name)::text IS NULL THEN job_name ELSE nullif(sqlc.narg(job_name)::text,'') END,
  cron_id=CASE WHEN sqlc.narg(cron_id)::text IS NULL THEN cron_id ELSE nullif(sqlc.narg(cron_id)::text,'')::uuid END,
+ agent_name=CASE WHEN sqlc.narg(agent_name)::text IS NULL THEN agent_name ELSE nullif(sqlc.narg(agent_name)::text,'') END,
+ agent_score_name=CASE WHEN sqlc.narg(agent_score_name)::text IS NULL THEN agent_score_name ELSE nullif(sqlc.narg(agent_score_name)::text,'') END,
  state=CASE WHEN observe_only <> sqlc.arg(observe_only)::boolean THEN 'ok' ELSE state END,
  observe_only=sqlc.arg(observe_only),observation_enabled=sqlc.arg(observation_enabled),
  observation_started_at=sqlc.narg(observation_started_at)::timestamptz,
@@ -29566,7 +29808,8 @@ SELECT app_id,name,generation,'resumed','operator_resume',monitoring_since,sqlc.
 SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS slug, d.id::text AS candidate_id
 FROM route_health_gates g
 JOIN apps a ON a.id = g.app_id AND a.account_id = g.account_id AND a.status <> 'deleted'
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
@@ -29609,7 +29852,8 @@ SELECT a.id::text AS app_id, a.account_id::text AS account_id, a.slug::text AS s
  d.id::text AS candidate_id, s.id::text AS stable_id,
  coalesce(a.manifest->'release_probe_paths', '[]'::jsonb)::jsonb AS probe_paths
 FROM apps a
-JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL AND d.traffic_percent > 0
+JOIN deployments d ON d.app_id = a.id AND d.status = 'live' AND d.deleted_at IS NULL
+ AND (d.traffic_percent > 0 OR (d.canary_step = 0 AND d.canary_preset = 'custom' AND d.canary_stages->0->'audience' IS NOT NULL))
  AND d.canary_total_steps > 0 AND d.canary_step < d.canary_total_steps
  AND coalesce(nullif(d.rollout_state, ''), 'pending') IN ('pending', 'rolling_out')
  AND coalesce(nullif(d.scope, ''), 'default') = 'default'
@@ -30757,7 +31001,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE database_id = sqlc.arg(database_id);
 
 -- name: ListDatabaseVMsByState :many
@@ -30766,7 +31011,8 @@ SELECT database_id, node_id, postgres_major, vcpu_count, mem_mib, volume_bytes, 
     restore_recovered_to, restore_lease_until, resize_pending, last_error, last_active_at, state_changed_at, created_at,
     move_node, move_lease_until, replicated, standby_node, standby_running, standby_synced, promote_pending, drop_standby_slot,
     upgrade_major, upgrade_from, upgrade_operation, upgrade_result, upgrade_lease_until, major_history,
-    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline
+    held, compute_quota_unit_seconds, idle_parked_at, idle_parked_from, recovery_region, restore_from_recovery, restore_timeline,
+    idle_timeout_seconds
 FROM database_vms WHERE state = ANY(sqlc.arg(states)::text[]) ORDER BY database_id;
 
 -- name: InsertDatabaseVM :execrows
@@ -30842,6 +31088,15 @@ SELECT meter, started_at, ended_at, rate FROM database_usage
 WHERE database_id = sqlc.arg(database_id) AND started_at < sqlc.arg(window_to)
   AND (ended_at IS NULL OR ended_at > sqlc.arg(window_from));
 
+-- name: DatabaseComputeIntervals :many
+-- The compute intervals that touch [from, to], oldest first. An interval
+-- ending exactly at from is included: a resize closes one and opens the next
+-- at the same instant, and the pair is one run.
+SELECT started_at, ended_at, rate FROM database_usage
+WHERE database_id = sqlc.arg(database_id) AND meter = 'compute' AND started_at <= sqlc.arg(window_to)
+  AND (ended_at IS NULL OR ended_at >= sqlc.arg(window_from))
+ORDER BY started_at, ended_at NULLS LAST;
+
 -- name: DatabaseHasUsage :one
 SELECT EXISTS (SELECT 1 FROM database_usage WHERE database_id = sqlc.arg(database_id));
 
@@ -30907,6 +31162,10 @@ WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: SetDatabaseVMComputeQuota :execrows
 UPDATE database_vms SET compute_quota_unit_seconds = sqlc.narg(compute_quota_unit_seconds)
+WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
+
+-- name: SetDatabaseVMIdleTimeout :execrows
+UPDATE database_vms SET idle_timeout_seconds = sqlc.narg(idle_timeout_seconds)
 WHERE database_id = sqlc.arg(database_id) AND state <> 'deleting';
 
 -- name: TransitionDatabaseVM :execrows
@@ -33793,6 +34052,20 @@ VALUES (sqlc.arg(invocation_id)::uuid, sqlc.arg(sender_app_id)::uuid, sqlc.narg(
 SELECT sender_app_id::text AS sender_app_id, coalesce(on_complete_app_id::text, '')::text AS on_complete_app_id,
  coalesce(workflow_run_id::text, '')::text AS workflow_run_id, coalesce(workflow_op, '')::text AS workflow_op
 FROM invocation_sends WHERE invocation_id = sqlc.arg(invocation_id)::uuid;
+
+-- name: ListSentInvocationStates :many
+-- ADR-20261225120000: which of these invocations one app sent, and how large
+-- a finished one's result is, so a map's poll reads no result it cannot return.
+SELECT i.id::text AS id, i.state,
+ (CASE WHEN i.state = ANY(sqlc.arg(terminal_states)::text[]) THEN coalesce(octet_length(i.result::text), 0) ELSE 0 END)::bigint AS result_bytes
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY(sqlc.arg(invocation_ids)::uuid[]) AND s.sender_app_id = sqlc.arg(sender_app_id)::uuid;
+
+-- name: ListSentInvocationResults :many
+SELECT i.id::text AS id, i.state, coalesce(i.outcome, '')::text AS outcome, i.attempts, i.result,
+ coalesce(i.last_error, '')::text AS last_error, i.completed_at
+FROM invocation_sends s JOIN invocations i ON i.id = s.invocation_id
+WHERE s.invocation_id = ANY(sqlc.arg(invocation_ids)::uuid[]) AND s.sender_app_id = sqlc.arg(sender_app_id)::uuid;
 
 -- The environment a bucket's storage events belong to (ADR-20261104120000):
 -- a branch's copy bucket or a clone's target bucket is its stage's; every

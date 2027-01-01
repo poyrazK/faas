@@ -422,10 +422,11 @@ func deploymentScopeKey(d state.Deployment) string {
 // production-us `--min 2` kept 2 warm instances of each of four live
 // deployments of h6-lab, the deliberately broken aborted canary among them:
 // 8 billed GB instead of 2 (hunt #7, H5-68). Such a deployment keeps only an
-// explicit per-deployment floor. A sole live deployment always inherits,
+// explicit per-deployment floor. A canary in its customer stage serves at 0%
+// and inherits (ADR-20261224150000). A sole live deployment always inherits,
 // whatever its stored traffic weight.
 func inheritsNoFloor(d state.Deployment, serving map[string]bool) bool {
-	return d.TrafficPercent == 0 && serving[deploymentScopeKey(d)]
+	return !d.CanaryServes() && serving[deploymentScopeKey(d)]
 }
 
 // floorRunsFor keeps the floor off apps that are not active. An explicitly

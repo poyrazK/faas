@@ -80,9 +80,16 @@ func TestGeneratedFlagDefaultsFollowTier(t *testing.T) {
 // ungatedGeneratedFlags are capabilities whose generated flag gates nothing
 // by design, with the reason (ADR-20261023115741).
 var ungatedGeneratedFlags = map[string]string{
+	"agent-outcome-checks":      "outcome_checks is one key of an agent in gregale.yaml (ADR-20261225110748); apidserver agentOutcomeChecksAllowed checks the capability itself",
+	"canary-audience":           "audience is one field of the canary spec on the shared deploy routes; canaryAudienceReleased checks the capability itself",
 	"framework-profiles":        "detection runs inside the CLI's deploy and init flows; there is no request or daemon decision to gate",
 	"frozen-tier":               "operator performance switch (FAAS_FROZEN_TIER) with no customer-visible behaviour to release",
 	"object-storage-key-scopes": "key_prefix is one field on the shared bucket binding routes; pkg/apid/object keyScopeProblem checks the capability itself",
+	"sandbox-code-interpreter":  "code-interpreter is one preset on the shared sandbox create route (ADR-20261027090013 step 14); pkg/apid/sandboxes checks the capability itself",
+	"sandbox-ubuntu":            "ubuntu is one value of preset on the shared sandbox create route (ADR-20261128180407 amendment 8); pkg/apid/sandboxes platformImage checks the capability itself",
+	"upgrade-signals":           "adds a field and an event to Customer 360 (ADR-20261223121500); customersHost.UpgradeSignalsEnabled checks the capability itself",
+
+	"sandbox-private-networking": "private is one field of the shared sandbox create route (ADR-20261225075804 amendment 2); pkg/apid/sandboxes privateOff checks the capability itself",
 }
 
 // TestEveryGeneratedFlagGatesSomething fails when a capability's generated

@@ -86,6 +86,10 @@ type ObjectS3ComputeBindingCreateRequest struct {
 	// bucket (ADR-20261121170000 amendment 4). Without it the holder must
 	// own the bucket.
 	Borrowed bool
+	// BucketScope is the scope the caller read the bucket in. The binding is
+	// refused with ErrConflict when it changed: a first production release
+	// moves buckets to production (ADR-20261223170000). Empty skips the check.
+	BucketScope string
 }
 
 // HeldObjectS3ComputeBinding is an active compute binding an app holds, with

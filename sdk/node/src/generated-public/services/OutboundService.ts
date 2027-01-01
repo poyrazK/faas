@@ -2,7 +2,24 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AIComparison } from '../models/AIComparison.js';
+import type { AIComparisonRequest } from '../models/AIComparisonRequest.js';
 import type { AIDeploymentUsageList } from '../models/AIDeploymentUsageList.js';
+import type { AIDevelopmentIssue } from '../models/AIDevelopmentIssue.js';
+import type { AIDevelopmentOverview } from '../models/AIDevelopmentOverview.js';
+import type { AIDevelopmentSecret } from '../models/AIDevelopmentSecret.js';
+import type { AIDevelopmentSuite } from '../models/AIDevelopmentSuite.js';
+import type { AITaskAssignment } from '../models/AITaskAssignment.js';
+import type { AITaskConfig } from '../models/AITaskConfig.js';
+import type { AITaskOutcome } from '../models/AITaskOutcome.js';
+import type { AITaskReport } from '../models/AITaskReport.js';
+import type { AITaskRollout } from '../models/AITaskRollout.js';
+import type { AITaskRolloutDecision } from '../models/AITaskRolloutDecision.js';
+import type { AITaskRolloutLaunch } from '../models/AITaskRolloutLaunch.js';
+import type { AITaskRolloutList } from '../models/AITaskRolloutList.js';
+import type { AITaskRolloutReview } from '../models/AITaskRolloutReview.js';
+import type { AITaskStudy } from '../models/AITaskStudy.js';
+import type { AITaskStudyList } from '../models/AITaskStudyList.js';
 import type { CreatedOutboundAIAccessToken } from '../models/CreatedOutboundAIAccessToken.js';
 import type { CreateOutboundAIAccessTokenRequest } from '../models/CreateOutboundAIAccessTokenRequest.js';
 import type { CreateOutboundAIEvaluationRequest } from '../models/CreateOutboundAIEvaluationRequest.js';
@@ -1834,6 +1851,131 @@ export class OutboundService {
     });
   }
   /**
+   * Inspect a comparison or approve a quoted test run.
+   * Requires MFA, deploy write and AI content read. Without a quote no inference occurs. Prices use USD millicents.
+   * @returns AIComparison Eligible examples or a cost estimate.
+   * @throws ApiError
+   */
+  public static compareOutboundAiModels({
+    route,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * AI route ID.
+     */
+    route: string,
+    requestBody: AIComparisonRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<AIComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/outbound/ai-routes/{route}/comparisons',
+      path: {
+        'route': route,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        409: `Quote is stale.`,
+        429: `Evaluation quota exhausted.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Estimate a comparison without running it.
+   * Returns the eligible examples, or the estimate and the quote that approves this exact comparison. Calls no provider and starts nothing. Requires MFA, deploy write and AI content read. Prices use USD millicents.
+   * @returns AIComparison The estimate and its quote, or the calls a comparison can use.
+   * @throws ApiError
+   */
+  public static previewOutboundAiComparison({
+    route,
+    requestBody,
+  }: {
+    /**
+     * AI route ID.
+     */
+    route: string,
+    requestBody: AIComparisonRequest,
+  }): CancelablePromise<AIComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/outbound/ai-routes/{route}/comparisons/preview',
+      path: {
+        'route': route,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read a comparison and its redacted pairs.
+   * Requires MFA and AI content read. Runs expire after 30 minutes.
+   * @returns AIComparison The comparison.
+   * @throws ApiError
+   */
+  public static getOutboundAiComparison({
+    route,
+    comparison,
+  }: {
+    /**
+     * AI route ID.
+     */
+    route: string,
+    /**
+     * Model comparison ID.
+     */
+    comparison: string,
+  }): CancelablePromise<AIComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/outbound/ai-routes/{route}/comparisons/{comparison}',
+      path: {
+        'route': route,
+        'comparison': comparison,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * List an AI route's latest evaluations.
    * Requires MFA and read scope. Newest first, at most 100, without their samples.
    * @returns OutboundAIEvaluationList The route's evaluations.
@@ -2569,6 +2711,559 @@ export class OutboundService {
         402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
         403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
         404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List this app's development credentials and their usage.
+   * List this app's development credentials and their usage. Requires MFA and read scope.
+   * @returns AIDevelopmentOverview Success: List this app's development credentials and their usage.
+   * @throws ApiError
+   */
+  public static getAiDevelopment({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<AIDevelopmentOverview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-development',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Issue an expiring credential and return its secret once.
+   * Issue an expiring credential and return its secret once. Requires MFA and deploy-write scope.
+   * @returns AIDevelopmentSecret Success: Issue an expiring credential and return its secret once.
+   * @throws ApiError
+   */
+  public static issueAiDevelopmentToken({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AIDevelopmentIssue,
+  }): CancelablePromise<AIDevelopmentSecret> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-development/tokens',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke a scoped credential before its next call.
+   * Revoke a scoped credential before its next call. Requires MFA and deploy-write scope.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeAiDevelopmentToken({
+    slug,
+    token,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI development token ID.
+     */
+    token: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/ai-development/tokens/{token}',
+      path: {
+        'slug': slug,
+        'token': token,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Pin an immutable version of reviewed synthetic cases.
+   * Pin an immutable version of reviewed synthetic cases. Requires MFA and deploy-write scope.
+   * @returns AIDevelopmentSuite Success: Pin an immutable version of reviewed synthetic cases.
+   * @throws ApiError
+   */
+  public static approveAiDevelopmentSuite({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AIDevelopmentSuite,
+  }): CancelablePromise<AIDevelopmentSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/ai-development/suites',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Verify the exact pinned version before comparing results.
+   * Verify the exact pinned version before comparing results. Requires MFA and read scope.
+   * @returns AIDevelopmentSuite Success: Verify the exact pinned version before comparing results.
+   * @throws ApiError
+   */
+  public static verifyAiDevelopmentSuite({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AIDevelopmentSuite,
+  }): CancelablePromise<AIDevelopmentSuite> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-development/checks',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List task canaries for the app.
+   * List task canaries for the app. Requires MFA and read scope.
+   * @returns AITaskRolloutList Success: List task canaries for the app.
+   * @throws ApiError
+   */
+  public static listAiTaskRollouts({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<AITaskRolloutList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-rollouts',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Approve enrollment in a pinned task canary.
+   * Approve enrollment in a pinned task canary. Requires MFA and deploy-write scope.
+   * @returns AITaskRollout Success: Approve enrollment in a pinned task canary.
+   * @throws ApiError
+   */
+  public static launchAiTaskRollout({
+    slug,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AITaskRolloutLaunch,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<AITaskRollout> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-rollouts',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Review a task canary decision and live evidence.
+   * Review a task canary decision and live evidence. Requires MFA and read scope.
+   * @returns AITaskRolloutReview Success: Review a task canary decision and live evidence.
+   * @throws ApiError
+   */
+  public static reviewAiTaskRollout({
+    slug,
+    rollout,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI task rollout ID.
+     */
+    rollout: string,
+  }): CancelablePromise<AITaskRolloutReview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-rollouts/{rollout}',
+      path: {
+        'slug': slug,
+        'rollout': rollout,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Promote a reviewed revision or stop new candidate assignments.
+   * Promote a reviewed revision or stop new candidate assignments. Requires MFA and deploy-write scope.
+   * @returns AITaskRollout Success: Promote a reviewed revision or stop new candidate assignments.
+   * @throws ApiError
+   */
+  public static decideAiTaskRollout({
+    slug,
+    rollout,
+    requestBody,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI task rollout ID.
+     */
+    rollout: string,
+    requestBody: AITaskRolloutDecision,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+  }): CancelablePromise<AITaskRollout> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-rollouts/{rollout}/decision',
+      path: {
+        'slug': slug,
+        'rollout': rollout,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List the active studies for this app.
+   * List the active studies for this app. Requires MFA and read scope.
+   * @returns AITaskStudyList Success: List the active studies for this app.
+   * @throws ApiError
+   */
+  public static listAiTaskStudies({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<AITaskStudyList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-task-studies',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Pin a pair of routes and thresholds for one task type.
+   * Pin a pair of routes and thresholds for one task type. Requires MFA and deploy-write scope.
+   * @returns AITaskStudy Success: Pin a pair of routes and thresholds for one task type.
+   * @throws ApiError
+   */
+  public static createAiTaskStudy({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AITaskConfig,
+  }): CancelablePromise<AITaskStudy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-task-studies',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Compare AI spend and task outcomes by assigned route.
+   * Compare AI spend and task outcomes by assigned route. Requires MFA and read scope.
+   * @returns AITaskReport Success: Compare AI spend and task outcomes by assigned route.
+   * @throws ApiError
+   */
+  public static getAiTaskReport({
+    slug,
+    study,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI task study ID.
+     */
+    study: string,
+  }): CancelablePromise<AITaskReport> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-task-studies/{study}',
+      path: {
+        'slug': slug,
+        'study': study,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Assign one task UUID to a stable route and trace.
+   * Assign one task UUID to a stable route and trace. Requires MFA and deploy-write scope.
+   * @returns AITaskAssignment Success: Assign one task UUID to a stable route and trace.
+   * @throws ApiError
+   */
+  public static startAiTask({
+    slug,
+    study,
+    task,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI task study ID.
+     */
+    study: string,
+    /**
+     * Task ID within the study.
+     */
+    task: string,
+  }): CancelablePromise<AITaskAssignment> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}',
+      path: {
+        'slug': slug,
+        'study': study,
+        'task': task,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Record one immutable terminal event.
+   * Record one immutable terminal event. Requires MFA and deploy-write scope.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportAiTaskOutcome({
+    slug,
+    study,
+    task,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * AI task study ID.
+     */
+    study: string,
+    /**
+     * Task ID within the study.
+     */
+    task: string,
+    requestBody: AITaskOutcome,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}/outcome',
+      path: {
+        'slug': slug,
+        'study': study,
+        'task': task,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).

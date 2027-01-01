@@ -99,6 +99,14 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if prob := h.typedCredentialsAllowed(creds, a); prob != nil {
 		return prob
 	}
+	uses, prob := h.brokeredUses(ctx, acct, creds)
+	if prob != nil {
+		return prob
+	}
+	creds = make([]api.SandboxCredential, 0, len(uses))
+	for _, u := range uses {
+		creds = append(creds, u.SandboxCredential)
+	}
 	if a.NetworkMode != api.SandboxNetworkWeb && a.NetworkMode != api.SandboxNetworkRegistries {
 		return api.ErrValidation("credentials need network.mode web or registries: a session without a network has nowhere to send them")
 	}
@@ -119,14 +127,21 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			}
 		}
 	}
-	hosts := slices.Clone(registryHosts)
+	// Rules send nothing to their hosts, so an agent may set them for any
+	// host the session may reach.
+	hosts, ruleHosts := slices.Clone(registryHosts), []string{}
 	for _, c := range creds {
+		if c.HasNoValue() {
+			ruleHosts = append(ruleHosts, c.Hosts...)
+			continue
+		}
 		hosts = append(hosts, c.Hosts...)
 	}
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)
+	slices.Sort(ruleHosts)
 	for _, c := range creds {
-		if modelChosen && c.Secret == nil {
+		if modelChosen && c.Secret == nil && !c.HasNoValue() {
 			return api.ErrValidation("an agent's credentials name a secret group value; values are never given in a tool call")
 		}
 		if c.Secret != nil && caller.Groups != nil {
@@ -134,6 +149,18 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		}
 	}
 	if prob := h.credentialHostsAllowed(ctx, acct, hosts, modelChosen, a); prob != nil {
+		return prob
+	}
+	if prob := ruleHostsReachable(slices.Compact(ruleHosts), a); prob != nil {
+		return prob
+	}
+	var forwards []string
+	for _, c := range uses {
+		if c.Use == api.SandboxCredentialUseForward {
+			forwards = append(forwards, c.URL)
+		}
+	}
+	if prob := h.forwardsAllowed(ctx, acct, forwards, a); prob != nil {
 		return prob
 	}
 	if caller.Check {
@@ -152,7 +179,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		sealed.CACertPEM, sealed.CAKeyPEM = caCert, caKey
 	}
 	views := make([]api.SandboxCredentialView, 0, len(creds))
-	for _, c := range creds {
+	for i, c := range creds {
 		if c.Typed() {
 			tc, view, prob := h.sealTypedCredential(ctx, acct, c, set, caller.By)
 			if prob != nil {
@@ -166,10 +193,21 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		if err != nil {
 			return api.ErrCapacity("could not draw a credential placeholder")
 		}
-		sc := api.SandboxSealedCredential{Env: c.Env, Placeholder: ph, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query}
-		view := api.SandboxCredentialView{Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
+		sc := api.SandboxSealedCredential{Env: c.Env, Placeholder: ph, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query,
+			Allow: c.Allow, URL: c.URL, Vars: uses[i].vars}
+		view := api.SandboxCredentialView{Allow: c.Allow, URL: c.URL, Integration: c.Integration, Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query, Placeholder: ph,
 			Source: api.SandboxCredentialSourceInline}
-		if c.Secret != nil {
+		switch c.Use {
+		case api.SandboxCredentialUseNPM, api.SandboxCredentialUseForward, api.SandboxCredentialUseRules:
+			// The guest gets no placeholder for these.
+			sc.Use, view.Use, view.Placeholder = c.Use, c.Use, ""
+		case api.SandboxCredentialUseModel:
+			view.Use = c.Use
+		}
+		switch {
+		case c.HasNoValue():
+			view.Source = ""
+		case c.Secret != nil:
 			if h.SealGroupCredential == nil {
 				return api.ErrSandboxUnsupported("credentials.secret", "secret group credentials are not on for this control plane yet; pass value")
 			}
@@ -179,7 +217,7 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 			}
 			sc.ValueSealed = valueSealed
 			view.Source = strings.TrimSpace(c.Secret.Group) + "/" + strings.TrimSpace(c.Secret.Key)
-		} else {
+		default:
 			sc.Value = c.Value
 		}
 		sealed.Credentials = append(sealed.Credentials, sc)
@@ -192,6 +230,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		return prob
 	}
 	sealed.Credentials, views = append(sealed.Credentials, regSealed...), append(views, regViews...)
+	if sealedNeedRequestRules(sealed.Credentials) {
+		sealed.Credentials = append([]api.SandboxSealedCredential{{Requires: api.SandboxRequestRulesFeature}}, sealed.Credentials...)
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -226,18 +267,20 @@ func brokeredHosts(creds []api.SandboxCredential, registryHosts []string) []stri
 }
 
 // typedCredentialsAllowed refuses typed credentials (ADR-20261124075005
-// amendment 27 §2) while FAAS_AGENT_DESKTOP_TYPE_SECRET is off, and on a
-// session that is not a desktop: only a desktop types them.
+// amendment 27 §2, ADR-20261202083459 amendment 2) while the session's
+// kind has type_secret switched off, and on a session that is neither a
+// desktop nor a browser: only those type them.
 func (h *Handler) typedCredentialsAllowed(creds []api.SandboxCredential, a *agentstore.SandboxAdmission) *api.Problem {
 	for _, c := range creds {
 		if !c.Typed() {
 			continue
 		}
-		if !h.TypeSecrets {
-			return api.ErrSandboxUnsupported("credentials.use", "typed credentials are not on for this control plane yet")
+		if a.DesktopResolution == "" && !a.Browser {
+			return api.ErrValidation("a typed credential (use type) goes with a browser session (browser: true) or a desktop session " +
+				"(preset desktop), which types it")
 		}
-		if a.DesktopResolution == "" {
-			return api.ErrValidation("a typed credential (use type) goes with a desktop session (preset desktop), which types it")
+		if on := h.TypeSecrets && a.DesktopResolution != "" || h.BrowserTypeSecret && a.Browser; !on {
+			return api.ErrSandboxUnsupported("credentials.use", "typed credentials are not on for this control plane yet")
 		}
 	}
 	return nil
@@ -264,6 +307,25 @@ func (h *Handler) sealTypedCredential(ctx context.Context, acct state.Account, c
 	}
 	tc.ValueSealed, view.Source = valueSealed, group+"/"+key
 	return tc, view, nil
+}
+
+// ruleHostsReachable refuses host rules for a host the session's egress
+// policy, credential hosts included, does not open. The host never joins the
+// allow list as a credential's does: an allow rule opens every name below
+// it too, which the host's rules do not guard, so rules would widen the
+// session (ADR-20261224200000 amendment 1).
+func ruleHostsReachable(hosts []string, a *agentstore.SandboxAdmission) *api.Problem {
+	for _, host := range hosts {
+		rule := api.SandboxCredentialHostRule(host)
+		if api.SandboxEgressRuleCovered(rule, a.EgressDeny) {
+			return api.ErrValidation(fmt.Sprintf("the session's egress policy denies %q, so its request rules could never apply", host))
+		}
+		if !api.SandboxCredentialHostReachable(host, a.EgressAllow) {
+			return api.ErrValidation(fmt.Sprintf("the session's allow list does not open %q, so its request rules could never apply; "+
+				"request rules open no host: add it to network.allow, or leave the rules out", host))
+		}
+	}
+	return nil
 }
 
 // credentialHostsAllowed keeps credentials inside the session's egress
@@ -297,11 +359,16 @@ func (h *Handler) credentialHostsAllowed(ctx context.Context, acct state.Account
 		}
 	}
 	allow := slices.Clone(a.EgressAllow)
+	named := policyCeiling(account, a.NetworkPolicy).Allow
 	for _, host := range hosts {
 		rule := api.SandboxCredentialHostRule(host)
 		if len(account.Allow) > 0 && !api.SandboxCredentialHostAllowed(host, account.Allow) {
 			return api.ErrValidation(fmt.Sprintf("credential host %q is outside the account's egress policy, which a session "+
 				"can narrow but not widen", host))
+		}
+		if len(named) > 0 && !api.SandboxCredentialHostAllowed(host, named) {
+			return api.ErrValidation(fmt.Sprintf("credential host %q is outside the session's network policy %q, which a session "+
+				"can narrow but not widen", host, a.NetworkPolicy.Name))
 		}
 		if !api.SandboxEgressRuleCovered(rule, allow) {
 			allow = append(allow, rule)

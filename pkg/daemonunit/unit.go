@@ -166,6 +166,7 @@ type Unit struct {
 
 	// Filesystem
 	ReadOnlyPaths        []string
+	InaccessiblePaths    []string
 	ReadWritePaths       []string
 	StateDirectory       string
 	StateDirectoryMode   string
@@ -197,7 +198,7 @@ func BoolPtr(b bool) *bool { return &b }
 // entries → SystemCallErrorNumber → SystemCallLog entries →
 // LockPersonality → RestrictNamespaces →\n →
 // RestrictRealtime → RestrictSUIDSGID → RestrictAddressFamilies →\n →
-// ProtectHostname → ProtectClock → ProtectProc →\n → ReadOnlyPaths →\n →
+// ProtectHostname → ProtectClock → ProtectProc →\n → ReadOnlyPaths → InaccessiblePaths →\n →
 // ReadWritePaths →\n → RuntimeDirectory → RuntimeDirectoryMode →
 // RuntimeDirectoryPreserve → [Install]).
 //
@@ -381,6 +382,7 @@ func (u Unit) Render() []byte {
 	}
 
 	writeStringList(&buf, "ReadOnlyPaths", u.ReadOnlyPaths)
+	writeStringList(&buf, "InaccessiblePaths", u.InaccessiblePaths)
 	writeStringList(&buf, "ReadWritePaths", u.ReadWritePaths)
 	if u.StateDirectory != "" {
 		buf.WriteString("StateDirectory=" + u.StateDirectory + "\n")
@@ -662,6 +664,8 @@ func apply(u *Unit, section, key, val string) error {
 
 	case "[Service]/ReadOnlyPaths":
 		u.ReadOnlyPaths = strings.Fields(val)
+	case "[Service]/InaccessiblePaths":
+		u.InaccessiblePaths = strings.Fields(val)
 	case "[Service]/ReadWritePaths":
 		u.ReadWritePaths = strings.Fields(val)
 	case "[Service]/StateDirectory":
@@ -816,6 +820,9 @@ func Diff(a, b Unit) []string {
 	add("[Service]", "ReadOnlyPaths",
 		fmt.Sprintf("%v", sortClone(a.ReadOnlyPaths)),
 		fmt.Sprintf("%v", sortClone(b.ReadOnlyPaths)))
+	add("[Service]", "InaccessiblePaths",
+		fmt.Sprintf("%v", sortClone(a.InaccessiblePaths)),
+		fmt.Sprintf("%v", sortClone(b.InaccessiblePaths)))
 	add("[Service]", "ReadWritePaths",
 		fmt.Sprintf("%v", sortClone(a.ReadWritePaths)),
 		fmt.Sprintf("%v", sortClone(b.ReadWritePaths)))

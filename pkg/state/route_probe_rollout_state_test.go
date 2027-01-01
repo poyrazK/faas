@@ -2,6 +2,8 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +88,98 @@ func checkRouteProbeTargetsSkipEndedRollout(t *testing.T, s state.Store, ended s
 		if len(ids) != 0 {
 			t.Fatalf("rollout %s: %s targets = %v, want none", ended, lister, ids)
 		}
+	}
+}
+
+// customerStage is a canary ladder that starts with chosen customers.
+const customerStage = `[{"percent":0,"duration":"1h","audience":{"customers":["acme"]}},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]`
+
+// adr: 20261224150000 — a customer stage serves at 0% and is probed like any
+// canary stage; a staged release at 0% is not.
+func TestRouteProbeTargetsIncludeCustomerStageMemStore(t *testing.T) {
+	s := state.NewMemStore()
+	checkCustomerStageProbed(t, s, func(id, preset, stages string) {
+		d := (*s.Deployments())[id]
+		d.TrafficPercent, d.CanaryPreset, d.CanaryStages = 0, preset, []byte(stages)
+		(*s.Deployments())[id] = d
+	})
+}
+
+func TestRouteProbeTargetsIncludeCustomerStagePostgres(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	checkCustomerStageProbed(t, state.NewPgStore(pool), func(id, preset, stages string) {
+		if _, err := pool.Exec(t.Context(), `UPDATE deployments SET traffic_percent = 0, traffic_percent_explicit = true, rollout_state = 'rolling_out',
+			canary_preset = $2, canary_total_steps = 3, canary_stages = $3::jsonb WHERE id = $1`, id, preset, stages); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func checkCustomerStageProbed(t *testing.T, s state.Store, set func(id, preset, stages string)) {
+	t.Helper()
+	ctx := t.Context()
+	account, app, _, candidate := healthFixture(t, s)
+	zero := int64(0)
+	route := api.RouteHealthRoute{Method: "GET", Path: "/reports/{id}", Probe: &api.RouteHealthProbe{Path: "/reports/7"}}
+	if _, err := s.(state.RouteHealthStore).SetRouteHealthGate(ctx, account.ID, app.ID, api.SetRouteHealthGateRequest{Mode: "report", ExpectedRevision: &zero, Routes: []api.RouteHealthRoute{route}}); err != nil {
+		t.Fatal(err)
+	}
+	check, err := s.(state.SyntheticCheckStore).CreateSyntheticCheck(ctx, state.SyntheticCheck{AccountID: account.ID, AppID: app.ID, Name: "checkout",
+		Method: "GET", Path: "/checkout", ExpectedStatus: 200, TimeoutMS: 5000, IntervalSeconds: 300, Enabled: true}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.(state.ReleaseGateStore).CreateReleaseGate(ctx, state.ReleaseGate{AccountID: account.ID, AppID: app.ID, Name: "checkout-probe",
+		Kind: state.ReleaseGateSynthetic, SyntheticCheckID: check.ID, MinSamples: 6, CreatedBy: "user:test"}, 10, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	stages := s.(state.CanaryAudienceStageReader)
+	for _, tc := range []struct {
+		name, preset, stages string
+		want                 int
+	}{
+		{"customer stage", "custom", customerStage, 1},
+		{"dark release", "custom", `[{"percent":0,"duration":"1h"},{"percent":10,"duration":"5m"},{"percent":100,"duration":"0s"}]`, 0},
+	} {
+		set(candidate.ID, tc.preset, tc.stages)
+		for lister, ids := range probeTargetCandidates(ctx, t, s) {
+			if len(ids) != tc.want {
+				t.Errorf("%s: %s targets = %v, want %d", tc.name, lister, ids, tc.want)
+			}
+		}
+		if active, err := stages.AppInCanaryAudienceStage(ctx, app.ID); err != nil || active != (tc.want == 1) {
+			t.Errorf("%s: app in customer stage = %v, %v", tc.name, active, err)
+		}
+		if pg, ok := s.(*state.PgStore); ok {
+			report, err := pg.GetRouteHealthReport(ctx, account.ID, app.ID, candidate.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(report)
+			if blocked := strings.Contains(string(body), "candidate_not_in_flight"); blocked != (tc.want == 0) {
+				t.Errorf("%s: route health not in flight = %v: %s", tc.name, blocked, body)
+			}
+		}
+	}
+
+	// The first recorded wait of the step starts an approval's timeout.
+	set(candidate.ID, "custom", customerStage)
+	holds, at := s.(state.RolloutHoldStartReader), time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	if _, held, err := holds.FirstRolloutHoldAt(ctx, candidate.ID, api.RolloutRuleHoldAwaitingApproval); err != nil || held {
+		t.Fatalf("held before any wait: %v, %v", held, err)
+	}
+	for _, when := range []time.Time{at, at.Add(2 * api.RolloutHoldRefreshInterval)} {
+		decision, _ := json.Marshal(api.ManualRolloutDecision(api.RolloutRuleHoldAwaitingApproval, "waiting", 0, 0, when))
+		if recorded, _, err := s.(state.RolloutDecisionStore).RecordRolloutHold(ctx, state.RolloutHoldParams{DeploymentID: candidate.ID,
+			Rule: api.RolloutRuleHoldAwaitingApproval, Decision: decision, Actor: "test", At: when}); err != nil || !recorded {
+			t.Fatalf("record hold: %v, %v", recorded, err)
+		}
+	}
+	if first, held, err := holds.FirstRolloutHoldAt(ctx, candidate.ID, api.RolloutRuleHoldAwaitingApproval); err != nil || !held || !first.Equal(at) {
+		t.Fatalf("first hold = %v, %v, %v; want %v", first, held, err, at)
 	}
 }
 

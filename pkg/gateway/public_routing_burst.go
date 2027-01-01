@@ -1,7 +1,10 @@
 // adr: 570
 package gateway
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 type publicDeploymentBurstAdmitter interface {
 	AdmitDeploymentBurst(context.Context, string, string, string, string, int, int) (int, error)
@@ -26,7 +29,7 @@ func (h *Handler) maybePublicRoutingBurst(ctx context.Context, app App, maximum,
 		return false, nil
 	}
 	backend, ok := h.backend.(publicDeploymentBurstAdmitter)
-	if !ok || routing.SelectionReason != "weighted" && routing.SelectionReason != "version" && routing.SelectionReason != "session" {
+	if !ok || routing.SelectionReason != "weighted" && routing.SelectionReason != "version" && routing.SelectionReason != "session" && routing.SelectionReason != "audience" {
 		return false, nil
 	}
 	if app.MaxConcurrency > 0 && app.MaxConcurrency < maximum {
@@ -48,6 +51,10 @@ func (h *Handler) maybePublicRoutingBurst(ctx context.Context, app App, maximum,
 			if weight.TrafficPercent > 0 {
 				deployments = append(deployments, weight.ID)
 			}
+		}
+		// A customer stage serves its audience at 0% of general traffic.
+		if !slices.Contains(deployments, routing.SelectedDeploymentID) {
+			deployments = append(deployments, routing.SelectedDeploymentID)
 		}
 		healthy = func(app string) int { return counter.HealthyCountForDeployments(app, deployments) }
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -81,6 +82,11 @@ func callConsumerSignup(ctx context.Context, client *Client, verb string, args [
 			req.FreePlanID = id
 		}
 		out, err := client.PutConsumerSignup(ctx, slug, req)
+		if err == nil {
+			for _, note := range signupUnpaidNotes(ctx, client, out) {
+				_, _ = fmt.Fprintln(osStderr, "Note: "+note)
+			}
+		}
 		return out, true, err
 	case "signup-delete":
 		err := client.DeleteConsumerSignup(ctx, slug)
@@ -101,6 +107,29 @@ func callConsumerSignup(ctx context.Context, client *Client, verb string, args [
 		return map[string]string{"status": "unlinked; the next sign-in enrolls again or links by key"}, true, nil
 	}
 	return nil, false, nil
+}
+
+// signupUnpaidNotes says why an app that now takes paying customers would
+// never charge them: its Stripe invoices stay drafts, or nothing bills the
+// month. The settings are saved either way, so a failed read stays quiet.
+func signupUnpaidNotes(ctx context.Context, client *Client, set api.ConsumerSignupSettingsResponse) []string {
+	onlyFree := set.FreePlanID != "" && len(set.PlanIDs) == 1 && set.PlanIDs[0] == set.FreePlanID
+	if !set.Enabled || onlyFree {
+		return nil
+	}
+	var notes []string
+	if conn, err := client.GetBillingConnection(ctx, "stripe"); err == nil && conn.Collection == "none" {
+		notes = append(notes, "exported invoices stay drafts in Stripe, so saved cards are not charged. To charge them, reconnect with:"+
+			"\n  gregale account billing-connection connect stripe --collection charge < stripe-key.txt")
+	}
+	schedule, err := client.GetBillingRunSchedule(ctx)
+	var apiErr *APIError
+	missing := errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusNotFound
+	if missing || (err == nil && schedule.Export != "stripe") {
+		notes = append(notes, "no monthly schedule sends invoices to Stripe. To bill every month automatically, run:"+
+			"\n  gregale account billing-run schedule set --export stripe")
+	}
+	return notes
 }
 
 func printConsumerSignupResult(tw *tabwriter.Writer, out any) bool {

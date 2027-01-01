@@ -131,6 +131,9 @@ func (s *server) resolveProjectManifestBuckets(r *http.Request, acct state.Accou
 			return nil, api.ErrCapacity("could not load bucket owners")
 		default:
 			apps[slug] = &app
+			if byApp[slug], err = s.releasedManifestBuckets(r.Context(), app, slug, out); err != nil {
+				return nil, api.ErrCapacity("could not resolve the production environment's scope")
+			}
 		}
 		if err := s.object.CheckManifestBuckets(r.Context(), acct, apps[slug], byApp[slug]); err != nil {
 			return nil, manifestBucketProblem(slug, err)
@@ -163,6 +166,25 @@ func (s *server) resolveProjectManifestBuckets(r *http.Request, acct state.Accou
 		}
 	}
 	return out, nil
+}
+
+// releasedManifestBuckets returns app's buckets. For an app in a production
+// release it first moves the default ones among out to production, where its
+// buckets are (ADR-20261223170000); a plain deploy would create empty ones.
+func (s *server) releasedManifestBuckets(ctx context.Context, app state.App, slug string, out []resolvedManifestBucket) ([]object.ManifestBucket, error) {
+	var buckets []object.ManifestBucket
+	for i := range out {
+		if out[i].appSlug != slug {
+			continue
+		}
+		scope, err := s.object.ReleasedBucketScope(ctx, app, out[i].bucket.Scope)
+		if err != nil {
+			return nil, err
+		}
+		out[i].bucket.Scope = scope
+		buckets = append(buckets, out[i].bucket)
+	}
+	return buckets, nil
 }
 
 func createRegion(create *gregalemanifest.BucketCreate) string {

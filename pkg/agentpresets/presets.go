@@ -42,12 +42,21 @@ type Preset struct {
 	// hold that session (ADR-20261223080000). Both or neither.
 	Continue     []string `json:"continue,omitempty"`
 	SessionPaths []string `json:"session_paths,omitempty"`
+	// SessionResultKey is set for a harness that writes its session after it
+	// has sent the next model call; see agentrunproto.Checkpoints.
+	SessionResultKey string `json:"session_result_key,omitempty"`
+	// ConversationHeaders are the headers of a model call that together name
+	// its conversation, so a subagent's calls can be told from those of the
+	// one Continue resumes.
+	ConversationHeaders []string `json:"conversation_headers,omitempty"`
 	// Models maps a model provider to the base-URL variable the harness
 	// reads; the run's environment points it at the relay.
 	Models map[string]string `json:"models"`
 	// Env is fixed environment every run of the preset gets, for example
 	// Claude Code's documented DISABLE_AUTOUPDATER: drive0 is read-only and
-	// a preset updates only by rebuilding agent-base.
+	// a preset updates only by rebuilding agent-base. Its
+	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC skips optional startup
+	// requests, which held every run back about 6 s (ADR-20261224213000 am. 1).
 	Env map[string]string `json:"env,omitempty"`
 	// DefaultRAMMB sizes a first run before size history exists (§5),
 	// lowered to the plan's AgentRunRAMMBMax.
@@ -70,6 +79,22 @@ func All() []Preset {
 		out[i] = p.clone()
 	}
 	return out
+}
+
+// Reads reports whether a preset reads a base URL for the model provider.
+func Reads(provider string) bool {
+	return slices.ContainsFunc(catalog.Presets, func(p Preset) bool { return p.Models[provider] != "" })
+}
+
+// ReadsOne reports whether a harness that reads the providers in models reads
+// one of those in named.
+func ReadsOne(models, named map[string]string) bool {
+	for provider := range named {
+		if _, ok := models[provider]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // Lookup returns the named preset.
@@ -96,6 +121,7 @@ func Image() string { return catalog.Image }
 
 func (p Preset) clone() Preset {
 	p.Run, p.Continue, p.SessionPaths = slices.Clone(p.Run), slices.Clone(p.Continue), slices.Clone(p.SessionPaths)
+	p.ConversationHeaders = slices.Clone(p.ConversationHeaders)
 	p.Models = cloneMap(p.Models)
 	p.Env = cloneMap(p.Env)
 	return p
@@ -137,6 +163,8 @@ func (p Preset) check() error {
 		return fmt.Errorf("agentpresets: preset %q must continue with its own binary and exactly one %s", p.Name, PromptPlaceholder)
 	case (len(p.Continue) > 0) != (len(p.SessionPaths) > 0):
 		return fmt.Errorf("agentpresets: preset %q needs both continue and session_paths, or neither", p.Name)
+	case (len(p.Continue) > 0) != (len(p.ConversationHeaders) > 0):
+		return fmt.Errorf("agentpresets: preset %q needs both continue and conversation_headers, or neither", p.Name)
 	case len(p.Models) == 0:
 		return fmt.Errorf("agentpresets: preset %q names no model provider", p.Name)
 	case p.DefaultRAMMB < 512 || p.DefaultRAMMB%512 != 0:

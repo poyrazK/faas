@@ -28,6 +28,7 @@
 package apidserver
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -62,10 +63,17 @@ func (s *server) listUpstreams(w http.ResponseWriter, r *http.Request, acct stat
 	if !ok {
 		return
 	}
-	scope, isAll, prob := scopeFromQuery(r, true /* allowAll */)
-	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
+	// No ?scope= lists every scope, as the quota counts them.
+	scope := ""
+	if r.URL.Query().Get(scopeQueryParam) != "" {
+		requested, all, prob := scopeFromQuery(r, true /* allowAll */)
+		if prob != nil {
+			api.WriteProblem(w, prob)
+			return
+		}
+		if !all {
+			scope = requested
+		}
 	}
 	// ADR-098 amendment (issue #954): ?deployment_scope= is an
 	// optional server-side filter that widens the list endpoint
@@ -86,29 +94,18 @@ func (s *server) listUpstreams(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 
-	var rows []state.DataUpstream
-	if isAll {
-		all, err := s.store.ListAllAppDataUpstreams(r.Context(), acct.ID, app.ID)
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not list upstreams"))
-			return
-		}
-		rows = all
-	} else {
-		page, err := s.store.ListDataUpstreamsByApp(r.Context(), sqlc.ListDataUpstreamsByAppParams{
-			AppID:                 state.NewPgtypeUUID(appUUID),
-			CursorDeploymentScope: deploymentScope,
-			CursorCreatedAt:       state.Timestamptz{}, // first page
-			CursorID:              state.NewPgtypeUUID(uuid.Nil),
-			PageLimit:             int32(dataUpstreamsListMaxLimit),
-		})
-		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not list upstreams"))
-			return
-		}
-		rows = page
+	rows, err := s.store.ListDataUpstreamsByApp(r.Context(), sqlc.ListDataUpstreamsByAppParams{
+		AppID:                 state.NewPgtypeUUID(appUUID),
+		CursorDeploymentScope: deploymentScope,
+		CursorScope:           scope,
+		CursorCreatedAt:       state.Timestamptz{}, // first page
+		CursorID:              state.NewPgtypeUUID(uuid.Nil),
+		PageLimit:             int32(dataUpstreamsListMaxLimit),
+	})
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not list upstreams"))
+		return
 	}
-	_ = scope // scope is honoured by the cursor's WHERE filter via ListDataUpstreamsByApp's per-scope cursor; the all-scope arm doesn't use it.
 
 	out := make([]api.DataUpstreamResponse, 0, len(rows))
 	for _, r := range rows {
@@ -198,21 +195,6 @@ func (s *server) createUpstream(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrPlanDataUpstreamsNotAllowed(acct.Plan))
 		return
 	}
-	// Per-plan cap: count cross-scope (per ADR-098 §D5), so a
-	// customer can't escape the cap by spreading rows across
-	// scopes. The (count - 1) for the row being replaced is
-	// NOT implicit — explicit creates always add a row (the
-	// dedupe-merge is at the SQL level on
-	// (app_id, scope, kind, host, port)).
-	total, err := s.store.CountDataUpstreamsByApp(r.Context(), acct.ID, app.ID)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not count upstreams"))
-		return
-	}
-	if total >= limits.DataPlacementHintsPerApp {
-		api.WriteProblem(w, api.ErrPlanLimitDataUpstreams(acct.Plan, limits.DataPlacementHintsPerApp, total))
-		return
-	}
 	scope := req.Scope
 	if scope == "" {
 		scope = defaultEnvScope
@@ -254,7 +236,9 @@ func (s *server) createUpstream(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrCapacity("could not hash host"))
 		return
 	}
-	rowID, err := s.store.InsertDataUpstream(r.Context(), sqlc.InsertDataUpstreamParams{
+	// The per-plan cap counts every scope (ADR-098 §D5), under the same lock
+	// as the insert. Naming an upstream that is already there is not a new one.
+	rowID, err := s.store.InsertDataUpstreamWithinLimit(r.Context(), sqlc.InsertDataUpstreamParams{
 		ID:               state.NewPgtypeUUID(uuid.New()),
 		AccountID:        state.NewPgtypeUUID(acctUUID),
 		AppID:            state.NewPgtypeUUID(appUUID),
@@ -268,7 +252,11 @@ func (s *server) createUpstream(w http.ResponseWriter, r *http.Request, acct sta
 		DeclaredRegion:   state.Text{},
 		LastRttMs:        state.Int4{},
 		LastProbedAt:     state.Timestamptz{},
-	})
+	}, limits.DataPlacementHintsPerApp)
+	if full := (*state.DataUpstreamQuotaError)(nil); errors.As(err, &full) {
+		api.WriteProblem(w, api.ErrPlanLimitDataUpstreams(acct.Plan, full.Limit, full.Observed))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not persist upstream"))
 		return
@@ -464,34 +452,23 @@ func (s *server) updateUpstreamCircuitBreaker(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, api.ErrUpstreamNotFound(id.String()))
 		return
 	}
-	// Quota counts only rows that are ON. Toggling an already-enabled
-	// upstream, or turning one off, must never be blocked by the cap.
-	if body.Enabled != nil && *body.Enabled && !row.CircuitBreakerEnabled {
-		rows, listErr := s.store.ListAllAppDataUpstreams(r.Context(), acct.ID, app.ID)
-		if listErr != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not count egress circuit breakers"))
-			return
-		}
-		enabled := 0
-		for _, u := range rows {
-			if u.CircuitBreakerEnabled {
-				enabled++
-			}
-		}
-		if enabled >= limits.EgressCircuitBreakersPerApp {
-			api.WriteProblem(w, api.ErrPlanLimitDataUpstreams(acct.Plan,
-				limits.EgressCircuitBreakersPerApp, enabled))
-			return
-		}
-	}
-	if err := s.store.UpdateDataUpstreamCircuitBreaker(r.Context(), state.UpdateDataUpstreamCircuitBreakerParams{
+	// The store counts the app's other breakers that are on, under the same
+	// lock as the update. Turning one off or tuning it is never capped.
+	err = s.store.UpdateDataUpstreamCircuitBreaker(r.Context(), state.UpdateDataUpstreamCircuitBreakerParams{
 		ID:               id,
 		AppID:            uuid.MustParse(app.ID),
 		Enabled:          body.Enabled,
 		FailureThreshold: body.FailureThreshold,
 		MinSamples:       body.MinSamples,
 		OpenSeconds:      body.OpenSeconds,
-	}); err != nil {
+		AccountID:        uuid.MustParse(acct.ID),
+		EnabledLimit:     limits.EgressCircuitBreakersPerApp,
+	})
+	if full := (*state.DataUpstreamQuotaError)(nil); errors.As(err, &full) {
+		api.WriteProblem(w, api.ErrPlanLimitDataUpstreams(acct.Plan, full.Limit, full.Observed))
+		return
+	}
+	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not update the egress circuit breaker"))
 		return
 	}

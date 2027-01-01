@@ -7,18 +7,18 @@
 // site lacks a page (a preview page is never on the site) and when the site
 // is out of reach. Internal and dark pages are never in it.
 //
-// index.json.gz is generated from docs/customer-pages.json, the pages and
-// the product catalog; TestIndexIsCurrent fails when it is stale and
-// UPDATE_DOCS_INDEX=1 rewrites it.
+// The pages are embedded from docs/ as they are, so editing one needs no
+// further step. docs/shipped.go lists which pages ship. It is generated from
+// docs/customer-pages.json and the product catalog; TestShippedListIsCurrent
+// fails when it is stale and UPDATE_DOCS_INDEX=1 rewrites it.
 package docsindex
 
 import (
 	"bytes"
-	"compress/gzip"
-	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
+	"go/format"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,11 +26,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/onebox-faas/faas/docs"
 	"github.com/onebox-faas/faas/pkg/productcap"
 )
-
-//go:embed index.json.gz
-var indexGz []byte
 
 // Page is one docs page.
 type Page struct {
@@ -48,32 +46,22 @@ type Page struct {
 // Preview reports whether the page is held back from the public site.
 func (p Page) Preview() bool { return len(p.Capabilities) > 0 }
 
-type index struct {
-	Pages []Page `json:"pages"`
-}
-
-var loaded = sync.OnceValues(func() ([]Page, error) { return decode(indexGz) })
+var loaded = sync.OnceValues(func() ([]Page, error) { return read(docs.Files, docs.Shipped) })
 
 // Pages returns the embedded pages, sorted by slug.
 func Pages() ([]Page, error) { return loaded() }
 
-func decode(gz []byte) ([]Page, error) {
-	if len(gz) == 0 {
-		return nil, nil
+func read(files fs.FS, shipped []docs.ShippedPage) ([]Page, error) {
+	pages := make([]Page, 0, len(shipped))
+	for _, s := range shipped {
+		page, err := readPage(files, s.File, s.Slug)
+		if err != nil {
+			return nil, fmt.Errorf("docs index: %w", err)
+		}
+		page.Capabilities = s.Capabilities
+		pages = append(pages, page)
 	}
-	r, err := gzip.NewReader(bytes.NewReader(gz))
-	if err != nil {
-		return nil, fmt.Errorf("docs index: %w", err)
-	}
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return nil, fmt.Errorf("docs index: %w", err)
-	}
-	var idx index
-	if err := json.Unmarshal(raw, &idx); err != nil {
-		return nil, fmt.Errorf("docs index: %w", err)
-	}
-	return idx.Pages, nil
+	return pages, nil
 }
 
 type route struct {
@@ -81,6 +69,10 @@ type route struct {
 	Source      string `json:"source"`
 	External    bool   `json:"external"`
 	Unpublished string `json:"unpublished"`
+	// Capabilities names what unlocks an unpublished page, when not every
+	// capability that links to it may: api-consumers shares the API
+	// monetization page but is on for accounts that may not sell.
+	Capabilities []string `json:"capabilities"`
 }
 
 // previewReason is the phrase customer-pages.json uses for a page held back
@@ -91,12 +83,13 @@ const previewReason = "preview capability"
 
 var (
 	titleRE   = regexp.MustCompile(`(?m)^#\s+(.+?)\s*$`)
+	linkRE    = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	docsURLRE = regexp.MustCompile(`/docs/([a-z0-9][a-z0-9_/-]*)`)
 )
 
-// Build renders the index from a repository's docs directory and the
-// product catalog. The output is deterministic.
-func Build(docsDir string, catalog productcap.Catalog) ([]byte, error) {
+// ShippedList picks the pages to ship from a repository's docs directory and
+// the product catalog, sorted by slug.
+func ShippedList(docsDir string, catalog productcap.Catalog) ([]docs.ShippedPage, error) {
 	b, err := os.ReadFile(filepath.Join(docsDir, "customer-pages.json"))
 	if err != nil {
 		return nil, err
@@ -129,14 +122,19 @@ func Build(docsDir string, catalog productcap.Catalog) ([]byte, error) {
 			bySource[r.Source] = r
 		}
 	}
-	pages := make([]Page, 0, len(bySource))
+	pages := make([]docs.ShippedPage, 0, len(bySource))
 	for source, r := range bySource {
-		page, err := readPage(filepath.Join(docsDir, strings.TrimPrefix(source, "docs/")), r.Path)
-		if err != nil {
-			return nil, err
-		}
+		page := docs.ShippedPage{Slug: r.Path, File: strings.TrimPrefix(source, "docs/")}
 		if r.Unpublished != "" {
-			caps := append([]string{}, capsByPage[r.Path]...)
+			caps := append([]string{}, r.Capabilities...)
+			for _, id := range caps {
+				if !known[id] {
+					return nil, fmt.Errorf("customer-pages.json: page %s names unknown capability %q", r.Path, id)
+				}
+			}
+			if len(caps) == 0 {
+				caps = append(caps, capsByPage[r.Path]...)
+			}
 			if len(caps) == 0 && known[r.Path] {
 				caps = []string{r.Path}
 			}
@@ -149,33 +147,46 @@ func Build(docsDir string, catalog productcap.Catalog) ([]byte, error) {
 		pages = append(pages, page)
 	}
 	sort.Slice(pages, func(i, j int) bool { return pages[i].Slug < pages[j].Slug })
-	raw, err := json.Marshal(index{Pages: pages})
-	if err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	w, err := gzip.NewWriterLevel(&out, gzip.BestCompression)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(raw); err != nil {
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return pages, nil
 }
 
-func readPage(path, slug string) (Page, error) {
-	b, err := os.ReadFile(path)
+// Source renders docs/shipped.go: one embed line and one entry per page, so
+// changes to different pages rarely touch the same lines.
+func Source(pages []docs.ShippedPage) ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString(`// Code generated by "UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex"; DO NOT EDIT.
+
+package docs
+
+import "embed"
+
+// Files holds the Markdown of the pages in Shipped.
+//
+`)
+	for _, p := range pages {
+		fmt.Fprintf(&b, "//go:embed %s\n", p.File)
+	}
+	b.WriteString("var Files embed.FS\n\n// Shipped lists the embedded pages, sorted by slug.\nvar Shipped = []ShippedPage{\n")
+	for _, p := range pages {
+		fmt.Fprintf(&b, "\t{Slug: %q, File: %q", p.Slug, p.File)
+		if len(p.Capabilities) > 0 {
+			fmt.Fprintf(&b, ", Capabilities: %#v", p.Capabilities)
+		}
+		b.WriteString("},\n")
+	}
+	b.WriteString("}\n")
+	return format.Source(b.Bytes())
+}
+
+func readPage(files fs.FS, name, slug string) (Page, error) {
+	b, err := fs.ReadFile(files, name)
 	if err != nil {
 		return Page{}, err
 	}
 	source := strings.ReplaceAll(string(b), "\r\n", "\n")
 	m := titleRE.FindStringSubmatchIndex(source)
 	if m == nil {
-		return Page{}, fmt.Errorf("%s has no # title", path)
+		return Page{}, fmt.Errorf("%s has no # title", name)
 	}
 	body := strings.TrimSpace(source[:m[0]] + source[m[1]:])
 	return Page{Slug: slug, Title: source[m[2]:m[3]], Summary: summary(body), Body: body}, nil
@@ -209,7 +220,7 @@ func summary(body string) string {
 		para = append(para, trimmed)
 	}
 	text := strings.Join(para, " ")
-	text = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`).ReplaceAllString(text, "$1")
+	text = linkRE.ReplaceAllString(text, "$1")
 	text = strings.NewReplacer("`", "", "**", "").Replace(text)
 	if end := strings.Index(text, ". "); end > 0 {
 		text = text[:end+1]

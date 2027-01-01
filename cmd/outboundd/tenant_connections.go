@@ -14,6 +14,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/tenantoauth"
 )
 
+// startTenantEndings runs while connections are switched off: a tenant can
+// still be deleted and a connection revoked, and the provider has to be told.
+// It must not keep outboundd from starting.
+func startTenantEndings(ctx context.Context, pool *pgxpool.Pool, domainPath, fleetPath string, log *slog.Logger) {
+	worker, err := newTenantWorker(pool, domainPath, fleetPath, log)
+	if err != nil {
+		log.Error("tenant connections: ended connections are not revoked at the providers", "err", err)
+	} else if worker != nil {
+		go worker.RunEndings(ctx)
+	}
+}
+
 // startTenantSignIns exchanges the codes customers' sign-ins bring back
 // (ADR-20261027090017). Without an identity no code could be opened, so
 // connections stay limited to the seller's own MCP servers.
@@ -21,8 +33,21 @@ import (
 // The worker it returns also gives runs their tenants' grants; it is nil
 // without an identity.
 func startTenantSignIns(ctx context.Context, pool *pgxpool.Pool, domainPath, fleetPath string, log *slog.Logger) (*tenantoauth.Worker, error) {
-	if domainPath == "" && fleetPath == "" {
+	worker, err := newTenantWorker(pool, domainPath, fleetPath, log)
+	if err != nil {
+		return nil, err
+	}
+	if worker == nil {
 		log.Warn("tenant connections: customers cannot sign in without a sealing identity")
+		return nil, nil
+	}
+	go worker.Run(ctx)
+	return worker, nil
+}
+
+// newTenantWorker is nil without an identity.
+func newTenantWorker(pool *pgxpool.Pool, domainPath, fleetPath string, log *slog.Logger) (*tenantoauth.Worker, error) {
+	if domainPath == "" && fleetPath == "" {
 		return nil, nil
 	}
 	identities, err := sealdomain.LoadReaderIdentities(domainPath, fleetPath)
@@ -33,9 +58,7 @@ func startTenantSignIns(ctx context.Context, pool *pgxpool.Pool, domainPath, fle
 	if err != nil {
 		return nil, fmt.Errorf("tenant connection recipients: %w", err)
 	}
-	worker := &tenantoauth.Worker{Store: tenantconnections.New(pool), Identities: identities, Recipients: recipients, HTTP: tenantoauth.NewClient(), Log: log}
-	go worker.Run(ctx)
-	return worker, nil
+	return &tenantoauth.Worker{Store: tenantconnections.New(pool), Identities: identities, Recipients: recipients, HTTP: tenantoauth.NewClient(), Log: log}, nil
 }
 
 // currentRecipients seals to what apid seals to while the domain rolls

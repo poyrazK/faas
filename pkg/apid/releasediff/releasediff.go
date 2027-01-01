@@ -174,11 +174,17 @@ var commitSHA = func(s string) bool {
 // CompareURL links GitHub's compare page when both releases came from the
 // same GitHub repository; otherwise it is empty.
 func CompareURL(fromSource, toSource, fromCommit, toCommit string) string {
-	repo := githubRepo(toSource, toCommit)
-	if repo == "" || !strings.EqualFold(repo, githubRepo(fromSource, fromCommit)) || !commitSHA(fromCommit) || !commitSHA(toCommit) {
+	repo, ok := CompareRepository(fromSource, toSource, fromCommit, toCommit)
+	if !ok {
 		return ""
 	}
 	return "https://github.com/" + repo + "/compare/" + fromCommit + "..." + toCommit
+}
+
+// CompareRepository names the one GitHub repository both commits came from.
+func CompareRepository(fromSource, toSource, fromCommit, toCommit string) (string, bool) {
+	repo := githubRepo(toSource, toCommit)
+	return repo, repo != "" && strings.EqualFold(repo, githubRepo(fromSource, fromCommit)) && commitSHA(fromCommit) && commitSHA(toCommit)
 }
 
 // githubRepo accepts GitHub provenance and the pinned archive locators used

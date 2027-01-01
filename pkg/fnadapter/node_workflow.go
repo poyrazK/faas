@@ -73,7 +73,7 @@ async function serveWorkflowCall(env, out) {
   const definition = workflowDefinition(sdk, name);
   const request = new Request(new URL(env.path || "/", "http://faas.local"),
     { method: env.method || "POST", headers: env.headers || {}, body: bytes.length > 0 ? bytes : undefined });
-  const response = await inGregaleRequestContext(env.headers || {}, () => sdk.serveWorkflows([definition])(request));
+  const response = await inGregaleRequestContext(env, () => sdk.serveWorkflows([definition])(request));
   const headers = {};
   for (const [key, item] of response.headers.entries()) headers[key] = item;
   emitWhole(out, response.status, headers, Buffer.from(await response.arrayBuffer()));

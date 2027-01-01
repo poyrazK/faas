@@ -33,6 +33,10 @@ type FunnelReleaseCaptureReport struct {
 // SignFunnelReleaseCapture lets a later save use the exact comparison returned
 // by the server. The client sends back the original encoded evidence.
 func SignFunnelReleaseCapture(key []byte, scope FunnelReleaseCaptureScope, capture FunnelReleaseCapture) (string, error) {
+	return signCapture(key, scope, capture)
+}
+
+func signCapture(key []byte, scope FunnelReleaseCaptureScope, capture any) (string, error) {
 	if len(key) == 0 {
 		return "", errors.New("funnel release capture requires a signing key")
 	}
@@ -46,16 +50,17 @@ func SignFunnelReleaseCapture(key []byte, scope FunnelReleaseCaptureScope, captu
 
 func VerifyFunnelReleaseCapture(key []byte, scope FunnelReleaseCaptureScope, token string) (FunnelReleaseCapture, bool) {
 	var capture FunnelReleaseCapture
+	ok := verifyCapture(key, scope, token, &capture)
+	return capture, ok
+}
+
+func verifyCapture(key []byte, scope FunnelReleaseCaptureScope, token string, capture any) bool {
 	payload, tag, ok := strings.Cut(token, ".")
 	if !ok || len(key) == 0 || !hmac.Equal([]byte(tag), []byte(funnelReleaseCaptureTag(key, scope, payload))) {
-		return capture, false
+		return false
 	}
 	body, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return capture, false
-	}
-	err = json.Unmarshal(body, &capture)
-	return capture, err == nil
+	return err == nil && json.Unmarshal(body, capture) == nil
 }
 
 func funnelReleaseCaptureTag(key []byte, scope FunnelReleaseCaptureScope, payload string) string {

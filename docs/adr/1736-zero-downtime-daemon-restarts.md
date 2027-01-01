@@ -136,7 +136,10 @@ The daemon (`wire.HandoffRequests`, `wire.Handoff`):
    main process do this). From then on systemd tracks the successor: its
    watchdog pings, its exit, its `Restart=`. The old generation stops sending
    sd_notify messages.
-6. The old generation stops accepting and finishes what it holds.
+6. The old generation stops accepting and finishes what it holds. (Amended
+   2026-12-29: that includes the TLS handshakes a compute edge has accepted
+   but not completed, and their first requests. The listener used to reset
+   those clients when it closed.)
 
 Any failure before step 5 completes stops the successor and leaves the old
 generation serving; the unit never has zero processes. A second reload while
@@ -149,7 +152,7 @@ briefly a third finishing its last grace.
 | | Keeps until done | Stops at the hand-off |
 | --- | --- | --- |
 | all four | in-flight HTTP requests and long polls; per-request sinks (usage outbox, request telemetry, audit) | listeners, `/metrics` and health (the successor answers), sd_notify |
-| gatewayd-public | SSE and WebSocket proxying | raw TCP/UDP ingress, DNS hand-off subscriber, standby warm-up |
+| gatewayd-public | SSE and WebSocket proxying; on a compute edge, TLS handshakes in progress and port 80 redirects | raw TCP/UDP ingress, DNS hand-off subscriber, standby warm-up |
 | gatewayd-internal | SSE, WebSocket and vmmd stream proxying; private service TCP sessions | meterd's egress stream (meterd reconnects to the successor), log-drain delivery (the successor takes the spool lease), wake-ahead persistence, runtime gateway heartbeat, surface cert renewal, guest service DNS |
 | apid | SSE streams, long polls, uploads | every background worker (its generation context ends), internal gRPC servers (clients reconnect) |
 | realtimed | nothing long-lived | WebSocket sessions |
@@ -268,8 +271,14 @@ successor.
   generation increments while draining are not scraped.
 - HTTP/1.1 has no GOAWAY: a request a client sends on an idle keep-alive
   connection just as the server closes it can still fail. Go clients resend
-  idempotent requests; others see an error. apid's SSE operation streams still
-  hold its 10 s drain.
+  idempotent requests; others see an error.
+- On a plain restart apid ends SSE streams at once, lets ordinary requests run
+  for up to one more second once it has read the first request of every
+  accepted connection, then ends them and any long poll. Until
+  2026-12-26 the stop ended every request in flight at once: each one lost its
+  database calls and failed. rc.423's rollout failed its availability gate on
+  one such `/readyz`. A request still running after that second can fail, and
+  an open long poll adds up to one second to the restart.
 - A request body larger than 64 KiB, or chunked, that crosses the GOAWAY
   window (microseconds) can still fail. Bodies up to 64 KiB are read before
   forwarding.

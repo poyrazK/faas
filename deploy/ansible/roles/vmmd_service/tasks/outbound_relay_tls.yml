@@ -10,12 +10,12 @@
   ansible.builtin.assert:
     that:
       - (faas_box_role | default('single-box')) == 'compute-only'
-      - faas_vmmd_outbound_relay_target is match('tcp://')
+      - faas_vmmd_outbound_relay_target is search('(^|,)\\s*tcp://')
       - faas_vmmd_outbound_relay_tls_issuer_host | length > 0
       - faas_node_name | default('') is match('^[A-Za-z0-9._-]+$')
     fail_msg: >-
-      faas_vmmd_outbound_relay_tls_managed is for a compute node whose relay
-      target is tcp:// (a single box uses outboundd's Unix socket). The leaf is
+      faas_vmmd_outbound_relay_tls_managed is for a compute node with a relay
+      target on tcp:// (a single box uses outboundd's Unix socket). The leaf is
       issued on the control plane: the inventory needs a control_plane host
       and this node's faas_node_name.
 

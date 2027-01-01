@@ -67,6 +67,7 @@ type Execution struct {
 	Runtime          api.ExecutionRuntime
 	Status           api.ExecutionStatus
 	NetworkMode      api.ExecutionNetworkMode
+	NetworkAllow     []string // the domain names an allowlist Run may reach
 	Limits           api.ResolvedExecutionLimits
 	SourceBytes      int
 	InputBytes       int
@@ -288,6 +289,17 @@ type ExecutionWorkflowResponse struct {
 	Usage        api.ExecutionWorkflowUsage
 }
 
+// ExecutionDailyQuotaError is returned when an account has admitted its plan's
+// Runs for the last api.ExecutionRunsWindow. Observed includes the refused Run.
+type ExecutionDailyQuotaError struct {
+	Limit    int
+	Observed int
+}
+
+func (e *ExecutionDailyQuotaError) Error() string {
+	return fmt.Sprintf("state: daily execution limit reached (limit=%d, observed=%d)", e.Limit, e.Observed)
+}
+
 // ExecutionQuotaError is returned when atomic admission observes the active
 // per-account limit. Observed includes the execution the caller attempted to
 // admit, matching the API problem-detail convention.
@@ -368,7 +380,7 @@ func validateCreateExecution(params CreateExecutionParams) error {
 	if params.AccountID == "" {
 		return fmt.Errorf("%w: account id is required", ErrExecutionInvalid)
 	}
-	if !params.Request.Runtime.Valid() || params.Request.Network.Mode != api.ExecutionNetworkNone {
+	if !params.Request.Runtime.Valid() || params.Request.Network.Validate() != nil {
 		return fmt.Errorf("%w: unsupported runtime or network mode", ErrExecutionInvalid)
 	}
 	limits := params.Request.Limits

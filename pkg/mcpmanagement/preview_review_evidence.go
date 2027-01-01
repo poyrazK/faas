@@ -10,9 +10,9 @@ import (
 )
 
 type previewFailureLookup struct {
-	CommitSHA    string `json:"commit_sha" jsonschema:"Full failed commit SHA"`
+	CommitSHA    string `json:"commit_sha" jsonschema:"Full failed SHA"`
 	DeploymentID string `json:"deployment_id"`
-	RequestID    string `json:"request_id,omitempty" jsonschema:"Original HTTP check request ID"`
+	RequestID    string `json:"request_id,omitempty"`
 }
 
 type previewFailureEvidence struct {

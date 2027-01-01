@@ -20,6 +20,9 @@ abuse hold** (`FaasAccountAbuseHold`). A held account runs nothing: its apps
 park, its instances are destroyed without a snapshot, and every wake, job,
 execution, cron and deploy is refused with `account_abuse_hold` until an
 operator releases it. The customer sees the hold on `GET /v1/account`.
+Its sandboxes stop within about 30 seconds: ephemeral ones close with
+`account_abuse_hold`, persistent ones pause and keep their disk
+(ADR-20261224160500).
 
 ## Symptom
 
@@ -27,6 +30,12 @@ operator releases it. The customer sees the hold on `GET /v1/account`.
 `egress abuse: recycled instance` with the instance, app, node, signal,
 observed rate and limit. The instance's `events` row has kind `egress_fanout`
 or `egress_flood`.
+
+`app="sandbox"` means a sandbox session, not an app (ADR-20261112121456
+amendment 2). schedd logs `egress abuse: stopped sandbox` with the session and
+account, and audits `sandbox.egress_abuse`. An ephemeral session closes with
+`egress_fanout` or `egress_flood` as its outcome; a persistent one pauses. The
+stop counts toward the same account hold.
 
 ## Check
 

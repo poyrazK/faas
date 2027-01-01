@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -76,7 +77,7 @@ func cmdRun(args []string) int {
 	stepLabel := fs.String("step-label", "", "short label for this step within --workflow-id")
 	idempotencyKey := fs.String("idempotency-key", "", "stable key for retrying the same source Run submission")
 	source := fs.String("source", "", "source code (use --file for a local file)")
-	file := fs.String("file", "", "read source from a local regular file")
+	file := fs.String("file", "", "read source from a local regular file; on Node a .ts file runs as TypeScript")
 	dir := fs.String("dir", "", "read a bounded ephemeral source bundle from a local directory")
 	var inputFileIDs executionInputFileIDFlags
 	fs.Var(&inputFileIDs, "input-file-id", "retained file at RELATIVE_PATH=FILE_UUID below context.input_dir (repeatable)")
@@ -84,6 +85,8 @@ func cmdRun(args []string) int {
 	fs.Var(&inputFiles, "input-file", "data file at RELATIVE_PATH=LOCAL_FILE below context.input_dir (repeatable)")
 	artifactStorage := fs.String("artifact-storage", "", "output artifact storage (inline|stored)")
 	maxArtifactBytes := fs.Int64("max-artifact-bytes", 0, "stored output file byte budget")
+	var allowHosts executionOutputFileFlags
+	fs.Var(&allowHosts, "allow-host", "public domain the code may reach on ports 80 and 443; without one it has no network (repeatable)")
 	var outputFiles executionOutputFileFlags
 	fs.Var(&outputFiles, "output-file", "file below context.output_dir to export (repeatable)")
 	var artifactInputs executionArtifactInputFlags
@@ -149,6 +152,9 @@ func cmdRun(args []string) int {
 		if err != nil {
 			return printErr("Could not read source", err)
 		}
+		if name := typeScriptEntrypoint(api.ExecutionRuntime(*runtimeName), *file); name != "" {
+			*entrypoint, files, sourceBytes = name, []api.ExecutionFile{{Path: name, Content: sourceBytes}}, nil
+		}
 	}
 	inputBytes, err := resolveExecutionInput(*input)
 	if err != nil {
@@ -174,7 +180,9 @@ func cmdRun(args []string) int {
 	// records unambiguous and prevents a future server default from widening
 	// the security posture of an older CLI binary.
 	req.EnvironmentID = *environmentID
-	req.Network = &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkNone}
+	if req.Network, err = executionNetworkFromFlags(allowHosts); err != nil {
+		return printErr("Invalid --allow-host", err)
+	}
 	if req.InputSchema, err = readExecutionSchema(*inputSchemaPath); err != nil {
 		return printErr("Invalid input schema", err)
 	}
@@ -577,6 +585,19 @@ func joinExecutionRuntimes(runtimes []api.ExecutionRuntime) string {
 	return strings.Join(values, ", ")
 }
 
+// executionNetworkFromFlags is deny-all without hosts, and an allowlist of
+// exactly those hosts with them.
+func executionNetworkFromFlags(hosts []string) (*api.ExecutionNetworkPolicy, error) {
+	if len(hosts) == 0 {
+		return &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkNone}, nil
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(hosts)
+	if err != nil {
+		return nil, err
+	}
+	return &api.ExecutionNetworkPolicy{Mode: api.ExecutionNetworkAllowlist, Allow: allow}, nil
+}
+
 func networkModeStrings(modes []api.ExecutionNetworkMode) []string {
 	values := make([]string, len(modes))
 	for i, mode := range modes {
@@ -645,6 +666,20 @@ func executionSource(inline, path string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, int64(api.ExecutionSealedPayloadMaxBytes)+1))
+}
+
+// typeScriptEntrypoint is the bundle path for a TypeScript --file on a Node
+// runtime, or "". A Run's single source is always loaded as JavaScript; Node
+// strips types only from a file named as TypeScript, so it goes as a bundle.
+func typeScriptEntrypoint(runtime api.ExecutionRuntime, file string) string {
+	if runtime != api.ExecutionRuntimeNode22 && runtime != api.ExecutionRuntimeNode24 {
+		return ""
+	}
+	switch ext := strings.ToLower(filepath.Ext(file)); ext {
+	case ".ts", ".mts", ".cts":
+		return "source" + ext
+	}
+	return ""
 }
 
 // resolveExecutionInput mirrors the CLI's inline/@file/stdin input shapes but

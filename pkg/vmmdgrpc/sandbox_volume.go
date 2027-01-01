@@ -30,6 +30,7 @@ const sandboxVolumeBackupMinEvery = time.Minute
 // go to the sandbox workspace store (WithSandboxWorkspaces).
 func (s *Server) WithSandboxVolumes(v *fcvm.SandboxVolumes) *Server {
 	s.sandboxVolumes = v
+	s.volumeWrite = make(chan struct{}, 1)
 	return s
 }
 
@@ -100,6 +101,15 @@ func (s *Server) prepareVolumeFile(ctx context.Context, accountID, id string, gb
 		return status.Error(codes.Unavailable, "the session's volume could not be prepared")
 	}
 	local := v.Exists(accountID, id)
+	if !local && source == id {
+		restored, err := s.restoreEvicted(ctx, accountID, id, backupID)
+		if err != nil {
+			return "", unavailable(err)
+		}
+		if restored {
+			local, backupID = true, ""
+		}
+	}
 	if local && backupID != "" {
 		last, ok := v.LastBackup(accountID, id)
 		// A backup this node cloned the volume for (a pause's, still
@@ -148,10 +158,13 @@ func (s *Server) backupSandboxVolume(ctx context.Context, act *sandboxActivity) 
 		defer act.volumeBackingUp.Store(false)
 		id := uuid.NewString()
 		started := time.Now()
-		b, err := s.sandboxVolumes.Backup(ctx, s.sandboxStorage, act.accountID, act.sandboxID, id)
+		b, err := s.sandboxVolumes.BackupChanged(ctx, s.sandboxStorage, act.accountID, act.sandboxID, id)
 		s.ops.Observe("SandboxVolumeBackup", time.Since(started), err)
 		if err != nil {
 			s.log.Warn("sandbox: volume backup failed", "sandbox_id", act.sandboxID, "err", err)
+			return
+		}
+		if b.Unchanged {
 			return
 		}
 		ev := &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_VolumeBackup{VolumeBackup: volumeBackupEvent(b, time.Since(started))}}

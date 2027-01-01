@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"github.com/onebox-faas/faas/pkg/aimodels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -79,9 +80,17 @@ type Handler struct {
 	// §7); without them agent run calls are refused.
 	AgentRunAuthorizer AgentRunAuthorizer
 	AgentRunSpend      AgentRunSpendLedger
+	// MissionStops refuses model calls of an agent mission that reached its
+	// budget or ended, for accounts MissionStopEnabled releases
+	// (ADR-20261225073835 §6); either nil refuses none.
+	MissionStops       MissionStops
+	MissionStopEnabled func(accountID string, plan api.Plan) bool
 	// Capabilities serves CapabilityMCPPath to agent runs (ADR-20261027090016);
 	// without it the path is not found.
-	Capabilities       http.Handler
+	Capabilities http.Handler
+	// SandboxMCP serves CapabilityMCPPath to sandbox sessions
+	// (ADR-20261231093237); without it a session reaches nothing here.
+	SandboxMCP         http.Handler
 	WorkflowAuthorizer WorkflowAuthorizer
 	workflowClient     *http.Client
 	CredentialResolver ManagedCredentialResolver
@@ -120,6 +129,8 @@ type Handler struct {
 	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
 	AgentContextPins AgentContextPinner
 	contextRenders   contextRenders
+	nearestRules     nearestRules
+	storedRuns       runMemory[storedRun]
 	Development      DevelopmentLedger
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
@@ -238,6 +249,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.SimulationHandler.ServeHTTP(w, r)
 		return
 	}
+	if _, ok := relaySandboxFromContext(r.Context()); ok {
+		h.serveSandbox(w, r)
+		return
+	}
 	if r.URL.Path == "/readyz" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeProblem(w, http.StatusMethodNotAllowed, "outbound_method_not_allowed", "Only GET and HEAD are supported for readiness", "")
@@ -316,7 +331,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		integration.AIRequestLogEnabled, integration.AIRequestLogContent, integration.AILogExport = false, false, false
 		integration.AISemanticCache, integration.AIAutoPromptCache, integration.AIOnlineEvalPercent = nil, false, 0
 		integration.MaxRetries = 0
-	} else if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) {
+	} else if integration.AIProvider != "" && !h.aiGatewayAdmitsAccount(integration) && !h.aiAgentAllowed(r, integration, path) {
 		// ADR-998: the staged rollout and the account's plan.
 		h.Metrics.ObserveRejection(metricIntegrationID, "ai_gateway_not_enabled_for_account")
 		writeProblem(w, http.StatusForbidden, "outbound_ai_gateway_unavailable", "The AI gateway is not enabled for this account", "")
@@ -363,6 +378,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if executionIdentity, isExecution, ok = h.callerExecutionIdentity(w, r, integration); !ok {
 			return
 		}
+		if isExecution && dev == nil && integration.AIAgentAllowance && !h.aiGatewayAdmitsAccount(integration) {
+			// The agent allowance is for an app's own calls, not Runs.
+			writeProblem(w, http.StatusForbidden, "outbound_ai_gateway_unavailable", "The AI gateway is not enabled for this account", "")
+			return
+		}
 	}
 	var agentRunGrant AgentRunGrant
 	appID := ""
@@ -380,6 +400,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
+		if agentRunGrant.CustomerKey {
+			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
+				return
+			}
+			integration = withoutSellerCost(integration)
+			r = r.WithContext(withCustomerKeyCall(r.Context()))
+		}
 	} else if isQualification {
 		appID = qualification.appID
 		principalID = "qualification:" + qualification.requestID
@@ -437,6 +464,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"The account's AI calls per second are at the plan limit", "1")
 		return
 	}
+	if integration.GregaleSupplied() {
+		if !h.suppliedModelsOn(integration) {
+			h.Metrics.ObserveRejection(metricIntegrationID, codeSuppliedUnavailable)
+			w.Header().Set("X-Gregale-Outbound-Rejection", codeSuppliedUnavailable)
+			writeProblem(w, http.StatusForbidden, codeSuppliedUnavailable, "Models supplied by Gregale are not available to this account", "")
+			return
+		}
+		if r.Method == http.MethodGet && path == aimodels.PathModels {
+			writeSuppliedModels(w, integration)
+			return
+		}
+	}
 	aiEndUser, aiAffinity, ok := aiCallerKeys(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_user_invalid")
@@ -445,7 +484,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ADR-20261212122309: the platform tenant the call serves.
-	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	// An agent run's customer is the tenant agentd started it for, never a
+	// value the guest sends (ADR-20261222164500 §2).
+	aiCustomer, customerProblem := agentRunGrant.TenantID, (*aiCustomerProblem)(nil)
+	if !isAgentRun {
+		aiCustomer, customerProblem = h.aiCallCustomer(r.Context(), r, integration)
+	}
 	if customerProblem != nil {
 		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
 		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
@@ -485,7 +529,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var managedAuthorization string
 	var poolKeys []ManagedKey
-	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed {
+	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource != CredentialSourceCustomerSealed && !integration.GregaleSupplied() {
 		managedAuthorization = h.managedAuthorization[integration.ID]
 		if !ValidManagedAuthorization(managedAuthorization) {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
@@ -522,7 +566,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var injection *contextInjection
 	if !isReplay && !isInternal {
 		_, runKey := contextRunKey(r, runCaller)
-		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq, runKey); !ok {
+		if injection, ok = h.injectAgentContext(w, r, integration, boundContext(integration, appID, agentRunGrant), path, aiReq, runKey); !ok {
 			h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_injection")
 			return
 		}
@@ -542,6 +586,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		bindingDailyRequestLimit = integration.BindingDailyRequestLimits[bindingAppID]
 		bindingDailyAITokenLimit = integration.BindingDailyAITokenLimits[bindingAppID]
 	}
+	if integration.GregaleSupplied() {
+		var refused *aiCallRejection
+		if integration, refused = selectSuppliedModel(r, integration, path, aiReq); refused != nil {
+			h.Metrics.ObserveRejection(metricIntegrationID, refused.code)
+			w.Header().Set("X-Gregale-Outbound-Rejection", refused.code)
+			writeProblem(w, refused.status, refused.code, refused.title, "")
+			return
+		}
+	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
 	if aiPlan != nil {
 		h.observeContentPolicy(w, metricIntegrationID, aiPlan.content)
@@ -559,6 +612,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Metrics.ObserveRejection(metricIntegrationID, rejection.code)
 		writeProblem(w, rejection.status, rejection.code, rejection.title, "")
 		return
+	}
+	if agentRunGrant.CustomerKey && !h.guardCustomerKeyEndpoint(w, r.Method, path, realtime, aiPlan, metricIntegrationID) {
+		return
+	}
+	if !isInternal && !isReplay && !isQualification && missionStoppable(aiPlan, realtime) {
+		var missionRun *AgentRunIdentity
+		if isAgentRun {
+			missionRun = &agentRun
+		}
+		if !h.admitMissionCall(w, r, integration, missionRun, aiTags, metricIntegrationID) {
+			return
+		}
 	}
 	if dev != nil {
 		if !h.reserveDevelopment(w, r, dev, integration, aiPlan, aiReq) {
@@ -586,6 +651,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
 	if aiPlan != nil && aiPlan.endpoint.batch {
+		if agentRunGrant.TenantID != "" {
+			// A run counts a batch at its reservation, which is mostly more
+			// than it costs; a customer's run is charged and reported by what
+			// it used (ADR-20261222164500 §2).
+			h.Metrics.ObserveRejection(metricIntegrationID, "outbound_agent_run_batch_unsupported")
+			writeProblem(w, http.StatusForbidden, "outbound_agent_run_batch_unsupported",
+				"An agent run for a customer cannot create AI batches: their real cost is known only after the run", "")
+			return
+		}
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}
@@ -636,6 +710,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		PolicyRevision:                 integration.PolicyRevision,
 		AgentRun:                       isAgentRun,
 		GatewayOwn:                     (isInternal || isReplay) && appID == "",
+		CustomerKey:                    agentRunGrant.CustomerKey,
+	}
+	if integration.Supplied != nil {
+		spec.SupplierID = integration.Supplied.SupplierID
+	}
+	if aiPlan != nil && aiPlan.endpoint.billable() && batch == nil && realtime == realtimeNone {
+		spec.lost = newAILostCall(r.Context(), integration, appID, callerInstance, taskTrace).reserving(reserve, aiPlan.facts.model)
 	}
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && !decision.Granted && batch == nil && realtime == realtimeNone {
@@ -677,8 +758,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
 	}
-	if call, ok := r.Context().Value(rolloutKey{}).(*rolloutCall); ok {
-		call.admitted++
+	if integration.Supplied != nil {
+		// Cooldown and breaker state belong to the integration, whose models
+		// can have different suppliers: one failing must not stop the others.
+		decision.CircuitBreakerFailureThreshold = 0
 	}
 	h.Metrics.ObserveAdmission(metricIntegrationID, "granted")
 	h.Metrics.IncInFlight(metricIntegrationID)
@@ -716,17 +799,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
+	// ADR 20261027132936: a billable call the provider received settles
+	// even when its answer never comes back.
+	var requestSent atomic.Bool
+	var unsettled atomic.Bool
 	defer func() {
 		h.Metrics.DecInFlight(metricIntegrationID)
-		_ = h.Backend.Release(context.WithoutCancel(ctx), integration.ID, decision.LeaseID)
+		if unsettled.Load() && spec.lost != nil {
+			// Its settlement failed; the lost call sweep settles it.
+			return
+		}
+		// A call answered from the cache or refused here costs the account none
+		// of its agent allowance.
+		h.releaseLease(ctx, integration.ID, decision.LeaseID, integration.AIAgentAllowance && !requestSent.Load())
 	}()
 	if isAgentRun {
-		if !h.reserveAgentRunSpend(ctx, w, agentRun, agentRunGrant, integration, aiPlan, decision.LeaseID, requestTimeout, metricIntegrationID) {
+		if !h.checkAgentRunLoop(ctx, w, agentRun, agentRunGrant, aiReq, metricIntegrationID) {
+			return
+		}
+		if !h.reserveAgentRunSpend(ctx, w, r, admittedAgentRunCall{run: agentRun, grant: agentRunGrant, integration: integration, plan: aiPlan,
+			ai: aiReq, lost: spec.lost, leaseID: decision.LeaseID, timeout: requestTimeout, metricID: metricIntegrationID}) {
 			return
 		}
 		// Settlement, deferred later, runs first and turns the reservation
 		// into spend; this frees it when nothing settled.
 		defer h.releaseAgentRunSpend(context.WithoutCancel(ctx), decision.LeaseID, metricIntegrationID)
+		if !h.noteAgentRunAction(ctx, w, agentRun, modelCallActs(r, aiPlan, aiReq, batch != nil || realtime != realtimeNone)) {
+			return
+		}
 	}
 	if batch != nil {
 		// The batch's reservation is stored before the provider sees the
@@ -737,7 +837,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer h.dropUnconfirmedBatch(ctx, batch)
 	}
 	var moderation aiModerationOutcome
-	if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource == CredentialSourceCustomerSealed {
+	if integration.Supplied != nil {
+		if managedAuthorization, ok = h.prepareSuppliedCall(ctx, w, integration, aiPlan, aiReq); !ok {
+			return
+		}
+	}
+	if agentRunGrant.CustomerKey {
+		if managedAuthorization, ok = h.customerKeyAuthorization(ctx, w, integration, agentRunGrant.TenantID); !ok {
+			return
+		}
+	} else if integration.ProviderAuthMode == ProviderAuthManaged && integration.CredentialSource == CredentialSourceCustomerSealed {
 		if h.CredentialResolver == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "outbound_provider_credential_unavailable", "Outbound provider credential is unavailable", "1")
 			return
@@ -773,9 +882,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	dependencyCtx, dependencySpan := trace.StartSpan(ctx, dependencySpanName(integration), dependencySpanAttributes(integration, appID)...)
 	defer dependencySpan.End()
-	// ADR 20261027132936: a billable call the provider received settles
-	// even when its answer never comes back.
-	var requestSent atomic.Bool
 	if aiCall != nil {
 		dependencyCtx = httptrace.WithClientTrace(dependencyCtx, &httptrace.ClientTrace{
 			WroteRequest: func(info httptrace.WroteRequestInfo) {
@@ -794,6 +900,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upstreamReq.Header = forwardedHeaders(r.Header)
+	if integration.Supplied != nil {
+		upstreamReq.Header = suppliedRequestHeaders(r.Header)
+	}
 	if integration.AIProvider != "" {
 		// ADR-1435: the transport negotiates compression and decompresses, so
 		// usage and response checks read plain bytes.
@@ -823,6 +932,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheEligible := internal.trial == nil && internal.comparison == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
 		aiCacheEligible(upstreamReq, aiReq, integration.ResponseCacheTTLSeconds))
+	if integration.Supplied != nil && requestCacheControlDisablesCaching(r.Header) {
+		// The supplier's request does not carry the caller's header.
+		cacheEligible = false
+	}
 	cacheKey := ""
 	if cacheEligible {
 		// Keyed before the credential is applied: every key of a pool, and
@@ -855,6 +968,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session holds its in-flight slot until it ends, so its lease is
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
+		spec.lost = newAILostCall(ctx, integration, appID, callerInstance, "")
+		spec.lost.Session = decision.LeaseID
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
 			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
@@ -901,8 +1016,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Metrics.ObserveAISemanticCache(metricIntegrationID, aiSemanticSkipped)
 	}
 	if !cacheHit {
+		// A customer's key has its own provider limits: it neither waits for
+		// the integration's cooldown and breaker nor trips them for others.
+		sharedHealth := !agentRunGrant.CustomerKey
 		cooldown, ok := h.Backend.(ProviderCooldownBackend)
-		if !ok {
+		if integration.Supplied != nil {
+			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "skipped")
+		} else if !sharedHealth {
+			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "customer_key")
+		} else if !ok {
 			h.Metrics.ObserveProviderCooldown(metricIntegrationID, "unavailable")
 		} else {
 			// ADR-1120: admission read the cooldown under this policy
@@ -932,7 +1054,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var breaker CircuitBreakerBackend
 		breakerProbe := false
-		if decision.CircuitBreakerFailureThreshold > 0 {
+		if sharedHealth && decision.CircuitBreakerFailureThreshold > 0 {
 			var ok bool
 			breaker, ok = h.Backend.(CircuitBreakerBackend)
 			if !ok {
@@ -998,8 +1120,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			maxRetries, keys = 0, nil
 			trial.sent = true
 		}
+		// Every return above refused the call before the provider saw it.
+		expectRolloutCharge(ctx, 1)
 		resp, attempts, err = h.doWithRetries(dependencyCtx, client, upstreamReq, integration.ID, metricIntegrationID,
-			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil)
+			integration.PolicyRevision, maxRetries, decision.RetryBudgetPerMinute, keys, aiCall != nil, integration.Supplied == nil)
 		if breaker != nil {
 			outcome := outboundCircuitOutcome(resp, err)
 			if outcome != CircuitOutcomeNeutral {
@@ -1012,13 +1136,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			cancel()
 		}
+		cacheTTL := integration.ResponseCacheTTLSeconds
+		if integration.Supplied != nil {
+			h.observeSupplierCall(r.Context(), integration.Supplied.Supplier, resp, err)
+		}
+		if err == nil && integration.Supplied != nil {
+			// Before the cache stores it, so a cached answer is clean too.
+			cacheTTL = suppliedCacheTTL(resp, cacheTTL, time.Now())
+			hideSupplier(resp)
+		}
 		if err == nil && cacheEligible {
-			h.responseCache.storeResponse(cacheKey, resp, integration.ResponseCacheTTLSeconds, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
+			h.responseCache.storeResponse(cacheKey, resp, cacheTTL, time.Now(), h.MaxResponseHeaderBytes, h.MaxResponseHeaders, h.MaxResponseBytes)
 			if semanticVector != nil && resp.StatusCode == http.StatusOK {
 				// A hit still needs the answer in the response cache.
 				h.semanticIndex.add(integration.ID, semantic.partition, cacheKey, semanticVector)
 			}
 		}
+	}
+	if cacheHit {
+		expectRolloutCharge(ctx, 1)
 	}
 	dependencySpan.SetAttributes(attribute.Int("gregale.outbound.attempt_count", attempts))
 	if aiCall != nil {
@@ -1029,7 +1165,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		settlement := aiSettlement{
 			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()), taskTrace: taskTrace,
 			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
-			instanceID: callerInstance,
+			instanceID: callerInstance, unsettled: &unsettled,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),
 			moderation: moderation,
@@ -1042,6 +1178,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settlement.videoSeconds, settlement.videoResolution = aiPlan.facts.videoSeconds, aiPlan.facts.videoResolution
 			settlement.codeGB = aiPlan.facts.tools.codeGB
 			settlement.requestModel = aiPlan.facts.model
+			settlement.outlivesCaller = aiPlan.facts.background || aiPlan.bodyUnread
 		}
 		return settlement
 	}
@@ -1050,6 +1187,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		dependencySpan.SetStatus(codes.Error, "upstream request failed")
 		if status, unanswered := unansweredAIStatus(err); aiCall != nil && unanswered && requestSent.Load() {
 			h.settleUnansweredAICall(ctx, integration, appID, aiSettlementFor(status, nil), dependencySpan, metricIntegrationID)
+		}
+		if aiCall != nil && !requestSent.Load() {
+			// The provider never got it, so nothing settles.
+			expectRolloutCharge(ctx, -1)
 		}
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -1075,7 +1216,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if batch != nil {
-		h.finishBatchCreation(ctx, w, resp, batch, metricIntegrationID)
+		h.finishBatchCreation(ctx, w, resp, batch, decision.LeaseID, metricIntegrationID)
 		return
 	}
 	if aiCall != nil {
@@ -1093,8 +1234,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		responseCheck = &aiResponseCheck{}
 	}
 	if aiObserver := observeAIResponse(integration, r, resp, cacheHit, aiReq, aiPlan); aiObserver != nil {
+		if _, isRun := relayAgentRunFromContext(ctx); isRun && aiReq != nil {
+			aiObserver.runRequest = aiReq.body
+		}
 		if agentRunGrant.RecordContent {
 			aiObserver.runCapture = newRunModelCapture(aiReq, resp.Header.Get("Content-Type"))
+		}
+		if agentRunGrant.TurnMessage != "" {
+			aiObserver.draft = h.conversationDraft(ctx, agentRun, agentRunGrant, aiReq, resp.Header.Get("Content-Type"))
+			defer aiObserver.draft.Close()
 		}
 		// Deferred so an aborted stream still settles the tokens it used.
 		defer h.settleAIUsage(ctx, integration, appID, aiSettlementFor(resp.StatusCode, responseCheck), aiObserver, dependencySpan, metricIntegrationID)
@@ -1398,10 +1546,20 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	w.Header().Del(AIOutputCappedHeader)
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
-	if retryAfter != "" {
-		p = p.WithHeader("Retry-After", retryAfter)
-	}
+	setRetryAfter(w, retryAfter)
 	api.WriteProblem(w, p)
+}
+
+// setRetryAfter sets a refusal's Retry-After, if it has one, and tells SDKs not
+// to wait out a long one. Every refusal the gateway writes goes through it.
+func setRetryAfter(w http.ResponseWriter, retryAfter string) {
+	if retryAfter == "" {
+		return
+	}
+	w.Header().Set("Retry-After", retryAfter)
+	if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > sdkRetryWaitLimit {
+		w.Header().Set(ShouldRetryHeader, "false")
+	}
 }
 
 var _ http.Handler = (*Handler)(nil)
@@ -1442,6 +1600,7 @@ func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spe
 		return refused, nil
 	}
 	spec.AIReservedTokens, spec.AIReservedCostMillicents = plan.reserve.tokens, plan.reserve.cost
+	spec.lost = spec.lost.reserving(plan.reserve, plan.facts.model)
 	decision, err := h.Backend.Admit(r.Context(), spec)
 	if err == nil && decision.Granted {
 		// writeProblem drops it again if the call ends before the provider
@@ -1452,9 +1611,10 @@ func (h *Handler) admitWithOutputCap(w http.ResponseWriter, r *http.Request, spe
 }
 
 // AIOutputCappedHeader carries the output ceiling the gateway wrote into a
-// call that named none so its reservation fits the budget left
-// (ADR-20261128190000). Each answer stops at it; finish_reason "length"
-// (stop_reason "max_tokens") marks one that reached it.
+// call so its reservation fits the budget left: one that named none
+// (ADR-20261128190000), or any call of an agent run (ADR-20261224143815).
+// Each answer stops at it; finish_reason "length" (stop_reason "max_tokens")
+// marks one that reached it.
 const AIOutputCappedHeader = "X-Gregale-AI-Output-Capped"
 
 // admissionRefusalProblem names a refused admission by what refused it
@@ -1465,6 +1625,12 @@ func admissionRefusalProblem(reason string) (code, title string) {
 	switch {
 	case strings.HasSuffix(reason, ReasonReservationSuffix):
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
+	case reason == ReasonSuppliedCredit:
+		return codeSuppliedCredit, titleSuppliedCredit
+	case reason == ReasonSuppliedCredit+ReasonHeldSuffix:
+		return codeSuppliedCreditHeld, titleSuppliedCreditHeld
+	case reason == ReasonSupplierPaused:
+		return codeSupplierPaused, titleSupplierPaused
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
 	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
@@ -1496,9 +1662,12 @@ const (
 // retrying a 429: "false" stops their default retries (two, with backoff).
 const ShouldRetryHeader = "X-Should-Retry"
 
-// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
-// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
-// (about 0.5-8 s) for anything longer, including exactly 60.
+// sdkRetryWaitLimit is the longest Retry-After, in seconds, an SDK should wait
+// out. Older OpenAI and Anthropic SDKs honor 0 <= t < 60 s and retry on their
+// own short backoff for anything longer; newer ones (@anthropic-ai/sdk 1.25)
+// wait whatever they are told, so a limit that resets tomorrow would hold the
+// app's request until then. setRetryAfter stops the retry above this limit; a
+// per-minute limit can name exactly 60 s and is still worth waiting for.
 const sdkRetryWaitLimit = 60
 
 // refusalWorthRetrying reports whether an SDK's default retry of a refusal
@@ -1508,7 +1677,7 @@ const sdkRetryWaitLimit = 60
 // within the SDK's wait (official SDK compatibility test, 2026-12-06).
 func refusalWorthRetrying(code, retryAfter string) bool {
 	switch code {
-	case CodeAIReservationExceedsBudget:
+	case CodeAIReservationExceedsBudget, codeSuppliedCredit, codeSupplierPaused:
 		return false
 	case CodeOutboundBudgetExhausted:
 		seconds, err := strconv.Atoi(retryAfter)
@@ -1524,6 +1693,12 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		w.Header().Set(ShouldRetryHeader, "false")
 	}
 	switch code {
+	case codeSuppliedCredit:
+		writeProblem(w, http.StatusPaymentRequired, codeSuppliedCredit, titleSuppliedCredit, "")
+	case codeSuppliedCreditHeld:
+		writeProblem(w, http.StatusTooManyRequests, codeSuppliedCreditHeld, titleSuppliedCreditHeld, retry)
+	case codeSupplierPaused:
+		writeProblem(w, http.StatusServiceUnavailable, codeSupplierPaused, titleSupplierPaused, retry)
 	case CodeAIReservationExceedsBudget:
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:

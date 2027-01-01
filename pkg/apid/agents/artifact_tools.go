@@ -340,6 +340,9 @@ func (h *Handler) runArtifactCleanup(ctx context.Context) {
 			if err := h.SweepAgentArtifacts(ctx); err != nil && h.Log != nil && ctx.Err() == nil {
 				h.Log.Warn("agent artifact cleanup", "err", err)
 			}
+			if err := h.sweepMissionFiles(ctx); err != nil && h.Log != nil && ctx.Err() == nil {
+				h.Log.Warn("mission file cleanup", "err", err)
+			}
 		}
 	}
 }

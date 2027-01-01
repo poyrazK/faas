@@ -201,3 +201,18 @@ DELETE FROM tenant_connection_revocations WHERE id=sqlc.arg(id)::text::uuid;
 
 -- name: ExpireRevocations :execrows
 DELETE FROM tenant_connection_revocations WHERE created_at<now()-make_interval(secs => sqlc.arg(keep_sec)::integer);
+
+-- name: LatestByProvider :many
+-- A tenant's connection at each provider, the live one first. A sign-in that
+-- was never finished is not one.
+SELECT DISTINCT ON (provider) id::text AS id, platform_tenant_id::text AS tenant_id, provider, scopes, state, reason, expires_at, created_at, updated_at, connected_at
+ FROM tenant_connections WHERE account_id=sqlc.arg(account_id)::text::uuid AND platform_tenant_id=sqlc.arg(tenant_id)::text::uuid
+ AND state<>'revoked' AND connected_at IS NOT NULL
+ ORDER BY provider, (state IN ('active','refreshing')) DESC, created_at DESC;
+
+-- name: OpenAtProvider :many
+-- What a tenant has at a provider that is not revoked, unfinished sign-ins
+-- only when asked for.
+SELECT id::text AS id FROM tenant_connections WHERE account_id=sqlc.arg(account_id)::text::uuid
+ AND platform_tenant_id=sqlc.arg(tenant_id)::text::uuid AND provider=sqlc.arg(provider) AND state<>'revoked'
+ AND (NOT sqlc.arg(pending_only)::boolean OR state='pending') ORDER BY created_at LIMIT 100;

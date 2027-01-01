@@ -313,6 +313,11 @@ func (o *Orchestrator) walkRow(ctx context.Context, d state.Deployment, now time
 		// operator CLI is still the manual escape hatch).
 		if d.CanaryStepStartedAt != nil {
 			elapsed := now.Sub(*d.CanaryStepStartedAt)
+			// A customer stage lasts its set time and then waits for its
+			// customers (ADR-20261224150000); past that deadline it is stuck.
+			if deadline, ok := d.CanaryAudienceDeadline(); ok && now.Before(deadline) {
+				return
+			}
 			if elapsed > StuckAfterDuration && o.awaitingApproval(ctx, d, now) {
 				stats.AwaitingApproval++
 				return
@@ -593,7 +598,8 @@ type rolloutHoldReader interface {
 }
 
 // awaitingApproval reports whether the rollout's newest hold says it waits
-// for approval (ADR-20261020085706) and was recorded within the stuck
+// for approval (ADR-20261020085706) or for its visual check
+// (ADR-20261229210000), and was recorded within the stuck
 // window, which proves the canary worker and apid still visit it. apid aborts
 // such a release at its approval timeout; a stale hold falls back to the
 // stuck detector.
@@ -610,7 +616,7 @@ func (o *Orchestrator) awaitingApproval(ctx context.Context, d state.Deployment,
 		Rule      string `json:"rule"`
 		DecidedAt string `json:"decided_at"`
 	}
-	if json.Unmarshal(raw, &hold) != nil || hold.Rule != api.RolloutRuleHoldAwaitingApproval {
+	if json.Unmarshal(raw, &hold) != nil || hold.Rule != api.RolloutRuleHoldAwaitingApproval && hold.Rule != api.RolloutRuleHoldVisualCheck {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, hold.DecidedAt)

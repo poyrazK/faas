@@ -142,3 +142,49 @@ A warm snapshot was compressed and uploaded to the shared store before its captu
 Pause, fork and checkpoint captures are customer data and are still uploaded. Agent-run preset snapshots are unchanged.
 
 Rollout: nothing to migrate. Release vmmd with this before switching warm snapshots on. An older vmmd keeps uploading, and both kinds are deleted the same way.
+
+## Amendment 5 (2026-12-25): warm snapshots in production, without desktops
+
+The goal is a default sandbox session ready in under 200 ms of server time. Production starts took about 360 ms (`created_at` to ready, p50, one at a time) and all of them cold-booted. From vmmd's journal, 239 plain starts on 2026-12-25:
+
+| Step | p50 | p95 |
+|---|---:|---:|
+| Before the network (mostly the agent egress gateway's checks) | 35 ms | 53 ms |
+| Host launches the VM, network build included | 48 ms | 63 ms |
+| Guest boots, answers and grows its workspace | 256 ms | 279 ms |
+| vmmd total | 344 ms | 396 ms |
+
+Thirteen sandbox tool sessions that restored a snapshot since the day before took vmmd about 91 ms p50 (an estimate from histogram buckets) and 135 ms in total on average. They restore a checkpoint, not a preset's warm snapshot, so the preset's own time is still to be measured.
+
+1. **The production group_vars turn warm snapshots on** and list the default shapes: `agent:1024:2:registries`, `agent:1024:1:registries`, `agent:1024:2:web`, `browser:1024:2:web` and `docker:1024:2:registries`. They also turn on prepared networks for sessions (ADR-149 amendment 2026-12-21).
+2. **A desktop is captured only when the prewarm list names its shape**, and production's list does not. This changes amendment 2 §5, where any cold session's capture filled its slot, and ADR-20261124075005 amendment 5 §2, which listed the desktop. That ADR's amendment 21 later measured a warm desktop slower than a cold one on a node whose page cache holds the desktop's files (3.5-4.1 s against 3.0-3.3 s).
+3. **After the switch,** compare `sandbox_session_start_seconds{source="preset",method="restore"}` with the table above. Turning both settings off brings cold boots back; a missing or failed snapshot already falls back to one (ADR-005).
+
+## Amendment 6 (2026-12-26): sessions prefer a node that holds their warm snapshot
+
+Warm snapshots are per node, and placement did not look at them: a session went to the node with the most free CPU, and cold-booted there when only a peer held its shape. In production, 45 of 68 session starts between 12:09 and 13:35 UTC on 2026-12-26 cold-booted (438 ms p50) and 23 restored a warm snapshot (108 ms p50). The reads do not say how many of the 45 had a snapshot on the other node.
+
+1. **schedd passes placement the nodes holding a snapshot the session can restore** (its shape and exact drive1) as the locality hint app wakes already use. A Docker session whose shape no node holds hints the same machine's snapshot without Docker.
+2. **It stays a bias.** A node without room is never chosen for it, and a holder yields to a peer with more than twice its CPU headroom. The session then cold-boots on the peer, which captures the shape when it ends cleanly, so a busy shape still spreads.
+3. **Unchanged:** sessions with volumes, pinned template builds and resumes, which take no warm snapshot. A static egress pin still limits the nodes first.
+
+A template's first session on a node, and every one until a cold session there ends, still cold-boots. Amendment 7 shortens that.
+
+## Amendment 7 (2026-12-26): a shape is captured once its first session has booted
+
+A cold session's shape was captured when the session ended cleanly, so every session of a template that started while the first one ran, however long that was, cold-booted too.
+
+1. **schedd captures the shape as soon as the cold session has booted,** in a second VM under a reservation of its own on the same node. The boot is what proves the shape boots; the capture VM still runs no session data and no template command.
+2. **Only with room to spare.** It takes the prewarm's gate (`SandboxPrewarmMaxResidencyPct`). On a fuller node nothing starts, and the session's end captures the shape as before.
+3. **One capture for one session.** A session whose boot started a capture starts none at its end. One that was offered a snapshot that did not restore leaves the capture to its end, after that snapshot is dropped.
+
+The cost is a second VM of the session's size on the node while the capture runs, next to the customer's session. The first session of a template on a node, and those that start before its capture lands, still cold-boot.
+
+## Amendment 8 (2026-12-31): an account flag
+
+Naming the image, or turning the base on, opened `ubuntu` to every account with sandbox sessions. It now also needs the account's `sandbox-ubuntu` flag (internal, under `agents`, off by default), so the owner account can try it first, as `code-interpreter` does (ADR-20261027090013 step 14). The first use is VS Code and Cursor over SSH, which do not support Alpine (ADR-20261230150000).
+
+- Without the flag, create answers the same 422 `sandbox_unsupported`. `GET /v1/capabilities` hides `sandbox-ubuntu` while the flag is off or neither switch is on.
+- An agent's `gregale_sandbox` opens `ubuntu` under the same switches and flag, for a thread and for a run. It has no request, so only a rule on the account or plan matches there, not one on the organization.
+- Hosted repair starts its Ubuntu sandboxes itself, for every paid account, and has its own switch (`FAAS_SANDBOX_REPAIR`), so it does not ask for the flag.
+- An apid without this change opens the preset to every account. Turn `faas_sandbox_ubuntu` on only from the release that has the flag.

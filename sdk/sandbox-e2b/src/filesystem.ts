@@ -61,7 +61,7 @@ export type WatchHandle = { stop(): Promise<void> };
 type SSEEvent = { event: string; data: unknown };
 
 /** The server-sent events in a response body. */
-async function* sseEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<SSEEvent> {
+export async function* sseEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<SSEEvent> {
   const decoder = new TextDecoder();
   let buffer = '';
   for await (const chunk of body) {

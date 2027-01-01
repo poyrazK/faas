@@ -148,3 +148,23 @@ func (m *MemStore) CommitAlertRollback(ctx context.Context, r api.AlertRollback)
 	m.alertRollbacks[r.ID] = current
 	return cloneAlertRollback(current), nil
 }
+
+var _ UnfinishedAlertRollbackStore = (*MemStore)(nil)
+
+func (m *MemStore) ListUnfinishedAlertRollbacks(_ context.Context, since time.Time) ([]api.AlertRollback, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.AlertRollback{}
+	for _, r := range m.alertRollbacks {
+		if (r.Status == "failed" || r.Status == "blocked") && !r.UpdatedAt.Before(since) {
+			out = append(out, cloneAlertRollback(r))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out[:min(len(out), api.AlertRollbackNoticeBatchSize)], nil
+}

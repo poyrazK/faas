@@ -10,6 +10,7 @@ name: MCP registry publish
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     paths:
       - packaging/mcp-registry/server.json
       - .github/workflows/mcp-registry-publish.yml
@@ -34,6 +35,7 @@ env:
 
 jobs:
   validate:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:

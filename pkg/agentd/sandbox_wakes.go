@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/db"
-	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
@@ -106,54 +105,75 @@ type sandboxNudgeSource interface {
 // (amendment 20), until ctx ends. Run starts it; a caller driving sessions
 // with ClaimOnce starts it itself.
 func (s *Sandboxes) ListenRequests(ctx context.Context) {
+	if serve := s.subscribeRequests(ctx); serve != nil {
+		serve()
+	}
+}
+
+// subscribeRequests returns once requests are heard; serve then acts on them
+// until ctx ends. serve is nil when they cannot be heard.
+func (s *Sandboxes) subscribeRequests(ctx context.Context) (serve func()) {
 	if src, ok := s.store.(sandboxNudgeSource); ok {
 		nudges, err := src.SandboxSessionNudges(ctx, s.log)
 		if err != nil {
 			s.log.Warn("agentd: sandbox requests and actions arrive on renewals and ticks only", "err", err)
-			return
+			return nil
 		}
-		for n := range nudges {
-			if n.Channel == db.NotifySandboxSessionClaimable {
-				s.claimWake()
-				continue
+		return func() {
+			for n := range nudges {
+				s.nudged(n)
 			}
-			// An extraction's answer ends its action on the pump's next
-			// pass (ADR-20261210083758 §3), as a new action starts.
-			if n.Channel == db.NotifySandboxActionCreated || n.Channel == db.NotifySandboxExtractionDone {
-				if s.actions.holds(n.SessionID) {
-					s.actions.actionEnded(s.now())
-				}
-				continue
-			}
-			s.wakes.wake(n.SessionID)
 		}
-		return
 	}
 	src, ok := s.store.(sandboxRequestSource)
 	if !ok {
-		return
+		return nil
 	}
 	ids, err := src.SandboxSessionRequests(ctx, s.log)
 	if err != nil {
 		s.log.Warn("agentd: sandbox requests arrive at lease renewals only", "err", err)
-		return
+		return nil
 	}
-	for id := range ids {
-		s.wakes.wake(id)
+	return func() {
+		for id := range ids {
+			s.wakes.wake(id)
+		}
+	}
+}
+
+func (s *Sandboxes) nudged(n agentstore.SandboxNudge) {
+	switch n.Channel {
+	case db.NotifySandboxSessionClaimable:
+		s.claimWake()
+		// It may be a fork of a paused session, whose private volumes are
+		// copied before it starts, or a volume's rollback or uploads.
+		for _, ch := range []chan struct{}{s.copies, s.uploads} {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	case db.NotifySandboxActionCreated, db.NotifySandboxExtractionDone:
+		// An extraction's answer ends its action on the pump's next
+		// pass (ADR-20261210083758 §3), as a new action starts.
+		if s.actions.holds(n.SessionID) {
+			s.actions.actionEnded(s.now())
+		}
+	default:
+		s.wakes.wake(n.SessionID)
 	}
 }
 
 // forkCaptureKeys are the shared-store objects a fork capture's forks
 // restore: memory, vmstate, private drive, backing and the volume backup.
 func forkCaptureKeys(c agentstore.SandboxCapture) []string {
-	snap := state.Snapshot{StorageKey: c.StorageKey}
 	// A delta capture rebuilds from its bases, so they count too.
-	keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
-	if c.HasBacking {
-		keys = append(keys, state.SnapshotBackingKey(snap))
-	}
+	keys := append(captureObjectKeys(c), c.DeltaChainKeys...)
 	if c.VolumeBackupID != "" {
 		keys = append(keys, volbackup.ManifestKey(c.AccountID, c.SessionID, c.VolumeBackupID))
+	}
+	for _, v := range c.NamedVersions {
+		keys = append(keys, volbackup.ManifestKey(v.AccountID, v.VolumeID, v.VersionID))
 	}
 	return keys
 }
@@ -173,12 +193,18 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 			return true, err
 		}
 	}
+	if len(c.NamedVersions) > 0 {
+		if err := s.fillForkVolumes(ctx); err != nil {
+			return true, err
+		}
+	}
 	// A checkpoint whose capture this is is ready now, not at the next
 	// sweep (ADR-20261209094558).
 	if _, err := s.store.MarkSandboxCheckpointsReady(ctx); err != nil {
 		return true, err
 	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
+	go s.copyToolCapture(ctx, c)
 	return true, nil
 }
 

@@ -197,7 +197,7 @@ func TestInstanceBridgeUnitLivesAsLongAsItsInstance(t *testing.T) {
 		t.Fatalf("bridge socket %s is not one of instance a's under %s", socket, bridgeRunRoot)
 	}
 	if svc.UID != 0 || svc.Capabilities != sdunit.CapSetUID|sdunit.CapSetGID || svc.NetworkNamespacePath != filepath.Join("/proc", strconv.Itoa(os.Getpid()), "root", netnsRunDir, "fc-a") ||
-		svc.Slice != instanceBridgeSlice || svc.ExecStart[2] != "10.0.0.2" || svc.ExecStart[3] != "8080" ||
+		svc.Slice != instanceBridgeSlice || svc.ExecStart[2] != "10.0.0.2" || svc.ExecStart[3] != "8080" || svc.ExecStart[4] != "24h0m0s" ||
 		!slices.Equal(svc.ReadWritePaths, []string{filepath.Dir(socket)}) || svc.MemoryMaxBytes != api.InstanceBridgeMemoryMaxMB<<20 ||
 		len(svc.IPAddressAllow) != 1 || svc.IPAddressAllow[0].String() != "10.0.0.2/32" {
 		t.Fatalf("service = %+v", svc)
@@ -538,6 +538,7 @@ func adoptFixture(t *testing.T) (*unitFixture, *Server, *fakeBridgeJournal, stri
 	}}
 	f.manager.journal = j
 	f.manager.probeSocket = func(string, bridgeIdentity) error { return nil }
+	f.manager.unitDeadline = func(int) (time.Time, error) { return time.Time{}, nil }
 	s := &Server{log: f.manager.log, streamBridges: f.manager, vmm: bridgeCredVMM{uid: fcvm.BridgeUIDBase + 1}}
 	return f, s, j, name
 }
@@ -560,6 +561,174 @@ func TestReconcileAdoptsAProvenBridgeUnit(t *testing.T) {
 	}
 	if start := f.manager.started["a"]; start.appProtocol != "http2" || start.port != 8080 {
 		t.Fatalf("adopted start parameters %+v", start)
+	}
+}
+
+// leaseHTTP and leaseSession lease instance a's bridge as a request and as a
+// TCP session do.
+func (f *unitFixture) leaseHTTP() (*streamBridgeLease, error) {
+	return f.manager.acquire(context.Background(), &vmmdpb.ForwardHTTPRequestInit{Instance: "a", Port: 8080, AppProtocol: "http2"}, "fc-a", bridgeUID(1))
+}
+
+func (f *unitFixture) leaseSession() (*streamBridgeLease, error) {
+	return f.manager.acquireSession(context.Background(), "a", "fc-a", bridgeUID(1), 5432)
+}
+
+// adoptExpiringUnit adopts instance a's unit with a deadline an hour away.
+func adoptExpiringUnit(t *testing.T) (*unitFixture, *fakeBridgeJournal, string) {
+	t.Helper()
+	f, s, j, unit := adoptFixture(t)
+	deadline := f.now.Add(time.Hour)
+	f.manager.unitDeadline = func(int) (time.Time, error) { return deadline, nil }
+	if adopted, stopped, err := f.manager.reconcileUnits(context.Background(), s.adoptBridgeUnit); err != nil || adopted != 1 || stopped != 0 {
+		t.Fatalf("adopted %d stopped %d: %v", adopted, stopped, err)
+	}
+	return f, j, unit
+}
+
+// A bridge an older vmmd started fails every request once its deadline has
+// passed. The successor serves through it until then and replaces it after:
+// on the next request or session, or at the next reap while nothing uses it.
+func TestAdoptedBridgeUnitReplacedAtItsDeadline(t *testing.T) {
+	for name, lease := range map[string]func(*unitFixture) (*streamBridgeLease, error){
+		"request": (*unitFixture).leaseHTTP, "session": (*unitFixture).leaseSession, "reap": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, unit := adoptExpiringUnit(t)
+			use := func() {
+				if lease == nil {
+					f.manager.reapIdle(context.Background())
+					return
+				}
+				l, err := lease(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.release()
+			}
+			f.now = f.now.Add(time.Hour - time.Second)
+			use()
+			if started, stopped := f.units.snapshot(); len(started) != 0 || len(stopped) != 0 {
+				t.Fatalf("before the deadline: started %v stopped %v", started, stopped)
+			}
+			f.now = f.now.Add(time.Second)
+			use()
+			started, stopped := f.units.snapshot()
+			if !slices.Equal(stopped, []string{unit}) || len(started) != len(f.manager.entries) || (lease != nil) != (len(started) == 1) {
+				t.Fatalf("at the deadline: started %v stopped %v entries %d", started, stopped, len(f.manager.entries))
+			}
+			// The replacement has no deadline of its own.
+			f.now = f.now.Add(48 * time.Hour)
+			use()
+			if again, _ := f.units.snapshot(); len(again) != len(started) {
+				t.Fatalf("the replacement was replaced: %v", again)
+			}
+		})
+	}
+}
+
+// The deadline ends requests, never sessions: a session open on the adopted
+// bridge at its deadline keeps it running beside the new bridge that takes
+// new work, until the session ends or the instance or vmmd stops.
+func TestExpiredBridgeUnitKeepsItsOpenSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, f *unitFixture, session *streamBridgeLease)
+		// newStops says that end stops the new bridge as well.
+		newStops bool
+	}{
+		{name: "session ends", end: func(t *testing.T, f *unitFixture, session *streamBridgeLease) {
+			f.manager.reapIdle(context.Background())
+			if _, stopped := f.units.snapshot(); len(stopped) != 0 {
+				t.Fatalf("reaped with a session open: %v", stopped)
+			}
+			session.release()
+			f.manager.reapIdle(context.Background())
+		}},
+		{name: "instance stops", newStops: true, end: func(_ *testing.T, f *unitFixture, _ *streamBridgeLease) {
+			f.manager.forget(context.Background(), "a")
+		}},
+		{name: "vmmd hands off", end: func(t *testing.T, f *unitFixture, _ *streamBridgeLease) {
+			f.manager.keepUnits = true
+			if err := f.manager.close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, j, unit := adoptExpiringUnit(t)
+			session, err := f.leaseSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.Add(time.Hour)
+			for _, lease := range []func() (*streamBridgeLease, error){f.leaseHTTP, f.leaseSession, f.leaseHTTP} {
+				l, err := lease()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if l.entry == session.entry {
+					t.Fatal("new work went to the expired bridge")
+				}
+				l.release()
+			}
+			started, stopped := f.units.snapshot()
+			if len(started) != 1 || len(stopped) != 0 {
+				t.Fatalf("with a session open: started %v stopped %v, want one new bridge and none stopped", started, stopped)
+			}
+
+			tc.end(t, f, session)
+			want := []string{unit}
+			if tc.newStops {
+				want = append(want, started[0])
+			}
+			slices.Sort(want)
+			_, stopped = f.units.snapshot()
+			slices.Sort(stopped)
+			if !slices.Equal(stopped, want) {
+				t.Fatalf("stopped %v, want %v", stopped, want)
+			}
+			if j.recorded["a"].Unit != started[0] {
+				t.Fatalf("recorded %s, want the new bridge %s", j.recorded["a"].Unit, started[0])
+			}
+			session.release() // after its bridge closed: nothing more to stop
+			if _, again := f.units.snapshot(); len(again) != len(want) {
+				t.Fatalf("stopped again: %v", again)
+			}
+		})
+	}
+}
+
+// A vmmd that crashed while an expired bridge drained leaves two units of
+// one instance: the successor keeps the recorded one and stops the other.
+func TestReconcileStopsASecondUnitOfAnAdoptedInstance(t *testing.T) {
+	f, s, _, name := adoptFixture(t)
+	const other = "faas-ibridge-a-4567cdef.service"
+	f.units.running[other] = runningUnit(other, 8888)
+	adopted, stopped, err := f.manager.reconcileUnits(context.Background(), s.adoptBridgeUnit)
+	if err != nil || adopted != 1 || stopped != 1 {
+		t.Fatalf("adopted %d stopped %d: %v", adopted, stopped, err)
+	}
+	if _, stopped := f.units.snapshot(); !slices.Equal(stopped, []string{other}) || f.manager.entries["a"].unit.name != name {
+		t.Fatalf("stopped %v, adopted %s", stopped, f.manager.entries["a"].unit.name)
+	}
+}
+
+func TestBridgeArgsDeadline(t *testing.T) {
+	at := time.Date(2026, 12, 29, 15, 11, 30, 0, time.UTC)
+	for _, tc := range []struct {
+		args    []string
+		want    time.Time
+		wantErr bool
+	}{
+		{args: []string{"vmmd-stream-bridge", "/s", "10.0.0.2", "8080", streamBridgeSessionDeadline.String()}},
+		{args: []string{"vmmd-stream-bridge", "/s", "10.0.0.2", "8080", "2026-12-29T15:11:30Z"}, want: at},
+		{args: []string{"vmmd-stream-bridge", "/s", "10.0.0.2", "8080", "soon"}, wantErr: true},
+		{args: []string{"vmmd-stream-bridge"}, wantErr: true},
+	} {
+		if got, err := bridgeArgsDeadline(tc.args); !got.Equal(tc.want) || (err != nil) != tc.wantErr {
+			t.Errorf("bridgeArgsDeadline(%q) = %v, %v; want %v, error %v", tc.args, got, err, tc.want, tc.wantErr)
+		}
 	}
 }
 
@@ -605,6 +774,12 @@ func TestReconcileStopsWhatItCannotProve(t *testing.T) {
 			b := j.adopted["a"]
 			b.Socket = "/run/faas-ibridge/b/http.sock"
 			j.adopted["a"] = b
+		},
+		"passed deadline": func(f *unitFixture, _ *fakeBridgeJournal, _ string) {
+			f.manager.unitDeadline = func(int) (time.Time, error) { return f.now, nil }
+		},
+		"unreadable deadline": func(f *unitFixture, _ *fakeBridgeJournal, _ string) {
+			f.manager.unitDeadline = func(int) (time.Time, error) { return time.Time{}, errors.New("no such process") }
 		},
 		"unprovable process": func(f *unitFixture, _ *fakeBridgeJournal, _ string) { f.openErr = errors.New("pid in another cgroup") },
 	} {

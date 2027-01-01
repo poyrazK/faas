@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"time"
 
 	"github.com/onebox-faas/faas/guest/executor"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -31,6 +32,8 @@ const (
 	executionManifestRelativePath        = "etc/faas/execution.json"
 	executionManifestKind                = "execution"
 	executionManifestVersion             = 1
+	// executionGrowTimeout bounds growing the Run's disk at boot.
+	executionGrowTimeout = 10 * time.Second
 )
 
 type executionManifest struct {
@@ -97,6 +100,17 @@ func runExecutionGuest(log *slog.Logger) error {
 		_ = poweroffExecution()
 		return err
 	}
+	// vmmd sized drive1 for the Run's admitted disk. Grow the filesystem to it
+	// before anything can write, and before a template of this guest is
+	// captured (ADR-171 amendment 15). A Run still works in the space it has.
+	growCtx, cancel := context.WithTimeout(context.Background(), executionGrowTimeout)
+	if _, err := growSandboxLayer(growCtx, log, 0); err != nil {
+		log.Warn("execution disk not grown", "err", err)
+		// A template capture refuses a guest that says this: its Runs would
+		// all keep the small disk.
+		guestStage("execution-disk-not-grown")
+	}
+	cancel()
 	ln, err := listenExecutionHook()
 	if err != nil {
 		log.Warn("execution listener unavailable", "err", err)
@@ -120,6 +134,18 @@ func runExecutionGuest(log *slog.Logger) error {
 		runExecutor.WithOutboundRelay(OutboundRelayEndpoint)
 	}
 	guestStage("execution-ready")
+	// ADR-171 amendment 12: a data guest imports NumPy and pandas now rather
+	// than inside its Run. A Run that arrives first waits for the import; a
+	// template capture waits for the last stage, which also follows a failed
+	// import, so the failure is reported before it.
+	if imported := runExecutor.Warm(); imported != nil {
+		go func() {
+			if !<-imported {
+				guestStage("execution-import-failed")
+			}
+			guestStage("execution-warm")
+		}()
+	}
 	serveErr := serveExecutionOnceWithBroker(context.Background(), ln, executionPayloadHandler(runExecutor.HandleWithBroker))
 	if serveErr != nil {
 		log.Warn("execution guest exchange failed", "err", serveErr)

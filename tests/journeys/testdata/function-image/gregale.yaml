@@ -1,0 +1,7 @@
+functions:
+  - name: node
+    root: node
+    handler: handler.js
+  - name: python
+    root: python
+    handler: handler.py

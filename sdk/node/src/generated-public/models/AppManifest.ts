@@ -100,6 +100,10 @@ export type AppManifest = {
    */
   pause?: 'between_requests' | 'when_idle' | 'never';
   /**
+   * The app's automatic issue capture setting. Absent means it was never chosen, which is off.
+   */
+  issue_capture?: 'auto' | 'off';
+  /**
    * Upper bound on time-to-ready (seconds). Per-plan cap enforced by Validate. Default 0 means 'use plan default'.
    */
   startup_deadline_s?: number | null;
@@ -158,6 +162,14 @@ export type AppManifest = {
    * Configured revision pin window in seconds; zero disables pinning.
    */
   revision_pin_ttl_seconds?: number;
+  /**
+   * Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for revision_pin_ttl_seconds.
+   */
+  old_tab_protection?: boolean;
+  /**
+   * Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or lock its tables, block refuses them.
+   */
+  migration_check?: 'warn' | 'block';
   /**
    * Effective default rollout for production releases.
    */

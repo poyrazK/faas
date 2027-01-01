@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verifiers-gregale"
+version = "0.1.0b2"
+description = "Run verifiers RL environments in Gregale sandbox sessions."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["verifiers>=0.5.2,<0.6.0", "gregale-sandbox-e2b==0.1.0b2"]
+classifiers = ["Development Status :: 4 - Beta", "Programming Language :: Python :: 3"]
+
+[project.urls]
+Homepage = "https://gregale.dev/docs/sandbox-beta"
+Source = "https://github.com/poyrazK/faas/tree/main/sdk/verifiers-gregale"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+verifiers_gregale = ["py.typed"]

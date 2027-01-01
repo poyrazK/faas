@@ -10,6 +10,7 @@ import type { FieldError } from './FieldError.js';
 import type { FirstGitWorkloadCandidate } from './FirstGitWorkloadCandidate.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
+import type { PlanUpgrade } from './PlanUpgrade.js';
 import type { ProjectPromotionBackupGate } from './ProjectPromotionBackupGate.js';
 import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
@@ -190,6 +191,7 @@ export type Problem = {
    *
    */
   upgrade_url?: string;
+  plan_upgrade?: PlanUpgrade;
   /**
    * On a `tenant_feature_not_included` 403, the key of the plan
    * feature the platform tenant lacks.

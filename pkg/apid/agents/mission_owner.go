@@ -44,7 +44,8 @@ func missionAPI(v agentstore.MissionView) api.AgentMission {
 			AllowRevisits: l.AllowRevisits},
 		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt,
 		BudgetCents: v.BudgetCents, SpentMillicents: v.SpentMillicents, SpendCheckedAt: v.SpendCheckedAt, BudgetReached: v.BudgetReached,
-		AITag: agentstore.MissionAITag(v.ID), WaitingCalls: v.WaitingCalls}
+		AITag: agentstore.MissionAITag(v.ID), WaitingCalls: v.WaitingCalls,
+		StartedBy: v.StartedBy, ReportedMillicents: v.ReportedMillicents, UnreportedClaims: v.UnreportedClaims}
 }
 
 // ListMissions handles GET /v1/agent-missions.
@@ -61,7 +62,13 @@ func (h *Handler) ListMissions(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, prob)
 		return
 	}
-	rows, err := store.AccountMissions(r.Context(), acct.ID, r.URL.Query().Get("state"), r.URL.Query().Get("before"), limit+1, h.now())
+	var rows []agentstore.MissionView
+	var err error
+	if tasks, a, on := h.missionAccess(r, acct); on {
+		rows, err = tasks.ReadableMissions(r.Context(), a, r.URL.Query().Get("state"), r.URL.Query().Get("before"), limit+1, h.now())
+	} else {
+		rows, err = store.AccountMissions(r.Context(), acct.ID, r.URL.Query().Get("state"), r.URL.Query().Get("before"), limit+1, h.now())
+	}
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_mission.list", err))
 		return
@@ -83,12 +90,26 @@ func (h *Handler) GetMission(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
-	v, costs, total, err := store.AccountMissionCosts(r.Context(), acct.ID, r.PathValue("id"), h.now())
+	owner, err := h.missionReader(r, acct)
+	if err != nil {
+		api.WriteProblem(w, h.missionProblem(acct, "agent_mission.get", err))
+		return
+	}
+	v, costs, total, err := store.AccountMissionCosts(r.Context(), owner, r.PathValue("id"), h.now())
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_mission.get", err))
 		return
 	}
 	out := missionAPI(v)
+	if _, _, on := h.missionAccess(r, acct); on && h.MissionPageBase != "" {
+		out.PageURL = h.MissionPageBase + v.ID
+	}
+	if teams, ok := h.Store.(teamStore); ok {
+		if out.Team, err = teams.MissionTeam(r.Context(), v.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_mission.get", err))
+			return
+		}
+	}
 	out.Cost = &api.AgentMissionCost{TotalMillicents: total, Items: make([]api.AgentMissionCostItem, 0, len(costs))}
 	for _, c := range costs {
 		out.Cost.Items = append(out.Cost.Items, api.AgentMissionCostItem(c))
@@ -109,7 +130,12 @@ func (h *Handler) RaiseMissionBudget(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrValidation("expected {\"budget_cents\": <integer>}"))
 		return
 	}
-	v, err := store.RaiseAccountMissionBudget(r.Context(), acct.ID, r.PathValue("id"), req.BudgetCents, h.now())
+	owner, err := h.missionManager(r, acct, true)
+	if err != nil {
+		api.WriteProblem(w, h.missionProblem(acct, "agent_mission.budget", err))
+		return
+	}
+	v, err := store.RaiseAccountMissionBudget(r.Context(), owner, r.PathValue("id"), req.BudgetCents, h.now())
 	switch {
 	case errors.Is(err, agentstore.ErrMissionClosed):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Mission already ended", err.Error()))
@@ -143,7 +169,12 @@ func (h *Handler) MissionEvents(w http.ResponseWriter, r *http.Request, acct sta
 		after = n
 	}
 	limit := api.AgentMissionOwnerEventsPage
-	rows, err := store.AccountMissionTimeline(r.Context(), acct.ID, r.PathValue("id"), after, limit+1)
+	owner, err := h.missionReader(r, acct)
+	if err != nil {
+		api.WriteProblem(w, h.missionProblem(acct, "agent_mission.events", err))
+		return
+	}
+	rows, err := store.AccountMissionTimeline(r.Context(), owner, r.PathValue("id"), after, limit+1)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_mission.events", err))
 		return
@@ -166,7 +197,12 @@ func (h *Handler) CancelMission(w http.ResponseWriter, r *http.Request, acct sta
 	if !ok {
 		return
 	}
-	v, err := store.CancelAccountMission(r.Context(), acct.ID, r.PathValue("id"), h.now())
+	owner, err := h.missionManager(r, acct, false)
+	if err != nil {
+		api.WriteProblem(w, h.missionProblem(acct, "agent_mission.cancel", err))
+		return
+	}
+	v, err := store.CancelAccountMission(r.Context(), owner, r.PathValue("id"), h.now())
 	if errors.Is(err, agentstore.ErrMissionClosed) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Mission already ended", err.Error()))
 		return
@@ -204,7 +240,12 @@ func (h *Handler) MissionPosts(w http.ResponseWriter, r *http.Request, acct stat
 		after = n
 	}
 	limit := api.AgentMissionOwnerEventsPage
-	rows, err := store.AccountMissionPosts(r.Context(), acct.ID, r.PathValue("id"), topic, after, limit+1)
+	owner, err := h.missionReader(r, acct)
+	if err != nil {
+		api.WriteProblem(w, h.missionProblem(acct, "agent_mission.posts", err))
+		return
+	}
+	rows, err := store.AccountMissionPosts(r.Context(), owner, r.PathValue("id"), topic, after, limit+1)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_mission.posts", err))
 		return

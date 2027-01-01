@@ -44,14 +44,26 @@ export type RequestAnalyticsTimeseriesResponse = {
   bucket: '1h' | '5m';
   points: Array<RequestAnalyticsTimeseriesPoint>;
   /**
-   * Included for an ungrouped series filtered to an exact route and method.
+   * Included for an ungrouped series with a filter.
    */
   window_totals?: RequestAnalyticsWindowTotals;
-  group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
+  group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'status_class' | 'consumer_id';
   /**
    * The `status` filter the series was read with (a code or a class); absent when the series counts every status.
    */
   status?: string;
+  /**
+   * The `country` filter the series was read with, if any.
+   */
+  country?: string;
+  /**
+   * The `consumer_id` filter the series was read with, if any.
+   */
+  consumer_id?: string;
+  /**
+   * Requests of the series window whose country or consumer was not kept; the filtered series can be short by up to this many. Absent when it is zero.
+   */
+  unlisted_requests?: number;
   series?: Array<RequestAnalyticsTimeseriesSeries>;
   /**
    * UTC time when the series response was assembled.

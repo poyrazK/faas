@@ -109,6 +109,7 @@ func executionFromSQL(row sqlc.Execution) Execution {
 		Runtime:            api.ExecutionRuntime(row.Runtime),
 		Status:             api.ExecutionStatus(row.Status),
 		NetworkMode:        api.ExecutionNetworkMode(row.NetworkMode),
+		NetworkAllow:       row.NetworkAllow,
 		InputFileBytes:     row.InputFileBytes.Int64,
 		Limits: api.ResolvedExecutionLimits{
 			Class:            executionClassFromSQL(row.ExecutionClass),
@@ -251,6 +252,17 @@ func createExecutionInTx(ctx context.Context, tx pgx.Tx, params CreateExecutionP
 	if active >= int64(planLimits.MaxConcurrent) {
 		return Execution{}, &ExecutionQuotaError{Limit: planLimits.MaxConcurrent, Observed: int(active) + 1}
 	}
+	if planLimits.MaxRunsPerDay > 0 {
+		recent, err := q.ExecutionCountSince(ctx, tx, sqlc.ExecutionCountSinceParams{
+			AccountID: accountID, Since: executionTime(params.AdmittedAt.Add(-api.ExecutionRunsWindow)),
+		})
+		if err != nil {
+			return Execution{}, fmt.Errorf("create execution: count recent: %w", err)
+		}
+		if recent >= int64(planLimits.MaxRunsPerDay) {
+			return Execution{}, &ExecutionDailyQuotaError{Limit: planLimits.MaxRunsPerDay, Observed: int(recent) + 1}
+		}
+	}
 	integrationIDs := make([]pgtype.UUID, 0, len(params.OutboundIntegrationIDs))
 	for _, rawID := range params.OutboundIntegrationIDs {
 		id, err := parsePgUUID(rawID)
@@ -339,6 +351,7 @@ func createExecutionInTx(ctx context.Context, tx pgx.Tx, params CreateExecutionP
 		EnvironmentID:   environmentID,
 		Profile:         string(params.Request.Profile.Normalized()),
 		NetworkMode:     string(params.Request.Network.Mode),
+		NetworkAllow:    append([]string{}, params.Request.Network.Allow...),
 		TimeoutMs:       int32(params.Request.Limits.TimeoutMS),
 		MemoryMb:        int32(params.Request.Limits.MemoryMB),
 		CpuMillicores:   int32(params.Request.Limits.CPUMillicores),
@@ -598,7 +611,7 @@ func (s *PgStore) ListExecutionQueueAccountsAfter(ctx context.Context, at time.T
 		after = mustPgUUID(afterAccountID)
 	}
 	rows, err := sqlc.New().ExecutionQueueAccounts(ctx, s.pool, sqlc.ExecutionQueueAccountsParams{
-		At: executionTime(at), PageLimit: int32(limit), AfterAccountID: after,
+		At: executionTime(at), PageLimit: int32(limit), AfterAccountID: after, FreeLiveMax: api.ExecutionFreeLiveMax,
 	})
 	if err != nil {
 		return nil, mapErr(err)

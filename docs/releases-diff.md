@@ -50,6 +50,9 @@ A section shows as unknown when its history is gone: configuration history
 keeps the last 100 revisions per scope, and image releases have no build
 SBOM.
 
+For the commits, pull requests and authors behind the code change, use
+[release notes](release-notes.md).
+
 ## Follow one release
 
 Every release has a page at `/dashboard/releases/<id>`. The terminal shows the
@@ -76,6 +79,8 @@ since the previous deployment, use `gregale release summary v42 --app my-api`.
 
 ## Related
 
+- [See how your releases are doing](release-report.md)
+- [See what looks different in a release](visual-checks.md)
 - [How the default canary decides](rollouts-automatic-canary.md)
 - [Roll back to an earlier revision](rollback-to-revision.md)
 - [What changed between releases](releases.md#what-changed-between-releases)

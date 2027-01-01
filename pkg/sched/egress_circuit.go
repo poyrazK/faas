@@ -3,8 +3,8 @@ package sched
 // Egress circuit breaking (ADR-201 §3).
 //
 // This is the half of the feature that decides; pkg/netns owns the half that
-// enforces. The decision input is the ADR-098 probe: meterd already dials
-// every captured upstream every 30 s with crypto/tls.Dial and classifies the
+// enforces. The decision input is the ADR-098 probe: meterd already opens a
+// TCP connection to every captured upstream every 30 s and classifies the
 // result, so the health signal needs no new data plane, no L7 egress proxy,
 // and no TLS interception into tenant traffic.
 //
@@ -27,6 +27,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/circuit"
@@ -82,6 +84,9 @@ type egressCircuitGroup struct {
 	group  *circuit.Group
 }
 
+// egressProbeInterval is how often meterd probes an upstream (ADR-098).
+const egressProbeInterval = 30 * time.Second
+
 func egressUpstreamConfig(up EgressUpstream) circuit.Config {
 	cfg := circuit.EgressConfig()
 	if up.FailureThreshold != nil {
@@ -90,6 +95,11 @@ func egressUpstreamConfig(up EgressUpstream) circuit.Config {
 	if up.MinSamples != nil {
 		cfg.MinRequests = *up.MinSamples
 	}
+	// The default window holds four probes. An upstream asking for more needs
+	// a window that can hold them, or its circuit could never open. The extra
+	// quarter tolerates a missed probe and the coarseness of the window's ten
+	// buckets.
+	cfg.Window = max(cfg.Window, time.Duration(cfg.MinRequests)*egressProbeInterval*5/4)
 	if up.OpenSeconds != nil {
 		cfg.OpenDuration = time.Duration(*up.OpenSeconds) * time.Second
 	}
@@ -97,6 +107,22 @@ func egressUpstreamConfig(up EgressUpstream) circuit.Config {
 		cfg.MaxOpenDuration = cfg.OpenDuration
 	}
 	return cfg
+}
+
+// mergeEgressPolicy joins the policies of two rows naming the same host and
+// port of one app, as the same database in two scopes does. The app has one
+// circuit for both, so it takes the values slowest to open and quickest to
+// retry.
+func mergeEgressPolicy(a, b EgressUpstream) EgressUpstream {
+	ca, cb := egressUpstreamConfig(a), egressUpstreamConfig(b)
+	if ca == cb {
+		return a
+	}
+	threshold := max(ca.FailureThreshold, cb.FailureThreshold)
+	samples := max(ca.MinRequests, cb.MinRequests)
+	seconds := int(min(ca.OpenDuration, cb.OpenDuration) / time.Second)
+	a.FailureThreshold, a.MinSamples, a.OpenSeconds = &threshold, &samples, &seconds
+	return a
 }
 
 func (b *EgressCircuitBreaker) groupFor(up EgressUpstream) *circuit.Group {
@@ -139,9 +165,54 @@ func (b *EgressCircuitBreaker) resolveTargets(ctx context.Context, up EgressUpst
 	return netns.CanonicalEgressCircuitTargets(targets)
 }
 
+// egressResolveTimeout bounds one upstream's address lookup, so a name server
+// that never answers cannot hold up the other upstreams or apps of a pass.
+const egressResolveTimeout = 2 * time.Second
+
+// egressResolveConcurrency bounds the lookups in flight for one app.
+const egressResolveConcurrency = 8
+
+type egressResolution struct {
+	state   circuit.State
+	targets []netns.EgressCircuitTarget
+	err     error
+}
+
+// resolveApp looks up every upstream of an app. It looks up none when no
+// circuit is open, the ordinary case.
+func (b *EgressCircuitBreaker) resolveApp(ctx context.Context, upstreams []EgressUpstream) []egressResolution {
+	out := make([]egressResolution, len(upstreams))
+	open := false
+	for i, up := range upstreams {
+		out[i].state = b.State(up)
+		open = open || out[i].state != circuit.StateClosed
+	}
+	if !open {
+		return out
+	}
+	var g errgroup.Group
+	g.SetLimit(egressResolveConcurrency)
+	for i, up := range upstreams {
+		g.Go(func() error {
+			lookup, cancel := context.WithTimeout(ctx, egressResolveTimeout)
+			defer cancel()
+			out[i].targets, out[i].err = b.resolveTargets(lookup, up)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	return out
+}
+
 // RefreshApp applies one complete desired set after folding all probe samples.
 // It also repushes unchanged policy, refreshes DNS and removes retired/stale
 // upstreams. Failures retain the last acknowledged view and retry next tick.
+//
+// An open upstream that does not resolve keeps its last known addresses and
+// does not hold up the others: a dependency that recovered is released even
+// while another one's name is gone. When nothing resolves the resolver itself
+// is down, and the durable policy stays as it is. An address a healthy
+// upstream of the app also uses is never rejected.
 func (b *EgressCircuitBreaker) RefreshApp(ctx context.Context, appID string, upstreams []EgressUpstream) (returnErr error) {
 	defer func() {
 		if b.onReconcile != nil {
@@ -154,26 +225,43 @@ func (b *EgressCircuitBreaker) RefreshApp(ctx context.Context, appID string, ups
 	b.mu.Lock()
 	prior := b.open[appID]
 	b.mu.Unlock()
-	next := make(map[string][]netns.EgressCircuitTarget)
+	resolved := b.resolveApp(ctx, upstreams)
+	healthy := make(map[netns.EgressCircuitTarget]bool)
 	var failures []error
-	for _, up := range upstreams {
-		if b.State(up) == circuit.StateClosed {
+	anyResolved := false
+	for _, r := range resolved {
+		anyResolved = anyResolved || len(r.targets) > 0
+		if r.state != circuit.StateClosed {
+			if r.err != nil {
+				failures = append(failures, r.err)
+			}
 			continue
 		}
-		targets, err := b.resolveTargets(ctx, up)
-		if err != nil {
-			failures = append(failures, err)
-			targets = prior[up.key()]
+		for _, t := range r.targets {
+			healthy[t] = true
+		}
+	}
+	if len(failures) > 0 && !anyResolved {
+		return errors.Join(failures...)
+	}
+	next := make(map[string][]netns.EgressCircuitTarget)
+	for i, up := range upstreams {
+		r := resolved[i]
+		if r.state == circuit.StateClosed {
+			continue
+		}
+		if r.err != nil {
+			r.targets = prior[up.key()]
+		}
+		var targets []netns.EgressCircuitTarget
+		for _, t := range r.targets {
+			if !healthy[t] {
+				targets = append(targets, t)
+			}
 		}
 		if len(targets) > 0 {
 			next[up.key()] = targets
 		}
-	}
-	if len(failures) > 0 {
-		// Preserve the durable whole-app policy too. After restart the local
-		// acknowledged map is empty; committing a partial resolution here
-		// would accidentally clear previously protected addresses.
-		return errors.Join(failures...)
 	}
 	b.mu.Lock()
 	b.open[appID] = next
@@ -284,10 +372,8 @@ func (b *EgressCircuitBreaker) WithClock(now func() time.Time) *EgressCircuitBre
 // Observe reports one probe outcome for an upstream and reconciles the data
 // plane if the state changed.
 //
-// ok maps directly from data_upstream_probes.ok. A tls_handshake failure
-// counts as a failure even though TCP succeeded: the dependency is reachable
-// but unusable, which is exactly the case an app cannot distinguish and would
-// otherwise retry against forever.
+// ok maps directly from data_upstream_probes.ok: whether a TCP connection
+// opened, which is the one thing an open circuit rejects.
 func (b *EgressCircuitBreaker) Observe(ctx context.Context, up EgressUpstream, ok bool) error {
 	b.observeProbe(up, ok, b.now())
 	return b.reconcile(ctx, up, b.State(up))

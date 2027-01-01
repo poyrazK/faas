@@ -126,7 +126,7 @@ func (s *server) provisionPreview(r *http.Request, acct state.Account, parent st
 		case reopenErr == nil:
 			existing = reopened
 		case errors.As(reopenErr, &qe):
-			return state.App{}, false, previewQuotaProblem(qe, acct.Plan)
+			return state.App{}, false, acct.NamePlanOwner(previewQuotaProblem(qe, acct.Plan))
 		case !errors.Is(reopenErr, state.ErrNotFound):
 			return state.App{}, false, api.ErrCapacity("refresh preview")
 		}
@@ -160,7 +160,7 @@ func (s *server) provisionPreview(r *http.Request, acct state.Account, parent st
 	}
 	var qe *state.QuotaError
 	if errors.As(err, &qe) {
-		return state.App{}, false, previewQuotaProblem(qe, acct.Plan)
+		return state.App{}, false, acct.NamePlanOwner(previewQuotaProblem(qe, acct.Plan))
 	}
 	return state.App{}, false, api.ErrCapacity("create preview")
 }

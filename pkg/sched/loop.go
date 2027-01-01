@@ -106,6 +106,8 @@ type Loop struct {
 	triggerPollersMu     sync.Mutex
 	triggerPollers       map[string]triggerSource
 	triggerPollerConfigs map[string]string
+	// triggerRescues is when each trigger last looked for overdue records.
+	triggerRescues map[string]time.Time
 	// queuePushLanes holds each push-queue trigger's lane allowance
 	// (ADR-972). In memory and per schedd; a restart ramps from one lane.
 	queuePushLanes queuePushLaneAllowance
@@ -200,6 +202,7 @@ type Loop struct {
 	floor                 *floor.Trigger                          // issue #557 / ADR-071 proactive min-instances floor reconciler; nil opts out
 	prewarm               *prewarm.Trigger                        // scheduled/predicted demand-window capacity restore; nil opts out
 	cronPrewake           *cronPrewake                            // ADR-20261107122928 amendment 3: prewarm intents before HTTP cron fires; nil opts out
+	spare                 spareInstances                          // ADR-20261225153000 spare_instances demand windows; empty until an app sets it
 	recentLoad            *recentload.RecentLoad                  // issue #171 aggressive-reaper signal mirror; nil opts out
 	fleetRates            fleetRequestRates                       // H4-70 fleet-wide demand from instances.request_count
 	livenessWindow        *LivenessWindow                         // issue #554 / ADR-078 per-deployment liveness-restart tracker; nil opts out (Engine does not call ParkDeployment)
@@ -1442,6 +1445,7 @@ func (l *Loop) Run(ctx context.Context) error {
 			l.submitWork(workPrewarm, "tick", func() { l.runPrewarm(ctx) })
 		case <-recentLoadTick(recentLoadT):
 			l.submitWork(workRecentLoad, "tick", func() { l.runRecentLoad(ctx) })
+			l.submitWork(workSpare, "tick", func() { l.runSpareInstances(ctx) })
 		case <-migratingWatchdogTick(migratingWatchdogT):
 			l.runMigratingReconcile(ctx)
 		case <-deadNodeTick(deadNodeReconcilerT):
@@ -2300,8 +2304,8 @@ func (l *Loop) workPool() *workPool {
 
 // submitWork hands one task to the pool. Thin wrapper so every call site
 // reads the same and the nil-Loop case stays impossible.
-func (l *Loop) submitWork(kind workKind, key string, fn func()) {
-	l.workPool().submit(kind, key, fn)
+func (l *Loop) submitWork(kind workKind, key string, fn func()) string {
+	return l.workPool().submit(kind, key, fn)
 }
 
 // dispatchPrime runs Engine.Prime off the loop's select goroutine.
@@ -2332,9 +2336,17 @@ func (l *Loop) submitWork(kind workKind, key string, fn func()) {
 // bounded by SnapshotTimeout + the cold-boot budget.
 // Durable replay can race a still-running LISTEN delivery, so a deployment
 // already in flight is coalesced before it consumes another prime slot.
-func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) {
-	l.submitWork(workPrime, appID+"\x00"+deploymentID, func() {
-		var err error
+func (l *Loop) dispatchPrime(ctx context.Context, appID, deploymentID string) string {
+	return l.submitWork(workPrime, appID+"\x00"+deploymentID, func() {
+		ctx, err := l.engine.prepareDeploymentVolumes(ctx, appID, deploymentID, volumeNodesReadyWait)
+		if err != nil {
+			if l.engine.primeAwaitsVolumes(ctx, deploymentID, err) {
+				l.awaitDeploymentVolumes(ctx, appID, deploymentID)
+				return
+			}
+			l.finishFailedPrime(ctx, appID, deploymentID, 0, err)
+			return
+		}
 		attempts, valuesChanged := 0, 0
 		for attempt := 1; attempt <= maxSnapshotPrimeAttempts; attempt++ {
 			attempts++
@@ -2387,6 +2399,11 @@ func (l *Loop) finishFailedPrime(ctx context.Context, appID, deploymentID string
 	if l.engine.primeAwaitsCapacity(ctx, deploymentID, err) {
 		l.log.Info("sched: snapshot prime refused for node capacity or compute authority; prime recovery will retry",
 			"app", appID, "deployment", deploymentID, "max_wait", api.SnapshotPrimeCapacityMaxWait, "err", err)
+		return
+	}
+	if l.engine.primeAwaitsVolumes(ctx, deploymentID, err) {
+		l.log.Info("sched: deployment's volumes are still being copied; prime recovery will retry",
+			"app", appID, "deployment", deploymentID, "max_wait", api.AppVolumePrepareMaxWait)
 		return
 	}
 	l.log.Warn("sched: prime failed", "app", appID, "deployment", deploymentID, "attempts", attempts, "err", err)
@@ -2977,6 +2994,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
 	managedCaches := l.reaperManagedCaches(ctx, store, apps)
+	spareApps := map[string]spareApp{}
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2984,6 +3002,9 @@ func (l *Loop) runReaper(ctx context.Context) {
 			plan = acct.Plan
 			// The subject meterd's quiet pause release decides with.
 			ladderHold = l.engine.idleLadderReleased(platformflags.Subject{AccountID: a.AccountID, Plan: string(acct.Plan), OrgID: a.OrgID})
+		}
+		if spare, ok := spareAppFor(a, plan); ok {
+			spareApps[a.ID] = spare
 		}
 		instances := liveByApp[a.ID]
 		if liveByApp == nil {
@@ -3101,6 +3122,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	// Select immutable workload settings and original lifetime once per
 	// deployment. Floors are shared within that lifetime, never across stages.
 	appDeploymentFloor := l.enrichReaperEnvironmentPolicies(ctx, apps, snapshot, appPrewarmFloor)
+	l.spare.replace(spareApps, snapshot)
 	snapshot = l.drainSupersededReaperRows(ctx, snapshot)
 	// Capture the causal snapshot before any park/eviction mutates the
 	// instance set. The observation is best-effort and never changes the

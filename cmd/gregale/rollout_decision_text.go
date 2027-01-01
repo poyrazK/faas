@@ -63,6 +63,10 @@ func describeRolloutDecision(d *api.RolloutDecision) string {
 		return "health data is unavailable; the rollout waits and retries"
 	case api.RolloutRuleHoldAwaitingApproval:
 		return strings.TrimSpace(d.Summary) + "; an eligible teammate approves it on its approval page in the dashboard"
+	case api.RolloutRuleHoldVisualCheck:
+		return strings.TrimSpace(d.Summary) + "; look with `gregale release visual`"
+	case api.RolloutRuleAbortVisualCheckTimeout:
+		return "aborted: the release " + strings.TrimSpace(d.Summary)
 	case api.RolloutRuleAbortApprovalReject:
 		return "aborted: " + strings.TrimSpace(d.Summary)
 	case api.RolloutRuleAbortApprovalTimeout:
@@ -101,10 +105,10 @@ func renderRolloutDecisions(w io.Writer, d api.DeploymentResponse) {
 		}
 		return
 	}
-	_, _ = fmt.Fprintf(w, "rollout: %s at %d%% traffic (step %d/%d)\n",
-		nonEmptyProgressState(d.RolloutState, d.Status), d.TrafficPercent, min(d.CanaryStep+1, d.CanaryTotalSteps), d.CanaryTotalSteps)
+	_, _ = fmt.Fprintf(w, "rollout: %s at %s (step %d/%d)\n",
+		nonEmptyProgressState(d.RolloutState, d.Status), rolloutPosition(d), min(d.CanaryStep+1, d.CanaryTotalSteps), d.CanaryTotalSteps)
 	if d.RolloutHold != nil {
-		_, _ = fmt.Fprintf(w, "  held since %s: %s\n", d.RolloutHold.DecidedAt, describeRolloutDecision(d.RolloutHold))
+		_, _ = fmt.Fprintf(w, "  held since %s: %s\n", d.RolloutHold.DecidedAt, describeRolloutHold(d))
 		renderTrafficEventLoss(w, d.RolloutHold.EventLossPromotion)
 	}
 	if d.RolloutDecision != nil {

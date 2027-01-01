@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanaryAudienceRequest } from './CanaryAudienceRequest.js';
 import type { CustomStage } from './CustomStage.js';
 /**
  * The canary ladder a customer asks for on a deploy (A + production-leveling
@@ -25,5 +26,9 @@ export type CanaryPresetSpec = {
    * Per-stage ladder. Required when preset='custom' (the API handler 422s otherwise); ignored for catalog presets (the catalog resolution runs server-side).
    */
   stages?: Array<CustomStage>;
+  /**
+   * Release to these customers before the ladder starts. The deployment then reports canary_preset 'custom' and its audience in canary_audience.
+   */
+  audience?: CanaryAudienceRequest;
 };
 

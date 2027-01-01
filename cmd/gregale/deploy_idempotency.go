@@ -20,6 +20,7 @@ const maxDeployIdempotencyKeyLength = 255
 // cover the two paths where the CLI does not have source bytes.
 type deployIdempotencyIntent struct {
 	OverrideEnv              map[string]string             `json:"override_env,omitempty"`
+	Replaces                 string                        `json:"replaces,omitempty"`
 	Slug                     string                        `json:"slug"`
 	Shape                    shape                         `json:"shape"`
 	Runtime                  string                        `json:"runtime,omitempty"`
@@ -50,6 +51,8 @@ type deployIdempotencyIntent struct {
 	TrafficPercent           int                           `json:"traffic_percent,omitempty"`
 	CanaryPreset             string                        `json:"canary_preset,omitempty"`
 	CanaryStages             string                        `json:"canary_stages,omitempty"`
+	CanaryAudience           string                        `json:"canary_audience,omitempty"`
+	CanaryAudienceFor        string                        `json:"canary_audience_for,omitempty"`
 	Environment              string                        `json:"environment,omitempty"`
 	RollbackOn5xx            *bool                         `json:"rollback_on_5xx,omitempty"`
 	DisableStartupCPUBoost   *bool                         `json:"disable_startup_cpu_boost,omitempty"`
@@ -63,6 +66,7 @@ type deployIdempotencyIntent struct {
 	DeployOnly               string                        `json:"deploy_only,omitempty"`
 	DeployExclude            string                        `json:"deploy_exclude,omitempty"`
 	MCPTaskMigrationOverride bool                          `json:"mcp_task_migration_override,omitempty"`
+	AcceptMigrationRisks     bool                          `json:"accept_migration_risks,omitempty"`
 }
 
 // validateDeployIdempotencyKey validates the user-facing logical key before

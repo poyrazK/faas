@@ -98,6 +98,8 @@ type JailerVMM struct {
 	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
 	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
 	sandboxBalloonSqueeze bool
+	// sandboxMCPRelay: see WithSandboxMCPRelay.
+	sandboxMCPRelay bool
 	// sandboxCores: see WithSandboxCoreScheduling.
 	sandboxCores sandboxCoreGroups
 	// cpuTemplate is the Firecracker CPU template every boot uses
@@ -306,6 +308,14 @@ type JailerVMM struct {
 // startup profile (at most one host CPU) and is restored by vmmd after this
 // duration without extending wake latency.
 const StartupCPUBoostTailDuration = 10 * time.Second
+
+// restoredCPUBoostTail is how long a restored VM keeps its boost once ready.
+func restoredCPUBoostTail(l Lease) time.Duration {
+	if l.executionCPUBoost {
+		return api.ExecutionStartupCPUBoost
+	}
+	return StartupCPUBoostTailDuration
+}
 
 type startupCPUBoostTail struct {
 	timer     *time.Timer
@@ -1559,6 +1569,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return fmt.Errorf("vmm: stage sandbox docker boot: %w", err)
 		}
 	}
+	if len(l.SandboxPrivateBoot) > 0 {
+		if err := v.stageSandboxPrivateBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxPrivateBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox private access: %w", err)
+		}
+	}
 	if len(l.cacheExportManifest) > 0 {
 		if err := v.stageCacheExportRunForOwner(ctx, stagingOwner, l.Instance, []byte(l.cacheExportManifest)); err != nil {
 			return fmt.Errorf("vmm: stage cache export run: %w", err)
@@ -1626,7 +1641,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	}
 	boundTunAt := time.Now()
 	var coldBootCPU startupCPUProfile
-	trackColdBootCPU := shouldApplyStartupCPUBoost(l, !skipReady)
+	trackColdBootCPU := shouldApplyStartupCPUBoost(l, !skipReady || l.executionCPUBoost)
 	if l.IsBuilder || l.Plan.Valid() {
 		fenceLease := l
 		if trackColdBootCPU {
@@ -1644,7 +1659,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if err := v.measureFinalRuntimeDrives(ctx, l, root, cfgBytes); err != nil {
 		return fmt.Errorf("vmm: measure runtime drive handoff: %w", err)
 	}
-	if err = writeConfigFIFO(ctx, cfgPath, cfgBytes); err != nil {
+	if err = writeConfigFIFO(ctx, cfgPath, cfgBytes, v.instanceExited(l.Instance)); err != nil {
 		return fmt.Errorf("vmm: write config: %w", err)
 	}
 	configWrittenAt := time.Now()
@@ -1726,6 +1741,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 				})
 			}
 		}
+	}
+	if skipReady && trackColdBootCPU {
+		// No readiness wait ends a Run's boost, so it counts from the VM's
+		// start and covers the guest's boot.
+		v.scheduleStartupCPUBoostTail(ctx, l, workloads, coldBootCPU, configWrittenAt, api.ExecutionStartupCPUBoost)
 	}
 	if breakdown != nil {
 		breakdown.ChrootMs = chrootReadyAt.Sub(bootStartedAt).Milliseconds()
@@ -1993,7 +2013,7 @@ func (v *JailerVMM) applyPreBootCgroupFence(l Lease, workloads []WorkloadSpec) e
 		return err
 	}
 	// Disk writes through the host page cache must throttle, not OOM-kill
-	// the VM (vmMemoryHighGapMB). A native producer's capture allowance
+	// the VM (setVMMemoryHigh). A native producer's capture allowance
 	// widens only memory.max, so native nodes keep memory.high unset.
 	if v.nativeRecovery == nil {
 		if err := setVMMemoryHigh(l); err != nil {
@@ -2147,7 +2167,7 @@ func (v *JailerVMM) finishStartupCPUBoostTail(ctx context.Context, tail *startup
 				"instance", tail.lease.Instance, "err", killErr)
 		}
 	}
-	if tail.wakeID != "" && v.events != nil {
+	if tail.wakeID != "" && v.events != nil && !tail.lease.executionCPUBoost {
 		v.events.EmitAsync(ctx, events.CPUBoostTail{
 			EmitAt:                        quotaRestoredAt.UTC(),
 			WakeID:                        tail.wakeID,
@@ -2395,8 +2415,14 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		}
 		// An ephemeral sandbox session's drive1 is its workspace: the restored
 		// guest grows its filesystem once WakeSandbox has it rescan the drive.
-		if _, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+		grown, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes())
+		if err != nil {
 			return fmt.Errorf("vmm: grow layer for %s: %w", l.Instance, err)
+		}
+		if spec.AgentInput || spec.bootGrownLayer {
+			if err := checkRestoredRunDisk(root, grown, v.sandboxMinFreeDisk.bytes()); err != nil {
+				return fmt.Errorf("vmm: run disk for %s: %w", l.Instance, err)
+			}
 		}
 	}
 	tStageWritable := time.Now()
@@ -2557,7 +2583,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 	}
 	tTunReady := time.Now()
 	var restoreCPU startupCPUProfile
-	trackRestoreCPU := shouldApplyStartupCPUBoost(l, !spec.KeepPaused && !spec.SkipReady)
+	trackRestoreCPU := shouldApplyStartupCPUBoost(l, !spec.KeepPaused && (!spec.SkipReady || l.executionCPUBoost))
 	if l.IsBuilder || l.Plan.Valid() {
 		fenceLease := l
 		if trackRestoreCPU {
@@ -2624,7 +2650,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 	// Keep the same bounded one-core allowance used for cold boot until the
 	// guest is ready, then restore the configured quota before publishing it.
 	if trackRestoreCPU && restoreCPU.StartupMillicores > restoreCPU.ConfiguredMillicores {
-		v.scheduleStartupCPUBoostTail(ctx, l, spec.Workloads, restoreCPU, tReady, StartupCPUBoostTailDuration)
+		v.scheduleStartupCPUBoostTail(ctx, l, spec.Workloads, restoreCPU, tReady, restoredCPUBoostTail(l))
 	} else if trackRestoreCPU {
 		if err = v.restoreConfiguredCPUFence(l, spec.Workloads, restoreCPU.ConfiguredMillicores); err != nil {
 			return fmt.Errorf("vmm: restore configured CPU fence after snapshot restore: %w", err)
@@ -2891,6 +2917,37 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListenersForWake(ctx context.Cont
 	return v.prepareRegisteredGuestVsockListeners(l, GuestVsockStreamOrigin{AppID: fields.AppID, WakeID: fields.WakeID, NodeID: fields.NodeID})
 }
 
+// WithSandboxMCPRelay opens the outbound relay's host port to sandbox
+// sessions started from now on, whose MCP gateway answers there
+// (ADR-20261231093237). vmmd names the session on each connection, and
+// outboundd gives it that gateway alone.
+func (v *JailerVMM) WithSandboxMCPRelay(enabled bool) *JailerVMM {
+	v.sandboxMCPRelay = enabled
+	return v
+}
+
+// opensHostPort is Lease.opensHostPort plus the ports this node opens by
+// switch.
+func (v *JailerVMM) opensHostPort(l Lease, port uint32) bool {
+	return l.opensHostPort(port) || v.sandboxMCPRelay && l.sandboxCLI != nil && port == VsockOutboundRelayHostPort
+}
+
+// opensHostPort reports whether a registered host port is opened to this VM.
+// A sandbox session is untrusted code as root and guest-init dials only its
+// own ports there, so it gets those and nothing else: a receiver added for
+// apps stays closed to sessions until it is named here (ADR-20261027090013
+// §10).
+func (l Lease) opensHostPort(port uint32) bool {
+	switch port {
+	case sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort:
+		return l.sandboxCLI != nil
+	case sandboxproto.DockerMirrorHostPort:
+		return l.sandboxDocker
+	default:
+		return l.sandboxCLI == nil
+	}
+}
+
 func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...GuestVsockStreamOrigin) error {
 	if v.nativeRecovery != nil {
 		path, err := v.nativeRecovery.journal.qualifications("").restores().path(l.Instance)
@@ -2903,13 +2960,12 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 	v.mu.Lock()
 	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		receivers[port] = guestVsockStreamReceiver{handle: handler}
+		if v.opensHostPort(l, port) {
+			receivers[port] = guestVsockStreamReceiver{handle: handler}
+		}
 	}
 	for port, receiver := range v.guestVsockLeaseHandlers {
-		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
-			continue
-		}
-		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {
+		if !v.opensHostPort(l, port) {
 			continue
 		}
 		receivers[port] = guestVsockStreamReceiver{
@@ -3353,7 +3409,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	started := time.Now()
 	attempts := 0
 	sock := v.vsockUDSSock(l.Instance)
-	deadline := time.Now().Add(resumeHookDialDeadline)
+	deadline := time.Now().Add(resumeHookBudget(ctx))
 	var conn net.Conn
 	var replies *bufio.Reader
 	var connectSent time.Time
@@ -3413,7 +3469,7 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	defer stop()
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		deadline = time.Now().Add(resumeHookDialDeadline)
+		deadline = time.Now().Add(resumeHookBudget(ctx))
 	}
 	_ = conn.SetDeadline(deadline)
 
@@ -4011,6 +4067,9 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		return SnapshotInfo{}, fmt.Errorf("vmm: pause: %w", err)
 	}
 	timer.mark("pause")
+	if spec.diskOnly {
+		return v.captureDrive(ctx, l, spec, root, timer)
+	}
 	restoreSnapshotLimit, snapshotErr := v.widenSnapshotFence(l)
 	if snapshotErr != nil {
 		return SnapshotInfo{}, snapshotErr
@@ -4285,17 +4344,8 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	timer.mark("publish_mem")
 
 	if driveKey != "" {
-		// nolint:forbidigo // frozenDrivePath is a vmmd-created immutable clone.
-		f, oerr := os.Open(frozenDrivePath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot private drive for publish: %w", oerr)
-		}
-		if perr := store.Put(ctx, driveKey, storage.WithDriveDeltaBase(f, v.driveBaseKey(l.Instance))); perr != nil {
-			_ = f.Close()
-			return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot private drive: %w", perr)
-		}
-		if cerr := f.Close(); cerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: close snapshot private drive: %w", cerr)
+		if err := v.publishFrozenDrive(ctx, store, l.Instance, driveKey, frozenDrivePath); err != nil {
+			return SnapshotInfo{}, err
 		}
 	}
 	timer.mark("publish_drive")
@@ -4328,6 +4378,51 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	// responsible caller (Manager.WarmSnapshot → vmm.WarmSnapshot
 	// → vmmdgrpc.WarmSnapshot) MUST fire ResumeVM on success.
 	return SnapshotInfo{MemBytes: memBytes, VMStateBytes: stateBytes, StoredBytes: storedBytes}, nil
+}
+
+// publishFrozenDrive stores a drive freezeSnapshotDrive cloned under key.
+func (v *JailerVMM) publishFrozenDrive(ctx context.Context, store storage.StorageBackend, instance, key, path string) error {
+	// nolint:forbidigo // path is a vmmd-created immutable clone.
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("vmm: open snapshot private drive for publish: %w", err)
+	}
+	if err := store.Put(ctx, key, storage.WithDriveDeltaBase(f, v.driveBaseKey(instance))); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("vmm: publish snapshot private drive: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("vmm: close snapshot private drive: %w", err)
+	}
+	return nil
+}
+
+// captureDrive publishes the paused VM's private drive alone
+// (ADR-20261224185300): Firecracker writes no snapshot, so the capture costs
+// the drive's reflink and upload, whatever the guest's memory size. The
+// caller synced the guest first; writes after that are lost, as in a power
+// cut, and ext4 replays its journal at the next boot.
+func (v *JailerVMM) captureDrive(ctx context.Context, l Lease, spec SnapshotSpec, root string, timer *captureTimer) (SnapshotInfo, error) {
+	store := v.storage
+	if spec.Storage != nil {
+		store = spec.Storage
+	}
+	key := state.SnapshotDriveKey(state.Snapshot{StorageKey: spec.StorageKey})
+	if key == "" || store == nil {
+		return SnapshotInfo{}, errors.New("vmm: a disk-only capture needs a v2 capture key and a storage backend")
+	}
+	path, size, written, err := v.freezeSnapshotDrive(root, l.Instance)
+	if err != nil {
+		return SnapshotInfo{}, fmt.Errorf("vmm: freeze snapshot private drive: %w", err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	timer.mark("freeze_drive")
+	if err := v.publishFrozenDrive(ctx, store, l.Instance, key, path); err != nil {
+		return SnapshotInfo{}, err
+	}
+	timer.mark("publish_drive")
+	logSnapshotCaptureTiming(l.Instance, spec.StorageKey, false, 0, written, timer)
+	return SnapshotInfo{StoredBytes: snapshotDriveStoredBytes(written, path, size)}, nil
 }
 
 // freezeSnapshotDrive creates an immutable copy of the private drive backing
@@ -6426,6 +6521,8 @@ func (v *JailerVMM) bindImageForOwner(ctx context.Context, owner nativeLaunchRec
 	if err != nil {
 		return "", err
 	}
+	// The mount below resolves src again and must find the file opened here.
+	defer storage.HoldSwaps()()
 	sourceFile, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
@@ -6788,11 +6885,14 @@ const configFIFOReaderFallbackTimeout = 30 * time.Second
 // CPU and disk contention can delay Firecracker's FIFO open beyond five
 // seconds even though the boot remains healthy. Background callers still get
 // a bounded fallback so a dead jailer cannot wedge vmmd indefinitely.
-func writeConfigFIFO(ctx context.Context, path string, body []byte) error {
-	return writeConfigFIFOWithFallback(ctx, path, body, configFIFOReaderFallbackTimeout)
+// exited closes when the jailer or Firecracker process is gone: nothing will
+// open the FIFO then, so the boot fails at once instead of using up its
+// deadline.
+func writeConfigFIFO(ctx context.Context, path string, body []byte, exited <-chan struct{}) error {
+	return writeConfigFIFOWithFallback(ctx, path, body, exited, configFIFOReaderFallbackTimeout)
 }
 
-func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, fallback time.Duration) error {
+func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, exited <-chan struct{}, fallback time.Duration) error {
 	if fallback <= 0 {
 		return fmt.Errorf("config reader fallback timeout must be positive")
 	}
@@ -6816,6 +6916,8 @@ func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, 
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("config reader did not open FIFO: %w", ctx.Err())
+		case <-exited:
+			return errVMProcessExitedEarly
 		case <-poll.C:
 		}
 	}
@@ -6841,8 +6943,8 @@ type bindTunTimings struct {
 	JournalChecks time.Duration
 	// WaitMntnsMs waits for jailer to unshare its mount namespace.
 	WaitMntnsMs int64
-	// WaitChrootMs waits for the jailed helper and /dev to appear, which
-	// proves /proc/<pid>/root has switched to this instance.
+	// WaitChrootMs waits for the jailer to finish the chroot and its device
+	// nodes and exec Firecracker inside it.
 	WaitChrootMs int64
 	// SetupJailMs covers the legacy nsenter invocation or the journaled
 	// native device handoff, excluding the namespace and chroot waits.
@@ -6881,11 +6983,62 @@ func (v *JailerVMM) bindTunDeviceInJailerForOwner(ctx context.Context, owner nat
 	return v.bindTunDeviceInJailerLegacy(ctx, root, instance, uid, gid)
 }
 
+// errVMProcessExitedEarly reports a jailer or Firecracker process that ended
+// before the VM was configured. The instance's console holds its last words.
+var errVMProcessExitedEarly = errors.New("vm process exited before it was configured")
+
+// instanceExited returns the channel that closes when the instance's process
+// has exited, or a closed one if vmmd holds no record of it.
+func (v *JailerVMM) instanceExited(instance string) <-chan struct{} {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if rec := v.recs[instance]; rec != nil && rec.done != nil {
+		return rec.done
+	}
+	gone := make(chan struct{})
+	close(gone)
+	return gone
+}
+
+// jailedFirecrackerRunning reports whether the process at procDir
+// (/proc/<pid>) now runs the Firecracker binary inside the jail at root,
+// <base>/<firecracker>/<instance>/root. The jailer execs it last, after its
+// own mknod calls, so this is the first moment vmmd may replace the jail's
+// /dev. Replacing it sooner makes the jailer's mknod fail with EEXIST, and
+// the jailer exits.
+func jailedFirecrackerRunning(procDir, root string) bool {
+	running, err := os.Stat(filepath.Join(procDir, "exe"))
+	if err != nil {
+		return false
+	}
+	jailed, err := os.Stat(filepath.Join(root, filepath.Base(filepath.Dir(filepath.Dir(root)))))
+	return err == nil && os.SameFile(running, jailed)
+}
+
+// waitForJailedFirecracker polls until the jailer has become Firecracker.
+func waitForJailedFirecracker(ctx context.Context, procDir, root string, exited <-chan struct{}, deadline <-chan time.Time) error {
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for !jailedFirecrackerRunning(procDir, root) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-exited:
+			return errVMProcessExitedEarly
+		case <-deadline:
+			return errors.New("jailer did not start firecracker in its chroot")
+		case <-poll.C:
+		}
+	}
+	return nil
+}
+
 // waitForJailerChroot waits until the jailer has unshared its mount
-// namespace and switched /proc/<pid>/root to this instance's chroot, then
-// returns its pid. The jailer joins its cgroup before either, so the pre-boot
-// fence may follow.
-func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (int, bindTunTimings, error) {
+// namespace, built the chroot at root and exec'd Firecracker there, then
+// returns its pid. Firecracker then waits for its config or its API socket
+// and opens no device before that. The jailer joins its cgroup before all of
+// this, so the pre-boot fence may follow.
+func (v *JailerVMM) waitForJailerChroot(ctx context.Context, root, instance string) (int, bindTunTimings, error) {
 	var timings bindTunTimings
 	pid, ok := v.InstancePID(instance)
 	if !ok {
@@ -6895,6 +7048,7 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 	if err != nil {
 		return 0, timings, fmt.Errorf("vmm: read vmmd mount namespace: %w", err)
 	}
+	exited := v.instanceExited(instance)
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	tWaitMntnsStart := time.Now()
@@ -6906,6 +7060,8 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 		select {
 		case <-ctx.Done():
 			return 0, timings, ctx.Err()
+		case <-exited:
+			return 0, timings, fmt.Errorf("vmm: wait for jailer mount namespace: %w", errVMProcessExitedEarly)
 		case <-deadline.C:
 			return 0, timings, fmt.Errorf("vmm: jailer did not create a private mount namespace")
 		case <-time.After(1 * time.Millisecond):
@@ -6913,26 +7069,11 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 	}
 	timings.WaitMntnsMs = time.Since(tWaitMntnsStart).Milliseconds()
 	tWaitChrootStart := time.Now()
-	// The jailer unshares its mount namespace before it finishes constructing
-	// the chroot. Under a concurrent boot burst that small gap is observable:
-	// nsenter succeeds, but /dev does not exist yet and the tmpfs mount fails
-	// with ENOENT. Wait for the jailed helper and device directory together;
-	// the helper proves /proc/<pid>/root has switched to this instance rather
-	// than still referring to the host root.
-	for {
-		procRoot := fmt.Sprintf("/proc/%d/root", pid)
-		_, helperErr := os.Stat(filepath.Join(procRoot, "faas-mount-helper"))
-		_, devErr := os.Stat(filepath.Join(procRoot, "dev"))
-		if helperErr == nil && devErr == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return 0, timings, ctx.Err()
-		case <-deadline.C:
-			return 0, timings, fmt.Errorf("vmm: jailer chroot device tree did not become ready")
-		case <-time.After(1 * time.Millisecond):
-		}
+	// The jailer unshares its mount namespace before it builds the chroot, and
+	// creates /dev before the device nodes in it. Only its exec of Firecracker
+	// proves it is done with both.
+	if err := waitForJailedFirecracker(ctx, fmt.Sprintf("/proc/%d", pid), root, exited, deadline.C); err != nil {
+		return 0, timings, fmt.Errorf("vmm: wait for jailed firecracker: %w", err)
 	}
 	timings.WaitChrootMs = time.Since(tWaitChrootStart).Milliseconds()
 	return pid, timings, nil
@@ -6962,7 +7103,7 @@ func (v *JailerVMM) prepareNetworklessJailDevices(ctx context.Context, root, ins
 		timings.JournalChecks += ownerCheck
 		return timings, err
 	}
-	pid, timings, err := v.waitForJailerChroot(ctx, instance)
+	pid, timings, err := v.waitForJailerChroot(ctx, root, instance)
 	if err != nil {
 		return timings, err
 	}
@@ -6995,7 +7136,7 @@ func (v *JailerVMM) bindTunDeviceInJailerLegacy(ctx context.Context, root, insta
 	if fi.Mode().Perm()&0o006 != 0o006 {
 		return timings, fmt.Errorf("vmm: TUN device %s must be accessible to jailer users (mode %04o)", source, fi.Mode().Perm())
 	}
-	pid, waits, err := v.waitForJailerChroot(ctx, instance)
+	pid, waits, err := v.waitForJailerChroot(ctx, root, instance)
 	if err != nil {
 		return timings, fmt.Errorf("vmm: bind TUN device: %w", err)
 	}

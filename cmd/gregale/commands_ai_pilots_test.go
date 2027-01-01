@@ -219,6 +219,22 @@ func TestAITaskCanariesCLI(t *testing.T) {
 		}
 		wantOutput(t, out, "Task canary "+pilotCanary+": running, revision 7", "ai task-canaries show "+pilotCanary+" --app shop")
 	})
+	t.Run("launch cites the CI run that passed the approved suite", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "suite.json")
+		if err := os.WriteFile(file, []byte("fixtures"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := append(append([]string{"task-canaries", "launch"}, config...), "--ci-run", "123", "--ci-suite", "replies", "--ci-version", "2", "--ci-file", file)
+		code, out, server := runPilot(t, map[string]string{"POST " + base: canary}, args...)
+		if code != 0 {
+			t.Fatalf("exit = %d: %s", code, out)
+		}
+		sum := sha256.Sum256([]byte("fixtures"))
+		ci, _ := server.bodies["POST "+base]["ci"].(map[string]any)
+		if ci["run"] != "123" || ci["suite"] != "replies" || ci["version"] != 2.0 || ci["digest"] != hex.EncodeToString(sum[:]) || ci["passed"] != true {
+			t.Errorf("ci = %v", ci)
+		}
+	})
 	t.Run("show offers the promotion the review suggests", func(t *testing.T) {
 		review := `{"rollout":` + canary + `,"report":` + strings.Replace(pilotReport, `"keep_control","reasons":["insufficient_sample"]`, `"suggest_candidate","reasons":[]`, 1) +
 			`,"matures_at":"2026-12-20T10:40:00Z","eligible_tasks":5,"open_calls":0,"control_fallback_percent":0,"candidate_fallback_percent":0,
@@ -229,6 +245,15 @@ func TestAITaskCanariesCLI(t *testing.T) {
 		}
 		wantOutput(t, out, "5 eligible tasks, 0 calls still open", "candidate served by i2 gpt-4o-mini (position 1): 2 calls",
 			"ai task-canaries promote "+pilotCanary+" --app shop --revision 7")
+		if strings.Contains(out, "lost their gateway") {
+			t.Errorf("no task was lost: %s", out)
+		}
+		lost := strings.Replace(review, `"open_calls":0`, `"open_calls":0,"control_lost_tasks":1,"candidate_lost_tasks":2`, 1)
+		_, out, _ = runPilot(t, map[string]string{"GET " + base + "/" + pilotCanary: lost}, "task-canaries", "show", pilotCanary, "--app", "shop")
+		wantOutput(t, out, "1 control and 2 candidate tasks lost their gateway: left out of the comparison")
+		_, out, _ = runPilot(t, map[string]string{"GET " + base + "/" + pilotCanary: strings.Replace(lost, `"suggest_candidate","reasons":[]`, `"keep_control","reasons":["incomplete_spend"]`, 1)},
+			"task-canaries", "show", pilotCanary, "--app", "shop")
+		wantOutput(t, out, "tasks lost their gateway: their spend is unknown")
 	})
 	t.Run("promote sends the reviewed revision", func(t *testing.T) {
 		key := "POST " + base + "/" + pilotCanary + "/decision"
@@ -254,6 +279,8 @@ func TestAITaskCanariesCLI(t *testing.T) {
 	for name, args := range map[string][]string{
 		"promote without a revision":  {"task-canaries", "promote", pilotCanary, "--app", "shop"},
 		"launch without a deployment": append([]string{"task-canaries", "launch"}, config[:16]...),
+		"CI evidence without a run":   append(append([]string{"task-canaries", "launch"}, config...), "--ci-suite", "replies", "--ci-version", "2", "--ci-digest", strings.Repeat("a", 64)),
+		"CI evidence without a file":  append(append([]string{"task-canaries", "launch"}, config...), "--ci-run", "123", "--ci-suite", "replies", "--ci-version", "2"),
 		"plan without volume":         append([]string{"task-canaries", "plan"}, config...),
 		"plan with a comparison":      append(append([]string{"task-canaries", "plan"}, config...), "--eligible-per-day", "10", "--expected-completion", "80", "--comparison", pilotStudy),
 		"stop needs a canary":         {"task-canaries", "stop", "--app", "shop"},

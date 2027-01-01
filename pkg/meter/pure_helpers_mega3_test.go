@@ -8,15 +8,14 @@
 //     constructor that wires the per-instance tail-seconds source.
 //   - sampler.(*Sampler).tailSecondsFor (33.3%): the (int64, bool)
 //     wrapper.
-//   - loop.(*Loop).WithEgress / WithProbe / WithPartitionCreate
-//     (0%): three chainable setters.
+//   - loop.(*Loop).WithEgress / WithProbe
+//     (0%): two chainable setters.
 //
 // Whitebox `package meter`.
 
 package meter
 
 import (
-	"context"
 	"log/slog"
 	"testing"
 	"time"
@@ -138,26 +137,6 @@ func TestLoopWithProbe_Mega3(t *testing.T) {
 	l.WithProbe(p)
 	if l.probe != p {
 		t.Errorf("WithProbe(p): l.probe = %p, want %p", l.probe, p)
-	}
-}
-
-func TestLoopWithPartitionCreate_Mega3(t *testing.T) {
-	t.Parallel()
-	l := &Loop{}
-	l.WithPartitionCreate(nil)
-	if l.partitionCreate != nil {
-		t.Error("WithPartitionCreate(nil): fn should stay nil")
-	}
-	l = &Loop{}
-	called := false
-	fn := func(_ context.Context) { called = true }
-	l.WithPartitionCreate(fn)
-	if l.partitionCreate == nil {
-		t.Fatal("WithPartitionCreate(fn): fn not wired")
-	}
-	l.partitionCreate(context.Background())
-	if !called {
-		t.Error("WithPartitionCreate(fn): wired fn was not invoked")
 	}
 }
 

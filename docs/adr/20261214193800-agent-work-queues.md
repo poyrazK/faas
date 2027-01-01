@@ -71,3 +71,18 @@ messages without changing its existing API.
 Apply the expand migration before deploying apid. The table is operational
 state excluded from environment clones. A binary rollback pauses pending
 agent waits. Already leased work remains recoverable by the queue service.
+
+## Amendment 1 (2026-12-24): pull bindings on function apps
+
+Hosted agents run on functions (ADR-20261030125501), but a function app
+could hold only push bindings, so no function agent could use these tools
+once its `http` workload class was recorded. A function app now accepts an
+explicit `mode: pull` with `workload_class: worker`. Its consumers are the
+app's agent threads, which hold leases through `gregale_claim_work`; its
+instances still consume only by push, and the default for a function
+binding stays push/http. Such a binding has no trigger and starts no
+instances by itself: jobs wait until a thread or a worker pool claims them.
+
+Environment-scoped settings may carry the binding, so clones and branches
+of the app keep working. GitOps definitions and the `functions:` block of
+a manifest still accept only push for functions.

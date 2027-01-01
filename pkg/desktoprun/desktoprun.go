@@ -78,6 +78,52 @@ type Input struct {
 	Typed  []TypedCredential
 	Steps  []Step
 	Retry  *Retry
+	// View is a browser run's page view (ADR-20261223230500 §2), empty on a
+	// desktop; Confirm is its rule for steps that are hard to undo (§3).
+	View    string
+	Confirm string
+	// StartURL is the page a one-call run starts at (§6).
+	StartURL string
+	// FilesMode is where a one-call desktop run leaves files (amendment 8),
+	// empty when it keeps none.
+	FilesMode string
+	// InputFiles are the files in /workspace the goal is about (amendment 9):
+	// nil for none, empty for unnamed ones.
+	InputFiles []string
+	// Replay is where a repeat of a saved run stopped, for the model that
+	// goes on from it (ADR-20261226090000); nil in any other run.
+	Replay *ReplayStop
+}
+
+// system and tools are the run's prompt and tools: a desktop's, or a
+// browser view's.
+func (in Input) system() string {
+	if in.View != "" {
+		return browserSystem(in.View, in.Confirm, in.Typed)
+	}
+	return System(in.Typed) + filesPrompt(in.FilesMode)
+}
+
+// filesPrompt tells the model where files outlive the run's desktop.
+func filesPrompt(mode string) string {
+	switch mode {
+	case api.SandboxDesktopRunFilesDownloads:
+		return filesFolderPrompt + " The browser already downloads into it."
+	case api.SandboxDesktopRunFilesFolder:
+		return filesFolderPrompt + " The browser downloads to ~/Downloads: move what the user needs from there."
+	}
+	return ""
+}
+
+const filesFolderPrompt = "\n\nThis desktop is deleted when you answer. Save every file the user asked for, or needs with your answer, in " +
+	"/workspace/" + api.SandboxDesktopRunFilesDir + ", and only those files: the user gets the files in that folder and nothing else. In a save dialog, type the full path. " +
+	"Wait for a save or download to finish before you answer, and name the files in your answer."
+
+func (in Input) tools() []any {
+	if in.View != "" {
+		return browserToolList(in.View, in.Typed)
+	}
+	return Tools(in.Typed)
 }
 
 // systemPrompt is the run's fixed system prompt (§3). The goal is never in
@@ -106,8 +152,12 @@ func System(typed []TypedCredential) string {
 	if len(typed) == 0 {
 		return prompt
 	}
+	return prompt + typedCredentialList(typed)
+}
+
+// typedCredentialList names the credentials, their sites and what each is.
+func typedCredentialList(typed []TypedCredential) string {
 	var b strings.Builder
-	b.WriteString(prompt)
 	b.WriteString("\n\nTyped credentials you may enter with type_secret (you never see their values):")
 	for _, t := range typed {
 		kind := "secret"
@@ -120,12 +170,32 @@ func System(typed []TypedCredential) string {
 }
 
 // goalMessage is the first user message: the goal, and the answer's form.
-func goalMessage(goal string, schema json.RawMessage) string {
+func (in Input) goalMessage() string {
+	goal, schema := in.Goal, in.Schema
+	switch {
+	case in.Replay != nil && len(in.Steps) > 0:
+		goal += in.replayNote()
+	case in.StartURL != "":
+		goal += "\n\nThe browser is on an empty page. Start with navigate to " + in.StartURL
+	}
+	goal += inputFilesNote(in.InputFiles)
 	if len(schema) == 0 {
 		return "Goal:\n" + goal + "\n\nWhen you are done, answer in plain text with what you did and what you found."
 	}
 	return "Goal:\n" + goal + "\n\nWhen you are done, answer with only a JSON value that matches this JSON Schema, with no other text:\n" +
 		string(schema)
+}
+
+// inputFilesNote tells the model of the files its desktop started with. The
+// names are the caller's, as the goal is.
+func inputFilesNote(files []string) string {
+	switch {
+	case files == nil:
+		return ""
+	case len(files) == 0:
+		return "\n\nThe files for this are in /workspace on the desktop. In a file dialog, type the full path."
+	}
+	return "\n\nThe files for this are on the desktop. In a file dialog, type the full path:\n- /workspace/" + strings.Join(files, "\n- /workspace/")
 }
 
 type textBlock struct {
@@ -176,15 +246,20 @@ func toolResults(results []Result) []any {
 	return blocks
 }
 
-// Tools is the request's tools: the toolset, request_help, and type_secret
-// when the session has typed credentials.
-func Tools(typed []TypedCredential) []any {
+// toolset is the computer toolset's tools entry.
+func toolset() map[string]any {
 	configs := map[string]any{}
 	for _, m := range DisabledMembers {
 		configs[m] = map[string]bool{"enabled": false}
 	}
+	return map[string]any{"type": ToolsetType, "configs": configs}
+}
+
+// Tools is the request's tools: the toolset, request_help, and type_secret
+// when the session has typed credentials.
+func Tools(typed []TypedCredential) []any {
 	tools := []any{
-		map[string]any{"type": ToolsetType, "configs": configs},
+		toolset(),
 		map[string]any{"name": ToolRequestHelp, "strict": true,
 			"description": "Ask a person to take over the desktop's live view for a sign-in, a verification code, a CAPTCHA or a confirmation. " +
 				"The run pauses until they hand the desktop back; you then get a screenshot.",
@@ -211,7 +286,7 @@ func Request(in Input) ([]byte, error) {
 	if in.Model == "" || strings.TrimSpace(in.Goal) == "" {
 		return nil, errors.New("desktoprun: a request needs a model and a goal")
 	}
-	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: goalMessage(in.Goal, in.Schema)}}}}
+	messages := []message{{Role: "user", Content: []any{textBlock{Type: "text", Text: in.goalMessage()}}}}
 	for _, st := range in.Steps {
 		messages = append(messages, message{Role: "assistant", Content: st.Content},
 			message{Role: "user", Content: toolResults(st.Results)})
@@ -224,10 +299,14 @@ func Request(in Input) ([]byte, error) {
 	body := map[string]any{
 		"model":         in.Model,
 		"max_tokens":    api.SandboxDesktopRunMaxOutputTokens,
-		"system":        System(in.Typed),
-		"tools":         Tools(in.Typed),
+		"system":        in.system(),
+		"tools":         in.tools(),
 		"cache_control": map[string]string{"type": "ephemeral"},
 		"messages":      messages,
+	}
+	if in.View == api.SandboxBrowserRunViewText {
+		// A ref is good only until the next call.
+		body["tool_choice"] = map[string]any{"type": "auto", "disable_parallel_tool_use": true}
 	}
 	return json.Marshal(body)
 }
@@ -245,6 +324,8 @@ type ToolUse struct {
 
 // Usage is one call's token usage.
 type Usage struct {
+	// InputTokens is the input not read from the provider's cache. It includes
+	// what was written to it: Anthropic counts and bills those apart.
 	InputTokens     int64
 	OutputTokens    int64
 	CacheReadTokens int64
@@ -274,15 +355,16 @@ func ParseResponse(raw []byte) (Turn, error) {
 			Category string `json:"category"`
 		} `json:"stop_details"`
 		Usage struct {
-			InputTokens          int64 `json:"input_tokens"`
-			OutputTokens         int64 `json:"output_tokens"`
-			CacheReadInputTokens int64 `json:"cache_read_input_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return Turn{}, errors.New("the model's response is not a Messages response")
 	}
-	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens,
+	t := Turn{Content: resp.Content, StopReason: resp.StopReason, Usage: Usage{InputTokens: resp.Usage.InputTokens + resp.Usage.CacheCreationInputTokens,
 		OutputTokens: resp.Usage.OutputTokens, CacheReadTokens: resp.Usage.CacheReadInputTokens}}
 	if resp.StopDetails != nil {
 		t.RefusalCategory = resp.StopDetails.Category

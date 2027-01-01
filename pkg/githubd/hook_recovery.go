@@ -63,6 +63,10 @@ func (m *HookDeliveryMonitor) repair(ctx context.Context, deliveries []HookDeliv
 		}
 		switch d.Event {
 		case "push", "pull_request", "installation", "installation_repositories", "repository", "installation_target":
+		case "check_run", "check_suite":
+			if d.Action != checkRerequested {
+				continue
+			}
 		default:
 			continue
 		}

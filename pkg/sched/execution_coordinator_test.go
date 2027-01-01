@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -241,6 +242,13 @@ func TestExecutionCoordinatorDispatchFenceAndTeardownBeforeCompletion(t *testing
 	}
 }
 
+// coldBootClaimResolver resolves every claim to a cold boot.
+type coldBootClaimResolver struct{}
+
+func (coldBootClaimResolver) ResolveExecutionClaim(_ context.Context, claim state.ExecutionClaim) (ExecutionRestoreRequest, error) {
+	return ExecutionRestoreRequest{ID: claim.ID, AccountID: claim.AccountID, Runtime: claim.Runtime, Limits: claim.Limits, DeadlineAt: claim.DeadlineAt}, nil
+}
+
 func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	store, account, executions, _ := newExecutionCoordinatorFixture(t, 1, 2000)
 	ops := wire.NewOpsMetrics("schedd")
@@ -257,7 +265,7 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	})
 	config := executionCoordinatorTestConfig()
 	config.Metrics = ops
-	coordinator := NewExecutionCoordinator(store, backend, config, nil)
+	coordinator := NewExecutionCoordinator(store, backend, config, nil).WithClaimResolver(coldBootClaimResolver{})
 	coordinator.observeQueuePressure(context.Background())
 	if got := executionMetricValue(t, ops, "schedd_execution_queue_depth", nil); got != 1 {
 		t.Fatalf("queue depth = %v, want 1", got)
@@ -278,7 +286,7 @@ func TestExecutionCoordinatorEmitsBoundedLifecycleMetrics(t *testing.T) {
 	if got := executionMetricValue(t, ops, "schedd_execution_output_bytes_total", map[string]string{"runtime": "node22"}); got != float64(len(`{"ok":true}`)+len("ok\n")+len("warning\n")) {
 		t.Fatalf("output bytes = %v, want %d", got, len(`{"ok":true}`)+len("ok\n")+len("warning\n"))
 	}
-	for _, phase := range []string{"restore", "execute", "teardown", "finalize"} {
+	for _, phase := range []string{"resolve", "restore", "execute", "teardown", "finalize"} {
 		if got := executionMetricHistogramCount(t, ops, "schedd_execution_phase_duration_seconds", map[string]string{"runtime": "node22", "phase": phase}); got != 1 {
 			t.Fatalf("%s phase observations = %d, want 1", phase, got)
 		}
@@ -333,6 +341,44 @@ func TestExecutionCoordinatorLogsNoBackendPayloadAndUsesBoundedFailureLabels(t *
 	if err != nil || row.FailureCode == nil || *row.FailureCode != "restore_failed" {
 		t.Fatalf("execution failure row = %#v, err=%v", row, err)
 	}
+}
+
+// adr: 171 — amendment 15: a Run waits while its node is below the free-disk
+// floor, and any other refusal still fails at once.
+func TestExecutionWaitsForNodeDisk(t *testing.T) {
+	low := fmt.Errorf("restore: %w", api.NewProblem(503, api.CodeCapacity, "Node disk low", "private node detail"))
+	broken := errors.New("broken")
+	for name, tc := range map[string]struct {
+		errs  []error
+		calls int
+		want  error
+	}{
+		"room comes back": {[]error{low, nil}, 2, nil},
+		"another failure": {[]error{broken}, 1, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				backend := executionBackendFunc(func(context.Context, ExecutionRestoreRequest) (ExecutionSession, error) {
+					calls++
+					return nil, tc.errs[calls-1]
+				})
+				c := NewExecutionCoordinator(state.NewMemStore(), backend, executionCoordinatorTestConfig(), slog.New(slog.DiscardHandler))
+				if _, err := c.restoreExecution(t.Context(), ExecutionRestoreRequest{}); !errors.Is(err, tc.want) || calls != tc.calls {
+					t.Fatalf("restore = %v after %d calls, want %v after %d", err, calls, tc.want, tc.calls)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		backend := executionBackendFunc(func(context.Context, ExecutionRestoreRequest) (ExecutionSession, error) { return nil, low })
+		c := NewExecutionCoordinator(state.NewMemStore(), backend, executionCoordinatorTestConfig(), slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if _, err := c.restoreExecution(ctx, ExecutionRestoreRequest{}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a node that stays full = %v, want the Run's deadline", err)
+		}
+	})
 }
 
 func executionMetricValue(t *testing.T, metrics *wire.OpsMetrics, name string, labels map[string]string) float64 {

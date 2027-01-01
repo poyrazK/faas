@@ -5,7 +5,7 @@
 import type { AIDevelopmentCall } from './AIDevelopmentCall.js';
 import type { AIDevelopmentToken } from './AIDevelopmentToken.js';
 /**
- * An app's scoped development usage and the account's pilot totals.
+ * An app's development credentials, their usage and recent calls.
  */
 export type AIDevelopmentOverview = {
   tokens: Array<AIDevelopmentToken>;

@@ -255,6 +255,14 @@ faas_seal_domain_edge_tls_identity_src: ""
 faas_seal_domain_edge_tls_previous_identity_src: ""
 faas_seal_domain_edge_tls_recipient_src: ""
 
+# Operator-local files from `gregalectl seal-domain init --domain preview-tls`
+# (ADR-20261225220552 §4). Control-plane hosts stage both: gatewayd-public
+# opens sandbox preview domains' certificate keys with the identity, and
+# edgednsd seals them to the recipient. No fleet copy (the domain is new).
+faas_seal_domain_preview_tls_identity_src: ""
+faas_seal_domain_preview_tls_previous_identity_src: ""
+faas_seal_domain_preview_tls_recipient_src: ""
+
 # Operator-local files from `gregalectl seal-domain init --domain neon`
 # (ADR-20261112160000 §3). Control-plane hosts stage the identity: neond
 # seals and opens the per-project Neon API keys with it. No recipient (neond

@@ -30,6 +30,16 @@ async function callUsers(input, send) {
   return { status: res.status, body };
 }
 
+// A map posts its inputs to the platform host and collects the results there.
+async function platform(path, body) {
+  const res = await fetch("http://api.svc.gregale:10081" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Gregale-Function-Call": "1" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -42,6 +52,13 @@ export default {
         return Response.json(await callUsers({ email: "no-at-sign" }, false));
       case "/send":
         return Response.json(await callUsers({ email: url.searchParams.get("email") || "sent@example.com" }, true));
+      case "/map": {
+        const inputs = Array.from({ length: Number(url.searchParams.get("n") || 5) }, (_, i) => ({ email: `map-${i}@example.com` }));
+        inputs.push({ email: "no-at-sign" });
+        return Response.json(await platform("/v1/function-maps/users", { inputs }));
+      }
+      case "/map-results":
+        return Response.json(await platform("/v1/invocations/results?wait=5", { invocation_ids: url.searchParams.get("ids").split(",") }));
       default:
         return Response.json({ probe: "gregale-e2e-web" });
     }

@@ -129,3 +129,64 @@ func TestSandboxUsageSumsAcrossResumes(t *testing.T) {
 	}
 	want(usage(146_000, 500, false))
 }
+
+// A reattach takes a new lease on the VM that is still running, so its
+// counters carry on: the time before the reattach must not count twice. A
+// reattached VM whose counters started again is a new run.
+func TestSandboxUsageAcrossReattach(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{IdleTimeoutSec: 120})
+	if _, _, err := s.ClaimSandbox(ctx, "agentd", "tok-a", ttl, maxLive(5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkSandboxReady(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm"); err != nil {
+		t.Fatal(err)
+	}
+	usage := func(measured int64, reattached bool) agents.SandboxUsage {
+		return agents.SandboxUsage{Usage: agents.Usage{Method: 1, Samples: int(measured / 1000), ExpectedSamples: int(measured / 1000),
+			MeasuredMillis: measured, PausedMillis: measured / 2, PrivateMBMillis: 300 * measured, UnpausedPrivateMBMillis: 150 * measured,
+			BillableMBMillis: 264 * measured / 2, PeakPrivateMB: 300}, FrozenMillis: measured / 4, Reattached: reattached}
+	}
+	record := func(token string, u agents.SandboxUsage) {
+		t.Helper()
+		if kept, err := s.RecordSandboxUsage(ctx, sb.ID, token, u); err != nil || !kept {
+			t.Fatalf("record under %s = %v %v, want kept", token, kept, err)
+		}
+	}
+	lease := func(token string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET lease_token=$2, state='ready' WHERE id=$1`, sb.ID, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(measured int64) {
+		t.Helper()
+		got, found, err := s.SandboxSessionUsage(ctx, account, sb.ID)
+		got.UpdatedAt = time.Time{}
+		if w := usage(measured, false); err != nil || !found || got != w {
+			t.Fatalf("usage = %+v %v %v, want %+v", got, found, err, w)
+		}
+	}
+	record("tok-a", usage(480_000, false))
+	lease("tok-b")
+	record("tok-b", usage(500_000, true))
+	record("tok-b", usage(720_000, true))
+	want(720_000)
+	// A second reattach of the same VM still adds nothing twice.
+	lease("tok-c")
+	record("tok-c", usage(800_000, true))
+	want(800_000)
+	// A resume in between starts the counters again; a reattach of that
+	// run keeps the earlier runs as its base.
+	lease("tok-d")
+	record("tok-d", usage(10_000, false))
+	want(810_000)
+	lease("tok-e")
+	record("tok-e", usage(30_000, true))
+	want(830_000)
+	// Counters that started again under a reattach are a new run.
+	lease("tok-f")
+	record("tok-f", usage(5_000, true))
+	want(835_000)
+}

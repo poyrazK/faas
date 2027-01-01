@@ -210,6 +210,7 @@ var pgJourneyDatabases = map[string]int{
 	"TestManagedPostgresAppRehearsal":      2,
 	"TestPostgresCustomRoles":              2,
 	"TestStatelessAgent":                   1,
+	"TestEnvironmentPromotion":             2,
 	"TestDataAPI":                          1,
 	"TestDataAPISwitching":                 1,
 	"TestDataAPIAuthLoginClone":            1,

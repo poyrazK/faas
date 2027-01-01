@@ -85,7 +85,8 @@ func issueTrackersGitHub(t *testing.T, tg *target, slug, issueID string) {
 		created = append(created, url)
 		tg.ok(t, time.Minute, "debug", "issue", "links", "save", "--app", slug, "--issue", issueID, "--url", url, "--title", "existing ticket")
 		list := tg.ok(t, time.Minute, "debug", "issue", "links", "list", "--app", slug, "--issue", issueID).stdout
-		if !strings.Contains(string(list), url) {
+		// Gregale stores the repository in lower case, as GitHub compares it.
+		if !strings.Contains(string(list), strings.ToLower(url)) {
 			t.Fatalf("links list does not show %s: %s", url, list)
 		}
 	})
@@ -97,7 +98,7 @@ func issueTrackersGitHub(t *testing.T, tg *target, slug, issueID string) {
 		if ticketURL != "" {
 			created = append(created, ticketURL)
 		}
-		if str(doc, "state") != "created" || !strings.Contains(ticketURL, "github.com/"+repo+"/issues/") || linkID == "" {
+		if str(doc, "state") != "linked" || !strings.Contains(ticketURL, "github.com/"+strings.ToLower(repo)+"/issues/") || linkID == "" {
 			t.Fatalf("native GitHub ticket: %s", compact(doc))
 		}
 	}) {
@@ -111,7 +112,7 @@ func issueTrackersGitHub(t *testing.T, tg *target, slug, issueID string) {
 		// fixing deployment resolves a Gregale issue.
 		tg.run(t, 2*time.Minute, "debug", "issue", "tickets", "sync", "--app", slug, "--issue", issueID,
 			"--link", linkID, "--direction", "pull", "--native", "--apply")
-		if state := str(issueDetail(t, tg, slug, issueID), "state"); state != "open" {
+		if state := str(issueDetail(t, tg, slug, issueID), "issue.state"); state != "open" {
 			t.Fatalf("closing the GitHub ticket moved the issue to %q without a fixing deployment", state)
 		}
 		if err := exec.Command("gh", "issue", "reopen", ticketURL).Run(); err != nil {
@@ -146,7 +147,7 @@ func issueTrackersLinear(t *testing.T, tg *target, slug, issueID string) {
 		doc := object(t, tg.ok(t, 2*time.Minute, "debug", "issue", "tickets", "create", "--app", slug, "--issue", issueID,
 			"--provider", "linear", "--target", team, "--title", "Gregale native ticket "+tg.runID, "--request-id", newUUID(t), "--native").stdout)
 		url := str(doc, "ticket_url")
-		if str(doc, "state") != "created" || !strings.Contains(url, "linear.app/") || str(doc, "link_id") == "" {
+		if str(doc, "state") != "linked" || !strings.Contains(url, "linear.app/") || str(doc, "link_id") == "" {
 			t.Fatalf("native Linear ticket: %s", compact(doc))
 		}
 		ticketID = linearIssueID(t, key, url)

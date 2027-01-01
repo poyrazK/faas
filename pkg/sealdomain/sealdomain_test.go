@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -357,6 +358,44 @@ func TestProbe(t *testing.T) {
 	}
 	if err := sealdomain.OpenProbe(sealdomain.Runtime, []*agekey.Identity{domain}, blob); err == nil {
 		t.Fatal("the outbound probe verified as the runtime probe")
+	}
+}
+
+// Each domain keeps one probe row per key kind, and both keys must satisfy
+// seal_domain_probe's CHECK on domain (ADR-20261203090749 §2).
+func TestProbeKeyPerKind(t *testing.T) {
+	keyCheck := regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)
+	for _, spec := range sealdomain.All() {
+		classic := sealdomain.ProbeKey(spec.Domain, agekey.Classic)
+		hybrid := sealdomain.ProbeKey(spec.Domain, agekey.Hybrid)
+		if classic != string(spec.Domain) {
+			t.Errorf("classic probe key of %s = %q; existing rows are keyed by the domain", spec.Domain, classic)
+		}
+		if hybrid == classic {
+			t.Errorf("%s: both kinds share probe key %q", spec.Domain, hybrid)
+		}
+		for _, k := range []string{classic, hybrid} {
+			if !keyCheck.MatchString(k) {
+				t.Errorf("probe key %q fails seal_domain_probe_domain_check", k)
+			}
+		}
+	}
+	id, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := sealdomain.SealProbe(sealdomain.Outbound, id.Recipient())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blob) > 4096 {
+		t.Fatalf("hybrid probe is %d bytes; seal_domain_probe caps it at 4096", len(blob))
+	}
+	if c, pq := agekey.SealedKinds(blob); c || !pq {
+		t.Fatalf("hybrid probe header: classic=%v hybrid=%v", c, pq)
+	}
+	if err := sealdomain.OpenProbe(sealdomain.Outbound, []*agekey.Identity{id}, blob); err != nil {
+		t.Fatalf("hybrid identity: %v", err)
 	}
 }
 

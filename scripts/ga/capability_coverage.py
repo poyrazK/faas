@@ -105,6 +105,9 @@ RULES = [
     (r"/v1/internal/(apps|services)/", "INFRA"),
     # agentproxyd's registration API, reached by vmmd over wg-agent (ADR-20261117185346 §4).
     (r"^/v1/registrations/", "INFRA"),
+    # Its hand-off to the next generation over a root-only unix socket, and the
+    # test seams of the rollout script (faas-agentproxyd-roll).
+    (r"^/registrations$|^roll-(dropin-dir|poll-seconds|proc|tries)$", "INFRA"),
     (r"/v1/apps/\{slug\}/diff|^diff$", "Affected-workload preview"),
     (r"apps/\{slug\}/env/|app-envs?$", "Env vars:"),
     (r"health/history|^apps/status status$|^conditions$", "App health assessment"),
@@ -218,7 +221,11 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-context|agent-mission|agent-directory|agent-listing|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    # Named volumes read by apps and functions, read and written by jobs (ADR-20261228093500).
+    (r"^/v1/apps/volumes(/|$)|^/v1/jobs/(runs/)?volumes$|^/?volumes(/refresh)?$|^app-volumes?$|^volume-mount\.|^(app|deployment|job|job-run)-volume-attachments$|^(app|job)volumes?$", "Volumes for apps, functions and jobs"),
+    # Agents on any site (ADR-20261223163000).
+    (r"^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
+    (r"^/logo$|agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -284,6 +291,7 @@ RULES = [
     (r"logs?$|^log-|log-archive|tail|logarchive|/logs", "Logs, tail"),
     (r"metrics|analytics|request-telemetry|telemetry|long-lived-latency", "App, service and account metrics"),
     # --- data
+    (r"gregale-models|ai-models?-|ai-models$|^ai-supplied-|aimodel", "AI models supplied by Gregale"),
     (r"ai-gateway|ai-access|aigateway|^ai$|llm|moderation|prompt", "AI gateway"),
     (r"outbound|integration", "Outbound integrations"),
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
@@ -419,8 +427,10 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Service marketplace (ADR-20261224104108).
+    (r"^/v1/market/|^service-marketplace$|^market([-_]|$)|market-subscriptions", "Service marketplace"),
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
-    (r"^customer-360$|^customer-health$|^platform[-_]tenant[-_]health(_days)?$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
+    (r"^customer-360$|^customer-health$|^customer-outreach$|^upgrade-signals$|^tenant[-_]refusals$|^platform[-_]tenant[-_](health(_days)?|refusal_days|upgrade_signals)$|^customer[-_]outreach[-_](settings|keys|messages|opt[-_]outs)$|^/v1/customer-outreach/|^/v1/account/customer-outreach|/outreach-stop$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -442,10 +452,19 @@ PRIORITY_RULES = [
     # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
     # development credentials and CI, task studies and canaries, agent
     # checks and support trials are AI gateway extensions.
-    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
+    (r"ai-development|ai-model-comparisons|ai-task-(studies|canaries)|ai-rollouts|^ai (dev|studies|task-canaries)|"
+     r"ai-routes/.*/comparisons|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI evaluation"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.
+    # ADR-20261227090000: preview, while release commands are GA.
+    (r"^migration-?check$|^migration_check|^release migrations$|^deployment migrations$", "Migration check: new SQL migrations"),
+    # ADR-20261225190000: preview, while the release diff is beta.
+    (r"release-notes?|^release_note", "Release notes: commits"),
+    (r"visual-?_?checks?|visualcheck|visualdiff", "Visual checks: pictures"),
+    # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
+    (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
+    (r"release-report", "Release report: releases"),
     (r"^rollback-with-database$", "Rollback to a named revision"),
     (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
@@ -519,6 +538,9 @@ INFRA_RULES = [
     r"^binhttp$",
     # ADR-20261102081618: the records that send Cloudflare to the compute edges.
     r"^edgednsd?(-.*)?$",
+    # ADR-20261110183000 amendment 2: the compute node's guest-escape event
+    # reader, configured through FAAS_TETRAGON_*.
+    r"^tetragon-(export|host|reader-exes|textfile)$",
     # ADR-20261109170000: the control plane's artifact signer.
     r"^signd$",
     # ADR-20261112160000: the control plane's holder of the Neon API keys.
@@ -537,6 +559,9 @@ INFRA_RULES = [
     # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
     # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
     r"^openat2$",
+    # ADR-20261225110748: who gets an email about an organization member's work,
+    # shared by the agent approval and agent schedule emails.
+    r"^noticerecipients$",
 ]
 
 

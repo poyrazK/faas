@@ -54,9 +54,13 @@ type DeliveryClaim struct {
 	BucketAppID string
 	Prefix      string
 	Files       []OutputFile
-	Attempt     int
-	Deadline    time.Time
-	LeaseToken  string
+	// AgentName and Commit are the run's agent, and its checkout's commit
+	// when that is of Repository.
+	AgentName  string
+	Commit     string
+	Attempt    int
+	Deadline   time.Time
+	LeaseToken string
 }
 
 // DeliveryOutcome is how one attempt ended.
@@ -85,32 +89,60 @@ type DeliveryResult struct {
 	URL        string
 }
 
+// enterRun moves a run out of running, fenced as its caller holds it.
+type enterRun struct {
+	verifying, delivering func() (int64, error)
+}
+
 // beginDelivering moves a run that succeeded into delivering when its
 // version declares deliveries, writing its outputs and its deliveries. It
-// reports false, changing nothing, when the run has nothing to deliver.
-func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID, token string, f Finish, outputs sqlc.InsertAgentRunOutputsParams) (bool, error) {
+// reports false when the run has nothing to deliver. A run
+// with required outcome checks waits for them first, and reports true.
+func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID string, f Finish, outputs sqlc.InsertAgentRunOutputsParams, enter enterRun) (bool, error) {
 	if f.State != StateSucceeded {
 		return false, nil
 	}
-	plan, err := s.q.GetAgentRunDeliveryPlan(ctx, tx, sqlc.GetAgentRunDeliveryPlanParams{RunID: runID, AccountID: accountID})
+	plan, declared, err := s.deliveryPlan(ctx, tx, accountID, runID)
 	if err != nil {
-		return false, fmt.Errorf("read delivery plan: %w", err)
+		return false, err
 	}
-	var declared []Delivery
-	if err := json.Unmarshal(plan.Deliveries, &declared); err != nil {
-		return false, fmt.Errorf("decode deliveries: %w", err)
+	if verifying, err := s.beginVerifying(ctx, tx, accountID, runID, plan, f, outputs, enter.verifying); err != nil || verifying {
+		return verifying, err
 	}
 	if len(declared) == 0 {
 		return false, nil
 	}
-	n, err := s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
-		Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+	n, err := enter.delivering()
 	if err := fenced(n, err, "enter delivering"); err != nil {
+		return false, err
+	}
+	if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {
 		return false, err
 	}
 	if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
 		return false, fmt.Errorf("store outputs: %w", err)
 	}
+	return true, s.insertDeliveries(ctx, tx, accountID, runID, plan, declared, f)
+}
+
+// deliveryPlan reads what a succeeded run does next: its version's checks and
+// deliveries, and the run's own fields they use.
+func (s *Store) deliveryPlan(ctx context.Context, tx pgx.Tx, accountID, runID string) (sqlc.GetAgentRunDeliveryPlanRow, []Delivery, error) {
+	plan, err := s.q.GetAgentRunDeliveryPlan(ctx, tx, sqlc.GetAgentRunDeliveryPlanParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return plan, nil, fmt.Errorf("read delivery plan: %w", err)
+	}
+	var declared []Delivery
+	if err := json.Unmarshal(plan.Deliveries, &declared); err != nil {
+		return plan, nil, fmt.Errorf("decode deliveries: %w", err)
+	}
+	return plan, declared, nil
+}
+
+// insertDeliveries writes a delivering run's deliveries, and ends the run if
+// none of them is left to do. It uses only f's result, files and
+// DeliveriesOff.
+func (s *Store) insertDeliveries(ctx context.Context, tx pgx.Tx, accountID, runID string, plan sqlc.GetAgentRunDeliveryPlanRow, declared []Delivery, f Finish) error {
 	for i, d := range declared {
 		row := deliveryRow(accountID, runID, i, d, plan, f)
 		if f.DeliveriesOff {
@@ -118,10 +150,10 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 			row.OutcomeMessage = optText("this agentd replica does not deliver")
 		}
 		if err := s.q.InsertAgentDelivery(ctx, tx, row); err != nil {
-			return false, fmt.Errorf("insert delivery: %w", err)
+			return fmt.Errorf("insert delivery: %w", err)
 		}
 	}
-	return true, s.settle(ctx, tx, runID)
+	return s.settle(ctx, tx, runID)
 }
 
 // deliveryRow is the pending row of one declared delivery, or a finished
@@ -130,8 +162,13 @@ func (s *Store) beginDelivering(ctx context.Context, tx pgx.Tx, accountID, runID
 func deliveryRow(accountID, runID string, ordinal int, d Delivery, plan sqlc.GetAgentRunDeliveryPlanRow, f Finish) sqlc.InsertAgentDeliveryParams {
 	row := sqlc.InsertAgentDeliveryParams{AccountID: accountID, RunID: runID, Ordinal: int16(ordinal), Destination: d.Type,
 		State: api.AgentDeliveryPending, WindowSeconds: api.AgentDeliveryWindowSec}
-	if d.Type == api.AgentDeliveryBucket {
+	switch d.Type {
+	case api.AgentDeliveryBucket:
 		return bucketDeliveryRow(row, d, f)
+	case api.AgentDeliveryGitHubReview, api.AgentDeliveryGitHubCheck:
+		return githubResultRow(row, d, plan, f)
+	case api.AgentDeliveryGitHubPullRequest:
+		return pullRequestRow(row, d, plan, f)
 	}
 	field := d.Field
 	if d.Type == api.AgentDeliveryGitHubComment {
@@ -283,6 +320,7 @@ func (s *Store) ClaimDeliveries(ctx context.Context, token string, ttl time.Dura
 			c := DeliveryClaim{ID: row.ID, AccountID: row.AccountID, RunID: row.RunID, Destination: row.Destination,
 				Key: row.IdempotencyKey, InstallationID: row.InstallationID.Int64, Repository: row.Repository.String,
 				Number: row.Number.Int64, Body: row.Body, BucketID: row.BucketID, BucketAppID: row.BucketAppID, Prefix: row.ObjectPrefix,
+				AgentName: row.AgentName, Commit: row.CommitSha,
 				Attempt: int(row.Attempts), Deadline: row.DeadlineAt.Time, LeaseToken: token}
 			if err := json.Unmarshal(row.Files, &c.Files); err != nil {
 				return fmt.Errorf("decode output files: %w", err)
@@ -319,6 +357,9 @@ func (s *Store) EndDeliveryAttempt(ctx context.Context, c DeliveryClaim, r Deliv
 	case DeliveryDelivered:
 		params.State, params.OutcomeCode, params.OutcomeMessage = api.AgentDeliveryDelivered, pgtype.Text{}, pgtype.Text{}
 		params.ExternalID, params.ExternalUrl = optText(r.ExternalID), optText(r.URL)
+		if r.Code != "delivered" { // there was nothing to write
+			params.OutcomeCode, params.OutcomeMessage = optText(r.Code), optText(truncateMessage(r.Message))
+		}
 	case DeliveryRejected:
 		params.State = api.AgentDeliveryFailed
 	case DeliveryRetry:
@@ -432,9 +473,11 @@ func deliveryBackoff(attempt int) time.Duration {
 	return min(wait, deliveryBackoffMax)
 }
 
-// truncateMessage fits an outcome message in its column.
+// truncateMessage fits an outcome message in its column, which takes no NUL
+// and only valid UTF-8.
 func truncateMessage(m string) string {
 	const limit = 2048
+	m = strings.ReplaceAll(strings.ToValidUTF8(m, "\uFFFD"), "\x00", "\uFFFD")
 	if len(m) <= limit {
 		return m
 	}

@@ -91,6 +91,11 @@ BEGIN
 		REVOKE INSERT, UPDATE, DELETE ON public.edge_tls_certificates FROM faas_runtime;
 		GRANT INSERT, DELETE ON public.edge_tls_certificates TO faas_shared;
 	END IF;
+	-- Sandbox preview domains' certificates: edgednsd's too.
+	IF to_regclass('public.sandbox_preview_certificates') IS NOT NULL THEN
+		REVOKE INSERT, UPDATE, DELETE ON public.sandbox_preview_certificates FROM faas_runtime;
+		GRANT INSERT, UPDATE, DELETE ON public.sandbox_preview_certificates TO faas_shared;
+	END IF;
 	-- ADR-20261109170000: a row in artifact_signatures is the control plane's
 	-- word that a node built that layer for that deployment, and signd signs
 	-- each key once. Only faas_signd, the control plane's signd, inserts one;

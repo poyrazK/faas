@@ -24,6 +24,17 @@ const (
 	CLIStatus      = "status"
 	CLIDeployments = "deployments"
 	CLILogs        = "logs"
+	// CLIIdentityToken mints an OIDC token for the session's identity
+	// (ADR-20261223213000).
+	CLIIdentityToken = "identity-token"
+	// CLIMaxAudienceBytes bounds its audience, so a request fits one line.
+	CLIMaxAudienceBytes = 512
+	// CLISignRequest signs a request to one https authority as Gregale's
+	// browser, for a session created with signed_requests
+	// (ADR-20261226130000).
+	CLISignRequest = "sign-request"
+	// CLIMaxAuthorityBytes bounds that authority: a DNS name and a port.
+	CLIMaxAuthorityBytes = 260
 )
 
 // CLIRequest has no selectors for sessions, accounts, apps or deployments.
@@ -31,9 +42,31 @@ const (
 type CLIRequest struct {
 	Command string `json:"command"`
 	Limit   int    `json:"limit,omitempty"`
+	// Audience is who an identity token is for, on that command only.
+	Audience string `json:"audience,omitempty"`
+	// Authority is the host a signed request goes to, on that command only.
+	Authority string `json:"authority,omitempty"`
 }
 
 func (r CLIRequest) Validate() error {
+	if r.Command == CLISignRequest {
+		if r.Limit != 0 || r.Audience != "" || r.Authority == "" || len(r.Authority) > CLIMaxAuthorityBytes {
+			return fmt.Errorf("give --authority: the https host, up to %d bytes", CLIMaxAuthorityBytes)
+		}
+		return nil
+	}
+	if r.Authority != "" {
+		return fmt.Errorf("sandbox CLI command %q takes no authority", r.Command)
+	}
+	if r.Command == CLIIdentityToken {
+		if r.Limit != 0 || !validCLIAudience(r.Audience) {
+			return fmt.Errorf("give --audience: 1-%d printable ASCII characters without spaces, quotes or backslashes", CLIMaxAudienceBytes)
+		}
+		return nil
+	}
+	if r.Audience != "" {
+		return fmt.Errorf("sandbox CLI command %q takes no audience", r.Command)
+	}
 	switch r.Command {
 	case CLIWhoami, CLIStatus:
 		if r.Limit == 0 {
@@ -47,6 +80,26 @@ func (r CLIRequest) Validate() error {
 		return fmt.Errorf("unknown sandbox CLI command %q", r.Command)
 	}
 	return fmt.Errorf("invalid limit for sandbox CLI command %q", r.Command)
+}
+
+func validCLIAudience(audience string) bool {
+	if audience == "" || len(audience) > CLIMaxAudienceBytes {
+		return false
+	}
+	for i := range len(audience) {
+		if c := audience[i]; c <= ' ' || c > '~' || c == '"' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// WriteCLIRequest sends a request as one line. It leaves <, > and & as they
+// are, so the longest valid audience fits the line ReadCLIRequest accepts.
+func WriteCLIRequest(w io.Writer, req CLIRequest) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(req)
 }
 
 func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
@@ -67,6 +120,10 @@ func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 }
 
 type CLIReply struct {
+	// IdentityToken answers CLIIdentityToken.
+	IdentityToken *CLIIdentity `json:"identity_token,omitempty"`
+	// SignedRequest answers CLISignRequest.
+	SignedRequest *CLISignature   `json:"signed_request,omitempty"`
 	Error         string          `json:"error,omitempty"`
 	SandboxID     string          `json:"sandbox_id,omitempty"`
 	App           *CLIApp         `json:"app,omitempty"`
@@ -93,4 +150,19 @@ type CLILog struct {
 	Stream    string    `json:"stream"`
 	Line      string    `json:"line"`
 	WrittenAt time.Time `json:"written_at"`
+}
+
+// CLIIdentity is a minted OIDC token and its remaining life.
+type CLIIdentity struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int64  `json:"expires_in"`
+}
+
+// CLISignature is the headers that sign a request (RFC 9421, tag
+// web-bot-auth) and the seconds they are good for.
+type CLISignature struct {
+	Agent     string `json:"signature_agent"`
+	Input     string `json:"signature_input"`
+	Signature string `json:"signature"`
+	ExpiresIn int64  `json:"expires_in"`
 }

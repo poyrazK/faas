@@ -92,7 +92,7 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		}
 		now := h.now().UTC()
 		run.Starting, run.StartedAt = false, &now
-		return toolStepDelay, nil, nil
+		return h.toolRunDelay(run, toolStepDelay), nil, nil
 	}
 	ready, ended, err := h.toolSession(ctx, spec.AccountID, run.SessionID)
 	switch {
@@ -103,7 +103,7 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 	case ended != "":
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart, Error: ended})
 	case !ready:
-		return toolStepDelay, nil, nil
+		return h.toolRunDelay(run, toolStepDelay), nil, nil
 	}
 	sb, err := h.Store.Sandbox(ctx, spec.AccountID, run.SessionID)
 	if err != nil {
@@ -124,6 +124,22 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		return h.collectToolRunFiles(ctx, store, spec, run, token, fence)
 	}
 	return h.pollToolRun(ctx, store, spec, run, token)
+}
+
+// toolRunDelay paces run's next look at its session or command: often while
+// it is new, since most sessions start and most commands end within a
+// second or two, then every slow.
+func (h *Handler) toolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
+	if run.StartedAt == nil {
+		return slow
+	}
+	switch age := h.now().Sub(*run.StartedAt); {
+	case age < 3*time.Second:
+		return 200 * time.Millisecond
+	case age < 10*time.Second:
+		return 500 * time.Millisecond
+	}
+	return slow
 }
 
 // endExitedToolRun ends a run whose command finished before its session
@@ -152,7 +168,18 @@ func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec to
 func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
 	sessionID string, diskOnly bool) (*toolRefusal, error) {
 	idx := acct.Plan.PlanIndex()
-	_, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID,
+	k, err := store.ToolSandboxCheckpoint(ctx, spec.AccountID, spec.VersionID, spec.CheckpointID)
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		return nil, fmt.Errorf("read the version's checkpoint: %w", err)
+	}
+	// A checkpoint that is gone has no source: the start below refuses it, or
+	// finds the session it already started. The sessions get none of the
+	// source's credentials.
+	rules, err := h.startRules(ctx, spec.AccountID, k.SourceID, false)
+	if err != nil {
+		return nil, err
+	}
+	_, err = store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: spec.AccountID, Rules: rules,
 		Ref: spec.CheckpointID, Count: 1, Kind: api.SandboxKindEphemeral, ToolVersionID: spec.VersionID, DiskOnly: diskOnly, SessionID: sessionID,
 		Labels:    map[string]string{"gregale.tool": spec.ToolName, "gregale.tool_version": strconv.Itoa(spec.N)},
 		ExpiresAt: spec.ExpiresAt, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]})
@@ -167,7 +194,7 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 }
 
 // heldByPlan reports whether session id never started because the account's
-// other sessions fill its plan's concurrency: agentd leaves it queued. It
+// other sessions fill its plan's concurrency or memory: agentd leaves it queued. It
 // only classifies a failure in the metrics, so a failed read is false.
 func (h *Handler) heldByPlan(ctx context.Context, store ToolStore, accountID, id string) bool {
 	if id == "" {
@@ -177,7 +204,7 @@ func (h *Handler) heldByPlan(ctx context.Context, store ToolStore, accountID, id
 	if err != nil || sb.State != agentstore.SandboxQueued {
 		return false
 	}
-	full, err := store.SandboxConcurrencyFull(ctx, accountID)
+	full, err := store.SandboxCapacityFull(ctx, accountID, sb.RAMMB)
 	return err == nil && full
 }
 
@@ -223,6 +250,8 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 	if err := fence(); err != nil {
 		return 0, nil, err
 	}
+	// The guest applies max_output_bytes to each stream, and the gateway
+	// refuses more than the plan's SandboxExecOutputMaxBytes.
 	body := struct {
 		Cmd            []string `json:"cmd"`
 		Workdir        string   `json:"workdir"`
@@ -230,10 +259,11 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 		TimeoutMS      int      `json:"timeout_ms"`
 		MaxOutputBytes int      `json:"max_output_bytes"`
 	}{sandboxtool.CallArgv(spec.Command), "/workspace", true, spec.TimeoutSec * 1000,
-		api.SandboxToolOutputMaxBytes + api.SandboxToolExampleLogMaxBytes + 1}
+		api.SandboxToolOutputMaxBytes}
 	raw, err := h.JobClient.SandboxData(ctx, run.SessionID, token, http.MethodPost, "/exec", nil, body)
 	var res sandboxproto.ExecResult
 	if err != nil || json.Unmarshal(raw, &res) != nil || res.Handle == "" {
+		h.logToolDispatch(ctx, spec, run, "start", err)
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 			Error: "could not start the command in the sandbox"})
 	}
@@ -244,10 +274,24 @@ func (h *Handler) dispatchToolRun(ctx context.Context, store ToolStore, spec too
 	}{spec.Input, true}
 	if _, err := h.JobClient.SandboxData(ctx, run.SessionID, token, http.MethodPost,
 		"/exec/"+url.PathEscape(res.Handle)+"/input", nil, input); err != nil {
+		h.logToolDispatch(ctx, spec, run, "input", err)
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 			Error: "could not send the input to the command"})
 	}
-	return toolPollDelay, nil, nil
+	return h.toolRunDelay(run, toolPollDelay), nil, nil
+}
+
+// logToolDispatch records why the sandbox did not take a run's command or
+// input; the run's own error says only that it did not.
+func (h *Handler) logToolDispatch(ctx context.Context, spec toolRunSpec, run *agentstore.SandboxToolRun, step string, err error) {
+	if h.Log == nil {
+		return
+	}
+	if err == nil {
+		err = errors.New("the sandbox answered no command handle")
+	}
+	h.Log.WarnContext(ctx, "sandbox tool command not dispatched", "step", step, "account_id", spec.AccountID,
+		"version_id", spec.VersionID, "sandbox_id", run.SessionID, "err", err)
 }
 
 // pollToolRun reads the command's new output and judges it once it ends.
@@ -262,7 +306,7 @@ func (h *Handler) pollToolRun(ctx context.Context, store ToolStore, spec toolRun
 			return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrDispatch,
 				Error: "could not read the command's result"})
 		}
-		return toolPollDelay, nil, nil
+		return h.toolRunDelay(run, toolPollDelay), nil, nil
 	}
 	var out sandboxproto.ExecOutput
 	if json.Unmarshal(raw, &out) != nil || out.Handle != run.Handle {
@@ -271,7 +315,7 @@ func (h *Handler) pollToolRun(ctx context.Context, store ToolStore, spec toolRun
 	}
 	more := appendRunOutput(run, out)
 	if out.Running {
-		return toolPollDelay, nil, nil
+		return h.toolRunDelay(run, toolPollDelay), nil, nil
 	}
 	if !run.Ended {
 		code, _ := out.Exited()

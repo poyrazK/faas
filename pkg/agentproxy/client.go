@@ -20,6 +20,10 @@ type Client struct {
 	// BaseURL is the registration listener, http://<gateway tunnel address>:<port>.
 	BaseURL string
 	HTTP    *http.Client
+	// EdgeAddrs are the platform's edges as a node-placed gateway dials
+	// them; with them, each registration carries its VM's EdgeRoute. Empty
+	// on a node whose gateway is elsewhere.
+	EdgeAddrs []netip.Addr
 }
 
 // NewClient checks base is a plain-HTTP URL on an IPv4 address: the tunnel
@@ -56,14 +60,19 @@ var ErrEgressIgnored = errors.New("agent proxy registered the VM without its ded
 
 // Register adds or renews addr's registration. With an upstream or a
 // broker, the gateway must echo it, or the registration fails closed.
+// openWeb is Registration.OpenWeb.
 func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec,
-	egress netip.Addr) error {
+	egress netip.Addr, openWeb bool) error {
 	// Unescaped, a value's encoding is at most twice its length
 	// (registrationBodyMax).
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker, Egress: egressString(egress)}); err != nil {
+	req := RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker, Egress: egressString(egress), OpenWeb: openWeb}
+	if len(c.EdgeAddrs) > 0 {
+		req.Edge = &EdgeRoute{Source: EdgeSourceFor(addr), Addrs: c.EdgeAddrs}
+	}
+	if err := enc.Encode(req); err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
 	body := buf.Bytes()
@@ -76,7 +85,7 @@ func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandb
 	switch {
 	case upstream != "" && (err != nil || got.Upstream == ""):
 		err = ErrUpstreamIgnored
-	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
+	case broker != nil && (err != nil || got.Brokered != broker.brokered()):
 		err = ErrBrokerIgnored
 	case egress.IsValid() && (err != nil || got.Egress != egress.String()):
 		err = ErrEgressIgnored
@@ -110,6 +119,9 @@ func (c *Client) do(ctx context.Context, method string, addr netip.Addr, body []
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("agent proxy %s %s: %w", method, addr, ErrRestarting)
+		}
 		return nil, fmt.Errorf("agent proxy %s %s: %s: %s", method, addr, resp.Status, strings.TrimSpace(string(msg)))
 	}
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
@@ -122,4 +134,38 @@ func egressString(egress netip.Addr) string {
 		return ""
 	}
 	return egress.String()
+}
+
+// trafficBodyMax bounds a traffic batch: a few minutes of groups and every
+// refusal a session keeps, at under 512 bytes each.
+const trafficBodyMax = 4 << 20
+
+// ErrNoTraffic is a gateway that has no traffic for the address: it does not
+// know the registration, or is from before the traffic log.
+var ErrNoTraffic = errors.New("agent proxy has no traffic for the VM")
+
+// Traffic collects addr's traffic since the batch ack names;
+// TrafficAckAll is the first request, which starts the count.
+func (c *Client) Traffic(ctx context.Context, addr netip.Addr, ack int64) (TrafficBatch, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v1/traffic/%s?ack=%d", c.BaseURL, addr, ack), nil)
+	if err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return TrafficBatch{}, ErrNoTraffic
+	default:
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %s", addr, resp.Status)
+	}
+	var b TrafficBatch
+	if err := json.NewDecoder(io.LimitReader(resp.Body, trafficBodyMax)).Decode(&b); err != nil {
+		return TrafficBatch{}, fmt.Errorf("agent proxy traffic %s: %w", addr, err)
+	}
+	return b, nil
 }

@@ -4,7 +4,6 @@
 package apidserver_test
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -20,9 +19,8 @@ import (
 // admission, capture, object copy and credential preparation, and the stage's
 // copy is keyless: its bucket is the clone's own, its variables are the
 // keyless set with the AWS SDK defaults, and no access key variable reaches
-// the stage. Publication itself still waits at the independent bucket proof
-// (ADR-590, ErrProjectEnvironmentCloneResourcePublicationProof) for keyed and
-// keyless bindings alike, so the clone stops there, live dark.
+// the stage. The clone then publishes on its bucket copy proof
+// (ADR-20261103160000 amendment 2026-12-30).
 func TestPGFullCloneCopiesKeylessBindingKeyless(t *testing.T) {
 	f := apidserver.NewKeylessCloneSourceFixture(t)
 	*(*f.Srv()).CloneDataPointSettle() = 0
@@ -33,27 +31,30 @@ func TestPGFullCloneCopiesKeylessBindingKeyless(t *testing.T) {
 
 	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
 	op := d.admitted("stage", "keyless")
-	var stepErr error
+	var current state.ProjectEnvironmentCloneOperation
 	for range 20 {
 		if _, err := (*d.f.Pool()).Exec(ctx, "update project_environment_clone_operations set next_attempt_at=clock_timestamp() where id=$1 and lease_token is null", op.OperationID); err != nil {
 			t.Fatal(err)
 		}
-		if stepErr = (*f.Srv()).ProcessNextProjectEnvironmentClone(ctx, store); errors.Is(stepErr, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
+		if err := (*f.Srv()).ProcessNextProjectEnvironmentClone(ctx, store); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if current, err = store.ProjectEnvironmentCloneOperationByID(ctx, d.acct.ID, d.project.ID, op.OperationID); err != nil {
+			t.Fatal(err)
+		}
+		if current.Status == state.CloneOperationReady {
 			break
 		}
 	}
-	current, err := store.ProjectEnvironmentCloneOperationByID(ctx, d.acct.ID, d.project.ID, op.OperationID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !errors.Is(stepErr, state.ErrProjectEnvironmentCloneResourcePublicationProof) || current.Status != state.CloneOperationCopying || current.ErrorCode != "" {
-		t.Fatalf("the keyless clone did not reach the bucket publication gate: last step %v, status %s, error %q, resources %+v", stepErr, current.Status, current.ErrorCode, current.Resources)
+	if current.Status != state.CloneOperationReady || current.TargetReleaseSetID == "" || current.ErrorCode != "" {
+		t.Fatalf("the keyless clone did not become ready: status %s, error %q, resources %+v", current.Status, current.ErrorCode, current.Resources)
 	}
 
 	var copied state.ProjectEnvironmentCloneResource
 	for _, r := range current.Resources {
 		if r.Status != "ready" {
-			t.Fatalf("resource not ready at the gate: %+v", r)
+			t.Fatalf("resource not ready: %+v", r)
 		}
 		if r.Kind == "object_storage" {
 			copied = r

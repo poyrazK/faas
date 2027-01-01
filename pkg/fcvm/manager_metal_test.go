@@ -440,7 +440,7 @@ func TestMetalMemoryMaxFenceEnforced(t *testing.T) {
 	}
 	if got != int64(wantBytes) {
 		t.Errorf("memory.max = %d, want %d (=%d MiB plan + %d MiB overhead + %d MiB headroom)",
-			got, wantBytes, memMB, api.PerVMOverheadMB, api.AppVMHeadroomMB)
+			got, wantBytes, memMB, api.PerVMOverheadMB, api.AppVMHeadroomMB(memMB))
 	}
 
 	if err := m.Destroy(ctx, "mem"); err != nil {

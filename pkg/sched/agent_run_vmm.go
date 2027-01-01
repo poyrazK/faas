@@ -75,13 +75,38 @@ type AgentRunUsage struct {
 	MeasuredMillis, PausedMillis, FrozenMillis                                int64
 	PrivateMBMillis, UnpausedPrivateMBMillis, BillableMBMillis, PeakPrivateMB int64
 	ColdBoot, Final                                                           bool
+	// Reading is a sandbox session's live stats since the last record, or nil.
+	Reading *SandboxReading
+}
+
+// SandboxReading is vmmdpb.SandboxReading, whose comments give each field's
+// meaning (ADR-20261226103000 §2).
+type SandboxReading struct {
+	At, StartedAt                 time.Time
+	CPUPercent, CPUPeakPercent    float64
+	VCPUs                         int
+	MemoryBytes, MemoryLimitBytes int64
+	DiskUsedBytes, DiskTotalBytes int64
+	ReceivedBytes, SentBytes      int64
+	CPUMissing, MemoryMissing     bool
+}
+
+func sandboxReadingFromProto(r *vmmdpb.SandboxReading) *SandboxReading {
+	if r == nil {
+		return nil
+	}
+	return &SandboxReading{At: r.GetAt().AsTime(), StartedAt: r.GetStartedAt().AsTime(), CPUPercent: r.GetCpuPercent(),
+		CPUPeakPercent: r.GetCpuPeakPercent(), VCPUs: int(r.GetVcpus()), MemoryBytes: r.GetMemoryBytes(), MemoryLimitBytes: r.GetMemoryLimitBytes(),
+		DiskUsedBytes: r.GetDiskUsedBytes(), DiskTotalBytes: r.GetDiskTotalBytes(), ReceivedBytes: r.GetReceivedBytes(), SentBytes: r.GetSentBytes(),
+		CPUMissing: r.GetCpuMissing(), MemoryMissing: r.GetMemoryMissing()}
 }
 
 func agentRunUsageFromProto(u *vmmdpb.AgentRunUsage) AgentRunUsage {
 	return AgentRunUsage{Method: int(u.GetMethod()), Samples: int(u.GetSamples()), ExpectedSamples: int(u.GetExpectedSamples()),
 		MeasuredMillis: u.GetMeasuredMs(), PausedMillis: u.GetPausedMs(), PrivateMBMillis: u.GetPrivateMbMs(),
 		UnpausedPrivateMBMillis: u.GetUnpausedPrivateMbMs(), BillableMBMillis: u.GetBillableMbMs(),
-		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot(), FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal()}
+		PeakPrivateMB: u.GetPeakPrivateMb(), ColdBoot: u.GetColdBoot(), FrozenMillis: u.GetFrozenMs(), Final: u.GetFinal(),
+		Reading: sandboxReadingFromProto(u.GetReading())}
 }
 
 type agentRunVMMClient interface {
@@ -130,9 +155,9 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 	ctx = wire.WithCorrelationOutgoing(ctx, fields)
 	streamCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	stream, err := c.cli.RunAgent(streamCtx, grpc.MaxCallRecvMsgSize(agentRunMaxRecvBytes))
+	stream, err := c.openAgentRun(streamCtx, stop)
 	if err != nil {
-		return agentrunproto.Result{}, liftErr(err)
+		return agentrunproto.Result{}, err
 	}
 	if err := stream.Send(&vmmdpb.RunAgentRequest{Frame: &vmmdpb.RunAgentRequest_Start{Start: &vmmdpb.RunAgentStart{
 		Instance: spec.Instance, AccountId: spec.AccountID, Plan: string(spec.Plan), BaseKey: spec.BaseKey, LayerKey: spec.LayerKey,
@@ -148,6 +173,26 @@ func (c *VMMClient) RunAgent(ctx context.Context, spec AgentRunSpec, run agentru
 		go forwardAgentRunControl(streamCtx, stream, cancel, hooks.Extend)
 	}
 	return receiveAgentRun(streamCtx, stream, run, hooks)
+}
+
+// agentRunConnectWait is how long a run waits for its node's vmmd to be
+// reachable. A restarting vmmd is back within it, a dead node is not.
+const agentRunConnectWait = 15 * time.Second
+
+// openAgentRun opens the run's stream, waiting for a vmmd that restarts:
+// failing at once would use up the run's one restart (ADR-20261224110000)
+// before any VM booted. Only the connection is waited for; nothing is sent
+// twice. stop cancels ctx.
+func (c *VMMClient) openAgentRun(ctx context.Context, stop context.CancelFunc) (vmmdpb.Vmmd_RunAgentClient, error) {
+	timer := time.AfterFunc(agentRunConnectWait, stop)
+	stream, err := c.cli.RunAgent(ctx, grpc.MaxCallRecvMsgSize(agentRunMaxRecvBytes), grpc.WaitForReady(true))
+	if !timer.Stop() {
+		return nil, fmt.Errorf("sched: vmmd was not reachable within %s", agentRunConnectWait)
+	}
+	if err != nil {
+		return nil, liftErr(err)
+	}
+	return stream, nil
 }
 
 // forwardAgentRunControl sends the run's cancel and credit frames to vmmd
@@ -175,6 +220,7 @@ func forwardAgentRunControl(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClie
 func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run agentrunproto.Request, hooks AgentRunHooks) (agentrunproto.Result, error) {
 	var stdout, stderr []byte
 	var saved int64
+	checkpoints := agentrunproto.CheckpointReceiver{Asked: run.Checkpoints}
 	for {
 		event, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -192,8 +238,13 @@ func receiveAgentRun(ctx context.Context, stream vmmdpb.Vmmd_RunAgentClient, run
 			}
 		case event.GetOutput() != nil:
 			name, chunk := event.GetOutput().GetStream(), event.GetOutput().GetChunk()
-			if name == agentrunproto.StreamWorkspace {
-				if saved += int64(len(chunk)); run.KeepWorkspace == nil || saved > run.KeepWorkspace.MaxBytes {
+			switch name {
+			case agentrunproto.StreamWorkspace, agentrunproto.StreamCheckpoint, agentrunproto.StreamCheckpointData:
+				if name != agentrunproto.StreamWorkspace {
+					if err := checkpoints.Receive(name, chunk); err != nil {
+						return agentrunproto.Result{}, err
+					}
+				} else if saved += int64(len(chunk)); run.KeepWorkspace == nil || saved > run.KeepWorkspace.MaxBytes {
 					return agentrunproto.Result{}, agentrunproto.ErrOutputLimitExceeded
 				}
 				if hooks.Output != nil {

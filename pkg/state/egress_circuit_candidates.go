@@ -4,10 +4,12 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -95,10 +97,15 @@ func (s *PgStore) ListEgressCircuitCandidates(ctx context.Context, since time.Ti
 type UpdateDataUpstreamCircuitBreakerParams struct {
 	ID               uuid.UUID
 	AppID            uuid.UUID
+	AccountID        uuid.UUID
 	Enabled          *bool
 	FailureThreshold *float64
 	MinSamples       *int
 	OpenSeconds      *int
+	// EnabledLimit is the most breakers the app may have on. It is checked,
+	// under the app's lock, only when Enabled turns one on; the update then
+	// returns *DataUpstreamQuotaError for a full app.
+	EnabledLimit int
 }
 
 // UpdateDataUpstreamCircuitBreaker (ADR-201 §3) — MemStore stub,
@@ -130,7 +137,26 @@ func (s *PgStore) UpdateDataUpstreamCircuitBreaker(ctx context.Context, in Updat
 	if in.OpenSeconds != nil {
 		arg.CircuitBreakerOpenSeconds = pgtype.Int4{Int32: int32(*in.OpenSeconds), Valid: true}
 	}
-	if err := s.dataUpstreamsQueries().UpdateDataUpstreamCircuitBreaker(ctx, s.pool, arg); err != nil {
+	q := s.dataUpstreamsQueries()
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if in.Enabled != nil && *in.Enabled {
+			if _, err := q.LockAppForDataUpstreams(ctx, tx, sqlc.LockAppForDataUpstreamsParams{ID: arg.AppID, AccountID: pgtype.UUID{Bytes: in.AccountID, Valid: true}}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrNotFound
+				}
+				return err
+			}
+			others, err := q.CountOtherEnabledEgressCircuitBreakers(ctx, tx, sqlc.CountOtherEnabledEgressCircuitBreakersParams{AppID: arg.AppID, ID: arg.ID})
+			if err != nil {
+				return err
+			}
+			if int(others) >= in.EnabledLimit {
+				return &DataUpstreamQuotaError{Limit: in.EnabledLimit, Observed: int(others)}
+			}
+		}
+		return q.UpdateDataUpstreamCircuitBreaker(ctx, tx, arg)
+	})
+	if err != nil {
 		return fmt.Errorf("state: update data_upstream circuit breaker: %w", err)
 	}
 	return nil

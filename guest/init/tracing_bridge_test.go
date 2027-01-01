@@ -200,6 +200,8 @@ func TestTracingEnvAtPaths(t *testing.T) {
 			"OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED": "true",
 			"OTEL_TRACES_SAMPLER":                              "always_on",
 			"FAAS_TRACING_ENABLED":                             "1",
+			"OTEL_BSP_SCHEDULE_DELAY":                          "500",
+			"OTEL_BLRP_SCHEDULE_DELAY":                         "500",
 			"NODE_OPTIONS":                                     "--max-old-space-size=256 --require=/n.cjs",
 			"PYTHONPATH":                                       "/py:/app",
 		} {
@@ -239,7 +241,10 @@ func TestTracingEnvAtPaths(t *testing.T) {
 	}
 
 	t.Run("app choices win", func(t *testing.T) {
-		got := tracingEnvAtPaths([]string{"OTEL_TRACES_SAMPLER=parentbased_traceidratio", "OTEL_METRICS_EXPORTER=prometheus"}, enabled, "/n.cjs", "/py", none)
+		got := tracingEnvAtPaths([]string{"OTEL_TRACES_SAMPLER=parentbased_traceidratio", "OTEL_METRICS_EXPORTER=prometheus", "OTEL_BSP_SCHEDULE_DELAY=2000"}, enabled, "/n.cjs", "/py", none)
+		if envValue(got, "OTEL_BSP_SCHEDULE_DELAY") != "2000" {
+			t.Fatalf("app flush delay overridden: %v", got)
+		}
 		if envValue(got, "OTEL_TRACES_SAMPLER") != "parentbased_traceidratio" || envValue(got, "OTEL_METRICS_EXPORTER") != "prometheus" {
 			t.Fatalf("app sampler/metrics overridden: %v", got)
 		}

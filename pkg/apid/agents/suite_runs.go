@@ -61,6 +61,8 @@ func (h *Handler) StartSuiteRun(ctx context.Context, acct state.Account, agent, 
 	}
 	admission.AccountID, admission.Agent = acct.ID, agent
 	admission.Limits = agentstore.PlanLimits(acct.Plan)
+	// A trial measures one run, whatever the version fans out to.
+	admission.Fanout = &api.AgentFanout{Count: 1}
 	run, existing, err := h.Store.AdmitRun(ctx, admission)
 	if err != nil {
 		var limit *agentstore.LimitError

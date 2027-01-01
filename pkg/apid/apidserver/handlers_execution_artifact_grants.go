@@ -18,7 +18,7 @@ import (
 const executionArtifactGrantTokenPrefix = "rag_"
 
 func (s *server) createExecutionArtifactGrant(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !requireExecutionEntitlement(w, acct) || !s.requireExecutionAPI(w) {
+	if !s.requireExecutionEntitlement(w, acct) || !s.requireExecutionAPI(w) {
 		return
 	}
 	access, problem := executionAccessForRequest(r)

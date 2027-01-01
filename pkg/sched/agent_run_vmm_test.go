@@ -5,14 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -24,7 +30,8 @@ type agentRunVmmd struct {
 	start  *vmmdpb.RunAgentStart
 	result agentrunproto.Result
 	output string
-	saved  []string // workspace chunks
+	saved  []string    // workspace chunks
+	steps  [][2]string // checkpoint streams and their chunks
 	usage  *vmmdpb.AgentRunUsage
 }
 
@@ -39,6 +46,9 @@ func (v *agentRunVmmd) RunAgent(stream vmmdpb.Vmmd_RunAgentServer) error {
 	for _, chunk := range v.saved {
 		_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{
 			Stream: agentrunproto.StreamWorkspace, Chunk: []byte(chunk)}}})
+	}
+	for _, s := range v.steps {
+		_ = stream.Send(&vmmdpb.RunAgentEvent{Frame: &vmmdpb.RunAgentEvent_Output{Output: &vmmdpb.ExecuteExecutionOutputChunk{Stream: s[0], Chunk: []byte(s[1])}}})
 	}
 	result := v.result
 	if result.Status == agentrunproto.StatusCancelled {
@@ -75,6 +85,36 @@ func agentRunClient(t *testing.T, fake *agentRunVmmd) *sched.VMMClient {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return sched.NewVMMClient(conn)
+}
+
+// A run sent while vmmd restarts waits for it: failing at once would use up
+// the run's one restart before any VM booted.
+func TestVMMClientRunAgentWaitsForARestartingVmmd(t *testing.T) {
+	srv := grpc.NewServer()
+	vmmdpb.RegisterVmmdServer(srv, &agentRunVmmd{result: agentrunproto.Result{Status: agentrunproto.StatusSucceeded}})
+	lis := bufconn.Listen(1 << 20)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
+	var dials atomic.Int32
+	conn, err := grpc.NewClient("passthrough://bufnet", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Without MinConnectTimeout a connection gets only the 10 ms backoff to
+		// finish its handshake, and a busy machine dials a fifth time.
+		grpc.WithConnectParams(grpc.ConnectParams{MinConnectTimeout: 10 * time.Second,
+			Backoff: backoff.Config{BaseDelay: 10 * time.Millisecond, Multiplier: 1, MaxDelay: 10 * time.Millisecond}}),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			if dials.Add(1) <= 3 {
+				return nil, errors.New("connection refused")
+			}
+			return lis.Dial()
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	result, err := sched.NewVMMClient(conn).RunAgent(t.Context(), sched.AgentRunSpec{Plan: api.PlanPro}, agentRunRequest(), sched.AgentRunHooks{}, nil)
+	if err != nil || result.Status != agentrunproto.StatusSucceeded || dials.Load() != 4 {
+		t.Fatalf("result %+v after %d dials, %v", result, dials.Load(), err)
+	}
 }
 
 func agentRunRequest() agentrunproto.Request {
@@ -182,6 +222,43 @@ func TestVMMClientRunAgentRelaysTheWorkspace(t *testing.T) {
 	for name, keep := range map[string]*agentrunproto.KeepWorkspace{"past the limit": &limits, "unasked": nil} {
 		if _, _, err := run(keep); !errors.Is(err, agentrunproto.ErrOutputLimitExceeded) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// adr: 20261224211500 — checkpoints pass through schedd in order and apart
+// from the run's output, and only those the run asked for.
+func TestVMMClientRunAgentRelaysCheckpoints(t *testing.T) {
+	step := func(n int) [2]string {
+		return [2]string{agentrunproto.StreamCheckpoint, fmt.Sprintf(`{"step":%d,"sha256":"%s","bytes":4}`, n, strings.Repeat("a", 64))}
+	}
+	data := [2]string{agentrunproto.StreamCheckpointData, "arch"}
+	asked := &agentrunproto.Checkpoints{MaxBytes: 8, MaxSteps: 5}
+	for name, tc := range map[string]struct {
+		asked *agentrunproto.Checkpoints
+		steps [][2]string
+		want  error
+	}{
+		"two steps":    {asked, [][2]string{step(0), data, step(2), data}, nil},
+		"unasked":      {nil, [][2]string{step(0), data}, agentrunproto.ErrUnexpectedFrame},
+		"past limit":   {asked, [][2]string{step(0), data, step(1), data, step(2), data}, agentrunproto.ErrOutputLimitExceeded},
+		"out of order": {asked, [][2]string{step(1), data}, agentrunproto.ErrInvalidResult},
+		"extra data":   {asked, [][2]string{step(0), data, data}, agentrunproto.ErrUnexpectedFrame},
+	} {
+		fake := &agentRunVmmd{output: "log", steps: tc.steps, result: agentrunproto.Result{Status: agentrunproto.StatusFailed}}
+		req := agentRunRequest()
+		req.KeepWorkspace = &agentrunproto.KeepWorkspace{MaxBytes: 1 << 10, MaxExtractedBytes: 1 << 10, MaxEntries: 1, HomePaths: []string{".codex/sessions"}}
+		req.Checkpoints = tc.asked
+		var got [][2]string
+		result, err := agentRunClient(t, fake).RunAgent(context.Background(), sched.AgentRunSpec{Plan: api.PlanPro}, req, sched.AgentRunHooks{
+			Output: func(_ context.Context, stream string, chunk []byte) error {
+				if stream != "stdout" {
+					got = append(got, [2]string{stream, string(chunk)})
+				}
+				return nil
+			}}, nil)
+		if !errors.Is(err, tc.want) || (err == nil && (!slices.Equal(got, tc.steps) || string(result.Stdout) != "log")) {
+			t.Errorf("%s: relayed %q, log %q, %v; want %v", name, got, result.Stdout, err, tc.want)
 		}
 	}
 }

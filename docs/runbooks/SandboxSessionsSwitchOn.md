@@ -145,6 +145,12 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
 policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_UDP_RULES` (UDP to a listed address, needs address rules
+on; only after every vmmd runs a release with ADR-20261226104500 and the
+sessions started before it have ended) from `faas_sandbox_egress_udp_rules`;
+`FAAS_SANDBOX_TRAFFIC_LOG` (sessions' traffic logs, on agentd and apid; only
+after agentproxyd, vmmd, schedd and agentd run a release with
+ADR-20261228185458) from `faas_sandbox_traffic_log`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
@@ -186,6 +192,26 @@ The account's email names the session and `gregale sandbox browser watch <id>
 --control`. `sandbox_browser_help_requests_total{reason="other"}` goes up by
 one.
 
+### Browser typed credentials
+
+`faas_sandbox_browser_type_secret` renders apid's
+`FAAS_SANDBOX_BROWSER_TYPE_SECRET` (ADR-20261202083459 amendment 2): a browser
+agent's `type_secret`. It renders on only with `faas_sandbox_credentials`.
+Turn it on only once agentd and vmmd on every compute node run a release that
+carries it and `imaged agent base ready` names the new agent-base image; a
+session on an older image fails the action. Check it on your own account with
+a test site and a test value:
+
+```
+export CRM_TEST=<test value>
+gregale sandbox session create --browser --type-credential-value login=CRM_TEST@<site>
+gregale sandbox browser action run <id> navigate --url https://<site>/login
+gregale sandbox browser action run <id> type_secret --selector 'input[type=password]' --name login
+```
+
+The result names the credential and the site, the screenshot shows dots, and
+the value is in no result. The same action on another site is refused.
+
 ### Shared static egress pool
 
 `faas_sandbox_static_egress` (`group_vars/control_plane/sandbox_sessions.yml`)
@@ -205,6 +231,16 @@ First check, on the node, that its sessions leave from that address:
 
 ```
 sudo ip netns exec faas-agentgw curl -4 -sS https://1.1.1.1/cdn-cgi/trace | grep ^ip=
+```
+
+A node with tenant IPv6 (manifest `egress.tenant_ipv6`) also gives its
+sessions IPv6, so add its IPv6 address the same way (`--ip <IPv6 address>`,
+once apid runs a release with migration `20261224120926100`). Without that
+row, a session's IPv6 traffic leaves from an address customers cannot find.
+Read the address on the node:
+
+```
+sudo ip netns exec faas-agentgw curl -6 -sS --resolve 'one.one.one.one:443:[2606:4700:4700::1111]' https://one.one.one.one/cdn-cgi/trace | grep ^ip=
 ```
 
 Customers copy the published list (`GET /v1/sandbox-egress-addresses`) into
@@ -232,6 +268,74 @@ Verify: create a session with `"ports": [3000]`, run
 without its preview token it answers 404; with
 `?gregale_preview_token=<token>` it sets a host-only cookie and redirects
 (303) to the same URL, which then answers the directory listing.
+
+#### Previews on customers' own domains
+
+ADR-20261225220552. Order matters: nothing below is served by an older gateway.
+
+1. Release to gatewayd-public, every gatewayd-internal, edgednsd and apid. The
+   control plane needs `faas_custom_domain_tls` and edgednsd's certificate
+   (`faas_edgednsd_certificate_names`) on already.
+2. Create the `preview-tls` seal domain (docs/runbooks/seal-domain-key-escrow.md
+   §4: mode `init`, domain `preview_tls`, then set
+   `SEAL_DOMAIN_PREVIEW_TLS_AGE_RECIPIENT`).
+3. Set `faas_sandbox_preview_challenge_zone` to a name in edgednsd's
+   certificate zone that nothing else uses, such as `acme.gregale.dev`, and
+   roll out. edgednsd logs `sandbox preview certificates on` and
+   gatewayd-public the same. **Never change the name later**: every customer's
+   `_acme-challenge` record points below it.
+4. Set `faas_sandbox_preview_domains: true` and roll out. It opens the API and
+   adds `get_certificate` to Caddy's customer site.
+5. Run `TestSandboxPreviewDomains` with a domain you own.
+
+Turning the switch off refuses new domains and removes the certificate URL
+from Caddy, so custom preview addresses stop completing TLS. Platform
+addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
+"sandbox preview"`; the customer sees the same reason in the domain's
+`certificate_error`.
+
+#### Named network policies
+
+`faas_sandbox_network_policies` renders apid's `FAAS_SANDBOX_NETWORK_POLICIES`
+(ADR-20261230143000): `gregale sandbox network policy` and `network.policy` on
+web sessions. Turn it on only once every apid runs a release that has it, and
+with `faas_sandbox_egress_policy` and `faas_sandbox_network_update` on. The
+nodes need nothing.
+
+Verify with `TestSandboxNetworkPolicy` (`scripts/e2e-journeys.sh --tier full
+--run '^TestSandboxNetworkPolicy$'`). Sessions that have not taken an edited
+policy yet, which should be none within seconds:
+
+```
+SELECT s.id, s.state, s.network_policy_revision, p.revision FROM sandbox_sessions s
+  JOIN sandbox_network_policies p ON p.id = s.network_policy_id
+ WHERE s.state NOT IN ('closed', 'expired', 'failed') AND s.network_policy_revision < p.revision;
+```
+
+Turning the switch off stops new use and the sweep. Sessions keep their policy
+and rules, and can still change their own rules and credentials within it.
+
+#### IP allowlists on ports
+
+`faas_sandbox_preview_allowlist` renders apid's
+`FAAS_SANDBOX_PREVIEW_ALLOWLIST` (ADR-20261224140700): a port's `allowed_ips`
+and the account's list (`gregale sandbox preview policy`).
+Turn it on only once gatewayd-public and every compute node's
+gatewayd-internal run a release that enforces the list. **An older gateway
+ignores it and serves the port to anyone**, so before rolling a gateway back
+past that release, turn the switch off and check for stored lists:
+
+```
+SELECT count(*) FROM sandbox_ports p JOIN sandbox_sessions s ON s.id = p.sandbox_id
+ WHERE cardinality(p.allowed_ips) > 0 AND s.state NOT IN ('closed', 'expired', 'failed');
+SELECT count(*) FROM sandbox_preview_policies WHERE cardinality(allowed_ips) > 0;
+```
+
+Turning the switch off stops new lists; the gateways keep enforcing stored
+ones. Verify with a public port: expose it with `"allowed_ips"` set to your
+own address and fetch its `url` (200), then expose it again with
+`["192.0.2.1"]`, which nobody has. Within 5 seconds the same URL answers 404.
+A client with IPv6 arrives over IPv6, so use both of your addresses.
 
 ## 4. Release to an account
 
@@ -396,6 +500,66 @@ the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
 
+#### A shorter wait before the screenshot
+
+`faas_sandbox_desktop_run_quiet_waits: true` (ADR-20261215080439 amendment 11)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS=1` while waits are steps.
+A `wait` that ends a group then ends once the screen has held still, after
+0.8 s at least. It is safe to switch at any time: a turn already
+recorded runs as it was recorded, and an older schedd, vmmd or
+desktop image waits the whole time. It takes effect on a node once schedd,
+the node's vmmd and its desktop image have the release, and only on desktops
+started from that image. Check that a run's last `desktop_wait` step has
+`until_quiet` and that its `desktop_steps` action took less than its waits
+together. Off: `faas_sandbox_desktop_run_quiet_waits: false`.
+
+### Files from a run
+
+`faas_sandbox_desktop_run_files: true` (ADR-20261215080439 amendment 8)
+renders apid's `FAAS_SANDBOX_DESKTOP_RUN_FILES=1`, and only while
+`faas_sandbox_desktop_runs` is on. A run that opens its own desktop
+(`POST /v1/desktop-runs`) then keeps what it saves in `/workspace/outputs`
+for 7 days. Before the switch, agentd, outboundd and every agent-run node's
+vmmd must run a release that has it: an older vmmd refuses the
+`desktop_run_files` action, and the run ends with `files_error`. Runs that
+were recorded before the switch keep no files, so a run may be mid-turn.
+
+The switch also lets a run start with files (`snapshot_id`, amendment 9). An
+older outboundd does not tell the model of them, so outboundd must have that
+release too.
+
+Check that:
+
+- a run told to save a file lists it in `files`, and
+  `gregale sandbox desktop runs download <sandbox-id> <run-id>` saves it after
+  the desktop closed (`TestSandboxDesktopRuns/one_call_run_files` does both);
+- no run stays `acting` with `ending` set:
+  `SELECT id, updated_at FROM sandbox_desktop_runs WHERE ending IS NOT NULL AND finished_at IS NULL;`
+  returns only rows younger than a few minutes.
+
+Off: `faas_sandbox_desktop_run_files: false`; new runs keep no files, and the
+kept ones can still be downloaded until they expire.
+
+### Batches and schedules of desktop runs
+
+`faas_sandbox_desktop_batches: true` (ADR-20261215080439 amendment 10) renders
+apid's `FAAS_SANDBOX_DESKTOP_BATCHES=1`, and only while
+`faas_sandbox_desktop_runs` is on. It serves `/v1/desktop-run-batches` and
+`/v1/desktop-run-schedules`, and has apid start their runs. Before the switch,
+every apid must run a release that has it: an older one would start a desktop
+row as a browser run, which fails. For the same reason, before rolling apid
+back past that release, turn the switch off and check that nothing is left to
+start:
+
+`SELECT count(*) FROM sandbox_browser_run_batch_items i JOIN sandbox_browser_run_batches b ON b.id = i.batch_id WHERE b.kind = 'desktop' AND i.state = 'waiting';`
+is 0, and so is
+`SELECT count(*) FROM sandbox_browser_run_schedules WHERE kind = 'desktop' AND next_at IS NOT NULL;`
+(pause or delete them first).
+
+To check the switch, run `TestSandboxDesktopRuns/batch_with_files`. Turning it
+off starts nothing more; runs that started go on. Customers can still read,
+cancel and delete what they stored, and waiting runs end after a day.
+
 ## 8. Brokered credentials
 
 `faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
@@ -409,8 +573,9 @@ which gives apid its secretd leaf. Before the switch:
   `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
   and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
   step 5). Without the gateway switch vmmd refuses every session with
-  credentials, typed ones included (`credential_broker_unsupported`), even
-  though agentproxyd is running;
+  brokered credentials (`credential_broker_unsupported`), even though
+  agentproxyd is running. A session with typed credentials only needs neither:
+  vmmd types them itself;
 - apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
   identities, as for sealed app secrets.
 
@@ -576,6 +741,109 @@ template jobs already admitted finish
 (`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
 reaches 0).
 
+## 13. Sandbox identities
+
+`sandbox_identity_enabled` lets paid accounts create sessions that mint OIDC
+tokens (ADR-20261223213000). Before turning it on:
+
+1. Check that every apid and every vmmd runs a release with this ADR. An older
+   apid does not check the `sandboxes:identity` scope.
+2. Check that each sandbox node has the workload identity key
+   ([workload identity](../workload-identity.md#provision-with-ansible-adr-1141))
+   and that the issuer URL serves the matching JWKS.
+3. Set the switch, create a session with `--identity test`, and run
+   `gregale identity-token --audience test` in it.
+
+Turning the switch off stops new tokens at once. Tokens already minted last up
+to five minutes.
+
+## 14. Sandbox jobs started by GitHub
+
+`faas_sandbox_job_pull_requests` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_JOB_PULL_REQUESTS` for apid and githubd
+(ADR-20261223224611). It turns on triggers, Checks, Re-run, pushes, schedules,
+matrix runs and pipelines. Pull request runs also need
+`faas_githubd_automation_events` (`FAAS_GITHUBD_AUTOMATION_EVENTS` on githubd),
+which feeds agent automations and Postgres rehearsals too.
+
+Before turning it on: apid runs rc.423 or later, and is restarted before githubd.
+
+Verify: `scripts/e2e-journeys.sh --tier full --run '^TestSandboxJobPullRequests$'
+--github-repo poyrazK/gregale-e2e-fixture` passes. The account's GitHub App must
+see that repository. Re-run needs GitHub's own button: its API refuses a user's
+token.
+
+**Secrets on named branches** (amendment 12) have their own switch,
+`faas_sandbox_job_trigger_secrets` (`FAAS_SANDBOX_JOB_TRIGGER_SECRETS` on apid). It
+needs `faas_sandbox_job_secrets`. Turn it on once every apid runs a release that
+has it. With it off, no trigger can allow secrets, no definition with a workflow
+binding can be saved with them, and a run that needs them ends its Check as "The
+definition uses secrets".
+
+Off: set `faas_sandbox_job_pull_requests: false` and converge. Started runs still
+finish, and open Checks still get their result.
+
+## 15. Sandbox connectors
+
+ADR-20261226073706. Before turning them on, every node's vmmd, schedd, agentd
+and gatewayd-internal run a release that carries them, and the agent base image
+of that release is staged: an older guest refuses the names and the session
+fails with `sandbox_private_unavailable`.
+
+Set `faas_sandbox_connectors: true` in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+apid and faas-bridged get `FAAS_SANDBOX_CONNECTORS=1`, and faas-bridged starts
+if the laptop bridge had it off.
+
+Verify: `systemctl is-active faas-bridged`, then the `connector` step of
+`TestSandboxes`. faas-bridged logs `sandbox connector: connected` and
+`disconnected` with the connector's id. `connector list` answers `unknown` when
+apid cannot reach faas-bridged.
+
+A restart of faas-bridged or apid drops every open connection; connectors
+reconnect within seconds. To turn it off, set the variable to false and
+converge: new sessions cannot name connectors, and running ones lose them.
+
+## 16. Private networking
+
+ADR-20261223130000, ADR-20261225075804. Before turning it on:
+
+- Every node's vmmd, schedd, agentd and gatewayd-internal run a release that
+  carries it, and the agent base image of that release is staged: an older
+  guest refuses to start private access and the session fails with
+  `sandbox_private_unavailable`.
+- apid runs a release with the account flag `sandbox_private_networking`: an
+  older apid opens private networking to every account as soon as a switch is
+  on.
+- For `faas_sandbox_private_callers` only: every compute node has private TCP
+  service addresses on, `gatewayd_service_tcp_dns: true` included
+  ([private-service-tcp](../ops/private-service-tcp.md)). Without it a create
+  with `private.callers` succeeds, but the app cannot resolve
+  `<session id>.sandbox.internal`. App instances that started before then must
+  restart to resolve it.
+
+The flag is off for every account by default. Release it to the owner account
+first:
+
+```sh
+gregalectl flags allow --key sandbox_private_networking \
+  --account-id <owner-account-id> --reason "private networking trial" --yes
+```
+
+Then set `faas_sandbox_private_apps`, `faas_sandbox_private_groups`,
+`faas_sandbox_private_callers`, `faas_sandbox_private_org_apps` and
+`faas_sandbox_private_tenants` to true in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+Leave `faas_sandbox_private_callers` false until private TCP is on.
+
+Verify: create a session with `private.group` from an account without the
+flag; it answers 422 `sandbox_private_disabled`, "not on for this account".
+Then run the private steps of `TestSandboxes` on the owner account, and widen
+the rule after they pass.
+
+Taking the flag or a switch away refuses new sessions only. Sessions that
+already have private access keep it until they end.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -598,7 +866,14 @@ to refuse new placements.
   one on, converge the control plane, then create a session with
   `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
-  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  node pulls the image. The code interpreter also needs the account flag
+  `sandbox_code_interpreter` (off for every account by default); release it to
+  the owner account first with `gregalectl flags allow --key
+  sandbox_code_interpreter --account-id <owner-account-id> --reason
+  "code interpreter trial" --yes`, run the `TestSandboxes` journey there
+  (`code_interpreter` logs the time to a ready session and to the first
+  result), and widen the rule after it passes. Ubuntu needs the account flag
+  `sandbox_ubuntu` in the same way; hosted repair does not. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,
@@ -672,3 +947,139 @@ the app's ID, so it survives a rename. Reads require a live session and an
 app that still belongs to an active personal account. Forked sessions get
 their own identity and start without an app grant. The guest receives no
 account API key.
+
+## Browser runs
+
+Hosted runs on browser sessions (ADR-20261223230500) use the desktop runs'
+route, table and outboundd worker (section 7). Before turning them on:
+
+- Every agentd, outboundd and vmmd runs a release that carries them. An older
+  outboundd would give a browser run a desktop's tools.
+- The agent base image with `act help_status` is staged on the agent-run
+  nodes. On an older image `request_help` answers the model an error and the
+  run goes on without a person.
+- `faas_sandbox_browser_help` and the live view are on.
+- `faas_sandbox_browser_type_secret` lets runs sign in with the session's
+  typed credentials. It is separate: runs work without it, and ask a person.
+  It needs `faas_sandbox_credentials` (section 8); without that a run started
+  with credentials is refused (422).
+- The `browser_runs` platform flag owns `POST /v1/browser-runs`. It is internal,
+  so no account has it until a rule names one; its rules must include Hobby
+  before Hobby accounts can start a run.
+- The `desktop_runs` flag owns `POST` and `GET /v1/sandboxes/{id}/runs`, so an
+  account needs it to start a run on a browser session it opened itself.
+
+Then, in two converges (`group_vars/control_plane/sandbox_sessions.yml`):
+
+1. `faas_sandbox_browser_run_workers: true`; agentd gets
+   `FAAS_AGENTD_SANDBOX_BROWSER_RUNS=1`, and outboundd's worker
+   (`FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`) is on with
+   `faas_sandbox_desktop_run_workers`, also when desktops are off.
+2. `faas_sandbox_browser_runs: true`; apid gets `FAAS_SANDBOX_BROWSER_RUNS=1`.
+
+Verify: a run on a browser session whose goal reads a page ends `succeeded`;
+one that must sign in reaches `waiting_for_person`, and goes on after a person
+takes control in the live view and hands it back. A `POST /v1/browser-runs`
+run ends `succeeded` and its session closes with outcome `run_ended`. A `click` on
+`/v1/sandboxes/{id}/actions` meanwhile answers `sandbox_desktop_run_active`.
+
+#### Recipes
+
+`faas_sandbox_browser_recipes: true` (ADR-20261226090000) serves
+`/v1/browser-recipes` and runs that name a recipe. It needs browser runs on,
+and every outboundd on a release that plays recipes: an older one ignores the
+steps and gives the whole goal to the model. Verify: save a succeeded run,
+start it again with `recipe` and `skip_answer: true`; the run ends `succeeded`
+with `usage.calls` 0 and `recipe.state` `completed`. Off: `false` and
+converge. Runs already started go on.
+
+Off: `faas_sandbox_browser_runs: false`, converge, let active runs end, then
+`faas_sandbox_browser_run_workers: false`.
+
+#### Batches and schedules
+
+`faas_sandbox_browser_batches: true` (ADR-20261226110000) serves
+`/v1/browser-run-batches` and `/v1/browser-run-schedules`, and has apid start
+their runs. It renders on only with `faas_sandbox_browser_runs`. To check, post
+a batch of two inputs and read it until its `state` is `finished`; then save a
+schedule a few minutes ahead and read
+`/v1/browser-run-batches?schedule=<name>`. Turning it off starts nothing more;
+runs that started go on.
+
+## Signed browser requests
+
+`signed_requests` (ADR-20261226130000) has a browser session sign its requests
+as Gregale. Before turning it on:
+
+1. Every compute node's schedd, vmmd and staged agent base image come from a
+   release that carries it.
+2. Make the key once, on the Ansible controller, in a directory of its own:
+   `umask 077; openssl genpkey -algorithm ed25519 -out browser-signing.key`.
+   Set `faas_browser_signing_source_dir` to that directory for
+   `vmmd_service` and `control_plane_service`, and converge both.
+3. `curl -si https://api.gregale.dev/.well-known/http-message-signatures-directory`
+   answers 200 with one key and `Signature` headers.
+4. Register the directory with Cloudflare (owner; Verified Bots, request
+   signature).
+5. `faas_sandbox_browser_signing: true` in
+   `group_vars/control_plane/sandbox_sessions.yml`, and converge apid.
+
+Verify: a session created with `signed_requests: true` that opens
+`https://crawltest.com/cdn-cgi/web-bot-auth` gets 200 once the directory is
+registered; without a valid signature the page answers 401 or 400. vmmd logs
+`browser request signer unavailable` when it cannot read the key.
+
+Off: `faas_sandbox_browser_signing: false`. New sessions are refused
+`signed_requests`; open ones keep signing until they close. To stop those too,
+remove the key from the compute nodes and converge `vmmd_service`.
+
+## 15. Commands that keep a sandbox running
+
+`faas_sandbox_keep_awake` in `group_vars/control_plane/sandbox_sessions.yml`
+renders `FAAS_SANDBOX_KEEP_AWAKE` for apid (ADR-20261227143703 amendment 1). It
+lets a background command keep its session running with nobody connected, until
+its spend limit or the plan's run limit. apid puts both in the session's token,
+so the switch needs no change on gatewayd-internal.
+
+Before turning it on: vmmd and gatewayd-internal on every agent-pool node, and
+the agent base image, run a release that carries it. A session started from an
+older image refuses `keep_awake`.
+
+Verify, on a session nobody else uses:
+
+1. `gregale sandbox session exec ID --background --keep-awake --spend-limit 0.05
+   -- sh -c 'while sleep 5; do date >> /workspace/beat; done'` and disconnect.
+2. After 15 minutes the session is still `ready` and `/workspace/beat` has no
+   gap longer than 10 seconds.
+3. Kill the command. The session pauses after its usual idle time.
+
+Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
+once the tokens already handed out expire. Running ones go on to their limits;
+pause or delete the session to stop one.
+
+## 16. MCP servers in sandboxes
+
+`faas_sandbox_mcp` in `group_vars/control_plane/sandbox_sessions.yml` renders
+`FAAS_SANDBOX_MCP` for apid and outboundd (ADR-20261231093237). A session created with `mcp`
+calls the listed tools of the account's own MCP servers at
+`http://127.0.0.1:2774/mcp`; the credentials stay in outboundd.
+
+Before turning it on: outboundd and every compute node's vmmd run a release
+that carries it, and the outbound relay is configured on those nodes. Then set
+`vmmd_sandbox_mcp: true` for the compute nodes and converge them: it opens the
+relay's host port to sessions started after vmmd restarts. Without it, or with
+an older vmmd, a session's connections are closed. The guest image needs no
+change.
+
+Verify, on an account with an outbound integration for a test MCP server:
+
+1. Create a session with `"mcp": {"servers": [{"name": "test", "integration":
+   ID, "path": "/mcp", "tools": ["one-tool"]}]}`. The answer shows `mcp.url`.
+2. In it, POST `tools/list` to that address: it lists `test__one-tool` alone.
+3. A session created without `mcp` gets 403 there, and any other path of the
+   address answers 404 in both.
+4. `outbound_capability_calls_total{source="connection"}` counts the calls.
+
+Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
+servers, and running ones get 404 at once. To cut off one session, revoke the
+API key that created it or delete it.

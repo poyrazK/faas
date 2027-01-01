@@ -138,19 +138,24 @@ internal hosting service and Gregale Agents are already unreachable.
 |---|---|---|---|---|---|
 | 24 | Rollback to a named revision | `rollback`, `gregale rollback` | `progressive-rollouts` beta | — | GA |
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx | `rollouts`, `gregale canary`, comparison canary advance and abort, service-abort acceptance receipts (`/v1/apps/{slug}/service-aborts/{attempt_id}`, Go SDK `service_abort_attempts`) | `progressive-rollouts` beta | — | beta |
+| 186 | Release notes: commits, pull requests and authors a release brought, with an AI summary on request, sent to Slack, email or a webhook when a release takes over | `release-notes`, `gregale release notes`, `gregale release notes-delivery`, `/v1/deployments/{id}/release-notes`, `/v1/apps/{slug}/release-notes-delivery`, `release.notes.ready` | `release-notes` preview | — | preview |
+| 189 | Migration check: new SQL migrations that break the serving release or lock its tables | `migration-check`, `gregale release migrations`, `gregale app update --migration-check`, `/v1/deployments/{id}/migration-check` | `migration-check` preview | — | preview |
+| 188 | Old browser tab protection: open pages keep the files, and Next.js calls, of the release they loaded | `old-browser-tabs`, `gregale app update --old-tab-protection`, `pkg/gateway/old_tabs.go` | `old-tab-protection` preview | — | preview |
+| 187 | Release report: releases, failed releases and time to recover | `release-report`, `gregale release report`, `/v1/release-report` | `release-report` preview | — | preview |
+| 192 | Visual checks: pictures of pages in each release next to the one before it, and an optional hold | `visual-checks`, `gregale release visual`, `gregale release visual-check`, `/v1/deployments/{id}/visual-check` | `visual-checks` preview | — | preview |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
-| 28 | Release gates on customer signals | `release-gates` | **MISSING** | — | preview |
-| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | **MISSING** | — | preview |
-| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | **MISSING** | — | preview |
-| 31 | Scheduled releases | `/v1/scheduled-releases` | **MISSING** | — | preview |
+| 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |
+| 29 | Release approvals and approval policy | `release-approvals`, `release-approval-policy`, `gregale approvals` | `release-approvals` beta | — | beta |
+| 30 | Deploy freezes and release windows | `/v1/freezes`, `gregale freeze` | `deploy-freezes` beta | — | beta |
+| 31 | Scheduled releases | `/v1/scheduled-releases` | `scheduled-releases` beta | — | beta |
 | 32 | Release review | `release-review` | **MISSING** | — | internal |
 | 33 | Deployment staging, incl. cron staging | `deployment-staging`, `deployment-cron-staging` | **MISSING** | — | internal |
 | 34 | Release commands: a command (e.g. migrations) that must succeed before a deployment takes traffic | `gregale.yaml` `release` | **MISSING** | — | beta |
 | 35 | Traffic mirroring | `mirrors`, `gregale mirror`, `gregale traffic` | **MISSING** | — | preview |
 | 36 | Critical route health during canaries | `route-health` | `route-health-canary-guard` preview | — | preview |
 | 177 | Verification contracts: `gregale.verify.yaml` HTTP, MCP and read-only SQL checks run against a candidate before it takes traffic (ADR-20261122220000) | `verification-contract`, `verification-contracts`, `app_verification_contracts`, `gregale release check` | `verification-contracts` preview | `verification_contracts` platform flag (off) | preview |
-| 37 | Alert-triggered rollbacks | `alert-rollbacks` | **MISSING** | — | preview |
+| 37 | Alert-triggered rollbacks | `alert-rollbacks` | `alert-rollbacks` beta | — | beta |
 
 ## C. Runtime and compute
 
@@ -226,10 +231,10 @@ internal hosting service and Gregale Agents are already unreachable.
 | 94 | Workflows: code workflows SDK, attention/outcomes/performance, recovery policy | `workflows`, `workflow-*`, `recovery-policy` | `workflows-and-jobs` preview | `env: FAAS_WORKFLOWS_ENABLED=1` | beta |
 | 95 | Delayed tasks | `delayed-tasks` | `delayed-execution` preview | — | beta |
 | 96 | Async invocations and results | `invoke`, `invocations` | **MISSING** | — | beta |
-| 97 | Triggers and event sources: Kafka, NATS JetStream, Redis Streams, AMQP / RabbitMQ, SQS-compatible, bucket events, function webhooks; batch delivery (broker semantics: [broker-triggers.md](broker-triggers.md)) | `/v1/triggers` | `event-triggers` preview | batch: `pf: trigger_batch_delivery` | preview |
-| 98 | Events: publish, schemas, subscriptions, deliveries, replays, recoveries, DLQ, work policies | `events`, `event-*`, `dlq`, `work-policies`, `gregale release event check` | **MISSING** | — | preview |
-| 99 | Queues: in-platform SQS-compatible HTTP queue, pull leases, queue bindings, queue workloads | `queues`, `queue-bindings`, `queue-workload` | **MISSING** | — | preview |
-| 100 | Worker pools | `workers` | `worker-pools` preview | — | preview |
+| 97 | Triggers and event sources: Kafka, NATS JetStream, Redis Streams, AMQP / RabbitMQ, SQS-compatible, bucket events, function webhooks; batch delivery (broker semantics: [broker-triggers.md](broker-triggers.md)) | `/v1/triggers` | `event-triggers` beta | batch: `pf: trigger_batch_delivery` | beta |
+| 98 | Events: publish, schemas, subscriptions, deliveries, replays, recoveries, DLQ, work policies | `events`, `event-*`, `dlq`, `work-policies`, `gregale release event check` | `events`, `event-schemas`, `event-subscriptions`, `event-replays`, `dead-letter-queues` beta; `event-acknowledgments`, `event-delivery-controls`, `event-recoveries`, `failed-events-console` preview | — | beta |
+| 99 | Queues: in-platform SQS-compatible HTTP queue, pull leases, queue bindings, queue workloads | `queues`, `queue-bindings`, `queue-workload` | `queues` beta | ordered messages: `pf: queue_message_groups` | beta |
+| 100 | Worker pools | `workers` | `worker-pools` beta | — | beta |
 | 101 | Application inbox and outbox | `inbox`, `outbox` | `application-messaging` preview | — | preview |
 | 102 | Durable inbound webhooks | `inbound-webhooks` | `durable-inbound-webhooks` preview | — | beta |
 | 103 | Outbound webhooks (account and app) | `/v1/webhooks`, app `webhooks` | **MISSING** | — | beta |
@@ -253,6 +258,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 113 | Live queries | livequeryd | **MISSING** | `pf: live_queries` | preview |
 | 114 | AI gateway: provider integrations and keys, caps, end-user limits, guardrails, routes, budget alerts, usage, capture and replay (beta, ADR-20261208115402) | outboundd, `/v1/outbound` AI routes, `ai` | `ai-gateway`, `ai-routes`, `ai-usage-limits`, `ai-content-policy`, `ai-request-replay` beta | `pf: ai_gateway` | beta |
 | 178 | Managed prompts and AI access tokens (ADR-20261114180740, ADR-1431, ADR-20261209135431) | `/v1/outbound/ai-prompts`, `ai-access-tokens`, `ai prompts`, `ai tokens` | `ai-prompts` beta, `ai-access-tokens` beta (children of `ai-gateway`) | prompts: production journey `TestAIManagedPrompts` 9/9 and real Gemini calls by name 2026-12-09; tokens: public host `ai.gregale.dev` live 2026-12-16, production journey `TestAIAccessTokens` 11/11 2026-12-18 (ADR-20261209135431 am. 1) | beta |
+| 184 | AI models supplied by Gregale: price list, account connection, monthly allowance and prepaid credit; operator suppliers, models and grants (internal, ADR-20261223123851) | outboundd, `/v1/outbound/gregale-models`, `/v1/admin/ai-models`, `ai models`, `ai credit`, `gregalectl ai-models` | `gregale-models` internal (child of `ai-gateway`) | `pf: gregale_models`, off on production; never run on production | internal |
+| 185 | AI evaluation: model comparisons, expiring development credentials and CI suites, task studies, task canaries (ADR-20261223121730) | `/v1/outbound/ai-routes/{route}/comparisons*`, `/v1/apps/{slug}/ai-development*`, `ai-task-studies*`, `ai-rollouts*`, `ai routes compare`, `ai dev`, `ai studies`, `ai task-canaries` | `ai-model-comparisons`, `ai-development-credentials`, `ai-task-studies`, `ai-task-canaries` beta (children of `ai-gateway`) | six production journeys pass on rc.420 2026-12-23 for one account; streaming failover across hosts and load overhead not measured; planning, rehearsals and trials stay private | beta |
 | 115 | Outbound integrations and bindings: key pools, probes | outboundd, `/v1/outbound`, `outbound-bindings` | **MISSING** | — | preview |
 | 116 | Data pipelines | | `data-pipelines` internal | — | internal |
 | 117 | Selective data repair | `data-repair` | `selective-data-repair` internal | CLI operator audience | internal |
@@ -267,21 +274,21 @@ internal hosting service and Gregale Agents are already unreachable.
 | 121 | App, service and account metrics; request analytics | `metrics`, `gregale analytics` | **MISSING** | — | GA |
 | 122 | Custom metrics and OTLP metric ingest | `custom-metrics`, `otlp` | **MISSING** | — | beta |
 | 123 | Custom metric history | | `custom-metric-history` internal | env flag | internal |
-| 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | **MISSING** | `pf: guest_tracing` | preview |
+| 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | `tracing` beta | `pf: guest_tracing` | beta |
 | 125 | Alerts, notification channels, alert presets | `alerts`, `notification-channels`, `alert-presets` | **MISSING** | — | beta |
 | 126 | Anomaly (baseline) alerts | | `anomaly-alerts` internal | `pf: anomaly_alerts` | internal |
 | 127 | Issues: error grouping, SDK/REST/OTLP ingest, automatic HTTP 5xx issues, triage, alert policies, ownership, saved views, split rules, errors view (beta, ADR-20261207194149) | `issues`, `errors` | `issues`, `issue-ingest`, `issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules` beta | — | beta |
 | 180 | Issue tracker integrations: GitHub and Linear tickets and sync (ADR-20261207194149, ADR-20261218081654) | `/oauth/linear`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
 | 182 | Issue Slack alerts: Slack installation, routing, response buttons and native alerts (ADR-20261218081654) | `/integrations/slack`, `/oauth/slack`, `/dashboard/apps/{}/issues/slack-routing` | `issue-slack` preview (child of `issues`) | — | preview |
-| 128 | SLOs and error budgets | `slos` | `custom-slos` preview | — | preview |
-| 129 | Synthetic checks | `synthetics` | `synthetic-checks` preview | — | preview |
+| 128 | SLOs and error budgets | `slos` | `custom-slos` beta | — | beta |
+| 129 | Synthetic checks | `synthetics` | `synthetic-checks` beta | — | beta |
 | 130 | Traffic profiles: routes, request mix, attribution | `profiles`, dashboard `profile_*` | **MISSING** | — | internal |
 | 131 | Continuous profiling | | `continuous-profiling` internal | env flag | internal |
 | 168 | On-demand profile captures: CPU, heap, stacks, Go locks; automatic captures; capture diff | `profiles/captures`, `gregale debug capture`, dashboard `profile_capture*` | `profile-captures` preview | `pf: profile_captures`, `env: FAAS_PROFILING_ON_DEMAND` | preview |
 | 132 | Service map | | `service-map` internal | `pf: service_map` | internal |
 | 133 | Change timeline | `changes` | `change-timeline` internal | `pf: change_timeline` | internal |
 | 134 | Debug: debug bundle and telemetry, dependency view, post-deploy regressions | `debug`, `gregale debug` | **MISSING** | — | beta |
-| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer, `/v1/apps/{slug}/replay-comparisons/{comparison}/draft` and draft verification | **MISSING** | — | preview |
+| 135 | Production debugger: request evidence capture and safe replay (ADR-127) | `debugger` API, OTel spans writer, `/v1/apps/{slug}/replay-comparisons/{comparison}/draft` and draft verification | `production-debugger` beta | — | beta |
 | 136 | Wake timeline | `wake-timeline` | **MISSING** | — | GA |
 | 137 | App health assessment, read without waking the app | `/v1/apps/{slug}/health` | **MISSING** | — | beta |
 | 138 | Audit log | `audit-events` | **MISSING** | — | GA |
@@ -301,9 +308,10 @@ internal hosting service and Gregale Agents are already unreachable.
 | 146 | Org application standards (ADR-595) | `application-standard-*` | **MISSING** | — | internal |
 | 147 | Application Auth: end-user auth on GoTrue | `/v1/auth`, `gregale auth` | **MISSING** | `pf: application_auth` | preview |
 | 148 | Platform tenants | `platform-tenant-self` (80 routes) | **MISSING** | — | internal |
-| 179 | Customer 360 and the support loop: one owner view per platform tenant, Auth organizations as tenants, identified users, issues linked to customers (ADR-20261209093623) | `/v1/account/customers`, `/v1/apps/{slug}/auth-customers`, `/v1/apps/{slug}/issues/{issue_id}/customers`, `auth_customer_links`, `auth_customer_orgs`, `platform_tenant_user_minutes`, `issue_customer_links`, `account_subject_keys`, `customer_margin_checks`, `customer_margin_negatives`, `platform_tenant_health`, `platform_tenant_health_days`, `api tenant overview` | `customer-360` internal, `customer-health` internal (ADR-20261220191127) | capability `customer-360`, `customer-health` | internal |
+| 179 | Customer 360 and the support loop: one owner view per platform tenant, Auth organizations as tenants, identified users, issues linked to customers (ADR-20261209093623) | `/v1/account/customers`, `/v1/apps/{slug}/auth-customers`, `/v1/apps/{slug}/issues/{issue_id}/customers`, `auth_customer_links`, `auth_customer_orgs`, `platform_tenant_user_minutes`, `issue_customer_links`, `account_subject_keys`, `customer_margin_checks`, `customer_margin_negatives`, `platform_tenant_health`, `platform_tenant_health_days`, `platform_tenant_refusal_days`, `platform_tenant_upgrade_signals`, `customer_outreach_settings`, `customer_outreach_keys`, `customer_outreach_messages`, `customer_outreach_opt_outs`, `api tenant overview` | `customer-360` internal, `customer-health` internal (ADR-20261220191127), `upgrade-signals` internal (ADR-20261223121500), `customer-outreach` internal (ADR-20261224150000) | capability `customer-360`, `customer-health`, `upgrade-signals`, `customer-outreach` | internal |
 | 149 | API consumers: end-customer keys (ADR-120) | `consumers` | **MISSING** | — | internal |
 | 150 | API monetization: rate cards, consumer plans, billing, signup | `consumer-*`, `rate-cards` | `api-monetization` internal | `pf: api_monetization` | internal |
+| 190 | Service marketplace: publishers list services, organizations in other accounts call them with their own key, test money only (ADR-20261224104108) | `/v1/market`, `/v1/orgs/{slug}/market-subscriptions`, `market_*` tables | `service-marketplace` internal | capability `service-marketplace`; `market_fee_basis_points` | internal |
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |
 | 152 | Budgets: policies, projections, alerts and channels, preview stops (GA, ADR-20261107160000); strict budgets that stop workloads stay beta | `gregale billing budgets`, `financial_budget_*` tables | `budgets` ga, `strict-budgets` beta | `pf: strict_budgets` (strict budgets only) | GA |
 | 153 | GDPR export, account deletion and restore during grace, DPA | `/v1/account/export`, `DELETE /v1/account`, `gregale account restore` | **MISSING** | — | GA |
@@ -335,5 +343,6 @@ internal hosting service and Gregale Agents are already unreachable.
 | 164 | Internal mail service | maild, mailctl | **MISSING** | `env: FAAS_INTERNAL_MAIL_*=0` | internal |
 | 165 | Operator admin, compute nodes, `gregalectl` | `/v1/admin`, `/v1/compute-nodes` | n/a | admin auth | internal |
 | 166 | Platform OCI registry: internal snapshot and image storage backend | `pkg/oci/registry.go` (`/v2/`) | n/a | internal | internal |
-| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-callbacks`, `/v1/agent-tools`, `/v1/agent-missions`, `/v1/agent-directory`, `/v1/agent-listings`, `/v1/agent-listing-offers`, `/v1/oauth-clients`, `/v1/tenant-connections`, `/v1/apps/{slug}/agent-artifacts/{id}`, `/v1/apps/{slug}/issues/{issue_id}/explanations`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd; hosted desktop runs `/v1/sandboxes/{id}/runs` | `agents` internal; `desktop-runs` beta | `pf: agents, desktop_runs`; `env: FAAS_SANDBOX_DESKTOP_RUNS=0` | internal |
+| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-score`, `/v1/agent-traces`, `/v1/agent-conversations`, `/v1/agent-chat`, `/v1/agent-callbacks`, `/v1/agent-offers`, `/v1/customer-agents`, `/v1/agent-tools`, `/v1/agent-missions`, `/v1/apps/{slug}/agent-teams`, `/v1/agent-directory`, `/v1/web-agents`, `/v1/apps/{slug}/web-agent`, `/v1/runtime/web-agent`, `/v1/agent-listings`, `/v1/agent-listing-offers`, `/v1/oauth-clients`, `/v1/tenant-connections`, `/v1/apps/{slug}/agent-artifacts/{id}`, `/v1/apps/{slug}/issues/{issue_id}/explanations`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd; hosted desktop runs `/v1/sandboxes/{id}/runs`, one-call desktop and browser runs `/v1/desktop-runs`, `/v1/browser-runs`, saved browser runs `/v1/browser-recipes` | `agents` internal, `web-agents` internal (ADR-20261223163000), `agent-offers` internal (ADR-20261222164500), `agent-conversations` internal (ADR-20261224213000); `desktop-runs` beta | `pf: agents, desktop_runs`, `agent-offers`, `agent-conversations`; `env: FAAS_SANDBOX_DESKTOP_RUNS=0` | internal |
 | 172 | Sales workspace and lead management | `sales.gregale.dev`, `/v1/sales/*`; explicit staff lists, CRM, reports, activity, qualification and message templates | **MISSING** | `env: FAAS_SALES_ENABLED=0`; verified email and session MFA | internal |
+| 191 | Volumes for apps, functions and jobs: stored versions fixed at each deploy, job output | `/v1/apps/{slug}/volumes`, `/v1/jobs/{name}/volumes`, `/v1/jobs/{name}/runs/{id}/volumes`; `volumes` in `gregale.yaml` | `app-volumes` (internal) | `env: FAAS_APP_VOLUMES=0`; `pf: app-volumes` | internal |

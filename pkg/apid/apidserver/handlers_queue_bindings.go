@@ -56,7 +56,8 @@ func validateQueueBindingClass(class string) *api.Problem {
 
 // Push delivery invokes an HTTP handler through gatewayd. A function can
 // therefore consume a push binding without pretending to be a long-lived
-// worker; pull bindings retain their worker/job contract.
+// worker; pull bindings retain their worker/job contract. On a function a
+// pull/worker binding is claimed by the app's hosted agent threads.
 func validateQueueBindingTarget(mode, class string, app state.App) *api.Problem {
 	// prod 2026-11-20: an HTTP app got "workload_class \"worker\" does not
 	// match app workload class \"http\"", then, with --workload-class http,
@@ -67,10 +68,13 @@ func validateQueueBindingTarget(mode, class string, app state.App) *api.Problem 
 	}
 	if class == string(state.WorkloadClassHTTP) {
 		if mode != "push" || app.Type != state.AppTypeFunction {
-			return queueBindingProblem(`workload_class "http" requires push mode and a function app`)
+			return queueBindingProblem(`workload_class "http" requires push mode and a function app; for a queue the function's hosted agent threads claim from, use mode "pull" with workload_class "worker" (docs/agent-work-queues.md)`)
 		}
 	} else if prob := validateQueueBindingClass(class); prob != nil {
 		return prob
+	}
+	if state.HostedAgentQueueBinding(mode, state.WorkloadClass(class), app.Type) {
+		return nil
 	}
 	if appClass := queueBindingAppClass(app); appClass != "" && string(appClass) != class {
 		return queueBindingProblem(fmt.Sprintf("workload_class %q does not match app workload class %q", class, appClass))

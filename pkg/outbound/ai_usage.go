@@ -79,8 +79,10 @@ const (
 // AIUsageRecord is one settled AI call. Caller is the verified app ID, or
 // AIUsageCallerRuns for a stateless Run.
 type AIUsageRecord struct {
-	rollout       *rolloutCharge
-	task          *taskCall
+	rollout *rolloutCharge
+	task    *taskCall
+	// lost marks a call settled from its lease because its host died.
+	lost          bool
 	IntegrationID string
 	Caller        string
 	Outcome       AIUsageOutcome
@@ -104,6 +106,11 @@ type AIUsageRecord struct {
 	// PlatformTenantID is the platform tenant the call's
 	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
 	PlatformTenantID string
+	// AgentRun marks a hosted agent run's call. It counts toward its
+	// tenant's daily limits but not toward the per-minute rows that tenant
+	// statements bill: the run's own ledger holds its cost
+	// (ADR-20261222164500 §2).
+	AgentRun bool
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records
@@ -146,6 +153,9 @@ type AIUsageRecord struct {
 	Cached                     bool
 	CacheSavedMillicents       int64
 	PromptCacheSavedMillicents int64
+	// SupplierID is set for a Gregale-supplied model: settlement charges the
+	// account's allowance and credit and adds to the supplier's day.
+	SupplierID string
 }
 
 // AIRouteAttemptRecord is one settled attempt of a route with a canary.
@@ -299,12 +309,20 @@ const AIUsageCallerSemanticCache = "semantic_cache"
 // model calls (ADR-20261210083758 §3).
 const AIUsageCallerSandboxExtract = "sandbox_extract"
 
+// AIUsageCallerAgentMemory aggregates the calls that read finished agent
+// runs for facts to remember (ADR-20261224201500).
+const AIUsageCallerAgentMemory = "agent_memory"
+
+// AIUsageCallerAgentScoring aggregates the calls that grade finished agent
+// runs (ADR-20261222121500 amendment 8).
+const AIUsageCallerAgentScoring = "agent_scoring"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
 	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
-		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, aiBatchReader:
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, AIUsageCallerAgentMemory, AIUsageCallerAgentScoring, AIUsageCallerContextSearch, aiBatchReader:
 		return false
 	}
 	return true
@@ -579,6 +597,9 @@ type aiEnvelope struct {
 	Status            json.RawMessage `json:"status"`
 	IncompleteDetails json.RawMessage `json:"incomplete_details"`
 	PromptFeedback    json.RawMessage `json:"promptFeedback"`
+	// Error is an error a provider ends a started stream with
+	// (ADR-20261231150000).
+	Error json.RawMessage `json:"error"`
 	// Predictions carries Vertex AI text-embedding token counts (ADR-995).
 	Predictions []struct {
 		Embeddings *struct {
@@ -959,6 +980,11 @@ type aiUsageObserver struct {
 	// runCapture keeps an agent run's call for its timeline, when its
 	// version records content.
 	runCapture *runModelCapture
+	// runRequest is an agent run's request body, which names the tool
+	// results it sends back.
+	runRequest []byte
+	// draft shows a conversation's turn as it is written.
+	draft *conversationDraft
 	// media is the endpoint's media kind. A JSON response larger than the
 	// parse limit is read from its tail for usage, and its images are
 	// counted by marker (ADR-997).
@@ -973,6 +999,11 @@ type aiUsageObserver struct {
 	tools aiToolCalls
 	// quality follows the answer's quality flags (ADR 20261021171712).
 	quality aiQuality
+	// answer is how much of a streamed answer arrived, for a call that ends
+	// before its usage (ADR-20261231150000); responsesStream marks OpenAI
+	// Responses events, which say when the model thinks.
+	answer          aiAnswerSeen
+	responsesStream bool
 }
 
 // newAIUsageObserver observes a call in the provider's default format.
@@ -1003,6 +1034,7 @@ func newAIUsageObserverFormat(format aiWireFormat, contentType string, now func(
 	case mediaType == awsEventStreamMediaType:
 		o.mode = aiBodyAWSEventStream
 		o.frames.onPayload = o.applyAWSEventPayload
+		o.frames.onMessage = o.noteAWSMessage
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		o.mode = aiBodyJSON
 	}
@@ -1064,6 +1096,9 @@ func (o *aiUsageObserver) Write(p []byte) (int, error) {
 		o.writeEventStream(p)
 	case aiBodyAWSEventStream:
 		o.frames.write(p)
+		if o.frames.skip > 0 {
+			o.answer.hidden = true // What a skipped event held is not known.
+		}
 	}
 	return len(p), nil
 }
@@ -1169,7 +1204,15 @@ func (o *aiUsageObserver) endLine() {
 func (o *aiUsageObserver) dispatchEvent() {
 	data, overflow := o.data, o.dataOverflow
 	o.data, o.dataOverflow = o.data[:0], false
-	if overflow || len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+	if bytes.Equal(data, []byte("[DONE]")) {
+		o.answer.ended = true
+		return
+	}
+	if overflow {
+		// What a skipped event held is not known.
+		o.answer.hidden = true
+	}
+	if overflow || len(data) == 0 {
 		return
 	}
 	o.applyJSON(data)
@@ -1188,7 +1231,8 @@ func (o *aiUsageObserver) applyJSON(data []byte) {
 		return
 	}
 	var envelope aiEnvelope
-	if json.Unmarshal(trimmed, &envelope) != nil {
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		o.noteMalformed(err, &envelope)
 		return
 	}
 	o.applyEnvelope(envelope)
@@ -1220,6 +1264,10 @@ func (o *aiUsageObserver) applyImageCount(body []byte) {
 }
 
 func (o *aiUsageObserver) applyEnvelope(envelope aiEnvelope) {
+	if o.streams() {
+		o.answer.note(o.format, &envelope)
+		o.responsesStream = o.responsesStream || strings.HasPrefix(envelope.Type, "response.")
+	}
 	o.raw.merge(envelope.Usage)
 	o.raw.merge(envelope.UsageMetadata)
 	o.raw.merge(envelope.Metrics)

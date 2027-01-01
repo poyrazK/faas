@@ -147,7 +147,7 @@
     "go_modules": ["go.mod", "go.sum"],
     "migrations": ["migrations/"],
     "deploy": ["deploy/"],
-    "control_plane_bundle": ["pkg/promqlrules/data_placement.yaml", "docs/DPA.md", "scripts/ci/faas_billing_mode.sh"],
+    "control_plane_bundle": ["pkg/promqlrules/data_placement.yaml", "docs/DPA.md", "scripts/ci/faas_billing_mode.sh", "scripts/ci/faas_environment_vars.sh"],
     "release_contents": [
       "scripts/build-canonical-tarball.sh",
       "scripts/materialize-release-manifest.sh",
@@ -210,6 +210,7 @@
       "deploy/ansible/control_plane_converge.yml",
       "deploy/ansible/cp_state_restore.yml",
       "deploy/ansible/database_node.yml",
+      "deploy/ansible/database_node_release.yml",
       "deploy/ansible/fleet_runner.yml",
       "deploy/ansible/kernel_patch_reboot.yml",
       "deploy/ansible/metal-h2c-acceptance.yml",

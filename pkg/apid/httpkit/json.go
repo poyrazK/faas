@@ -11,8 +11,12 @@ package httpkit
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"strings"
+	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -98,7 +102,7 @@ func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes i
 			api.WriteProblem(w, api.ErrPlanSourceBytes(int(maxBytes), int64(mbe.Limit)))
 			return false
 		}
-		api.WriteProblem(w, api.ErrValidation("malformed JSON: "+err.Error()))
+		api.WriteProblem(w, api.ErrValidation("malformed JSON: "+decodeErrorText(err)))
 		return false
 	}
 	var extra any
@@ -115,4 +119,55 @@ func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes i
 		return false
 	}
 	return true
+}
+
+// decodeErrorText says a decode error in the request's own terms. A value
+// of the wrong type is named by its JSON field and the JSON type it needs:
+// encoding/json's own text names the handler's Go types ("Go struct field
+// createBody.CreateSandboxRequest.browser of type bool"), which tells a
+// caller nothing and leaks internals.
+func decodeErrorText(err error) string {
+	var te *json.UnmarshalTypeError
+	if !errors.As(err, &te) || te.Type == nil {
+		return err.Error()
+	}
+	field := jsonFieldPath(te.Field)
+	if field == "" {
+		return fmt.Sprintf("the request body must be %s, not %s", jsonTypeName(te.Type), te.Value)
+	}
+	return fmt.Sprintf("%s must be %s, not %s", field, jsonTypeName(te.Type), te.Value)
+}
+
+// jsonFieldPath drops the embedded Go struct names encoding/json puts in a
+// field path: the request's keys are lower case, a Go type's name is not.
+func jsonFieldPath(path string) string {
+	parts := strings.Split(path, ".")
+	kept := parts[:0]
+	for _, p := range parts {
+		if p == "" || unicode.IsUpper([]rune(p)[0]) {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, ".")
+}
+
+func jsonTypeName(t reflect.Type) string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.String:
+		return "a string"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Slice, reflect.Array:
+		return "an array"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	}
+	return "a different type"
 }

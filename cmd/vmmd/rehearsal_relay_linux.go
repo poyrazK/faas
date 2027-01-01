@@ -20,6 +20,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/rehearsalrecorder"
 )
 
+// outboundRelayPreambleTimeout bounds the preamble write of a rehearsal call.
+const outboundRelayPreambleTimeout = 5 * time.Second
+
 // Rehearsal relays use one recorded obligation and broker connection per HTTP
 // request. Keeping a guest connection alive must not hide a second request or
 // bypass the durable admission fence.
@@ -106,7 +109,7 @@ func (r *OutboundRelayReceiver) forwardRehearsalRequest(w http.ResponseWriter, r
 			if err != nil {
 				return nil, err
 			}
-			if err = conn.SetWriteDeadline(time.Now().Add(outboundRelayDialTimeout)); err == nil {
+			if err = conn.SetWriteDeadline(time.Now().Add(outboundRelayPreambleTimeout)); err == nil {
 				err = relaywire.Write(conn, relaywire.Preamble{Assertion: token.BearerValue(), RecorderRequestID: requestID})
 			}
 			if err == nil {

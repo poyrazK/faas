@@ -260,7 +260,7 @@ func TestNativeProvisionCancellationAndRevocation(t *testing.T) {
 }
 
 func TestNativeProvisionOtherResourcesRecoverLostResponses(t *testing.T) {
-	for _, kind := range []string{"domain", "cron", "bucket"} {
+	for _, kind := range []string{"domain", "cron", "bucket", "released bucket"} {
 		t.Run(kind, func(t *testing.T) {
 			base := newLocalFixture(t, true, "")
 			var mu sync.Mutex
@@ -270,6 +270,12 @@ func TestNativeProvisionOtherResourcesRecoverLostResponses(t *testing.T) {
 			cron := api.CronResponse{ID: "cron-one", AppID: "app-one", Schedule: "*/15 * * * *", Path: "/tick", Timezone: "UTC", Enabled: true}
 			bucket := api.ObjectBucket{ID: "bucket-one", Name: "assets", Scope: "default", State: "ready"}
 			binding := api.ObjectStorageComputeBinding{ID: "binding-one", BucketID: bucket.ID, Scope: "default", Prefix: "GREGALE_S3_ASSETS", Credential: api.ObjectS3Credential{Permission: "read_write", Status: "active", AccessKeyID: "should-never-leak"}}
+			// adr: 20261223170000 — a released app's buckets are in production.
+			kind, released := strings.CutPrefix(kind, "released ")
+			defaultScope := "default"
+			if released {
+				defaultScope, bucket.Scope, binding.Scope = "production", "production", "production"
+			}
 			handler := func(w http.ResponseWriter, r *http.Request) {
 				resource := strings.HasPrefix(r.URL.Path, "/v1/domains") || strings.HasPrefix(r.URL.Path, "/v1/crons") || strings.HasPrefix(r.URL.Path, "/v1/apps/alpha/buckets")
 				if !resource {
@@ -335,7 +341,7 @@ func TestNativeProvisionOtherResourcesRecoverLostResponses(t *testing.T) {
 					if created {
 						rows = append(rows, bucket)
 					}
-					write(api.ObjectBucketList{Items: rows})
+					write(api.ObjectBucketList{Items: rows, DefaultScope: defaultScope})
 				}
 			}
 			m, opts, path, key := nativeProvisionManagement(t, handler)

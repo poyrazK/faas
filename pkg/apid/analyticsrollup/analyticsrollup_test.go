@@ -62,7 +62,7 @@ func TestHistPercentileAndHours(t *testing.T) {
 	if hours := analyticsrollup.Hours(from, from.Add(90*time.Minute)); len(hours) != 2 || !hours[0].Equal(from.Truncate(time.Hour)) {
 		t.Fatalf("hours = %v, want 10:00 and 11:00", hours)
 	}
-	if !analyticsrollup.SupportsFilter("country", "", "") || analyticsrollup.SupportsFilter("country", "GET /a", "") || !analyticsrollup.SupportsFilter("status", "GET /a", "GET") {
+	if !analyticsrollup.SupportsFilter("country", "", "") || analyticsrollup.SupportsFilter("country", "GET /a", "") || !analyticsrollup.SupportsFilter("status", "GET /a", "GET") || !analyticsrollup.SupportsFilter("status_class", "GET /a", "GET") || !analyticsrollup.SupportsStatusFilter("status_class") {
 		t.Fatal("route filters are answerable only by route and status groups")
 	}
 }

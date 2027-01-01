@@ -544,6 +544,15 @@ type Engine struct {
 	// pre-Phase-2 tests stay green.
 	ownerNodeID string
 
+	// volumes lists the volume versions deployments read; nil: none.
+	volumes DeploymentVolumeReader
+	// jobVolumes holds the volumes of job runs; nil: none.
+	jobVolumes    JobVolumeStore
+	jobVolumePins jobVolumePins
+	// deploymentVolumePins is the node a deployment's volumes are copied to
+	// after the nodes that had them were full.
+	deploymentVolumePins jobVolumePins
+
 	// publicAPIURL is this installation's public API, handed to workloads
 	// as GREGALE_API_URL (WithPublicAPIURL). Empty leaves the SDK default.
 	publicAPIURL string
@@ -727,6 +736,9 @@ type Engine struct {
 	// snapshotGrace tracks, per deployment and node, when wakes started
 	// cold-booting for want of a usable snapshot (wake_snapshot_grace.go).
 	snapshotGrace snapshotGraceTracker
+	// restoreHooks holds back the recapture of snapshots an app's
+	// after_restore hook keeps rejecting (restore_hook_hold.go).
+	restoreHooks restoreHookHolds
 	// frozenTier (ADR-1151, schedd `frozen_tier`) freezes idle eligible
 	// instances in place instead of parking them. Thaw and frozen parks run
 	// either way.
@@ -4241,6 +4253,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		release()
 		return WakeResult{}, err
 	}
+	if prefetched.volumesErr != nil {
+		e.rollbackAdmittedInstance(ctx, ins.ID, appID, "wake_volumes_unavailable")
+		release()
+		return WakeResult{}, prefetched.volumesErr
+	}
 	pushDelivery, err := e.workerPushDelivery(ctx, app)
 	if err != nil {
 		e.rollbackAdmittedInstance(ctx, ins.ID, appID, "wake_queue_bindings_unavailable")
@@ -4249,6 +4266,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	}
 	app = app.WithAPISandboxEgress()
 	spec := AppSpec{
+		Volumes: prefetched.volumes,
 		BaseKey: pinnedBase, LayerKey: layerKey(dep.RootfsKey, dep.ID),
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), CPUMillicores: int32(appCPUMillicores(app)),
 		CPUWeight: appCPUWeight(app), CPUUncapped: true,
@@ -4984,10 +5002,13 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	bootInput.identity.InstanceID = fresh.ID
 	bootInput.identity.NodeID = fresh.NodeID
 	// A request wake's place in the snapshot grace (api.PlatformWakeSnapshotGrace):
-	// the gateway keeps a cold boot inside it out of the platform wake SLO.
+	// the gateway keeps a cold boot inside it out of the platform wake SLO. So
+	// does one without a snapshot because the app's own hook rejects them.
+	awaitsHeldRecapture := e.noteRestoreHook(&bootInput, fresh.NodeID, out)
+	awaitsSnapshot := coldBootAwaitsSnapshot(bootInput.coldReason, out)
 	snapshotGrace := mode == string(state.InstanceModeNormal) &&
-		e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, coldBootAwaitsSnapshot(bootInput.coldReason, out),
-			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now())
+		(e.snapshotGrace.observe(bootInput.depID, fresh.NodeID, awaitsSnapshot,
+			out.Method == vmmdpb.WakeMethod_WAKE_RESTORE, time.Now()) || (awaitsHeldRecapture && awaitsSnapshot))
 	return WakeResult{InstanceID: bootInput.insID, NodeID: fresh.NodeID, Method: out.Method, StartupOOM: out.StartupOOM, SnapshotGrace: snapshotGrace, WakeID: bootInput.wakeID, Port: bootInput.spec.Port, DeploymentID: bootInput.depID, RequestCount: fresh.RequestCount, Identity: bootInput.identity}, nil
 }
 
@@ -6454,9 +6475,14 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 	if err != nil {
 		return AppSpec{}, state.RuntimeAppValuesSnapshot{}, fmt.Errorf("sched: build app spec: %w", err)
 	}
+	volumes, err := e.deploymentVolumes(ctx, dep.ID)
+	if err != nil {
+		return AppSpec{}, state.RuntimeAppValuesSnapshot{}, err
+	}
 	app = app.WithAPISandboxEgress()
 	return AppSpec{
 		migrationRuntime:   migrationInputs,
+		Volumes:            volumes,
 		WakeID:             ins.WakeID,
 		BaseKey:            pinnedBase,
 		LayerKey:           layerKey(dep.RootfsKey, dep.ID),
@@ -7257,6 +7283,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		RAMMB: app.RAMMB, VCPU: appVCPUs(app), CPUMillicores: primeStartupCPU, MaxConcurrency: app.MaxConcurrency,
 		BookedCPUMillicores: appCPUBookingMillicores(app),
 		PreferredNodeID:     app.NodeID,
+		VolumeNodeIDs:       volumeNodes(ctx),
 	}
 	primePlacementRequest, err = e.withStaticEgressPlacement(ctx, primePlacementRequest, acct.ID, deploymentStaticEgressIP(app, dep, acct.Plan))
 	if err != nil {
@@ -7292,6 +7319,9 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
 	}
 	if err != nil {
+		if e.copyVolumesElsewhere(ctx, primePlacementRequest, deploymentID, err) {
+			return fmt.Errorf("sched: prime: %w", errAppVolumesPreparing)
+		}
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")
 		}
@@ -7716,6 +7746,11 @@ func (e *Engine) markPrimeFailed(ctx context.Context, deploymentID string, cause
 	}
 	if code == api.CodeAppStartupCrash {
 		observed = crash
+	}
+	if code == api.CodeAppNotListening {
+		if mismatch, ok := whycopy.ParsePortMismatch(cause.Error()); ok {
+			observed = mismatch
+		}
 	}
 	_ = whycopy.Decorate(problem, code, observed)
 	_ = whycopy.Complete(problem, values)
@@ -9608,6 +9643,12 @@ func (e *Engine) captureWarmSnapshotLocked(ctx context.Context, ins state.Instan
 	// shared with the freeze decision's warmCapturePending so the two
 	// cannot drift (Hunt 12 H12-52).
 	if !warmCaptureInstanceGatesOpen(app, ins, time.Now()) {
+		return SnapshotBytes{}, nil
+	}
+
+	// The app's after_restore hook keeps rejecting restores: a warm capture
+	// waits as a clean recapture does (restore_hook_hold.go).
+	if e.restoreHooks.held(ins.DeploymentID, e.clock()) {
 		return SnapshotBytes{}, nil
 	}
 

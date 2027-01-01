@@ -67,6 +67,7 @@ func admitSandboxWebDomain(inst *Instance, name string) (web bool, ports []uint1
 	web, ports = api.SandboxEgressNamePorts(inst.webAllow, inst.webDeny, name)
 	if !web && len(ports) == 0 {
 		logSandboxWebRefusal(inst, sandboxWebName(name), SandboxWebRefusedPolicy)
+		inst.traffic.refuse(sandboxWebName(name), SandboxWebRefusedPolicy, time.Now())
 		return false, nil, "sandbox egress policy refuses " + sandboxWebDomain(name)
 	}
 	domain := sandboxWebDomain(name)
@@ -79,6 +80,7 @@ func admitSandboxWebDomain(inst *Instance, name string) (web bool, ports []uint1
 	}
 	if len(inst.webDomains) >= limit {
 		logSandboxWebRefusal(inst, domain, SandboxWebRefusedBudget)
+		inst.traffic.refuse(sandboxWebName(name), SandboxWebRefusedBudget, time.Now())
 		return false, nil, fmt.Sprintf("sandbox web distinct domain limit %d reached", limit)
 	}
 	if inst.webDomains == nil {
@@ -233,6 +235,7 @@ func (m *Manager) AllowResolvedEgressNamed(ctx context.Context, source netip.Add
 			gated = false
 			if d := sandboxWebName(name); loggableSandboxWebName(d) {
 				logSandboxWebRefusal(inst, d, SandboxWebRefusedPlatform)
+				inst.traffic.refuse(d, SandboxWebRefusedPlatform, time.Now())
 			}
 		} else {
 			web, ports, reason := admitSandboxWebDomain(inst, name)

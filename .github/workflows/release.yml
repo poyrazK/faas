@@ -636,6 +636,70 @@ jobs:
           fi
           npm publish
 
+  # @gregale/analytics-browser (Apache-2.0, ADR-20261220100138 §8) publishes
+  # only while PUBLISH_ANALYTICS_BROWSER is 'true'. A published version must
+  # keep exactly the same bytes. See sdk/README-publishing.md.
+  publish-analytics-browser:
+    name: Publish @gregale/analytics-browser
+    if: vars.PUBLISH_ANALYTICS_BROWSER == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-analytics-browser
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Build and test the SDK
+        working-directory: sdk/analytics-browser
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+      - name: Verify the package contents
+        working-directory: sdk/analytics-browser
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > "$RUNNER_TEMP/analytics-browser-pack.json"
+          node -e '
+            const files = require(process.argv[1])[0].files.map(f => f.path)
+            for (const f of ["dist/index.js", "dist/index.d.ts", "dist/identity.js", "dist/identity.d.ts", "README.md", "LICENSE"]) if (!files.includes(f)) throw new Error("missing " + f)
+            const extra = files.filter(f => f.startsWith("src/") || f.startsWith("test/"))
+            if (extra.length) throw new Error("unexpected " + extra.join(", "))
+          ' "$RUNNER_TEMP/analytics-browser-pack.json"
+
+      - name: Publish unless this version exists
+        working-directory: sdk/analytics-browser
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish @gregale/analytics-browser."
+            exit 1
+          fi
+          version=$(node -p 'require("./package.json").version')
+          npm pack --json > "$RUNNER_TEMP/analytics-browser-release-pack.json"
+          local_integrity=$(node -p 'require(process.argv[1])[0].integrity' "$RUNNER_TEMP/analytics-browser-release-pack.json")
+          if published_integrity=$(npm view "@gregale/analytics-browser@$version" dist.integrity 2>/dev/null); then
+            if [ "$published_integrity" != "$local_integrity" ]; then
+              echo "::error::Published SDK bytes differ. Bump sdk/analytics-browser/package.json before releasing."
+              exit 1
+            fi
+            echo "@gregale/analytics-browser@$version already contains these exact bytes."
+            exit 0
+          fi
+          npm publish
+
   # The Node and Python SDKs (Apache-2.0) publish only while
   # PUBLISH_SDK_NODE / PUBLISH_SDK_PYTHON is 'true'; unset means off. Each job
   # publishes the artifact that scripts/sdk_install_check.py built from the
@@ -746,13 +810,137 @@ jobs:
         with:
           packages-dir: dist-pypi/
 
+  # The sandbox SDKs (E2B-compatible clients and framework adapters) publish
+  # only while PUBLISH_SANDBOX_SDKS is 'true'. All eleven share
+  # sdk/SANDBOX_SDK_VERSION; a version already on a registry is left alone.
+  # See sdk/README-publishing.md.
+  pack-sandbox-sdks:
+    name: Pack and check the sandbox SDKs
+    if: vars.PUBLISH_SANDBOX_SDKS == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      # verify installs the packed files in a clean project and virtualenv
+      # and imports every package.
+      - name: Pack and verify
+        run: |
+          set -euo pipefail
+          python3 scripts/sandbox_sdk_pack.py check
+          python3 scripts/sandbox_sdk_pack.py pack --out "$RUNNER_TEMP/sandbox-sdk"
+          python3 scripts/sandbox_sdk_pack.py verify --out "$RUNNER_TEMP/sandbox-sdk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sandbox-sdk-packages
+          path: ${{ runner.temp }}/sandbox-sdk
+          if-no-files-found: error
+
+  publish-sandbox-npm:
+    name: Publish the sandbox SDKs to npm
+    needs: pack-sandbox-sdks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: gregale-npm-publish-sandbox-sdks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sandbox-sdk-packages
+          path: sandbox-sdk
+      # The E2B client goes first: the adapters depend on that version. A
+      # beta is `latest` too, so a plain npm install finds it.
+      - name: Publish what npm does not have
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error title=npm channel unavailable::Set NPM_TOKEN to publish the sandbox SDKs."
+            exit 1
+          fi
+          files="$(python3 scripts/sandbox_sdk_pack.py unpublished --out sandbox-sdk --kind npm)"
+          for file in $files; do
+            npm publish "./$file" --access public --tag latest
+          done
+
+  # One job and one GitHub environment per project: a PyPI pending publisher
+  # creates the one project it names, and PyPI tells five publishers of one
+  # workflow apart only by environment.
+  publish-sandbox-pypi:
+    name: Publish ${{ matrix.project }}
+    needs: pack-sandbox-sdks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: pypi-${{ matrix.project }}
+    permissions:
+      contents: read
+      id-token: write # trusted publishing and PyPI attestations
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [gregale-sandbox-e2b, openai-agents-gregale, langchain-gregale, acp-gregale, harbor-gregale, verifiers-gregale]
+    concurrency:
+      group: gregale-pypi-publish-${{ matrix.project }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sandbox-sdk-packages
+          path: sandbox-sdk
+      - name: Stage the wheel PyPI does not have
+        id: stage
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          mkdir dist-pypi
+          files="$(python3 scripts/sandbox_sdk_pack.py unpublished --out sandbox-sdk --kind python)"
+          for file in $files; do
+            case "$(basename "$file")" in
+              "${PROJECT//-/_}"-*) cp "$file" dist-pypi/; echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            esac
+          done
+      - name: Publish to PyPI
+        if: steps.stage.outputs.publish == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist-pypi/
+
   daemon-bundle:
     name: Build and sign canonical daemon bundle
     runs-on: ubuntu-22.04
-    # The builder-base publisher is a separate workflow and can use most of
-    # its 25-minute budget before the immutable tag is available. Leave room
-    # for that hand-off plus bundle creation and signing.
-    timeout-minutes: 45
+    # The images this bundle pins come from images.yml, a separate workflow.
+    # Behind a busy runner queue its builds can finish over an hour after this
+    # job starts (rc.423, 2026-12-26), so leave room for that wait
+    # (scripts/ci/wait_image_jobs.sh, 100 minutes for all images) plus about 25 minutes of
+    # bundle creation and signing.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -821,8 +1009,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
           IMAGE_NAME: ghcr.io/poyrazk/builder-base
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
         run: |
           set -euo pipefail
           # images.yml publishes an immutable sha-<commit> tag whenever the
@@ -864,56 +1050,15 @@ jobs:
           # The image publisher is a separate main-branch workflow. A tag
           # pushed immediately after a merge can therefore start this job
           # before images.yml has finished publishing its immutable tag. Wait
-          # for that exact source commit's successful publisher run instead of
-          # racing the registry and failing with MANIFEST_UNKNOWN. The run
-          # check also prevents us from consuming an image that was pushed
-          # before the publisher's guest-init verification failed.
+          # for that exact source commit's builder-base job instead of racing
+          # the registry and failing with MANIFEST_UNKNOWN. The job verifies
+          # guest-init and scans the image before it promotes the tag, so its
+          # success also means no unverified image is consumed.
+          scripts/ci/wait_image_jobs.sh "$BUILDER_SOURCE_SHA" "builder-base (linux/amd64 + linux/arm64)"
           MANIFEST_JSON=""
-          IMAGE_RUN_URL=""
-          IMAGE_RUN_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            IMAGE_RUNS="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$BUILDER_SOURCE_SHA" \
-              -f per_page=100 \
-              --jq '[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, url: .html_url}]')"
-            IMAGE_RUN_URL="$(jq -r --arg sha "$BUILDER_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha and .conclusion == "success")]
-              | sort_by(.databaseId) | last | .url // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$IMAGE_RUN_URL" ]]; then
-              echo "builder-base publisher succeeded: $IMAGE_RUN_URL"
-              IMAGE_RUN_SUCCEEDED=true
-              break
-            fi
-
-            LATEST_IMAGE_RUN="$(jq -c --arg sha "$BUILDER_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha)]
-              | sort_by(.databaseId) | last // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$LATEST_IMAGE_RUN" ]]; then
-              IMAGE_RUN_STATUS="$(jq -r '.status' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_URL="$(jq -r '.url' <<< "$LATEST_IMAGE_RUN")"
-              if [[ "$IMAGE_RUN_STATUS" == "completed" ]]; then
-                echo "::error::builder-base publisher for $BUILDER_SOURCE_SHA finished with $IMAGE_RUN_CONCLUSION: $IMAGE_RUN_URL" >&2
-                exit 1
-              fi
-              echo "waiting for builder-base publisher ($IMAGE_RUN_STATUS): $IMAGE_RUN_URL"
-            else
-              echo "waiting for images.yml publisher for builder-base source $BUILDER_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_RUN_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish builder-base source $BUILDER_SOURCE_SHA" >&2
-            exit 1
-          }
 
           # GHCR can take a few seconds to serve a manifest after the Actions
-          # run is complete, so retain a short registry retry as well.
+          # job is complete, so retain a short registry retry as well.
           for attempt in $(seq 1 12); do
             if MANIFEST_JSON="$(DOCKER_CONFIG="$CONFIG_DIR" crane manifest "$REF" 2>/tmp/crane-manifest-error)"; then
               break
@@ -952,8 +1097,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
           IMAGE_NAME: ghcr.io/poyrazk/agent-base
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
           CONFIG_DIR: ${{ runner.temp }}/crane-config
         run: |
           set -euo pipefail
@@ -969,56 +1112,9 @@ jobs:
           }
           REF="${IMAGE_NAME}:sha-${AGENT_SOURCE_SHA}"
 
-          # Wait for that commit's images.yml run, but judge only its
-          # agent-base job: it builds, scans, smokes, promotes and attests
-          # agent-base:sha-<commit>. The run's other bases must not hold
-          # every release on an unrelated failed image.
-          JOB_NAME="agent-base (linux/amd64)"
-          IMAGE_JOB_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            RUN_JSON="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$AGENT_SOURCE_SHA" \
-              -f per_page=100 \
-              | jq -c --arg sha "$AGENT_SOURCE_SHA" \
-                '[.workflow_runs[] | select(.head_sha == $sha)] | sort_by(.id) | last // empty | {id, status, url: .html_url}')"
-            if [[ -n "$RUN_JSON" ]]; then
-              RUN_ID="$(jq -r '.id' <<< "$RUN_JSON")"
-              RUN_STATUS="$(jq -r '.status' <<< "$RUN_JSON")"
-              RUN_URL="$(jq -r '.url' <<< "$RUN_JSON")"
-              JOB_JSON="$(gh api --paginate \
-                "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-                | jq -c --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | {status, conclusion, url: .html_url}' \
-                | tail -n 1)"
-              if [[ -n "$JOB_JSON" && "$(jq -r '.status' <<< "$JOB_JSON")" == completed ]]; then
-                JOB_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$JOB_JSON")"
-                JOB_URL="$(jq -r '.url' <<< "$JOB_JSON")"
-                if [[ "$JOB_CONCLUSION" == success ]]; then
-                  echo "agent-base publisher job succeeded: $JOB_URL"
-                  IMAGE_JOB_SUCCEEDED=true
-                  break
-                fi
-                echo "::error::agent-base publisher job for $AGENT_SOURCE_SHA finished with $JOB_CONCLUSION: $JOB_URL" >&2
-                exit 1
-              fi
-              if [[ -z "$JOB_JSON" && "$RUN_STATUS" == completed ]]; then
-                echo "::error::images.yml run $RUN_URL for $AGENT_SOURCE_SHA has no $JOB_NAME job" >&2
-                exit 1
-              fi
-              echo "waiting for $JOB_NAME in $RUN_URL ($RUN_STATUS)"
-            else
-              echo "waiting for images.yml publisher for agent-base source $AGENT_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_JOB_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish agent-base source $AGENT_SOURCE_SHA" >&2
-            exit 1
-          }
+          # Wait for that commit's agent-base job: it builds, scans, smokes,
+          # promotes and attests agent-base:sha-<commit>.
+          scripts/ci/wait_image_jobs.sh "$AGENT_SOURCE_SHA" "agent-base (linux/amd64)"
 
           MANIFEST_JSON=""
           for attempt in $(seq 1 12); do
@@ -1116,16 +1212,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_SHA: ${{ github.sha }}
-          IMAGE_WAIT_ATTEMPTS: "60"
-          IMAGE_WAIT_SECONDS: "30"
           CONFIG_DIR: ${{ runner.temp }}/crane-config
           OUT_DIR: ${{ runner.temp }}/gregale-release
         run: |
           set -euo pipefail
           mkdir -p "$OUT_DIR"
           # Runtime base images contain their Dockerfile layers, the shared
-          # rootfs skeleton and the profiling bootstraps. Runtime control-plane
-          # code is shipped in
+          # rootfs skeleton and the profiling and tracing bootstraps
+          # (scripts/ci/release_runtime_inputs_test.py compares this list with
+          # the Dockerfiles). Runtime control-plane code is shipped in
           # this signed daemon bundle, so a change under pkg/imaged,
           # pkg/builderd, or guest/runners must not force a release to wait for
           # eight byte-identical images to be republished. Select the newest
@@ -1139,8 +1234,10 @@ jobs:
             images/runner-python313.Dockerfile \
             images/runner-go124.Dockerfile \
             images/runner-go124-alpine.Dockerfile \
+            images/runner-python312-pip.txt \
             images/rootfs-skel \
             guest/profiling \
+            guest/tracing \
             images/Dockerfile.lock \
             scripts/ci/install-grype.sh \
             scripts/ci/update-grype-db.sh \
@@ -1152,48 +1249,6 @@ jobs:
             echo "::error::could not find a runtime-base source commit in release history" >&2
             exit 1
           }
-          IMAGE_RUN_URL=""
-          IMAGE_RUN_SUCCEEDED=false
-          for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
-            IMAGE_RUNS="$(gh api --method GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
-              -f branch=main \
-              -f event=push \
-              -f head_sha="$RUNTIME_SOURCE_SHA" \
-              -f per_page=100 \
-              --jq '[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, url: .html_url}]')"
-            IMAGE_RUN_URL="$(jq -r --arg sha "$RUNTIME_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha and .conclusion == "success")]
-              | sort_by(.databaseId) | last | .url // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$IMAGE_RUN_URL" ]]; then
-              IMAGE_RUN_SUCCEEDED=true
-              echo "runtime-base publisher succeeded: $IMAGE_RUN_URL"
-              break
-            fi
-            LATEST_IMAGE_RUN="$(jq -c --arg sha "$RUNTIME_SOURCE_SHA" '
-              [.[] | select(.headSha == $sha)]
-              | sort_by(.databaseId) | last // empty' <<< "$IMAGE_RUNS")"
-            if [[ -n "$LATEST_IMAGE_RUN" ]]; then
-              IMAGE_RUN_STATUS="$(jq -r '.status' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_CONCLUSION="$(jq -r '.conclusion // empty' <<< "$LATEST_IMAGE_RUN")"
-              IMAGE_RUN_URL="$(jq -r '.url' <<< "$LATEST_IMAGE_RUN")"
-              if [[ "$IMAGE_RUN_STATUS" == completed ]]; then
-                echo "::error::runtime-base publisher for $RUNTIME_SOURCE_SHA finished with $IMAGE_RUN_CONCLUSION: $IMAGE_RUN_URL" >&2
-                exit 1
-              fi
-              echo "waiting for runtime-base publisher ($IMAGE_RUN_STATUS): $IMAGE_RUN_URL"
-            else
-              echo "waiting for images.yml publisher for runtime source $RUNTIME_SOURCE_SHA"
-            fi
-            if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
-              sleep "$IMAGE_WAIT_SECONDS"
-            fi
-          done
-          [[ "$IMAGE_RUN_SUCCEEDED" == true ]] || {
-            echo "::error::timed out waiting for images.yml to publish runtime source $RUNTIME_SOURCE_SHA" >&2
-            exit 1
-          }
-
           declare -a RUNTIME_IMAGES=(
             "MINIMAL base-minimal"
             "DEBIAN_PARENT base-debian-parent"
@@ -1204,6 +1259,14 @@ jobs:
             "NODE24 runner-node24"
             "PYTHON313 runner-python313"
           )
+          # Each image's own images.yml job builds, scans, promotes and attests
+          # its sha-<commit> tag.
+          RUNTIME_JOBS=()
+          for item in "${RUNTIME_IMAGES[@]}"; do
+            RUNTIME_JOBS+=("${item#* } (linux/amd64)")
+          done
+          scripts/ci/wait_image_jobs.sh "$RUNTIME_SOURCE_SHA" "${RUNTIME_JOBS[@]}"
+
           : > "$OUT_DIR/runtime-bases.env"
           for item in "${RUNTIME_IMAGES[@]}"; do
             read -r key image <<< "$item"

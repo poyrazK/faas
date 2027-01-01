@@ -99,6 +99,12 @@ var toolCapability = map[string]string{
 	getPostgresBackupRefreshTool:             "native-postgres-operations",
 	"gregale_search_logs":                    "log-search",
 	"gregale_get_log_facets":                 "log-search",
+	aiGatewayTool:                            "ai-gateway",
+	aiComparisonTool:                         "ai-model-comparisons",
+	planAIComparisonTool:                     "ai-model-comparisons",
+	aiTaskCanariesTool:                       "ai-task-canaries",
+	planAITaskCanaryTool:                     "ai-task-canaries",
+	aiTaskStudiesTool:                        "ai-task-studies",
 	listIssuesTool:                           "issues",
 	getIssueTool:                             "issues",
 	"gregale_list_incidents":                 "incidents",
@@ -153,6 +159,7 @@ var capabilityParent = map[string]string{
 	"sandbox-named-volumes": sandboxCapability,
 	"agent-contexts":        sandboxCapability,
 	desktopRunsCapability:   sandboxCapability,
+	browserRunsCapability:   sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only

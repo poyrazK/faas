@@ -18,6 +18,9 @@ const (
 	aiDownModel  = "gpt-e2e-down"
 )
 
+// aiGeminiModel is the real model TestAIEvaluationRealProvider calls.
+const aiGeminiModel = "gemini-3.5-flash-lite"
+
 // aiStack is what the AI evaluation journeys build on: AI integrations whose
 // provider is a probe app (an OpenAI-compatible stand-in): the journey's own
 // app when it has one, the run's shared probe otherwise. They are priced
@@ -27,6 +30,7 @@ type aiStack struct {
 	tg           *target
 	key          string // an API key for the calls the CLI does not expose
 	provider     string // the stand-in's base URL, every integration's origin
+	gemini       string // a Gemini API key: integrations are the real provider's
 	app          string // "" for an account-level journey
 	appID        string
 	deployment   string // the app's live production deployment
@@ -41,6 +45,15 @@ type aiStack struct {
 func newAIStackWithApp(t *testing.T, tg *target, key, app string) *aiStack {
 	t.Helper()
 	return &aiStack{tg: tg, key: tg.scopedKey(t, key), app: tg.app(t, app)}
+}
+
+// name is the run's name for a resource of the stack: under its app's name
+// when it has one, since journeys that run at once share the account.
+func (a *aiStack) name(resource string) string {
+	if a.app != "" {
+		return a.app + "-" + resource
+	}
+	return a.tg.slug(resource)
 }
 
 // cleanup removes what the stack made, newest first.
@@ -71,19 +84,44 @@ func (a *aiStack) deployApp(t *testing.T) {
 	}
 }
 
-// integration makes one OpenAI integration on the stand-in with a throwaway
-// key the stand-in accepts, prices the stand-in's models at USD 10 in and 20
-// out per million tokens and, when the stack has an app, binds it to the app.
+// model is the model the stack's routes use.
+func (a *aiStack) model() string {
+	if a.gemini != "" {
+		return aiGeminiModel
+	}
+	return aiProbeModel
+}
+
+// integration makes one integration and, when the stack has an app, binds it
+// to the app. It is an OpenAI integration on the stand-in with a throwaway
+// key the stand-in accepts, its models priced at USD 10 in and 20 out per
+// million tokens; or, with a Gemini key, one on the real provider, priced at
+// USD 0.30 and 2.50.
 func (a *aiStack) integration(t *testing.T, name string) string {
 	t.Helper()
+	if a.gemini != "" {
+		return a.integrationOn(t, name, "gemini", "https://generativelanguage.googleapis.com", "/v1beta/models", a.gemini,
+			"model="+aiGeminiModel+",input=0.30,output=2.50")
+	}
 	if a.provider == "" {
 		_, a.provider = a.tg.sharedProbe(t)
 	}
+	key := "sk-e2e-" + randomHex(t, 24)
+	a.tg.addSensitive(key)
+	var prices []string
+	for _, model := range []string{aiProbeModel, aiWorseModel, aiDownModel} {
+		prices = append(prices, "model="+model+",input=10,output=20")
+	}
+	return a.integrationOn(t, name, "openai", a.provider, "/v1/chat/completions", key, prices...)
+}
+
+func (a *aiStack) integrationOn(t *testing.T, name, provider, origin, path, key string, prices ...string) string {
+	t.Helper()
 	r := a.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name":                  a.tg.slug(name),
-		"origin":                a.provider,
+		"name":                  a.name(name),
+		"origin":                origin,
 		"allowed_methods":       []string{"POST"},
-		"allowed_path_prefixes": []string{"/v1/chat/completions"},
+		"allowed_path_prefixes": []string{path},
 	}, a.key)
 	if r.status != http.StatusCreated {
 		t.Fatalf("POST /v1/outbound/integrations: %s", r)
@@ -95,20 +133,14 @@ func (a *aiStack) integration(t *testing.T, name string) string {
 	// Recorded before the calls that can still fail, so cleanup removes it.
 	a.integrations = append(a.integrations, id)
 	if r := a.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/ai",
-		map[string]any{"ai_provider": "openai"}, a.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
+		map[string]any{"ai_provider": provider}, a.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("PUT ai policy: %s", r)
 	}
-	key := "sk-e2e-" + randomHex(t, 24)
-	a.tg.addSensitive(key)
 	if r := a.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/credential",
 		map[string]any{"authorization": "Bearer " + key}, a.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("PUT credential: %s", r)
 	}
-	prices := []string{"ai", "prices", "set", id}
-	for _, model := range []string{aiProbeModel, aiWorseModel, aiDownModel} {
-		prices = append(prices, "--price", "model="+model+",input=10,output=20")
-	}
-	a.tg.ok(t, time.Minute, prices...)
+	a.price(t, id, prices...)
 	if a.app != "" {
 		if r := a.tg.apiCall(http.MethodPut, "/v1/apps/"+a.app+"/outbound-bindings/"+id, nil, a.key); r.status != http.StatusOK && r.status != http.StatusCreated {
 			t.Fatalf("bind integration to %s: %s", a.app, r)
@@ -117,13 +149,23 @@ func (a *aiStack) integration(t *testing.T, name string) string {
 	return id
 }
 
+// price replaces an integration's price list.
+func (a *aiStack) price(t *testing.T, integration string, prices ...string) {
+	t.Helper()
+	args := []string{"ai", "prices", "set", integration}
+	for _, price := range prices {
+		args = append(args, "--price", price)
+	}
+	a.tg.ok(t, time.Minute, args...)
+}
+
 // route makes an ordered OpenAI-format route over the integrations in
-// order, each pinned to the stand-in's usual model.
+// order, each pinned to the stack's usual model.
 func (a *aiStack) route(t *testing.T, name string, integrations ...string) string {
 	t.Helper()
 	targets := make([]string, len(integrations))
 	for i, id := range integrations {
-		targets[i] = id + ":" + aiProbeModel
+		targets[i] = id + ":" + a.model()
 	}
 	return a.routeTo(t, name, targets...)
 }
@@ -131,7 +173,7 @@ func (a *aiStack) route(t *testing.T, name string, integrations ...string) strin
 // routeTo is route over "<integration>:<model>" targets.
 func (a *aiStack) routeTo(t *testing.T, name string, targets ...string) string {
 	t.Helper()
-	args := []string{"ai", "routes", "create", "--name", a.tg.slug(name), "--format", "openai"}
+	args := []string{"ai", "routes", "create", "--name", a.name(name), "--format", "openai"}
 	for _, target := range targets {
 		args = append(args, "--target", target)
 	}
@@ -160,7 +202,7 @@ func (a *aiStack) publicHost(t *testing.T) {
 func (a *aiStack) accessToken(t *testing.T) string {
 	t.Helper()
 	doc := object(t, a.tg.ok(t, time.Minute, "ai", "tokens", "create", "--app", a.app,
-		"--name", a.tg.slug("tok"), "--expires-in-hours", "1").stdout)
+		"--name", a.name("tok"), "--expires-in-hours", "1").stdout)
 	token := str(doc, "token")
 	a.tokenID = str(doc, "access_token.id")
 	if token == "" || a.tokenID == "" {

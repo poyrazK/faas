@@ -36,7 +36,8 @@ schedd commits normalized whole-app targets with a monotonically increasing
 revision in `app_egress_circuits` before fanout. Enabled vmmd nodes perform a
 read of that schedd-owned policy before network readiness, including new
 placement and process restart. This adds a bounded database dependency to new
-VM boot (not the request picker): source failure refuses that boot. Delayed
+VM boot (not the request picker): source failure refuses that boot
+  (replaced by ADR-20261226140000: the guest boots with the remembered set). Delayed
 revision pushes reapply the newer remembered policy. vmmd never writes the
 desired table. Opt-out removals and unchanged open policies are retried each
 tick; a stored empty policy remains a reconciliation subject after restart.

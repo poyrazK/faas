@@ -48,14 +48,14 @@ func renderDeploymentProgress(w io.Writer, d api.DeploymentResponse, previous *d
 	}
 	state := nonEmptyProgressState(d.RolloutState, d.Status)
 	if d.RolloutState == rolloutStateAborted && d.RolloutAbortedReason != "" {
-		line := fmt.Sprintf("Rollout: %d%% traffic · step %d/%d · %s · %s", d.TrafficPercent, step, d.CanaryTotalSteps, state, d.RolloutAbortedReason)
+		line := fmt.Sprintf("Rollout: %s · step %d/%d · %s · %s", rolloutPosition(d), step, d.CanaryTotalSteps, state, d.RolloutAbortedReason)
 		if why := rolloutDecisionOfKind(d, api.RolloutDecisionAbort); why != "" {
 			line += " · " + why
 		}
 		_, _ = fmt.Fprintln(w, line)
 		return &current
 	}
-	line := fmt.Sprintf("Rollout: %d%% traffic · step %d/%d · %s", d.TrafficPercent, step, d.CanaryTotalSteps, state)
+	line := fmt.Sprintf("Rollout: %s · step %d/%d · %s", rolloutPosition(d), step, d.CanaryTotalSteps, state)
 	if previous != nil && current.decision != previous.decision {
 		if why := rolloutDecisionOfKind(d, api.RolloutDecisionAdvance); why != "" {
 			line += " · " + why
@@ -101,13 +101,13 @@ func (n *rolloutHeldNotice) maybeWarn(w io.Writer, d api.DeploymentResponse, now
 		key := fmt.Sprintf("%d/%s", d.CanaryStep, d.RolloutHold.Rule)
 		if key != n.held {
 			n.held, n.notified = key, true
-			_, _ = fmt.Fprintf(w, "Rollout held at %d%% traffic (step %d/%d): %s\n",
-				d.TrafficPercent, d.CanaryStep+1, d.CanaryTotalSteps, strings.ReplaceAll(describeRolloutDecision(d.RolloutHold), "<deployment>", d.ID))
+			_, _ = fmt.Fprintf(w, "Rollout held at %s (step %d/%d): %s\n",
+				rolloutPosition(d), d.CanaryStep+1, d.CanaryTotalSteps, strings.ReplaceAll(describeRolloutHold(d), "<deployment>", d.ID))
 		}
 		return
 	}
 	held := now.Sub(*d.CanaryStepStartedAt)
-	if n.notified || held < rolloutHeldNoticeAfter {
+	if n.notified || held < rolloutHeldNoticeAfter || inCanaryAudienceStage(d) {
 		return
 	}
 	n.notified = true

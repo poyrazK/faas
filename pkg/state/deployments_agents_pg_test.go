@@ -1,6 +1,6 @@
 //go:build !no_pg
 
-// adr: 20261223120000
+// adr: 20261223120000, 20261229103500
 package state_test
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// A deployment records the agent versions it is created with; one whose
+// A deployment records the agent and team versions it is created with; one whose
 // manifest was not read carries the released pins; a retry keeps the failed
 // row's, whatever was released since.
 func TestDeploymentsAgentPins(t *testing.T) {
@@ -28,7 +28,7 @@ func TestDeploymentsAgentPins(t *testing.T) {
 	create := func(pins json.RawMessage) string {
 		t.Helper()
 		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending,
-			SourcePath: "/spool/x.tar.gz", AgentVersions: pins})
+			SourcePath: "/spool/x.tar.gz", AgentVersions: pins, AgentTeams: pins})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestDeploymentsAgentPins(t *testing.T) {
 	check := func(what, id, want string) {
 		t.Helper()
 		var got string
-		if err := owner.QueryRow(ctx, `select agents::text from deployments where id = $1`, id).Scan(&got); err != nil {
+		if err := owner.QueryRow(ctx, `select agents::text || coalesce(nullif(agent_teams, agents)::text, '') from deployments where id = $1`, id).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if got != want {

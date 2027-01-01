@@ -1,6 +1,7 @@
 package clientlimit
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"net/netip"
@@ -120,4 +121,119 @@ func (c *slowConn) Write(p []byte) (int, error) {
 	}
 	c.writes++
 	return c.Conn.Write(p)
+}
+
+// adr: 1736 amendment 2026-12-29 — a hand-off's old generation stops
+// accepting while clients are still connecting. Drain refuses new
+// connections, and the handshakes in progress finish and reach Accept.
+func TestHandshakeGateDrainFinishesHandshakesInProgress(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := NewHandshakeGate(t.Context(), tls.NewListener(inner, testServerTLS(t)), 8, 5*time.Second, func(string) {}, func(net.Addr, error) {})
+	conns := acceptAll(t, gate)
+	addr := inner.Addr().String()
+	connecting, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connecting.Close()
+	waitSlots(t, gate, 1)
+
+	drained := make(chan error, 1)
+	go func() { drained <- gate.Drain(t.Context()) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		late, err := net.Dial("tcp", addr)
+		if err != nil {
+			break
+		}
+		_ = late.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("the gate still accepts while it drains")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-drained:
+		t.Fatalf("Drain returned (%v) while a handshake was in progress", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	client := tls.Client(connecting, &tls.Config{InsecureSkipVerify: true, ServerName: "shop.gregale.dev"}) //nolint:gosec // the test's own self-signed server
+	if err := client.HandshakeContext(t.Context()); err != nil {
+		t.Fatalf("a handshake in progress was cut off: %v", err)
+	}
+	if err := <-drained; err != nil {
+		t.Fatalf("Drain: %v", err)
+	}
+	select {
+	case <-conns:
+	default:
+		t.Fatal("Drain returned before the last connection was taken over")
+	}
+}
+
+// Drain never waits for longer than one handshake may take: not for a gate
+// nothing serves, a caller that stopped accepting, or a stopping daemon.
+func TestHandshakeGateDrainIsBounded(t *testing.T) {
+	newGate := func(t *testing.T, ctx context.Context, timeout time.Duration) (*HandshakeGate, string) {
+		inner, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate := NewHandshakeGate(ctx, tls.NewListener(inner, testServerTLS(t)), 8, timeout, func(string) {}, func(net.Addr, error) {})
+		t.Cleanup(func() { _ = gate.Close() })
+		return gate, inner.Addr().String()
+	}
+	drainWithin := func(t *testing.T, gate *HandshakeGate, bound time.Duration) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			_ = gate.Drain(context.Background())
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(bound):
+			t.Fatalf("Drain still waits after %v", bound)
+		}
+	}
+	dial := func(t *testing.T, addr string) {
+		t.Helper()
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+	}
+
+	t.Run("never served", func(t *testing.T) {
+		gate, _ := newGate(t, t.Context(), time.Minute)
+		drainWithin(t, gate, 5*time.Second)
+	})
+	t.Run("caller stopped accepting", func(t *testing.T) {
+		gate, addr := newGate(t, t.Context(), 100*time.Millisecond)
+		dial(t, addr)
+		go func() { _, _ = gate.Accept() }()
+		waitSlots(t, gate, 1)
+		// The silent client's handshake times out. The next client's connection
+		// is the one Accept returns or waits for a call that never comes.
+		waitSlots(t, gate, 0)
+		c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: "shop.gregale.dev"}) //nolint:gosec // the test's own self-signed server
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		drainWithin(t, gate, 5*time.Second)
+	})
+	t.Run("stopping daemon", func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		gate, addr := newGate(t, ctx, time.Minute)
+		acceptAll(t, gate)
+		dial(t, addr)
+		waitSlots(t, gate, 1)
+		stop()
+		drainWithin(t, gate, 5*time.Second)
+	})
 }

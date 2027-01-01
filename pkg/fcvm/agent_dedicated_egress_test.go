@@ -7,9 +7,11 @@ package fcvm
 // boot rather than send the session out from a shared address.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +183,53 @@ func TestDedicatedEgressConfigAndCleanup(t *testing.T) {
 		"7: agwup-g    inet 198.51.100.9/32 scope global agwup-g\n")
 	if got := labeledHostAddrs(out, "agwup-g:sd"); len(got) != 1 || got[0] != testDedicated {
 		t.Fatalf("labeled = %v", got)
+	}
+}
+
+// adr: 20261230090000 — the host's route comes first, so a proxy that can bind
+// a sandbox's edge address also gets its answers back.
+func TestAgentEdgeSourcesAreRouted(t *testing.T) {
+	m, runner, _ := dedicatedTestManager(t)
+	if err := m.SyncAgentEdgeSources(t.Context()); err != nil || len(runner.commands) != 0 {
+		t.Fatalf("without a range: %v, ran %v", err, runner.commands)
+	}
+	m.agentEgress.cfg.Dedicated.EdgeSources = netip.MustParsePrefix("10.79.248.0/22")
+	if err := m.SyncAgentEdgeSources(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	for _, argv := range runner.commands {
+		ran = append(ran, strings.Join(argv, " "))
+	}
+	host := slices.Index(ran, "ip route replace 10.79.248.0/22 via 10.79.255.6 dev agwup-h")
+	ns := slices.Index(ran, "ip -n faas-agentgw route replace local 10.79.248.0/22 dev lo")
+	if host < 0 || ns < host {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+// A sync that waited for another one must not remove the address a session
+// took meanwhile.
+func TestDedicatedEgressSyncReadsCurrentSessions(t *testing.T) {
+	m, runner, _ := dedicatedTestManager(t)
+	s := &m.agentEgress
+	s.dedicatedMu.Lock() // another session's sync is running.
+	synced := make(chan error, 1)
+	go func() { synced <- m.syncAgentDedicatedEgress(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	m.mu.Lock()
+	addr, ok := s.allocateLocked("vm-9")
+	s.dedicated[addr] = testDedicated
+	m.mu.Unlock()
+	s.dedicatedInstalled = map[netip.Addr]bool{testDedicated: true}
+	s.dedicatedMu.Unlock()
+	if err := <-synced; err != nil || !ok {
+		t.Fatalf("sync: %v, allocated %v", err, ok)
+	}
+	if runner.ran("ip route del 203.0.113.40/32") {
+		t.Fatal("a waiting sync removed a live session's address")
+	}
+	if script := string(runner.input); !strings.Contains(script, ": 203.0.113.40 }") {
+		t.Fatalf("table lost the session = %s", script)
 	}
 }

@@ -8,6 +8,8 @@
 // placeholder back in response headers that echo the value, refuse a
 // request whose Host is not the connection's, and log the connection as
 // brokered with its swap count.
+// adr: 20261224200000 §3 — rules on a host without a credential let the
+// requests they name through and answer any other with a 403.
 package agentproxy_test
 
 import (
@@ -28,11 +30,19 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
 	brokerUpstreamIP = "45.0.0.11"
 	brokerHost       = "api.broker.test"
+	rulesOpenHost    = "rules.broker.test"
+	rulesShutHost    = "shut.broker.test"
+	npmHost          = "npm.broker.test"
+	modelHost        = "model.broker.test"
+	forwardedHost    = "orders.broker.test"
+	edgeAppHost      = "app.edge.test"
+	forwardHost      = "hook.example.com" // a forward takes public names only; the test resolves it
 	brokerValue      = "ghp_metalRealSecret42"
 	brokerPH         = "gregale_ph_metalbrokerabcdefghijklmnopqrstu"
 )
@@ -125,7 +135,7 @@ func brokerUpstreamCert(t *testing.T, dir string) (caFile, leafFile, keyFile str
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost},
+	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: brokerHost}, DNSNames: []string{brokerHost, rulesOpenHost, rulesShutHost, npmHost, modelHost, forwardedHost, forwardHost, edgeAppHost},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, &leafKey.PublicKey, caKey)
@@ -146,17 +156,19 @@ func brokerUpstreamCert(t *testing.T, dir string) (caFile, leafFile, keyFile str
 	return caFile, leafFile, keyFile
 }
 
-func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
-	gwRequire(t)
-	certDir := t.TempDir()
-	upstreamCA, leaf, key := brokerUpstreamCert(t, certDir)
-	// agentproxyd verifies brokered upstreams against the system roots,
-	// which Go reads from SSL_CERT_FILE; the child inherits it.
-	t.Setenv("SSL_CERT_FILE", upstreamCA)
-	g := newGatewayTopo(t)
-
+// startBrokerUpstream serves script on brokerUpstreamIP until the test ends.
+func (g *gwTopo) startBrokerUpstream(script, leaf, key string) {
+	t := g.t
+	t.Helper()
 	gwRun(t, "ip", "-n", g.inet, "addr", "add", brokerUpstreamIP+"/24", "dev", "eth0")
-	up := exec.Command("ip", "netns", "exec", g.inet, "python3", g.script("upstream.py", brokerUpstream), brokerUpstreamIP, leaf, key)
+	g.serveTLS(g.inet, brokerUpstreamIP, script, leaf, key)
+}
+
+// serveTLS runs script in ns on addr until the test ends.
+func (g *gwTopo) serveTLS(ns, addr, script, leaf, key string) {
+	t := g.t
+	t.Helper()
+	up := exec.Command("ip", "netns", "exec", ns, "python3", g.script("upstream.py", script), addr, leaf, key)
 	upOut, err := up.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -169,8 +181,20 @@ func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
 	if line, _ := bufio.NewReader(upOut).ReadString('\n'); strings.TrimSpace(line) != "ready" {
 		t.Fatalf("upstream did not start: %q", line)
 	}
+}
 
-	caPEM, caKeyPEM, err := agentproxy.NewSessionCA(gwSandbox, []string{brokerHost}, time.Now(), time.Hour)
+func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
+	gwRequire(t)
+	certDir := t.TempDir()
+	upstreamCA, leaf, key := brokerUpstreamCert(t, certDir)
+	// agentproxyd verifies brokered upstreams against the system roots,
+	// which Go reads from SSL_CERT_FILE; the child inherits it.
+	t.Setenv("SSL_CERT_FILE", upstreamCA)
+	g := newGatewayTopo(t)
+
+	g.startBrokerUpstream(brokerUpstream, leaf, key)
+
+	caPEM, caKeyPEM, err := agentproxy.NewSessionCA(gwSandbox, []string{brokerHost, rulesOpenHost, rulesShutHost}, time.Now(), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,15 +202,22 @@ func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
 	if err := os.WriteFile(sessionCA, []byte(caPEM), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	rules := func(host, method, ph string) agentproxy.BrokerCredential {
+		return agentproxy.BrokerCredential{Placeholder: ph, Name: "rules", Use: api.SandboxCredentialUseRules, Hosts: []string{host},
+			Allow: []api.SandboxCredentialRule{{Methods: []string{method}, Paths: []string{"/v1/**"}}}}
+	}
 	body, err := json.Marshal(agentproxy.RegistrationRequest{AccountID: gwAccount, SandboxID: gwSandbox,
 		Broker: &agentproxy.BrokerSpec{CACertPEM: caPEM, CAKeyPEM: caKeyPEM, Credentials: []agentproxy.BrokerCredential{
+			agentproxy.RequestRulesMarker(),
+			rules(rulesOpenHost, "GET", "gregale_ph_metalrulesaabcdefghijklmnopqrstu"),
+			rules(rulesShutHost, "POST", "gregale_ph_metalrulesbabcdefghijklmnopqrstu"),
 			{Placeholder: brokerPH, Value: brokerValue, Hosts: []string{brokerHost}, Headers: []string{"x-api-key"}, Query: []string{"key"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	url := "http://" + g.gwAddr.String() + ":15081/v1/registrations/" + g.agentIP.String()
 	got := strings.TrimSpace(g.in(g.node, "python3", g.script("register_broker.py", brokerRegister), url, g.script("broker.json", string(body))))
-	if !strings.HasPrefix(got, "200 ") || !strings.Contains(got, `"brokered":1`) {
+	if !strings.HasPrefix(got, "200 ") || !strings.Contains(got, `"brokered":3`) {
 		t.Fatalf("broker registration = %q", got)
 	}
 	if strings.Contains(got, brokerValue) || strings.Contains(got, "PRIVATE KEY") {
@@ -252,6 +283,18 @@ func TestMetalAgentEgressGatewayBrokersCredentials(t *testing.T) {
 	}
 	if brokered[0]["swaps"] != float64(3) || brokered[1]["swaps"] != float64(0) {
 		t.Errorf("swaps = %v and %v, want 3 then 0", brokered[0]["swaps"], brokered[1]["swaps"])
+	}
+	// Rules on hosts without a credential: one takes the client's GET, the
+	// other only POST. Neither has the credential's value swapped in.
+	ruled := func(host string) string {
+		t.Helper()
+		return g.in(g.vm1, "python3", g.script("rules_client.py", brokerClient), brokerUpstreamIP, host, sessionCA, host, brokerPH)
+	}
+	if got := ruled(rulesOpenHost); !strings.HasPrefix(got, "HTTP/1.1 200") || !strings.Contains(got, rulesOpenHost) || strings.Contains(got, brokerValue) {
+		t.Errorf("a request the host's rules allow:\n%s", got)
+	}
+	if got := ruled(rulesShutHost); !strings.HasPrefix(got, "HTTP/1.1 403") || !strings.Contains(got, agentproxy.CodeRequestNotAllowed) {
+		t.Errorf("a request the host's rules do not allow:\n%s", got)
 	}
 	if strings.Contains(g.read(g.proxyLog), brokerValue) {
 		t.Error("agentproxyd logged the credential value")

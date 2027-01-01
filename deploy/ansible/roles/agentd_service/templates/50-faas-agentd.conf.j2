@@ -7,6 +7,15 @@ Environment=FAAS_AGENTD_CHECKOUTS={{ '1' if faas_agentd_checkouts | bool else '0
 Environment=FAAS_AGENTD_OUTPUT_FILES={{ '1' if faas_agentd_output_files | bool else '0' }}
 Environment=FAAS_AGENTD_DELIVERIES={{ '1' if faas_agentd_deliveries | bool else '0' }}
 Environment=FAAS_AGENTD_APPROVAL_DEADLINE_CREDIT={{ '1' if faas_agentd_approval_deadline_credit | bool else '0' }}
+Environment=FAAS_AGENTD_PARTIAL_OUTPUTS={{ '1' if faas_agentd_partial_outputs | bool else '0' }}
+Environment=FAAS_AGENTD_MEMORY={{ '1' if faas_agent_memory | default(false) | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_RESULTS={{ '1' if faas_agentd_run_results | bool else '0' }}
+Environment=FAAS_AGENTD_OUTCOME_CHECKS={{ '1' if faas_agentd_outcome_checks | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_HANDOVER={{ '1' if faas_agentd_run_handover | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_RESTARTS={{ '1' if faas_agentd_run_restarts | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_WORKSPACES={{ '1' if faas_agentd_run_workspaces | bool else '0' }}
+Environment=FAAS_AGENTD_SAVE_SINCE_CHECKOUT={{ '1' if faas_agentd_save_since_checkout | bool else '0' }}
+Environment=FAAS_AGENTD_RUN_CHECKPOINTS={{ '1' if faas_agentd_run_checkpoints | bool else '0' }}
 {% if faas_agentd_s3_endpoint %}
 Environment=FAAS_AGENTD_S3_ENDPOINT={{ faas_agentd_s3_endpoint }}
 {% endif %}
@@ -16,6 +25,10 @@ Environment=FAAS_AGENTD_SANDBOXES={{ '1' if faas_agentd_sandboxes | bool else '0
 Environment=FAAS_AGENTD_SANDBOX_CONCURRENCY={{ faas_agentd_sandbox_concurrency }}
 {% endif %}
 Environment=FAAS_AGENTD_SANDBOX_WORKSPACES={{ '1' if faas_agentd_sandbox_workspaces | bool else '0' }}
+# ADR-20261227150000: unused volume chunks deleted, and how often a volume
+# being written is backed up (empty: every 600 s; less needs the former).
+Environment=FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC={{ '1' if faas_agentd_sandbox_volume_chunk_gc | bool else '0' }}
+Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
 # ADR-20261215080439 §10: hosted computer-use runs' tool calls and help waits
 # (group_vars/control_plane/sandbox_presets.yml), on before apid's routes.
 # Runs ask a person through request_help, which agentd sends itself, so they
@@ -27,6 +40,15 @@ Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS={{ '1' if ((faas_environment |
 # Amendment 5: a wait between those actions is a step of the group, only
 # while grouping above is on.
 Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_run_steps | default(false) | bool) and (faas_sandbox_desktop_run_wait_steps | default(false) | bool)) else '0' }}
+# Amendment 11: the wait right before the screenshot ends once the screen is
+# quiet, only while waits are steps above.
+Environment=FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_run_steps | default(false) | bool) and (faas_sandbox_desktop_run_wait_steps | default(false) | bool) and (faas_sandbox_desktop_run_quiet_waits | default(false) | bool)) else '0' }}
+# ADR-20261223230500 §9: the same for hosted runs on browser sessions
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_AGENTD_SANDBOX_BROWSER_RUNS={{ '1' if ((faas_environment | default('')) == 'production' and (faas_sandbox_browser_help | default(false) | bool) and (faas_sandbox_browser_run_workers | default(false) | bool)) else '0' }}
+# ADR-20261228185458: web-mode sessions' traffic log
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_TRAFFIC_LOG={{ '1' if (faas_sandbox_traffic_log | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_EPHEMERAL_DETACH={{ '1' if faas_agentd_sandbox_ephemeral_detach | bool else '0' }}
 {% if faas_agentd_schedd_target %}
 Environment=FAAS_AGENTD_SCHEDD_TARGET={{ faas_agentd_schedd_target }}

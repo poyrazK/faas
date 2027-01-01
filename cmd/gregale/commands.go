@@ -739,6 +739,12 @@ func isTransportError(err error) bool {
 	if errors.As(err, &pathErr) || errors.As(err, &linkErr) {
 		return false
 	}
+	// So does a malformed address or CIDR that a flag carried (prod hunt r150).
+	var parseErr *net.ParseError
+	var addrErr *net.AddrError
+	if errors.As(err, &parseErr) || errors.As(err, &addrErr) {
+		return false
+	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {
 		return true
@@ -882,6 +888,9 @@ func renderAPIError(w io.Writer, e *APIError) {
 		_, _ = fmt.Fprintf(w, "  Checkout: %s\n", p.CheckoutURL)
 	} else if p.BillingPortalURL != "" {
 		_, _ = fmt.Fprintf(w, "  Billing portal: %s\n", p.BillingPortalURL)
+	}
+	if up := p.PlanUpgrade; up != nil {
+		_, _ = fmt.Fprintf(w, "  Upgrade: the %s plan allows this, %s a month before tax: %s\n", up.Plan, api.FormatBillingCents(up.MonthlyPriceCents), planUpgradeCommand(up))
 	}
 	// An agent key's request that needs a person's approval names the page
 	// where they decide it (ADR-20261104140058 §6).

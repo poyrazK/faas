@@ -66,3 +66,21 @@
 1. Definitions: `synthetic_checks`, CRUD API, `gregale synthetics` CLI.
 2. meterd runner and `synthetic_check_runs`; results in the API and CLI.
 3. Alerts on checks, dashboard panel, docs.
+
+## Amendment 2026-12-24: probes always reach the app
+
+The gateway answers an app's health path, and a parked app's `HEAD /`, itself.
+A check on either was told "healthy" without the app running: on production a
+check on `/healthz` passed 655 times in 7 days for an app whose last instance
+started 25 days earlier. That is the "not waking parked apps" alternative this
+ADR rejects.
+
+- A request with the synthetic probe cookie is never answered from the edge
+  health path or a parked `HEAD /`. The cookie is not a credential: it sends
+  the request to the app as any other path does, after every access gate and
+  the declared-route gate. Other clients keep the edge answers.
+- A check starts up to 15 s before its interval ends. A probe starts just
+  after the pass that found it due, so each run missed the pass one interval
+  later and slipped 30 s: 5-minute checks ran every 330 s.
+- Consequence: a check on the health path now wakes a parked app, and that
+  running time is billed, as the cost table already says.

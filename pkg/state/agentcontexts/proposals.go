@@ -28,6 +28,8 @@ var (
 	// ErrProposalStale means the package's live version moved after the
 	// proposal was drafted from it; promoting would drop those changes.
 	ErrProposalStale = errors.New("agentcontexts: the live version changed since the proposal was drafted")
+	// ErrNoGitSource means the package follows no branch.
+	ErrNoGitSource = errors.New("agentcontexts: the package follows no branch")
 	// ErrDraftWithUnavailable means draft_with names no AI integration of
 	// the account.
 	ErrDraftWithUnavailable = errors.New("agentcontexts: draft_with is not an AI integration of the account")
@@ -144,6 +146,9 @@ func proposalView(p sqlc.AgentContextProposal, name string) api.AgentContextProp
 	if p.DraftWith.Valid {
 		out.DraftWith = idString(p.DraftWith)
 	}
+	if p.PullRequestNumber > 0 {
+		out.PullRequest = &api.AgentContextPullRequest{Number: p.PullRequestNumber, URL: p.PullRequestUrl}
+	}
 	// drafted is internal: the diff is in and apid is applying it.
 	if out.Status == "drafted" {
 		out.Status = api.AgentContextProposalDrafting
@@ -236,6 +241,52 @@ func (s *Store) DiscardProposal(ctx context.Context, accountID, name, proposalID
 	row, err = s.q.SetProposalStatus(ctx, s.pool, sqlc.SetProposalStatusParams{ID: row.ID, Status: api.AgentContextProposalDiscarded,
 		ErrorCode: row.ErrorCode})
 	return proposalView(row, name), err
+}
+
+// ProposalEdit is what a proposal's pull request is made from: the branch
+// the package follows, and every file of the base and draft versions.
+type ProposalEdit struct {
+	Proposal    api.AgentContextProposal
+	Source      api.AgentContextGitSource
+	Base, Draft map[string][]byte
+}
+
+// ProposalEdit reads a ready or promoted proposal for a pull request. A
+// promoted one is not in the repository yet either.
+func (s *Store) ProposalEdit(ctx context.Context, accountID, name, proposalID string) (ProposalEdit, error) {
+	row, _, err := s.proposal(ctx, accountID, name, proposalID)
+	if err != nil {
+		return ProposalEdit{}, err
+	}
+	if row.Status != api.AgentContextProposalReady && row.Status != api.AgentContextProposalPromoted || !row.Version.Valid {
+		return ProposalEdit{}, ErrProposalState
+	}
+	out := ProposalEdit{Proposal: proposalView(row, name)}
+	if out.Proposal.PullRequest != nil {
+		return out, nil
+	}
+	if out.Source, err = s.GitSource(ctx, accountID, name); errors.Is(err, ErrNotFound) {
+		return ProposalEdit{}, ErrNoGitSource
+	} else if err != nil {
+		return ProposalEdit{}, err
+	}
+	if out.Base, _, err = s.versionFiles(ctx, row.PackageID, int(row.BaseVersion)); err == nil {
+		out.Draft, _, err = s.versionFiles(ctx, row.PackageID, int(row.Version.Int32))
+	}
+	if errors.Is(err, ErrNotFound) {
+		return ProposalEdit{}, ErrProposalStale // Pruning removed a version.
+	}
+	return out, err
+}
+
+// SetProposalPullRequest records the pull request opened for a proposal.
+func (s *Store) SetProposalPullRequest(ctx context.Context, accountID, name, proposalID string, pr api.AgentContextPullRequest) (api.AgentContextProposal, error) {
+	row, _, err := s.proposal(ctx, accountID, name, proposalID)
+	if err != nil {
+		return api.AgentContextProposal{}, err
+	}
+	row, err = s.q.SetProposalPullRequest(ctx, s.pool, sqlc.SetProposalPullRequestParams{ID: row.ID, PullRequestNumber: pr.Number, PullRequestUrl: pr.URL})
+	return proposalView(row, name), notFound(err)
 }
 
 // MaterializeDrafts applies up to limit drafted diffs (outboundd's

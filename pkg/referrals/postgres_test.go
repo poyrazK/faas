@@ -19,7 +19,7 @@ func fixture(t *testing.T) (*pgxpool.Pool, *referrals.PostgresStore, string, str
 	ctx := t.Context()
 	_, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY,email text NOT NULL,plan text NOT NULL DEFAULT 'free',status text NOT NULL DEFAULT 'active',email_verified_at timestamptz DEFAULT now());
 CREATE TABLE apps(id uuid PRIMARY KEY,account_id uuid NOT NULL);
-CREATE TABLE invoices(id uuid PRIMARY KEY,account_id uuid NOT NULL,status text NOT NULL,currency text NOT NULL,amount_paid_cents bigint NOT NULL,subtotal_cents bigint NOT NULL,tax_cents bigint NOT NULL,amount_refunded_cents bigint NOT NULL DEFAULT 0,amount_refund_pending_cents bigint NOT NULL DEFAULT 0,created_at timestamptz NOT NULL DEFAULT now());`)
+CREATE TABLE invoices(id uuid PRIMARY KEY,account_id uuid NOT NULL,status text NOT NULL,currency text NOT NULL,amount_paid_cents bigint NOT NULL,subtotal_cents bigint NOT NULL,tax_cents bigint NOT NULL,amount_refunded_cents bigint NOT NULL DEFAULT 0,amount_refund_pending_cents bigint NOT NULL DEFAULT 0,details jsonb NOT NULL DEFAULT '{}',created_at timestamptz NOT NULL DEFAULT now());`)
 	if err != nil {
 		t.Fatal(err)
 	}

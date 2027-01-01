@@ -40,6 +40,23 @@ func validPaymentFrames(a *agentstore.SandboxAdmission, allow bool) *api.Problem
 	return nil
 }
 
+// validSignedRequests records a browser session's signed_requests
+// (ADR-20261226130000): its requests carry Gregale's signature.
+func (h *Handler) validSignedRequests(plan api.Plan, a *agentstore.SandboxAdmission, signed bool) *api.Problem {
+	switch {
+	case !signed:
+		return nil
+	case !a.Browser || a.DesktopResolution != "" || a.Preset == api.SandboxPresetDesktop:
+		return api.ErrValidation("signed_requests goes with browser: true")
+	case !h.BrowserSigning:
+		return api.ErrSandboxBrowserSigningUnavailable()
+	case !api.SandboxBrowserSignedRequests[plan.PlanIndex()]:
+		return api.ErrAgentLimit(plan, "SandboxBrowserSignedRequests", 0, 1)
+	}
+	a.SignedRequests = true
+	return nil
+}
+
 // captureActionArgs records a capture read's fields (§4); other kinds take
 // none of them.
 func captureActionArgs(body api.SandboxActionRequest, args *agentstore.SandboxActionArgs) *api.Problem {

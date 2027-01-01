@@ -12,12 +12,28 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // ErrCandidateUnproven is returned for a response that does not carry the
 // candidate's proof: the request was answered by the gateway itself or by a
 // different deployment, so it says nothing about the candidate.
 var ErrCandidateUnproven = errors.New("response was not proven to come from the candidate deployment")
+
+// GatewayAnswerError is an ErrCandidateUnproven whose cause is known: one of
+// the app's own rules answered in the gateway, so trying again changes nothing
+// until the owner changes the rule.
+type GatewayAnswerError struct {
+	StatusCode int
+	Code       string // the problem's code; empty when the answer has none
+}
+
+func (e *GatewayAnswerError) Error() string {
+	return fmt.Sprintf("%v (HTTP %d)", ErrCandidateUnproven, e.StatusCode)
+}
+
+func (e *GatewayAnswerError) Unwrap() error { return ErrCandidateUnproven }
 
 // CandidateSession sends verification-contract requests to one candidate
 // deployment (ADR-20261122220000). It publishes one platform challenge for
@@ -35,6 +51,19 @@ type CandidateSession struct {
 // sure a state-changing check can never be the first request a gateway sees
 // before the challenge reaches it.
 func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, probePath string, ttl time.Duration) (*CandidateSession, error) {
+	session, err := v.OpenReadSession(ctx, slug, deploymentID, ttl)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.awaitRouting(ctx, normalizePath(probePath), v.RetryInterval); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// OpenReadSession is OpenCandidateSession without the probe, so the app gets
+// only the requests the caller sends. Use it for requests that only read.
+func (v Verifier) OpenReadSession(ctx context.Context, slug, deploymentID string, ttl time.Duration) (*CandidateSession, error) {
 	if strings.TrimSpace(v.BaseURL) == "" || strings.TrimSpace(deploymentID) == "" || v.Authorize == nil {
 		return nil, fmt.Errorf("candidate verification is not configured")
 	}
@@ -61,7 +90,7 @@ func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, 
 	if requestTimeout <= 0 {
 		requestTimeout = 10 * time.Second
 	}
-	session := &CandidateSession{
+	return &CandidateSession{
 		baseURL:      strings.TrimRight(v.BaseURL, "/"),
 		deploymentID: deploymentID,
 		client: &http.Client{
@@ -72,11 +101,7 @@ func (v Verifier) OpenCandidateSession(ctx context.Context, slug, deploymentID, 
 			// challenge to another route, host or deployment.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}
-	if err := session.awaitRouting(ctx, normalizePath(probePath), v.RetryInterval); err != nil {
-		return nil, err
-	}
-	return session, nil
+	}, nil
 }
 
 func (s *CandidateSession) awaitRouting(ctx context.Context, path string, interval time.Duration) error {
@@ -112,6 +137,23 @@ func (s *CandidateSession) awaitRouting(ctx context.Context, path string, interv
 // Client returns the session's HTTP client. Every response it returns
 // without error is proven to come from the candidate.
 func (s *CandidateSession) Client() *http.Client { return s.client }
+
+// MCPContractClient is Client for listing an MCP server's tools without a
+// client credential: the gateway admits its requests past the server's MCP
+// access policy.
+func (s *CandidateSession) MCPContractClient() *http.Client {
+	client := *s.client
+	client.Transport = mcpContractTransport{next: s.client.Transport}
+	return &client
+}
+
+type mcpContractTransport struct{ next http.RoundTripper }
+
+func (t mcpContractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set(PlatformMCPContractHeader, "1")
+	return t.next.RoundTrip(req)
+}
 
 // URL joins a request path to the public origin.
 func (s *CandidateSession) URL(path string) string { return s.baseURL + path }
@@ -174,6 +216,11 @@ func (t *candidateTransport) roundTripOnce(req *http.Request) (*http.Response, e
 	resp, err := t.base.RoundTrip(out)
 	if err != nil {
 		return nil, err
+	}
+	if hmac.Equal([]byte(resp.Header.Get(GatewayAnswerHeader)), []byte(GatewayAnswerProof(t.deploymentID, t.token))) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return nil, &GatewayAnswerError{StatusCode: resp.StatusCode, Code: resp.Header.Get(api.ErrorCodeHeader)}
 	}
 	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(ServedDeploymentHeader) == "" && resp.Header.Get(ServedResponseHeader) == "" {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))

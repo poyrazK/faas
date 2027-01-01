@@ -59,6 +59,7 @@ func (l *Loop) enrichReaperEnvironmentPolicies(ctx context.Context, apps []state
 	}
 	policies := make(map[string]reaperDeploymentPolicy)
 	floors := make(map[string]int)
+	spareFloors := l.spare.floors(l.now())
 	deployments := l.reaperDeployments(ctx, snapshot)
 	for i := range snapshot {
 		row := &snapshot[i]
@@ -135,10 +136,11 @@ func (l *Loop) enrichReaperEnvironmentPolicies(ctx context.Context, apps []state
 		row.ScaleInCooldownS = state.ScalingPolicyOrDefault(app.ScalingPolicy).ScaleInCooldownS
 		row.ConfiguredMinInstances = app.EffectiveMinInstances()
 		row.MinInstances = planCappedFloor(row.Plan, max(row.MinInstances, row.ConfiguredMinInstances))
-		row.PrewarmMinInstances = 0
+		row.PrewarmMinInstances, row.SpareMinInstances = 0, 0
 		if reaperProductionScope(row.Scope) {
 			row.PrewarmMinInstances = prewarmFloors[row.AppID]
-			row.MinInstances = max(row.MinInstances, row.PrewarmMinInstances)
+			row.SpareMinInstances = spareFloors[row.AppID]
+			row.MinInstances = max(row.MinInstances, row.PrewarmMinInstances, row.SpareMinInstances)
 		}
 		key := reaperEnvironmentKey(*row)
 		floors[key] = max(floors[key], row.MinInstances)

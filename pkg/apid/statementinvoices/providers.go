@@ -333,18 +333,24 @@ func (p stripeProvider) payment(ctx context.Context, conn connection, invoiceID 
 	return stripeInvoicePayment(invoice)
 }
 
+// stripeMinorUnit is how Stripe writes a currency and its ISO 4217 exponent.
+// Stripe writes some currencies differently; Gregale keeps ISO minor units
+// (ADR-20261019100330).
+func stripeMinorUnit(currency string) (billing.MinorUnit, int) {
+	currency = strings.ToUpper(currency)
+	iso, _ := api.CurrencyMinorExponent(currency)
+	unit, err := billing.StripeMinorUnit(currency)
+	if err != nil {
+		unit = billing.MinorUnit{Exponent: iso, Step: 1}
+	}
+	return unit, iso
+}
+
 func stripeInvoicePayment(invoice stripeinvoice.InvoiceState) (state.StatementInvoicePayment, bool, error) {
 	if invoice.Deleted {
 		return state.StatementInvoicePayment{Status: state.InvoicePaymentDeleted}, true, nil
 	}
-	// Stripe writes some currencies differently from ISO 4217; Gregale keeps
-	// ISO minor units (ADR-20261019100330).
-	currency := strings.ToUpper(invoice.Currency)
-	unit, unitErr := billing.StripeMinorUnit(currency)
-	iso, _ := api.CurrencyMinorExponent(currency)
-	if unitErr != nil {
-		unit = billing.MinorUnit{Exponent: iso, Step: 1}
-	}
+	unit, iso := stripeMinorUnit(invoice.Currency)
 	return knownPayment(state.StatementInvoicePayment{Status: invoice.Status, AmountPaidMinor: unit.ToISOMinor(max(invoice.AmountPaid, 0), iso),
 		AmountRemainingMinor: unit.ToISOMinor(max(invoice.AmountRemaining, 0), iso), DueAt: invoice.DueDate, PaidAt: invoice.PaidAt}, invoice.HostedURL)
 }

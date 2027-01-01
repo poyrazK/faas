@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"bufio"
 	"net"
 	"net/http"
 	"os"
@@ -29,26 +30,26 @@ func TestHarnessBillingServer(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	cmd := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "mcp-billing", "server.js"))
+	cmd.Env = append(os.Environ(), "PORT=0")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
-	_ = l.Close()
-	_, port, _ := net.SplitHostPort(addr)
-	cmd := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "mcp-billing", "server.js"))
-	cmd.Env = append(os.Environ(), "PORT="+port)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	eventually(t, "the server", 20*time.Second, 50*time.Millisecond, func() (bool, string) {
-		conn, err := net.Dial("tcp", addr)
-		if err != nil {
-			return false, err.Error()
-		}
-		return conn.Close() == nil, ""
-	})
+	// The server picks its port: one chosen here and released could go to
+	// another test's server first.
+	stop := time.AfterFunc(20*time.Second, func() { _ = cmd.Process.Kill() })
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	stop.Stop()
+	port, ok := strings.CutPrefix(strings.TrimSpace(line), "listening on ")
+	if err != nil || !ok {
+		t.Fatalf("the server printed %q, %v", line, err)
+	}
+	addr := net.JoinHostPort("127.0.0.1", port)
 	connect := func(credential string) (*mcp.ClientSession, error) {
 		return mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(),
 			&mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", HTTPClient: &http.Client{Transport: authorized(credential)},

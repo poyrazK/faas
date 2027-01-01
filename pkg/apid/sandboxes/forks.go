@@ -13,8 +13,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
-	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
-	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -37,6 +35,10 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if !ok {
 		return
 	}
+	if prob := identityCopyProblem(src, "forked"); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	admission, prob := h.forkAdmission(acct, src, body)
 	if prob == nil {
 		prob = h.budgetGate(r.Context(), acct)
@@ -45,12 +47,21 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if prob == nil {
 		admission.Caps, prob = h.creatorCaps(r.Context(), acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, admission.Count)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
+	var err error
+	if admission.Rules, err = h.startRules(r.Context(), acct.ID, src.ID, true); err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.fork", err))
+		return
+	}
 	forks, err := h.Store.ForkSandbox(r.Context(), admission)
 	if err != nil {
+		h.unpace(acct, admission.Count)
 		api.WriteProblem(w, h.problem(acct, "sandbox.fork", err))
 		return
 	}
@@ -66,8 +77,9 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 // forks' kind and, for ephemeral forks, the source's shape.
 func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body api.ForkSandboxRequest) (agentstore.SandboxForkAdmission, *api.Problem) {
 	idx := acct.Plan.PlanIndex()
-	a := agentstore.SandboxForkAdmission{AccountID: acct.ID, SourceID: src.ID, Count: body.Count, Kind: body.Kind,
-		Labels: body.Labels, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]}
+	a := agentstore.SandboxForkAdmission{AccountID: acct.ID, SourceID: src.ID, Count: body.Count, Name: body.Name, Kind: body.Kind,
+		Labels: body.Labels, QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx],
+		AllowWriters: h.ForkWrittenVolumes}
 	if a.Count == 0 {
 		a.Count = 1
 	}
@@ -89,7 +101,10 @@ func (h *Handler) forkAdmission(acct state.Account, src agentstore.Sandbox, body
 	case a.Kind == api.SandboxKindPersistent && a.PersistentMax == 0:
 		return a, api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", 0, a.Count)
 	}
-	if prob := resourcelabels.Problem(labels.Change{Set: a.Labels}.Validate()); prob != nil {
+	if prob := sessionLabels(a.Labels); prob != nil {
+		return a, prob
+	}
+	if prob := api.ValidateSandboxNames(a.Name, a.Count); prob != nil {
 		return a, prob
 	}
 	lifetime := api.SandboxMaxLifetimeSec[idx]

@@ -149,9 +149,14 @@ func triggerAgentRunInputs(t sqlc.Trigger, record SourceRecord) (json.RawMessage
 // dead-letters it.
 func agentTriggerOutcome(err error) (status, code, message string) {
 	var limit *agentstore.LimitError
+	var spendCap *agentstore.SpendCapError
 	switch {
 	case err == nil:
 		return "succeeded", "", ""
+	case errors.As(err, &spendCap):
+		// The record retries, as for a plan limit: the customer can raise the
+		// cap, and the month ends.
+		return "retry", triggerCodeAgentLimit, "agent run refused: the account reached its monthly spend cap"
 	case errors.As(err, &limit):
 		return "retry", triggerCodeAgentLimit, fmt.Sprintf("agent run refused by the plan limit %s (%d)", limit.Limit, limit.Max)
 	case errors.Is(err, agentstore.ErrNotFound):
@@ -159,7 +164,9 @@ func agentTriggerOutcome(err error) (status, code, message string) {
 	case errors.Is(err, agentstore.ErrNotReleased):
 		return "dead_letter", triggerCodeAgentRefused, "the trigger's agent is not in its app's live release"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
-		return "dead_letter", triggerCodeAgentRefused, "the agent declares a GitHub comment, which a trigger's run has no target for"
+		return "dead_letter", triggerCodeAgentRefused, "the agent declares a GitHub delivery, which a trigger's run has no target for"
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return "dead_letter", triggerCodeAgentRefused, "the agent opens a pull request with its changes, and a trigger's run has no checkout to change"
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive),
 		errors.Is(err, agentstore.ErrGitHubUnavailable), errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return "dead_letter", triggerCodeAgentRefused, "the agent run cannot be admitted for this account"

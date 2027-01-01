@@ -298,7 +298,7 @@ func releaseRecoveryValidationRanges(activation time.Time, window time.Duration,
 	if now.UTC().Truncate(time.Microsecond).Before(readyAt) {
 		return Range{}, Range{}, &FunnelReleaseNotReady{ReadyAt: readyAt}
 	}
-	before, after, availableDays, err := funnelReleaseEntryRanges(activation, window, days, retentionDays, now)
+	before, after, availableDays, err := funnelReleaseEntryRanges(activation, activation, window, days, retentionDays, now)
 	if err == nil && availableDays != days {
 		err = invalid("retained event history does not cover the full %d-day comparison window", days)
 	}

@@ -71,6 +71,32 @@ func TestResumeForCallResumesAPausedSession(t *testing.T) {
 	}
 }
 
+// keep_awake is allowed by the token alone, so an apid without the switch
+// turns it off at every gateway.
+func TestSandboxTokenCarriesKeepAwakeLimits(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	s.State, s.NodeID, s.InstanceID = agentstore.SandboxReady, "node-b", "vm-2"
+	for _, on := range []bool{false, true} {
+		f.h.KeepAwake = on
+		got, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.signer.Verify(got.Token, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var limit, rate int64
+		if on {
+			limit, rate = int64(api.SandboxPersistentRunMaxSec[pro().Plan.PlanIndex()])*1000, api.SandboxHourMillicentsMax(s.RAMMB)
+		}
+		if c.KeepAwakeMaxMillis != limit || c.HourMillicentsMax != rate {
+			t.Errorf("switch %t: claims %+v, want %d and %d", on, c, limit, rate)
+		}
+	}
+}
+
 // A resume agentd refused puts the session back to paused with no request.
 // The gateway's next polls do not ask again within the wait window, so the
 // refusal is neither retried in a loop nor audited per poll; after the

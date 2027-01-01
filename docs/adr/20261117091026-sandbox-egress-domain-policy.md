@@ -37,6 +37,7 @@ Gregale already refuses names at one choke point: vmmd's DNS grant (`AllowResolv
 
 - agentd sends the session's policy on the `RunSandbox` start frame (`egress_allow`, `egress_deny`, new fields), schedd relays it, and vmmd revalidates it.
 - vmmd keeps it on the session's instance. `AllowResolvedEgressNamed` refuses a name the policy does not allow, before the domain budget counts it, and logs the refusal like today's budget refusals.
+- **The lookup is refused too** (2026-12-24). The queried name reaches whoever runs the domain, so a forwarded lookup of a refused name can carry data out. The web-mode resolver asks vmmd about a name, with no addresses, before it forwards the question, and answers `REFUSED` when vmmd refuses it or cannot be asked.
 - **Fails closed:** a vmmd from before policies ignores the fields. A vmmd that enforces them says so when the session boots (`booted.egress_policy`, relayed by schedd). agentd closes a session that has a policy and boots without that flag, and ends it `failed` with `egress_policy_unsupported`. apid refuses a non-empty policy (`sandbox_unsupported`) while `FAAS_SANDBOX_EGRESS_POLICY` is off. The switch stays off until vmmd, schedd and agentd are released.
 
 ### 4. The reached-domain log (PR 2)

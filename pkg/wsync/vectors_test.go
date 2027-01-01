@@ -12,15 +12,22 @@ package wsync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/textmerge"
 )
 
 var updateVectors = flag.Bool("update", false, "rewrite testdata/vectors.json and the SDK copies")
@@ -44,9 +51,13 @@ type vectorIgnore struct {
 	Cases    []vectorIgnoreCase `json:"cases"`
 }
 
+// vectorIgnoreFile is one ignore file's patterns as lines: found in Dir below
+// the sync root, or above it by the segments of Below.
 type vectorIgnoreFile struct {
 	Dir   string   `json:"dir"`
 	Data  string   `json:"data"`
+	Below []string `json:"below,omitempty"`
+	Fold  bool     `json:"fold,omitempty"`
 	Lines []string `json:"lines"`
 }
 
@@ -109,6 +120,30 @@ type vectorScan struct {
 	Patterns []string `json:"patterns"`
 }
 
+// vectorLocal is a Git repository, a directory in it, and the files a sync of
+// that directory sends.
+type vectorLocal struct {
+	Name   string            `json:"name"`
+	Dir    string            `json:"dir"`
+	Files  map[string]string `json:"files"`
+	Config map[string]string `json:"config,omitempty"`
+	Synced []string          `json:"synced"`
+}
+
+func buildLocalVectors(t *testing.T) []vectorLocal {
+	t.Helper()
+	var out []vectorLocal
+	for _, c := range localCases {
+		top := gitRepo(t, c.files)
+		for k, v := range c.config {
+			runGit(t, top, "config", k, v)
+		}
+		out = append(out, vectorLocal{Name: c.name, Dir: c.dir, Files: c.files, Config: c.config,
+			Synced: localTree(t, filepath.Join(top, filepath.FromSlash(c.dir)))})
+	}
+	return out
+}
+
 type vectorStreamOp struct {
 	Kind    string `json:"kind"`
 	Path    string `json:"path"`
@@ -127,6 +162,71 @@ type vectorFetch struct {
 	Ops    []vectorStreamOp `json:"ops"`
 }
 
+// vectorChunks is how this package cuts a file: the SDKs must cut the same
+// chunks, or neither side finds the other's. The data is the SHA-256 of
+// each decimal number below Seeds, in order, then Zeros zero bytes (which
+// never cut, so they give chunks of the largest size).
+type vectorChunks struct {
+	Seeds  int        `json:"seeds"`
+	Zeros  int        `json:"zeros"`
+	SHA256 string     `json:"sha256"`
+	Chunks []ChunkRef `json:"chunks"`
+}
+
+func chunkVectorData(seeds, zeros int) []byte {
+	var data []byte
+	for i := range seeds {
+		sum := sha256.Sum256([]byte(strconv.Itoa(i)))
+		data = append(data, sum[:]...)
+	}
+	return append(data, make([]byte, zeros)...)
+}
+
+// vectorMerge is what pkg/textmerge answers for three versions of a text.
+type vectorMerge struct {
+	Base   string `json:"base"`
+	Local  string `json:"local"`
+	Remote string `json:"remote"`
+	OK     bool   `json:"ok"`
+	Merged string `json:"merged,omitempty"`
+}
+
+// mergeVectors are fixed cases, then random texts of few distinct lines,
+// where alignments are ambiguous and every tie an SDK breaks shows.
+func mergeVectors() []vectorMerge {
+	const base = "a\nb\nc\nd\ne\n"
+	out := []vectorMerge{
+		{Base: base, Local: "A\nb\nc\nd\ne\n", Remote: "a\nb\nc\nd\nE\n"},
+		{Base: base, Local: "a\nL\nc\nd\ne\n", Remote: "a\nR\nc\nd\ne\n"},
+		{Base: "a\r\nb\r\nc", Local: "A\r\nb\r\nc", Remote: "a\r\nb\r\nC\n"},
+		{Base: base, Local: "", Remote: base},
+		{Base: "é\nş\n\ufeffx\n", Local: "É\nş\n\ufeffx\n", Remote: "é\nş\n\ufeffx\n😀\n"},
+		{Base: base, Local: strings.Repeat("x\n", 2100), Remote: base + "f\n"},
+	}
+	rng := rand.New(rand.NewPCG(5, 6))
+	text := func() string {
+		var b strings.Builder
+		for range rng.IntN(14) {
+			b.WriteString(strconv.Itoa(rng.IntN(4)) + "\n")
+		}
+		return b.String()
+	}
+	edit := func(s string) string {
+		lines := strings.SplitAfter(s, "\n")
+		lines[rng.IntN(len(lines))] = strconv.Itoa(rng.IntN(9)) + "\n"
+		return strings.Join(lines, "")
+	}
+	for range 150 {
+		b := text()
+		out = append(out, vectorMerge{Base: b, Local: edit(b), Remote: edit(b)}, vectorMerge{Base: b, Local: text(), Remote: edit(b)})
+	}
+	for i := range out {
+		merged, ok := textmerge.Merge([]byte(out[i].Base), []byte(out[i].Local), []byte(out[i].Remote))
+		out[i].OK, out[i].Merged = ok, string(merged)
+	}
+	return out
+}
+
 type vectors struct {
 	DefaultIgnore []string           `json:"default_ignore"`
 	StagingPrefix string             `json:"staging_prefix"`
@@ -135,7 +235,11 @@ type vectors struct {
 	Versions      []vectorVersion    `json:"versions"`
 	Plans         []vectorPlan       `json:"plans"`
 	Scan          vectorScan         `json:"scan"`
+	Local         []vectorLocal      `json:"local"`
 	Fetch         vectorFetch        `json:"fetch"`
+	Chunks        vectorChunks       `json:"chunks"`
+	Merges        []vectorMerge      `json:"merges"`
+	Dirs          []vectorDirs       `json:"dirs"`
 }
 
 func buildVectors(t *testing.T) vectors {
@@ -175,12 +279,28 @@ func buildVectors(t *testing.T) vectors {
 		{Dir: "src/pkg", Data: "*.o\n/gen\nsub/file\ncache/\n!important.o\r\n\\#x\n"},
 		{Dir: "app/[slug]", Data: "generated/\n/x*\n"},
 		{Dir: "notes[/a*b?\\c", Data: "tmp\n"},
+		{Dir: ".", Data: "\ufeff[!a-c]x\n[]q]y\n[a-]z\n[!-b]w\n[^]]v\ntrail\\ \nplain  \nslash\\\\ \n[\n[]\na[\\]]\nab//c\n"},
+		{Dir: "src", Fold: true, Data: "Secrets/\n*.LOG\n\\Top\\ \n[a-cX]lass\n[^d0-9]not\n**/É\n[a\\-Z]\n[A-z]\n\\\\a\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: ".env\n!.env\n/apps/web/db\n/apps/*/gen/\napps/**/deep\n**/web/x\n**/y\nweb/z\n/README\n!/apps/web/keep\n!/apps/**\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*\nweb\n!web\n/apps\n/apps/web/\napps/**\n**/web\n!**/web\na**\n"},
+		{Dir: ".", Below: []string{"Apps"}, Fold: true, Data: "/apps/Db\nAPPS\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*/\n!*.go\nweb/\n/apps/*\n!/apps/web\n*.tmp\n"},
 	} {
-		lines, err := ParseIgnoreFile(f.Dir, []byte(f.Data))
+		patterns, err := readPatterns([]byte(f.Data), f.Fold)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.Lines = lines
+		if len(f.Below) > 0 {
+			var found []foundPattern
+			for _, p := range patterns {
+				found = append(found, foundPattern{pattern: p, below: f.Below})
+			}
+			f.Lines, _ = linesBeneath(found, len(f.Below))
+		} else {
+			for _, p := range patterns {
+				f.Lines = append(f.Lines, rebase(f.Dir, p))
+			}
+		}
 		if f.Lines == nil {
 			f.Lines = []string{}
 		}
@@ -255,13 +375,14 @@ func buildVectors(t *testing.T) vectors {
 	)
 
 	// A scanned tree.
+	v.Local = buildLocalVectors(t)
 	v.Scan = vectorScan{
 		Files: []vectorTreeFile{
 			{Path: ".gitignore", Content: "*.log\n/dist\n"}, {Path: ".gregaleignore", Content: "secret.txt\n!keep.log\n"},
 			{Path: "a.txt", Content: "alpha"}, {Path: "run.sh", Content: "#!/bin/sh\n", Exec: true},
 			{Path: "x.log", Content: "log"}, {Path: "keep.log", Content: "kept"}, {Path: "secret.txt", Content: "s"},
 			{Path: "dist/out.js", Content: "o"}, {Path: "src/dist/in.js", Content: "i"},
-			{Path: "src/.gitignore", Content: "*.tmp\n/gen/\n"}, {Path: "src/a.tmp", Content: "t"}, {Path: "src/gen/g.go", Content: "g"},
+			{Path: "src/.gitignore", Content: "*.tmp\n/gen/\n"}, {Path: "src/.gregaleignore", Content: "own\n!b.tmp\n"}, {Path: "src/own", Content: "o"}, {Path: "src/b.tmp", Content: "b"}, {Path: "src/a.tmp", Content: "t"}, {Path: "src/gen/g.go", Content: "g"},
 			{Path: "src/lib/gen/h.go", Content: "h"}, {Path: "src/lib/b.tmp", Content: "t"}, {Path: "other/a.tmp", Content: "kept"},
 			{Path: "node_modules/m/index.js", Content: "m"}, {Path: "empty", Content: ""},
 		},
@@ -310,6 +431,20 @@ func buildVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 	v.Fetch = vectorFetch{Stream: base64.StdEncoding.EncodeToString(buf.Bytes()), Ops: readVectorStream(t, buf.Bytes())}
+
+	// Chunk cutting.
+	v.Merges = mergeVectors()
+	v.Dirs = dirVectors()
+	v.Chunks = vectorChunks{Seeds: 32768, Zeros: 600 << 10}
+	data := chunkVectorData(v.Chunks.Seeds, v.Chunks.Zeros)
+	sum := sha256.Sum256(data)
+	v.Chunks.SHA256 = hex.EncodeToString(sum[:])
+	if err := Chunks(bytes.NewReader(data), func(ref ChunkRef, _ []byte) error {
+		v.Chunks.Chunks = append(v.Chunks.Chunks, ref)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return v
 }
 
@@ -443,18 +578,104 @@ func TestVectorsPushStreamsFromSDKs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var s vectorFetch
-		if err := json.Unmarshal(data, &s); err != nil {
+		var f struct {
+			vectorFetch
+			// Dirs is a stream of directory ops, which the SDKs write
+			// and never read.
+			Dirs vectorFetch `json:"dirs"`
+		}
+		if err := json.Unmarshal(data, &f); err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		raw, err := base64.StdEncoding.DecodeString(s.Stream)
-		if err != nil {
-			t.Fatalf("%s: %v", p, err)
-		}
-		got, _ := json.Marshal(readVectorStream(t, raw))
-		want, _ := json.Marshal(s.Ops)
-		if len(s.Ops) == 0 || !bytes.Equal(got, want) {
-			t.Errorf("%s reads as\n%s\nwant\n%s", p, got, want)
+		for _, s := range []vectorFetch{f.vectorFetch, f.Dirs} {
+			raw, err := base64.StdEncoding.DecodeString(s.Stream)
+			if err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
+			got, _ := json.Marshal(readVectorStream(t, raw))
+			want, _ := json.Marshal(s.Ops)
+			if len(s.Ops) == 0 || !bytes.Equal(got, want) {
+				t.Errorf("%s reads as\n%s\nwant\n%s", p, got, want)
+			}
 		}
 	}
+}
+
+// vectorDirSide is a DirSide with its files as paths.
+type vectorDirSide struct {
+	Dirs  Dirs     `json:"dirs"`
+	Files []string `json:"files"`
+	After []string `json:"after"`
+}
+
+type vectorDirs struct {
+	Name      string        `json:"name"`
+	Base      []string      `json:"base"`
+	BaseFiles []string      `json:"base_files"`
+	Local     vectorDirSide `json:"local"`
+	Remote    vectorDirSide `json:"remote"`
+	Direction string        `json:"direction"`
+	Plan      struct {
+		PushMake   []string `json:"push_make"`
+		PushRemove []string `json:"push_remove"`
+		PullMake   []string `json:"pull_make"`
+		PullRemove []string `json:"pull_remove"`
+		Base       []string `json:"base"`
+	} `json:"plan"`
+}
+
+func filesNamed(paths []string) Index {
+	idx := Index{}
+	for _, p := range paths {
+		idx[p] = Entry{Path: p, Type: TypeFile, Hash: HashLink(p)}
+	}
+	return idx
+}
+
+// dirVectors plans directories for each case; TestPlanDirs says what a few
+// of them must be, and the SDKs replay them all.
+func dirVectors() []vectorDirs {
+	side := func(dirs Dirs, files ...string) vectorDirSide {
+		return vectorDirSide{Dirs: dirs, Files: files, After: files}
+	}
+	empty := func(paths ...string) Dirs {
+		d := Dirs{}
+		for _, p := range paths {
+			d[p] = false
+		}
+		return d
+	}
+	after := func(s vectorDirSide, files ...string) vectorDirSide {
+		s.After = files
+		return s
+	}
+	cases := []vectorDirs{
+		{Name: "made here", Local: side(empty("a/b")), Remote: side(empty())},
+		{Name: "made there", Local: side(empty()), Remote: side(empty("a/b"))},
+		{Name: "removed here", Base: []string{"a/b"}, Local: side(empty()), Remote: side(empty("a/b"))},
+		{Name: "removed here, parent stays", Base: []string{"a/b"}, Local: side(empty("a")), Remote: side(empty("a/b"))},
+		{Name: "removed there", Base: []string{"a"}, Local: side(empty("a")), Remote: side(empty())},
+		{Name: "the last file deleted here", BaseFiles: []string{"a/f"}, Local: side(empty("a")), Remote: after(side(empty(), "a/f"))},
+		{Name: "directory deleted here with its files, ignored ones left there", BaseFiles: []string{"a/f"}, Local: side(empty()), Remote: side(Dirs{"a": true})},
+		{Name: "holds ignored files here", Local: side(Dirs{"logs": true}), Remote: side(empty())},
+		{Name: "removed there, holds ignored files here", Base: []string{"logs"}, Local: side(Dirs{"logs": true}), Remote: side(empty())},
+		{Name: "a file arrives in it", Base: []string{"a"}, Local: side(empty("a")), Remote: side(empty(), "a/f")},
+		{Name: "a file is in its place", Local: side(empty("a/b")), Remote: side(empty(), "a")},
+		{Name: "removed here, a new file there", Base: []string{"a"}, Local: after(side(empty()), "a/f"), Remote: side(empty(), "a/f")},
+		{Name: "push only", Base: []string{"gone"}, Local: side(empty("gone", "new")), Remote: side(empty("theirs")), Direction: DirectionPush},
+		{Name: "pull only", Base: []string{"gone"}, Local: side(empty("mine")), Remote: side(empty("gone", "theirs")), Direction: DirectionPull},
+	}
+	for i := range cases {
+		c := &cases[i]
+		if c.Direction == "" {
+			c.Direction = DirectionBoth
+		}
+		plan := PlanDirs(c.Base, filesNamed(c.BaseFiles), c.Local.side(), c.Remote.side(), c.Direction)
+		c.Plan.PushMake, c.Plan.PushRemove, c.Plan.PullMake, c.Plan.PullRemove, c.Plan.Base = plan.PushMake, plan.PushRemove, plan.PullMake, plan.PullRemove, plan.Base
+	}
+	return cases
+}
+
+func (s vectorDirSide) side() DirSide {
+	return DirSide{Dirs: s.Dirs, Files: filesNamed(s.Files), After: filesNamed(s.After)}
 }

@@ -437,7 +437,10 @@ type App struct {
 	// rollout cookie. It is mutually exclusive with VersionAffinityCookie.
 	VersionAffinityManagedCookie bool
 	RevisionPinTTLSeconds        int
-	ProjectID                    string
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded (ADR-20261225160000).
+	OldTabProtection bool
+	ProjectID        string
 }
 
 type concurrencyAdmissionConfig struct {
@@ -1037,6 +1040,7 @@ type Handler struct {
 	publicRoutingPolicy         PublicRoutingPinner
 	publicRoutingStride         publicRoutingStride
 	publicRoutingFreezes        publicRoutingFreezes
+	oldTabs                     *oldTabs
 	publicRoutingRefusals       publicRoutingRefusalLog
 	devBridgeAuthorize          func(*http.Request) *api.Problem
 	previewBrowserAuthorize     PreviewBrowserGrantAuthorizer
@@ -1090,6 +1094,9 @@ type Handler struct {
 	// tenantFeatures enforces feature routes (ADR-20261221215854); nil
 	// disables them.
 	tenantFeatures *TenantFeatures
+	// tenantRefusals counts refused platform tenants (ADR-20261223121500);
+	// nil counts nothing.
+	tenantRefusals *TenantRefusals
 	// consumerPlanStore and its policy cache enforce consumer plans (ADR-953).
 	consumerPlanStore    ConsumerPlanStore
 	consumerPlanPolicies *consumerPlanPolicyCache
@@ -1134,6 +1141,8 @@ type Handler struct {
 	// capabilityAllowed decides a product capability flag for an app's
 	// account (ADR-20261023115741); nil releases every capability.
 	capabilityAllowed func(capability, accountID string) bool
+	// market serves the marketplace host (ADR-20261224104108).
+	market *marketHost
 	// edgeFeatureFlags releases challenge rules, WAF warn and block, and the
 	// penalty box per account (ADR-20261023113721); nil enforces them all.
 	edgeFeatureFlags *platformflags.Set
@@ -3378,6 +3387,11 @@ func (h *Handler) applyEdgeRuleJWTRule(w http.ResponseWriter, r *http.Request, a
 	}
 	keepFromSharedCaches(w)
 	if rule.MCP != nil {
+		if call := marketCallFrom(r.Context()); marketAdmits(r, app) && call.mcp != nil {
+			// The market host verified the buyer and the tool.
+			r.Header.Set(api.MCPGatewayAuthorizedHeader, rule.ID)
+			return false
+		}
 		return h.applyMCPResourcePolicy(w, r, app, rule)
 	}
 	if h.jwtVerifier == nil {
@@ -6418,6 +6432,24 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.serveMarket(w, r) { //nolint:contextcheck // a charge is stored even after the buyer disconnects.
+		return
+	}
+	if h.oldTabs != nil {
+		file := browserFileRequest(r)
+		if (file || nextTabRequest(r)) && h.oldTabs.follows(r.Host) {
+			if file {
+				h.serveOldTabFile(w, r)
+			} else {
+				h.serveTabRequest(w, r, &oldTabRequest{})
+			}
+			return
+		}
+	}
+	h.serveRequest(w, r)
+}
+
+func (h *Handler) serveRequest(w http.ResponseWriter, r *http.Request) {
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
 	check := h.takeCacheCheck(r)
@@ -6437,6 +6469,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Consumer identity and credential headers are the gateway's and vmmd's
 	// alone (ADR-20261206150000 §3).
 	stripReservedConsumerHeaders(r.Header)
+	r.Header.Del(api.MarketSubscriptionHeader)
+	r.Header.Del(api.MarketCallHeader)
 	// The public edge's nonce for a not-dispatched marker lives in the
 	// request context from here on (ADR-20261022184531 step 5).
 	r = takeDispatchNonce(r)
@@ -6583,6 +6617,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The forwarder consumes and redacts the headers; observe persists the
 	// bounded values with the request telemetry row.
 	r = withGuestExecutionEvidence(r, h.apiMonetizationEnabled())
+	if call := marketCallFrom(r.Context()); call != nil {
+		ownUsageHeader(r)
+		call.rec, call.evidence = rec, guestExecutionEvidenceOf(r)
+	}
 
 	// Request ID is generated once per request and set on the response BEFORE
 	// any error path so even 4xx responses are correlatable. Inbound
@@ -6839,6 +6877,10 @@ haveApp:
 			"Deployment smoke not authorized", "the smoke challenge is unknown or expired on this gateway"))
 		return
 	}
+	if deploymentSmoke {
+		r = r.WithContext(withDeploymentSmokeCheck(r.Context()))
+		expectRuleAnswer(w.Header(), smokeDeploymentID, strings.TrimSpace(r.Header.Get(apihostingreceipt.PlatformSmokeTokenHeader)))
+	}
 	if !deploymentSmoke && h.metrics != nil {
 		r = r.WithContext(withRequestEnvironment(r.Context(), app))
 	}
@@ -6959,7 +7001,7 @@ haveApp:
 	// consuming downstream resources and makes the same stable consumer ID
 	// available to later rate-limit and metering stages.
 	markTrafficPhase(r.Context(), trafficAuthentication)
-	if !h.enforceConsumerAuth(w, r, rec, app) {
+	if !marketAdmits(r, app) && !h.enforceConsumerAuth(w, r, rec, app) {
 		return
 	}
 	// A verified tenant-surface route is an authoritative customer identity
@@ -7363,7 +7405,7 @@ haveApp:
 	// (tests + dev boxes that don't wire the chain) is a
 	// pass-through, so the pre-issue behaviour is preserved.
 	markTrafficPhase(r.Context(), trafficAuthentication)
-	if !browserGranted && !h.enforceRequireAuthn(w, r, rec, app) {
+	if !browserGranted && !marketAdmits(r, app) && !h.enforceRequireAuthn(w, r, rec, app) {
 		return
 	}
 
@@ -7379,7 +7421,7 @@ haveApp:
 	// traffic from a missing or invalid public_auth
 	// credential). nil-safe: open / unset modes pass
 	// through (the pre-#477 default is preserved).
-	if !browserGranted && !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
+	if !browserGranted && !marketAdmits(r, app) && !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
 		return
 	}
 	// A preview runs unreviewed code: the credential a platform gate just
@@ -7453,6 +7495,7 @@ haveApp:
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
+	endRuleAnswer(w.Header())
 	// A keyed cache entry may only contain a response from the deployment
 	// selected by that key. The picker can temporarily serve a warm sibling
 	// while the selected cold bucket is waking; never cache that fallback in
@@ -7469,7 +7512,16 @@ haveApp:
 	if !app.APISandboxRun && !deploymentSmoke && !browserGranted {
 		asyncRule = h.matchAsyncRoute(r, sidecarName)
 	}
-	if h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil)) {
+	if !app.APISandboxRun && !deploymentSmoke && asyncRule == nil && sidecarName == "" && marketCallFrom(r.Context()) == nil {
+		h.selectOldTabRelease(r, app, projectReleaseScope)
+	}
+	unpinned := r.Context()
+	refused := h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil))
+	if !refused && h.dropExpiredOldTabRelease(r, app, projectReleaseScope) {
+		*r = *r.WithContext(unpinned)
+		refused = h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, false))
+	}
+	if refused {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
@@ -8501,6 +8553,7 @@ haveApp:
 	// x-faas-client-ip value is never trusted; stampTrustedClientIP derives
 	// it from the already-sanitized public-to-internal X-Forwarded-For hop.
 	stampTrustedClientIP(r)
+	r = stampMarketCall(r)
 
 	// Per-request wake-timing recorder (spec §6.3) installed AFTER
 	// upstream stamping so the trace sees only the proxy hop, not the
@@ -8508,6 +8561,9 @@ haveApp:
 	firstByteRec := &firstByteRecorder{}
 	//nolint:contextcheck // WithFirstByteRecorder wraps context.WithValue on r.Context(); lint can't trace through the function call.
 	r = r.WithContext(WithFirstByteRecorder(r.Context(), firstByteRec))
+	if call := marketCallFrom(r.Context()); call != nil {
+		call.firstByte = firstByteRec
+	}
 
 	if wakeID != "" {
 		// Per-wake correlation handle (gaps analysis 2026-07-23). Sits
@@ -9125,7 +9181,13 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 	// minute) inflated an app's request count tenfold and diluted its error
 	// rate, SLOs and error-rate alerts (ADR-20261110090000). The canary
 	// counts probe results from its own record.
-	if h.metrics != nil && !isRouteProbe(r.Context()) {
+	//
+	// A deployment smoke is left out for the same reason, and because a
+	// candidate that never starts answers each of its smokes with a gateway
+	// 503: one crash-looping deploy marked Networking degraded on the status
+	// page while no customer request failed (2026-12-29, ADR-20261123170000
+	// amendment). The deployment's own result reports that failure.
+	if h.metrics != nil && !isRouteProbe(r.Context()) && !isDeploymentSmoke(r.Context()) {
 		// Use placeholder labels for the unknown-host path so 404s show up on
 		// the dashboard under a sentinel app_id (e.g. "-" or "").
 		if appID == "" {
@@ -10120,6 +10182,7 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 	}
 	if s.deploymentSmoke || s.servingProbe {
 		s.Header().Set("Cache-Control", "no-store")
+		keepRuleAnswer(s.Header(), code)
 	}
 	if s.previewBrowserTraffic {
 		setPreviewBrowserHeaders(s.Header())
@@ -10751,6 +10814,7 @@ func writeRequestWakeError(w http.ResponseWriter, r *http.Request, err error) {
 	if wakeCapacityRefusal(err) {
 		markCapacityRefused(r)
 	}
+	markOldTabRefused(r)
 	writeWakeError(w, err)
 }
 
@@ -11041,6 +11105,7 @@ func defaultProxy(addr string, cap int64) http.Handler {
 	p.Director = func(req *http.Request) { //nolint:staticcheck // SA1019: supported API; Rewrite migration needs guest-contract qualification.
 		director(req)
 		req.Header.Del(apihostingreceipt.PlatformSmokeTokenHeader)
+		req.Header.Del(apihostingreceipt.PlatformMCPContractHeader)
 		req.Header.Del(apihostingreceipt.PlatformSmokeDeploymentHeader)
 		req.Header.Del(apihostingreceipt.ServedResponseHeader)
 	}

@@ -32,6 +32,11 @@ func (s *Service) taskApp(w http.ResponseWriter, r *http.Request, a state.Accoun
 	return s.Host.LoadApp(w, r, a, r.PathValue("slug"))
 }
 func writeTask(w http.ResponseWriter, status int, body any, err error) {
+	if err != nil {
+		// Nothing ran, and what refused it (a parked app, an active canary)
+		// can clear: a retry with the same key is evaluated again.
+		httpkit.SkipIdempotentReplay(w)
+	}
 	var refusal *aitasks.Refusal
 	switch {
 	case err == nil:

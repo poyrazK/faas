@@ -220,17 +220,24 @@ type RouteDeploymentKey struct{ Route, Method, DeploymentID string }
 type Query struct {
 	AppID, AccountID string
 	From, Until      time.Time
-	// GroupBy is an analytics dimension: route, status, country,
-	// referrer_host, ua_family or consumer_id.
+	// GroupBy is an analytics dimension: route, status, status_class,
+	// country, referrer_host, ua_family or consumer_id.
 	GroupBy string
-	// Route and Method filter route rows; GroupBy must be route or status.
+	// Route and Method filter route rows; GroupBy must be route, status or status_class.
 	Route, Method string
 	// StatusMin and StatusMax keep the route rows whose HTTP status is in
-	// the range; both 0 for no filter. GroupBy must be route or status.
+	// the range; both 0 for no filter. GroupBy must be route, status or
+	// status_class.
 	StatusMin, StatusMax int32
 	Limit                int
 	Hourly               bool
 	BucketMinutes        int32 // 0 uses hourly buckets and can read the hourly tier
+}
+
+// routeRows reports whether groupBy reads the route rows, the only ones that
+// carry a route, method and status.
+func routeRows(groupBy string) bool {
+	return groupBy == "" || groupBy == "route" || groupBy == "status" || groupBy == "status_class"
 }
 
 // SupportsFilter reports whether the rollups can answer groupBy with the
@@ -239,13 +246,13 @@ func SupportsFilter(groupBy, route, method string) bool {
 	if route == "" && method == "" {
 		return true
 	}
-	return groupBy == "" || groupBy == "route" || groupBy == "status"
+	return routeRows(groupBy)
 }
 
 // SupportsStatusFilter reports whether the rollups can answer groupBy with
 // a status filter: only route rows carry a status.
 func SupportsStatusFilter(groupBy string) bool {
-	return groupBy == "" || groupBy == "route" || groupBy == "status"
+	return routeRows(groupBy)
 }
 
 // Group is one merged rollup group.

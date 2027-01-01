@@ -15,6 +15,8 @@ func TestAppTaskDebugHelperArgsRoundTrip(t *testing.T) {
 	}{
 		{appTaskDebugIdentity{UID: 1000, GID: 1000}, []string{"sh"}},
 		{appTaskDebugIdentity{UID: 65532, GID: 65532, Groups: []int{10, 20}}, []string{"ls", "--", "-la"}},
+		// An image may run as an ID above 2^31: it survives the round trip.
+		{appTaskDebugIdentity{UID: 4294967294, GID: 4294967294, Groups: []int{4294967294}}, []string{"sh"}},
 		{appTaskDebugIdentity{}, []string{"wget", "-qO-", "http://api:8080/healthz"}},
 	}
 	for _, c := range cases {
@@ -37,6 +39,10 @@ func TestAppTaskDebugHelperArgsRoundTrip(t *testing.T) {
 		{"root", "1000", "", "--", "sh"},
 		{"1000", "1000", "a", "--", "sh"},
 		{"1000", "1000", "", "--", " "},
+		// IDs wider than 32 bits.
+		{"4294967296", "1000", "", "--", "sh"},
+		{"1000", "4294967296", "", "--", "sh"},
+		{"1000", "1000", "4294967296", "--", "sh"},
 	} {
 		if _, _, err := decodeAppTaskDebugHelperArgs(bad); err == nil {
 			t.Errorf("decode %v accepted", bad)

@@ -18,6 +18,9 @@ func requestForServiceEndpoint(ctx context.Context, request *http.Request, targe
 	if inherited, ok := ctx.Value(serviceFlagPropagationContextKey{}).(flags.PropagationContext); ok {
 		identity.PlatformTenantID = inherited.CustomerID
 	}
+	if caller.SandboxID != "" {
+		identity.PlatformTenantID = caller.SandboxTenantID
+	}
 	attempt := request.Clone(wire.WithPlatformIdentity(ctx, identity))
 	applyServiceEndpointIdentity(attempt, target, endpoint, caller)
 	return attempt

@@ -3,6 +3,7 @@ package issues
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -229,7 +230,9 @@ func inferFrameOrder(in []api.IssueFrame, stack string) ([]api.IssueFrame, strin
 	if len(in) == 0 || len(parsed) == 0 {
 		return in, ""
 	}
-	same := func(a, b api.IssueFrame) bool { return a.File == b.File && a.Line == b.Line }
+	// Frames stored by an older parser can keep "async " in the file name.
+	file := func(f api.IssueFrame) string { return strings.TrimPrefix(f.File, "async ") }
+	same := func(a, b api.IssueFrame) bool { return file(a) == file(b) && a.Line == b.Line }
 	first, last := same(in[0], parsed[0]), same(in[len(in)-1], parsed[len(parsed)-1])
 	switch {
 	case first && last && len(in) == len(parsed):

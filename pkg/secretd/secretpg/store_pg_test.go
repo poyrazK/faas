@@ -394,6 +394,23 @@ func TestReferenceLookupsOnPostgres(t *testing.T) {
 	if run, err := store.BuildRunner(ctx, scoped.ID); err != nil || !run.ScopeRecorded || len(run.Scope) != 1 || run.Scope[0] != "ghcr.io/acme/base" {
 		t.Fatalf("scoped build = %+v, %v", run, err)
 	}
+	// Slice 3c-1: the build secrets its Dockerfile options declare; options
+	// the deployment froze win over the app's.
+	if run, err := store.BuildRunner(ctx, scoped.ID); err != nil || len(run.Secrets) != 0 {
+		t.Fatalf("build without options = %+v, %v", run, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE apps SET manifest = manifest || '{"dockerfile_build":{"secrets":[{"id":"npm","secret":"NPM_TOKEN"}]}}' WHERE id = $1`, appA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := store.BuildRunner(ctx, scoped.ID); err != nil || strings.Join(run.Secrets, ",") != "NPM_TOKEN" {
+		t.Fatalf("build secrets of the app = %+v, %v", run, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE deployments SET inferred_profile = '{"version":"v1","dockerfile_build":{"secrets":[{"id":"pip","secret":"PIP_TOKEN"}]}}' WHERE id = $1`, scopedDep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if run, err := store.BuildRunner(ctx, scoped.ID); err != nil || strings.Join(run.Secrets, ",") != "PIP_TOKEN" {
+		t.Fatalf("build secrets of the deployment = %+v, %v", run, err)
+	}
 	if sealed, err := store.EdgeHeaderSecret(ctx, appA.ID, referenced); err != nil || len(sealed) != 1 || sealed[0] != 2 {
 		t.Fatalf("referenced edge header value = %x, %v", sealed, err)
 	}

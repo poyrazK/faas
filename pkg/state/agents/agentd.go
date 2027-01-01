@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -23,8 +26,8 @@ import (
 // another replica holds it, or the run already left the expected state.
 var ErrLeaseLost = errors.New("agents: lease lost")
 
-// claimWindow is how many queued runs one claim looks at, so accounts at
-// their concurrency limit do not hold back the accounts behind them.
+// claimWindow is how many accounts with queued runs one claim looks at, so
+// accounts at their concurrency limit do not hold back the ones behind them.
 const claimWindow = 64
 
 // Claim is a run agentd claimed, with the version it runs.
@@ -41,7 +44,9 @@ type Claim struct {
 	RAMMB        int
 	TimeoutSec   int
 	Attempt      int
-	Harness      Harness
+	// LostNodeID is where the run's last attempt was lost; "" for a first one.
+	LostNodeID string
+	Harness    Harness
 	// ImageKey is the storage key of the image Gregale built for the version
 	// (ADR-20261223120000 §6); "" for a preset, or when it is not stored.
 	ImageKey string
@@ -50,11 +55,20 @@ type Claim struct {
 	// §7); a zero budget takes the plan's default.
 	Integrations       map[string]string
 	AIBudgetMillicents int64
+	// MissionBudgetMillicents is what the mission had left when the run was
+	// admitted for one of its tasks; 0 for every other run.
+	MissionBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
 	Checkout *Checkout
-	// Source is a dev run's working files (ADR-20261223120000 §7). A run has
-	// these or a checkout.
-	Source *RunSource
+	// GitHub is the issue or pull request the run is about, if any.
+	GitHub *GitHubTarget
+	// Trigger is what started the run.
+	Trigger string
+	// Source is a dev run's working files (ADR-20261223120000 §7), or the
+	// files a customer sent along, which CustomerFiles names. A run has these
+	// or a checkout.
+	Source        *RunSource
+	CustomerFiles []SentFile
 	// Context is the agent context the run names, if any
 	// (ADR-20261027090019 §3).
 	Context    *RunContext
@@ -73,35 +87,88 @@ type Claim struct {
 	// KeepWorkspace keeps the run's workspace, and Continue is the one it
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
-	Continue      *Continuation
+	Checkpoints   bool
+	// Override is what a member of a fan-out does differently from its
+	// version (ADR-20261224162000).
+	Override RunOverride
+	// EarlierTries are the candidates of an escalation that did not pass
+	// before this one started (ADR-20261224162000 amendment 5).
+	EarlierTries []agentfanout.EarlierTry
+	// ConversationID is the conversation the run is a turn of, if any.
+	ConversationID string
+	// ConversationBudgetMillicents is what the conversation has left for this
+	// turn, at least 1; 0 when it has no limit. ConversationFiles are the
+	// files the turn gets, its own message's first (amendment 6).
+	ConversationBudgetMillicents int64
+	ConversationFiles            []ConversationFile
+	Continue                     *Continuation
+	// Memory says the version remembers (ADR-20261224201500), and Memories
+	// are its most recent facts for the run's tenant.
+	Memory   bool
+	Memories []string
+	// ResultSchema is the JSON Schema the run's result must match, and
+	// Deliveries what a succeeded run delivers (ADR-20261224190100).
+	ResultSchema json.RawMessage
+	Deliveries   []Delivery
+	// FixesIssue is a run whose changes to its checkout are the fix of an
+	// issue (ADR-20261226173000).
+	FixesIssue bool
 	// CancelRequested is a run that was asked to stop before this claim.
 	CancelRequested bool
 }
 
-// ClaimRun moves the oldest claimable queued run to starting under token.
-// A run is claimable when its account has fewer live runs than maxLive
-// returns for its plan. found is false when nothing is claimable.
-func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim Claim, found bool, err error) {
+// ClaimRun moves one queued run to starting under token: the oldest of the
+// account with the fewest started runs. An account is passed over when it has
+// as many live runs as maxLive returns for its plan; runs customers started
+// take at most their share of it (ADR-20261222164500 §7). found is false when
+// nothing is claimable.
+func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (Claim, bool, error) {
+	return s.ClaimRunShared(ctx, owner, token, ttl, maxLive, 0)
+}
+
+// ClaimRunShared is ClaimRun for a replica that shares its slots: an account
+// with maxStarted started runs is passed over, whatever its plan allows. Zero
+// sets no such limit.
+func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int,
+	maxStarted int) (claim Claim, found bool, err error) {
 	var runID string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		candidates, err := s.q.ListClaimableAgentRuns(ctx, tx, claimWindow)
-		if err != nil {
-			return fmt.Errorf("list claimable runs: %w", err)
+		window := sqlc.ListClaimableAgentRunAccountsParams{RetryDelaySeconds: api.AgentRunRequeueDelaySec,
+			RestartDelaySeconds: api.AgentRunRestartDelaySec, MaxRows: claimWindow}
+		for _, plan := range api.Plans {
+			window.Plans = append(window.Plans, string(plan))
+			window.CustomerMax = append(window.CustomerMax, int32(api.AgentCustomerShare(maxLive(string(plan)))))
 		}
-		for _, c := range candidates {
-			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive)
+		accounts, err := s.q.ListClaimableAgentRunAccounts(ctx, tx, window)
+		if err != nil {
+			return fmt.Errorf("list accounts with claimable runs: %w", err)
+		}
+		for _, accountID := range accounts {
+			room, err := s.claimable(ctx, tx, accountID, maxLive, maxStarted)
 			if err != nil {
 				return err
 			}
-			if !ok {
+			if !room.any {
 				continue
 			}
-			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: c.ID})
+			head, err := s.q.ReadClaimableAgentRunHead(ctx, tx, sqlc.ReadClaimableAgentRunHeadParams{
+				AccountID: accountID, CustomerRoom: room.customer, RetryDelaySeconds: api.AgentRunRequeueDelaySec,
+				RestartDelaySeconds: api.AgentRunRestartDelaySec})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read the account's oldest queued run: %w", err)
+			}
+			if !room.fits(RunRAMMB(int(head.RamMb), head.Preset, room.plan)) {
+				continue
+			}
+			n, err := s.q.StartAgentRun(ctx, tx, sqlc.StartAgentRunParams{LeaseToken: token, LeaseOwner: owner, TtlSeconds: ttl.Seconds(), RunID: head.ID})
 			if err != nil {
 				return fmt.Errorf("start run: %w", err)
 			}
 			if n == 1 {
-				runID = c.ID
+				runID = head.ID
 				// Read the claim in the same transaction: a failed read rolls
 				// the lease back instead of leaving the run leased and
 				// undriven until the lease expires.
@@ -114,6 +181,28 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 				}
 				if claim.Continue, err = s.continuation(ctx, tx, runID); err != nil {
 					return err
+				}
+				if claim.Override, err = s.override(ctx, tx, runID); err != nil {
+					return err
+				}
+				if claim.Override.TestCommand != "" || claim.Override.ModelsOnly {
+					// A test and a judge leave nothing to go on from and
+					// remember nothing, whatever their version does.
+					claim.KeepWorkspace, claim.Checkpoints, claim.Memory = false, false, false
+				}
+				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
+				if claim.EarlierTries, err = s.earlierTries(ctx, tx, claim.AccountID, runID); err != nil {
+					return err
+				}
+				if claim.Memory {
+					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
+						return err
+					}
+				}
+				if claim.ConversationID != "" {
+					if claim.ConversationFiles, err = s.turnFiles(ctx, tx, runID); err != nil {
+						return err
+					}
 				}
 				claim.Context, err = s.runContext(ctx, tx, runID)
 				return err
@@ -137,28 +226,75 @@ func (s *Store) QueueStats(ctx context.Context) (queued int, oldest time.Duratio
 	return int(row.Queued), time.Duration(row.OldestSeconds * float64(time.Second)), nil
 }
 
+// claimRoom is what an account may still start: any run at all, and a run a
+// customer started. memoryMB is the plan RAM its live runs and sessions hold.
+type claimRoom struct {
+	any, customer bool
+	plan          api.Plan
+	memoryMB      int
+}
+
+// fits reports whether a VM of ramMB stays within the plan's memory. The
+// oldest item waits for room and the account's later ones wait behind it, so
+// small ones cannot keep a large one out. With nothing live any size fits:
+// otherwise an item above the cap would wait forever.
+func (r claimRoom) fits(ramMB int) bool {
+	return memoryFits(r.plan, r.memoryMB, ramMB)
+}
+
+func memoryFits(plan api.Plan, usedMB, ramMB int) bool {
+	return usedMB == 0 || usedMB+ramMB <= api.AgentRunMemoryMBPerAccount[plan.PlanIndex()]
+}
+
+// liveMemoryMB sums the plan RAM of the account's live runs and sessions.
+func (s *Store) liveMemoryMB(ctx context.Context, db sqlc.DBTX, accountID string, plan api.Plan) (int, error) {
+	rows, err := s.q.AccountAgentMemory(ctx, db, accountID)
+	if err != nil {
+		return 0, fmt.Errorf("read account memory: %w", err)
+	}
+	total := 0
+	for _, r := range rows {
+		ram := int(r.RamMb)
+		if r.IsRun {
+			ram = RunRAMMB(ram, r.Preset, plan)
+		}
+		total += ram * int(r.Vms)
+	}
+	return total, nil
+}
+
 // claimable takes the account's lock without waiting and checks its load.
-func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxLive func(string) int) (bool, error) {
+// maxStarted bounds its started runs alone; zero does not.
+func (s *Store) claimable(ctx context.Context, tx pgx.Tx, accountID string, maxLive func(string) int, maxStarted int) (claimRoom, error) {
 	locked, err := s.q.TryLockAccountAgents(ctx, tx, accountID)
 	if err != nil {
-		return false, fmt.Errorf("lock account: %w", err)
+		return claimRoom{}, fmt.Errorf("lock account: %w", err)
 	}
 	if !locked {
-		return false, nil
+		return claimRoom{}, nil
 	}
 	load, err := s.q.AccountAgentLoad(ctx, tx, accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return claimRoom{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read account load: %w", err)
+		return claimRoom{}, fmt.Errorf("read account load: %w", err)
 	}
-	return int(load.Live) < maxLive(load.Plan), nil
+	limit := maxLive(load.Plan)
+	if int(load.Live) >= limit || maxStarted > 0 && int(load.StartedRuns) >= maxStarted {
+		return claimRoom{}, nil
+	}
+	room := claimRoom{any: true, customer: int(load.CustomerLive) < api.AgentCustomerShare(limit), plan: api.Plan(load.Plan)}
+	if !room.plan.Valid() {
+		return claimRoom{}, nil
+	}
+	room.memoryMB, err = s.liveMemoryMB(ctx, tx, accountID, room.plan)
+	return room, err
 }
 
 // MarkRunning records the placement and the run's model spend cap, and moves
-// the run to running: from here a lost lease fails the run instead of
-// queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
+// the run to running: from here a lost lease fails or restarts the run
+// (RestartRun) instead of only queueing it again. The AI gateway enforces the cap (ADR-20261027090010 §7).
 func (s *Store) MarkRunning(ctx context.Context, runID, token, nodeID, instanceID string, aiBudgetMillicents int64) error {
 	return s.MarkRunningCredited(ctx, runID, token, nodeID, instanceID, aiBudgetMillicents, 0)
 }
@@ -243,17 +379,43 @@ type Usage struct {
 	ColdBoot                                                   bool
 }
 
+var errUsageRange = errors.New("agents: usage out of range")
+
 // RecordUsage records a running run's usage while the lease is held. Only
 // the first record of a run is kept; a repeat reads as ErrLeaseLost.
 func (s *Store) RecordUsage(ctx context.Context, runID, token string, u Usage) error {
-	if u.Method < 1 || u.Method > math.MaxInt16 || u.Samples < 0 || u.ExpectedSamples > math.MaxInt32 {
-		return fmt.Errorf("record usage: method %d or %d samples out of range", u.Method, u.ExpectedSamples)
+	n, err := s.insertUsage(ctx, s.pool, runID, token, u)
+	return fenced(n, err, "record usage")
+}
+
+// recordLateUsage stores usage with a run's end. Usage the table refuses is
+// dropped: it must not keep a run from finishing. An earlier record stays.
+func (s *Store) recordLateUsage(ctx context.Context, tx pgx.Tx, runID, token string, u *Usage) error {
+	if u == nil {
+		return nil
 	}
-	n, err := s.q.RecordAgentRunUsage(ctx, s.pool, sqlc.RecordAgentRunUsageParams{Method: int16(u.Method), Samples: int32(u.Samples),
+	err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		_, err := s.insertUsage(ctx, tx, runID, token, *u)
+		return err
+	})
+	var refused *pgconn.PgError
+	if errors.Is(err, errUsageRange) || errors.As(err, &refused) && refused.Code == "23514" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record usage at finish: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) insertUsage(ctx context.Context, db sqlc.DBTX, runID, token string, u Usage) (int64, error) {
+	if u.Method < 1 || u.Method > math.MaxInt16 || u.Samples < 0 || u.ExpectedSamples > math.MaxInt32 {
+		return 0, fmt.Errorf("%w: method %d, %d samples", errUsageRange, u.Method, u.ExpectedSamples)
+	}
+	return s.q.RecordAgentRunUsage(ctx, db, sqlc.RecordAgentRunUsageParams{Method: int16(u.Method), Samples: int32(u.Samples),
 		ExpectedSamples: int32(u.ExpectedSamples), MeasuredMs: u.MeasuredMillis, PausedMs: u.PausedMillis, PrivateMbMs: u.PrivateMBMillis,
 		UnpausedPrivateMbMs: u.UnpausedPrivateMBMillis, BillableMbMs: u.BillableMBMillis, PeakPrivateMb: u.PeakPrivateMB,
 		ColdBoot: u.ColdBoot, RunID: runID, LeaseToken: token})
-	return fenced(n, err, "record usage")
 }
 
 // Usage returns a run's recorded usage; found is false when none was.
@@ -328,38 +490,68 @@ type Finish struct {
 	// DeliveriesOff marks a replica that cannot deliver: a succeeded run's
 	// declared deliveries fail at once instead of waiting their window.
 	DeliveriesOff bool
+	// OutcomeChecks runs the version's outcome checks (ADR-20261225110748).
+	// Without it a run that has any shows them skipped.
+	OutcomeChecks bool
 	// Workspace is what the run left for a follow-up; nil records nothing.
 	Workspace *SavedWorkspace
+	// Reply is what the harness answered, when the run is a conversation's
+	// turn (ADR-20261224213000).
+	Reply Reply
+	// Usage is measured usage RecordUsage could not store; nil records
+	// nothing. A sold run is charged for its memory by it.
+	Usage *Usage
 }
 
 // FinishRun records a terminal state and the run's outputs in one
 // transaction, fenced on the lease. A run that succeeded and declares
-// deliveries moves to delivering instead, and ends with its deliveries.
+// outcome checks or deliveries moves to verifying or delivering instead, and
+// ends with those.
 func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f Finish) error {
 	if !terminalState(f.State) {
 		return fmt.Errorf("agents: %q is not a terminal state", f.State)
 	}
-	files, err := json.Marshal(nonNilFiles(f.Files))
+	outputs, err := outputRow(accountID, runID, f)
 	if err != nil {
-		return fmt.Errorf("encode output files: %w", err)
+		return err
 	}
-	var result []byte
-	if len(f.Result) > 0 {
-		result = f.Result
-	}
-	outputs := sqlc.InsertAgentRunOutputsParams{RunID: runID, AccountID: accountID, Result: result,
-		Files: files, LogTail: f.LogTail, LogTruncated: f.LogTruncated}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
 		}
-		delivering, err := s.beginDelivering(ctx, tx, accountID, runID, token, f, outputs)
-		if err != nil || delivering {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.State == StateSucceeded, f.Workspace); err != nil {
+			return err
+		}
+		// A member of a fan-out delivers nothing: the winner's outputs are
+		// delivered by the run that fanned out.
+		member, err := s.member(ctx, tx, runID)
+		if err != nil {
+			return err
+		}
+		if member == nil {
+			delivering, err := s.beginDelivering(ctx, tx, accountID, runID, f, outputs, enterRun{
+				verifying: func() (int64, error) {
+					return s.q.EnterAgentRunVerifying(ctx, tx, sqlc.EnterAgentRunVerifyingParams{ExitCode: optPtrInt(f.ExitCode),
+						Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+				},
+				delivering: func() (int64, error) {
+					return s.q.EnterAgentRunDelivering(ctx, tx, sqlc.EnterAgentRunDeliveringParams{ExitCode: optPtrInt(f.ExitCode),
+						Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+				},
+			})
+			if err != nil || delivering {
+				return err
+			}
+		}
+		if err := s.explainGatewayStop(ctx, tx, runID, &f); err != nil {
 			return err
 		}
 		n, err := s.q.FinishAgentRun(ctx, tx, sqlc.FinishAgentRunParams{State: f.State, OutcomeCode: optText(f.OutcomeCode),
-			OutcomeMessage: optText(f.OutcomeMessage), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
+			OutcomeMessage: optText(truncateMessage(f.OutcomeMessage)), ExitCode: optPtrInt(f.ExitCode), Signal: optPtrInt(f.Signal), RunID: runID, LeaseToken: token})
 		if err := fenced(n, err, "finish run"); err != nil {
+			return err
+		}
+		if err := s.saveReply(ctx, tx, runID, f.Reply); err != nil {
 			return err
 		}
 		if err := s.q.InsertAgentRunOutputs(ctx, tx, outputs); err != nil {
@@ -372,15 +564,31 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 // notifyFinished fans agent_run.finished out to the account's subscribed
 // receivers in the finishing transaction, so a finished run is always
 // announced and never twice (ADR-20261027090010 §8). It reads what it announces from
-// the transaction: the run, its outputs and its deliveries.
+// the transaction: the run, its outputs and its deliveries. A member of a
+// fan-out is not announced; the run that fanned out is.
 func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID string) error {
+	if member, err := s.member(ctx, tx, runID); err != nil || member != nil {
+		return err
+	}
+	// Every way a run ends comes here, so a conversation's turn always gets
+	// a reply; one without text when none was saved.
+	if err := s.saveReply(ctx, tx, runID, Reply{}); err != nil {
+		return err
+	}
 	row, err := s.q.GetAgentRun(ctx, tx, sqlc.GetAgentRunParams{RunID: runID, AccountID: accountID})
 	if err != nil {
 		return fmt.Errorf("read finished run: %w", err)
 	}
+	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's memory: %w", err)
+	}
+	if err := s.q.InsertAgentRunGrading(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's grading: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
-		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode}
+		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,
+		NoResult: run.NoResult}
 	if run.FinishedAt != nil {
 		payload.FinishedAt = *run.FinishedAt
 	}
@@ -395,16 +603,12 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	// Only a succeeded run delivers its result (ADR-20261027090010 §8); any other end
 	// is announced with its state and outcome alone.
 	if run.State == StateSucceeded {
-		if len(out.Result) > 0 && len(out.Result) <= api.AgentRunWebhookResultMaxBytes {
-			payload.Result = out.Result
-		} else if len(out.Result) > 0 {
-			payload.ResultOmitted = true
-		}
-		for _, file := range out.Files {
-			payload.Files = append(payload.Files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
-		}
+		payload.Result, payload.ResultOmitted, payload.Files = announcedOutputs(out)
 	}
 	if payload.Deliveries, err = s.runDeliveries(ctx, tx, accountID, runID); err != nil {
+		return err
+	}
+	if payload.OutcomeChecks, err = s.runOutcomeChecks(ctx, tx, accountID, runID); err != nil {
 		return err
 	}
 	body, err := json.Marshal(payload)
@@ -415,32 +619,148 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
 	}
-	return nil
+	if err := s.announceReply(ctx, tx, accountID, runID); err != nil {
+		return err
+	}
+	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
 }
 
-// ExpireLeases queues expired starting runs again and fails expired
-// running ones, which may have reached a VM and are never replayed.
-func (s *Store) ExpireLeases(ctx context.Context) (requeued, failed int64, err error) {
-	if requeued, err = s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool); err != nil {
-		return 0, 0, fmt.Errorf("requeue expired runs: %w", err)
+// announcedOutputs is what an event holds of a run's outputs. A result too
+// large for one is left out, and omitted says so.
+func announcedOutputs(out Outputs) (result json.RawMessage, omitted bool, files []api.AgentOutputFile) {
+	if omitted = len(out.Result) > api.AgentRunWebhookResultMaxBytes; !omitted && len(out.Result) > 0 {
+		result = out.Result
 	}
+	for _, file := range out.Files {
+		files = append(files, api.AgentOutputFile{Name: file.Name, Size: file.Size, SHA256: file.SHA256})
+	}
+	return result, omitted, files
+}
+
+// Reasons a run's attempt was lost (ADR-20261224110000).
+const (
+	LostTransport = "transport_failed"
+	LostLease     = "lease_lost"
+)
+
+// Expired is what ExpireLeases did.
+type Expired struct {
+	Requeued  int64 // starting runs, which reached no VM
+	Restarted int64 // running runs, queued as their next attempt
+	Failed    int64
+}
+
+// ExpireLeases queues expired starting runs again. An expired running run
+// restarts if it has not acted outside its VM and has an attempt left of
+// maxAttempts, and fails otherwise. maxAttempts 1 restarts none.
+func (s *Store) ExpireLeases(ctx context.Context, maxAttempts int) (Expired, error) {
+	requeued, err := s.q.RequeueExpiredStartingAgentRuns(ctx, s.pool)
+	if err != nil {
+		return Expired{}, fmt.Errorf("requeue expired runs: %w", err)
+	}
+	out := Expired{Requeued: requeued}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := s.q.FailExpiredRunningAgentRuns(ctx, tx)
+		rows, err := s.q.LockExpiredRunningAgentRuns(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("fail expired runs: %w", err)
+			return fmt.Errorf("lock expired runs: %w", err)
+		}
+		for _, row := range rows {
+			restarted, err := s.restart(ctx, tx, row.AccountID, row.ID, LostLease, maxAttempts)
+			if err != nil {
+				return err
+			}
+			if restarted {
+				out.Restarted++
+				continue
+			}
+			if _, err := s.q.FailExpiredAgentRun(ctx, tx, row.ID); err != nil {
+				return fmt.Errorf("fail expired run: %w", err)
+			}
+			if err := s.notifyFinished(ctx, tx, row.AccountID, row.ID); err != nil {
+				return err
+			}
+			out.Failed++
+		}
+		return nil
+	})
+	if err != nil {
+		return Expired{Requeued: requeued}, err
+	}
+	return out, s.closeStaleCallerCalls(ctx)
+}
+
+// RestartRun queues a running run whose machine was lost as its next
+// attempt, fenced on the lease. It reports false, and changes nothing, for a
+// run that must fail instead: it may have acted outside its VM, was
+// cancelled, or has used its maxAttempts.
+func (s *Store) RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (restarted bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		accountID, err := s.q.LockLeasedAgentRun(ctx, tx, sqlc.LockLeasedAgentRunParams{RunID: runID, LeaseToken: token})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("lock lost run: %w", err)
+		}
+		restarted, err = s.restart(ctx, tx, accountID, runID, reason, maxAttempts)
+		return err
+	})
+	return restarted && err == nil, err
+}
+
+// restart moves a locked running run to its next attempt when it may, and
+// clears what the lost attempt left open.
+func (s *Store) restart(ctx context.Context, tx pgx.Tx, accountID, runID, reason string, maxAttempts int) (bool, error) {
+	attempt, err := s.q.RestartAgentRun(ctx, tx, sqlc.RestartAgentRunParams{RunID: runID, MaxAttempts: int32(maxAttempts),
+		RestartDelaySeconds: api.AgentRunRestartDelaySec})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("restart run: %w", err)
+	}
+	if err := s.q.ReleaseAgentRunApprovals(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("release the lost attempt's approvals: %w", err)
+	}
+	if err := s.q.CloseAgentRunCallerCalls(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("close the lost attempt's tool calls: %w", err)
+	}
+	if err := s.q.DropAgentRunUsage(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's usage: %w", err)
+	}
+	if err := s.q.DeleteAgentConversationDraft(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("drop the lost attempt's live text: %w", err)
+	}
+	if err := s.q.ExpireAgentRunCheckpoints(ctx, tx, runID); err != nil {
+		return false, fmt.Errorf("expire the lost attempt's checkpoints: %w", err)
+	}
+	if err := s.q.AppendAgentRunRestartEvent(ctx, tx, sqlc.AppendAgentRunRestartEventParams{RunID: runID, AccountID: accountID,
+		Attempt: attempt, Reason: reason}); err != nil {
+		return false, fmt.Errorf("record the restart: %w", err)
+	}
+	return true, nil
+}
+
+// CancelSuspendedTenantRuns cancels the queued runs of suspended platform
+// tenants (ADR-20261222164500 §2) and announces each end.
+func (s *Store) CancelSuspendedTenantRuns(ctx context.Context) (cancelled int64, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := s.q.CancelSuspendedTenantAgentRuns(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("cancel suspended tenants' runs: %w", err)
 		}
 		for _, row := range rows {
 			if err := s.notifyFinished(ctx, tx, row.AccountID, row.ID); err != nil {
 				return err
 			}
 		}
-		failed = int64(len(rows))
+		cancelled = int64(len(rows))
 		return nil
 	})
 	if err != nil {
-		return requeued, 0, err
+		return 0, err
 	}
-	return requeued, failed, nil
+	return cancelled, nil
 }
 
 // Outputs is a finished run's stored outputs and its deliveries.
@@ -490,14 +810,29 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 	}
 	c := Claim{RunID: row.ID, AccountID: row.AccountID, Plan: row.Plan, AgentID: row.AgentID, AgentName: row.AgentName,
 		AgentVersion: int(row.AgentVersion), TenantID: row.TenantID, Inputs: row.Inputs, RAMMB: int(row.RamMb.Int32),
-		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), Template: row.PromptTemplate, LeaseToken: token,
-		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
+		TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt), LostNodeID: row.LostNodeID, Template: row.PromptTemplate, LeaseToken: token,
+		Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64, MissionBudgetMillicents: row.MissionBudgetMillicents,
 		Checkout: checkoutFrom(row.CheckoutRepository, row.CheckoutCommit, row.CheckoutInstallationID),
 		Harness:  Harness{Preset: row.HarnessPreset.String, Image: row.HarnessImage.String, Run: row.HarnessRun, Models: models},
+		Trigger:  row.Trigger,
 		ImageKey: row.ImageKey, QueuedAt: row.QueuedAt.Time, PauseDuringModelCalls: row.PauseDuringModelCalls,
-		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, CancelRequested: row.CancelRequested}
+		RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, Checkpoints: row.Checkpoints, Memory: row.HasMemory, ConversationID: row.ConversationID, ConversationBudgetMillicents: row.ConversationBudgetMillicents, CancelRequested: row.CancelRequested, FixesIssue: row.FixesIssue, ResultSchema: compactJSON(row.ResultSchema)}
+	if row.RequestedAiBudgetMillicents.Valid {
+		c.AIBudgetMillicents = row.RequestedAiBudgetMillicents.Int64
+	}
+	if err := json.Unmarshal(row.Deliveries, &c.Deliveries); err != nil {
+		return Claim{}, fmt.Errorf("decode deliveries: %w", err)
+	}
+	if row.GithubRepository.Valid {
+		c.GitHub = &GitHubTarget{Repository: row.GithubRepository.String, Number: row.GithubNumber.Int64,
+			InstallationID: row.GithubInstallationID.Int64}
+	}
 	if row.SourceSha256.Valid {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
+	}
+	var err error
+	if c.CustomerFiles, err = sentFiles(row.CustomerFiles); err != nil {
+		return Claim{}, err
 	}
 	if row.Prompt.Valid {
 		prompt := row.Prompt.String
@@ -538,4 +873,14 @@ func optPtrInt(n *int) pgtype.Int4 {
 		return pgtype.Int4{}
 	}
 	return pgtype.Int4{Int32: int32(*n), Valid: true}
+}
+
+// compactJSON undoes the spaces jsonb adds, which could take a document over
+// the size it was accepted at.
+func compactJSON(raw []byte) json.RawMessage {
+	var buf bytes.Buffer
+	if len(raw) == 0 || json.Compact(&buf, raw) != nil {
+		return raw
+	}
+	return buf.Bytes()
 }

@@ -145,3 +145,41 @@ grace. A startup OOM and a deployment smoke keep their own reasons.
   gateway both carry it.
 - The app's own wake latency and `gateway_wake_latency_seconds` (§12) are
   unchanged; the excluded counter shows how often the grace applied.
+
+## Amendment 3 (2026-12-29): deployment smokes leave the availability SLO
+
+### Context
+
+On 2026-12-29 the status page showed Networking degraded for about 20 minutes
+while no customer request failed. One free app had never gone live: its
+candidate exited on every start, so each deployment smoke, sent about every
+10 seconds for the length of the verification window, ended in a gateway 503.
+Those 51 responses counted in `gateway_platform_errors_total`. Traffic was
+light, so they took the public API availability figure to 85-93%, fired
+`FaasApiAvailabilityLow`, and held back a release rollout that waits for a
+healthy status page. Every other app had zero platform errors in that window.
+
+Amendment 1 took smokes out of the wake SLO but not out of availability.
+Route probes already leave both (ADR-20261110090000, decision 8).
+
+### Decision
+
+A request the gateway authorized as a deployment smoke is counted in none of
+the app's request series: `gateway_requests_total`,
+`gateway_platform_errors_total`, `gateway_capacity_refusals_total` and the
+request duration and route series. It leaves both sides of the availability
+ratio, so neither a failing nor a passing deploy moves it.
+
+Authorization is the challenge the gateway holds for that exact deployment.
+Smoke headers without it change nothing: the request counts as customer
+traffic.
+
+### Consequences
+
+- A deploy that never becomes healthy no longer degrades the status page, the
+  availability alerts or the app's own error rate. The deployment's result
+  and `gateway_smoke_validation_total` still show it.
+- A platform fault that breaks only candidates is no longer visible in API
+  availability. It shows as failed deployments, and customer wakes that hit
+  the same fault still count.
+- An app's request count no longer includes the smokes of its own deploys.

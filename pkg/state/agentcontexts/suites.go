@@ -47,10 +47,6 @@ func (s *Store) CreateSuite(ctx context.Context, accountID, name string, req api
 	if err != nil {
 		return api.AgentContextSuite{}, err
 	}
-	spec, err := json.Marshal(suiteSpec{Run: req.Run, Agent: req.Agent, Tasks: req.Tasks})
-	if err != nil {
-		return api.AgentContextSuite{}, fmt.Errorf("encode suite spec: %w", err)
-	}
 	var out api.AgentContextSuite
 	err = s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		n, err := s.q.CountSuitesSince(ctx, tx, sqlc.CountSuitesSinceParams{AccountID: acct,
@@ -61,20 +57,30 @@ func (s *Store) CreateSuite(ctx context.Context, accountID, name string, req api
 		if n >= api.AgentContextSuitesPerDay {
 			return ErrSuitesLimit
 		}
-		row, err := s.q.InsertSuite(ctx, tx, sqlc.InsertSuiteParams{AccountID: acct, PackageID: pkg.ID,
-			BaseVersion: pkg.LiveVersion.Int32, CandidateVersion: int32(version), Checkpoint: req.Checkpoint, Runner: req.Runner(),
-			Spec: spec, Trials: int32(*req.Trials), TimeoutSeconds: int32(*req.TimeoutSeconds),
-			MaxSuccessRateDrop: int32(*req.MaxSuccessRateDrop)})
+		row, err := s.insertSuite(ctx, tx, acct, pkg.ID, pkg.LiveVersion.Int32, int32(version), req)
 		if err != nil {
-			return err
-		}
-		if err := s.insertSuiteTrials(ctx, tx, row, len(req.Tasks)); err != nil {
 			return err
 		}
 		out, err = suiteView(row, name)
 		return err
 	})
 	return out, err
+}
+
+// insertSuite stores a normalized request's suite and queues its trials.
+func (s *Store) insertSuite(ctx context.Context, tx pgx.Tx, acct, pkgID pgtype.UUID, base, candidate int32, req api.AgentContextSuiteRequest) (sqlc.AgentContextSuite, error) {
+	spec, err := json.Marshal(suiteSpec{Run: req.Run, Agent: req.Agent, Tasks: req.Tasks})
+	if err != nil {
+		return sqlc.AgentContextSuite{}, fmt.Errorf("encode suite spec: %w", err)
+	}
+	row, err := s.q.InsertSuite(ctx, tx, sqlc.InsertSuiteParams{AccountID: acct, PackageID: pkgID,
+		BaseVersion: base, CandidateVersion: candidate, Checkpoint: req.Checkpoint, Runner: req.Runner(),
+		Spec: spec, Trials: int32(*req.Trials), TimeoutSeconds: int32(*req.TimeoutSeconds),
+		MaxSuccessRateDrop: int32(*req.MaxSuccessRateDrop)})
+	if err != nil {
+		return row, err
+	}
+	return row, s.insertSuiteTrials(ctx, tx, row, len(req.Tasks))
 }
 
 // insertSuiteTrials queues the suite's trials. Arms alternate trial by

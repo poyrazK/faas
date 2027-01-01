@@ -21,7 +21,7 @@ const (
 var ErrInvalidTarget = errors.New("select an exact failed deployment of this recorded PR preview")
 
 type Request struct {
-	FailedDeploymentID string `json:"failed_deployment_id" jsonschema:"Exact deployment UUID from the failed preview"`
+	FailedDeploymentID string `json:"failed_deployment_id" jsonschema:"UUID"`
 }
 
 type Release struct {

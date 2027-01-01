@@ -204,3 +204,86 @@ func TestSandboxClaimKeepsAccountFIFO(t *testing.T) {
 		t.Fatalf("want the older %s first, got %s (found %v): %v", first.ID, claim.ID, ok, err)
 	}
 }
+
+// ADR-20261226180000: live runs and sessions share the plan's memory. The
+// oldest item waits for room and smaller ones behind it do not pass it.
+func TestAccountMemoryLimit(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	limit := api.AgentRunMemoryMBPerAccount[api.PlanPro.PlanIndex()]
+	claim := func() (string, bool) {
+		t.Helper()
+		c, found, err := s.ClaimSandbox(ctx, "agentd", uuid.NewString(), ttl, maxLive(100))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.ID, found
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: 8192})
+	second := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: 8192})
+	large := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: 8192})
+	small := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: 512})
+	theirs := admitSandbox(t, s, agents.SandboxAdmission{AccountID: other, RAMMB: 8192})
+	run := admit(t, s, agents.Admission{})
+	exec(`UPDATE sandbox_sessions SET created_at=now()-interval '1 minute' WHERE id=$1`, first.ID)
+
+	got := map[string]bool{}
+	for range 3 {
+		id, found := claim()
+		if !found {
+			t.Fatal("a session that fits was not claimed")
+		}
+		got[id] = true
+	}
+	if !got[first.ID] || !got[second.ID] || !got[theirs.ID] {
+		t.Fatalf("claimed %v, want the first two and the other account's", got)
+	}
+	if id, found := claim(); found {
+		t.Fatalf("claimed %s past %d MB", id, limit)
+	}
+	// 16 GB live leaves 4 GB: the run fits and counts the size it boots with.
+	if c, found, err := s.ClaimRun(ctx, "agentd", "tok", ttl, maxLive(100)); err != nil || !found || c.RunID != run.ID {
+		t.Fatalf("a run that fits was not claimed: %v %v", found, err)
+	}
+	runMB := agents.RunRAMMB(0, "codex", api.PlanPro)
+	c, err := s.SandboxPipelineCapacity(ctx, account)
+	if err != nil || c.MemoryMB != 2*8192+runMB || c.MemoryLimitMB != limit || c.Pressure == "memory_limit" {
+		t.Fatalf("capacity %+v %v", c, err)
+	}
+	for _, tt := range []struct {
+		ramMB int
+		full  bool
+	}{{512, false}, {8192, true}} {
+		if full, err := s.SandboxCapacityFull(ctx, account, tt.ramMB); err != nil || full != tt.full {
+			t.Fatalf("full for %d MB: %v %v", tt.ramMB, full, err)
+		}
+	}
+	// A pausing session still holds its VM's memory; a paused one does not.
+	exec(`UPDATE sandbox_sessions SET state='pausing', kind='persistent' WHERE id=$1`, first.ID)
+	if id, found := claim(); found {
+		t.Fatalf("claimed %s while the first session pauses", id)
+	}
+	exec(`UPDATE sandbox_sessions SET state='paused', paused_at=now() WHERE id=$1`, first.ID)
+	for _, want := range []string{large.ID, small.ID} {
+		if id, found := claim(); !found || id != want {
+			t.Fatalf("claimed %s %v, want %s", id, found, want)
+		}
+	}
+	exec(`UPDATE sandbox_sessions SET ram_mb=$2 WHERE id=$1`, large.ID, limit)
+	if c, err = s.SandboxPipelineCapacity(ctx, account); err != nil || c.Pressure != "memory_limit" {
+		t.Fatalf("over the memory limit %+v %v", c, err)
+	}
+	// With nothing live, one item larger than the whole limit starts.
+	exec(`UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE account_id=$1`, account)
+	exec(`UPDATE agent_runs SET state='cancelled', finished_at=now(), lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1`, run.ID)
+	huge := admitSandbox(t, s, agents.SandboxAdmission{RAMMB: limit + 512})
+	if id, found := claim(); !found || id != huge.ID {
+		t.Fatalf("an idle account's large session: %s %v", id, found)
+	}
+}

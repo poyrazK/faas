@@ -23,6 +23,7 @@ faas_cp_state_files:
   # and every MFA recovery code (control_plane_service).
   - /var/lib/faas/audit-hmac.key
   - /var/lib/faas/recovery-hmac.key
+  - /var/lib/faas/host_hash_salt
   - /etc/caddy/tls/cloudflare-origin.pem
   - /etc/caddy/tls/cloudflare-origin.key
 

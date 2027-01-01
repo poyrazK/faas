@@ -26,3 +26,9 @@ func (*peerIndex) prune() {}
 func (*peerIndex) addFile(context.Context, string) error { return nil }
 
 func (*peerIndex) share(context.Context, string) (int64, error) { return 0, nil }
+
+func (*peerIndex) shareRuns(context.Context, string, []interval) (int64, error) { return 0, nil }
+
+func shareMemoryRanges(context.Context, string, ...*blockIndex) (int64, []interval, error) {
+	return 0, nil, nil
+}

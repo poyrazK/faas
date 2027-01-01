@@ -1,8 +1,9 @@
 from typing import Literal
 
-ExecutionNetworkPolicyMode = Literal["none"]
+ExecutionNetworkPolicyMode = Literal["allowlist", "none"]
 
 EXECUTION_NETWORK_POLICY_MODE_VALUES: set[ExecutionNetworkPolicyMode] = {
+    "allowlist",
     "none",
 }
 

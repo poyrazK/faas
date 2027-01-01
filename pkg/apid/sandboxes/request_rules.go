@@ -63,7 +63,8 @@ func requestRulesProblem(in api.SandboxBrowserRequestRules) *api.Problem {
 
 // requestRulesSession is the account's browser session a rules route acts
 // on, or false after writing why not.
-func (h *Handler) requestRulesSession(w http.ResponseWriter, r *http.Request, acct state.Account, op string) (RequestRulesStore, agentstore.Sandbox, bool) {
+func (h *Handler) requestRulesSession(w http.ResponseWriter, r *http.Request, acct state.Account, op string,
+	session func(http.ResponseWriter, *http.Request, state.Account, string) (agentstore.Sandbox, bool)) (RequestRulesStore, agentstore.Sandbox, bool) {
 	if !h.configured(w) {
 		return nil, agentstore.Sandbox{}, false
 	}
@@ -72,7 +73,7 @@ func (h *Handler) requestRulesSession(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrSandboxBrowserRequestRulesUnavailable())
 		return nil, agentstore.Sandbox{}, false
 	}
-	sb, ok := h.executionSandbox(w, r, acct, op)
+	sb, ok := session(w, r, acct, op)
 	if !ok {
 		return nil, agentstore.Sandbox{}, false
 	}
@@ -94,7 +95,7 @@ func (h *Handler) requestRulesSession(w http.ResponseWriter, r *http.Request, ac
 // answers within SandboxBrowserRequestRulesWaitSec. A frozen session is not
 // woken for a read: it answers without hits.
 func (h *Handler) GetRequestRules(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, sb, ok := h.requestRulesSession(w, r, acct, "sandbox.request_rules.get")
+	store, sb, ok := h.requestRulesSession(w, r, acct, "sandbox.request_rules.get", h.readableSandbox)
 	if !ok {
 		return
 	}
@@ -114,7 +115,7 @@ func (h *Handler) GetRequestRules(w http.ResponseWriter, r *http.Request, acct s
 
 // PutRequestRules handles PUT /v1/sandboxes/{id}/browser/request-rules.
 func (h *Handler) PutRequestRules(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, sb, ok := h.requestRulesSession(w, r, acct, "sandbox.request_rules.put")
+	store, sb, ok := h.requestRulesSession(w, r, acct, "sandbox.request_rules.put", h.executionSandbox)
 	if !ok {
 		return
 	}

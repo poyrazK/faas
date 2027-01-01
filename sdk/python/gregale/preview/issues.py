@@ -256,10 +256,23 @@ class IssueReporter:
                 self._dropped += 1
             return None
 
-    def _capture(self, error: BaseException, context: dict[str, Any]) -> str | None:
+    def _capture_fatal(self, error: BaseException) -> None:
+        # Gregale's automatic hook (ADR-20261223211542) may store the crash
+        # where a dying process cannot lose it. That event can still be
+        # refused, and delivery from here is only best effort, so both report
+        # it under one event ID and the server keeps the first.
+        try:
+            store = getattr(sys, "_gregale_issue_store", None)
+            event_id = store(error, error.__traceback__) if callable(store) else None
+            self._capture(error, {}, event_id)
+        except Exception:
+            with self._cv:
+                self._dropped += 1
+
+    def _capture(self, error: BaseException, context: dict[str, Any], event_id: str | None = None) -> str | None:
         frames = traceback.extract_tb(error.__traceback__)[-32:]
         event: dict[str, Any] = {
-            "event_id": str(uuid.uuid4()),
+            "event_id": event_id or str(uuid.uuid4()),
             "occurred_at": datetime.now(UTC).isoformat(timespec="microseconds"),
             "exception_type": _bounded(f"{type(error).__module__}.{type(error).__name__}", 256),
             "message": _bounded(str(error), 2048),
@@ -364,6 +377,12 @@ class IssueReporter:
                 return None
             self._queue.append(event)
             self._cv.notify_all()
+        try:
+            # Gregale's automatic capture hook (ADR-20261223211542) leaves an
+            # exception marked like this to the application's own report.
+            error.__gregale_issue_reported__ = True  # type: ignore[attr-defined]
+        except (AttributeError, TypeError):
+            pass
         return event["event_id"]
 
     def _send(self, event: dict[str, Any]) -> bool | None:
@@ -482,14 +501,14 @@ class IssueReporter:
 
         def hook(typ, value, tb):
             try:
-                self.capture_exception(value)
+                self._capture_fatal(value)
                 self.flush(0.5)
             finally:
                 previous(typ, value, tb)
 
         def thread_hook(args):
             try:
-                self.capture_exception(args.exc_value)
+                self._capture_fatal(args.exc_value)
             finally:
                 previous_thread(args)
 

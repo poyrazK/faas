@@ -9,12 +9,16 @@ name: free-plan-journeys
 # app ships whole, so only a Free account catches a builder, guest-init or
 # imaged change that pushes these apps back over the cap.
 #
-# TestRunsFreePlanRefused checks that `gregale run` on Free is refused with
-# jobs_not_allowed and an upgrade link (image runs, ADR-1161) and that code
-# runs report the plan as not entitled.
+# TestRunsFreePlan checks that an image run on Free is refused with
+# jobs_not_allowed and an upgrade link (ADR-1161), that a plain code run works,
+# and that one naming hosts is refused (ADR-20261224120000).
 #
 # TestSandboxFreePlan checks what Free gets of sandboxes (ADR-20261222150000):
 # a plain session works, and paid features and sandbox jobs are refused.
+#
+# TestWebAgentFreePlan checks an agent on Free (ADR-20261223163000 slice 3):
+# create, a counted call, the daily limit and what stays paid. It skips while
+# ai_gateway_free_agents is off for the Free fixture.
 #
 # TestSandboxJobs runs on the Hobby fixture (Free has no sandbox jobs): job
 # steps, the dependency cache, the FIFO queue, job secrets, pipelines and
@@ -52,8 +56,8 @@ jobs:
       matrix:
         include:
           - plan: free
-            name: Free plan limits (Next.js and Bun fit, runs and sandbox jobs refused)
-            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused|TestSandboxFreePlan
+            name: Free plan limits (Next.js and Bun fit, one plain code run, sandbox jobs refused, one agent)
+            journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlan|TestSandboxFreePlan|TestWebAgentFreePlan
             sandbox_test: TestSandboxFreePlan
             sandbox_steps: plain_session paid_features_refused jobs_refused
           - plan: hobby

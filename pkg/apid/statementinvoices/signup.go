@@ -88,6 +88,24 @@ func (s *Service) stripeCustomer(ctx context.Context, acct state.Account, custom
 	return conn, p, problem
 }
 
+// StripeCustomerExists reports whether the connected Stripe account has the
+// customer. One it deleted, or that is another account's, does not exist.
+func (s *Service) StripeCustomerExists(ctx context.Context, acct state.Account, customer string) (bool, *api.Problem) {
+	conn, p, problem := s.stripeCustomer(ctx, acct, customer)
+	if problem != nil {
+		return false, problem
+	}
+	exists, err := p.client.VerifyCustomer(ctx, conn.key, customer, conn.livemode)
+	var stripeErr *stripeinvoice.Error
+	if errors.As(err, &stripeErr) && (stripeErr.Status == http.StatusNotFound || stripeErr.Code == "resource_missing") {
+		return false, nil
+	}
+	if err != nil {
+		return false, paymentMethodProblem(err)
+	}
+	return exists, nil
+}
+
 func paymentMethodProblem(err error) *api.Problem {
 	if errors.Is(err, stripeinvoice.ErrKeyRejected) {
 		return paymentMethodUnavailable("your product team's Stripe key cannot manage payment methods")

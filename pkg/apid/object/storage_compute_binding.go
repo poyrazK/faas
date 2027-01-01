@@ -1,6 +1,7 @@
 package object
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -116,7 +117,7 @@ func (s *Service) ListObjectStorageComputeBindings(w http.ResponseWriter, r *htt
 			items = append(items, item)
 		}
 	}
-	s.markAWSSDKDefaults(r.Context(), acct, app, bucket.Scope, items)
+	s.markAWSSDKDefaults(r.Context(), acct, app, items)
 	httpkit.WriteJSON(w, http.StatusOK, api.ObjectStorageComputeBindingList{Items: items})
 }
 
@@ -170,7 +171,7 @@ func (s *Service) CreateObjectStorageComputeBinding(w http.ResponseWriter, r *ht
 			return
 		}
 	}
-	credential, prob, err := s.newObjectStorageComputeBinding(r.Context(), acct, app, bucket, req, "")
+	credential, prob, err := s.newObjectStorageComputeBinding(r.Context(), acct, app, bucket, req, computeBindingOptions{})
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -181,13 +182,25 @@ func (s *Service) CreateObjectStorageComputeBinding(w http.ResponseWriter, r *ht
 	}
 	s.publishObjectStorageComputeBinding(r.Context(), acct, app, bucket, credential)
 	views := []api.ObjectStorageComputeBinding{viewObjectStorageComputeBinding(credential)}
-	s.markAWSSDKDefaults(r.Context(), acct, app, bucket.Scope, views)
+	s.markAWSSDKDefaults(r.Context(), acct, app, views)
 	httpkit.WriteJSON(w, http.StatusCreated, views[0])
 }
 
+type computeBindingOptions struct {
+	// id is an optional stable credential ID, which makes retries durable.
+	id string
+	// scope is the binding's scope when it is not the bucket's.
+	scope string
+	// awsDefaults says whether a keyless binding sets the AWS SDK defaults;
+	// nil sets them when the app has none.
+	awsDefaults *bool
+}
+
 // newObjectStorageComputeBinding shares sealing, quota and atomic secret custody
-// with the developer workflow. An optional stable ID makes its retries durable.
-func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state.Account, app state.App, bucket state.ObjectBucket, req api.CreateObjectStorageComputeBindingRequest, credentialID string) (state.ObjectS3Credential, *api.Problem, error) {
+// with the developer workflow.
+func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state.Account, app state.App, bucket state.ObjectBucket, req api.CreateObjectStorageComputeBindingRequest, opts computeBindingOptions) (state.ObjectS3Credential, *api.Problem, error) {
+	credentialID, bucketScope := opts.id, bucket.Scope
+	bucket.Scope = cmp.Or(opts.scope, bucket.Scope)
 	store, ok := s.Host.Store().(state.ObjectS3CredentialBindingStore)
 	if !ok {
 		return state.ObjectS3Credential{}, nil, objectstorage.ErrUnavailable
@@ -211,6 +224,9 @@ func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state
 			return state.ObjectS3Credential{}, prob, err
 		}
 		awsDefaults = keylessAWSDefaultsAvailable(secretRows, app)
+		if opts.awsDefaults != nil {
+			awsDefaults = *opts.awsDefaults
+		}
 		secretValues = s.keylessBindingSecretValues(req.Prefix, bucket.Name, false)
 	}
 	for _, item := range secretValues {
@@ -274,7 +290,7 @@ func (s *Service) newObjectStorageComputeBinding(ctx context.Context, acct state
 		Status: state.ObjectS3CredentialStatusActive, ManagedAppID: app.ID, ManagedScope: bucket.Scope, ManagedPrefix: req.Prefix,
 		KeyPrefix: req.KeyPrefix, Keyless: req.Keyless,
 	}, Secrets: secrets, MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket, MaxSecretsPerApp: limits.SecretCountMax,
-		Borrowed: bucket.AppID != app.ID})
+		Borrowed: bucket.AppID != app.ID, BucketScope: bucketScope})
 	if err != nil {
 		return state.ObjectS3Credential{}, nil, err
 	}

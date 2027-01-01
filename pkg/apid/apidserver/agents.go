@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,8 +43,12 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log:         s.log,
 		StartStream: startSSEStream,
 	}
+	h.IssueFixGitHub = s.issueFixGitHub()
 	if s.store != nil {
 		h.AppBySlug, h.Account = s.store.AppBySlug, s.store.AccountByID
+		h.InProductionRelease = func(ctx context.Context, app state.App) (bool, error) {
+			return state.AppInProductionRelease(ctx, s.store, app)
+		}
 		h.ImageBuilds = s.agentImageBuilds()
 	}
 	if pool != nil {
@@ -53,14 +58,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
 			},
 		}
-		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys).WithMarketReleased(s.marketReleased)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
 		s.agentSessions = &agentsessions.Store{Pool: pool}
 	}
-	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp, Publisher: s.agentContextPublisher}
 	if pool != nil {
 		s.agentContexts.Store = agentcontextstore.New(pool)
 		// ADR-20261218233807 §7.3: a suite may run a hosted agent.
@@ -76,6 +81,23 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			return false
 		}
 		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
+	}
+	h.MissionTasksReleased = func(r *http.Request, acct state.Account) bool {
+		return s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct))
+	}
+	h.MissionTaskToolsReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissionTasks, appFlagSubject(acct, app))
+	}
+	h.MissionWorkerAccount = func(ctx context.Context, accountID string) (state.Account, bool, error) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		if errors.Is(err, state.ErrNotFound) {
+			return acct, false, nil
+		}
+		return acct, err == nil && acct.Active() && s.agentStepsAllowed(acct) && s.platformFlagEnabled(platformflags.AgentMissionWorkers, acct), err
 	}
 	// ADR-20261218143724 §2: the agent directory has its own flag.
 	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
@@ -158,6 +180,8 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+	s.configureAgentTelemetry(os.Getenv)
+	s.configureAgentTraces()
 }
 
 func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -247,6 +271,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if s.cliAuthURLBase != "" {
 		h.MissionReviewBase = s.missionReviewURL("")
+		h.MissionPageBase = s.missionPageURL("")
 	}
 
 	// ADR-20261027090019 amendment 5: runs name contexts once every agent
@@ -255,6 +280,46 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	// ADR-20261223080000: versions keep workspaces, and runs continue them,
 	// once every agent node saves and restores them.
 	h.RunWorkspacesEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunWorkspaces, acct) }
+	// ADR-20261224162000: runs fan out once every agentd scores them.
+	h.RunFanoutEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunFanout, acct) }
+	if st, ok := h.Store.(*agentstore.Store); ok {
+		st.WithRunFanout(func(accountID string, plan api.Plan) bool {
+			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+		})
+	}
+	h.ScoringEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentAutoScoring, acct) && s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+	}
+	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
+	// ADR-20261224211500: likewise their checkpoints, and going back to one.
+	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
+	// ADR-20261231150500: presets run in the agents' own images.
+	h.EnvironmentsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentEnvironments, acct) }
+	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
+		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
+	}
+	if conversations, ok := h.Store.(agents.ConversationStore); ok {
+		h.Conversations = conversations
+	}
+	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
+		h.ConversationTokens = tokens
+	}
+	h.OutcomeChecksAllowed = s.agentOutcomeChecksAllowed
+	h.ConversationsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
+	}
+	if files, ok := h.Store.(agents.ConversationFileStore); ok {
+		h.ConversationFiles = files
+	}
+	h.ConversationFilesEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentConversationFiles, acct)
+	}
+	h.ChatAccount = s.agentChatAccount
+	if scores, ok := h.Store.(agents.ScoreStore); ok {
+		h.Scores = scores
+	}
+	h.ScoresEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunScores, acct) }
+	h.ScoreAccount = s.agentScoreAccount
 	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -305,6 +370,15 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 	return s.agentAPI, true
 }
 
+// agentRoute serves an agent route of the configured handler.
+func (s *server) agentRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
 // agentMissionRoute serves an owner mission route once the agent_missions
 // flag is on for the account and the organization the request acts under
 // (ADR-20261218143724 slice 1b). Before that the routes do not exist.
@@ -318,6 +392,46 @@ func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWrit
 			serve(h, w, r, acct)
 		}
 	}
+}
+
+// agentMissionTaskRoute serves a mission task route once the
+// agent_mission_tasks flag is on too (ADR-20261225073835).
+func (s *server) agentMissionTaskRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentMissionTasks, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "mission tasks are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct)
+	})
+}
+
+// startAgentMission starts a mission in the organization the request acts
+// under.
+func startAgentMission(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h.StartMission(w, r, acct, requestOrgID(r))
+}
+
+// agentTeamRoute serves an app's team route once the agent_teams flag is on
+// too, for the app's organization (ADR-20261229103500).
+func (s *server) agentTeamRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, state.App)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionTaskRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+		if !ok {
+			return
+		}
+		if !s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, app)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent teams are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct, app)
+	})
+}
+
+// startAgentTeam starts a team as the signed-in person, who for a company's
+// app is not the account that owns it.
+func startAgentTeam(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
+	h.StartTeam(w, r, acct, actorAccount(r, acct), app)
 }
 
 // agentDirectoryRoute serves an owner directory route once the
@@ -407,6 +521,77 @@ func (s *server) createAgentRun(w http.ResponseWriter, r *http.Request, acct sta
 	}
 }
 
+// agentConversation routes a request to one of the conversation handlers
+// (ADR-20261224213000).
+func (s *server) agentConversation(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentConversationsCapability is a sub-feature of the agents capability
+// (ADR-20261224213000).
+const agentConversationsCapability = "agent-conversations"
+
+// agentChatAccount reads the account of a browser token, or
+// state.ErrNotFound when conversations are not released to it.
+func (s *server) agentChatAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentConversationsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
+}
+
+// agentChat serves a browser route of a conversation: its token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) agentChat(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, agentstore.ConversationToken)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				h.Chat(serve)(w, r)
+			}
+		}))
+}
+
+// agentScoreAccount reads the account of a visitor's score token, or
+// state.ErrNotFound when agents are not released to it.
+func (s *server) agentScoreAccount(ctx context.Context, accountID string) (state.Account, error) {
+	acct, err := s.store.AccountByID(ctx, accountID)
+	if err != nil {
+		return state.Account{}, err
+	}
+	if s.capGate != nil && !s.capGate.Enabled(agentsCapability, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
+		return state.Account{}, state.ErrNotFound
+	}
+	return acct, nil
+}
+
+// agentScore serves a score route of the API.
+func (s *server) agentScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if h, ok := s.agentHandlers(w); ok {
+			h.ScoreRoute(serve, w, r, acct)
+		}
+	}
+}
+
+// visitorScore serves a web page's visitor: the score token is the only
+// credential, and failed ones count against the caller's address.
+func (s *server) visitorScore(serve func(*agents.Handler, http.ResponseWriter, *http.Request)) http.Handler {
+	return middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if h, ok := s.agentHandlers(w); ok {
+				serve(h, w, r)
+			}
+		}))
+}
+
 func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CreateDevRun(w, r, acct)
@@ -416,6 +601,24 @@ func (s *server) createAgentDevRun(w http.ResponseWriter, r *http.Request, acct 
 func (s *server) adoptAgent(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.Adopt(w, r, acct)
+	}
+}
+
+func (s *server) getAgentStats(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetStats(w, r, acct)
+	}
+}
+
+func (s *server) getAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRollout(w, r, acct)
+	}
+}
+
+func (s *server) changeAgentRollout(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChangeRollout(w, r, acct)
 	}
 }
 
@@ -462,6 +665,12 @@ func (s *server) getAgentRun(w http.ResponseWriter, r *http.Request, acct state.
 	}
 }
 
+func (s *server) getAgentRunInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.GetRunInputs(w, r, acct)
+	}
+}
+
 func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.GetRunOutputs(w, r, acct)
@@ -471,6 +680,24 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 func (s *server) listAgentRunEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.ListRunEvents(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailures(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailures(w, r, acct)
+	}
+}
+
+func (s *server) explainAgentFailure(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ExplainFailure(w, r, acct)
+	}
+}
+
+func (s *server) listAgentFailureExplanations(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListFailureExplanations(w, r, acct)
 	}
 }
 
@@ -687,6 +914,14 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	}
 }
 
+// runConversationWakes wakes open conversation streams on a new message or
+// reply (ADR-20261224213000 amendment 1).
+func (s *server) runConversationWakes(ctx context.Context) {
+	if s.agentAPI != nil {
+		s.agentAPI.RunConversationWakes(ctx)
+	}
+}
+
 // agentRunToolRoute guards a host-to-host route of the capability gateway.
 // The run's lease is the credential, so a caller that is not the gateway
 // only ever sees 404s: off the host those are rate limited per address, as
@@ -781,6 +1016,24 @@ func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, a
 	}
 }
 
+func (s *server) listAgentRunToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListRunCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) listWaitingAgentToolCalls(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ListWaitingCallerCalls(w, r, acct)
+	}
+}
+
+func (s *server) answerAgentRunToolCall(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.AnswerRunCallerCall(w, r, acct)
+	}
+}
+
 func (s *server) decideAgentRunApproval(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.DecideRunApproval(w, r, acct)
@@ -790,6 +1043,12 @@ func (s *server) decideAgentRunApproval(w http.ResponseWriter, r *http.Request, 
 func (s *server) cancelAgentRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CancelRun(w, r, acct)
+	}
+}
+
+func (s *server) chooseAgentRunWinner(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChooseWinner(w, r, acct)
 	}
 }
 

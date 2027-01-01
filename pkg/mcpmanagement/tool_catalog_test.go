@@ -100,8 +100,8 @@ func TestUnavailableCapabilitiesHideTheirTools(t *testing.T) {
 		status int
 		listed bool
 	}{
-		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false},{"key":"issues","enabled":false}],"hidden_capabilities":["agents","disposable-runs","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations"]}`, status: 200},
-		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true},{"key":"issues","enabled":true}]}`, status: 200, listed: true},
+		"hidden":   {body: `{"plan":"free","capabilities":[{"key":"incidents","enabled":false},{"key":"issues","enabled":false},{"key":"ai-gateway","enabled":false},{"key":"ai-model-comparisons","enabled":false},{"key":"ai-task-canaries","enabled":false},{"key":"ai-task-studies","enabled":false}],"hidden_capabilities":["agents","agent-insights","disposable-runs","log-search","product-analytics","saved-insights","application-auth","native-postgres-operations","web-agents"]}`, status: 200},
+		"released": {body: `{"plan":"pro","capabilities":[{"key":"incidents","enabled":true},{"key":"issues","enabled":true},{"key":"ai-gateway","enabled":true},{"key":"ai-model-comparisons","enabled":true},{"key":"ai-task-canaries","enabled":true},{"key":"ai-task-studies","enabled":true}]}`, status: 200, listed: true},
 		"failed":   {status: 503, listed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -189,7 +189,7 @@ func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs"]}`))
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["desktop-runs","browser-runs"]}`))
 	}))
 	defer backend.Close()
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
@@ -198,8 +198,10 @@ func TestDesktopRunToolsFollowTheirCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := toolNamesOf(catalog.Tools)
-	if slices.Contains(names, desktopRunStartTool) {
-		t.Errorf("%s listed while desktop-runs is hidden", desktopRunStartTool)
+	for _, tool := range slices.Concat([]string{desktopRunStartTool, browserRunStartTool}, browserBatchTools, desktopBatchTools) {
+		if slices.Contains(names, tool) {
+			t.Errorf("%s listed while its capability is hidden", tool)
+		}
 	}
 	for _, tool := range []string{desktopRunGetTool, desktopRunCancelTool, "gregale_create_sandbox"} {
 		if !slices.Contains(names, tool) {

@@ -273,7 +273,7 @@ func (m *MemStore) ListRouteProbeTargets(_ context.Context) ([]RouteProbeTarget,
 			continue
 		}
 		for _, d := range m.deployments {
-			if d.AppID == appID && d.Status == DeployLive && d.TrafficPercent > 0 && d.CanaryStep < d.CanaryTotalSteps && rolloutInFlight(d) && (d.Scope == "" || d.Scope == "default") {
+			if d.AppID == appID && d.Status == DeployLive && d.CanaryServes() && d.CanaryStep < d.CanaryTotalSteps && rolloutInFlight(d) && (d.Scope == "" || d.Scope == "default") {
 				out = append(out, RouteProbeTarget{AccountID: app.AccountID, AppID: appID, Slug: app.Slug, CandidateID: d.ID})
 			}
 		}
@@ -286,7 +286,7 @@ func (m *MemStore) ListDefaultRouteProbeTargets(_ context.Context) ([]RouteProbe
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inScope := func(d Deployment, appID string) bool {
-		return d.AppID == appID && d.Status == DeployLive && d.TrafficPercent > 0 && (d.Scope == "" || d.Scope == "default")
+		return d.AppID == appID && d.Status == DeployLive && (d.Scope == "" || d.Scope == "default")
 	}
 	out := []RouteProbeTarget{}
 	for appID, app := range m.apps {
@@ -296,11 +296,11 @@ func (m *MemStore) ListDefaultRouteProbeTargets(_ context.Context) ([]RouteProbe
 			continue
 		}
 		for _, d := range m.deployments {
-			if !inScope(d, appID) || d.CanaryStep >= d.CanaryTotalSteps || !rolloutInFlight(d) {
+			if !inScope(d, appID) || !d.CanaryServes() || d.CanaryStep >= d.CanaryTotalSteps || !rolloutInFlight(d) {
 				continue
 			}
 			for _, stable := range m.deployments {
-				if stable.ID != d.ID && inScope(stable, appID) {
+				if stable.ID != d.ID && inScope(stable, appID) && stable.TrafficPercent > 0 {
 					out = append(out, RouteProbeTarget{AccountID: app.AccountID, AppID: appID, Slug: app.Slug, CandidateID: d.ID, StableID: stable.ID,
 						ProbePaths: append([]string(nil), app.Manifest.ReleaseProbePaths...)})
 				}

@@ -33,6 +33,7 @@ export class UpstreamsService {
   public static listAppDataUpstreams({
     slug,
     deploymentScope,
+    scope,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -47,6 +48,12 @@ export class UpstreamsService {
      *
      */
     deploymentScope?: string,
+    /**
+     * Lists only the upstreams of one variable scope. Omitted or
+     * `__all__` lists every scope. `count` always covers the whole app.
+     *
+     */
+    scope?: string,
   }): CancelablePromise<DataUpstreamListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -56,6 +63,7 @@ export class UpstreamsService {
       },
       query: {
         'deployment_scope': deploymentScope,
+        'scope': scope,
       },
       errors: {
         401: `code: unauthorized`,

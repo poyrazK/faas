@@ -22,6 +22,8 @@ const sandboxCLIWorkerConnections = 128
 
 type sandboxCLIBindings interface {
 	SandboxCLIBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error)
+	SandboxIdentityBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (string, error)
+	SandboxSigningAllowed(ctx context.Context, accountID, sandboxID, nodeID, instance string) (bool, error)
 }
 
 type sandboxCLIDeployments interface {
@@ -34,10 +36,16 @@ type sandboxCLIDeployments interface {
 type sandboxCLIIdentity struct {
 	sessionID string
 	requests  *rate.Limiter
+	// privateDials limits new private connections (ADR-20261223130000 §4).
+	privateDials *rate.Limiter
+	// mcpDials limits new connections to the MCP gateway (ADR-20261231093237).
+	mcpDials *rate.Limiter
 }
 
 func newSandboxCLIIdentity(sessionID string) *sandboxCLIIdentity {
-	return &sandboxCLIIdentity{sessionID: sessionID, requests: rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst)}
+	return &sandboxCLIIdentity{sessionID: sessionID, requests: rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst),
+		privateDials: rate.NewLimiter(api.SandboxPrivateDialsPerSecond, api.SandboxPrivateDialBurst),
+		mcpDials:     rate.NewLimiter(rate.Limit(api.SandboxMCPDialsPerSecond), api.SandboxMCPDialBurst)}
 }
 
 // RegisterSandboxCLIReceiver ties requests to the Firecracker process that
@@ -102,6 +110,12 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 		return sandboxproto.CLIReply{Error: "sandbox CLI is busy. Try again shortly."}
 	}
 	id := lease.sandboxCLI.sessionID
+	if req.Command == sandboxproto.CLIIdentityToken {
+		return m.mintSandboxIdentity(ctx, lease, nodeID, bindings, req.Audience)
+	}
+	if req.Command == sandboxproto.CLISignRequest {
+		return m.signSandboxRequest(ctx, lease, nodeID, bindings, req.Authority)
+	}
 	app, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
 	if err != nil || !m.ownsSandboxCLILease(lease) {
 		return refused

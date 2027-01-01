@@ -28,7 +28,7 @@ func newReattachClient(t *testing.T, vmm *sandboxRunVMM, grace time.Duration) vm
 	return cli
 }
 
-func newReattachServer(t *testing.T, vmm *sandboxRunVMM, grace time.Duration) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
+func newReattachServer(t *testing.T, vmm vmmdgrpc.VmmdAPI, grace time.Duration) (vmmdpb.VmmdClient, *vmmdgrpc.Server) {
 	t.Helper()
 	srv := grpc.NewServer()
 	impl := vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_reattach_test"), "1.0.0", nil).WithAgentRuns(true).

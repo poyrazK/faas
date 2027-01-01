@@ -102,8 +102,8 @@ def sync_detailed(
 ) -> Response[AIAgentTrialJob | Problem]:
     """Quote or approve a simulated support agent trial.
 
-     Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged
-    to approve one paid job. No customer tools are invoked.
+     Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one
+    paid job. No customer tools are invoked.
 
     Args:
         slug (str):
@@ -138,8 +138,8 @@ def sync(
 ) -> AIAgentTrialJob | Problem | None:
     """Quote or approve a simulated support agent trial.
 
-     Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged
-    to approve one paid job. No customer tools are invoked.
+     Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one
+    paid job. No customer tools are invoked.
 
     Args:
         slug (str):
@@ -169,8 +169,8 @@ async def asyncio_detailed(
 ) -> Response[AIAgentTrialJob | Problem]:
     """Quote or approve a simulated support agent trial.
 
-     Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged
-    to approve one paid job. No customer tools are invoked.
+     Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one
+    paid job. No customer tools are invoked.
 
     Args:
         slug (str):
@@ -203,8 +203,8 @@ async def asyncio(
 ) -> AIAgentTrialJob | Problem | None:
     """Quote or approve a simulated support agent trial.
 
-     Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged
-    to approve one paid job. No customer tools are invoked.
+     Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one
+    paid job. No customer tools are invoked.
 
     Args:
         slug (str):

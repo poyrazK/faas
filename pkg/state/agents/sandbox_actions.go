@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ type SandboxDesktopStep struct {
 	ElementAction string   `json:"element_action,omitempty"`
 	// WaitMS is how long an api.SandboxDesktopStepWait step pauses.
 	WaitMS int `json:"wait_ms,omitempty"`
+	// UntilQuiet ends that pause early once the screen has stopped changing
+	// (ADR-20261215080439 amendment 11).
+	UntilQuiet bool `json:"until_quiet,omitempty"`
 }
 
 // Args is the step's fields as a desktop action's.
@@ -219,6 +223,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	case "back", "snapshot":
 	case api.SandboxBrowserActionRequestHelp:
 		return api.ValidateSandboxBrowserHelp(a.Text)
+	case api.SandboxBrowserActionTypeSecret:
+		// ADR-20261202083459 amendment 2: the name; vmmd opens its value.
+		return api.ValidateSandboxBrowserTypeSecret(a.Text)
 	case "select":
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)
@@ -428,11 +435,22 @@ func (s *Store) apiActionByKey(ctx context.Context, accountID, sessionID, key st
 }
 
 // sameActionArgs reports whether two actions' arguments are the same, as
-// their stored JSON.
+// their stored JSON. Whether a wait step ends early does not count: a run's
+// turn planned again after agentd's switch changed is still the action it
+// recorded (ADR-20261215080439 amendment 11).
 func sameActionArgs(a, b SandboxActionArgs) bool {
-	ra, errA := json.Marshal(a)
-	rb, errB := json.Marshal(b)
+	ra, errA := json.Marshal(withFullWaits(a))
+	rb, errB := json.Marshal(withFullWaits(b))
 	return errA == nil && errB == nil && bytes.Equal(ra, rb)
+}
+
+// withFullWaits is a with no step's UntilQuiet set.
+func withFullWaits(a SandboxActionArgs) SandboxActionArgs {
+	a.Steps = slices.Clone(a.Steps)
+	for i := range a.Steps {
+		a.Steps[i].UntilQuiet = false
+	}
+	return a
 }
 
 // apiActionRefusal says why an action inserted nothing and had no key: the
@@ -680,6 +698,19 @@ func (s *Store) EndOpenSandboxActions(ctx context.Context, sessionID, token stri
 	return nil
 }
 
+// endActionsOfEndedSessions ends the actions left open by sessions that
+// ended without their agentd, and has apid answer their calls.
+func (s *Store) endActionsOfEndedSessions(ctx context.Context) error {
+	sessions, err := s.q.EndActionsOfEndedSandboxSessions(ctx, s.pool)
+	if err != nil {
+		return fmt.Errorf("end actions of ended sandbox sessions: %w", err)
+	}
+	for _, id := range sessions {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, id)
+	}
+	return nil
+}
+
 // nudgeSandboxAction sends channel, db.NotifySandboxActionCreated or
 // db.NotifySandboxActionEnded, for session id (ADR-20261124075005
 // amendment 20). Best effort: the row is recorded, and the receiver's poll
@@ -850,6 +881,9 @@ type BrowserOpen struct {
 	// RequestRules are the session's request rules from its first page
 	// (ADR-20261214102716 §6).
 	RequestRules api.SandboxBrowserRequestRules
+	// Credentials are the session's typed credentials (ADR-20261202083459
+	// amendment 2): secret group values, never inline ones.
+	Credentials []api.SandboxCredential
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -939,7 +973,9 @@ type SandboxActionResult struct {
 
 // SandboxActionResult reads the account's session id's action seq.
 func (s *Store) SandboxActionResult(ctx context.Context, accountID, id string, seq int) (SandboxActionResult, error) {
-	if !isUUID(id) || seq < 1 {
+	// seq is an int32 column: a larger number names no action, and must not
+	// wrap to one that exists.
+	if !isUUID(id) || seq < 1 || seq > math.MaxInt32 {
 		return SandboxActionResult{}, ErrNotFound
 	}
 	row, err := s.q.GetSandboxAction(ctx, s.pool, sqlc.GetSandboxActionParams{SessionID: id, AccountID: accountID, Seq: int32(seq)})

@@ -222,8 +222,8 @@
         # node verifier (pkg/wire/pgverifier.go) admits only active nodes, so
         # on a drained node its startup RPCs to apid fail with "bad
         # certificate" and the unit exits until the node is active again.
-        # faas-gatewayd-public-edge is PartOf the internal gateway, so it
-        # restarts with it on a drained node and is checked with it later.
+        # faas-gatewayd-public-edge starts after the internal gateway and is
+        # ready only once some gateway answers, so it is checked with it later.
         # A unit systemd skipped for an unmet Condition*= passes. A oneshot
         # with RemainAfterExit stays active and is held to that. Any other
         # oneshot passes when it ran this boot and has not failed: still
@@ -339,16 +339,18 @@
             sock=faas-gatewayd-internal.socket
             units=(faas-gatewayd-internal.service)
             systemctl is-enabled --quiet faas-gatewayd-public-edge.service 2>/dev/null && units+=(faas-gatewayd-public-edge.service)
-            ok=1
-            for u in "${units[@]}"; do systemctl is-active --quiet "$u" || ok=0; done
-            test $ok = 1 && exit 0
+            down=()
+            for u in "${units[@]}"; do systemctl is-active --quiet "$u" || down+=("$u"); done
+            test -z "${down[*]-}" && exit 0
             # A start-limited socket-activated service fails its socket too.
             if systemctl is-enabled --quiet "$sock" 2>/dev/null; then
               systemctl reset-failed "$sock"
               systemctl start "$sock"
             fi
-            systemctl reset-failed "${units[@]}"
-            systemctl restart "${units[@]}"
+            # Only what is down: a serving edge owns ports 443 and 80, and
+            # restarting it with the gateway would refuse clients.
+            systemctl reset-failed "${down[@]}"
+            systemctl restart "${down[@]}"
             echo restarted
           args:
             executable: /bin/bash

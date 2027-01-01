@@ -13,8 +13,16 @@ import {
   UnsupportedError,
   VolumeVersionBehindError,
 } from './errors.js';
+import { defaultFetch } from './http1.js';
 
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
+
+/** How far a server's clock is ahead of this one, from an answer's Date header and when its request was sent and answered. */
+export function clockOffset(sentMs: number, receivedMs: number, date: string | null | undefined): number {
+  const at = Date.parse(date ?? '');
+  if (Number.isNaN(at)) return 0;
+  return at > receivedMs ? at - receivedMs : Math.min(0, at + 1000 - sentMs);
+}
 
 export type Problem = {
   title?: string;
@@ -44,6 +52,12 @@ export class ApiError extends Error {
 /** An API refusal as the E2B-style error a caller catches. */
 export function toSandboxError(err: unknown, what: string): unknown {
   if (!(err instanceof ApiError)) return err;
+  const out = refusal(err, what);
+  out.cause = err;
+  return out;
+}
+
+function refusal(err: ApiError, what: string): SandboxError {
   const detail = `${what}: ${err.message}${err.code ? ` (${err.code})` : ''}`;
   switch (true) {
     case err.status === 401:
@@ -97,12 +111,19 @@ export class Api {
     if (!apiKey) throw new AuthenticationError('a Gregale API key is needed: pass apiKey or set GREGALE_API_KEY');
     this.#apiKey = apiKey;
     this.apiBase = (options.apiBase ?? process.env.GREGALE_API_BASE ?? DEFAULT_API_BASE).replace(/\/+$/, '');
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = options.fetch ?? defaultFetch();
   }
 
   async control<T>(method: string, path: string, args: RequestArgs = {}): Promise<T> {
     const res = await this.send(method, path, this.#apiKey, args);
     return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  /** control, with how far the server's clock is ahead of this one in milliseconds: 0 when its Date header, which counts whole seconds, does not contradict it. */
+  async controlAt<T>(method: string, path: string, args: RequestArgs = {}): Promise<{ value: T; clockOffsetMs: number }> {
+    const sent = Date.now();
+    const res = await this.send(method, path, this.#apiKey, args);
+    return { clockOffsetMs: clockOffset(sent, Date.now(), res.headers.get('date')), value: (await res.json()) as T };
   }
 
   /** A control-plane call whose answer is bytes, such as an action's kept screenshot or PDF. */

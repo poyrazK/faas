@@ -10,10 +10,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -36,6 +39,11 @@ type SandboxDialer interface {
 // DialSandbox connects to a running guest's sandbox port. The connection
 // carries one sandboxproto operation; the VM outlives it.
 func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn, error) {
+	return v.dialSandboxWithin(ctx, instance, appTaskDialTimeout)
+}
+
+// dialSandboxWithin is DialSandbox with the time the guest has to accept.
+func (v *JailerVMM) dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error) {
 	if v == nil || instance == "" {
 		return nil, errors.New("fcvm: dial sandbox: no vmm or instance")
 	}
@@ -46,7 +54,13 @@ func (v *JailerVMM) DialSandbox(ctx context.Context, instance string) (net.Conn,
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: dial sandbox vsock uds %s: %w", sock, err)
 	}
-	if err := completeVsockConnect(ctx, conn, sandboxproto.VsockPort); err != nil {
+	// The handshake heeds ctx's deadline but not its cancellation.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	err = completeVsockConnectWithin(ctx, conn, sandboxproto.VsockPort, within)
+	if !stop() && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("fcvm: sandbox connect: %w", err)
 	}
@@ -71,6 +85,95 @@ func (m *Manager) DialSandboxSession(ctx context.Context, instance, sandboxID st
 		return nil, errors.New("fcvm: the vmm cannot dial sandbox sessions")
 	}
 	return dialer.DialSandbox(ctx, instance)
+}
+
+// A patient dial gives the guest longer to accept than an ordinary one
+// (appTaskDialTimeout, which an overloaded guest misses): a little more than
+// the 2 s after which Firecracker drops a connection the guest did not
+// accept. A dropped one is tried again.
+const (
+	sandboxPatientAccept = 2500 * time.Millisecond
+	sandboxPatientStep   = 200 * time.Millisecond
+)
+
+// dialSandboxSessionWithin is one try of DialSandboxSession with the time
+// the guest has to accept.
+func (m *Manager) dialSandboxSessionWithin(ctx context.Context, instance, sandboxID string, within time.Duration) (net.Conn, error) {
+	if m == nil || sandboxID == "" {
+		return nil, ErrSandboxNotFound
+	}
+	dialer, ok := m.vmm.(interface {
+		dialSandboxWithin(ctx context.Context, instance string, within time.Duration) (net.Conn, error)
+	})
+	if !ok {
+		return m.DialSandboxSession(ctx, instance, sandboxID)
+	}
+	m.mu.Lock()
+	inst := m.live[instance]
+	m.mu.Unlock()
+	if inst == nil || inst.SandboxID != sandboxID {
+		return nil, ErrSandboxNotFound
+	}
+	return dialer.dialSandboxWithin(ctx, instance, within)
+}
+
+// connectBudgetKey is the context key of a *atomic.Int64: the nanoseconds
+// left of an action's connect time.
+type connectBudgetKey struct{}
+
+// WithSandboxConnectBudget makes the patient dials under the returned
+// context share one api.SandboxCallConnectSec. An action connects several
+// times (its commands, its screenshot), and whoever waits for it allows for
+// one such delay, not one per connection. Once spent, a dial has one short
+// try, as DialSandboxSession does.
+func WithSandboxConnectBudget(ctx context.Context) context.Context {
+	return WithSandboxConnectWithin(ctx, api.SandboxCallConnectSec*time.Second)
+}
+
+// WithSandboxConnectWithin gives the patient dials under the returned
+// context within of their own: a command the action can do without then
+// leaves the action's connect time to the ones it needs.
+func WithSandboxConnectWithin(ctx context.Context, within time.Duration) context.Context {
+	left := new(atomic.Int64)
+	left.Store(int64(within))
+	return context.WithValue(ctx, connectBudgetKey{}, left)
+}
+
+// DialSandboxSessionPatiently is DialSandboxSession for a customer's call: a
+// guest too busy to accept is tried again for api.SandboxCallConnectSec. A
+// try that fails has sent the guest no request. It gives up at once when the
+// session's VM is gone or no Firecracker listens for it. The VM must not be
+// frozen: the dial would wait on it.
+func (m *Manager) DialSandboxSessionPatiently(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
+	limit := api.SandboxCallConnectSec * time.Second
+	if left, ok := ctx.Value(connectBudgetKey{}).(*atomic.Int64); ok {
+		limit = max(min(limit, time.Duration(left.Load())), appTaskDialTimeout)
+		begun := time.Now()
+		defer func() { left.Add(-int64(time.Since(begun))) }()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var last error
+	for {
+		conn, err := m.dialSandboxSessionWithin(dialCtx, instance, sandboxID, sandboxPatientAccept)
+		if err == nil {
+			return conn, nil
+		}
+		if errors.Is(err, ErrSandboxNotFound) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if last == nil || dialCtx.Err() == nil {
+			last = err // Not the one dialCtx cut short.
+		}
+		select {
+		case <-dialCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("fcvm: sandbox guest did not accept: %w", last)
+		case <-time.After(sandboxPatientStep):
+		}
+	}
 }
 
 // SandboxWakeRequest is the machine for one sandbox session: the agent-base
@@ -116,6 +219,9 @@ type SandboxWakeRequest struct {
 	// policy does not allow. vmmd validated them.
 	EgressAllow []string
 	EgressDeny  []string
+	// TrafficLog starts a web-mode session's traffic log with its VM
+	// (ADR-20261228185458 §2, §3), before its commands run.
+	TrafficLog bool
 	// Snapshot restores the session from a warm snapshot CaptureSandboxSnapshot
 	// took of the same drives and machine (ADR-20261027090013 §12), and
 	// falls back to a cold boot (ADR-005). It was captured before the
@@ -128,9 +234,10 @@ type SandboxWakeRequest struct {
 	// a restore runs none of them again. A cold-boot fallback (ADR-005) runs
 	// them as for a new session.
 	SessionCapture bool
-	// DiskOnly boots a fork capture's drive1 cold, without its memory
-	// (ADR-20261218142233 §5): what was installed survives, no process or
-	// memory of the source does.
+	// DiskOnly boots a session capture's drive1 cold, without its memory
+	// (ADR-20261218142233 §5, and the resume of a filesystem pause,
+	// ADR-20261224185300): what was installed survives, no process or memory
+	// of the captured VM does.
 	DiskOnly bool
 	// ForkedFrom is the source session of a fork restored from its fork
 	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
@@ -179,6 +286,9 @@ type SandboxWakeRequest struct {
 	// PaymentFrames lets the browser's agents type into payment providers'
 	// frames (ADR-20261128180713 §4); its start command carries it.
 	PaymentFrames bool
+	// SignedRequests has the browser sign its requests (ADR-20261226130000); its
+	// start command carries it.
+	SignedRequests bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
@@ -188,16 +298,20 @@ type SandboxWakeRequest struct {
 	// Docker starts the session's Docker Engine (docker_start) after the
 	// boot or restore, before it is ready (ADR-20261207161113 §3).
 	Docker bool
+	// PrivateDomains are the private names the guest resolves, set with
+	// private_start before any command (ADR-20261223130000 §2).
+	PrivateDomains []string
 }
 
 // sandboxColdLayerKey is the drive a session capture restore cold boots on
 // when its capture cannot restore (ADR-20261209094558 §1.4): the capture's
 // drive1, the session's root filesystem as it was captured, so what was
 // installed survives without the memory. A session with a workspace volume
-// keeps its disk on the volume and cold boots its layer; any other wake
-// cold boots its layer as before.
+// whose capture's memory cannot restore keeps its disk on the volume and
+// cold boots its layer; a disk-only start boots the captured drive1 beside
+// the volume (ADR-20261224185300). Any other wake cold boots its layer.
 func sandboxColdLayerKey(req SandboxWakeRequest) string {
-	if !req.SessionCapture || req.Snapshot == nil || req.Volume != "" {
+	if !req.SessionCapture || req.Snapshot == nil || (req.Volume != "" && !req.DiskOnly) {
 		return ""
 	}
 	return state.SnapshotDriveKey(state.Snapshot{StorageKey: req.Snapshot.StorageKey})
@@ -229,13 +343,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
 	}
 	// A disk-only start (ADR-20261218142233 §5) boots the capture's disk
-	// cold: its drive1, or the workspace volume restored beside it. The
+	// cold: its drive1, with the workspace volume restored beside it. The
 	// memory is never restored, so no process or memory of the source
 	// reaches the new session.
 	coldLayer := sandboxColdLayerKey(req)
 	if req.DiskOnly {
-		if !req.SessionCapture || req.ForkedFrom == "" {
-			return nil, errors.New("fcvm: a disk-only start needs a fork capture")
+		if !req.SessionCapture {
+			return nil, errors.New("fcvm: a disk-only start needs a session capture")
 		}
 		req.Snapshot = nil
 	}
@@ -247,14 +361,13 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return nil, err
 		}
 		// A fork or checkpoint restores its source's capture with the same
-		// read-only versions (ADR-20261209094558 §2.5); a writer always
-		// cold boots, and so does any other session with named volumes.
-		// A resume restores its own pause capture with its writer's volume
-		// as the pause left it.
+		// read-only versions (ADR-20261209094558 §2.5), and a fork with its
+		// own copies of the volumes its source writes, cloned with the
+		// capture (ADR-20261227150000 §4). A resume restores its own pause
+		// capture with its writer's volume as the pause left it. Any other
+		// session with named volumes cold boots.
 		if !req.SessionCapture {
 			req.Snapshot = nil
-		} else if req.ForkedFrom != "" && !allNamedVolumesReadOnly(req.NamedVolumes) {
-			return nil, errors.New("fcvm: a fork restores read-only named volumes only")
 		}
 	}
 	if req.Snapshot != nil && req.Snapshot.Networkless == networked {
@@ -308,6 +421,10 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if err != nil {
 		return nil, fmt.Errorf("fcvm: sandbox egress trust boot: %w", err)
 	}
+	privateBoot, err := sandboxPrivateBoot(req.PrivateDomains, manifest != "" && (req.StartCmd != "" || req.ReadyCmd != ""))
+	if err != nil {
+		return nil, fmt.Errorf("fcvm: sandbox private boot: %w", err)
+	}
 	// Every session restored from a snapshot tracks dirty pages
 	// (ADR-20261124075005 amendment 6), ephemeral ones too: any running
 	// session can be forked, and a persistent session (it has a volume) never
@@ -318,11 +435,15 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if !req.warmCapture {
 		layerBytes = sandboxLayerBytes(req.Plan, req.Volume)
 	}
-	inst, err := m.Wake(ctx, WakeRequest{
+	wakeCtx := ctx
+	if req.SessionCapture && req.Snapshot != nil {
+		wakeCtx = withSessionResumeHookBudget(ctx)
+	}
+	inst, err := m.Wake(wakeCtx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, sandboxID: req.SandboxID, sandboxNetwork: network,
 		sandboxWarmCapture: req.warmCapture,
-		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny,
-		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, AccountID: req.AccountID, Plan: req.Plan,
+		sandboxEgressAllow: req.EgressAllow, sandboxEgressDeny: req.EgressDeny, sandboxTrafficLog: req.TrafficLog,
+		sandboxManifest: manifest, sandboxDockerBoot: dockerBoot, sandboxEgressTrustBoot: trustBoot, sandboxPrivateBoot: privateBoot, AccountID: req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
@@ -365,6 +486,14 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return destroy(err)
 		}
 	}
+	// Before Docker, whose containers take the session's resolver, and before
+	// any command. A restored pause capture still runs its relay, and takes
+	// the names again.
+	if len(req.PrivateDomains) > 0 {
+		if err := startSandboxPrivate(ctx, dialer, req.Instance, req.PrivateDomains); err != nil {
+			return destroy(err)
+		}
+	}
 	// Docker starts on the grown drive and before a template's commands,
 	// which may use it (ADR-20261207161113 §3). A restored pause capture
 	// already runs it. A cold boot with commands started it from
@@ -404,23 +533,42 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	return inst, nil
 }
 
-// markSandboxForked tells a fork's guest its source. A guest-init from
+// markSandboxForked tells a fork's guest its source, again until
+// sandboxForkMarkTimeout when the guest does not take it: an unmarked fork
+// would bring its source's keep_awake commands along. A guest-init from
 // before the marker refuses the op; the fork runs on without it.
 func (m *Manager) markSandboxForked(ctx context.Context, dialer SandboxDialer, req SandboxWakeRequest) {
 	markCtx, cancel := context.WithTimeout(ctx, sandboxForkMarkTimeout)
 	defer cancel()
-	conn, err := dialer.DialSandbox(markCtx, req.Instance)
-	if err == nil {
-		var res sandboxproto.ForkedResult
-		err = sandboxproto.Do(markCtx, conn, sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: req.ForkedFrom},
-			func(uint32, []byte) error { return nil }, &res)
-		_ = conn.Close()
+	for {
+		res, err := askSandboxForked(markCtx, dialer, req)
 		if err == nil {
 			m.log.Info("fcvm: sandbox fork marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "signaled", res.Signaled)
 			return
 		}
+		var refused *sandboxproto.GuestError
+		if !errors.As(err, &refused) || !refused.UnknownOp() {
+			select {
+			case <-markCtx.Done():
+			case <-time.After(sandboxForkMarkRetry):
+				continue
+			}
+		}
+		m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+		return
 	}
-	m.log.Warn("fcvm: sandbox fork not marked", "instance", req.Instance, "forked_from", req.ForkedFrom, "err", err)
+}
+
+func askSandboxForked(ctx context.Context, dialer SandboxDialer, req SandboxWakeRequest) (sandboxproto.ForkedResult, error) {
+	var res sandboxproto.ForkedResult
+	conn, err := dialer.DialSandbox(ctx, req.Instance)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = conn.Close() }()
+	err = sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpForked, ForkedFrom: req.ForkedFrom},
+		func(uint32, []byte) error { return nil }, &res)
+	return res, err
 }
 
 // SandboxSessionEnvCount asks a session's guest how many session
@@ -444,6 +592,8 @@ func (m *Manager) SandboxSessionEnvCount(ctx context.Context, instance, sandboxI
 // sandboxForkMarkTimeout bounds telling a fork's guest it is one.
 const sandboxForkMarkTimeout = 5 * time.Second
 
+const sandboxForkMarkRetry = 100 * time.Millisecond
+
 // The sandbox browser's commands (ADR-20261116182615 §1): gregale-browser
 // in agent-base starts Chromium and its CDP relay; its --wait polls the
 // relay. vmmd owns them; no caller supplies them.
@@ -465,7 +615,7 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxPaymentFramesEnv(req.PaymentFrames) + sandboxSignedRequestsEnv(req.SignedRequests) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -480,6 +630,15 @@ func sandboxPaymentFramesEnv(allow bool) string {
 		return ""
 	}
 	return "GREGALE_BROWSER_PAYMENT_FRAMES=1 "
+}
+
+// sandboxSignedRequestsEnv is the environment that has the browser sign its
+// requests (ADR-20261226130000), or "". A guest from before signing ignores it.
+func sandboxSignedRequestsEnv(signed bool) string {
+	if !signed {
+		return ""
+	}
+	return "GREGALE_BROWSER_SIGNED_REQUESTS=1 "
 }
 
 // sandboxCaptureEnv is the environment that keeps bodies in the browser's
@@ -645,6 +804,10 @@ func dropSandboxCaches(ctx context.Context, dialer SandboxDialer, instance strin
 	return nil
 }
 
+// sandboxPrewarmErrorBytes is how much of a failed prewarm's output its error
+// keeps.
+const sandboxPrewarmErrorBytes = 512
+
 // prewarmSandbox runs one prewarm command in a capture's VM with a plain
 // exec and needs it to exit 0 within timeout.
 func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what string, argv []string, timeout time.Duration) error {
@@ -658,11 +821,19 @@ func prewarmSandbox(ctx context.Context, dialer SandboxDialer, instance, what st
 	var res sandboxproto.ExecResult
 	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv,
 		TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: sandboxBrowserPrewarmOutputBytes}
-	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+	// Only Gregale's own images are prewarmed, before any session, so the
+	// output holds no customer data. Its end, where a failed command says why,
+	// goes in the error.
+	var output []byte
+	if err := sandboxproto.Do(ctx, conn, op, func(_ uint32, b []byte) error {
+		output = append(output, b...)
+		output = output[max(0, len(output)-sandboxPrewarmErrorBytes):]
+		return nil
+	}, &res); err != nil {
 		return fmt.Errorf("fcvm: sandbox %s %s prewarm: %w", instance, what, err)
 	}
 	if res.ExitCode != 0 || res.TimedOut || res.Signal != 0 {
-		return fmt.Errorf("fcvm: sandbox %s %s prewarm exited %d (signal %d, timed out %v)", instance, what, res.ExitCode, res.Signal, res.TimedOut)
+		return fmt.Errorf("fcvm: sandbox %s %s prewarm exited %d (signal %d, timed out %v): %q", instance, what, res.ExitCode, res.Signal, res.TimedOut, output)
 	}
 	return nil
 }
@@ -709,7 +880,8 @@ func awaitSandboxListener(ctx context.Context, dialer SandboxDialer, instance st
 }
 
 // networkless reports whether a wake boots without a tenant network: every
-// execution-only VM except a sandbox session in registries or web mode.
+// execution-only VM except a sandbox session in registries or web mode and a
+// Run with an allowlist.
 func (r WakeRequest) networkless() bool { return r.ExecutionOnly && r.sandboxNetwork == "" }
 
 // applySandboxRegistriesEgress is a registries-mode sandbox's egress
@@ -849,13 +1021,19 @@ func (m *Manager) RunSandboxTaskInput(ctx context.Context, instance, sandboxID s
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
 	}
+	// timeout covers the connect too: callers pass what is left of an
+	// action's time.
+	deadline := time.Now().Add(timeout)
 	ctx, cancel := context.WithTimeout(ctx, timeout+sandboxTemplateStartSlack)
 	defer cancel()
-	conn, err := m.DialSandboxSession(ctx, instance, sandboxID)
+	dialCtx, dialed := context.WithDeadline(ctx, deadline)
+	conn, err := m.DialSandboxSessionPatiently(dialCtx, instance, sandboxID)
+	dialed()
 	if err != nil {
 		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
 	}
 	defer func() { _ = conn.Close() }()
+	timeout = max(time.Until(deadline), time.Millisecond)
 	var out SandboxTaskResult
 	collect := func(stream uint32, data []byte) error {
 		if stream == sandboxproto.FrameStderr {

@@ -218,7 +218,7 @@ func (j *loginClone) createInProject(t *testing.T, slug string) {
 	project := object(t, j.tg.ok(t, time.Minute, "project", "get", j.project).stdout)
 	r := j.tg.apiCall(http.MethodPost, "/v1/apps", map[string]any{
 		"slug": slug, "type": "app", "require_authn": false, "project_id": str(project, "id"),
-	}, j.tg.token)
+	}, j.tg.scopedKey(t, "lclone-key", "deploy:write"))
 	if r.status != http.StatusCreated && r.status != http.StatusOK {
 		t.Fatalf("create %s in project %s: %s", slug, j.project, j.tg.redact(r.String()))
 	}

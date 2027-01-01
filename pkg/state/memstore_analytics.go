@@ -28,10 +28,13 @@ type memAnalyticsEvent struct {
 }
 
 func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
+	if e.source == AnalyticsSourceBrowser && (kind == AnalyticsUnitExposureSubject || kind == AnalyticsUnitExposureCustomer) {
+		return AnalyticsUnitRef{}, false // browser events never feed experiments or cohorts
+	}
 	if subject, _ := analyticsSubjectUnit(kind); subject {
 		return AnalyticsUnitRef{SubjectHash: e.subjectHash}, e.subjectHash != nil
 	}
-	return AnalyticsUnitRef{CustomerID: e.customerID}, true
+	return AnalyticsUnitRef{CustomerID: e.customerID}, e.customerID != ""
 }
 
 // unitEventsLocked returns events with each subject replaced by the user
@@ -88,14 +91,17 @@ func (m *MemStore) memAddAnalyticsLocked(in FlagEventIngest, events []FlagConver
 		fe.propertyKeys[in.Scope.EnvironmentID] = keys
 	}
 	for _, e := range events {
-		props := map[string]string{}
-		names := slices.Sorted(maps.Keys(e.Properties))
-		for _, k := range names {
-			if !keys[k] && len(keys) < in.MaxPropertyKeys {
+		for _, k := range slices.Sorted(maps.Keys(e.Properties)) {
+			if !in.keepsAnonymous(e) && !keys[k] && len(keys) < in.MaxPropertyKeys {
 				keys[k] = true
 			}
+		}
+	}
+	for _, e := range events {
+		props := map[string]string{}
+		for k, v := range e.Properties {
 			if keys[k] {
-				props[k] = e.Properties[k]
+				props[k] = v
 			}
 		}
 		var subject []byte
@@ -368,4 +374,39 @@ func (m *MemStore) SweepAnalyticsEvents(_ context.Context, now time.Time, retent
 	}
 	fe.analytics = kept
 	return deleted, nil
+}
+
+// RegisterAnalyticsNames implements AnalyticsNameStore.
+func (m *MemStore) RegisterAnalyticsNames(_ context.Context, in AnalyticsNameRegistration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fe, env := m.flagEventsLocked(), in.Scope.EnvironmentID
+	names, ok := withNames(fe.names[env], in.Events, in.MaxNames)
+	if !ok {
+		return ErrAnalyticsEventNameLimit
+	}
+	keys, ok := withNames(fe.propertyKeys[env], in.Properties, in.MaxPropertyKeys)
+	if !ok {
+		return ErrAnalyticsPropertyKeyLimit
+	}
+	if fe.propertyKeys == nil {
+		fe.propertyKeys = map[string]map[string]bool{}
+	}
+	fe.names[env], fe.propertyKeys[env] = names, keys
+	return nil
+}
+
+// withNames returns set with add, or false when a new name exceeds limit.
+func withNames(set map[string]bool, add []string, limit int) (map[string]bool, bool) {
+	out := maps.Clone(set)
+	if out == nil {
+		out = map[string]bool{}
+	}
+	for _, name := range add {
+		if !out[name] && len(out) >= limit {
+			return nil, false
+		}
+		out[name] = true
+	}
+	return out, true
 }

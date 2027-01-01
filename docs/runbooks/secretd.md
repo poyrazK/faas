@@ -94,7 +94,11 @@ not `unverified`.
 ## Turn it on for a compute node (slice 3c-1)
 
 Prerequisite: `faas_seal_domain_runtime_binding_required: true` on compute
-(every stored runtime envelope is bound; secretd refuses unbound ones).
+(every stored runtime envelope is bound; secretd refuses unbound ones). Turn
+it on only after all of step 4f in
+[seal-domains-rollout.md](seal-domains-rollout.md): the bind pass reports 0
+re-sealed, 0 failed and 0 bound to another account, and every schedd
+restarted after a pass that changed rows.
 
 A peer can open an app's secrets only if the app's owner granted it, so
 grants go on everywhere before any vmmd asks secretd:
@@ -115,7 +119,20 @@ grants go on everywhere before any vmmd asks secretd:
    `FAAS_RUNTIME_SECRET_OPENER=secretd`. Check: vmmd's journal shows `vmmd:
    app secrets opened by secretd`, wakes there add `secret_open_audit` rows
    (`via = owner`, `grant` for peer placements), and no wake fails with
-   PermissionDenied. Then the next node.
+   PermissionDenied. Test more than app wakes before the next node: a
+   release command and a one-off task of an app another node owns, a
+   Dockerfile build with a build secret, a managed job with an app secret,
+   and a cold boot.
+
+   What authorizes each: a wake, a release command or a one-off task opens
+   for the app's owner or under the grant its schedd asks for just before
+   the restore. A managed job is dispatched only by the schedd of its app's
+   owner node, which grants the same way. A build opens by its build id, for
+   the node that claimed it (`builds.builder_node_name`) while it runs, and
+   only the secrets its Dockerfile options declare; anything else counts
+   under `faas_secretd_refusals_total{reason="out_of_scope"}`. All three need
+   secretd, schedd, builderd and vmmd at the release that carries them, so do
+   not turn a node on before the whole fleet runs it.
 
 Back out a node by setting `faas_vmmd_secretd_open: false` and converging:
 vmmd opens with its own runtime identity again (until step 3 retires it).

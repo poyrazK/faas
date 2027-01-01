@@ -31,8 +31,8 @@ import (
 // on when it was in use or is always-on.
 //
 // pg_upgrade's check refusing the cluster leaves it intact on its old
-// major: the database parks with last_error upgrade_refused. An upgrade
-// that broke the cluster after pg_upgrade began linking its files fails
+// major: the database parks with last_error upgrade_refused. So does a
+// pg_upgrade that failed. A volume left with neither cluster in place fails
 // the database (upgrade_failed); it needs a point-in-time restore. Any
 // other failure (an unreachable node, a VM that did not boot) is retried
 // until UpgradeTimeout after the upgrade began, then counted failed.
@@ -50,6 +50,20 @@ var (
 // upgradePoll is how often an upgrade polls its guest and Upgrade its
 // record.
 const upgradePoll = 200 * time.Millisecond
+
+// upgradeBackupAttempts bounds the base backups an upgrade tries before it
+// leaves the backup to the sweep.
+const upgradeBackupAttempts = 3
+
+const (
+	// upgradeBackupWindow bounds when another try may start: clients wait for
+	// the upgrade, and one backup may take up to BackupTimeout.
+	upgradeBackupWindow = 5 * time.Minute
+	// upgradeBackupHold is how long a database without that backup is kept
+	// from idling out, so the backup sweep, which skips parked databases,
+	// reaches it several times.
+	upgradeBackupHold = time.Hour
+)
 
 // upgradeRun is one upgrade this process runs.
 type upgradeRun struct {
@@ -337,14 +351,18 @@ func (s *Scheduler) bootUpgrade(ctx context.Context, node Node, vm VM) (dbguest.
 func (s *Scheduler) finishUpgrade(ctx context.Context, node Node, vm VM, lease *heldLease) error {
 	id := vm.DatabaseID
 	s.autovacuumBeforeServing(ctx, node, id, dbguest.StateReady)
-	backupAt, ok := s.baseBackup(ctx, node, id)
-	if !ok {
-		s.log.Warn("dbsched: no base backup on the new major yet; restores to after the upgrade wait for the backup sweep's",
-			"database_id", id)
+	backupAt, err := s.upgradeBackup(ctx, node, id)
+	// The upgrade itself is done and cannot be undone, but without this backup
+	// nothing after it can be restored. The database runs on, because the backup
+	// sweep skips parked ones.
+	unprotected := err != nil && !errors.Is(err, errArchiveOff)
+	if unprotected {
+		s.log.Error("dbsched: no base backup on the new major; restores to after the upgrade are impossible until the backup sweep stores one",
+			"database_id", id, "err", err)
 	}
 	until := s.now()
 	to := StateParked
-	if vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.cfg.IdleTimeout {
+	if unprotected || vm.AlwaysOn || until.Sub(vm.LastActiveAt) < s.idleTimeout(vm) {
 		to = StateRunning
 	} else if err := s.vmm.Stop(ctx, node, id); err != nil {
 		return fmt.Errorf("stop: %w", err)
@@ -353,8 +371,12 @@ func (s *Scheduler) finishUpgrade(ctx context.Context, node Node, vm VM, lease *
 		return fmt.Errorf("record: %w", err)
 	}
 	s.cfg.Metrics.upgraded(UpgradeOK)
+	if unprotected {
+		s.cfg.Metrics.upgradeUnprotected()
+		s.awaitingBackup.Store(id, s.now().Add(upgradeBackupHold))
+	}
 	s.log.Info("dbsched: upgraded", "database_id", id, "from", vm.Major, "to", vm.Upgrade.To, "took", s.now().Sub(vm.StateChangedAt),
-		"backed_up", ok, "state", to)
+		"backed_up", err == nil, "state", to)
 	switch {
 	case to == StateParked:
 		s.freed.signal(vm.NodeID)
@@ -362,6 +384,38 @@ func (s *Scheduler) finishUpgrade(ctx context.Context, node Node, vm VM, lease *
 		s.kickStandby(context.WithoutCancel(ctx), id)
 	}
 	return nil
+}
+
+// upgradeBackup takes the first base backup on the new major, again after a
+// short wait when it fails.
+func (s *Scheduler) upgradeBackup(ctx context.Context, node Node, id string) (at time.Time, err error) {
+	start := s.now()
+	for attempt := 1; ; attempt++ {
+		at, err = s.baseBackup(ctx, node, id)
+		if err == nil || errors.Is(err, errArchiveOff) || attempt == upgradeBackupAttempts || s.now().Sub(start) > upgradeBackupWindow {
+			return at, err
+		}
+		select {
+		case <-ctx.Done():
+			return at, err
+		case <-time.After(s.cfg.UpgradeBackupRetry):
+		}
+	}
+}
+
+// awaitsUpgradeBackup reports whether a running database still waits for its
+// first base backup after an upgrade. Only this process remembers it: after a
+// restart the database may park, and its next wake is backed up.
+func (s *Scheduler) awaitsUpgradeBackup(vm VM) bool {
+	until, ok := s.awaitingBackup.Load(vm.DatabaseID)
+	if !ok {
+		return false
+	}
+	if vm.LastBackupAt.IsZero() && s.now().Before(until.(time.Time)) {
+		return true
+	}
+	s.awaitingBackup.Delete(vm.DatabaseID)
+	return false
 }
 
 // endUpgrade stops the upgrade's VM and ends the upgrade on the old major,

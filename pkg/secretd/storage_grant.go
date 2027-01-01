@@ -33,8 +33,24 @@ type StorageGrantStore interface {
 	// of deploymentID started since since.
 	NodeBuildsDeployment(ctx context.Context, deploymentID, nodeName string, since time.Time) (bool, error)
 	// NodeRunsSandboxOf reports whether nodeID runs a live sandbox session
-	// of accountID.
+	// of accountID, or paused one within a day.
 	NodeRunsSandboxOf(ctx context.Context, accountID, nodeID string) (bool, error)
+	// NodeWritesSandboxVolumeOf reports whether nodeID may be writing files
+	// into one of accountID's named volumes now, for no session.
+	NodeWritesSandboxVolumeOf(ctx context.Context, accountID, nodeID string) (bool, error)
+	// NodeHoldsBrowserProfile reports whether nodeID runs a live sandbox
+	// session holding accountID's profile, and for a write whether that
+	// session may save it.
+	NodeHoldsBrowserProfile(ctx context.Context, accountID, profileID, nodeID string, write bool) (bool, error)
+	// NodeRunsAgentRunOf reports whether nodeID runs a hosted agent run of
+	// accountID.
+	NodeRunsAgentRunOf(ctx context.Context, accountID, nodeID string) (bool, error)
+	// NodeRunsAgentImageOf reports whether nodeID runs a hosted agent run on
+	// the image appID builds.
+	NodeRunsAgentImageOf(ctx context.Context, appID, nodeID string) (bool, error)
+	// NodeBuildsAgentContextOf reports whether nodeName leases the image
+	// build of one of accountID's agent context versions.
+	NodeBuildsAgentContextOf(ctx context.Context, accountID, nodeName string) (bool, error)
 	// NodeRunsSandboxTemplateOf reports whether nodeID runs a live sandbox
 	// session using an unpinned template the app builds.
 	NodeRunsSandboxTemplateOf(ctx context.Context, appID, nodeID string) (bool, error)
@@ -47,6 +63,9 @@ type StorageGrantStore interface {
 	// NodeRunsJob checks the job's task placement. A nonempty sandboxBootKey
 	// also permits a read if the node has placement for that sandbox image.
 	NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey string) (bool, error)
+	// NodeBuildsSharedImage reports whether nodeName reserved the shared
+	// image and has not published it (ADR-20261225133000).
+	NodeBuildsSharedImage(ctx context.Context, layerID, nodeName string) (bool, error)
 	// RecordStorageGrant appends one audit row.
 	RecordStorageGrant(ctx context.Context, r StorageGrantRecord) error
 }
@@ -159,12 +178,23 @@ func (s *Server) GrantStorageObjects(ctx context.Context, req *secretdpb.GrantSt
 		}
 		// Platform reads are only counted; platform writes are recorded
 		// like tenant grants, under the nil subject (amendment 1).
-		if sub.subject.Class != storagegrant.ClassPlatform || sub.access == accessWrite {
-			subjectID := sub.subject.ID
+		// Shared images follow the same rule and are recorded as platform
+		// objects under their own ID (ADR-20261225133000).
+		open := sub.subject.Class == storagegrant.ClassPlatform || sub.subject.Class == storagegrant.ClassSharedImage
+		if !open || sub.access == accessWrite {
+			class, subjectID := sub.subject.Class, sub.subject.ID
+			switch class {
+			case storagegrant.ClassSharedImage:
+				class = storagegrant.ClassPlatform
+			case storagegrant.ClassSandboxVolume, storagegrant.ClassSandboxVolumeInput, storagegrant.ClassSandboxArchive,
+				storagegrant.ClassBrowserProfile, storagegrant.ClassAgentRunInput, storagegrant.ClassAgentContextImage,
+				storagegrant.ClassAgentContextArchive:
+				class = storagegrant.ClassSandboxAccount
+			}
 			if sub.subject.Class == storagegrant.ClassPlatform {
 				subjectID = platformSubjectID
 			}
-			records = append(records, StorageGrantRecord{NodeID: nodeID, Class: string(sub.subject.Class),
+			records = append(records, StorageGrantRecord{NodeID: nodeID, Class: string(class),
 				SubjectID: subjectID, AppID: appID, Access: sub.access, Objects: counts[sub]})
 		}
 	}
@@ -219,6 +249,20 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 		// Any node may write a platform object: create, or replace the
 		// object it read. Readers verify bases and kernels against signd.
 		return "", nil
+	case storagegrant.ClassSharedImage:
+		// The bytes are a public image's, so any node may boot one. Every
+		// account can boot what is written, so only its builder writes it.
+		if sub.access == accessRead {
+			return "", nil
+		}
+		ok, err := s.storage.store.NodeBuildsSharedImage(ctx, sub.subject.ID, name)
+		if err != nil {
+			return lookupFailed("shared image", err)
+		}
+		if !ok {
+			return refuse("the caller is not building the shared image")
+		}
+		return "", nil
 	case storagegrant.ClassBuildOutput:
 		run, err := s.store.BuildRunner(ctx, sub.subject.ID)
 		if errors.Is(err, ErrUnknownBuild) {
@@ -264,13 +308,38 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 			return refuse("the object's app is not placed on the caller")
 		}
 		budgetKey = appID
-	case storagegrant.ClassSandboxAccount:
+	case storagegrant.ClassBrowserProfile, storagegrant.ClassAgentRunInput, storagegrant.ClassAgentContextImage,
+		storagegrant.ClassAgentContextArchive:
+		why, err := s.agentFilePlaced(ctx, name, nodeID, sub)
+		if err != nil {
+			return lookupFailed(string(sub.subject.Class), err)
+		}
+		if why != "" {
+			return refuse(why)
+		}
+		budgetKey = "sandbox:" + sub.subject.ID
+	case storagegrant.ClassSandboxAccount, storagegrant.ClassSandboxArchive:
 		ok, err := s.storage.store.NodeRunsSandboxOf(ctx, sub.subject.ID, nodeID)
 		if err != nil {
 			return lookupFailed("sandbox session", err)
 		}
 		if !ok {
 			return refuse("the caller runs no sandbox session of the object's account")
+		}
+		budgetKey = "sandbox:" + sub.subject.ID
+	case storagegrant.ClassSandboxVolume, storagegrant.ClassSandboxVolumeInput:
+		if sub.access == accessWrite && sub.subject.Class == storagegrant.ClassSandboxVolumeInput {
+			return refuse("no node writes a volume's uploads or fences")
+		}
+		ok, err := s.storage.store.NodeRunsSandboxOf(ctx, sub.subject.ID, nodeID)
+		if err == nil && !ok {
+			ok, err = s.storage.store.NodeWritesSandboxVolumeOf(ctx, sub.subject.ID, nodeID)
+		}
+		if err != nil {
+			return lookupFailed("sandbox volume", err)
+		}
+		if !ok {
+			return refuse("the caller neither runs a sandbox session of the object's account nor writes its volumes")
 		}
 		budgetKey = "sandbox:" + sub.subject.ID
 	case storagegrant.ClassBuild:
@@ -311,7 +380,7 @@ func (s *Server) admitStorage(ctx context.Context, name, nodeID string, sub stor
 // deploymentPlaced: the node owns the app or holds a grant for it, runs an
 // instance of it, prepares one of its images, runs a build of this
 // deployment, or (reads only) runs a sandbox session of a template the app
-// builds.
+// builds or an agent run on the image it builds.
 func (s *Server) deploymentPlaced(ctx context.Context, name, nodeID, appID, deploymentID, access string) (bool, error) {
 	if target, err := s.store.AppTarget(ctx, appID); err == nil {
 		if _, err := s.authorize(ctx, appID, nodeID, target); err == nil {
@@ -325,12 +394,49 @@ func (s *Server) deploymentPlaced(ctx context.Context, name, nodeID, appID, depl
 		return ok, err
 	}
 	if access == accessRead {
-		// A sandbox session boots its template app's layer.
+		// A sandbox session boots its template app's layer, and an agent run
+		// its agent image's.
 		if ok, err := s.storage.store.NodeRunsSandboxTemplateOf(ctx, appID, nodeID); err != nil || ok {
+			return ok, err
+		}
+		if ok, err := s.storage.store.NodeRunsAgentImageOf(ctx, appID, nodeID); err != nil || ok {
 			return ok, err
 		}
 	}
 	return s.storage.store.NodeBuildsDeployment(ctx, deploymentID, name, s.now().Add(-buildRunWindow))
+}
+
+// agentFilePlaced decides the profile, agent run and agent context keys
+// (amendment 4). It returns why the caller is refused, or "".
+func (s *Server) agentFilePlaced(ctx context.Context, name, nodeID string, sub storageSubject) (string, error) {
+	st, account, write := s.storage.store, sub.subject.ID, sub.access == accessWrite
+	var ok bool
+	var err error
+	why := ""
+	switch sub.subject.Class {
+	case storagegrant.ClassBrowserProfile:
+		why = "the caller runs no sandbox session that may use the object's profile"
+		ok, err = st.NodeHoldsBrowserProfile(ctx, account, sub.subject.Object, nodeID, write)
+	case storagegrant.ClassAgentRunInput:
+		if write {
+			return "no node writes an agent run's input", nil
+		}
+		why = "the caller runs no agent run of the object's account"
+		ok, err = st.NodeRunsAgentRunOf(ctx, account, nodeID)
+	case storagegrant.ClassAgentContextArchive, storagegrant.ClassAgentContextImage:
+		archive := sub.subject.Class == storagegrant.ClassAgentContextArchive
+		if archive && write {
+			return "no node writes an agent context's source archive", nil
+		}
+		why = "the caller neither builds an agent context of the object's account nor runs its agents"
+		if ok, err = st.NodeBuildsAgentContextOf(ctx, account, name); err == nil && !ok && !archive && !write {
+			ok, err = st.NodeRunsAgentRunOf(ctx, account, nodeID)
+		}
+	}
+	if ok || err != nil {
+		return "", err
+	}
+	return why, nil
 }
 
 // buildOutputForImage admits the node preparing an image to a build output
@@ -360,9 +466,15 @@ func (s *Server) jobPlaced(ctx context.Context, name, nodeID, jobID, sandboxBoot
 }
 
 // createOnlyClass: nodes may create these objects but never replace them
-// (build outputs; platform objects allow conditioned replaces).
+// (build outputs, shared images, sandbox volumes, kept workspaces, saved agent
+// files and profile saves; platform objects allow conditioned replaces).
 func createOnlyClass(c storagegrant.Class) bool {
-	return c == storagegrant.ClassBuildOutput
+	switch c {
+	case storagegrant.ClassBuildOutput, storagegrant.ClassSharedImage, storagegrant.ClassSandboxVolume,
+		storagegrant.ClassSandboxArchive, storagegrant.ClassBrowserProfile:
+		return true
+	}
+	return false
 }
 
 // replaces reports whether r overwrites an existing object: a replace, or

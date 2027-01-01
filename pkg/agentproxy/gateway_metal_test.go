@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -526,16 +527,7 @@ func latestHandshake(out string) (time.Time, bool) {
 // the two routing rules vmmd keeps (ensureAgentEgressRouting).
 func (g *gwTopo) nodePolicy() {
 	t := g.t
-	p := netns.DefaultHostPolicy
-	p.TenantEgressIface = "wg-tenant"
-	p.AgentEgressIface = "wg-agent"
-	p.AgentEgressRules = []netns.AgentEgressRule{{PerVMHostIP: netip.MustParseAddr(gwAgentVM), AgentIP: g.agentIP,
-		AccountID: gwAccount, SandboxID: gwSandbox}}
-	if g.ipv6 {
-		p.AgentEgressRules[0].PerVMHostIP6, p.AgentEgressRules[0].AgentIP6 = g.agentVM6(), g.agentIP6()
-	}
-	p.AgentEgressRules = append(p.AgentEgressRules, g.extra...)
-	g.in(g.node, "nft", "-f", g.script("node.nft", p.Render()))
+	g.in(g.node, "nft", "-f", g.script("node.nft", g.hostPolicy().Render()))
 	mark := fmt.Sprintf("%#x/%#x", netns.AgentEgressRoutingMark, netns.AgentEgressRoutingMark)
 	families := []string{"-4"}
 	if g.ipv6 {
@@ -545,6 +537,20 @@ func (g *gwTopo) nodePolicy() {
 		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "95", "iif", netns.TenantBridge, "fwmark", mark, "lookup", gwRouteTable)
 		gwRun(t, "ip", "-n", g.node, family, "rule", "add", "priority", "96", "iif", netns.TenantBridge, "fwmark", mark, "unreachable")
 	}
+}
+
+// hostPolicy is vmmd's host policy with vm1 as a live agent VM.
+func (g *gwTopo) hostPolicy() netns.HostPolicy {
+	p := netns.DefaultHostPolicy
+	p.TenantEgressIface = "wg-tenant"
+	p.AgentEgressIface = "wg-agent"
+	p.AgentEgressRules = []netns.AgentEgressRule{{PerVMHostIP: netip.MustParseAddr(gwAgentVM), AgentIP: g.agentIP,
+		AccountID: gwAccount, SandboxID: gwSandbox}}
+	if g.ipv6 {
+		p.AgentEgressRules[0].PerVMHostIP6, p.AgentEgressRules[0].AgentIP6 = g.agentVM6(), g.agentIP6()
+	}
+	p.AgentEgressRules = append(p.AgentEgressRules, g.extra...)
+	return p
 }
 
 func (g *gwTopo) gatewayPolicy() {
@@ -630,6 +636,8 @@ func (g *gwTopo) startProxy(bin string) {
 	}
 	g.proxy = exec.Command("ip", args...)
 	g.proxy.Stdout, g.proxy.Stderr = logf, logf
+	// The unit's private runtime directory, which a hand-off needs.
+	g.proxy.Env = append(os.Environ(), "RUNTIME_DIRECTORY="+t.TempDir())
 	if err := g.proxy.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1326,5 +1334,96 @@ func TestMetalAgentEgressGatewayDedicatedAddress(t *testing.T) {
 	}
 	if got := g.connect(g.vm1, "raw", 8080, ""); got != "peer "+g.wantEgress.String() {
 		t.Errorf("unmapped forwarded port: got %q, want the shared %s", got, g.wantEgress)
+	}
+}
+
+// adr: 20261117185346 amendment 2026-12-29 — a hand-off under load: no new
+// connection is refused, the VM needs no new registration, and a connection
+// opened before it lives until the VM closes it, when the old process exits.
+func TestMetalAgentEgressGatewayHandoff(t *testing.T) {
+	g := newGatewayTopo(t)
+	if got := g.register("PUT"); got != "200" {
+		t.Fatalf("register = %q", got)
+	}
+	vm := netip.MustParseAddr(gwAgentVM)
+	release := g.hold(vm, 1, "hold.handoff.test")
+
+	// One connection after another, straight through the hand-off.
+	const loop = `
+import socket, sys, time
+bad, n, end = [], 0, time.time() + 6
+print("ready", flush=True)
+while time.time() < end:
+    n += 1
+    try:
+        s = socket.create_connection((sys.argv[2], 80), timeout=3, source_address=(sys.argv[1], 0))
+        s.settimeout(3)
+        s.sendall(b"GET / HTTP/1.1\r\nHost: www.handoff.test\r\n\r\n")
+        if not s.recv(200).startswith(b"peer "): bad.append("closed")
+        s.close()
+    except OSError as e:
+        bad.append(repr(e))
+print(n, len(bad), bad[:3], flush=True)
+`
+	load := exec.Command("ip", "netns", "exec", g.vm1, "python3", g.script("load.py", loop), gwAgentVM, gwInternet)
+	out, err := load.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := load.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = load.Process.Kill(); _ = load.Wait() })
+	lines := bufio.NewReader(out)
+	if line, _ := lines.ReadString('\n'); strings.TrimSpace(line) != "ready" {
+		t.Fatalf("load did not start: %q", line)
+	}
+	time.Sleep(time.Second)
+	if err := g.proxy.Process.Signal(syscall.SIGUSR2); err != nil {
+		t.Fatal(err)
+	}
+	successor := 0
+	deadline := time.Now().Add(20 * time.Second)
+	for successor == 0 {
+		for _, line := range strings.Split(g.read(g.proxyLog), "\n") {
+			var rec struct {
+				Msg string `json:"msg"`
+				PID int    `json:"pid"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && strings.HasPrefix(rec.Msg, "hand-off: successor is the main process") {
+				successor = rec.PID
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no hand-off:\n%s", g.read(g.proxyLog))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(successor, syscall.SIGKILL) })
+
+	result, _ := lines.ReadString('\n')
+	var total, failed int
+	if _, err := fmt.Sscan(result, &total, &failed); err != nil || total < 20 || failed != 0 {
+		t.Fatalf("connections across the hand-off (total, failed): %q", result)
+	}
+	t.Logf("%d connections across the hand-off, none failed", total)
+	if held := g.in(g.vm1, "ss", "-Htn", "state", "established", "dst", gwInternet); strings.Count(held, gwInternet) != 1 {
+		t.Fatalf("the held connection did not survive: %q", held)
+	}
+	exited := make(chan struct{})
+	go func() { _ = g.proxy.Wait(); close(exited) }()
+	select {
+	case <-exited:
+		t.Fatal("the old generation left its connection behind")
+	case <-time.After(500 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old generation did not exit after its last connection")
+	}
+	if got := g.connect(g.vm1, "http", 80, "www.after.test"); !strings.HasPrefix(got, "peer ") {
+		t.Fatalf("after the old generation's exit: %q", got)
 	}
 }

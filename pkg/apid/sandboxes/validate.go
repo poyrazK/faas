@@ -87,7 +87,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validImageSource(in) },
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
-		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network, egressFrom{}) },
 		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
 		func() *api.Problem { return h.applyStaticEgress(ctx, acct, &a, in.Network) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
@@ -107,12 +107,14 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validPaymentFrames(&a, in.AllowPaymentFrames) },
+		func() *api.Problem { return h.validSignedRequests(acct.Plan, &a, in.SignedRequests) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem {
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
 		},
 		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return h.validVolumes(acct, &a, in.Volumes) },
+		func() *api.Problem { return h.validPausedRetention(&a, in.PausedRetentionS) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -147,7 +149,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	if prob != nil {
 		return a, prob
 	}
-	a.IdleTimeoutSec, a.ExpiresAt = idle, h.now().UTC().Add(time.Duration(lifetime)*time.Second)
+	// The lifetime counts from the claim that starts the session; until
+	// then ExpiresAt is how long it may wait in the queue.
+	a.IdleTimeoutSec, a.LifetimeSec, a.ExpiresAt = idle, lifetime, h.now().UTC().Add(time.Duration(lifetime)*time.Second)
 	return a, nil
 }
 
@@ -194,11 +198,22 @@ func (h *Handler) validPorts(acct state.Account, a *agentstore.SandboxAdmission,
 		if p.WantsTCP() {
 			return api.ErrSandboxUnsupported("ports[].tcp", "expose a public TCP port once the session is up, with POST /v1/sandboxes/{id}/ports")
 		}
+		if p.Hostname != nil {
+			return api.ErrSandboxUnsupported("ports[].hostname", "choose a port's hostname once the session is up, with POST /v1/sandboxes/{id}/ports")
+		}
 		if seen[p.Port] {
 			return api.ErrValidation(fmt.Sprintf("port %d is listed twice", p.Port))
 		}
 		seen[p.Port] = true
-		a.Ports = append(a.Ports, agentstore.SandboxPort{Port: p.Port, Visibility: p.Visibility})
+		port := agentstore.SandboxPort{Port: p.Port, Visibility: p.Visibility}
+		list, prob := h.allowedIPs(acct, p.AllowedIPs)
+		if prob != nil {
+			return prob
+		}
+		if list != nil {
+			port.AllowedIPs = *list
+		}
+		a.Ports = append(a.Ports, port)
 	}
 	return nil
 }
@@ -448,17 +463,18 @@ func bounds(plan api.Plan, idle, lifetime int, persistent bool) (int, int, *api.
 	return idle, lifetime, nil
 }
 
-// timeouts applies a change request to a session: the lifetime counts from
-// the session's creation and must still end after now.
-func (h *Handler) timeouts(acct state.Account, sb agentstore.Sandbox, body api.UpdateSandboxRequest) (int, time.Time, *api.Problem) {
+// timeouts applies a change request to a session. A lifetime counts from the
+// claim that started the session, or from its creation while it is queued
+// (ADR-20261027090013 amendment 2026-12-24), and must still end after now.
+// The lifetime it returns is 0 when the request leaves it unchanged.
+func (h *Handler) timeouts(acct state.Account, sb agentstore.Sandbox, body api.UpdateSandboxRequest) (int, int, time.Time, *api.Problem) {
 	if sb.Kind == api.SandboxKindPersistent {
 		// Its expires_at is its next pause or the end of its retention, and
 		// its idle pause is the plan's (ADR-20261122132055 §1): neither is
 		// the session's to change.
-		return 0, time.Time{}, api.ErrValidation("a persistent session has no idle_timeout_s or lifetime_s to change; pause or close it instead")
+		return 0, 0, time.Time{}, api.ErrValidation("a persistent session has no idle_timeout_s or lifetime_s to change; pause or close it instead")
 	}
-	idle, expires := sb.IdleTimeoutSec, sb.ExpiresAt
-	lifetime := int(sb.ExpiresAt.Sub(sb.CreatedAt) / time.Second)
+	idle, lifetime, expires := sb.IdleTimeoutSec, 0, sb.ExpiresAt
 	if body.IdleTimeoutS != nil {
 		idle = *body.IdleTimeoutS
 	}
@@ -467,17 +483,25 @@ func (h *Handler) timeouts(acct state.Account, sb agentstore.Sandbox, body api.U
 	}
 	// A zero here is a value, not an omission.
 	if body.IdleTimeoutS != nil && idle == 0 || body.LifetimeS != nil && lifetime == 0 {
-		return 0, time.Time{}, api.ErrValidation("idle_timeout_s and lifetime_s must be at least 1")
+		return 0, 0, time.Time{}, api.ErrValidation("idle_timeout_s and lifetime_s must be at least 1")
 	}
-	idle, lifetime, prob := bounds(acct.Plan, idle, lifetime, sb.Kind == api.SandboxKindPersistent)
+	// An unchanged lifetime was within the plan when it was admitted; bounds
+	// reads its zero as the plan's maximum.
+	idle, bounded, prob := bounds(acct.Plan, idle, lifetime, false)
 	if prob != nil {
-		return 0, time.Time{}, prob
+		return 0, 0, time.Time{}, prob
 	}
-	if body.LifetimeS != nil {
+	if body.LifetimeS == nil {
+		return idle, 0, expires, nil
+	}
+	lifetime = bounded
+	if sb.LifetimeSec > 0 {
+		expires = sb.ExpiresAt.Add(time.Duration(lifetime-sb.LifetimeSec) * time.Second)
+	} else {
 		expires = sb.CreatedAt.Add(time.Duration(lifetime) * time.Second)
 	}
 	if !expires.After(h.now()) {
-		return 0, time.Time{}, api.ErrValidation("lifetime_s must end after now")
+		return 0, 0, time.Time{}, api.ErrValidation("lifetime_s must end after now")
 	}
-	return idle, expires, nil
+	return idle, lifetime, expires, nil
 }

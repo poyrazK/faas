@@ -600,6 +600,79 @@ The `boot_failing` preset fires at 3 failed boots in 15 minutes; the
 `job_failures` preset fires on any failed run within 60 minutes. Both wait 60
 minutes before firing again.
 
+## Hosted agent failures, loops, spend, scores and missed schedules
+
+`agent_run_failures` counts the runs of your
+[hosted agents](agents-as-code.md) that failed, timed out or ran out of memory
+within the window, whatever started them. Development and test runs do not
+count. A rule counts the agents its app declares and the agents of your account
+that no app declares. On an app of an organization it counts only the app's.
+Add `--agent <name>` (`agent_name` in the API) to watch one agent.
+
+`agent_missed_runs` counts a schedule's times since its last successful run. It
+fires however the agent stopped: its runs fail, the app has no live release or
+is in maintenance mode, or its times are skipped because the run before was
+still going or the app was at its limit of workflow runs. A time counts as
+missed 15 minutes plus the agent's timeout after it passed. A run that still
+waits, for example for an approval, does not count as missed. Without
+`--agent`, the rule reports the schedule of the app that missed the most. A
+schedule you remove in a release is no longer watched.
+
+```bash
+gregale alert create --app shop --name "Agent runs failing" \
+  --metric agent_run_failures --comparison gte --threshold 3 --window-spec 1h \
+  --channel OPS_SLACK_ID
+
+gregale alert create --app shop --name "Nightly report stopped" \
+  --metric agent_missed_runs --agent nightly-report \
+  --comparison gte --threshold 2 --window-spec 24h --channel OPS_SLACK_ID
+```
+
+`agent_run_loops` counts the runs that got stuck: they made the same tool
+calls 5 times in a row and got the same results (see
+[runs that loop](agent-run-tools.md#runs-that-loop)). It counts the same agents
+as `agent_run_failures`, without development and test runs, in the window where
+the loop was first seen.
+
+`agent_run_spend_usd` is what your agents' runs spent on models, in dollars. It
+adds up the whole spend of each run that made a model call within the window,
+development and test runs included, so it can be above what was spent in the
+window alone.
+
+```bash
+gregale alert create --app shop --name "Agent is stuck" \
+  --metric agent_run_loops --comparison gte --threshold 1 --window-spec 15m \
+  --channel OPS_SLACK_ID
+
+gregale alert create --app shop --name "Agents cost too much" \
+  --metric agent_run_spend_usd --comparison gt --threshold 25 --window-spec 24h \
+  --channel OPS_SLACK_ID
+```
+
+`agent_run_score_avg` is the average [score](agent-run-tools.md#score-runs), from 0
+to 1, of the runs that were scored within the window, by you, your end users or a
+model. It fires when the average is low, so it uses `lt` or `lte`. A run with
+several scores counts once, with their average. Add `--score <name>`
+(`agent_score_name` in the API) to average one score only. The rule stays quiet
+until 5 runs in the window have a score.
+
+```bash
+gregale alert create --app shop --name "Answers got worse" \
+  --metric agent_run_score_avg --agent support --score accuracy \
+  --comparison lt --threshold 0.7 --window-spec 24h --channel OPS_SLACK_ID
+```
+
+The window does not apply to `agent_missed_runs`, whose threshold is a whole
+number of scheduled times. The other rules but the score use `gt` or `gte`. All five support the webhook
+action only and watch production, so they cannot be created with
+`--environment`. The notification names the newest failed runs, the late
+schedules, the newest loops, the most expensive runs or the
+lowest scores, up to 5. When the agent a rule names no longer exists, the rule shows
+`degraded`. The metrics need hosted agents enabled for the account.
+
+You also get an email without any rule when a scheduled agent stops working:
+see [agents as code](agents-as-code.md#when-a-scheduled-agent-stops-working).
+
 ## Managed cache alerts
 
 `cache_memory_used_pct`, `cache_evicted_keys` and `cache_resets` watch a
@@ -660,6 +733,31 @@ part (usage, cost, AI spend or statements) or there are more customers than
 it ranks, it records nothing; a check older than two hours reads as no data,
 so the rule is degraded rather than quiet. The preset "Customer margin
 negative" creates the rule with `gt 0` over an hour and a daily cooldown.
+
+## When a rollback alert fires
+
+What `--action rollback` does depends on the release:
+
+- **While a release is rolling out** (a canary or a service rollout), the
+  alert stops it and returns traffic to the release it was replacing. The
+  numbers are the whole app's, not only the new release's: errors from the old
+  release can also stop a rollout.
+- **After a release finished**, only within the rule's
+  `--post-deploy-rollback-window`, and only when the release's own requests
+  show the problem. Quiet apps often lack enough requests for that.
+
+Gregale rolls back at most once in a row: a release that is itself the result
+of a rollback stays.
+
+`gregale alert actions --app APP` lists every attempt with its reason. When a
+rollback fails, or is still blocked after 10 minutes, Gregale emails the
+account owner the reason and the commands to finish it by hand. You get no
+email when there was nothing to undo: the release had already changed, its own
+requests were healthy, or the alert fired after the window.
+
+A failed rollback is not retried on its own. If the alert is still firing when
+the rule's cooldown ends, it fires again and tries again; use a short
+`--cooldown-minutes` on rollback rules.
 
 ## SLO alerts
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -684,8 +685,30 @@ func mcpCollectCatalogStatus(ctx context.Context, client *Client, slug, endpoint
 	return app.Slug, report, nil
 }
 
+// mcpAppGatewayDecides reports whether the gateway enforces an MCP policy for
+// the app. Status has no source config, so it cannot tell a gateway-only server
+// from one that also verifies tokens itself; both reject at the public endpoint,
+// where status always checks rejections.
+func mcpAppGatewayDecides(ctx context.Context, client *Client, slug string, roles []mcpReleaseRole) bool {
+	if !slices.ContainsFunc(roles, func(role mcpReleaseRole) bool { return role.Authorization != nil }) {
+		return false
+	}
+	rules, err := client.ListEdgeRulesForApp(ctx, slug)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(rules, func(rule api.EdgeRuleResponse) bool {
+		var action api.EdgeRuleJWTAction
+		return rule.Enabled && !rule.Expired && rule.Mode != api.EdgeRuleModeLog &&
+			json.Unmarshal(rule.Action, &action) == nil && action.MCP != nil
+	})
+}
+
 func mcpCollectCatalogStatusForDeployments(ctx context.Context, client *Client, app api.AppResponse, deployments []api.DeploymentResponse, endpoint string, roles []mcpReleaseRole, timeout time.Duration) mcpCatalogStatusReport {
 	report := mcpCatalogStatusReport{Deployments: []mcpCatalogDeploymentReport{}}
+	if mcpAppGatewayDecides(ctx, client, app.Slug, roles) {
+		roles = mcpGatewayDecidedRoles(roles)
+	}
 	for _, deployment := range deployments {
 		if deployment.Status != statusLive || deployment.TrafficPercent <= 0 {
 			continue

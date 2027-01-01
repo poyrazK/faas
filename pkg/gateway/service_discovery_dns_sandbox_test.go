@@ -6,8 +6,11 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,5 +91,73 @@ func TestSandboxRegistriesResolverAnswersAllowedNamesOnly(t *testing.T) {
 	}
 	if forwarded.Load() != 4 || len(resolved) != 4 {
 		t.Fatalf("a refused query was forwarded or reported: %d, %d", forwarded.Load(), len(resolved))
+	}
+}
+
+// adr: 20261117091026 §3 — the web-mode resolver asks the query's owner about
+// a name before it forwards the question, so a name the session's policy
+// refuses never leaves the node, not even as a lookup.
+func TestSandboxWebResolverAsksThePolicyBeforeForwarding(t *testing.T) {
+	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwarded atomic.Int32
+	upstream := &dns.Server{PacketConn: packet, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		forwarded.Add(1)
+		msg := new(dns.Msg)
+		msg.SetReply(req)
+		msg.Answer = append(msg.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: req.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("192.0.2.7").To4(),
+		})
+		_ = w.WriteMsg(msg)
+	})}
+	go func() { _ = upstream.ActivateAndServe() }()
+	t.Cleanup(func() { _ = upstream.Shutdown() })
+
+	h, err := NewServiceDiscoveryDNSHandler(netip.MustParseAddr("10.100.0.1"), []string{packet.LocalAddr().String()}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var captureErr error
+	var calls []string
+	h.WithAllowedNamesOnly(api.SandboxWebHost).WithOwnerPolicyFirst().
+		WithResolvedEgressPreparation(func(context.Context, string, string) (ResolvedEgressHook, bool, error) {
+			return func(_ context.Context, _, name string, addrs []netip.Addr, _ time.Duration) error {
+				calls = append(calls, fmt.Sprintf("%s/%d", name, len(addrs)))
+				if !api.SandboxEgressRuleMatches("example.com", name) {
+					return errors.New("refused by policy")
+				}
+				return nil
+			}, false, captureErr
+		})
+	query := func(name string) *dns.Msg {
+		t.Helper()
+		req := new(dns.Msg)
+		req.SetQuestion(name, dns.TypeA)
+		w := &serviceDiscoveryResponseWriter{remote: &net.UDPAddr{IP: net.ParseIP("10.100.0.9"), Port: 40000}}
+		h.ServeDNS(w, req)
+		if w.msg == nil {
+			t.Fatal("no DNS response")
+		}
+		return w.msg
+	}
+
+	if resp := query("api.example.com."); resp.Rcode != dns.RcodeSuccess || len(resp.Answer) != 1 {
+		t.Fatalf("allowed name: %#v", resp)
+	}
+	if want := []string{"api.example.com/0", "api.example.com/1"}; !slices.Equal(calls, want) {
+		t.Fatalf("owner asked %v, want %v", calls, want)
+	}
+	if resp := query("c2VjcmV0.attacker.net."); resp.Rcode != dns.RcodeRefused || len(resp.Answer) != 0 {
+		t.Fatalf("refused name: %#v", resp)
+	}
+	captureErr = errors.New("no owner")
+	if resp := query("api.example.com."); resp.Rcode != dns.RcodeRefused {
+		t.Fatalf("name without an owner: %#v", resp)
+	}
+	if forwarded.Load() != 1 {
+		t.Fatalf("upstream saw %d lookups, want only the allowed one", forwarded.Load())
 	}
 }

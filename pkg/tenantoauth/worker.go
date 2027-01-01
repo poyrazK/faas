@@ -87,6 +87,27 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
+// endingsInterval paces RunEndings, for which nobody waits.
+const endingsInterval = 30 * time.Second
+
+// RunEndings only ends things, for while connections are switched off: it
+// revokes what was ended at the providers and deletes what ran out. It
+// exchanges no code and renews no grant.
+func (w *Worker) RunEndings(ctx context.Context) {
+	tick := time.NewTicker(endingsInterval)
+	defer tick.Stop()
+	for {
+		for ctx.Err() == nil && w.RevokeStep(ctx) {
+		}
+		w.expire(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 func (w *Worker) expire(ctx context.Context) {
 	_, uncertain, err := w.Store.ExpireSignIns(ctx)
 	if err != nil {

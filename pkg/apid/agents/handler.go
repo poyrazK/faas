@@ -14,12 +14,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/apid/market"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -39,30 +41,90 @@ type Store interface {
 	AdmitRun(ctx context.Context, a agentstore.Admission) (agentstore.Run, bool, error)
 	Run(ctx context.Context, accountID, id string) (agentstore.Run, error)
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
+	RunsOfTrace(ctx context.Context, accountID, traceID string, limit int) ([]agentstore.TraceRun, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
+	ChooseFanoutWinner(ctx context.Context, accountID, runID, candidateID string, deliver bool) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunOutcomeChecks(ctx context.Context, accountID, runID string) ([]api.AgentRunOutcomeCheck, error)
+	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
+	RunSteps(ctx context.Context, accountID, runID string) (agentstore.RunSteps, error)
+	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
 	RunApprovals(ctx context.Context, accountID, runID string) ([]agentstore.Approval, error)
 	DecideRunApproval(ctx context.Context, accountID, runID, approvalID, decision, note, decidedBy string) (agentstore.Approval, error)
+	RunCallerCalls(ctx context.Context, accountID, runID string) ([]agentstore.CallerCall, error)
+	WaitingCallerCalls(ctx context.Context, accountID string) ([]agentstore.CallerCall, error)
+	AnswerCallerCall(ctx context.Context, accountID, runID, callID, content string, isError bool) (agentstore.CallerCall, error)
+	RunMemories(ctx context.Context, accountID, agent string, f agentstore.RunMemoryFilter) ([]agentstore.RunMemory, error)
+	ChangeRunMemory(ctx context.Context, accountID, agent, id string, change agentstore.RunMemoryChange) (agentstore.RunMemory, error)
+	DeleteRunMemory(ctx context.Context, accountID, agent, id string) error
+	DeleteRunMemories(ctx context.Context, accountID, agent string, tenant agentstore.MemoryTenant) (int64, error)
 }
 
 // Handler serves the agent routes.
 type Handler struct {
 	Store            Store
 	WebSearchEnabled bool
+	// LongRuns accepts timeouts up to api.AgentRunTimeoutMaxSec
+	// (FAAS_AGENT_LONG_RUNS); without it, up to AgentRunTimeoutShortMaxSec.
+	LongRuns bool
 	// ConnectionsEnabled accepts capability_policy.data
 	// (FAAS_OUTBOUND_AGENT_CONNECTIONS).
 	ConnectionsEnabled bool
+	// Prompts opens the pull requests of prompt fixes (prompt_fixes.go); nil
+	// where githubd cannot serve it.
+	Prompts PromptRepository
+	// CallerToolsEnabled accepts capability_policy.caller_tools
+	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
+	CallerToolsEnabled bool
+	// ToolRulesEnabled accepts capability_policy.rules and limits
+	// (FAAS_AGENT_TOOL_RULES).
+	ToolRulesEnabled bool
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// OutcomeChecksAllowed reports whether an account may declare outcome
+	// checks; nil: nobody may.
+	OutcomeChecksAllowed func(acct state.Account) bool
+	// Conversations holds conversations, and ConversationsEnabled says
+	// whether an account may start and continue them (conversations.go).
+	Conversations        ConversationStore
+	ConversationsEnabled func(acct state.Account) bool
+	// ConversationFiles records the files users send, while
+	// ConversationFilesEnabled (conversation_files.go).
+	ConversationFiles        ConversationFileStore
+	ConversationFilesEnabled func(acct state.Account) bool
+	// Scores holds the scores of runs and visitors' tokens (scores.go), and
+	// ScoresEnabled says whether an account may use them. ScoreAccount reads
+	// the account a visitor's token belongs to.
+	Scores        ScoreStore
+	ScoresEnabled func(acct state.Account) bool
+	ScoreAccount  func(ctx context.Context, accountID string) (state.Account, error)
+	scorePace     chatLimiter
+	// ConversationTokens holds the browser tokens of conversations (chat.go).
+	ConversationTokens ConversationTokenStore
+	// ChatAccount returns the account a browser token acts for, or
+	// state.ErrNotFound when conversations are not released to it: the
+	// capability gate sees only requests that carry an account's key.
+	ChatAccount         func(ctx context.Context, accountID string) (state.Account, error)
+	conversationStreams streamCounter
+	conversationWakes   conversationWakes
+	chatStreams         streamCounter
+	chatPace            chatLimiter
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files storage.StorageBackend
+	// IssueFixGitHub reads and writes the repositories of issue fixes; nil:
+	// their diffs and pull requests are unavailable (issue_fixes.go).
+	IssueFixGitHub *IssueFixGitHub
+	fixSlots       issueFixSlots
 	// AppBySlug reads the app a dev run names (dev_runs.go).
 	AppBySlug func(ctx context.Context, slug string) (state.App, error)
+	// InProductionRelease reports whether that app's buckets are in the
+	// production scope (ADR-20261223170000).
+	InProductionRelease func(ctx context.Context, app state.App) (bool, error)
 	// Account reads the account whose plan bounds a release's test runs
 	// (release_tests.go).
 	Account func(ctx context.Context, id string) (state.Account, error)
@@ -104,7 +166,26 @@ type Handler struct {
 	// workspaces and its runs continue one (the agent_run_workspaces
 	// platform flag, on once every agent node saves and restores them).
 	RunWorkspacesEnabled func(acct state.Account) bool
-	Now                  func() time.Time
+	// RunFanoutEnabled reports whether the account's runs may fan out (the
+	// agent_run_fanout platform flag, on once every agentd scores them).
+	RunFanoutEnabled func(acct state.Account) bool
+	// CheckOffer checks the offer block of an agent a deployment declares;
+	// nil refuses the block. deployed holds every declared agent, with nil for
+	// one that has no block.
+	CheckOffer func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem)
+	// MemoryEnabled reports whether the account's versions may remember
+	// facts between runs (the agent_memory platform flag).
+	MemoryEnabled func(acct state.Account) bool
+	// ScoringEnabled reports whether a model may grade the account's runs (the
+	// agent_auto_scoring platform flag, with agent_run_scores).
+	ScoringEnabled func(acct state.Account) bool
+	// RunCheckpointsEnabled lets versions keep checkpoints and runs go back
+	// to one (ADR-20261224211500); nil: no.
+	RunCheckpointsEnabled func(state.Account) bool
+	// EnvironmentsEnabled lets a preset run in the agent's own image
+	// (ADR-20261231150500, the agent_environments platform flag); nil: no.
+	EnvironmentsEnabled func(state.Account) bool
+	Now                 func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -134,9 +215,23 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
+	// Market finds and calls marketplace services for hosted agents, and
+	// MarketBuyer is who an app's agents call them for (ADR-20261224104108
+	// amendment 1). Nil leaves the market tools off.
+	Market      Market
+	MarketBuyer func(ctx context.Context, acct state.Account, appID string) (market.Buyer, error)
 	// MissionsReleased decides the agent_missions platform flag
 	// (ADR-20261218143724). Nil leaves the mission tools off.
 	MissionsReleased MissionsReleasedFunc
+	// MissionTasksReleased decides the agent_mission_tasks flag for a
+	// request (ADR-20261225073835). Nil keeps mission access per account.
+	MissionTasksReleased func(r *http.Request, acct state.Account) bool
+	// MissionTaskToolsReleased decides the same flag for a hosted thread's
+	// app. Nil leaves the task tools off.
+	MissionTaskToolsReleased MissionsReleasedFunc
+	// MissionWorkerAccount decides the agent_mission_workers flag (slice 3).
+	// Nil leaves hosted agents out of missions' tasks.
+	MissionWorkerAccount MissionWorkerAccountFunc
 	// DirectoryReleased decides the agent_directory platform flag
 	// (ADR-20261218143724 §2). Nil leaves the directory off.
 	DirectoryReleased DirectoryReleasedFunc
@@ -155,6 +250,9 @@ type Handler struct {
 	// MissionReviewBase is the mission budget review page URL that a
 	// mission ID completes (slice 1d); empty sends no notices.
 	MissionReviewBase string
+	// MissionPageBase is the mission page URL that a mission ID completes
+	// (ADR-20261225073835 slice 4); empty names no page.
+	MissionPageBase string
 	// A2AMissions decides the agent_missions flag for the account owning
 	// an A2A agent; inbound tasks then join context missions (slice 5d).
 	A2AMissions A2AMissionsFunc
@@ -218,6 +316,9 @@ type Handler struct {
 	// amendment 1), FAAS_SANDBOX_BROWSER_HELP with the live view on. Unset,
 	// the action is refused.
 	BrowserHelp bool
+	// BrowserTypeSecret offers its type_secret and open's credentials
+	// (amendment 2).
+	BrowserTypeSecret bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -269,7 +370,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -344,7 +445,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, spec.KeepWorkspace)
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -403,26 +504,44 @@ func (h *Handler) CreateRun(w http.ResponseWriter, r *http.Request, acct state.A
 		prob = h.runContextProblem(acct, admission)
 	}
 	if prob == nil {
-		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "")
+		prob = h.runWorkspaceProblem(acct, admission.ContinueFrom != "", admission.FromStep != nil)
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission.AccountID, admission.Agent = acct.ID, r.PathValue("agent")
-	admission.Limits = agentstore.PlanLimits(acct.Plan)
+	admission.Limits, admission.Caller = agentstore.PlanLimits(acct.Plan), callerTrace(r.Context(), r.Header)
+	if prob := h.runFanout(acct, body.Fanout, &admission); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	run, existing, err := h.Store.AdmitRun(r.Context(), admission)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_run.create", err))
 		return
 	}
+	out := runJSON(run)
+	if out.ToolCallsAfterStep, err = h.toolCallsAfterStep(r.Context(), acct.ID, run); err != nil {
+		// The run is admitted, and reading it shows the count.
+		h.Log.WarnContext(r.Context(), "agent run: count the tool calls after its step", "run_id", run.ID, "err", err)
+	}
 	if existing {
-		httpkit.WriteJSON(w, http.StatusOK, runJSON(run))
+		httpkit.WriteJSON(w, http.StatusOK, out)
 		return
 	}
 	h.Audit(r.Context(), "agent_run.created", acct.ID, map[string]any{"run_id": run.ID, "agent_id": run.AgentID,
 		"version": run.AgentVersion, "tenant_id": run.TenantID})
-	httpkit.WriteJSON(w, http.StatusAccepted, runJSON(run))
+	httpkit.WriteJSON(w, http.StatusAccepted, out)
+}
+
+// toolCallsAfterStep counts what going back to a step did not undo; nil for
+// a run that did not.
+func (h *Handler) toolCallsAfterStep(ctx context.Context, accountID string, run agentstore.Run) (*int64, error) {
+	if run.ContinuedFromStep == nil {
+		return nil, nil
+	}
+	return h.Store.ToolCallsAfterStep(ctx, accountID, run.ContinuedFrom, *run.ContinuedFromStep)
 }
 
 // ListRuns handles GET /v1/agent-runs, filtered by agent, state and tenant.
@@ -463,8 +582,42 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	out.Usage = usageJSON(totals)
+	steps, err := h.Store.RunSteps(r.Context(), acct.ID, run.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	if out.ToolCallsAfterStep, err = h.toolCallsAfterStep(r.Context(), acct.ID, run); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
+	if store, ok := h.Store.(DevRunStore); ok {
+		if out.InputUntrusted, err = store.RunInputUntrusted(r.Context(), acct.ID, run.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+			return
+		}
+	}
+	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
+	if out.OutcomeChecks, err = h.Store.RunOutcomeChecks(r.Context(), acct.ID, run.ID); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// TraceRun reads a run with its usage, for an export of its trace.
+func (h *Handler) TraceRun(ctx context.Context, accountID, runID string) (api.AgentRun, error) {
+	run, err := h.Store.Run(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	totals, err := h.Store.RunTotals(ctx, accountID, runID)
+	if err != nil {
+		return api.AgentRun{}, err
+	}
+	out := runJSON(run)
+	out.Usage = usageJSON(totals)
+	return out, nil
 }
 
 // GetRunOutputs handles GET /v1/agent-runs/{id}/outputs: a finished run's
@@ -487,7 +640,9 @@ func (h *Handler) GetRunOutputs(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, outputsJSON(out))
+	body := outputsJSON(out)
+	body.Partial = run.State != agentstore.StateSucceeded && (len(body.Result) > 0 || len(body.Files) > 0)
+	httpkit.WriteJSON(w, http.StatusOK, body)
 }
 
 // GetRunOutputFile handles GET /v1/agent-runs/{id}/outputs/files/{name...}:
@@ -498,8 +653,13 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 		return
 	}
-	name := r.PathValue("name")
-	for _, f := range out.Files {
+	h.ServeRunFile(w, r, r.PathValue("id"), r.PathValue("name"), out.Files)
+}
+
+// ServeRunFile writes the contents of the run's output file of that name, or
+// the problem.
+func (h *Handler) ServeRunFile(w http.ResponseWriter, r *http.Request, runID, name string, files []agentstore.OutputFile) {
+	for _, f := range files {
 		if f.Name != name || f.Key == "" {
 			continue
 		}
@@ -509,7 +669,7 @@ func (h *Handler) GetRunOutputFile(w http.ResponseWriter, r *http.Request, acct 
 		}
 		body, err := h.Files.Get(r.Context(), f.Key)
 		if err != nil {
-			h.Log.Warn("agents: read output file", "run_id", r.PathValue("id"), "err", err)
+			h.Log.Warn("agents: read output file", "run_id", runID, "err", err)
 			api.WriteProblem(w, api.ErrCapacity("the output file could not be read"))
 			return
 		}
@@ -559,6 +719,9 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 		}
 		f.TenantID = id.TenantID
 	}
+	if prob := scoreFilter(q.Get("score"), q.Get("score_below"), &f); prob != nil {
+		return f, prob
+	}
 	if before := q.Get("before"); before != "" {
 		run, err := h.Store.Run(r.Context(), acct.ID, before)
 		if err != nil {
@@ -593,23 +756,44 @@ func (h *Handler) runContextProblem(acct state.Account, a agentstore.Admission) 
 }
 
 // runWorkspaceProblem refuses keeping or continuing a workspace while it is
-// not released: an agent node of the previous release would keep nothing.
-func (h *Handler) runWorkspaceProblem(acct state.Account, asked bool) *api.Problem {
-	if !asked || h.RunWorkspacesEnabled != nil && h.RunWorkspacesEnabled(acct) {
+// not released, and checkpoints and going back to one likewise: an agent
+// node of the previous release would keep nothing.
+func (h *Handler) runWorkspaceProblem(acct state.Account, workspace, checkpoints bool) *api.Problem {
+	switch {
+	case workspace && (h.RunWorkspacesEnabled == nil || !h.RunWorkspacesEnabled(acct)):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
+			"runs cannot keep or continue a workspace until every agent node supports it")
+	case checkpoints && (h.RunCheckpointsEnabled == nil || !h.RunCheckpointsEnabled(acct)):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunCheckpointsUnavailable, "Run checkpoints are not available yet",
+			"runs cannot take checkpoints or go back to a step until every agent node supports it")
+	}
+	return nil
+}
+
+// environmentProblem refuses a preset in an image of the agent's own while an
+// agent node may be too old to run it. An image without a preset is older and
+// always allowed.
+func (h *Handler) environmentProblem(acct state.Account, harness agentstore.Harness) *api.Problem {
+	if harness.Preset == "" || harness.Image == "" || h.EnvironmentsEnabled != nil && h.EnvironmentsEnabled(acct) {
 		return nil
 	}
-	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunWorkspacesUnavailable, "Run workspaces are not available yet",
-		"runs cannot keep or continue a workspace until every agent node supports it")
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEnvironmentsUnavailable, "Presets in your own image are not available yet",
+		"harness.preset cannot be used with harness.build yet; set one of them")
 }
 
 // problem maps a store error to the customer's problem.
 func (h *Handler) problem(acct state.Account, operation string, err error) *api.Problem {
 	var limit *agentstore.LimitError
+	var customerKey *agentstore.CustomerKeyError
 	var integration *agentstore.IntegrationError
-	if p := deployProblem(err); p != nil {
+	var spendCap *agentstore.SpendCapError
+	var fanout *agentstore.FanoutError
+	if p := firstProblem(deployProblem(err), conversationProblem(err)); p != nil {
 		return p
 	}
 	switch {
+	case errors.As(err, &spendCap):
+		return api.ErrSandboxSpendCapReached(spendCap.ObservedCents, spendCap.CapCents)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrSearchIntegration):
@@ -621,12 +805,18 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
+	case errors.Is(err, agentstore.ErrNoRollout):
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRolloutNotFound, "No rollout",
+			"the agent has no gradual rollout, or its rollout has ended")
 	case errors.Is(err, agentstore.ErrNotFound):
 		return notFound(operation)
 	case errors.Is(err, agentstore.ErrNoContent):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunContentNotFound, "No recorded content",
 			fmt.Sprintf("the event has no recorded content: its agent version does not set record_content, a content limit was reached, or it is older than %d days",
 				api.AgentRunContentRetentionDays))
+	case errors.Is(err, agentstore.ErrMemoryExists):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentMemoryExists, "Fact already remembered",
+			"the agent already has a fact with this text for the same tenant; delete one of them")
 	case errors.Is(err, agentstore.ErrNotFinished):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunNotFinished, "Run not finished",
 			"the run in continue_from has not finished; wait for it to end, or cancel it")
@@ -634,12 +824,35 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeAgentRunWorkspaceUnavailable, "Run cannot be continued",
 			fmt.Sprintf("the run in continue_from has no kept workspace: its agent version does not set keep_workspace, its files could not be kept, or they expired (%d days, or sooner when newer runs took their place)",
 				api.AgentRunWorkspaceRetentionDays))
+	case errors.Is(err, agentstore.ErrCheckpointUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentRunCheckpointUnavailable, "Run cannot go back to that step",
+			fmt.Sprintf("the run in continue_from has no checkpoint of from_step: its agent version does not set checkpoints, the run took none there, or they expired (%d days, or sooner when newer runs took their place); GET /v1/agent-runs/{id} lists the steps it has",
+				api.AgentRunWorkspaceRetentionDays))
 	case errors.Is(err, agentstore.ErrNameTaken):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentNameTaken, "Agent name taken", "the account already has an agent of that name")
 	case errors.Is(err, agentstore.ErrBusy):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentBusy, "Agent has unfinished runs", "cancel or wait for the agent's runs before deleting it")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.As(err, &fanout):
+		return invalidFanout(fanout.Err, acct.Plan)
+	case errors.Is(err, agentstore.ErrFanoutSold):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunFanoutUnavailable, "Sold runs do not fan out",
+			"the agent is offered to platform tenants, and a run charged to one runs once; omit fanout")
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentPresetNotOfferable, "Preset cannot be offered",
+			"the agent is offered to platform tenants, but this version uses the claude-code preset, which cannot be sold on your model key")
+	case errors.As(err, &customerKey):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyRequired, "Customer model key required",
+			"the agent runs on the customer's own model key, and the tenant has stored none for "+strings.Join(customerKey.Providers, ", "))
+	case errors.Is(err, agentstore.ErrOfferConnection):
+		return api.ErrValidation("the offer's connections may name only providers the agent's own connections use")
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentCustomerKeyIntegration, "Agent cannot use customer keys",
+			"the agent is offered on the customer's own model key, but this version names no model integration, or one that is not on the provider's own API")
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantCurrency, "Tenant not billed in USD",
+			"the agent's offer is priced in USD, but the tenant's rate card is in another currency, so the run could not be billed")
 	case errors.Is(err, agentstore.ErrTenantInactive):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentTenantInactive, "Tenant not active", "the tenant is suspended")
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):
@@ -653,7 +866,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery target missing",
-			"the agent version declares a github_comment delivery; name the issue or pull request in github")
+			"the agent version declares a GitHub delivery; name the issue or pull request in github")
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing, "Delivery checkout missing",
+			"the agent version opens a pull request with the run's changes; name the repository and commit in checkout")
 	case errors.Is(err, agentstore.ErrBucketNotFound):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found",
 			"a bucket delivery names a bucket the account does not have")
@@ -668,9 +884,15 @@ func notFound(operation string) *api.Problem {
 	switch operation {
 	case "agent_run.get", "agent_run.cancel", "agent_run.list", "agent_run.events", "agent_run.content":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunNotFound, "Agent run not found", "the account has no such agent run")
+	case "agent.memory":
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentMemoryNotFound, "Fact not found",
+			"the account has no such agent, or the agent remembers no such fact")
 	case "agent_run.approval":
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunApprovalNotFound, "Approval not found",
 			"the account has no such agent run, or the run has no such approval")
+	case "agent_run.tool_call":
+		return api.NewProblem(http.StatusNotFound, api.CodeAgentRunToolCallNotFound, "Tool call not found",
+			"the account has no such agent run, or the run has no such tool call")
 	}
 	return api.NewProblem(http.StatusNotFound, api.CodeAgentNotFound, "Agent not found", "the account has no such agent or version")
 }

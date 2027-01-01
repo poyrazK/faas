@@ -8,7 +8,7 @@ on:
       deploy_environment:
         description: >-
           Fleet to renew: the GitHub environment holding its secrets. The
-          daily schedule renews every fleet.
+          daily schedule renews production-us.
         required: false
         default: production-us
         type: choice
@@ -26,8 +26,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A dispatch renews the selected fleet; the schedule renews every fleet.
-        deploy_environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.deploy_environment) || '["production","production-us"]') }}
+        # A dispatch renews the selected fleet; the schedule renews every
+        # fleet that has a runner. The production fleet has had none since
+        # before 2026-11-02: its job waited a day for one, was cancelled, and
+        # kept a failed production-us renewal from reporting until then. Add a
+        # fleet here once its runner is online.
+        deploy_environment: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.deploy_environment) || '["production-us"]') }}
     # Renewal is serialized per fleet. A fleet whose runner is offline must
     # not hold another fleet's renewal in the queue.
     concurrency:
@@ -42,6 +46,7 @@ jobs:
       - name: Render the live fleet inventory
         shell: bash
         env:
+          DEPLOY_ENVIRONMENT: ${{ matrix.deploy_environment }}
           CP_HOST: ${{ secrets.CP_HOST || secrets.DO_HOST }}
           CONTROL_PLANE_SSH_KEY: ${{ secrets.CP_SSH_KEY || secrets.DO_SSH_KEY }}
           COMPUTE_SSH_KEY: ${{ secrets.COMPUTE_SSH_KEY }}
@@ -149,6 +154,10 @@ jobs:
           sed -i \
             -e "s|__PKI_CONTROL_KEY__|$RUNNER_TEMP/pki-control-key|" \
             "$control_vars"
+          # The control plane's group_vars read faas_environment, which the
+          # rollout stages the same way: without it the run stopped at the
+          # first undefined use, and agentd's leaf was skipped as "not managed".
+          bash scripts/ci/faas_environment_vars.sh "$control_vars"
           echo "PKI_INVENTORY=$inventory_root/inventory/hosts.ini" >> "$GITHUB_ENV"
 
       - name: Run serialized fleet renewal

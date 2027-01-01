@@ -42,6 +42,12 @@ var (
 	// ErrNamedVolumeCopying: the volume's copy of another volume's version
 	// (from_version) is not stored yet; attach it again shortly.
 	ErrNamedVolumeCopying = errors.New("agents: sandbox volume copy not stored yet")
+	// ErrNamedVolumeUploading: files uploaded to the volume are not in a
+	// version yet; try again shortly.
+	ErrNamedVolumeUploading = errors.New("agents: sandbox volume uploads not stored yet")
+	// ErrNamedVolumeUnsaved: the volume's last writer ended without storing
+	// its last writes, and only its node's copy may have them.
+	ErrNamedVolumeUnsaved = errors.New("agents: sandbox volume's last writes are not stored")
 	// ErrNamedVolumeShrink: a grow asks for less than the volume's size.
 	ErrNamedVolumeShrink = errors.New("agents: a sandbox volume never shrinks")
 	// ErrSandboxVolumeAttached: a fork or checkpoint of a session holding a
@@ -65,13 +71,29 @@ var (
 type NamedVolumeInUseError struct {
 	Volume string
 	Writer string
+	// JobRun is the job run writing it (ADR-20261228093500 §4).
+	JobRun string
 	// Checkpoints counts the live checkpoints whose sessions attach it.
 	Checkpoints int
+	// Apps counts the apps that attach it, or whose deployments read it
+	// (ADR-20261228093500 §2).
+	Apps int
+	// Jobs counts the jobs that attach it, or whose runs do.
+	Jobs int
 }
 
 func (e *NamedVolumeInUseError) Error() string {
 	if e.Checkpoints > 0 {
 		return fmt.Sprintf("sandbox volume %s is attached by %d live checkpoint(s)", e.Volume, e.Checkpoints)
+	}
+	if e.Apps > 0 {
+		return fmt.Sprintf("sandbox volume %s is read by %d app(s)", e.Volume, e.Apps)
+	}
+	if e.Jobs > 0 {
+		return fmt.Sprintf("sandbox volume %s is attached by %d job(s)", e.Volume, e.Jobs)
+	}
+	if e.JobRun != "" {
+		return fmt.Sprintf("sandbox volume %s is written by job run %s", e.Volume, e.JobRun)
 	}
 	if e.Writer == "" {
 		return fmt.Sprintf("sandbox volume %s is attached by a live session", e.Volume)
@@ -92,19 +114,24 @@ type SandboxNamedVolume struct {
 	NodeID string
 	// WriterSessionID is the session attaching it read-write, if any.
 	WriterSessionID string
+	// WriterJobRunID is the job run writing it, if any.
+	WriterJobRunID string
 	// VersionRequestedAt is when a version was asked of the writer and not
 	// yet taken (POST /v1/sandbox-volumes/{id}/versions).
 	VersionRequestedAt *time.Time
 	Labels             map[string]string
-	// CopyFromVersionID is the version the volume was created from while
-	// its copy is not stored yet; the volume attaches once it is.
+	// CopyFromVersionID is the version the volume was created from, or is
+	// being rolled back to, while its copy is not stored yet; the volume
+	// attaches once it is.
 	CopyFromVersionID string
 	// LatestVersion is the newest stored version, if any.
 	LatestVersion *SandboxNamedVolumeVersion
 	// StoredBytes is the data of the stored versions (§2.6).
 	StoredBytes int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// PendingUploads counts the uploaded files not yet in a version.
+	PendingUploads int
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // SandboxNamedVolumeVersion is one backup of a named volume.
@@ -112,6 +139,8 @@ type SandboxNamedVolumeVersion struct {
 	ID        string
 	VolumeID  string
 	SessionID string
+	// JobRunID is the job run that wrote it, if one did.
+	JobRunID  string
 	Reason    string
 	State     string
 	SizeBytes int64
@@ -132,7 +161,7 @@ type SandboxNamedVolumeCreate struct {
 	// Max is the plan's SandboxNamedVolumesMax, checked under the account's
 	// agent lock.
 	Max int
-	// MaxSizeGB is the plan's SandboxVolumeMaxGB, checked against the size
+	// MaxSizeGB is the plan's SandboxNamedVolumeMaxGB, checked against the size
 	// a copy takes from its source.
 	MaxSizeGB int
 }
@@ -210,7 +239,7 @@ func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolu
 				return ErrNamedVolumeShrink
 			}
 			if a.MaxSizeGB > 0 && a.SizeGB > a.MaxSizeGB {
-				return &LimitError{Limit: "SandboxVolumeMaxGB", Max: a.MaxSizeGB, Observed: a.SizeGB}
+				return &LimitError{Limit: "SandboxNamedVolumeMaxGB", Max: a.MaxSizeGB, Observed: a.SizeGB}
 			}
 		}
 		id, err = s.q.InsertSandboxNamedVolume(ctx, tx, sqlc.InsertSandboxNamedVolumeParams{AccountID: a.AccountID,
@@ -221,6 +250,9 @@ func (s *Store) CreateSandboxNamedVolume(ctx context.Context, a SandboxNamedVolu
 		}
 		if err != nil {
 			return fmt.Errorf("insert sandbox volume: %w", err)
+		}
+		if a.FromVersion != "" {
+			return s.q.NotifySandboxVolumeWork(ctx, tx)
 		}
 		return nil
 	})
@@ -262,9 +294,9 @@ func (s *Store) listNamedVolumes(ctx context.Context, accountID, ref string, lim
 	out := make([]SandboxNamedVolume, 0, len(rows))
 	for _, r := range rows {
 		v := SandboxNamedVolume{ID: r.ID, AccountID: r.AccountID, Name: r.Name, SizeGB: int(r.SizeGb), NodeID: r.NodeID,
-			WriterSessionID: r.WriterSessionID, VersionRequestedAt: optTime(r.VersionRequestedAt), StoredBytes: r.StoredBytes,
-			CopyFromVersionID: r.CopyFromVersionID,
-			CreatedAt:         r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
+			WriterSessionID: r.WriterSessionID, WriterJobRunID: r.WriterJobRunID, VersionRequestedAt: optTime(r.VersionRequestedAt), StoredBytes: r.StoredBytes,
+			CopyFromVersionID: r.CopyFromVersionID, PendingUploads: int(r.PendingUploads),
+			CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}
 		if err := json.Unmarshal(r.Labels, &v.Labels); err != nil {
 			return nil, fmt.Errorf("decode sandbox volume labels: %w", err)
 		}
@@ -293,7 +325,7 @@ func (s *Store) SandboxNamedVolumeVersions(ctx context.Context, accountID, ref s
 	}
 	out := make([]SandboxNamedVolumeVersion, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxNamedVolumeVersion{ID: r.ID, VolumeID: r.VolumeID, SessionID: r.SessionID, Reason: r.Reason,
+		out = append(out, SandboxNamedVolumeVersion{ID: r.ID, VolumeID: r.VolumeID, SessionID: r.SessionID, JobRunID: r.JobRunID, Reason: r.Reason,
 			State: r.State, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.Time, StoredAt: optTime(r.StoredAt)})
 	}
 	return out, nil
@@ -311,8 +343,8 @@ func (s *Store) GrowSandboxNamedVolume(ctx context.Context, accountID, ref strin
 			return err
 		}
 		id = vol.ID
-		if vol.WriterSessionID != "" {
-			return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+		if err := writtenNow(vol); err != nil {
+			return err
 		}
 		if sizeGB < int(vol.SizeGb) {
 			return ErrNamedVolumeShrink
@@ -327,7 +359,89 @@ func (s *Store) GrowSandboxNamedVolume(ctx context.Context, accountID, ref strin
 	return s.SandboxNamedVolume(ctx, accountID, id)
 }
 
-// DeleteSandboxNamedVolume deletes a volume no live session attaches.
+// RollbackSandboxNamedVolume rolls a volume no session writes back to one of
+// its stored versions (ADR-20261228053000 §1): agentd stores that version
+// again as the newest, and no session attaches the volume until then. Its
+// other versions stay, so rolling back to the one before undoes it. A
+// rollback to the newest version does nothing, unless a lost session left
+// unsaved writes: stored again, later, it replaces the copy that has them.
+func (s *Store) RollbackSandboxNamedVolume(ctx context.Context, accountID, ref, versionID string) (SandboxNamedVolume, error) {
+	if !isUUID(accountID) {
+		return SandboxNamedVolume{}, ErrNotFound
+	}
+	var id string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		vol, err := s.lockIdleNamedVolume(ctx, tx, accountID, ref)
+		if err != nil {
+			return err
+		}
+		id = vol.ID
+		if err := s.notUploading(ctx, tx, vol.ID); err != nil {
+			return err
+		}
+		if !isUUID(versionID) {
+			return ErrNamedVolumeVersionNotFound
+		}
+		// Locked until this commits: the sweep keeps a version being copied.
+		ok, err := s.q.StoredSandboxNamedVolumeVersion(ctx, tx, sqlc.StoredSandboxNamedVolumeVersionParams{VersionID: versionID, VolumeID: vol.ID})
+		if err != nil {
+			return fmt.Errorf("check sandbox volume version: %w", err)
+		}
+		if !ok {
+			return ErrNamedVolumeVersionNotFound
+		}
+		if versionID == vol.LatestVersionID && !vol.UnsavedWrites {
+			return nil
+		}
+		if err := s.q.RollbackSandboxNamedVolume(ctx, tx, sqlc.RollbackSandboxNamedVolumeParams{VolumeID: vol.ID, VersionID: versionID}); err != nil {
+			return fmt.Errorf("roll back sandbox volume: %w", err)
+		}
+		return s.q.NotifySandboxVolumeWork(ctx, tx)
+	})
+	if err != nil {
+		return SandboxNamedVolume{}, err
+	}
+	return s.SandboxNamedVolume(ctx, accountID, id)
+}
+
+// StoredSandboxNamedVolumeVersion reports whether the volume has a stored
+// version of that ID.
+func (s *Store) StoredSandboxNamedVolumeVersion(ctx context.Context, volumeID, versionID string) (bool, error) {
+	if !isUUID(volumeID) || !isUUID(versionID) {
+		return false, nil
+	}
+	ok, err := s.q.StoredSandboxNamedVolumeVersion(ctx, s.pool, sqlc.StoredSandboxNamedVolumeVersionParams{VersionID: versionID, VolumeID: volumeID})
+	if err != nil {
+		return false, fmt.Errorf("check sandbox volume version: %w", err)
+	}
+	return ok, nil
+}
+
+// writtenNow is the error for a locked volume that a session or a job run
+// writes.
+func writtenNow(vol sqlc.LockSandboxNamedVolumeRow) error {
+	if vol.WriterSessionID == "" && vol.WriterJobRunID == "" {
+		return nil
+	}
+	return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID, JobRun: vol.WriterJobRunID}
+}
+
+// lockIdleNamedVolume locks a volume nothing writes and no copy fills.
+func (s *Store) lockIdleNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref string) (sqlc.LockSandboxNamedVolumeRow, error) {
+	vol, err := s.lockNamedVolume(ctx, tx, accountID, ref)
+	switch {
+	case err != nil:
+		return vol, err
+	case writtenNow(vol) != nil:
+		return vol, writtenNow(vol)
+	case vol.CopyFromVersionID != "":
+		return vol, ErrNamedVolumeCopying
+	}
+	return vol, nil
+}
+
+// DeleteSandboxNamedVolume deletes a volume no live session, checkpoint, app
+// or job attaches.
 func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref string) (string, error) {
 	if !isUUID(accountID) {
 		return "", ErrNotFound
@@ -339,8 +453,8 @@ func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref str
 			return err
 		}
 		id = vol.ID
-		if vol.WriterSessionID != "" {
-			return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+		if err := writtenNow(vol); err != nil {
+			return err
 		}
 		n, err := s.q.CountLiveSandboxNamedVolumeAttachments(ctx, tx, vol.ID)
 		if err != nil {
@@ -356,6 +470,21 @@ func (s *Store) DeleteSandboxNamedVolume(ctx context.Context, accountID, ref str
 		if k > 0 {
 			return &NamedVolumeInUseError{Volume: vol.ID, Checkpoints: int(k)}
 		}
+		apps, err := s.q.CountAppsOfSandboxNamedVolume(ctx, tx, sqlc.CountAppsOfSandboxNamedVolumeParams{VolumeID: vol.ID,
+			RollbackDeployments: api.AppVolumeRollbackDeploymentsKept})
+		if err != nil {
+			return fmt.Errorf("count sandbox volume apps: %w", err)
+		}
+		if apps > 0 {
+			return &NamedVolumeInUseError{Volume: vol.ID, Apps: int(apps)}
+		}
+		jobs, err := s.q.CountJobsOfSandboxNamedVolume(ctx, tx, vol.ID)
+		if err != nil {
+			return fmt.Errorf("count sandbox volume jobs: %w", err)
+		}
+		if jobs > 0 {
+			return &NamedVolumeInUseError{Volume: vol.ID, Jobs: int(jobs)}
+		}
 		return s.q.DeleteSandboxNamedVolume(ctx, tx, vol.ID)
 	})
 	return id, err
@@ -370,6 +499,18 @@ func (s *Store) lockNamedVolume(ctx context.Context, tx pgx.Tx, accountID, ref s
 		return vol, fmt.Errorf("lock sandbox volume: %w", err)
 	}
 	return vol, nil
+}
+
+// notUploading fails while files wait to be written into a locked volume.
+func (s *Store) notUploading(ctx context.Context, tx pgx.Tx, volumeID string) error {
+	uploading, err := s.q.SandboxNamedVolumeUploading(ctx, tx, volumeID)
+	if err != nil {
+		return fmt.Errorf("check sandbox volume uploads: %w", err)
+	}
+	if uploading {
+		return ErrNamedVolumeUploading
+	}
+	return nil
 }
 
 // attachNamedVolumes attaches a new session's named volumes within its
@@ -391,6 +532,9 @@ func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, se
 		version := ""
 		switch att.Mode {
 		case SandboxVolumeRW:
+			if err := s.notUploading(ctx, tx, vol.ID); err != nil {
+				return err
+			}
 			if att.Version != "" {
 				return fmt.Errorf("attach sandbox volume: a writer attaches the newest copy, not version %s", att.Version)
 			}
@@ -400,7 +544,7 @@ func (s *Store) attachNamedVolumes(ctx context.Context, tx pgx.Tx, accountID, se
 				return fmt.Errorf("take sandbox volume writer: %w", err)
 			}
 			if n == 0 {
-				return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID}
+				return &NamedVolumeInUseError{Volume: vol.ID, Writer: vol.WriterSessionID, JobRun: vol.WriterJobRunID}
 			}
 		case SandboxVolumeRO:
 			version = vol.LatestVersionID
@@ -494,17 +638,19 @@ func (s *Store) MarkSandboxPauseVersions(ctx context.Context, sessionID string, 
 
 // carriedVolumes checks what a fork or checkpoint of the session carries
 // (ADR-20261209094558 §2.5): its read-only versions, which the copy mounts
-// as the capture's memory expects. A writer, or a reader of a volume that
-// had no version, is refused. It reports whether any are carried.
-func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID string) (bool, error) {
+// as the capture's memory expects. A reader of a volume that had no version
+// is refused, and so is a writer unless writers is set: a fork then copies
+// what it writes (ADR-20261227150000 §4), which for a paused session needs
+// its pause's versions. It reports whether any are carried, and copied.
+func (s *Store) carriedVolumes(ctx context.Context, tx pgx.Tx, sessionID string, writers, paused bool) (carried, written bool, err error) {
 	c, err := s.q.SandboxSessionVolumeCarry(ctx, tx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("check sandbox volume attachments: %w", err)
+		return false, false, fmt.Errorf("check sandbox volume attachments: %w", err)
 	}
-	if c.Uncarried > 0 {
-		return false, ErrSandboxVolumeAttached
+	if c.Uncarried > 0 || c.Written > 0 && !writers || paused && c.WrittenUnstored > 0 {
+		return false, false, ErrSandboxVolumeAttached
 	}
-	return c.Attached > 0, nil
+	return c.Attached > c.Written, c.Written > 0, nil
 }
 
 // Named volume version reasons (ADR-20261209094558 §2.4).
@@ -611,11 +757,13 @@ type SandboxNamedVolumeVersionRef struct {
 }
 
 // SupersededSandboxNamedVolumeVersions lists versions no longer kept: not a
-// volume's newest, not one a live reader attaches, older than keepHours;
+// volume's newest, not one a live reader or a deployment that may still boot
+// attaches, older than keepHours;
 // and every version of a deleted volume.
 func (s *Store) SupersededSandboxNamedVolumeVersions(ctx context.Context, keepHours, limit int) ([]SandboxNamedVolumeVersionRef, error) {
 	rows, err := s.q.SupersededSandboxNamedVolumeVersions(ctx, s.pool, sqlc.SupersededSandboxNamedVolumeVersionsParams{
-		KeepHours: int32(keepHours), MaxRows: int32(max(limit, 1))}) //nolint:gosec // G115: small constants.
+		KeepHours: int32(keepHours), MaxRows: int32(max(limit, 1)),
+		RollbackDeployments: api.AppVolumeRollbackDeploymentsKept}) //nolint:gosec // G115: small constants.
 	if err != nil {
 		return nil, fmt.Errorf("list superseded sandbox volume versions: %w", err)
 	}
@@ -636,7 +784,8 @@ func (s *Store) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, versio
 			return err
 		}
 		var err error
-		n, err = s.q.MarkSandboxNamedVolumeVersionDeleted(ctx, tx, versionID)
+		n, err = s.q.MarkSandboxNamedVolumeVersionDeleted(ctx, tx, sqlc.MarkSandboxNamedVolumeVersionDeletedParams{VersionID: versionID,
+			RollbackDeployments: api.AppVolumeRollbackDeploymentsKept})
 		return err
 	})
 	if err != nil {
@@ -687,6 +836,10 @@ type SandboxNamedVolumeCopyJob struct {
 	SourceNodeID string
 	SizeBytes    int64
 	DataChunks   int
+	// LatestVersionID is the volume's newest version when the copy rolls it
+	// back (ADR-20261228053000 §1); "" for a new volume.
+	LatestVersionID string
+	LatestStoredAt  time.Time
 }
 
 // PendingSandboxNamedVolumeCopies lists volumes whose copy is not stored.
@@ -698,13 +851,24 @@ func (s *Store) PendingSandboxNamedVolumeCopies(ctx context.Context, limit int) 
 	out := make([]SandboxNamedVolumeCopyJob, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxNamedVolumeCopyJob{AccountID: r.AccountID, VolumeID: r.VolumeID, SourceVolumeID: r.SourceVolumeID,
-			SourceVersionID: r.SourceVersionID, SourceNodeID: r.SourceNodeID, SizeBytes: r.SizeBytes, DataChunks: int(r.DataChunks)})
+			SourceVersionID: r.SourceVersionID, SourceNodeID: r.SourceNodeID, SizeBytes: r.SizeBytes, DataChunks: int(r.DataChunks),
+			LatestVersionID: r.LatestVersionID, LatestStoredAt: r.LatestStoredAt.Time})
 	}
 	return out, nil
 }
 
+// CancelSandboxNamedVolumeRollback gives a rollback up: its version cannot be
+// read. The volume keeps its newest.
+func (s *Store) CancelSandboxNamedVolumeRollback(ctx context.Context, job SandboxNamedVolumeCopyJob) error {
+	if _, err := s.q.CancelSandboxNamedVolumeRollback(ctx, s.pool, sqlc.CancelSandboxNamedVolumeRollbackParams{VolumeID: job.VolumeID,
+		SourceVersionID: job.SourceVersionID}); err != nil {
+		return fmt.Errorf("cancel sandbox volume rollback: %w", err)
+	}
+	return nil
+}
+
 // FinishSandboxNamedVolumeCopy records the copied manifest, stored as
-// versionID, as the volume's first version. false: the volume was deleted
+// versionID, as the volume's first version, or the newest after a rollback. false: the volume was deleted
 // or its copy already recorded.
 func (s *Store) FinishSandboxNamedVolumeCopy(ctx context.Context, job SandboxNamedVolumeCopyJob, versionID string) (bool, error) {
 	_, err := s.q.FinishSandboxNamedVolumeCopy(ctx, s.pool, sqlc.FinishSandboxNamedVolumeCopyParams{VersionID: versionID,

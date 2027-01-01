@@ -2,6 +2,8 @@ package outbound
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -107,7 +109,7 @@ func TestCapabilityGatewayHoldsApproveModeCalls(t *testing.T) {
 				return ""
 			}
 			return api.AgentRunApprovalDecisionApprove
-		}, false, "ran for run-1", ApprovalApproved},
+		}, false, "ran for " + capabilityTestRun.RunID, ApprovalApproved},
 		{"denied", false, time.Hour, func(int) string { return api.AgentRunApprovalDecisionDeny }, true, "denied", ApprovalDenied},
 		{"expired", false, -time.Minute, func(int) string { return "" }, true, "no one approved", ApprovalExpired},
 		{"refused", true, time.Hour, func(int) string { return "" }, true, "cannot ask", ApprovalRefused},
@@ -184,6 +186,12 @@ func TestApprovalRequestSummary(t *testing.T) {
 		!strings.HasPrefix(long, req.ArgumentsSummary) || len(req.ArgumentsSHA256) != 64 {
 		t.Errorf("summary of %d bytes, valid=%v", len(req.ArgumentsSummary), utf8.ValidString(req.ArgumentsSummary))
 	}
+	for args, want := range map[string]bool{long: true, "\xff\xfe": true, "{\"q\":\"a\x00b\"}": true, `{"q":"é"}`: false} {
+		r := approvalRequest("web_fetch", []byte(args))
+		if got := api.AgentRunArgumentsIncomplete(r.ArgumentsSummary, r.ArgumentsSHA256); got != want {
+			t.Errorf("incomplete for %.20q = %v, want %v", args, got, want)
+		}
+	}
 	if got := approvalRequest("web_fetch", []byte{0xff, 0xfe}); got.ArgumentsSummary != "" {
 		t.Errorf("invalid UTF-8 kept: %q", got.ArgumentsSummary)
 	}
@@ -195,4 +203,35 @@ func TestApprovalRequestSummary(t *testing.T) {
 
 func callRequest(name, args string) *mcp.CallToolRequest {
 	return &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: name, Arguments: json.RawMessage(args)}}
+}
+
+// TestApprovalDigestIsOfTheForwardedArguments: apid checks an approved call
+// against the digest of the arguments it receives, so the approval must carry
+// that digest whatever spacing or characters the agent wrote. A digest of
+// the agent's own bytes left every approved call refused for an agent that
+// did not write compact JSON.
+func TestApprovalDigestIsOfTheForwardedArguments(t *testing.T) {
+	for _, args := range []string{
+		`{"url": "https://example.com/a?x=1&y=<2>"}`,
+		"{\n  \"url\": \"https://example.com\",\n  \"n\": [1, 2]\n}",
+		`{"url":"https://example.com"}`,
+		`{"text":"caf\u00e9 \u2028 é"}`,
+	} {
+		approval := approvalRequest("gregale_browse", []byte(args))
+		body, err := encodeRunToolCall(api.AgentRunToolCallRequest{Tool: "gregale_browse", Arguments: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var arrived api.AgentRunToolCallRequest
+		if err := json.Unmarshal(body, &arrived); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(arrived.Arguments)
+		if got := hex.EncodeToString(sum[:]); got != approval.ArgumentsSHA256 {
+			t.Errorf("%s: apid receives %s (digest %s), the approval names %s", args, arrived.Arguments, got, approval.ArgumentsSHA256)
+		}
+		if api.AgentRunArgumentsIncomplete(approval.ArgumentsSummary, approval.ArgumentsSHA256) {
+			t.Errorf("%s: the whole summary %q is reported as incomplete", args, approval.ArgumentsSummary)
+		}
+	}
 }

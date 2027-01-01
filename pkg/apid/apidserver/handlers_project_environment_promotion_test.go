@@ -910,7 +910,12 @@ func testProjectEnvironmentPromotionSyncsConfigWithReleaseGraph(t *testing.T, wi
 		return deployment
 	}
 	sourceGraphDeployment := createLive("staging", "sha256:source-graph", "source-graph")
-	previousTarget := createLive("production", "sha256:source-graph", "production-old")
+	targetRootfs := "production-old"
+	if onlyFlags {
+		// An unchanged artifact is the same image and the same rootfs.
+		targetRootfs = "source-graph"
+	}
+	previousTarget := createLive("production", "sha256:source-graph", targetRootfs)
 	sourceGraph, err := store.PublishProjectReleaseSet(ctx, acct.ID, project.ID, "staging", 1800,
 		[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: sourceGraphDeployment.ID}})
 	if err != nil {

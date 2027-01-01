@@ -24,12 +24,13 @@ import (
 // tools; with token set it answers 401 to any other bearer. callResult,
 // when set, answers tools/call (ADR-20261129075023 behavior checks).
 type mcpCandidate struct {
-	mu         sync.Mutex
-	tools      string
-	token      string
-	calls      int
-	callResult string
-	toolCalls  []string
+	mu          sync.Mutex
+	tools       string
+	token       string
+	gatewayOnly bool // refuse tools like a gateway whose MCP policy got no credential
+	calls       int
+	callResult  string
+	toolCalls   []string
 }
 
 func (c *mcpCandidate) handler(candidateID string) http.Handler {
@@ -44,7 +45,8 @@ func (c *mcpCandidate) handler(candidateID string) http.Handler {
 		c.calls++
 		tools, token := c.tools, c.token
 		c.mu.Unlock()
-		if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
+		contract := r.Header.Get(apihostingreceipt.PlatformMCPContractHeader) != ""
+		if token != "" && (contract || r.Header.Get("Authorization") != "Bearer "+token) || c.gatewayOnly && !contract {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -130,6 +132,7 @@ func TestApplyMCPToolContract(t *testing.T) {
 		probe         string // listing probe secret value; the server then requires it
 		secretMissing bool
 		noSecrets     bool // the node cannot open secrets
+		gatewayOnly   bool // the server relies on the gateway's MCP policy
 		wantStatus    string
 		wantMessage   string // smoke.Error contains it
 		wantVerdict   string
@@ -145,6 +148,8 @@ func TestApplyMCPToolContract(t *testing.T) {
 		{name: "override admits a break", served: `[]`, override: true,
 			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractBreaking, wantRequests: true},
 		{name: "probe secret authenticates", served: "[" + searchTool + "]", probe: "tok",
+			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractUnchanged, wantRequests: true},
+		{name: "gateway-only server needs no secret", served: "[" + searchTool + "]", gatewayOnly: true,
 			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractUnchanged, wantRequests: true},
 		{name: "missing probe secret fails at once", served: "[" + searchTool + "]", probe: "tok", secretMissing: true,
 			wantStatus: apihostingreceipt.SmokeFailed, wantCode: apihostingreceipt.SmokeErrorMCPProbeSecretMissing, wantVerdict: state.MCPContractUnverified,
@@ -212,7 +217,7 @@ func TestApplyMCPToolContract(t *testing.T) {
 			if tc.earlyAttempt {
 				ctx = apihostingreceipt.WithVerificationRecoveryDeadline(ctx, time.Now().Add(api.HostingVerificationRecoveryWindow))
 			}
-			gw := &mcpCandidate{tools: tc.served, token: tc.probe}
+			gw := &mcpCandidate{tools: tc.served, token: tc.probe, gatewayOnly: tc.gatewayOnly}
 			server := httptest.NewServer(gw.handler(candidate.ID))
 			defer server.Close()
 			gate := ToolContractGate{

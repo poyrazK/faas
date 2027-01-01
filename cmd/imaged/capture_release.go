@@ -23,10 +23,16 @@ const profileCapturesCapability = "profile-captures"
 // account (ADR-20261122220000).
 const verificationContractsCapability = "verification-contracts"
 
+// issueIngestCapability is the capability captured events are recorded under.
+const issueIngestCapability = "issue-ingest"
+
 // platformReleases are imaged's per-account platform-flag decisions.
 type platformReleases struct {
 	profileCaptures    func(platformflags.Subject) bool
 	postgresPoolSizing func(platformflags.Subject) bool
+	// issueCapture is issue_auto_capture with the issue-ingest capability
+	// (ADR-20261223211542).
+	issueCapture func(platformflags.Subject) bool
 	// verificationContracts releases gregale.verify.yaml checks
 	// (ADR-20261122220000).
 	verificationContracts func(platformflags.Subject) bool
@@ -35,6 +41,11 @@ type platformReleases struct {
 	// gates the catalog index refresh.
 	upstreamBases   func(platformflags.Subject) bool
 	upstreamBasesOn func() bool
+	// sharedImages releases prepared public images shared across accounts
+	// (ADR-20261225133000); sharedImagesOn reports its kill switch, which
+	// gates preparing popular images.
+	sharedImages   func(platformflags.Subject) bool
+	sharedImagesOn func() bool
 	// devLayerUploadAsync is dev_layer_upload_async_enabled
 	// (ADR-20261204195146).
 	devLayerUploadAsync *atomic.Bool
@@ -72,6 +83,9 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 		postgresPoolSizing: func(subject platformflags.Subject) bool {
 			return flags.Enabled(platformflags.PostgresPoolSizing, subject)
 		},
+		issueCapture: func(subject platformflags.Subject) bool {
+			return decider.Enabled(issueIngestCapability, subject) && flags.Enabled(platformflags.IssueAutoCapture, subject)
+		},
 		verificationContracts: func(subject platformflags.Subject) bool {
 			return decider.Enabled(verificationContractsCapability, subject)
 		},
@@ -80,6 +94,12 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 		},
 		upstreamBasesOn: func() bool {
 			return flags.Snapshot().GloballyEnabled(platformflags.UpstreamSharedBases)
+		},
+		sharedImages: func(subject platformflags.Subject) bool {
+			return flags.Enabled(platformflags.SharedSandboxImages, subject)
+		},
+		sharedImagesOn: func() bool {
+			return flags.Snapshot().GloballyEnabled(platformflags.SharedSandboxImages)
 		},
 		devLayerUploadAsync: devLayerUploadAsync,
 	}, nil

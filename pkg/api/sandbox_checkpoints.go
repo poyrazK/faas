@@ -40,6 +40,10 @@ type CreateSandboxCheckpointRequest struct {
 // Count sessions (1 to SandboxForkMax) from the checkpoint, of Kind
 // (ephemeral unless asked), labelled Labels (the checkpoint's otherwise).
 type StartSandboxCheckpointRequest struct {
+	// Name names the sessions among the account's open ones: Name itself for
+	// one, Name-1, Name-2 and so on for several. One taken name refuses the
+	// request (ADR-20261224200000 amendment 2).
+	Name   string            `json:"name,omitempty"`
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`

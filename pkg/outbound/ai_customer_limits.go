@@ -84,9 +84,7 @@ func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimit
 	p.Type = "https://gregale.dev/docs/errors/" + CodeAICustomerLimit
 	p.Limit, p.Observed, p.LimitKind, p.DocsURL = &limit, &observed, "ai_customer_daily_"+refusal.Kind, aiCustomerLimitDocs
 	p.UpgradeURL = upgradeURL
-	if retry != "" {
-		p = p.WithHeader("Retry-After", retry)
-	}
+	setRetryAfter(w, retry)
 	api.WriteProblem(w, p)
 }
 
@@ -122,11 +120,11 @@ func queueAICustomerState(batch *pgx.Batch, integrationID uuid.UUID, today, now 
 		       COALESCE((SELECT usage.cost_millicents FROM outbound_ai_customer_usage_daily usage
 		                  WHERE usage.integration_id = $1 AND usage.usage_date = $2::date AND usage.platform_tenant_id = $3), 0)::bigint,
 		       (COALESCE((SELECT sum(lease.ai_reserved_tokens) FROM outbound_admission_leases lease
-		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0) +
+		                  WHERE lease.integration_id = $1 AND (lease.expires_at > $4 OR lease.ai_call IS NOT NULL) AND lease.ai_platform_tenant_id = $3), 0) +
 		        COALESCE((SELECT sum(ai_batch.reserved_tokens) FROM outbound_ai_batches ai_batch
 		                  WHERE ai_batch.integration_id = $1 AND ai_batch.state <> 'settled' AND ai_batch.platform_tenant_id = $3), 0))::bigint,
 		       (COALESCE((SELECT sum(lease.ai_reserved_cost_millicents) FROM outbound_admission_leases lease
-		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0) +
+		                  WHERE lease.integration_id = $1 AND (lease.expires_at > $4 OR lease.ai_call IS NOT NULL) AND lease.ai_platform_tenant_id = $3), 0) +
 		        COALESCE((SELECT sum(ai_batch.reserved_cost_millicents) FROM outbound_ai_batches ai_batch
 		                  WHERE ai_batch.integration_id = $1 AND ai_batch.state <> 'settled' AND ai_batch.platform_tenant_id = $3), 0))::bigint
 		  FROM outbound_integrations integration

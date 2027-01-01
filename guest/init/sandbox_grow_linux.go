@@ -79,7 +79,14 @@ func growSandboxLayer(ctx context.Context, log *slog.Logger, want int64) (res sa
 	}
 	res.ToBytes = int64(after.Blocks) * after.Bsize
 	if res.ToBytes != res.FromBytes {
-		log.Info("sandbox: workspace grown", "device", dev, "from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
+		// ext4 checks the group descriptors before it replays its journal,
+		// so a copy of the drive whose new groups are only in the journal
+		// does not mount. A pause capture whose memory cannot restore boots
+		// such a copy: write them in place now.
+		if err := unix.Syncfs(int(root.Fd())); err != nil {
+			return res, fmt.Errorf("sync %s after its resize: %w", dev, err)
+		}
+		log.Info("layer filesystem grown", "device", dev, "from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
 	}
 	return res, nil
 }

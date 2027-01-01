@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ExecutionArtifact } from './ExecutionArtifact.js';
 import type { ExecutionFailure } from './ExecutionFailure.js';
+import type { ExecutionNetworkPolicy } from './ExecutionNetworkPolicy.js';
 import type { ExecutionResultValidation } from './ExecutionResultValidation.js';
 import type { ExecutionTaskRef } from './ExecutionTaskRef.js';
 import type { ExecutionUsage } from './ExecutionUsage.js';
@@ -45,6 +46,7 @@ export type ExecutionResponse = {
   step_label?: string;
   status: 'queued' | 'restoring' | 'running' | 'succeeded' | 'failed' | 'timed_out' | 'out_of_memory' | 'cancelled';
   runtime: 'node22' | 'node24' | 'python312' | 'python313';
+  network?: ExecutionNetworkPolicy;
   limits: ResolvedExecutionLimits;
   /**
    * Selected output files, present only after successful execution and VM teardown.

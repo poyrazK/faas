@@ -358,7 +358,11 @@ func TestSessionFromASnapshotBootsWithItsArchive(t *testing.T) {
 	if len(vmm.extracted) != 1 || vmm.extracted[0] != workspaceArchive {
 		t.Fatalf("unpacked %q", vmm.extracted)
 	}
-	if _, destroyed, _, _ := vmm.state(); len(destroyed) != 3 {
-		t.Fatalf("destroyed %v; every session's VM ends with its stream", destroyed)
+	// The server ends a VM after it has answered, so wait for the last.
+	var destroyed []string
+	for deadline := time.Now().Add(10 * time.Second); len(destroyed) != 3; time.Sleep(5 * time.Millisecond) {
+		if _, destroyed, _, _ = vmm.state(); len(destroyed) > 3 || time.Now().After(deadline) {
+			t.Fatalf("destroyed %v; every session's VM ends with its stream", destroyed)
+		}
 	}
 }

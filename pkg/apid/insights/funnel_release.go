@@ -15,14 +15,20 @@ type FunnelReleaseHistory interface {
 }
 
 func OverlappingFunnelRelease(ctx context.Context, history FunnelReleaseHistory, accountID, projectID, environment string, comparison api.InsightFunnelReleaseComparison) (*api.ProjectReleaseActivation, error) {
+	return releaseWithin(ctx, history, accountID, projectID, environment, comparison.Activation.ID,
+		Range{From: comparison.Comparison.Previous.From, Until: comparison.ObservationUntil})
+}
+
+// releaseWithin returns the latest release other than exclude in the range.
+func releaseWithin(ctx context.Context, history FunnelReleaseHistory, accountID, projectID, environment, exclude string, r Range) (*api.ProjectReleaseActivation, error) {
 	// The selected activation can occupy at most one row in this descending list.
-	end := cursor.Key{CreatedAt: comparison.ObservationUntil, ID: uuid.Nil.String()}
+	end := cursor.Key{CreatedAt: r.Until, ID: uuid.Nil.String()}
 	releases, err := history.ListProjectReleaseActivationEvents(ctx, accountID, projectID, environment, end, 2)
 	if err != nil {
 		return nil, err
 	}
 	for _, release := range releases {
-		if release.ID != comparison.Activation.ID && !release.RecordedAt.Before(comparison.Comparison.Previous.From) {
+		if release.ID != exclude && !release.RecordedAt.Before(r.From) {
 			return &release, nil
 		}
 	}
@@ -76,30 +82,38 @@ func CompareSavedFunnelRelease(ctx context.Context, store Store, environmentID s
 }
 
 func compareFunnelRelease(ctx context.Context, store Store, environmentID string, activation api.ProjectReleaseActivation, req api.InsightFunnelPeriodRequest, cohortRefreshedAt *time.Time, retentionDays int, now time.Time) (api.InsightFunnelReleaseComparison, error) {
-	var out api.InsightFunnelReleaseComparison
+	comparison, until, err := compareFunnelAround(ctx, store, environmentID, activation.RecordedAt, activation.RecordedAt, req, cohortRefreshedAt, retentionDays, now)
+	if err != nil {
+		return api.InsightFunnelReleaseComparison{}, err
+	}
+	return api.InsightFunnelReleaseComparison{Activation: activation, Comparison: comparison, ObservationUntil: until}, nil
+}
+
+// compareFunnelAround compares entrants who had finished converting by leave
+// with entrants from enter on. It also returns the end of the last conversion
+// window.
+func compareFunnelAround(ctx context.Context, store Store, environmentID string, leave, enter time.Time, req api.InsightFunnelPeriodRequest, cohortRefreshedAt *time.Time, retentionDays int, now time.Time) (api.InsightFunnelPeriodComparison, time.Time, error) {
+	var out api.InsightFunnelPeriodComparison
 	window, err := funnelWindow(req.Funnel.Window)
 	if err != nil {
-		return out, err
+		return out, time.Time{}, err
 	}
-	before, after, days, err := funnelReleaseEntryRanges(activation.RecordedAt, window, req.RangeDays, retentionDays, now)
+	before, after, days, err := funnelReleaseEntryRanges(leave, enter, window, req.RangeDays, retentionDays, now)
 	if err != nil {
-		return out, err
+		return out, time.Time{}, err
 	}
 	query := FunnelQuery{
 		EnvironmentID: environmentID, Request: req.Funnel, Range: after,
 		fullConversionWindow: true, entryProperty: req.SegmentProperty, cohortRefreshedAt: cohortRefreshedAt,
 	}
-	comparison, err := compareFunnelEntryWindows(ctx, store, query, before, days, req.RangeDays)
-	if err != nil {
-		return out, err
-	}
-	return api.InsightFunnelReleaseComparison{Activation: activation, Comparison: comparison, ObservationUntil: after.Until.Add(window)}, nil
+	out, err = compareFunnelEntryWindows(ctx, store, query, before, days, req.RangeDays)
+	return out, after.Until.Add(window), err
 }
 
-func funnelReleaseEntryRanges(at time.Time, window time.Duration, requestedDays, retentionDays int, now time.Time) (Range, Range, int, error) {
+func funnelReleaseEntryRanges(leave, at time.Time, window time.Duration, requestedDays, retentionDays int, now time.Time) (Range, Range, int, error) {
 	const day = 24 * time.Hour
-	at = at.UTC()
-	if at.IsZero() {
+	leave, at = leave.UTC(), at.UTC()
+	if at.IsZero() || leave.IsZero() || leave.After(at) {
 		return Range{}, Range{}, 0, invalid("the release has no recorded activation time")
 	}
 	if retentionDays <= 0 {
@@ -109,7 +123,7 @@ func funnelReleaseEntryRanges(at time.Time, window time.Duration, requestedDays,
 		return Range{}, Range{}, 0, invalid("the saved comparison has no usable entry range")
 	}
 
-	beforeUntil := at.Add(-window)
+	beforeUntil := leave.Add(-window)
 	now = now.UTC().Truncate(time.Microsecond)
 	oldest := now.AddDate(0, 0, -retentionDays)
 	if hot := api.AnalyticsHotStart(now); oldest.Before(hot) {

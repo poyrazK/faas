@@ -1,17 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
-
-if TYPE_CHECKING:
-    from ..models.queue_receive_response_payload import QueueReceiveResponsePayload
-    from ..models.queue_receive_response_result import QueueReceiveResponseResult
-
 
 T = TypeVar("T", bound="QueueReceiveResponse")
 
@@ -24,12 +19,14 @@ class QueueReceiveResponse:
     """
 
     id: str
-    payload: QueueReceiveResponsePayload
+    payload: Any
+    """The message as sent; any JSON value, including null."""
     environment: str | Unset = UNSET
     """Original environment of the completed invocation in this queue feed."""
     queue_binding_id: str | Unset = UNSET
     """Retained binding identity of the completed queue invocation; absent for legacy work."""
-    result: QueueReceiveResponseResult | Unset = UNSET
+    result: Any | Unset = UNSET
+    """What the handler returned; any JSON value, including null."""
     state: str | Unset = UNSET
     """How the message settled: completed, failed or cancelled. A failed or cancelled message's result is its
     error."""
@@ -41,15 +38,13 @@ class QueueReceiveResponse:
     def to_dict(self) -> dict[str, Any]:
         id = self.id
 
-        payload = self.payload.to_dict()
+        payload = self.payload
 
         environment = self.environment
 
         queue_binding_id = self.queue_binding_id
 
-        result: dict[str, Any] | Unset = UNSET
-        if not isinstance(self.result, Unset):
-            result = self.result.to_dict()
+        result = self.result
 
         state = self.state
 
@@ -82,24 +77,16 @@ class QueueReceiveResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.queue_receive_response_payload import QueueReceiveResponsePayload
-        from ..models.queue_receive_response_result import QueueReceiveResponseResult
-
         d = dict(src_dict)
         id = d.pop("id")
 
-        payload = QueueReceiveResponsePayload.from_dict(d.pop("payload"))
+        payload = d.pop("payload")
 
         environment = d.pop("environment", UNSET)
 
         queue_binding_id = d.pop("queue_binding_id", UNSET)
 
-        _result = d.pop("result", UNSET)
-        result: QueueReceiveResponseResult | Unset
-        if isinstance(_result, Unset):
-            result = UNSET
-        else:
-            result = QueueReceiveResponseResult.from_dict(_result)
+        result = d.pop("result", UNSET)
 
         state = d.pop("state", UNSET)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,50 +26,19 @@ type AsyncRouteInvocationStore interface {
 
 // EnqueueAsyncRoute persists trusted ingress identity separately from customer headers.
 func EnqueueAsyncRoute(ctx context.Context, store AsyncRouteInvocationStore, req AsyncRouteRequest) (AsyncRouteAccepted, error) {
-	app, err := store.AppByID(ctx, req.AppID)
+	prepared, version, err := prepareAsyncRouteInvocation(ctx, store, req)
 	if err != nil {
 		return AsyncRouteAccepted{}, err
 	}
-	if req.AccountID == "" || app.AccountID != req.AccountID {
-		return AsyncRouteAccepted{}, state.ErrNotFound
+	invocationID := prepared.ID
+	if req.BeforeStore != nil {
+		if invocationID == "" {
+			return AsyncRouteAccepted{}, errors.New("async route: BeforeStore needs an idempotency key")
+		}
+		if err := req.BeforeStore(ctx, invocationID); err != nil {
+			return AsyncRouteAccepted{}, fmt.Errorf("async route: before store: %w", err)
+		}
 	}
-	headers, err := json.Marshal(req.Headers)
-	if err != nil {
-		return AsyncRouteAccepted{}, err
-	}
-	prepared, version, err := state.ResolveInvocationVersionForEnvironment(ctx, store, state.Invocation{
-		AppID:                  req.AppID,
-		AccountID:              req.AccountID,
-		PlatformTenantID:       req.PlatformTenantID,
-		Source:                 state.InvocationAsyncInvoke,
-		Method:                 req.Method,
-		Path:                   req.Path,
-		Payload:                append(json.RawMessage(nil), req.Payload...),
-		Headers:                headers,
-		DueAt:                  time.Now().UTC(),
-		DeadlineAt:             req.DeadlineAt,
-		OnSuccessDestinationID: req.OnSuccessWebhook,
-		OnFailureDestinationID: req.OnFailureWebhook,
-		EdgeJWTIssuer:          req.EdgeJWT.Issuer,
-		EdgeJWTSubject:         req.EdgeJWT.Subject,
-		SentByAppID:            req.SentByAppID,
-		OnCompleteAppID:        req.OnCompleteAppID,
-	}, req.Scope)
-	if err != nil {
-		return AsyncRouteAccepted{}, err
-	}
-	app, err = asyncRouteAppForVersion(ctx, store, app, version)
-	if err != nil {
-		return AsyncRouteAccepted{}, err
-	}
-	prepared.RetryPolicyJSON, err = asyncRouteRetryPolicy(app, req.RetryPolicy)
-	if err != nil {
-		return AsyncRouteAccepted{}, err
-	}
-	invocationID := asyncRouteInvocationID(req.AppID, version.Scope, req.PlatformTenantID, req.IdempotencyKey)
-	prepared.ID = invocationID
-	prepared.AdmissionMaxPending, prepared.AdmissionMaxBacklogBytes = req.MaxPending, req.MaxBacklogBytes
-	prepared.AdmissionUnlocked = true
 	inv, err := store.EnqueueInvocation(ctx, prepared)
 	if err == nil {
 		return AsyncRouteAccepted{ID: inv.ID, ReleaseID: version.ReleaseID, DeploymentID: version.DeploymentID}, nil
@@ -103,6 +73,55 @@ func EnqueueAsyncRoute(ctx context.Context, store AsyncRouteInvocationStore, req
 		return AsyncRouteAccepted{}, errors.Join(state.ErrConflict, ErrAsyncRouteIdempotencyConflict)
 	}
 	return AsyncRouteAccepted{ID: existing.ID, ReleaseID: existingVersion.ReleaseID, DeploymentID: existingVersion.DeploymentID}, nil
+}
+
+// prepareAsyncRouteInvocation resolves the version, retry policy, id and caps
+// an async request is enqueued with.
+func prepareAsyncRouteInvocation(ctx context.Context, store AsyncRouteInvocationStore, req AsyncRouteRequest) (state.Invocation, state.InvocationVersion, error) {
+	app, err := store.AppByID(ctx, req.AppID)
+	if err != nil {
+		return state.Invocation{}, state.InvocationVersion{}, err
+	}
+	if req.AccountID == "" || app.AccountID != req.AccountID {
+		return state.Invocation{}, state.InvocationVersion{}, state.ErrNotFound
+	}
+	headers, err := json.Marshal(req.Headers)
+	if err != nil {
+		return state.Invocation{}, state.InvocationVersion{}, err
+	}
+	prepared, version, err := state.ResolveInvocationVersionForEnvironment(ctx, store, state.Invocation{
+		AppID:                  req.AppID,
+		AccountID:              req.AccountID,
+		PlatformTenantID:       req.PlatformTenantID,
+		Source:                 state.InvocationAsyncInvoke,
+		Method:                 req.Method,
+		Path:                   req.Path,
+		Payload:                append(json.RawMessage(nil), req.Payload...),
+		Headers:                headers,
+		DueAt:                  time.Now().UTC(),
+		DeadlineAt:             req.DeadlineAt,
+		OnSuccessDestinationID: req.OnSuccessWebhook,
+		OnFailureDestinationID: req.OnFailureWebhook,
+		EdgeJWTIssuer:          req.EdgeJWT.Issuer,
+		EdgeJWTSubject:         req.EdgeJWT.Subject,
+		SentByAppID:            req.SentByAppID,
+		OnCompleteAppID:        req.OnCompleteAppID,
+	}, req.Scope)
+	if err != nil {
+		return state.Invocation{}, state.InvocationVersion{}, err
+	}
+	app, err = asyncRouteAppForVersion(ctx, store, app, version)
+	if err != nil {
+		return state.Invocation{}, state.InvocationVersion{}, err
+	}
+	prepared.RetryPolicyJSON, err = asyncRouteRetryPolicy(app, req.RetryPolicy)
+	if err != nil {
+		return state.Invocation{}, state.InvocationVersion{}, err
+	}
+	prepared.ID = asyncRouteInvocationID(req.AppID, version.Scope, req.PlatformTenantID, req.IdempotencyKey)
+	prepared.AdmissionMaxPending, prepared.AdmissionMaxBacklogBytes = req.MaxPending, req.MaxBacklogBytes
+	prepared.AdmissionUnlocked = true
+	return prepared, version, nil
 }
 
 // Preserve committed production IDs and distinguish stages and customer scopes.

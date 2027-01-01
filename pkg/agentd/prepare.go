@@ -1,12 +1,15 @@
 package agentd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -22,6 +25,7 @@ type Machine struct {
 
 // prepare turns a claimed run into its machine and its guest request. Gregale
 // renders the prompt; the guest never renders templates (ADR-20261027090010 §3).
+// The claim has its overrides applied (overridden).
 func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	plan := api.Plan(claim.Plan)
 	if !plan.Valid() || plan == api.PlanFree {
@@ -29,27 +33,32 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	}
 	idx := plan.PlanIndex()
 	preset, isPreset := agentpresets.Lookup(claim.Harness.Preset)
-	ram := claim.RAMMB
-	if ram == 0 {
-		ram = api.AgentImageDefaultRAMMB
-		if isPreset {
-			ram = preset.DefaultRAMMB
-		}
-	}
-	ram = min(ram, api.AgentRunRAMMBMax[idx])
+	ram := agentstore.RunRAMMB(claim.RAMMB, claim.Harness.Preset, plan)
 	vcpu := api.AgentRunVCPUMax[idx]
 	machine := Machine{RAMMB: ram, VCPU: vcpu, CPUMillicores: vcpu * 1000}
 
-	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs)
+	prompt := agentharness.RenderPrompt(claim.Template, claim.Prompt, claim.Inputs) + customerFilesNote(claim)
+	filesNote := conversationFilesNote(claim)
+	// prompt.txt can hold both notes too.
+	claim.EarlierTries = agentfanout.FitTries(claim.EarlierTries, api.AgentRunInputFilesMax/2,
+		(api.AgentRunInputFilesMaxBytes-len(prompt)-len(claim.Inputs)-len(claim.ResultSchema)-len(filesNote)-len(agentfanout.FeedbackNote(claim.EarlierTries)))/2)
+	triesNote := agentfanout.FeedbackNote(claim.EarlierTries)
+	if claim.Override.ModelsOnly && claim.Prompt != nil {
+		prompt = *claim.Prompt // the judge's prompt is complete; the template is the candidates'
+	}
 	command := claim.Harness.Run
 	if len(command) == 0 && isPreset {
 		command = preset.Run
 	}
-	presetCommand := isPreset && slices.Equal(command, preset.Run)
+	presetCommand := isPreset && ownCommand(claim, preset)
+	resumed := false
 	if c := claim.Continue; c != nil && c.Session && presetCommand && len(preset.Continue) > 0 && claim.Prompt != nil {
 		// The harness resumes its own conversation, which already holds the
 		// template: it only needs the new prompt (ADR-20261223080000).
-		command, prompt = preset.Continue, *claim.Prompt
+		command, prompt, resumed = preset.Continue, *claim.Prompt, true
+	}
+	if !presetCommand {
+		prompt, filesNote = withFilesNote(prompt, filesNote), ""
 	}
 	if len(command) == 0 {
 		return Machine{}, agentrunproto.Request{}, errors.New("the agent version has no command")
@@ -58,7 +67,7 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 	if len(event) == 0 {
 		event = []byte(`{}`)
 	}
-	env := map[string]string{}
+	env := map[string]string{api.AgentRunIDEnv: claim.RunID}
 	if isPreset {
 		for name, value := range preset.Env {
 			env[name] = value
@@ -69,18 +78,60 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		basePaths = presetModelBasePaths[preset.Name]
 	}
 	modelEnv(env, claim.Harness.Models, claim.Integrations, basePaths)
-	capabilityEnv(env, claim.CapabilityPolicy)
+	capabilityEnv(env, claim)
+	if claim.Override.TestCommand != "" {
+		env[testCommandEnv] = claim.Override.TestCommand
+	}
 	if claim.Continue != nil {
 		env[continuedFromEnv] = claim.Continue.FromRunID
+		// A conversation holds the files of all its turns, not only of the
+		// one that failed.
+		if claim.Continue.FromUnsuccessful && claim.ConversationID == "" {
+			env[agentrunproto.ReturnKeptOutputsEnv] = "1"
+		}
 	}
-	command = wireCapabilities(env, command, preset, presetCommand)
-	command = agentharness.WireModels(env, command, preset, presetCommand)
-	args := make([]string, len(command))
-	for i, arg := range command {
-		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
+	command = wireCommand(claim, env, command, preset, presetCommand)
+	var notes []string
+	if filesNote != "" {
+		notes = append(notes, filesNote)
 	}
-	if len(env) == 0 {
-		env = nil
+	if presetCommand && triesNote != "" {
+		notes = append(notes, triesNote)
+	}
+	if presetCommand && mayHaveRepository(claim) && !resumed { // a resumed conversation already holds the note
+		notes = append(notes, agentharness.RepositoryNote)
+	}
+	if presetCommand && claim.GitHub != nil && !resumed {
+		notes = append(notes, agentharness.PullRequestNote)
+	}
+	var budget int64
+	if len(claim.Integrations) > 0 {
+		budget = aiBudget(claim)
+	}
+	agentharness.LimitsEnv(env, claim.TimeoutSec, budget)
+	if presetCommand { // a resumed conversation has new limits
+		notes = append(notes, agentharness.LimitsNote(claim.TimeoutSec, budget))
+	}
+	if len(claim.Memories) > 0 && !resumed {
+		notes = append(notes, agentharness.MemoryNote(claim.Memories))
+	}
+	if presetCommand && len(claim.ResultSchema) > 0 {
+		notes = append(notes, agentharness.ResultSchemaNote)
+	}
+	if presetCommand && env[agentrunproto.ReturnKeptOutputsEnv] != "" {
+		notes = append(notes, agentharness.KeptOutputsNote)
+	}
+	if note := deliveryNotes(claim.Deliveries); presetCommand && note != "" {
+		notes = append(notes, note)
+	}
+	args := withPrompt(command, agentharness.PromptArgument(prompt, notes...))
+	if !presetCommand && triesNote != "" {
+		// Such a command may hold the prompt inside a longer argument, or more
+		// than once: without room for the note only prompt.txt has it.
+		prompt += "\n\n" + triesNote
+		if noted := withPrompt(command, agentharness.PromptArgument(prompt, notes...)); agentrunproto.ValidateArguments(noted) == nil {
+			args = noted
+		}
 	}
 	req := agentrunproto.Request{
 		Version: agentrunproto.Version, RunID: claim.RunID, Command: args, Env: env,
@@ -91,10 +142,51 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
 		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
 	}
+	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
+		req.PresetBase = preset.Name // a test command starts no harness
+	}
+	if len(claim.ResultSchema) > 0 {
+		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})
+	}
+	for _, f := range agentfanout.FeedbackFiles(claim.EarlierTries) {
+		req.Files = append(req.Files, agentrunproto.File{Path: f.Path, Content: f.Content})
+	}
 	if err := req.Validate(); err != nil {
 		return Machine{}, agentrunproto.Request{}, err
 	}
 	return machine, req, nil
+}
+
+// withPrompt is the command with the prompt in its placeholders.
+func withPrompt(command []string, prompt string) []string {
+	args := make([]string, len(command))
+	for i, arg := range command {
+		args[i] = strings.ReplaceAll(arg, agentpresets.PromptPlaceholder, prompt)
+	}
+	return args
+}
+
+// ownCommand reports whether the version runs the preset's own command.
+func ownCommand(claim agentstore.Claim, preset agentpresets.Preset) bool {
+	return len(claim.Harness.Run) == 0 || slices.Equal(claim.Harness.Run, preset.Run)
+}
+
+// wireCommand gives a harness command its tools, permissions, models and
+// starting directory. A seller's own command is left as written.
+func wireCommand(claim agentstore.Claim, env map[string]string, command []string, preset agentpresets.Preset, presetCommand bool) []string {
+	command = wireCapabilities(env, command, preset, presetCommand)
+	command = agentharness.WirePermissions(env, command, preset, presetCommand)
+	command = agentharness.WireModels(env, command, preset, presetCommand)
+	if presetCommand && mayHaveRepository(claim) {
+		command = agentharness.StartInRepository(command)
+	}
+	return command
+}
+
+// mayHaveRepository reports whether the run's VM can hold /input/repo. A
+// continued run gets it back with the workspace, which only the guest reads.
+func mayHaveRepository(claim agentstore.Claim) bool {
+	return claim.Checkout != nil || claim.Source != nil || claim.Continue != nil
 }
 
 // modelProviders is how each provider's SDK reaches the gateway: the path
@@ -140,16 +232,30 @@ func modelEnv(env, models, integrations, basePaths map[string]string) {
 
 // capabilityEnv points the harness at the capability gateway's MCP endpoint
 // when the version's policy allows a tool (ADR-20261027090016 amendment 1).
-// The gateway lists only the tools that are allowed and switched on.
-func capabilityEnv(env map[string]string, policy *api.AgentCapabilityPolicy) {
-	if len(policy.ListedTools()) > 0 {
+// The gateway lists only the tools that are allowed and switched on. A
+// version with memory searches it there, and a conversation's turn asks its
+// user there, whatever the policy.
+func capabilityEnv(env map[string]string, claim agentstore.Claim) {
+	if claim.Memory || claim.ConversationID != "" || len(claim.CapabilityPolicy.ListedTools()) > 0 {
 		env[api.AgentCapabilityMCPURLEnv] = agentrunproto.OutboundRelayEndpoint + api.AgentCapabilityMCPPath
 	}
 }
 
 // aiBudget is the run's model spend cap: the version's, or the plan's
-// default (ADR-20261027090010 Limits).
+// default (ADR-20261027090010 Limits). A run for a mission task gets at most
+// what its mission has left (ADR-20261225073835 §5), and a turn what its
+// conversation has left (ADR-20261224213000 amendment 6).
 func aiBudget(claim agentstore.Claim) int64 {
+	budget := ownAIBudget(claim)
+	for _, left := range []int64{claim.MissionBudgetMillicents, claim.ConversationBudgetMillicents} {
+		if left > 0 && left < budget {
+			budget = left
+		}
+	}
+	return budget
+}
+
+func ownAIBudget(claim agentstore.Claim) int64 {
 	if claim.AIBudgetMillicents > 0 {
 		return claim.AIBudgetMillicents
 	}
@@ -158,4 +264,23 @@ func aiBudget(claim agentstore.Claim) int64 {
 		return 0
 	}
 	return api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]
+}
+
+// customerFilesNote tells the harness which files the customer sent and where
+// they are (ADR-20261222164500 amendment 9). The names are the customer's, so
+// they are quoted as JSON. A continued run gets the note too: only a resumed
+// session still holds it, and that takes the new prompt alone.
+func customerFilesNote(claim agentstore.Claim) string {
+	if claim.Source == nil || len(claim.CustomerFiles) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(claim.CustomerFiles))
+	for _, f := range claim.CustomerFiles {
+		names = append(names, f.Name)
+	}
+	list, err := json.Marshal(names)
+	if err != nil { // strings always encode
+		return ""
+	}
+	return "\n\nFiles sent with this request, in /input/" + agentrunproto.CheckoutDir + "/" + agentrunproto.CustomerFilesDir + ": " + string(list)
 }

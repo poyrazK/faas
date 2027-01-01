@@ -146,7 +146,23 @@ func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
 			return err
 		}
 		timelines, err := s.q.PruneAgentRunTimelines(ctx, tx, sqlc.PruneAgentRunTimelinesParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
-		total = contents + events + timelines
+		if err != nil {
+			return err
+		}
+		copies, err := s.q.ClearFailureExplanationInputs(ctx, tx, api.AgentRunContentPruneBatch)
+		if err != nil {
+			return err
+		}
+		comments, err := s.q.ClearAgentRunScoreComments(ctx, tx, sqlc.ClearAgentRunScoreCommentsParams{RetentionDays: days, Plans: plans, MaxRows: api.AgentRunTimelinePruneBatch})
+		if err != nil {
+			return err
+		}
+		tokens, err := s.q.PruneAgentRunScoreTokens(ctx, tx, api.AgentRunTimelinePruneBatch)
+		if err != nil {
+			return err
+		}
+		outside, err := s.pruneExternalTraces(ctx, tx, plans, days)
+		total = contents + events + timelines + copies + comments + tokens + outside
 		return err
 	})
 	if err != nil {
@@ -181,6 +197,14 @@ func (s *Store) RunTotals(ctx context.Context, accountID, runID string) (RunTota
 	}
 	if row.PeakPrivateMb.Valid {
 		out.PeakMemoryMB = &row.PeakPrivateMb.Int64
+	}
+	members, err := s.q.GetAgentRunFanoutTotals(ctx, s.pool, sqlc.GetAgentRunFanoutTotalsParams{RunID: runID, AccountID: accountID})
+	if err != nil {
+		return RunTotals{}, fmt.Errorf("read fan-out totals: %w", err)
+	}
+	if members.Members > 0 {
+		out.ModelSpendMillicents, out.ModelBudgetMillicents = members.SpentMillicents, members.BudgetMillicents
+		out.ModelCalls, out.ToolCalls, out.RefusedToolCalls = members.ModelCalls, int(members.ToolCalls), int(members.RefusedCalls)
 	}
 	return out, nil
 }

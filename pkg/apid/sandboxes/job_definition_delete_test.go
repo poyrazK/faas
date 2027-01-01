@@ -30,7 +30,7 @@ func TestDeleteSandboxJobDefinition(t *testing.T) {
 	inUse := c.DeleteSandboxJobDefinition(ctx, "ci")
 	conflict(inUse, api.CodeSandboxJobDefinitionInUse)
 	var refused *api.APIError
-	if errors.As(inUse, &refused); !strings.Contains(refused.Problem.Detail, "pull-request-trigger") {
+	if errors.As(inUse, &refused); !strings.Contains(refused.Problem.Detail, "/trigger") {
 		t.Fatalf("the refusal does not name the trigger: %q", refused.Problem.Detail)
 	}
 	s.inUse = false

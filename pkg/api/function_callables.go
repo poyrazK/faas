@@ -49,6 +49,10 @@ const FunctionCallHeader = "X-Gregale-Function-Call"
 const (
 	FunctionInvokeHeader = "X-Gregale-Invoke"
 	FunctionInvokeAsync  = "async"
+	// FunctionInvokeMap marks a map request, whose body holds many inputs.
+	// Only the gateway sets it, when it routes POST /v1/function-maps/{name}
+	// to the function's binding (ADR-20261225120000).
+	FunctionInvokeMap = "map"
 )
 
 // FunctionOnCompleteHeader on a send names the function that receives the

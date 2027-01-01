@@ -772,7 +772,8 @@ guest PostgreSQL --archive_command--> guest-init archive-wal --vsock 5434-->
     whose stop time (from the archived `.backup` history file) is at or
     before the target, extracts it (regular files and directories only,
     never outside the data directory), and recovers with
-    `restore_command = archive-wal get` and `recovery_target_time`, then
+    `restore_command = archive-wal get` (`archive-wal restore` when it may
+    end with the archive) and `recovery_target_time`, then
     promotes. It reports ready only after `pg_is_in_recovery()` is false.
     A boot interrupted before extraction finished starts it over; one
     interrupted later resumes recovery.
@@ -1276,13 +1277,14 @@ majors' bases.
   A cluster the check refuses (a `reg*` column, a missing library, ...)
   is untouched. The guest fails with `upgrade_refused`, and the database
   boots its old major again.
-- **Linking is the one-way step.** `--link` hard-links the cluster's
-  files into the new cluster, so an upgrade takes seconds and little
-  space whatever the database's size. Once pg_upgrade renames the old
-  `global/pg_control` to `pg_control.old`, the old cluster cannot start
-  again. A failure from then on, or a boot that finds `pg_control.old`
-  without the done marker, is `upgrade_failed`, and the database is
-  restored from its backups. Success writes a synced marker. Every later
+- **Linking.** `--link` hard-links the cluster's files into the new
+  cluster, so an upgrade takes seconds and little space whatever the
+  database's size. pg_upgrade renames the old `global/pg_control` to
+  `pg_control.old` when it starts linking. A failure from then on, or a
+  boot that finds `pg_control.old` without the done marker, goes back to
+  the old cluster (amendment "failure tests and why a VM failed"; until
+  then it was `upgrade_failed` and a restore). Success writes a synced
+  marker, after which there is no way back. Every later
   boot then finishes the swap: the new cluster becomes `data`, and the
   old directory, whose files the new one shares, is removed. Each step is
   safe to repeat.
@@ -1342,7 +1344,11 @@ The upgrade boots the new major with `UpgradeFrom` and waits for the guest:
   the 2 h guest-init gives pg_upgrade) the upgrade is failed.
 
 `schedd_database_upgrades_total{result=ok|refused|failed}` counts upgrades,
-and `FaasDatabaseUpgradeFailed` pages on a failure.
+and `FaasDatabaseUpgradeFailed` pages on a failure. When the first base backup
+on the new major still fails after three tries, the upgrade ends ok, the
+database runs on for up to an hour so that the backup sweep reaches it, and
+`schedd_database_upgrades_without_backup_total` raises
+`FaasDatabaseUpgradeWithoutBackup`.
 
 **Restores across an upgrade.** `VM.MajorAt(t)` reads `major_history`: a
 restore to a point before `until` recovers on the old major, from that
@@ -2405,3 +2411,312 @@ locked every database on the node out. pgproxyd now:
 Clients outside the trusted networks still share the handshake caps, so a
 large botnet can still crowd them out; that is the residual risk until a
 SYN-proxy or per-network caps are in front of the listener.
+
+## Amendment: the database's clock and the metal lane (2026-12-23)
+
+**Clock.** A database VM has no network, so no NTP, and nothing set its clock
+after boot. On the metal test host it started 176 ms behind its host and
+drifted about 2.5 ppm (0.2 s a day). PostgreSQL stamps commits with that
+clock, and a restore names a point in real time. A restore through the
+scheduler therefore kept a row committed after its target, on every major.
+The restore drill could not see it: its mark and its target both come from
+the guest's clock.
+
+- guest-init now reads the host's clock through KVM's PTP device
+  (`ptp_kvm`, built into the guest kernels). It needs no network and no host
+  protocol, and it works before any control op arrives.
+- It sets the clock once before PostgreSQL starts, and compares again every
+  30 s. A running database's time never goes backwards: small offsets and
+  any lead are slewed, and only a lag over 500 ms is stepped over.
+- A host without the device logs a warning and serves as before.
+- On metal the offset is 13 us after boot and 67 us 40 s later
+  (`TestMetalDatabaseClockFollowsTheHost`).
+- A running database gets this at its next start on the new base (see
+  "Rolling stale VMs"). Commits made before that keep the times they have.
+
+**Metal lane.** `make test-database-metal` runs the database suites on real
+VMs: runtime, RPCs, scheduler, proxy, driver with provider qualification,
+vmmd in database mode, and the API end to end. (pgproxyd's systemd test stays
+out: it installs units on the host.) No script ran them before. They skip
+without their settings, so two tests had gone stale unnoticed: one still
+upgraded from PostgreSQL 14, and one expected a standby to refuse reads. The
+lane fails on any skip. `FAAS_DBVM_KERNEL`, `FAAS_DBVM_FIRECRACKER` and
+`FAAS_DBVM_JAILER` choose the release it qualifies.
+
+**Read replica evidence.** `TestMetalStandbyReplicationAndFailover` now covers
+part of what the 2026-11-11 amendment owed: a read served by the standby, a
+write refused there (`25006`) even with read-only mode off, and a standby
+session ended by its promotion.
+
+## Amendment: releases reach database nodes (2026-12-24)
+
+The release lanes hold `pgproxyd` and `dbbackupd` for "the full release", but
+the full release (`cd-platform`) had no database stage. Database nodes changed
+only when an operator ran `make bootstrap-database-nodes`, while schedd moved
+ahead with every release.
+
+- `cd-platform` now calls `cd-database.yml` after the compute fleet. The stage
+  reads the release's manifest template and does nothing when it names no
+  database host, which is today's fleet. Otherwise a failure fails the release.
+- It runs `deploy/ansible/database_node_release.yml`, one node at a time:
+  verify and unpack the signed release, switch `/opt/faas/current`, then
+  restart the archive keeper, vmmd (which adopts the running databases) and
+  pgproxyd (whose sessions reconnect). Each must report ready and run from the
+  release. If one does not, the node returns to its previous release and no
+  later node is touched.
+- It replaces binaries only. The full converge renders archive credentials and
+  the public certificate from operator variables that CI does not hold, so CI
+  must not run it. A change to configuration, units, Firecracker or the guest
+  kernel still needs `make bootstrap-database-nodes`.
+- The signed release now carries `pgproxyd` and `dbbackupd`. `make build` made
+  them, but the bundle's fixed list lacked them, so no release up to rc.420
+  could set up a database node. The `database_node` role also unpacked the
+  flat tarball one directory too high, where no unit looks for a binary. It
+  now fails early on a release without the daemons.
+- A node nobody has bootstrapped yet is reported and skipped.
+- Old releases are removed, keeping the active one, the previous one and three
+  more. Nothing pruned them before.
+
+The unit lane still holds both daemons, so between full releases a database
+node can be behind the control plane. schedd must keep accepting a node one
+full release old.
+
+## Amendment: PostgreSQL 15.20 and its column option (2026-12-24)
+
+The PostgreSQL 15 pin moves from 15.19 to 15.20; 16.16, 17.12 and 18.7 were
+already the latest minors. 15.20 stores an internal option, `pg_attver`, on
+every table's columns, which some earlier minors reject as an unrecognized
+parameter. Measured on the pinned images:
+
+- **Upgrades.** `pg_upgrade` from 15.20 works to 16.16, 17.12 and 18.7. To
+  17.11 its `--check` passes and the run then fails, before linking, so the
+  guest reports `upgrade_refused`. Raise the majors' pins together.
+- **Going back.** 15.19 opens a 15.20 cluster, reads and writes it, but
+  refuses to change a column's options. Fix forward rather than return to
+  the 15.19 pin once a database has run on 15.20.
+- **Dumps.** `pg_dump` 15.20 and 17.12 leave the option out. 15.19's
+  includes it, and an older server then refuses that dump.
+
+`TestMetalMajorUpgrade` found this because its PostgreSQL 17 base was still
+17.11. The VM tests now use the release's own image, and a failed upgrade
+test logs the guest's console.
+
+## Amendment: a full node rehearsal and lost-VM recovery (2026-12-24)
+
+A database node was installed with `database_node.yml` on a clean machine,
+served databases to clients through pgproxyd, and took releases with
+`database_node_release.yml`. The defects it found:
+
+**Installing.** A node without disk encryption could not be installed: the
+`firecracker` role needs the `faas` group before any role created it. vmmd did
+not start because its unit binds `/etc/faas/secrets`, `/run/netns`,
+`/var/log/faas` and `/var/lib/faas/cache`, which only the control-plane and
+compute roles create. pgproxyd could not reach its certificates because
+`/etc/faas/tls` took the 0700 mode of the bundle's staging directory. The
+database roles now create all of them, `/run` paths through tmpfiles.d, since
+a reboot empties `/run`.
+
+**Lost VMs.** A database whose VM died stayed down for as long as a client
+kept retrying:
+
+- schedd probed only always-on databases for a missing VM. A scale-to-zero
+  database kept its `running` record after a node reboot. Each connection
+  attempt restarted its idle clock, so idle parking never cleared the record.
+  The sweep now probes every running database, checks again under the
+  database's lock, and parks the record as `vm_lost`. The next connection
+  boots it.
+- vmmd kept a VM whose Firecracker process had died (killed for memory, a
+  crash) as running and answered probes with a control error, which schedd
+  rightly ignores. That hit always-on databases as well. An exited VM is now
+  not running, and the next boot, resize or delete releases what it left.
+
+**A failed attach stopped the new primary.** When a primary died while its
+standby was attaching, the failover promoted the standby, and the attach then
+failed and stopped "the standby", by then the primary: at once, or about 20 s
+later when its call to the dead node timed out. An attach that gives up now
+leaves a promoted standby alone.
+
+**apid's address for schedd.** schedd serves one address. With database nodes
+that is TCP, so the documented default socket does not exist there.
+`docs/managed-postgres.md` now gives the TCP settings.
+
+Measured with a client writing every 100 ms: a release drops each session
+twice (vmmd, then pgproxyd) with at most 0.5 s between writes, and PostgreSQL
+does not restart. A release whose vmmd cannot start is rolled back by itself
+after a 3 s gap. No acknowledged write was lost in either case.
+
+## Amendment: failure tests and why a VM failed (2026-12-24)
+
+`failure_metal_test.go` breaks a database node on real VMs: a full archive
+disk, a full volume disk, a bucket that goes away before and during a
+restore, a VM killed at six points of a major upgrade and three of a base
+backup, and six databases dying in the middle of writes and waking at once,
+round after round. Each checks every acknowledged row. What they found:
+
+**A restore could lose data and report success.** A restore of a lost or
+failed database may end where its archive ends. PostgreSQL takes any
+`restore_command` failure as "no such file", so when the bucket went away
+partway the restore promoted there: 25 of 40 acknowledged rows, with the
+database parked as restored. Such a restore now runs `archive-wal restore`,
+which ends recovery only for a file the archive says it lacks. Of one it
+cannot ask for it retries for 10 minutes, then aborts recovery (exit 255), and
+the restore fails as `restore_failed`. Other restores keep `archive-wal get`:
+PostgreSQL fails them itself when files run out before their target. The cost:
+with the bucket gone for good such a restore needs the mirror made the bucket
+first (runbook), since the mirror cannot say what it never received.
+
+**A crashed database sometimes did not start.** A crash leaves
+`postmaster.pid`. PostgreSQL refuses to start when some process has the pid in
+it, and guest-init read the dead server's `ready` line from it and ran `psql`
+too early, which could be that very process. The rehearsal's one unexplained
+`start_failed` in eight recoveries matches this. guest-init now removes the
+file before each start; it is the only one that starts PostgreSQL. The crash
+storm failed once in 30 recoveries before and in none of 90 after.
+
+**A call to a VM that just died hung.** vmmd's dial retries until its caller's
+deadline, for VMs still booting. A VM that died between the liveness check and
+the dial held an upgrade, its lease renewed, for up to 2.5 hours. A call now
+ends when the VM does, as not running.
+
+**A crash while linking lost the cluster.** A VM killed after pg_upgrade
+began linking left the database `upgrade_failed`, for a restore from backups.
+The old cluster is still good then. Linking changes no file, and the new
+server pg_upgrade runs at the end (binary-upgrade mode: no autovacuum, no
+clients) touches only its own catalogs, which are not linked. Checked with
+the release's PostgreSQL 15 and 17: a whole `pg_upgrade --link` changed none
+of the linked files, only catalogs and WAL of the old server pg_upgrade runs
+to read its schema. After the rename back the old cluster started with all its
+rows and no bad checksum. Of 15 upgrades killed 150 ms apart, 4 were linking;
+all 15 ended on PostgreSQL 17 with every row. guest-init now goes back that
+way: a crash starts the upgrade over, and a pg_upgrade that fails is
+`upgrade_refused`, with the database on its old major.
+
+**Backups.** A node crash during a base backup or a WAL upload left its
+temporary file on the archive disk for good; dbbackupd now clears them when it
+starts. The manifest was written before the data was in place, so a crash or a
+full disk between them left a manifest without data, which stopped that
+database's later backups from uploading. The data now goes first, manifests
+appear whole or not at all, and the uploader passes over one without data.
+
+**Why a VM failed.** Teardown deleted the console with the jail. vmmd now
+keeps the reason, how the process ended, an out-of-memory kill, and the last
+256 KiB of the console under `<volume_root>/failures/`, five per database, for
+root only and until the database is deleted: PostgreSQL logs rejected
+statements, so this is customer data and never enters vmmd's own log.
+
+**Rolling maintenance could leave the new primary without a standby.** The
+primary reports a restarted standby synchronous a moment before schedd has
+finished attaching it. Maintenance handed off in that moment, the old attach
+then failed, and while it cleaned up the new primary's attach was refused as
+busy, with nothing logged. The standby sweep would have tried again later; the
+VM test, which runs none, waited for 15 minutes. Maintenance now waits until the
+attach has ended.
+
+## Amendment: read-only queries and customer restore drills (2026-12-25)
+
+The driver implements `ReadOnlyQuerier` (ADR-20261117215858 §2), which it had
+left out when it only needed the fixed catalog queries. With it, the query API
+and MCP query tools work on native databases, and so do customer restore
+drills, scheduled ones included: those check the restored copy through the
+same interface. schedd's own drills (amendment above) do not use it.
+
+Each query issues the agent query login again, wakes the database if it is
+parked, and runs through pgproxyd like any client. Before the statement runs,
+the login must pass the check Neon logins pass (`readonlyrole.Verify`). The
+native credential batch asserts only that a read-only role cannot create
+objects; a customer's grant to PUBLIC could still give it a write or a
+SECURITY DEFINER function that reads as its owner. Such a database answers
+409 and names the grant as the cause. Read-only bindings keep the narrower
+assertion: refusing them now could break an app that works.
+
+## Amendment: start a database with its app (2026-12-25)
+
+The driver implements `ComputeStarter`, so `gregale postgres app-wake set DB on`
+(ADR-20261125105038) works on native databases. When a bound app starts waking,
+apid asks schedd to wake the parked database, and the two boots overlap. A
+client that connects during the boot waits for that same boot. A database in
+the middle of parking is woken once the park ends. Held and running databases
+are left alone, and schedd refuses one that has used its compute quota. An
+unneeded start costs one idle timeout of compute, as on Neon, and the setting
+stays off by default.
+
+## Amendment: workers on table changes (2026-12-26)
+
+`postgres_changes` (ADR-20261112140000) works on native databases. Capture is
+triggers and an outbox, so it needs no logical replication. It did use
+`WithPipelineSQL`, which also admits data pipelines, and those do need it. The
+driver therefore implements the separate `ChangeCaptureProvider`, and data
+pipelines stay refused.
+
+- **Installing.** The driver issues a migration login for the install and
+  revokes it afterwards. Everything belongs to the schema owner, as on Neon.
+- **The relay's login.** No SQL session may create roles here, so schedd's
+  admin batch creates and drops it, and pgproxyd gets its verifier. The batch
+  accepts only `gregale_changes_<source>` names. The login is made outside the
+  install's transaction, so a failed install drops it again. It may hold four
+  connections and reaches only the outbox.
+- **The outbox stays private.** Every read-only and read-write login is
+  granted all tables in `public`. A login issued after an install would have
+  been able to read, forge and delete change events. The credential batch now
+  takes the capture tables back before it commits.
+
+Polling keeps a database awake as on Neon: `poll_interval` must exceed the
+idle timeout for it to park.
+
+Still not offered on native: **live queries and data pipelines**. They need
+logical replication, which database VMs do not enable (`wal_level`) and
+pgproxyd does not carry.
+
+## Amendment: findings from the full-stack rehearsal (2026-12-29)
+
+The branch ran on a node installed by `database_node.yml`, with real apid,
+schedd and pgproxyd and customers' calls going through the public API.
+
+- **Idle default.** `idle_timeout` now defaults to 120 s, the suspend timeout
+  the API reports, instead of five minutes. pgproxyd holds a pooled server
+  for up to a minute more, so a database parks about three minutes after its
+  last query. The five-minute default kept a database with 300 s table-change
+  polling awake for good, although the docs say that interval lets it sleep.
+- **Reconnecting.** Connections between schedd, vmmd, pgproxyd and apid for
+  databases retry at most a second apart (`wire.FastReconnect`). gRPC's
+  default backoff grows to two minutes, and calls made meanwhile fail without
+  trying the peer: after a 45 s vmmd outage a database stayed down another
+  29 s. It is now back within 3 s.
+
+Two gaps it found, the suspend timeout and the activity report, are closed by
+the next amendment.
+
+## Amendment: suspend timeouts and activity (2026-12-30)
+
+- **Suspend timeout.** `database_vms.idle_timeout_seconds` holds a database's
+  own timeout (60 s to a week; NULL is `idle_timeout`). apid is the source of
+  truth: its suspend timeout sweep writes the customer's value or the platform
+  default through `SetDatabaseIdleTimeout` (apid only). The idle sweep reads
+  it each time, so unlike Neon a running database takes a new value at once.
+  A wake that needs room may still park a database idle for
+  `evict_idle_after`, whatever its timeout.
+- **Activity.** `DatabaseComputeRuns` (apid only) reports when a database's VM
+  started and stopped, from the compute intervals of the usage ledger, so it
+  agrees with what is billed and outlives the database. Intervals that touch
+  are one run: a resize changes the rate of a VM that keeps running. The
+  driver turns runs into the starts and suspends behind
+  `gregale postgres activity`. The first boot of a new database is not a
+  start, as it is not metered.
+- **Older schedd.** Both calls may meet a schedd without them during a
+  release: the timeout is deferred to a later sweep and the activity of that
+  window is skipped.
+
+## Amendment: review findings (2026-12-31)
+
+- **Client sessions reconnect too.** pgproxyd's connections to vmmd use
+  `wire.FastReconnect` like the others; they had kept gRPC's default backoff.
+- **A hung node.** The keep-warm sweep probes 16 databases at a time and gives
+  a node up for that sweep after three timeouts in a row. It probed one by
+  one, so a hung node held idle parking, restores, moves and upgrades for up
+  to 5 s for each of its databases.
+- **Capture sessions.** Each has a migration login of its own, dropped at its
+  end. With one shared login, two apps changing capture on one database ended
+  each other's sessions.
+- **Release unpack.** A database node unpacks a release beside its final
+  directory and renames it, so a directory that exists is complete. An unpack
+  cut short used to pass for one, and that release could not be retried.

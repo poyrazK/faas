@@ -20,6 +20,7 @@ type observeReleaseFake struct {
 	accounts map[string]state.Account
 	apps     map[string]state.App
 	orgs     map[string]state.Org
+	projects map[string]state.Project
 	err      error
 }
 
@@ -43,6 +44,13 @@ func (f observeReleaseFake) AppByID(_ context.Context, id string) (state.App, er
 		return app, nil
 	}
 	return state.App{}, state.ErrNotFound
+}
+
+func (f observeReleaseFake) ProjectByID(_ context.Context, id string) (state.Project, error) {
+	if project, ok := f.projects[id]; ok {
+		return project, nil
+	}
+	return state.Project{}, state.ErrNotFound
 }
 
 func (f observeReleaseFake) OrgByID(_ context.Context, id string) (state.Org, error) {
@@ -211,8 +219,11 @@ func TestObserveReleaseDecidesSyntheticChecks(t *testing.T) {
 		return state.RunnableSyntheticCheck{SyntheticCheck: state.SyntheticCheck{AccountID: account, AppID: "app"}}
 	}
 	ctx := context.Background()
-	if releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).Synthetic(ctx, check(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": {Enabled: false}}).Synthetic(ctx, check(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"synthetic-checks": on})
 	if !released.Synthetic(ctx, check(proAccount)) {
@@ -237,8 +248,11 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 	store := observeReleaseFake{accounts: releaseAccounts()}
 	def := func(account string) state.SLO { return state.SLO{AccountID: account, AppID: "app"} }
 	ctx := context.Background()
-	if releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
-		t.Error("a preview capability must stay off until released")
+	if !releaseFor(t, store, nil).SLO(ctx, def(proAccount)) {
+		t.Error("a beta capability must be on by default")
+	}
+	if releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": {Enabled: false}}).SLO(ctx, def(proAccount)) {
+		t.Error("a switched-off capability must stay off")
 	}
 	released := releaseFor(t, store, map[string]platformflags.Definition{"custom-slos": on})
 	if !released.SLO(ctx, def(proAccount)) || !released.SLO(ctx, def(pastDueAccount)) {
@@ -251,5 +265,66 @@ func TestObserveReleaseDecidesSLORollups(t *testing.T) {
 	}
 	if !releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, nil).SLO(ctx, def(proAccount)) {
 		t.Error("an unreadable account must keep its rollups")
+	}
+}
+
+// adr: 20261225110748 — the email about a scheduled agent needs a live owner
+// with hosted agents. Unlike an alert, it waits when the owner is unreadable:
+// the next pass sends it.
+func TestObserveReleaseDecidesAgentScheduleEmails(t *testing.T) {
+	store := observeReleaseFake{accounts: releaseAccounts()}
+	written := map[string]platformflags.Definition{"agents": {Enabled: true, Default: true}}
+	ctx := context.Background()
+	if releaseFor(t, store, map[string]platformflags.Definition{"agents": {}}).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an account without hosted agents must get no email")
+	}
+	released := releaseFor(t, store, written)
+	for account, want := range map[string]bool{proAccount: true, freeAccount: true, pastDueAccount: true, suspendedAccount: false, deletingAccount: false, goneAccount: false} {
+		if got := released.agentSchedules(ctx, account, "app"); got != want {
+			t.Errorf("account %s = %v, want %v", account, got, want)
+		}
+	}
+	if releaseFor(t, observeReleaseFake{err: errors.New("connection refused")}, written).agentSchedules(ctx, proAccount, "app") {
+		t.Error("an unreadable owner must wait for the next pass")
+	}
+}
+
+// adr: 20261225220000 — the release monitor checks deploys only with both
+// switches on, and an organization rule decides by the project's organization.
+func TestObserveReleaseDecidesDeployMonitoring(t *testing.T) {
+	no := false
+	on := platformflags.Definition{Enabled: true, Default: true}
+	exceptOrg := platformflags.Definition{Enabled: true, Default: true,
+		Rules: []platformflags.Rule{{ID: "not-this-org", Orgs: []string{proOrg}, Value: &no}}}
+	store := observeReleaseFake{accounts: releaseAccounts(), projects: map[string]state.Project{
+		"personal": {ID: "personal", AccountID: proAccount},
+		"company":  {ID: "company", AccountID: proAccount, OrgID: proOrg},
+	}}
+	for _, tc := range []struct {
+		name, account, project string
+		compare, monitor       platformflags.Definition
+		want                   bool
+	}{
+		{"both on", proAccount, "personal", on, on, true},
+		{"monitor switch off", proAccount, "personal", on, platformflags.Definition{}, false},
+		{"comparison switch off", proAccount, "personal", platformflags.Definition{}, on, false},
+		{"organization excluded from comparisons", proAccount, "company", exceptOrg, on, false},
+		{"organization excluded from the monitor", proAccount, "company", on, exceptOrg, false},
+		{"another project of that account", proAccount, "personal", exceptOrg, exceptOrg, true},
+		{"project not readable", proAccount, "gone", on, on, false},
+		{"suspended account", suspendedAccount, "personal", on, on, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := releaseFor(t, store, nil)
+			for key, def := range map[string]platformflags.Definition{
+				platformflags.FunnelDeploymentComparison: tc.compare, platformflags.FunnelDeploymentMonitor: tc.monitor} {
+				if err := r.flags.Apply(platformflags.ConfigKey(key), def.Marshal(), 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := r.deployComparisons(t.Context(), state.SavedInsight{AccountID: tc.account, ProjectID: tc.project}); got != tc.want {
+				t.Errorf("checks deploys = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

@@ -27,12 +27,23 @@ func Change(app state.App, source state.Deployment, hasSource bool, target state
 		change.Kind = "source_missing"
 	case !hasTarget:
 		change.Kind = "create"
-	case change.SourceRevisionKind == change.TargetRevisionKind && change.SourceRevision == change.TargetRevision:
+	case change.SourceRevisionKind == change.TargetRevisionKind && change.SourceRevision == change.TargetRevision &&
+		!artifactsDiffer(source, target):
 		change.Kind = "unchanged"
 	default:
 		change.Kind = "update"
 	}
 	return change
+}
+
+// artifactsDiffer reports two builds of one revision, which can hold
+// different code: a build takes its environment's variables. Deployments that
+// record no comparable artifact do not differ.
+func artifactsDiffer(source, target state.Deployment) bool {
+	if source.RootfsKey != "" && target.RootfsKey != "" {
+		return source.RootfsKey != target.RootfsKey
+	}
+	return source.RootfsPath != "" && target.RootfsPath != "" && source.RootfsPath != target.RootfsPath
 }
 
 func deploymentRevision(deployment state.Deployment) (kind, value string) {

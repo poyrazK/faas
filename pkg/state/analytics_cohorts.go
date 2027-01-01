@@ -92,13 +92,15 @@ type AnalyticsCohortStore interface {
 	// previous members.
 	FailAnalyticsCohortRefresh(ctx context.Context, cohortID string, now time.Time, msg string) error
 	// AnalyticsCohortDid lists customers with at least minCount events
-	// matching m since m.From, in customer order, at most limit.
+	// matching m since m.From, in customer order, at most limit. Cohorts
+	// decide flag rules, so browser events are left out here and below.
 	AnalyticsCohortDid(ctx context.Context, m AnalyticsMatch, minCount, limit int) ([]string, error)
 	// AnalyticsCohortDidNot lists customers with any event since
 	// activeSince that sent no event matching m since m.From.
 	AnalyticsCohortDidNot(ctx context.Context, m AnalyticsMatch, activeSince time.Time, limit int) ([]string, error)
 	// AnalyticsCustomerTotals returns each listed customer's events matching
-	// m in [m.From, m.Until): how many and the sum of their values.
+	// m in [m.From, m.Until): how many and the sum of their values. It
+	// feeds experiments, so browser events are left out.
 	AnalyticsCustomerTotals(ctx context.Context, m AnalyticsMatch, customers []string) (map[string]AnalyticsTotal, error)
 }
 

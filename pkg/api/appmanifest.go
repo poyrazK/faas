@@ -278,9 +278,12 @@ type AppManifest struct {
 	// Pause declares when the platform may pause the VM (ADR-1151):
 	// between_requests, when_idle or never. Empty selects the default for
 	// the app's type (EffectivePause).
-	Pause     string           `json:"pause,omitempty"`
-	Profiling *ProfilingConfig `json:"profiling,omitempty"`
-	Tracing   *TracingConfig   `json:"tracing,omitempty"`
+	Pause string `json:"pause,omitempty"`
+	// IssueCapture turns automatic issue capture on ("auto") or off ("off")
+	// for new deployments (ADR-20261223211542).
+	IssueCapture string           `json:"issue_capture,omitempty"`
+	Profiling    *ProfilingConfig `json:"profiling,omitempty"`
+	Tracing      *TracingConfig   `json:"tracing,omitempty"`
 	// ProfilingOnDemand starts dormant collectors that the control plane can
 	// arm for a bounded capture without a redeploy (ADR-1155). imaged stamps it
 	// when the operator enables on-demand profiling and the plan includes it.
@@ -341,6 +344,13 @@ type AppManifest struct {
 	// RevisionPinTTLSeconds opts into retaining replaced revisions for exact
 	// client pins. Zero disables skew protection.
 	RevisionPinTTLSeconds int `json:"revision_pin_ttl_seconds,omitempty"`
+	// OldTabProtection serves browser tabs opened before a deploy from the
+	// release they loaded, for the pin window (ADR-20261225160000).
+	OldTabProtection bool `json:"old_tab_protection,omitempty"`
+	// MigrationCheck is what a deploy does about new SQL migrations that can
+	// break the serving release: "warn" (default) or "block"
+	// (ADR-20261227090000).
+	MigrationCheck string `json:"migration_check,omitempty"`
 	// ReleasePolicy selects how a production release with a serving
 	// predecessor rolls out when the deploy names no rollout policy
 	// (ADR-1446). Empty or "safe" is the adaptive health-gated canary with
@@ -911,6 +921,9 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	if m.Warmup != nil && m.EffectiveExecutionMode() != ExecutionModeRequest && m.EffectiveExecutionMode() != ExecutionModeService {
 		return fmt.Errorf("app manifest: warmup requires request or service execution mode")
 	}
+	if err := ValidateIssueCapture(m.IssueCapture); err != nil {
+		return fmt.Errorf("app manifest: %w", err)
+	}
 	if err := ValidatePause(m.Pause); err != nil {
 		return fmt.Errorf("app manifest: %w", err)
 	}
@@ -934,6 +947,12 @@ func (m AppManifest) ValidatePlan(plan Plan) error {
 	}
 	if m.RevisionPinTTLSeconds < 0 || m.RevisionPinTTLSeconds > RevisionPinMaxTTLSeconds {
 		return fmt.Errorf("app manifest: revision_pin_ttl_seconds must be between 0 and %d", RevisionPinMaxTTLSeconds)
+	}
+	if m.OldTabProtection && m.RevisionPinTTLSeconds == 0 {
+		return fmt.Errorf("app manifest: old_tab_protection needs revision_pin_ttl_seconds above 0")
+	}
+	if !ValidMigrationCheckPolicy(m.MigrationCheck) {
+		return fmt.Errorf("app manifest: migration_check must be %q or %q", MigrationCheckPolicyWarn, MigrationCheckPolicyBlock)
 	}
 	if !ValidReleasePolicy(m.ReleasePolicy) {
 		return fmt.Errorf("app manifest: release_policy must be %q, %q or %q", ReleasePolicySafe, ReleasePolicyFast, ReleasePolicyImmediate)

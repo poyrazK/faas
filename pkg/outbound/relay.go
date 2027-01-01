@@ -29,7 +29,8 @@ type AgentRunRelayIdentityVerifier interface {
 }
 
 // relayPrincipal is the verified caller of one relay connection: an app, a
-// Run with the integrations its scheduler grant named, or an agent run.
+// Run with the integrations its scheduler grant named, an agent run or a
+// sandbox session.
 type relayPrincipal struct {
 	recorderRequestID     string
 	rehearsalRunID        string
@@ -37,6 +38,7 @@ type relayPrincipal struct {
 	execution             *ExecutionIdentity
 	executionIntegrations map[string]struct{}
 	agentRun              *AgentRunIdentity
+	sandbox               *SandboxIdentity
 }
 
 func (p relayPrincipal) accountID() string {
@@ -45,6 +47,8 @@ func (p relayPrincipal) accountID() string {
 		return p.execution.AccountID
 	case p.agentRun != nil:
 		return p.agentRun.AccountID
+	case p.sandbox != nil:
+		return p.sandbox.AccountID
 	}
 	return p.app.AccountID
 }
@@ -57,7 +61,7 @@ func withRelayPrincipal(ctx context.Context, principal relayPrincipal) context.C
 
 func relayPrincipalFromContext(ctx context.Context) (relayPrincipal, bool) {
 	principal, ok := ctx.Value(relayPrincipalKey{}).(relayPrincipal)
-	return principal, ok && (principal.execution != nil || principal.agentRun != nil || principal.app.AppID != "")
+	return principal, ok && (principal.execution != nil || principal.agentRun != nil || principal.sandbox != nil || principal.app.AppID != "")
 }
 
 const (
@@ -75,7 +79,7 @@ func withRelayIdentity(ctx context.Context, identity WorkloadIdentity) context.C
 // Requests on the ordinary listener and Run relays never carry one.
 func relayIdentityFromContext(ctx context.Context) (WorkloadIdentity, bool) {
 	principal, ok := relayPrincipalFromContext(ctx)
-	return principal.app, ok && principal.execution == nil && principal.agentRun == nil && principal.rehearsalRunID == ""
+	return principal.app, ok && principal.execution == nil && principal.agentRun == nil && principal.sandbox == nil && principal.rehearsalRunID == ""
 }
 
 // relayAgentRunFromContext returns the verified agent run of a relay request.
@@ -115,7 +119,7 @@ func NewRelayServer(handler http.Handler, verifier RelayIdentityVerifier, readHe
 			for _, name := range relayIdentityHeaders {
 				r.Header.Del(name)
 			}
-			handler.ServeHTTP(w, r)
+			handler.ServeHTTP(w, takeAgentRunStep(r))
 		}),
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,
@@ -236,7 +240,14 @@ func readRelayPrincipal(conn net.Conn, verifier RelayIdentityVerifier) (relayPri
 	case appErr == nil && len(preamble.ExecutionIntegrations) == 0:
 		principal = relayPrincipal{app: identity}
 	case len(preamble.ExecutionIntegrations) == 0:
-		// Not an app: only an agent run's assertion carries no grant list.
+		// Not an app: only a session's and an agent run's assertions carry
+		// no grant list.
+		if sessions, ok := verifier.(SandboxRelayIdentityVerifier); ok {
+			if session, err := sessions.VerifySandboxRelay(preamble.Assertion); err == nil {
+				principal = relayPrincipal{sandbox: &session}
+				break
+			}
+		}
 		runVerifier, ok := verifier.(AgentRunRelayIdentityVerifier)
 		if !ok {
 			return relayPrincipal{}, errors.Join(appErr, errors.New("outbound relay: agent run relays are not supported"))

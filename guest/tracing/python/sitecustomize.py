@@ -66,6 +66,31 @@ def _keep_console_logging():
     logging.Logger.callHandlers = _call_handlers
 
 
+def _install_function_request_spans():
+    # A function worker gets its requests over stdin, so no web framework
+    # instrumentation sees an inbound request: every span the handler makes
+    # would start a trace of its own. The function adapter (pkg/fnadapter)
+    # serves each request inside this module's request_span, which opens the
+    # server span under the request's traceparent.
+    import sys
+    import types
+
+    from opentelemetry import propagate, trace
+
+    tracer = trace.get_tracer("gregale.function")
+
+    def request_span(headers, method, path):
+        carrier = {str(k).lower(): v for k, v in (headers or {}).items()}
+        method = method or "POST"
+        return tracer.start_as_current_span(
+            method, context=propagate.extract(carrier), kind=trace.SpanKind.SERVER,
+            attributes={"http.request.method": method, "url.path": path or "/"})
+
+    module = types.ModuleType("_gregale_function_tracing")
+    module.request_span = request_span
+    sys.modules[module.__name__] = module
+
+
 _load_customer_sitecustomize()
 
 if os.getenv("FAAS_TRACING_ENABLED") == "1" and not _app_owns_sdk():
@@ -88,5 +113,6 @@ if os.getenv("FAAS_TRACING_ENABLED") == "1" and not _app_owns_sdk():
 
         initialize()
         _keep_console_logging()
+        _install_function_request_spans()
     except Exception:  # noqa: BLE001 - diagnostics never prevent serving
         pass

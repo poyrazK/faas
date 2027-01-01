@@ -46,7 +46,15 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, api.ErrValidation("checkpoint is not a batch_create option; start N sessions from a checkpoint with POST /v1/sandbox-checkpoints/{id}/start {count}"))
 		return
 	}
+	if body.GetOrCreate {
+		api.WriteProblem(w, api.ErrValidation("get_or_create is not a batch_create option: it finds one session; create the sessions one at a time"))
+		return
+	}
 	if prob := batchCount(acct.Plan, body.Count); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := api.ValidateSandboxNames(body.Name, body.Count); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -55,12 +63,17 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body.createBody)
+	if prob == nil {
+		prob = h.createPace(acct, body.Count)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
+	admission.Name = body.Name
 	created, err := store.CreateSandboxes(r.Context(), admission, body.Count)
 	if err != nil {
+		h.unpace(acct, body.Count)
 		api.WriteProblem(w, h.problem(acct, "sandbox.batch_create", err))
 		return
 	}

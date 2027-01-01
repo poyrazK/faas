@@ -22,7 +22,9 @@ class PlatformTenantStatementLineResponse:
     allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant
     allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total
     never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is
-    their provider cost with the tenant card's markup, at price 0.
+    their provider cost with the tenant card's markup, at price 0. A line of hosted agent runs carries agent_id and
+    agent_offer_revision instead; its billable_units are runs at the offer's price, or usage-priced runs at price 0
+    whose amount is their total.
 
     """
 
@@ -34,12 +36,16 @@ class PlatformTenantStatementLineResponse:
     amount_millicents: int
     """billable_units × price_millicents_per_unit; negative only in a re-priced month adjustment."""
     app_id: UUID | Unset = UNSET
-    """Absent only on an AI line for a caller outside Gregale."""
+    """Absent on an agent run line, and on an AI line for a caller outside Gregale."""
     consumer_id: UUID | Unset = UNSET
     surface_id: UUID | Unset = UNSET
     jwt_authorization_rule_id: UUID | Unset = UNSET
     ai_integration_id: UUID | Unset = UNSET
     """The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id."""
+    agent_id: UUID | Unset = UNSET
+    """The hosted agent of an agent run line, which has no app, consumer, surface or rate card."""
+    agent_offer_revision: int | Unset = UNSET
+    """The revision of the agent's offer that priced the runs; present with agent_id."""
     rate_card_id: UUID | Unset = UNSET
     platform_tenant_rate_card_id: UUID | Unset = UNSET
     """Tenant-wide price source; mutually exclusive with rate_card_id."""
@@ -76,6 +82,12 @@ class PlatformTenantStatementLineResponse:
         if not isinstance(self.ai_integration_id, Unset):
             ai_integration_id = str(self.ai_integration_id)
 
+        agent_id: str | Unset = UNSET
+        if not isinstance(self.agent_id, Unset):
+            agent_id = str(self.agent_id)
+
+        agent_offer_revision = self.agent_offer_revision
+
         rate_card_id: str | Unset = UNSET
         if not isinstance(self.rate_card_id, Unset):
             rate_card_id = str(self.rate_card_id)
@@ -108,6 +120,10 @@ class PlatformTenantStatementLineResponse:
             field_dict["jwt_authorization_rule_id"] = jwt_authorization_rule_id
         if ai_integration_id is not UNSET:
             field_dict["ai_integration_id"] = ai_integration_id
+        if agent_id is not UNSET:
+            field_dict["agent_id"] = agent_id
+        if agent_offer_revision is not UNSET:
+            field_dict["agent_offer_revision"] = agent_offer_revision
         if rate_card_id is not UNSET:
             field_dict["rate_card_id"] = rate_card_id
         if platform_tenant_rate_card_id is not UNSET:
@@ -165,6 +181,15 @@ class PlatformTenantStatementLineResponse:
         else:
             ai_integration_id = UUID(_ai_integration_id)
 
+        _agent_id = d.pop("agent_id", UNSET)
+        agent_id: UUID | Unset
+        if isinstance(_agent_id, Unset):
+            agent_id = UNSET
+        else:
+            agent_id = UUID(_agent_id)
+
+        agent_offer_revision = d.pop("agent_offer_revision", UNSET)
+
         _rate_card_id = d.pop("rate_card_id", UNSET)
         rate_card_id: UUID | Unset
         if isinstance(_rate_card_id, Unset):
@@ -193,6 +218,8 @@ class PlatformTenantStatementLineResponse:
             surface_id=surface_id,
             jwt_authorization_rule_id=jwt_authorization_rule_id,
             ai_integration_id=ai_integration_id,
+            agent_id=agent_id,
+            agent_offer_revision=agent_offer_revision,
             rate_card_id=rate_card_id,
             platform_tenant_rate_card_id=platform_tenant_rate_card_id,
             currency=currency,

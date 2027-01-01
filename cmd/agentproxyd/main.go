@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/origdst"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 type config struct {
@@ -40,6 +42,9 @@ type config struct {
 	registrationListen string
 	metricsListen      string
 	blocklist          string
+	// runtimeDir is the unit's private RuntimeDirectory; without one the
+	// daemon does not hand off (handoff.go).
+	runtimeDir string
 }
 
 // The environment variables the IPv6 flags default from.
@@ -73,7 +78,8 @@ func parseFlags(args []string) (config, error) {
 		return config{}, err
 	}
 	cfg := config{nodePrefix: *nodePrefix, httpListen: *httpListen, tlsListen: *tlsListen, registrationListen: *registration,
-		metricsListen: *metrics, blocklist: *blocklist, httpListen6: *httpListen6, tlsListen6: *tlsListen6}
+		metricsListen: *metrics, blocklist: *blocklist, httpListen6: *httpListen6, tlsListen6: *tlsListen6,
+		runtimeDir: os.Getenv("RUNTIME_DIRECTORY")}
 	var err error
 	if cfg.tunnel, err = netip.ParsePrefix(*tunnel); err != nil || !cfg.tunnel.Addr().Is4() {
 		return config{}, fmt.Errorf("agentproxyd: -tunnel-cidr %q must be an IPv4 network", *tunnel)
@@ -99,6 +105,12 @@ func parseFlags(args []string) (config, error) {
 }
 
 func main() {
+	// faas-reload-or-restart asks both releases before a hand-off; a release
+	// from before it exits 2 on the unknown flag (ADR-1736).
+	if len(os.Args) == 2 && strings.TrimLeft(os.Args[1], "-") == "handoff-capable" {
+		fmt.Println("agentproxyd hands off on reload")
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	cfg, err := parseFlags(os.Args[1:])
 	if err != nil {
@@ -113,6 +125,8 @@ func main() {
 	}
 }
 
+// run serves until ctx ends, which cuts the open connections, or until a
+// successor takes over, which lets them finish (handoff.go).
 func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	registry := agentproxy.NewRegistry(agentproxy.Slices{Tunnel: cfg.tunnel, NodePrefix: cfg.nodePrefix},
 		time.Duration(api.AgentEgressRegistrationTTLSec)*time.Second, nil)
@@ -123,52 +137,51 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	if err := loadBlocklist(blocklist, cfg.blocklist); err != nil {
 		return err
 	}
+	if err := takeHandoff(ctx, cfg.runtimeDir, registry, log); err != nil {
+		return err
+	}
 	reg := prometheus.NewRegistry()
+	traffic := agentproxy.NewTraffic(trafficKeep, nil)
 	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses, Addresses6: cfg.addresses6,
 		OriginalDestination: origdst.TCP, Dial: dialFrom, PeekTimeout: time.Duration(api.AgentEgressPeekTimeoutSec) * time.Second,
-		ConnLog: log, Metrics: agentproxy.NewMetrics(reg, registry)}
+		ConnLog: log, Traffic: traffic, Metrics: agentproxy.NewMetrics(reg, registry)}
 	p.Configure(agentproxy.Caps{PerVM: api.AgentEgressConnsPerVM, PerAccountDomain: api.AgentEgressConnsPerAccountDomain,
 		PerDomainFleet: api.AgentEgressConnsPerDomainFleet})
 
+	generation, endGeneration := context.WithCancel(ctx)
+	defer endGeneration()
+	conns, endConns := context.WithCancel(context.WithoutCancel(ctx))
+	defer endConns()
 	errs := make(chan error, 6)
-	listeners := []struct{ network, addr string }{{"tcp4", cfg.httpListen}, {"tcp4", cfg.tlsListen}}
-	if len(cfg.addresses6) > 0 {
-		listeners = append(listeners, struct{ network, addr string }{"tcp6", cfg.httpListen6},
-			struct{ network, addr string }{"tcp6", cfg.tlsListen6})
+	accepting, servers, err := listenAndServe(generation, conns, cfg, p, registry, traffic, reg, errs)
+	if err != nil {
+		return err
 	}
-	for _, l := range listeners {
-		addr := l.addr
-		ln, err := net.Listen(l.network, addr)
-		if err != nil {
-			return fmt.Errorf("agentproxyd: listen %s: %w", addr, err)
-		}
-		go func() { errs <- p.Serve(ctx, ln) }()
-	}
-	servers := []*http.Server{
-		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry), ReadHeaderTimeout: 5 * time.Second},
-		{Addr: cfg.metricsListen, Handler: promhttp.HandlerFor(reg, promhttp.HandlerOpts{}), ReadHeaderTimeout: 5 * time.Second},
-	}
-	for _, srv := range servers {
-		go func() {
-			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-				errs <- fmt.Errorf("agentproxyd: %s: %w", srv.Addr, err)
-			}
-		}()
-	}
+	stopReady := wire.NotifyReadyWhen(ctx, func() bool { return true })
+	defer stopReady()
+	handedOff := watchHandoffs(ctx, cfg.runtimeDir, registry, log)
+
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	sweep := time.NewTicker(time.Minute)
 	defer sweep.Stop()
 	log.Info("agentproxyd: serving", "tunnel", cfg.tunnel.String(), "addresses", len(cfg.addresses),
-		"addresses6", len(cfg.addresses6), "blocklist", blocklist.Len())
+		"addresses6", len(cfg.addresses6), "blocklist", blocklist.Len(), "registrations", registry.Len())
 	for {
 		select {
 		case <-ctx.Done():
-			for _, srv := range servers {
-				shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				_ = srv.Shutdown(shutdownCtx)
-				cancel()
-			}
+			//nolint:contextcheck // shutdown must outlive the canceled daemon context.
+			shutdown(servers)
+			return nil
+		case <-handedOff:
+			endGeneration()
+			//nolint:contextcheck // shutdown must outlive the generation that just ended.
+			shutdown(servers)
+			accepting.Wait()
+			drain, cancel := wire.OldGenerationDrain(ctx, 0, func() {}, log)
+			defer cancel()
+			p.Wait(drain)
+			log.Info("agentproxyd: drained")
 			return nil
 		case err := <-errs:
 			if err != nil {
@@ -182,7 +195,56 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 			}
 		case <-sweep.C:
 			registry.Sweep()
+			traffic.Sweep()
 		}
+	}
+}
+
+// trafficKeep is how long a session's traffic waits for a node that stopped
+// collecting it: a few reports missed, a vmmd restart, or a template's ready
+// command, which runs before its session's first report.
+var trafficKeep = time.Duration(api.SandboxTemplateReadyTimeoutSecMax+5*api.SandboxTrafficReportSec) * time.Second
+
+// listenAndServe binds every listener, or takes it from a predecessor, and
+// serves it. accepting ends once the proxy listeners have stopped.
+func listenAndServe(generation, conns context.Context, cfg config, p *agentproxy.Proxy, registry *agentproxy.Registry,
+	traffic *agentproxy.Traffic, metrics *prometheus.Registry, errs chan<- error) (accepting *sync.WaitGroup, servers []*http.Server, err error) {
+	accepting = &sync.WaitGroup{}
+	listeners := []struct{ network, addr string }{{"tcp4", cfg.httpListen}, {"tcp4", cfg.tlsListen}}
+	if len(cfg.addresses6) > 0 {
+		listeners = append(listeners, struct{ network, addr string }{"tcp6", cfg.httpListen6},
+			struct{ network, addr string }{"tcp6", cfg.tlsListen6})
+	}
+	for _, l := range listeners {
+		ln, err := wire.ListenInherited(l.network, l.addr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("agentproxyd: listen %s: %w", l.addr, err)
+		}
+		accepting.Go(func() { errs <- p.ServeUntil(generation, conns, ln) })
+	}
+	for _, s := range []*http.Server{
+		{Addr: cfg.registrationListen, Handler: agentproxy.Handler(registry, traffic), ReadHeaderTimeout: 5 * time.Second},
+		{Addr: cfg.metricsListen, Handler: promhttp.HandlerFor(metrics, promhttp.HandlerOpts{}), ReadHeaderTimeout: 5 * time.Second},
+	} {
+		ln, err := wire.ListenInherited("tcp", s.Addr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("agentproxyd: listen %s: %w", s.Addr, err)
+		}
+		servers = append(servers, s)
+		go func() {
+			if err := s.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				errs <- fmt.Errorf("agentproxyd: %s: %w", s.Addr, err)
+			}
+		}()
+	}
+	return accepting, servers, nil
+}
+
+func shutdown(servers []*http.Server) {
+	for _, srv := range servers {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
 	}
 }
 

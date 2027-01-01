@@ -19,6 +19,8 @@ from ..models.app_manifest_execution_mode_type_3_type_1 import (
     AppManifestExecutionModeType3Type1,
     check_app_manifest_execution_mode_type_3_type_1,
 )
+from ..models.app_manifest_issue_capture import AppManifestIssueCapture, check_app_manifest_issue_capture
+from ..models.app_manifest_migration_check import AppManifestMigrationCheck, check_app_manifest_migration_check
 from ..models.app_manifest_pause import AppManifestPause, check_app_manifest_pause
 from ..models.app_manifest_release_policy import AppManifestReleasePolicy, check_app_manifest_release_policy
 from ..models.app_manifest_restart_policy_type_1 import (
@@ -175,6 +177,8 @@ class AppManifest:
     pause: AppManifestPause | Unset = UNSET
     """The app's declared pause tier. Absent means the default for its type: between_requests for a function,
     when_idle for a request-mode app."""
+    issue_capture: AppManifestIssueCapture | Unset = UNSET
+    """The app's automatic issue capture setting. Absent means it was never chosen, which is off."""
     startup_deadline_s: int | None | Unset = UNSET
     """Upper bound on time-to-ready (seconds). Per-plan cap enforced by Validate. Default 0 means 'use plan
     default'."""
@@ -218,6 +222,12 @@ class AppManifest:
     """Whether the edge issues its own host-only rollout-affinity cookie."""
     revision_pin_ttl_seconds: int | Unset = 0
     """Configured revision pin window in seconds; zero disables pinning."""
+    old_tab_protection: bool | Unset = False
+    """Preview. Whether browser tabs opened before a deploy keep loading from the release they loaded, for
+    revision_pin_ttl_seconds."""
+    migration_check: AppManifestMigrationCheck | Unset = UNSET
+    """Preview. The migration check of new deploys: warn reports SQL migrations that break the serving release or
+    lock its tables, block refuses them."""
     release_policy: AppManifestReleasePolicy | Unset = UNSET
     """Effective default rollout for production releases."""
     release_probe_paths: list[str] | Unset = UNSET
@@ -384,6 +394,10 @@ class AppManifest:
         if not isinstance(self.pause, Unset):
             pause = self.pause
 
+        issue_capture: str | Unset = UNSET
+        if not isinstance(self.issue_capture, Unset):
+            issue_capture = self.issue_capture
+
         startup_deadline_s: int | None | Unset
         if isinstance(self.startup_deadline_s, Unset):
             startup_deadline_s = UNSET
@@ -449,6 +463,12 @@ class AppManifest:
         version_affinity_managed_cookie = self.version_affinity_managed_cookie
 
         revision_pin_ttl_seconds = self.revision_pin_ttl_seconds
+
+        old_tab_protection = self.old_tab_protection
+
+        migration_check: str | Unset = UNSET
+        if not isinstance(self.migration_check, Unset):
+            migration_check = self.migration_check
 
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
@@ -521,6 +541,8 @@ class AppManifest:
             field_dict["warmup"] = warmup
         if pause is not UNSET:
             field_dict["pause"] = pause
+        if issue_capture is not UNSET:
+            field_dict["issue_capture"] = issue_capture
         if startup_deadline_s is not UNSET:
             field_dict["startup_deadline_s"] = startup_deadline_s
         if max_retries is not UNSET:
@@ -555,6 +577,10 @@ class AppManifest:
             field_dict["version_affinity_managed_cookie"] = version_affinity_managed_cookie
         if revision_pin_ttl_seconds is not UNSET:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
+        if old_tab_protection is not UNSET:
+            field_dict["old_tab_protection"] = old_tab_protection
+        if migration_check is not UNSET:
+            field_dict["migration_check"] = migration_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -911,6 +937,13 @@ class AppManifest:
         else:
             pause = check_app_manifest_pause(_pause)
 
+        _issue_capture = d.pop("issue_capture", UNSET)
+        issue_capture: AppManifestIssueCapture | Unset
+        if isinstance(_issue_capture, Unset):
+            issue_capture = UNSET
+        else:
+            issue_capture = check_app_manifest_issue_capture(_issue_capture)
+
         def _parse_startup_deadline_s(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -1007,6 +1040,15 @@ class AppManifest:
 
         revision_pin_ttl_seconds = d.pop("revision_pin_ttl_seconds", UNSET)
 
+        old_tab_protection = d.pop("old_tab_protection", UNSET)
+
+        _migration_check = d.pop("migration_check", UNSET)
+        migration_check: AppManifestMigrationCheck | Unset
+        if isinstance(_migration_check, Unset):
+            migration_check = UNSET
+        else:
+            migration_check = check_app_manifest_migration_check(_migration_check)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppManifestReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1046,6 +1088,7 @@ class AppManifest:
             before_checkpoint=before_checkpoint,
             warmup=warmup,
             pause=pause,
+            issue_capture=issue_capture,
             startup_deadline_s=startup_deadline_s,
             max_retries=max_retries,
             request_timeout_s=request_timeout_s,
@@ -1063,6 +1106,8 @@ class AppManifest:
             version_affinity_cookie=version_affinity_cookie,
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
+            old_tab_protection=old_tab_protection,
+            migration_check=migration_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
         )

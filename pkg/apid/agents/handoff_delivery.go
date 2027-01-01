@@ -62,11 +62,17 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 		if err := h.deliverMissionWakeups(ctx); err != nil {
 			h.warn("deliver mission wake-ups", "err", err)
 		}
+		if err := h.deliverTaskWakeups(ctx); err != nil {
+			h.warn("deliver mission task wake-ups", "err", err)
+		}
 		if err := h.resumeParkedMissionCalls(ctx); err != nil {
 			h.warn("resume parked mission calls", "err", err)
 		}
 		if err := h.queueMissionBudgetNotices(ctx); err != nil {
 			h.warn("queue mission budget notices", "err", err)
+		}
+		if err := h.queueTeamNotices(ctx); err != nil {
+			h.warn("queue mission team notices", "err", err)
 		}
 	}
 	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)

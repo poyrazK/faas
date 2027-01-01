@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/optional"
 )
 
 // agentSchedulePass is the keyset position of the agent schedule pass. A
@@ -16,13 +17,15 @@ type agentSchedulePass struct {
 	minute           int64
 	after            string
 	complete, failed bool
+	// kept is the minute that last looked after the other cursors.
+	kept int64
 }
 
 // runAgentSchedulesTick admits the due schedules of released agents
 // (ADR-20261223120000 §4). It is a pass of its own because agent triggers run
 // on the release that serves, not on the newest deployment.
 func (l *Loop) runAgentSchedulesTick(ctx context.Context) error {
-	store, ok := l.engine.Store().(state.AgentTriggerStore)
+	store, ok := optional.As[state.AgentTriggerStore](l.engine.Store())
 	if !ok {
 		return nil
 	}
@@ -53,10 +56,32 @@ func (l *Loop) runAgentSchedulesTick(ctx context.Context) error {
 	if len(candidates) < workflowScheduleBatch {
 		pass.complete = !pass.failed
 		pass.after, pass.failed = "", false
+		// Whatever failed: one app that can never be admitted must not keep
+		// this from every other app.
+		if pass.kept != pass.minute {
+			pass.kept = pass.minute
+			failures = append(failures, l.keepAgentScheduleCursors(ctx))
+		}
 	} else {
 		pass.after = candidates[len(candidates)-1].AppID
 	}
 	return errors.Join(failures...)
+}
+
+// keepAgentScheduleCursors looks after the schedules a pass does not visit
+// (ADR-20261225110748). It forgets those live releases no longer declare:
+// admission forgets them too, but only for an app that still has an agent
+// schedule. And it moves the start of a blocked account's schedules along, so
+// the times it could not run do not count as missed when it comes back.
+func (l *Loop) keepAgentScheduleCursors(ctx context.Context) error {
+	keeper, ok := optional.As[state.AgentScheduleCursorKeeper](l.engine.Store())
+	if !ok {
+		return nil
+	}
+	now := l.now()
+	_, pruneErr := keeper.PruneRetiredAgentScheduleCursors(ctx, now.Add(-api.AgentScheduleCursorIdle))
+	_, holdErr := keeper.HoldBlockedAgentScheduleCursors(ctx, now)
+	return errors.Join(pruneErr, holdErr)
 }
 
 func (l *Loop) admitAgentSchedules(ctx context.Context, store state.AgentTriggerStore, candidate state.WorkflowScheduleCandidate) []error {

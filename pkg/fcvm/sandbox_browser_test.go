@@ -101,8 +101,13 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 		t.Fatalf("prewarm ran %+v; want one exec of gregale-browser --prewarm and no template_start", ops)
 	}
 	vmm.exitCode = 1
-	if err := prewarmSandboxBrowser(t.Context(), vmm, "sbx-capture"); err == nil {
+	vmm.stderr = strings.Repeat("x", 2*sandboxPrewarmErrorBytes) + "ENOTEMPTY: directory not empty"
+	err := prewarmSandboxBrowser(t.Context(), vmm, "sbx-capture")
+	if err == nil {
 		t.Fatal("a failed prewarm was accepted")
+	}
+	if !strings.Contains(err.Error(), "ENOTEMPTY: directory not empty") || len(err.Error()) > sandboxPrewarmErrorBytes+200 {
+		t.Fatalf("a failed prewarm's error %q; want the end of its output, bounded", err)
 	}
 }
 
@@ -208,7 +213,9 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	}
 	ops := vmm.ops()
 	last := ops[len(ops)-1]
-	if last.Op != sandboxproto.OpExec || !slices.Equal(last.Argv, argv) || last.TimeoutMillis != time.Minute.Milliseconds() || last.MaxOutputBytes != 1024 {
+	// The connect counts toward the command's time.
+	left := time.Duration(last.TimeoutMillis) * time.Millisecond
+	if last.Op != sandboxproto.OpExec || !slices.Equal(last.Argv, argv) || left > time.Minute || left < 40*time.Second || last.MaxOutputBytes != 1024 {
 		t.Fatalf("ran %+v", last)
 	}
 	vmm.exitCode = 2
@@ -277,6 +284,17 @@ func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
 	}
 	if got := sandboxCaptureEnv(api.PlanFree, true); got != "" {
 		t.Errorf("a plan without a body budget keeps bodies: %q", got)
+	}
+}
+
+// adr: 20261226130000 — a session that signs its requests says so in the
+// start command's environment; others say nothing.
+func TestBrowserStartCommandCarriesSignedRequests(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, SignedRequests: on})
+		if strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_SIGNED_REQUESTS=1 ") != on {
+			t.Errorf("signed %v: start command %q", on, req.StartCmd)
+		}
 	}
 }
 

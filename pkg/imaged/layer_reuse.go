@@ -365,9 +365,9 @@ func (h *Handler) WithLayerReuse(dir string) *Handler {
 func newLayerReuseMetric(reg prometheus.Registerer) *prometheus.CounterVec {
 	m := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "imaged_app_layer_reuse_total",
-		Help: "App layer reuse decisions (ADR-20261112170911) by outcome: hit republished an earlier layer; patched republished it with a new embedded manifest; miss found none; source_gone, failed and mismatch fell back to a build.",
+		Help: "App layer reuse decisions (ADR-20261112170911) by outcome: hit republished an earlier layer; patched republished it with a new embedded manifest; resumed republished the layer an earlier attempt of the same deployment finished; miss found none; source_gone, failed and mismatch fell back to a build.",
 	}, []string{"outcome"})
-	for _, outcome := range []string{"hit", "patched", "miss", "source_gone", "failed", "mismatch"} {
+	for _, outcome := range []string{"hit", "patched", "resumed", "miss", "source_gone", "failed", "mismatch"} {
 		m.WithLabelValues(outcome)
 	}
 	if err := reg.Register(m); err != nil {
@@ -388,14 +388,21 @@ func (h *Handler) observeLayerReuse(outcome string) {
 	}
 }
 
-// appLayerReuseKey returns the layer input key of an eligible deployment, or
-// "" when reuse is off or the inputs cannot be identified. manifest is the
-// app manifest before any shared runner split; baseDiffIDs are the runner
-// base's layers when runtime names one.
-func (h *Handler) appLayerReuseKey(app state.App, acct state.Account, imageDigest, runtime string, baseDiffIDs []string, manifest api.AppManifest, release sharedRuntimeSplit) string {
-	return h.layerReuseKeyFor(app, layerReuseInputs{accountID: app.AccountID, imageDigest: imageDigest, runtime: runtime,
+// appLayerInputs are a source build's layer inputs. manifest is the app
+// manifest before any shared runner split; baseDiffIDs are the runner base's
+// layers when runtime names one.
+func appLayerInputs(app state.App, acct state.Account, imageDigest, runtime string, baseDiffIDs []string, manifest api.AppManifest, release sharedRuntimeSplit) layerReuseInputs {
+	return layerReuseInputs{accountID: app.AccountID, imageDigest: imageDigest, runtime: runtime,
 		runtimeBaseDiffIDs: baseDiffIDs, startCommand: app.StartCommand, releaseKeepsToolchain: release.keepsToolchain,
-		releaseKeepsApp: release.keepsApp, releaseCommand: release.releaseCommand, manifest: manifest, plan: acct.Plan})
+		releaseKeepsApp: release.keepsApp, releaseCommand: release.releaseCommand, manifest: manifest, plan: acct.Plan}
+}
+
+// layerKeys name an app layer in the reuse index. Either may be "".
+type layerKeys struct {
+	// reuse is shared by every deployment with the same inputs.
+	reuse string
+	// resume belongs to one deployment's own layer (layerResumeKey).
+	resume string
 }
 
 // layerReuseKeyFor completes in with this imaged's guest-init digest and
@@ -411,6 +418,25 @@ func (h *Handler) layerReuseKeyFor(app state.App, in layerReuseInputs) string {
 		return ""
 	}
 	in.guestInitDigest, in.imagedVersion = guestInit, wire.Version
+	return h.layerKey(app, in)
+}
+
+// layerResumeKey names the layer this deployment itself publishes under
+// storageKey. signd signs that key once, so a retry must publish the same
+// bytes again, also from a newer imaged: unless in sets them, the guest-init
+// and the imaged build that made the layer are not part of the key.
+func (h *Handler) layerResumeKey(app state.App, in layerReuseInputs, storageKey string) string {
+	if h.layerReuse == nil {
+		return ""
+	}
+	in.kind, in.imagedVersion = "resume:"+in.kind+":"+storageKey, "any"
+	if in.guestInitDigest == "" {
+		in.guestInitDigest = "any"
+	}
+	return h.layerKey(app, in)
+}
+
+func (h *Handler) layerKey(app state.App, in layerReuseInputs) string {
 	key, err := layerReuseKey(in)
 	if err != nil {
 		h.log.Warn("imaged: layer reuse key", "app", app.Slug, "err", err)
@@ -419,14 +445,23 @@ func (h *Handler) layerReuseKeyFor(app state.App, in layerReuseInputs) string {
 	return key
 }
 
-// buildOrReuseAppLayer republishes the layer recorded for key when it can.
+// buildOrReuseAppLayer republishes the layer recorded for keys when it can:
+// this deployment's own from an earlier attempt, or else another's.
 // Otherwise it calls prepare, when set, to supply the build's layers and
-// final manifest, builds the layer and records it for key. Reading and
+// final manifest, builds the layer and records it for keys. Reading and
 // splitting the image's layers is most of a conversion, so a reuse never
 // does it.
-func (h *Handler) buildOrReuseAppLayer(ctx context.Context, key string, app state.App, dep state.Deployment, in rootfs.BuildInput, prepare func(*rootfs.BuildInput) (func(), error)) (rootfs.BuildResult, error) {
-	if key != "" {
-		if result, ok := h.reuseAppLayer(ctx, key, app, dep, in); ok {
+func (h *Handler) buildOrReuseAppLayer(ctx context.Context, keys layerKeys, app state.App, dep state.Deployment, in rootfs.BuildInput, prepare func(*rootfs.BuildInput) (func(), error)) (rootfs.BuildResult, error) {
+	for _, key := range []string{keys.resume, keys.reuse} {
+		if _, recorded := h.layerReuse.get(key); key == "" || key == keys.resume && !recorded {
+			continue
+		}
+		result, ok, err := h.reuseAppLayer(ctx, key, app, dep, in)
+		if err != nil {
+			return rootfs.BuildResult{}, err
+		}
+		if ok {
+			h.recordResume(keys, app, dep)
 			markLayerPhase(ctx, "reuse")
 			return result, nil
 		}
@@ -442,14 +477,31 @@ func (h *Handler) buildOrReuseAppLayer(ctx context.Context, key string, app stat
 		defer cleanup()
 	}
 	result, err := h.buildAppLayer(ctx, in)
-	if err == nil && key != "" {
-		var manifests *layerManifests
-		if inputOK {
-			manifests = &layerManifests{input: input, final: in.Manifest}
-		}
-		h.recordAppLayer(key, app, dep, result, manifests, true)
+	if err != nil {
+		return result, err
 	}
-	return result, err
+	var manifests *layerManifests
+	if inputOK {
+		manifests = &layerManifests{input: input, final: in.Manifest}
+	}
+	if keys.reuse != "" {
+		h.recordAppLayer(keys.reuse, app, dep, result, manifests, true)
+	}
+	if keys.resume != "" {
+		h.recordAppLayer(keys.resume, app, dep, result, manifests, false)
+	}
+	return result, nil
+}
+
+// recordResume records the layer dep just republished for its own retry.
+func (h *Handler) recordResume(keys layerKeys, app state.App, dep state.Deployment) {
+	rec, ok := h.layerReuse.get(keys.reuse)
+	if keys.resume == "" || !ok || rec.DeploymentID != dep.ID {
+		return
+	}
+	if err := h.layerReuse.put(keys.resume, rec, false); err != nil {
+		h.log.Warn("imaged: record app layer for a retry", "app", app.Slug, "deployment", dep.ID, "err", err)
+	}
 }
 
 // layerManifests are the manifests a recorded layer was made for.
@@ -457,26 +509,35 @@ type layerManifests struct {
 	input, final api.AppManifest
 }
 
-func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, dep state.Deployment, in rootfs.BuildInput) (rootfs.BuildResult, bool) {
+// reuseAppLayer republishes the layer recorded for key. It reports false when
+// the caller has to build the layer, and an error when building it would not
+// help: the layer is held before its signature, or it is this deployment's own
+// signed layer and could not be published again.
+func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, dep state.Deployment, in rootfs.BuildInput) (rootfs.BuildResult, bool, error) {
 	rec, ok := h.layerReuse.get(key)
 	if !ok {
 		h.observeLayerReuse("miss")
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
 	republisher, ok := h.builder.(layerRepublisher)
 	if !ok || in.Storage == nil || in.StorageKey == "" {
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
-	if rec.AccountID != app.AccountID || rec.DeploymentID == dep.ID || rec.StorageKey == in.StorageKey {
+	// An earlier attempt of this deployment finished and signed this layer,
+	// then stopped before its checkpoint. A rebuild has other bytes, and
+	// signd refuses a second signature for the key (production, 2026-12-24
+	// and 2026-12-29), so publish the same bytes again.
+	resumed := rec.DeploymentID == dep.ID && rec.StorageKey == in.StorageKey
+	if rec.AccountID != app.AccountID || !resumed && (rec.DeploymentID == dep.ID || rec.StorageKey == in.StorageKey) {
 		h.layerReuse.drop(key)
 		h.observeLayerReuse("mismatch")
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
 	src, ok := localStoragePath(in.Storage, rec.StorageKey)
 	if !ok {
 		h.layerReuse.drop(key)
 		h.observeLayerReuse("source_gone")
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
 	// The key covers only the manifest's layer content fields, so the record
 	// must say which manifest its layer embeds. The same input manifest
@@ -484,45 +545,68 @@ func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, 
 	// embedded manifest (and the new digest is scanned again).
 	if rec.InputManifest == nil || rec.FinalManifest == nil {
 		h.observeLayerReuse("mismatch")
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
 	manifests := &layerManifests{input: *rec.InputManifest, final: *rec.FinalManifest}
-	source := rootfs.PublishedLayer{Path: src, Digest: rec.ArtifactDigest, Bytes: rec.ArtifactBytes}
+	source := rootfs.PublishedLayer{Path: src, Digest: rec.ArtifactDigest, Bytes: rec.ArtifactBytes, BeforeSign: in.BeforeSign}
 	outcome := "hit"
+	if resumed {
+		outcome = "resumed"
+	}
 	start := time.Now()
 	var identity rootfs.ArtifactIdentity
 	var contentDelta int64
 	var err error
 	if manifestsEqual(manifests.input, in.Manifest) {
 		identity, err = republisher.Republish(ctx, in.Storage, in.StorageKey, source)
+	} else if resumed {
+		// Patched bytes would be a second signature for the key too.
+		h.observeLayerReuse("mismatch")
+		return rootfs.BuildResult{}, false, nil
 	} else {
 		outcome = "patched"
 		patcher, ok := h.builder.(layerManifestPatcher)
 		if !ok {
 			h.observeLayerReuse("mismatch")
-			return rootfs.BuildResult{}, false
+			return rootfs.BuildResult{}, false, nil
 		}
 		final, ok := splitManifest(in.Manifest, manifests.input, manifests.final)
 		if !ok {
 			h.observeLayerReuse("mismatch")
-			return rootfs.BuildResult{}, false
+			return rootfs.BuildResult{}, false, nil
 		}
 		identity, contentDelta, err = patcher.RepublishWithManifest(ctx, in.Storage, in.StorageKey, rootfs.ManifestPatch{Source: source, Old: manifests.final, New: final})
 		if errors.Is(err, rootfs.ErrManifestPatchUnsupported) {
 			// The recorded layer stays valid for its own manifest.
 			h.observeLayerReuse("failed")
 			h.log.Warn("imaged: layer manifest patch unsupported; building the layer", "app", app.Slug, "deployment", dep.ID, "source_deployment", rec.DeploymentID, "err", err)
-			return rootfs.BuildResult{}, false
+			return rootfs.BuildResult{}, false, nil
 		}
 		manifests = &layerManifests{input: in.Manifest, final: final}
+	}
+	if errors.Is(err, rootfs.ErrHeldBeforeSign) {
+		// This says nothing about the recorded layer: the next attempt uses
+		// it. A build would stop at the same check.
+		return rootfs.BuildResult{}, false, err
+	}
+	if resumed && err != nil && !errors.Is(err, rootfs.ErrSourceChanged) {
+		// signd refuses any other bytes for the key, so a build could only
+		// fail the deployment. Keep the record for the next attempt.
+		h.observeLayerReuse("failed")
+		return rootfs.BuildResult{}, false, layerResumeError(err)
+	}
+	if err != nil && ctx.Err() != nil {
+		return rootfs.BuildResult{}, false, nil //nolint:nilerr // The build that follows stops on the same canceled context and reports it.
 	}
 	if err != nil {
 		h.layerReuse.drop(key)
 		h.observeLayerReuse("failed")
 		h.log.Warn("imaged: layer reuse failed; building the layer", "app", app.Slug, "deployment", dep.ID, "source_deployment", rec.DeploymentID, "err", err)
-		return rootfs.BuildResult{}, false
+		return rootfs.BuildResult{}, false, nil
 	}
-	if outcome == "patched" {
+	if resumed {
+		imageProgressf(ctx, "continuing with the filesystem this deployment already built, in %s", progressElapsed(start))
+	} else if outcome == "patched" {
 		imageProgressf(ctx, "image unchanged; reused deployment %s's filesystem with the new runtime settings in %s", rec.DeploymentID, progressElapsed(start))
 	} else {
 		imageProgressf(ctx, "image unchanged; reused deployment %s's filesystem in %s", rec.DeploymentID, progressElapsed(start))
@@ -541,7 +625,7 @@ func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, 
 	h.observeLayerReuse(outcome)
 	h.log.Info("imaged: reused app layer", "app", app.Slug, "deployment", dep.ID, "outcome", outcome,
 		"source_deployment", rec.DeploymentID, "bytes", identity.Bytes, "ms", time.Since(start).Milliseconds())
-	return result, true
+	return result, true, nil
 }
 
 func (h *Handler) recordAppLayer(key string, app state.App, dep state.Deployment, result rootfs.BuildResult, manifests *layerManifests, scanSource bool) {
@@ -565,6 +649,9 @@ func (h *Handler) recordAppLayer(key string, app state.App, dep state.Deployment
 func (h *Handler) copySBOM(ctx context.Context, be storage.StorageBackend, src, dst string) string {
 	if src == "" || dst == "" {
 		return ""
+	}
+	if src == dst {
+		return dst
 	}
 	rc, err := be.Get(ctx, src)
 	if err != nil {

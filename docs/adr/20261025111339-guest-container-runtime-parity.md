@@ -39,3 +39,10 @@
 - Apps whose passwd home is writable now write `~` to disk rather than RAM. Their memory snapshots shrink by whatever they cached there.
 - Guest-init is a runtime unit; the change takes effect as images are rebuilt with the new guest-init. Host daemons are unchanged, so there is no version-skew window.
 - Evidence: unit tests cover the hosts merge, HOME selection and PATH default. A `metal` test covers the `/tmp` overlay. Native acceptance of a booted guest is pending: there is no native host.
+
+## Amendment 1 (2026-12-26): a sandbox from an image keeps `/tmp` on its disk
+
+- **Problem.** The overlay keeps an image's `/tmp` files, but `/tmp` is still its own filesystem. A hard link or an atomic rename between `/tmp` and the rest of the image fails with `EXDEV`, which does not happen under Docker: a Terminal-Bench 2.0 task whose tests link a program into `/tmp` cannot pass. `/tmp` is also limited to half the session's RAM and uses that RAM, while the session's disk is mostly empty.
+- **Decision.** In a sandbox session started from an image or a template (a full-rootfs drive with the session manifest), guest-init mounts nothing on `/tmp`. It is the image's own directory, made sticky and world-writable, because sessions set `TMPDIR=/tmp`. An image where `/tmp` is missing gets the directory; one where it is not a directory keeps the RAM-backed mount.
+- **Unchanged.** Apps, jobs, agent runs and preset sessions keep the RAM-backed `/tmp`.
+- **Consequences.** What such a session writes to `/tmp` counts against its disk, not its RAM, and is slower to write. It survives a filesystem pause. It is in a checkpoint's root filesystem instead of its memory.

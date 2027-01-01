@@ -23,6 +23,16 @@ func (s *PgStore) SaveFunnelReleaseReview(ctx context.Context, environmentID str
 	if err != nil {
 		return err
 	}
+	if review.Kind == api.AnalyticsReviewFunnelDeploymentComparison {
+		err := sqlc.New().InsertFunnelDeploymentComparisonReview(ctx, s.pool, sqlc.InsertFunnelDeploymentComparisonReviewParams{
+			EnvironmentID: uuidToPgtype(environmentID), ID: uuidToPgtype(review.ID), ChangeID: uuidToPgtype(review.ChangeID),
+			ReportName: review.ReportName, CreatedAt: pgTimestamptzUTC(review.CreatedAt), Snapshot: snapshot,
+		})
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
 	if review.Kind == api.AnalyticsReviewFunnelReleaseComparison {
 		err := sqlc.New().InsertFunnelReleaseComparisonReview(ctx, s.pool, sqlc.InsertFunnelReleaseComparisonReviewParams{
 			EnvironmentID: uuidToPgtype(environmentID), ID: uuidToPgtype(review.ID), ReleaseID: uuidToPgtype(review.ReleaseID),
@@ -67,6 +77,7 @@ func (s *PgStore) ListFunnelReleaseReviews(ctx context.Context, environmentID st
 		items = append(items, api.AnalyticsReleaseReviewSummary{
 			ID: uuidString(row.ID), Flag: row.Flag, ConfigVersion: row.ConfigVersion,
 			ReportName: row.ReportName, CreatedAt: row.CreatedAt.Time, Kind: row.Kind, ReleaseID: row.ReleaseID,
+			ChangeID: row.ChangeID, App: row.App,
 		})
 	}
 	return items, nil
@@ -120,7 +131,7 @@ func (m *MemStore) ListFunnelReleaseReviews(_ context.Context, environmentID str
 	bucket := m.funnelReleaseReviews[environmentID]
 	items := make([]api.AnalyticsReleaseReviewSummary, 0, len(bucket))
 	for _, row := range bucket {
-		if includeDeployments || row.summary.Kind != api.AnalyticsReviewFunnelReleaseComparison {
+		if includeDeployments || !row.summary.ComparesDeployments() {
 			items = append(items, row.summary)
 		}
 	}

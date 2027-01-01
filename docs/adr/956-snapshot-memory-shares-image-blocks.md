@@ -56,6 +56,7 @@
     image block (~40 MB for the measured node).
   - Sharing invalidates the memory file's page cache on the host. A restore
     that runs concurrently reads the same bytes from the shared blocks.
+    (Wrong; see the 2026-12-27 amendment.)
   - The parent store and the fetched bytes are unchanged; zstd (ADR-165)
     already compresses the memory blob to ~50 MiB.
   - ext4 hosts and local development cannot share blocks; nothing changes
@@ -164,3 +165,43 @@
     - A node whose memory files are reflink clones of a local parent copy
       sees every page as already shared and shares nothing with peers.
       Production's parent is remote.
+- **Amended 2026-12-27: share on a private clone, never in place.**
+  - **Why.** The first decision claimed that a restore running beside a pass
+    "reads the same bytes from the shared blocks". That is wrong on
+    production's kernel (7.0, XFS). FIDEDUPERANGE drops the memory file's
+    page cache for the range it shares. A reader that maps the file in that
+    moment can see zeros, and a guest that writes to such a page keeps the
+    zeros.
+    - On 2026-12-26, 8 of 765 production restores crashed within 0.5 s, all
+      of them next to a pass on the same deployment.
+    - A stress test on the same kernel generation read zeroed pages with
+      sharing in place, and none when a clone was shared instead.
+  - **Decision.**
+    1. A pass clones the memory file beside it (`FICLONE`), runs both passes
+       on the clone, marks it, and swaps the two names in one step
+       (`RENAME_EXCHANGE`). VMs that have the original open or linked keep
+       it unchanged.
+    2. The swap is undone when the entry was replaced meanwhile, and skipped
+       when it was evicted, so a pass never brings an old entry back.
+    3. A clone shares every block with its original, so the peer pass takes
+       "already shared" from the original's extents before the clone, plus
+       the ranges the image pass shared.
+    4. ADR-633's drive pass (`ShareUnchangedBlocks`) works the same way.
+    5. Only a node cache's own copy is swapped. A local parent's file is the
+       artifact itself, identified by inode elsewhere, so a node with a
+       local parent no longer shares.
+    6. vmmd opens an image and then bind-mounts it by name into the jail, so
+       a swap waits for a bind in progress and a bind for a swap
+       (`storage.HoldSwaps`). Both run in vmmd, and each takes milliseconds.
+       A restore that opened an entry just before a swap copies it, as after
+       any replacement (ADR-425).
+    7. The cache's eviction owner removes clones a crash left when it starts.
+  - **Consequences.**
+    - The original's blocks are freed when the last VM restored from it
+      exits, so the space saved arrives later on a node with running VMs.
+    - A pass reads the clone from disk, because a new inode has no page
+      cache. That read warms the clone for the next restore.
+    - A pass that finds nothing to share marks the original and swaps
+      nothing.
+    - Production ran with `FAAS_SNAPSHOT_MEMORY_SHARING=off` from 2026-12-27
+      until a release with this amendment.

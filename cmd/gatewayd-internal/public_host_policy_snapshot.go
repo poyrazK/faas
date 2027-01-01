@@ -229,7 +229,7 @@ func (r pgRouter) livePublicRoutingDeployments(ctx context.Context, app state.Ap
 	}
 	result := make([]state.Deployment, 0, len(rows))
 	for _, row := range rows {
-		if row.DeletedAt == nil && row.TrafficPercent > 0 {
+		if row.DeletedAt == nil && row.CanaryServes() {
 			result = append(result, row)
 		}
 	}

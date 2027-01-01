@@ -33,6 +33,13 @@ func (h *Handler) RunJobs(ctx context.Context) {
 	if h.JobPipelines && h.JobWorkflowEvents != nil {
 		go h.runWorkflowStages(ctx)
 	}
+	if _, ok := h.Jobs.(pullRequestRunStore); ok && h.JobPullRequest != nil {
+		go h.runPullRequestJobs(ctx, "process sandbox job pull request run", h.ProcessPullRequestRun)
+		go h.runPullRequestJobs(ctx, "process sandbox job schedule", h.ProcessJobSchedule)
+		if h.JobFailureMail != nil {
+			go h.runJobFailureEmails(ctx)
+		}
+	}
 	for range 3 {
 		go h.runJobLoop(ctx, h.Jobs.ClaimSandboxJob, false)
 	}
@@ -267,6 +274,7 @@ func (h *Handler) startJobCommand(ctx context.Context, job *agentstore.SandboxJo
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
 	}
+	env = jobCommandEnv(job, env)
 	guard := pendingRetryBudget(job, timeout)
 	command, timeoutMS, ok := h.nextJobCommand(job, timeout)
 	if !ok {
@@ -346,6 +354,7 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
+	job.Progress.TimedOut = out.TimedOut
 	outcome := jobCommandOutcome(job)
 	now := h.now()
 	if started := job.Progress.AttemptStartedAt; started != nil {
@@ -364,7 +373,7 @@ func (h *Handler) afterJobCommand(ctx context.Context, job *agentstore.SandboxJo
 		// Save the completed step and release the lease before another
 		// dispatch. Only the guest cursors and command receipt start over.
 		job.Progress.Handle = ""
-		job.Progress.ExitCode, job.Progress.ExitCodeObserved, job.Progress.Signal = nil, false, 0
+		job.Progress.ExitCode, job.Progress.ExitCodeObserved, job.Progress.Signal, job.Progress.TimedOut = nil, false, 0, false
 		job.Progress.Logs.StdoutOffset, job.Progress.Logs.StderrOffset = 0, 0
 		job.State = api.SandboxJobReady
 		return

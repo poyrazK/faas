@@ -45,7 +45,7 @@ func cloneSpool(tmp *os.File, r any, key string) (written int64, ok bool) {
 // back to the layer. It is a no-op when either key is not cached locally or
 // the filesystem cannot share blocks.
 func ShareUnchangedBlocks(ctx context.Context, backend StorageBackend, key, baseKey string) (int64, error) {
-	path, ok, err := cachedPath(backend, key)
+	cache, path, ok, err := cachedEntryPath(backend, key)
 	if err != nil || !ok {
 		return 0, err
 	}
@@ -53,14 +53,35 @@ func ShareUnchangedBlocks(ctx context.Context, backend StorageBackend, key, base
 	if err != nil || !ok {
 		return 0, err
 	}
-	shared, err := dedupeFile(ctx, path, basePath)
-	if errors.Is(err, errDedupeUnsupported) {
+	shared, err := shareBlocksOnClone(ctx, cache, path, basePath)
+	if errors.Is(err, errDedupeUnsupported) || errors.Is(err, errShareBusy) || errors.Is(err, os.ErrNotExist) {
 		return shared, nil
 	}
 	if err != nil {
 		return shared, fmt.Errorf("storage: share %q blocks with %q: %w", key, baseKey, err)
 	}
 	return shared, nil
+}
+
+// shareBlocksOnClone shares blocks of cache's entry at path with basePath's on
+// a private clone and swaps the clone in; the entry itself is never changed
+// under a reader. A drive is offered once, so a pass that stops part way still
+// keeps what it shared: the clone's bytes are the drive's at every point.
+func shareBlocksOnClone(ctx context.Context, cache *LocalCacheBackend, path, basePath string) (int64, error) {
+	clone, err := newShareClone(cache, path)
+	if err != nil {
+		return 0, err
+	}
+	defer clone.discard()
+	shared, shareErr := dedupeFile(ctx, clone.path, basePath)
+	if shared == 0 {
+		return 0, shareErr
+	}
+	published, err := clone.publish()
+	if !published {
+		shared = 0
+	}
+	return shared, errors.Join(shareErr, err)
 }
 
 func cachedPath(backend StorageBackend, key string) (string, bool, error) {

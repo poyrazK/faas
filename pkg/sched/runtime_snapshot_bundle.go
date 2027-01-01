@@ -25,7 +25,7 @@ func RuntimeSnapshotBundleDigest(ctx context.Context, backend storage.StorageBac
 		return "", ErrRuntimeSnapshotUnwired
 	}
 	key, err := snapshot.Identity.Key()
-	if err != nil || snapshot.Identity.FormatVersion != 2 || !executionTemplateStorageKey(snapshot.StorageKey) {
+	if err != nil || !bundledRuntimeSnapshotFormat(snapshot.Identity.FormatVersion) || !executionTemplateStorageKey(snapshot.StorageKey) {
 		return "", errors.Join(ErrRuntimeSnapshotCorrupt, err)
 	}
 	if snapshot.MemBytes != int64(snapshot.Identity.MemoryMB)<<20 || snapshot.VMStateBytes <= 0 || snapshot.VMStateBytes > api.ExecutionTemplateVMStateMaxBytes {
@@ -38,7 +38,7 @@ func RuntimeSnapshotBundleDigest(ctx context.Context, backend storage.StorageBac
 	}{
 		{"mem", snap.StorageKey, snapshot.MemBytes, snapshot.MemBytes},
 		{"vmstate", state.SnapshotVMStateKey(snap), snapshot.VMStateBytes, snapshot.VMStateBytes},
-		{"drive", state.SnapshotDriveKey(snap), 0, int64(snapshot.Identity.EphemeralDiskMB) << 20},
+		{"drive", state.SnapshotDriveKey(snap), 0, api.ExecutionDriveBytes(snapshot.Identity.EphemeralDiskMB)},
 		{"backing", state.SnapshotBackingKey(snap), 0, api.ExecutionTemplateBackingMaxBytes},
 	}
 	h := sha256.New()

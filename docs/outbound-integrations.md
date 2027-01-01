@@ -8,9 +8,8 @@ app, requests go to Gregale's outbound relay. The relay adds the credential,
 enforces the route policy and limits, and forwards the call to the provider. The
 key is never visible to your code.
 
-> **Preview.** Outbound integrations are a preview capability on the Hobby, Pro
-> and Scale plans, released per account. Ask support to enable them. Behavior
-> and limits can change before general availability.
+> **Beta.** Outbound integrations are in beta on the Hobby, Pro and Scale
+> plans. Behavior and limits can change before general availability.
 
 ## Create an integration
 

@@ -139,6 +139,7 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	ops, removeDirs, makeDirs := splitDirs(ops)
 	// deleted are the targets this stream deletes: a directory they empty
 	// may become a file, and a file they remove may become a directory.
 	deleted := map[string]bool{}
@@ -197,6 +198,20 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 				return ApplyResult{}, err
 			}
 			cur = entryVersion(e)
+			if e != nil && op.Kind == OpPut && op.Base == Absent && !op.Force {
+				held, err := heldName(root, target)
+				if err != nil {
+					return ApplyResult{}, err
+				}
+				if held != target && !deleted[held] {
+					return ApplyResult{}, applyErr(ApplyCodeInvalid, "%s and %s have names this filesystem cannot hold apart (letter case or accents); rename one", strings.TrimPrefix(held, dir+"/"), op.Path)
+				}
+				if held != target {
+					// A rename to another letter case: the file found here is
+					// the one this stream deletes under its old name.
+					e, cur = nil, Absent
+				}
+			}
 			if e != nil && (e.Type == TypeFile || e.Type == TypeSymlink) && cur != op.Version() {
 				e.Path = op.Path
 				replaced = append(replaced, Replaced{Entry: *e, Now: op.Version()})
@@ -218,6 +233,9 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	// takes its name, and a file is gone before a directory takes its name.
 	for _, deletes := range []bool{true, false} {
 		if !deletes {
+			if err := renameHeldDirs(root, dir, opts.StagingDir, ops, deleted); err != nil {
+				return res, err
+			}
 			for target := range emptied {
 				if err := removeEmptyTree(root, target); err != nil {
 					return res, err
@@ -233,8 +251,26 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 			}
 		}
 	}
+	if err := ApplyDirs(root, dir, removeDirs, makeDirs, mkdirAll); err != nil {
+		return res, err
+	}
 	res.Applied = true
 	return res, nil
+}
+
+// splitDirs takes the directory ops out of a stream's.
+func splitDirs(ops []stagedOp) (files []stagedOp, remove, mk []string) {
+	for _, op := range ops {
+		switch op.Kind {
+		case OpRemoveDir:
+			remove = append(remove, op.Path)
+		case OpMakeDir:
+			mk = append(mk, op.Path)
+		default:
+			files = append(files, op)
+		}
+	}
+	return files, remove, mk
 }
 
 // refusePutsBeneathPuts refuses a stream that writes a path and another
@@ -300,6 +336,101 @@ func caseInsensitive(root *os.Root, dir string) bool {
 	defer func() { _ = root.Remove(probe) }()
 	_, err = root.Lstat(path.Join(dir, "CASE-PROBE"))
 	return err == nil
+}
+
+// heldName is the name the filesystem holds the existing target under, which
+// is another one where letter case or the way an accent is written does not
+// tell names apart (macOS and Windows by default).
+func heldName(root *os.Root, target string) (string, error) {
+	held := "."
+	for _, part := range strings.Split(target, "/") {
+		name, err := heldPart(root, held, part)
+		if err != nil {
+			return "", err
+		}
+		held = path.Join(held, name)
+	}
+	return held, nil
+}
+
+// heldPart is heldName for the entry part of the directory dir.
+func heldPart(root *os.Root, dir, part string) (string, error) {
+	want, err := root.Lstat(path.Join(dir, part))
+	if err != nil {
+		return "", applyErr(ApplyCodeFilesystem, "read %s: %v", path.Join(dir, part), err)
+	}
+	entries, err := fs.ReadDir(root.FS(), dir)
+	if err != nil {
+		return "", applyErr(ApplyCodeFilesystem, "read %s: %v", dir, err)
+	}
+	// Two entries can be one file (hard links), so the name must be alike
+	// too. Another way to write an accent has no ASCII form.
+	name := part // when it is gone since, the commit finds out
+	for _, e := range entries {
+		if e.Name() == part {
+			return part, nil
+		}
+		alike := strings.EqualFold(e.Name(), part)
+		if e.IsDir() != want.IsDir() || !alike && (isASCII(part) || isASCII(e.Name()) || name != part) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && os.SameFile(info, want) {
+			name = e.Name()
+			if alike {
+				return name, nil
+			}
+		}
+	}
+	return name, nil
+}
+
+// renameHeldDirs gives a directory whose files the stream moves to the same
+// name in another letter case that name. The deletes leave it when it also
+// holds files a sync skips, and the puts would land in it under its old name,
+// which the next sync would take for a rename back.
+func renameHeldDirs(root *os.Root, dir, staging string, ops []stagedOp, deleted map[string]bool) error {
+	left := map[string]bool{}
+	for p := range deleted {
+		for p = path.Dir(p); p != "." && p != "/" && !left[p]; p = path.Dir(p) {
+			left[p] = true
+		}
+	}
+	if len(left) == 0 || !caseInsensitive(root, staging) {
+		return nil
+	}
+	was := map[string]string{} // the name each directory seen had
+	for _, op := range ops {
+		if op.Kind != OpPut || !strings.Contains(op.Path, "/") {
+			continue
+		}
+		at, old := dir, dir
+		for _, part := range strings.Split(path.Dir(op.Path), "/") {
+			next := path.Join(at, part)
+			if o, seen := was[next]; seen {
+				at, old = next, o
+				continue
+			}
+			if info, err := root.Lstat(next); err != nil || !info.IsDir() {
+				break
+			}
+			held, err := heldPart(root, at, part)
+			if err != nil {
+				return err
+			}
+			old = path.Join(old, held)
+			if held != part && left[old] {
+				if err := root.Rename(path.Join(at, held), next); err != nil {
+					return applyErr(ApplyCodeFilesystem, "rename %s: %v", path.Join(at, held), err)
+				}
+			}
+			was[next], at = old, next
+		}
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r > 127 }) < 0
 }
 
 // removeEmptyTree removes a directory the deletes emptied of files,
@@ -402,10 +533,14 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		if opts.ConfineLinks && op.Type == TypeSymlink && !linkStaysInside(op.Path, op.Target) {
 			return nil, applyErr(ApplyCodeOutside, "%s links to %q, outside the synced directory", op.Path, op.Target)
 		}
-		if seen[op.Path] {
+		key := op.Path
+		if op.isDir() {
+			key += "/" // a file deleted, then a directory made in its place
+		}
+		if seen[key] {
 			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", op.Path)
 		}
-		seen[op.Path] = true
+		seen[key] = true
 		if opts.Reserved != "" && (op.Path == opts.Reserved || strings.HasPrefix(op.Path, opts.Reserved+"/")) {
 			return nil, applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", op.Path)
 		}

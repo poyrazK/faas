@@ -12,6 +12,8 @@
 //   GET  /sse         three server-sent events, then closes
 //   GET  /egress      tries a fixed set of outbound connections (never a
 //                     caller-chosen target) and reports which connected
+//   GET  /sandbox?session=ID  connects to a sandbox session that lets this
+//                     app in, at ID.sandbox.internal:8080, and reports it
 //   GET  /entropy     16 fresh random bytes and the guest clock, to prove
 //                     restored instances reseed their RNG and step the clock
 //   GET  /ready       readiness for a gregale.yaml health override
@@ -26,6 +28,8 @@
 //   GET  /outbound?integration=ID&route=echo|denied  calls a managed outbound
 //                     integration through GREGALE_OUTBOUND_URL on a fixed path
 //                     (never a caller-chosen target) and reports the answer
+//   *    /forwarded/* a sandbox forward rule's endpoint: answers the method, the
+//                     body and the Gregale-* headers it received
 //   GET  /source-ip   the public IPv4 its outbound traffic leaves from, as a
 //                     fixed what-is-my-IP service reports it
 //   POST /v1/chat/completions  OpenAI-compatible provider stand-in for the AI
@@ -37,7 +41,9 @@
 //                     text as JSON instead; a model comparison's judge prompt
 //                     is answered {"winner":"tie"}). Model gpt-e2e-worse
 //                     answers "worse pong", which the judge calls the loser,
-//                     and model gpt-e2e-down answers 500
+//                     and model gpt-e2e-down answers 500. It also reports the
+//                     e2e-context-* markers in the messages it received and
+//                     the role of each one's message
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -53,12 +59,19 @@
 //                     (set by gregale add ai), on a fixed request, and
 //                     reports the status, the answer and the gateway's
 //                     headers; customer names the platform tenant the call
-//                     serves in X-Gregale-AI-Customer
+//                     serves in X-Gregale-AI-Customer; context and run name
+//                     an agent context package (X-Gregale-Agent-Context) and
+//                     a context run (X-Gregale-Context-Run); mission tags
+//                     the call with an agent mission. model=NAME calls
+//                     another model; case=stream reads a streamed answer and
+//                     case=store sends a field Gregale models refuse
 //   GET  /ai-rollout?rollout=ID&op=enroll&count=N  enrolls N new tasks (1-50)
 //                     in one of this app's own task canaries through the
 //                     helper at GREGALE_OUTBOUND_URL and reports how many
 //                     landed in each arm, with the control and candidate
-//                     assignments and one unmeasured one
+//                     assignments and one unmeasured one; &finish=1 also
+//                     makes each measured task's call and reports it
+//                     completed, answering how many finished
 //   GET  /ai-rollout?rollout=ID&op=call&task=ID  makes the task's AI call
 //                     through the canary's prompt on the task's route
 //   GET  /ai-rollout?rollout=ID&op=outcome&task=ID&event=ID&status=completed|failed
@@ -326,6 +339,15 @@ function chatContent(body) {
   return JSON.stringify({ title, heading, text: first });
 }
 
+// contextMarkers lists the e2e-context-* markers in a request's messages as
+// "<role>:<marker>", so a journey can tell which agent context files the
+// gateway added.
+function contextMarkers(messages) {
+  if (!Array.isArray(messages)) return [];
+  return messages.flatMap((m) =>
+    (JSON.stringify(m?.content ?? "").match(/e2e-context-[a-z0-9-]+/g) || []).map((marker) => `${m.role}:${marker}`));
+}
+
 function fakeChatCompletion(req, res) {
   let raw = "";
   let truncated = false;
@@ -360,6 +382,7 @@ function fakeChatCompletion(req, res) {
       e2e: {
         output_ceiling: ceiling,
         authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
+        context_markers: contextMarkers(body.messages),
       },
     });
   });
@@ -396,7 +419,7 @@ async function rolloutHelper(method, rollout, task, suffix, body) {
 // arms they landed in. Nine in ten tasks stay outside a canary ("normal"),
 // so a journey asks for a batch and uses the measured ones; normal is the
 // batch's last unmeasured assignment.
-async function enrollRollout(rollout, count) {
+async function enrollRollout(rollout, count, finish) {
   const out = { configured: true, enrolled: 0, arms: {}, measured: [] };
   for (let i = 0; i < count; i++) {
     const r = await rolloutHelper("PUT", rollout, randomUUID(), "");
@@ -415,20 +438,42 @@ async function enrollRollout(rollout, count) {
       out.normal = r.body;
     }
   }
+  if (finish) {
+    const done = await Promise.all(out.measured.map((a) => finishTask(rollout, a.task_id)));
+    out.finished = done.filter((r) => r.status === 204).length;
+    out.failure ??= done.find((r) => r.status !== 204);
+  }
   return out;
+}
+
+// finishTask makes a task's call and reports it completed with good quality;
+// it answers with the step that failed, or the outcome's 204.
+async function finishTask(rollout, task) {
+  const call = await rolloutHelper("POST", rollout, task, "/call", {});
+  if (call.status !== 200) return call;
+  return rolloutHelper("PUT", rollout, task, "/outcome", { event_id: randomUUID(), status: "completed", quality_passed: true });
 }
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens, customer) {
+async function callAI(maxTokens, customer, context, run, model, variant, mission) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
   }
-  const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
+  const request = { model: model || "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  if (variant === "sql") request.messages[0].content = "tidy up db/orders.sql";
+  if (variant === "store") request.store = true;
+  if (variant === "stream") {
+    request.stream = true;
+    request.stream_options = { include_usage: true };
+  }
   const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
   if (customer) headers["x-gregale-ai-customer"] = customer;
+  if (context) headers["x-gregale-agent-context"] = context;
+  if (run) headers["x-gregale-context-run"] = run;
+  if (mission) headers["x-gregale-ai-tags"] = `mission=${mission}`;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
@@ -436,18 +481,23 @@ async function callAI(maxTokens, customer) {
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30000),
     });
-    const text = (await r.text()).slice(0, 4096);
+    const full = await r.text();
+    const text = full.slice(0, 4096);
     let body = text;
     try {
       body = JSON.parse(text);
     } catch {}
     return {
       configured: true,
+      stream_done: variant === "stream" ? /^data: \[DONE\]\s*$/m.test(full) : undefined,
       status: r.status,
       body,
       output_capped: r.headers.get("x-gregale-ai-output-capped"),
+      context: r.headers.get("x-gregale-agent-context"),
       rejection: r.headers.get("x-gregale-outbound-rejection"),
       retry_after: r.headers.get("retry-after"),
+      content_type: r.headers.get("content-type"),
+      header_names: [...r.headers.keys()],
     };
   } catch (err) {
     return { configured: true, error: String(err) };
@@ -476,6 +526,16 @@ const server = http.createServer((req, res) => {
       path: url.pathname,
       authorization_sha256: auth ? createHash("sha256").update(auth).digest("hex") : null,
     });
+  }
+  if (url.pathname === "/forwarded" || url.pathname.startsWith("/forwarded/")) {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => json(res, 200, {
+      forwarded: Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("gregale-"))),
+      method: req.method,
+      body: body.slice(0, 200),
+    }));
+    return;
   }
   switch (url.pathname) {
     case "/":
@@ -528,12 +588,22 @@ const server = http.createServer((req, res) => {
       }
       return json(res, 200, { retained_mb: retainedMB(), vm_mb: vmMB(), version });
     }
-    case "/release":
+    case "/release": {
       retained = [];
-      collect();
       // buffers_mb is what the engine still holds, so a journey can tell
-      // freed memory from memory only dropped.
-      return json(res, 200, { retained_mb: 0, buffers_mb: Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024)), vm_mb: vmMB(), version });
+      // freed memory from memory only dropped. The engine can free a block
+      // shortly after a collection, so wait up to 2 s for it.
+      const deadline = Date.now() + 2000;
+      const answer = () => {
+        collect();
+        const held = Math.round(process.memoryUsage().arrayBuffers / (1024 * 1024));
+        if (held > 8 && Date.now() < deadline) {
+          return setTimeout(answer, 50);
+        }
+        json(res, 200, { retained_mb: 0, buffers_mb: held, vm_mb: vmMB(), version });
+      };
+      return answer();
+    }
     case "/status": {
       // Answers with the requested status, so a release can fail its
       // requests while its health check passes (automatic 5xx rollback).
@@ -548,6 +618,13 @@ const server = http.createServer((req, res) => {
         return json(res, 503, { ok: false, version });
       }
       return json(res, 200, { ok: true });
+    case "/gate-check":
+      // A "gatefail" release refuses this route and nothing else, so only a
+      // release gate can tell it from a good one (TestReleaseControls).
+      if (version.startsWith("gatefail")) {
+        return json(res, 422, { error: "refused", version });
+      }
+      return json(res, 200, { ok: true, version });
     case "/env": {
       const key = url.searchParams.get("key") || "";
       if (!/^E2E_[A-Z0-9_]{1,40}$/.test(key)) {
@@ -595,6 +672,18 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
+    case "/sandbox": {
+      // Only a sandbox session's own private name, on the journey's port.
+      const session = url.searchParams.get("session") || "";
+      if (!uuidPattern.test(session)) return json(res, 400, { error: "session must be a UUID" });
+      const call = http.get({ host: `${session}.sandbox.internal`, port: 8080, path: "/", timeout: 15000 }, (answer) => {
+        let body = "";
+        answer.on("data", (c) => (body += c)).on("end", () => json(res, 200, { connected: true, body: body.slice(0, 200) }));
+      });
+      call.once("timeout", () => call.destroy(new Error("timeout")));
+      call.once("error", (err) => json(res, 200, { connected: false, error: err.code || err.message }));
+      return;
+    }
     case "/outbound": {
       const integration = url.searchParams.get("integration") || "";
       const route = url.searchParams.get("route") || "";
@@ -620,7 +709,7 @@ const server = http.createServer((req, res) => {
         if (!(Number.isInteger(count) && count >= 1 && count <= 50)) {
           return json(res, 400, { error: "count must be 1 to 50" });
         }
-        enrollRollout(rollout, count).then((out) => json(res, 200, out));
+        enrollRollout(rollout, count, q.get("finish") === "1").then((out) => json(res, 200, out));
         return;
       }
       if (op === "call") {
@@ -644,7 +733,16 @@ const server = http.createServer((req, res) => {
         return json(res, 400, { error: "max_tokens must be a positive integer" });
       }
       const customer = url.searchParams.get("customer");
-      callAI(maxTokens, customer).then((out) => json(res, 200, out));
+      const model = url.searchParams.get("model") || "";
+      if (model && !/^[a-z0-9][a-z0-9._\/-]{0,127}$/.test(model)) {
+        return json(res, 400, { error: "model must be a model name" });
+      }
+      const mission = url.searchParams.get("mission") || "";
+      if (mission && !uuidPattern.test(mission)) {
+        return json(res, 400, { error: "mission must be a UUID" });
+      }
+      callAI(maxTokens, customer, url.searchParams.get("context"), url.searchParams.get("run"), model, url.searchParams.get("case"), mission)
+        .then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":

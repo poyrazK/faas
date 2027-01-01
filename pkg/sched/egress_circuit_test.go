@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,11 +17,14 @@ import (
 // fakeApplier records every whole-set push. `pushes` is the sequence of
 // desired sets, which is what the production RPC actually receives.
 type fakeApplier struct {
+	mu     sync.Mutex // the loop pushes apps in parallel
 	pushes [][]netns.EgressCircuitTarget
 	err    error
 }
 
 func (f *fakeApplier) ApplyEgressCircuits(_ context.Context, _ string, targets []netns.EgressCircuitTarget) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}

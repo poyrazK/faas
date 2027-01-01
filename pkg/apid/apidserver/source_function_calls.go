@@ -55,3 +55,11 @@ func nonEmptySchema(raw json.RawMessage) json.RawMessage {
 	}
 	return append(json.RawMessage(nil), raw...)
 }
+
+// nonEmptyFunctionImage stores an empty image as nil, so {} clears the field.
+func nonEmptyFunctionImage(image *api.FunctionImage) *api.FunctionImage {
+	if image.IsZero() {
+		return nil
+	}
+	return image
+}

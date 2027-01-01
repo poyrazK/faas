@@ -2,13 +2,17 @@ package outbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agenttrace"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/publicdest"
 )
@@ -134,5 +138,54 @@ func TestWebFetchDialerRefusesNonPublic(t *testing.T) {
 	}
 	if got := webFetchFailure(publicdest.ErrUnsafe); !strings.Contains(got, "not a public") {
 		t.Errorf("failure text %q", got)
+	}
+}
+
+// adr: 20261222121500 — amendment 6: a request to the account's own app joins
+// the run's trace, and no other site ever gets the header, redirects included.
+func TestWebFetchTracesOnlyOwnApps(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]string{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got[r.Host] = r.Header.Get("Traceparent")
+		mu.Unlock()
+		if to := r.URL.Query().Get("to"); to != "" {
+			http.Redirect(w, r, to, http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	const run = "7f9c2ba4-0000-4000-8000-000000000001"
+	want := "00-7f9c2ba4000040008000000000000001-" + agenttrace.CallSpanID(run, "c1") + "-01"
+	w := webFetchTo(srv)
+	w.OwnHost = func(_ context.Context, account, host string) (bool, error) {
+		if host == "down.test" {
+			return true, errors.New("no database")
+		}
+		return account == "acct" && host == "own.test", nil
+	}
+	for _, tc := range []struct {
+		name, url, account string
+		want               map[string]string
+	}{
+		{"own", "http://own.test/", "acct", map[string]string{"own.test": want}},
+		{"other site", "http://other.test/", "acct", map[string]string{"other.test": ""}},
+		{"another account", "http://own.test/", "someone", map[string]string{"own.test": ""}},
+		{"own to other", "http://own.test/?to=http://other.test/", "acct", map[string]string{"own.test": want, "other.test": ""}},
+		{"other to own", "http://other.test/?to=http://own.test/", "acct", map[string]string{"own.test": want, "other.test": ""}},
+		{"unknown owner", "http://down.test/", "acct", map[string]string{"down.test": ""}},
+	} {
+		clear(got)
+		args, _ := json.Marshal(map[string]string{"url": tc.url})
+		if text, isErr, err := w.Call(withToolCall(t.Context(), "c1"), AgentRunIdentity{AccountID: tc.account, RunID: run}, args); isErr || err != nil {
+			t.Fatalf("%s: %q %v", tc.name, text, err)
+		}
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s: sent %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

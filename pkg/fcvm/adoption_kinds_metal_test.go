@@ -22,6 +22,8 @@ package fcvm
 //     "adoption across a vmmd restart", step 2) is adopted running: the
 //     successor lists it with its owner's state and the file the session
 //     wrote before the restart is still there.
+//   - An app with open upstream circuits (adoption_circuit_metal_test.go):
+//     adopted running, and only the circuits still open keep rejecting.
 //   - A job whose command exits while no vmmd runs: both vmmds are one
 //     Type=notify unit with an fd store, restarted by Restart=on-failure, as
 //     faas-vmmd.service is. The exit frame waits in the stored listener's
@@ -57,6 +59,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 const (
@@ -74,6 +77,7 @@ const (
 	// and the file content it writes before the restart.
 	adoptionSandboxID     = "sbx-adopt"
 	adoptionSandboxMarker = "written-before-the-restart"
+	adoptionVolumeNote    = "stored-in-a-volume"
 	adoptionSandboxState  = `{"owner":"metal"}`
 )
 
@@ -108,6 +112,15 @@ func TestMetalAdoptionKinds(t *testing.T) {
 		res := runAdoptionKind(t, "admitted-measured")
 		if res["adopted"] != true || res["held"] != true || res["captured"] != true || res["published"] != true || (res["destroyed"] != true && res["torn_down"] != true) {
 			t.Fatalf("measured admitted guest: %v", res)
+		}
+	})
+	// adr: 20261228093500 §3 — the successor counts the VM as a reader of its
+	// volume copy, so the copy is not evicted under it.
+	t.Run("app reading a volume adopted running", func(t *testing.T) {
+		res := runAdoptionKind(t, "app-volume")
+		if res["adopted"] != true || res["readers"] != float64(1) || res["note"] != adoptionVolumeNote || res["destroyed"] != true ||
+			res["readers_after"] != float64(0) || res["copy_kept"] != true {
+			t.Fatalf("app with a volume: %v", res)
 		}
 	})
 	t.Run("sandbox session adopted running", func(t *testing.T) {
@@ -161,6 +174,20 @@ func TestMetalAdoptionKinds(t *testing.T) {
 			t.Fatalf("the gateway saw %q, want one connection from the adopted session's %s", got, ip)
 		}
 	})
+	// adr: 20261224110000 — nothing reaches a lost session again, and one with
+	// a volume must not go on writing to it.
+	for _, kind := range []string{"lost-sandbox", "lost-sandbox-registries"} {
+		t.Run(kind+" is ended without adoption", func(t *testing.T) {
+			if os.Getenv("FAAS_TEST_AGENT_RUN_BASE") == "" {
+				t.Skip("set FAAS_TEST_AGENT_RUN_BASE")
+			}
+			res := runAdoptionKind(t, kind)
+			if res["ended"] != true || res["left"] != nil || res["next_restart_retired"] != true {
+				t.Fatalf("lost sandbox session: %v", res)
+			}
+		})
+	}
+	testAdoptionCircuitKinds(t)
 	t.Run("job exit sent while no vmmd runs", func(t *testing.T) {
 		res := runAdoptionJobUnit(t)
 		if res["adopted"] != true || res["listener_stored"] != true || res["exit_code"] != float64(adoptionJobExitCode) ||
@@ -176,6 +203,9 @@ func runAdoptionKind(t *testing.T, kind string) map[string]any {
 	t.Helper()
 	dir := adoptionKindDir(t)
 	instance, node := uuid.NewString(), uuid.NewString()
+	if strings.HasPrefix(kind, "lost-") {
+		instance = "sandbox-" + instance // sched.SandboxInstanceID
+	}
 	bootUnit, _ := runAdoptionExperimentUnit(t, dir, "boot-kind", instance, false, adoptionKindEnv+"="+kind, adoptionNodeEnv+"="+node)
 	guest := waitAdoptionKindGuest(t, dir, bootUnit)
 	pidfd := watchAdoptionKindGuest(t, guest)
@@ -285,7 +315,7 @@ func adoptionKindManager(t *testing.T, ctx context.Context, dir string, fresh bo
 		t.Fatal(err)
 	}
 	m.vmm.(*JailerVMM).WithFileConsole().WithJobExitSink(m.RecordJobExit)
-	if fresh {
+	if fresh && !strings.HasPrefix(os.Getenv(adoptionKindEnv), "lost-") {
 		if err := m.EnableAdoptionRecords(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -310,10 +340,16 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 		inst, err = bootAdmittedWarm(t, ctx, m, dir, instance, base, layer)
 	case "admitted-measured":
 		inst, err = bootAdmittedMeasured(t, ctx, m, dir, instance, base, layer)
+	case "circuit-open", "circuit-one-closed", "circuit-closed", "circuit-unreadable", "circuit-breaker-off":
+		inst, err = bootOpenCircuits(ctx, m, instance, base, layer)
 	case "sandbox":
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
 	case "sandbox-registries":
 		inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
+	case "lost-sandbox":
+		inst, err = bootSandbox(t, ctx, m, instance, api.SandboxNetworkNone)
+	case "lost-sandbox-registries":
+		inst, err = bootSandbox(t, ctx, m, instance, api.SandboxNetworkRegistries)
 	case "sandbox-agent-tunnel":
 		adoptionKindAgentEgress(t, m, dir)
 		if inst, err = bootAdoptableSandbox(t, ctx, m, instance, api.SandboxNetworkWeb); err == nil {
@@ -329,6 +365,8 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 			Instance: instance, AccountID: "acct-adopt", AppID: "app-adopt", DeploymentID: "dep-adopt",
 			BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 256, CPUMillicores: 1000, Plan: api.PlanPro,
 		}})
+	case "app-volume":
+		inst, err = bootAppVolume(t, ctx, m, dir, instance, base, layer)
 	default:
 		t.Fatalf("unknown kind %q", kind)
 	}
@@ -343,9 +381,7 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 // file and marks it adoptable, as its owner does once no task runs in it.
 func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
 	m.WithSandboxAdoption(true)
-	inst, err := m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
-		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
-		CPUMillicores: 1000, Network: network})
+	inst, err := bootSandbox(t, ctx, m, instance, network)
 	if err != nil {
 		return nil, err
 	}
@@ -356,6 +392,12 @@ func bootAdoptableSandbox(t *testing.T, ctx context.Context, m *Manager, instanc
 		return nil, fmt.Errorf("mark adoptable: %v %v", ok, err)
 	}
 	return inst, nil
+}
+
+func bootSandbox(t *testing.T, ctx context.Context, m *Manager, instance, network string) (*Instance, error) {
+	return m.WakeSandbox(ctx, SandboxWakeRequest{Instance: instance, SandboxID: adoptionSandboxID, AccountID: "acct-adopt",
+		Plan: api.PlanPro, BaseKey: os.Getenv("FAAS_TEST_AGENT_RUN_BASE"), LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
+		CPUMillicores: 1000, Network: network})
 }
 
 // bootWarmSpare primes a snapshot from a cold boot, parks it and restores
@@ -380,6 +422,34 @@ func bootWarmSpare(ctx context.Context, m *Manager, dir, instance, base, layer s
 	return m.Wake(ctx, WakeRequest{Instance: instance, Plan: api.PlanPro, BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 256, Snapshot: snap, KeepPaused: true})
 }
 
+// adoptionVolumeReads gives m the store and the volume copies both vmmds of
+// the scenario share, as a node keeps them across a restart.
+func adoptionVolumeReads(t *testing.T, m *Manager, dir string) *VolumeReadCache {
+	t.Helper()
+	store, err := storage.NewLocalStorageBackend(filepath.Join(dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.WithStorage(store)
+	reads := NewVolumeReadCache(filepath.Join(dir, "volume-reads"), 8<<30, NewSandboxVolumes(filepath.Join(dir, "volumes")))
+	reads.disk = roomyDisk
+	m.WithVolumeReads(reads)
+	return reads
+}
+
+// bootAppVolume starts an app that reads a stored version of a volume.
+func bootAppVolume(t *testing.T, ctx context.Context, m *Manager, dir, instance, base, layer string) (*Instance, error) {
+	t.Helper()
+	adoptionVolumeReads(t, m, dir)
+	account, volume, version := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	storeAppVolumeVersion(t, m.storage, dir, account, volume, version, adoptionVolumeNote)
+	if err := m.storage.Put(ctx, wire.ScanKeyForBaseKey(base), strings.NewReader(`{"image":"metal-app-volume","findings":{"CRITICAL":0}}`)); err != nil {
+		return nil, err
+	}
+	return m.Wake(ctx, WakeRequest{Instance: instance, AccountID: account, Plan: api.PlanPro, BaseKey: base, LayerKey: layer,
+		VcpuCount: 1, MemSizeMiB: 256, ReadVolumes: []ReadVolume{{VolumeID: volume, VersionID: version, MountPath: "/models"}}})
+}
+
 // adoptionKindAdoptRole is the successor for one kind.
 func adoptionKindAdoptRole(t *testing.T, dir string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -390,6 +460,10 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	m, journal := adoptionKindManager(t, ctx, dir, false)
 	m.WithRuntimeAdmissionNodeID(os.Getenv(adoptionNodeEnv)).WithAdoptAdmittedRuntimes(true)
 	kind := os.Getenv(adoptionKindEnv)
+	if strings.HasPrefix(kind, "lost-") {
+		endLostSandbox(ctx, m, journal, dir, g, res)
+		return
+	}
 	if strings.HasPrefix(kind, "sandbox") {
 		m.WithSandboxAdoption(true)
 	}
@@ -397,8 +471,20 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 		// As cmd/vmmd does: the gateway is on before adoption.
 		adoptionKindAgentEgress(t, m, dir)
 	}
+	var reads *VolumeReadCache
+	if kind == "app-volume" {
+		reads = adoptionVolumeReads(t, m, dir)
+	}
+	circuits := strings.HasPrefix(kind, adoptionCircuitPrefix)
+	if circuits {
+		adoptionCircuitSuccessor(ctx, m, kind, g, res)
+	}
 	rep, ok := adoptSurvivors(ctx, m, res)
 	if !ok {
+		return
+	}
+	if circuits {
+		checkAdoptedCircuits(ctx, m, g, rep, res)
 		return
 	}
 	switch kind {
@@ -435,6 +521,23 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 			return
 		}
 		res["destroyed"] = true
+	case "app-volume":
+		res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
+		res["readers"] = len(reads.readers)
+		m.mu.Lock()
+		inst := m.live[g.Instance]
+		m.mu.Unlock()
+		if inst != nil {
+			res["note"] = appVolumeNote(t, inst, "/models/note.txt")
+		}
+		if err := m.Destroy(ctx, g.Instance); err != nil {
+			res["destroy_error"] = err.Error()
+			return
+		}
+		res["destroyed"] = true
+		res["readers_after"] = len(reads.readers)
+		copies, err := reads.copies()
+		res["copy_kept"] = err == nil && len(copies) == 1
 	case "apptask":
 		res["killed"] = rep.Killed == 1 && rep.Adopted == 0
 		res["live"] = m.LiveCount()
@@ -449,6 +552,56 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 		}
 	default:
 		res["error"] = "unknown kind " + kind
+	}
+}
+
+// endLostSandbox is the successor without adoption: it ends the session, and
+// the restart after it, a second journal reader, retires the record.
+func endLostSandbox(ctx context.Context, m *Manager, journal *ResourceJournal, dir string, g adoptionExperimentGuest, res map[string]any) {
+	jails := m.vmm.(*JailerVMM).JailRoot()
+	if _, err := m.RecoverRestartQuarantine(ctx, jails); err != nil {
+		res["error"] = "inventory: " + err.Error()
+		return
+	}
+	record, ok, err := journal.lookup(g.Instance)
+	if err != nil || !ok {
+		res["error"] = fmt.Sprintf("record: %v %v", ok, err)
+		return
+	}
+	ended, err := m.EndLostGuests(ctx)
+	if err != nil {
+		res["error"] = "end: " + err.Error()
+	}
+	res["ended"] = len(ended) == 1 && ended[0] == g.Instance
+	paths := []string{g.Scope, filepath.Dir(g.JailRoot)}
+	for _, a := range record.Assets {
+		if a.Kind != "bind" { // Its path is in the jail.
+			paths = append(paths, a.Path)
+		}
+	}
+	for _, path := range paths {
+		if present, err := restartPathPresent(path); err != nil || present {
+			res["left"] = fmt.Sprintf("%v %s: %v", res["left"], path, err)
+		}
+	}
+	if err := journal.Close(); err != nil {
+		res["error"] = "close journal: " + err.Error()
+		return
+	}
+	next, err := OpenResourceJournal(filepath.Join(dir, "journal"))
+	if err != nil {
+		res["error"] = "reopen journal: " + err.Error()
+		return
+	}
+	inv, err := scanRestartInventory(ctx, restartInventoryOptions{procRoot: "/proc", netRoot: "/sys/class/net", netnsRoot: "/run/netns", jailRoot: jails})
+	if err != nil {
+		res["error"] = "next inventory: " + err.Error()
+		return
+	}
+	retired, skipped, err := inv.reclaimRestartDead(ctx, next, restartInventoryOptions{procRoot: "/proc", netRoot: "/sys/class/net", netnsRoot: "/run/netns", jailRoot: jails})
+	res["next_restart_retired"] = retired == 1
+	if err != nil || skipped != nil {
+		res["error"] = fmt.Sprintf("next restart: %v, skipped: %v", err, skipped)
 	}
 }
 
@@ -855,7 +1008,7 @@ type fileProxy struct {
 }
 
 func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
-	_ netip.Addr) error {
+	_ netip.Addr, _ bool) error {
 	return p.append(fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
 }
 

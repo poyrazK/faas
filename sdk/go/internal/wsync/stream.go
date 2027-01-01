@@ -13,7 +13,9 @@ package wsync
 //	GREGALE.sync.hash  a put file's content SHA-256, which the receiver checks
 //
 // A put file is a regular entry with its bytes and mode, a put link a
-// symlink entry, and a delete a zero-length regular entry.
+// symlink entry, and a delete a zero-length regular entry. "mkdir" and
+// "rmdir", for a receiver that lists directories (TypeDir), are directory
+// entries without a base.
 
 import (
 	"archive/tar"
@@ -61,6 +63,10 @@ func WriteStream(w io.Writer, root *os.Root, ops []Op, force bool) error {
 func writeOp(tw *tar.Writer, root *os.Root, name string, op Op, force bool) error {
 	hdr := &tar.Header{Name: op.Path, Format: tar.FormatPAX, PAXRecords: map[string]string{paxOp: op.Kind},
 		Typeflag: tar.TypeReg, Mode: 0o644}
+	if op.isDir() {
+		hdr.Typeflag, hdr.Mode = tar.TypeDir, 0o755
+		return tw.WriteHeader(hdr)
+	}
 	if !force {
 		hdr.PAXRecords[paxBase] = op.Base
 	}
@@ -135,8 +141,15 @@ type StreamOp struct {
 	Chunks []ChunkRef
 }
 
-// Version is the version the op leaves at its path.
+func (op Op) isDir() bool       { return op.Kind == OpMakeDir || op.Kind == OpRemoveDir }
+func (op StreamOp) isDir() bool { return Op{Kind: op.Kind}.isDir() }
+
+// Version is the version the op leaves at its path; a directory op leaves
+// one that no entry has.
 func (op StreamOp) Version() string {
+	if op.isDir() {
+		return op.Kind
+	}
 	if op.Kind == OpDelete {
 		return Absent
 	}
@@ -210,6 +223,9 @@ func parseStreamOp(hdr *tar.Header) (StreamOp, error) {
 		return StreamOp{}, fmt.Errorf("%w: %s", ErrBadStream, fmt.Sprintf(format, args...))
 	}
 	name := strings.TrimPrefix(hdr.Name, "./")
+	if hdr.Typeflag == tar.TypeDir {
+		name = strings.TrimSuffix(name, "/")
+	}
 	if !ValidPath(name) {
 		return bad("entry %q leaves the sync root", hdr.Name)
 	}
@@ -220,6 +236,11 @@ func parseStreamOp(hdr *tar.Header) (StreamOp, error) {
 		return bad("%s: base %q is not a version", name, base)
 	}
 	switch op.Kind {
+	case OpMakeDir, OpRemoveDir:
+		if hdr.Typeflag != tar.TypeDir || hasBase {
+			return bad("%s: %s names a directory, without a base", name, op.Kind)
+		}
+		op.Force = false // it never expects a version
 	case OpDelete:
 		if hdr.Typeflag != tar.TypeReg || hdr.Size != 0 {
 			return bad("%s: a delete carries no contents", name)

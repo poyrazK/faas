@@ -2,12 +2,14 @@ package sched
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -31,6 +33,7 @@ const workflowAgentDeliveryBatch = 50
 type WorkflowAgents interface {
 	AdmitRun(ctx context.Context, a agentstore.Admission) (agentstore.Run, bool, error)
 	UndeliveredWorkflowRunEnds(ctx context.Context, limit int) ([]agentstore.WorkflowRunEnd, error)
+	WorkflowRunFansOut(ctx context.Context, event string) (bool, error)
 }
 
 // WithAgents lets the orchestrator run agent steps. Without it an agent step
@@ -44,7 +47,8 @@ func (o *WorkflowOrchestrator) WithAgents(agents WorkflowAgents) *WorkflowOrches
 // step. A definition that does not decode has none; initAndAdvanceRun fails
 // the run for it.
 func workflowRunHasAgentSteps(run *state.WorkflowRun) bool {
-	if !bytes.Contains(run.DefinitionSnapshot, []byte(`"agent"`)) && !bytes.Contains(run.DefinitionSnapshot, []byte(`"sandbox"`)) {
+	if !bytes.Contains(run.DefinitionSnapshot, []byte(`"agent"`)) && !bytes.Contains(run.DefinitionSnapshot, []byte(`"sandbox"`)) &&
+		!bytes.Contains(run.DefinitionSnapshot, []byte(`"team"`)) {
 		return false
 	}
 	var spec api.WorkflowSpec
@@ -65,7 +69,10 @@ func (o *WorkflowOrchestrator) executeAgentStep(ctx context.Context, run *state.
 			return o.failWorkflowStepBeforeStart(ctx, run, step, spec, nil, message)
 		}
 	}
-	timeout := api.WorkflowAgentStepTimeout(spec)
+	timeout, err := o.agentStepWait(ctx, spec, event)
+	if err != nil {
+		return false, err
+	}
 	evt, deadline, err := o.store.ParkWorkflowEvent(ctx, run.ID, step.StepName, event, timeout)
 	if err != nil {
 		return false, err
@@ -84,6 +91,23 @@ func (o *WorkflowOrchestrator) executeAgentStep(ctx context.Context, run *state.
 		return false, nil
 	}
 	return o.finishAgentStep(ctx, run, step, spec, evt.Payload)
+}
+
+// agentStepWait is how long a step waits for its admitted run. Without a
+// timeout of its own, a step whose run fans out waits longer: the candidates,
+// their tests and the judge run one after the other (ADR-20261224162000).
+func (o *WorkflowOrchestrator) agentStepWait(ctx context.Context, spec api.WorkflowStepSpec, event string) (time.Duration, error) {
+	if spec.Timeout > 0 {
+		return spec.Timeout, nil
+	}
+	fansOut, err := o.agents.WorkflowRunFansOut(ctx, event)
+	if err != nil {
+		return 0, err
+	}
+	if fansOut {
+		return api.WorkflowAgentFanoutStepDefaultTimeout, nil
+	}
+	return api.WorkflowAgentStepTimeout(spec), nil
 }
 
 // admitAgentStepRun renders the step's run request and admits it. Admission
@@ -105,8 +129,10 @@ func (o *WorkflowOrchestrator) admitAgentStepRun(ctx context.Context, run *state
 	}
 	_, _, err = o.agents.AdmitRun(ctx, agentstore.Admission{AccountID: account.ID, Agent: spec.Agent, Version: request.Version, DeploymentID: run.DeploymentID,
 		TenantID: run.PlatformTenantID, Trigger: "workflow", DedupeKey: workflowAgentDedupeKey(run.ID, step.StepName, attempt),
-		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub), InputUntrusted: request.InputUntrusted,
-		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event}, Limits: agentstore.PlanLimits(account.Plan)})
+		Prompt: request.Prompt, Inputs: request.Inputs, Checkout: agentCheckout(request.Checkout), GitHub: agentGitHub(request.GitHub), InputUntrusted: request.InputUntrusted, FollowUp: request.FollowUp,
+		Workflow: &agentstore.WorkflowLink{RunID: run.ID, Step: step.StepName, Event: event, Wait: api.WorkflowAgentStepTimeout(spec),
+			FanoutWait: cmp.Or(spec.Timeout, api.WorkflowAgentFanoutStepDefaultTimeout)},
+		Limits: agentstore.PlanLimits(account.Plan)})
 	if message := agentAdmissionFailure(err); message != "" {
 		return message, nil
 	}
@@ -127,7 +153,7 @@ func workflowAgentRequest(run *state.WorkflowRun, step *state.WorkflowStep, spec
 		decoder := json.NewDecoder(bytes.NewReader(rendered))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&request); err != nil {
-			return request, "agent step input must be a run request with version, prompt, inputs, checkout, github or input_untrusted"
+			return request, "agent step input must be a run request with version, prompt, inputs, checkout, github, input_untrusted or follow_up"
 		}
 	}
 	if err := request.Validate(); err != nil {
@@ -140,9 +166,13 @@ func workflowAgentRequest(run *state.WorkflowRun, step *state.WorkflowStep, spec
 // fix; it is empty for success and for errors worth retrying.
 func agentAdmissionFailure(err error) string {
 	var limit *agentstore.LimitError
+	var spendCap *agentstore.SpendCapError
+	var customerKey *agentstore.CustomerKeyError
 	switch {
 	case err == nil:
 		return ""
+	case errors.As(err, &spendCap):
+		return "agent run refused: the account reached its monthly spend cap"
 	case errors.Is(err, agentstore.ErrNotFound):
 		return "the agent step names an agent or version the account does not have"
 	case errors.Is(err, agentstore.ErrNotReleased):
@@ -150,9 +180,19 @@ func agentAdmissionFailure(err error) string {
 	case errors.Is(err, agentstore.ErrTenantNotFound), errors.Is(err, agentstore.ErrTenantInactive):
 		return "the workflow run's platform tenant cannot run agents"
 	case errors.Is(err, agentstore.ErrDeliveryTargetMissing):
-		return "the agent declares a GitHub comment; the step input names no github target"
+		return "the agent declares a GitHub delivery; the step input names no github target"
+	case errors.Is(err, agentstore.ErrDeliveryCheckoutMissing):
+		return "the agent opens a pull request with its changes; the step input names no checkout"
 	case errors.Is(err, agentstore.ErrGitHubUnavailable), errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return "the account has no such GitHub installation"
+	case errors.Is(err, agentstore.ErrPresetNotOfferable):
+		return "the agent is offered to platform tenants, but its version uses the claude-code preset, which cannot be sold"
+	case errors.Is(err, agentstore.ErrTenantCurrency):
+		return "the agent's offer is priced in USD, but the platform tenant is billed in another currency"
+	case errors.As(err, &customerKey):
+		return "the platform tenant has stored no model key for " + strings.Join(customerKey.Providers, ", ")
+	case errors.Is(err, agentstore.ErrCustomerKeyIntegration):
+		return "the agent is offered on the customer's own model key, but its version cannot use one"
 	case errors.As(err, &limit):
 		return fmt.Sprintf("agent run refused by the plan limit %s (%d)", limit.Limit, limit.Max)
 	}

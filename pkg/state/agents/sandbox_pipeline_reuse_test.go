@@ -155,6 +155,13 @@ func TestSandboxJobPipelineReuse(t *testing.T) {
 	if distinct.ID == head.ID {
 		t.Fatal("ignored previous outputs")
 	}
+	// A result that depends on the event must never reach another run.
+	eventful := makeStage(app, 3600)
+	req = input(eventful)
+	req.GitHubEvent = &agents.SandboxJobGitHubEvent{Name: "push"}
+	if _, err := create(eventful, req); api.AsProblem(err) == nil {
+		t.Fatalf("reused a result across events: %v", err)
+	}
 	// Different snapshot IDs with the same bytes are interchangeable.
 	// Neither a new checksum nor a different definition revision can join.
 	fromSnapshot := func(hash string, revision int) string {

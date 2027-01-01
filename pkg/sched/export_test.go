@@ -278,6 +278,8 @@ var StageReaperPolicyDeployment = stageReaperPolicyDeployment
 var StalledSurgeMirror = stalledSurgeMirror
 var StandardNativeTestNodeID = standardNativeTestNodeID
 var StartupCPUBoostQuota = startupCPUBoostQuota
+
+var ReserveExecutionCPUBoost = reserveExecutionCPUBoost
 var StartupDeadlineForApp = startupDeadlineForApp
 var TaskObservationStore = taskObservationStore
 var TestLog = testLog
@@ -1547,6 +1549,43 @@ func (f *fakeVMM) SetNodeLocalColdFallback() {
 	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
 }
 
+// SetRestoreHookRejects makes restores fall back to a cold boot because the
+// app's after_restore hook rejected them, or restore again.
+func (f *fakeVMM) SetRestoreHookRejects(rejects bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forceColdFallback, f.restoreFallbackReason = rejects, ""
+	if rejects {
+		f.restoreFallbackReason = fcvm.WakeReasonAfterRestoreFailed
+	}
+}
+
+// RestoreHookHoldFor exposes restoreHookHoldFor.
+var RestoreHookHoldFor = restoreHookHoldFor
+
+// XRejectRestores records n rejected restores of a deployment that all
+// started at startedAt, and returns the rejections counted.
+func (e *Engine) XRejectRestores(deploymentID string, startedAt time.Time, n int) int {
+	counted := 0
+	for range n {
+		counted, _ = e.restoreHooks.reject(deploymentID, [32]byte{}, startedAt, e.clock())
+	}
+	return counted
+}
+
+// RestoreHookInputs identifies a boot's configuration by its fence
+// fingerprint and inputs, as the recapture hold compares it.
+func RestoreHookInputs(fingerprint string, inputs state.RuntimeConfigInputs) [32]byte {
+	return restoreHookInputs(&bootInput{configFence: state.RuntimeAppConfigFence{Fingerprint: fingerprint}, runtimeInputs: &inputs})
+}
+
+// XWarmSnapshots is how many warm captures the fake took.
+func (f *fakeVMM) XWarmSnapshots() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.warmSnapshots
+}
+
 // InvocationCapability exposes invocationCapability (ADR-20261026201726
 // amendment 2026-12-10: a cron run replay is gated by crons).
 var InvocationCapability = invocationCapability
@@ -1560,3 +1599,14 @@ var ExecutionStartPath = executionStartPath
 
 // SandboxResumePreferredNodes exposes (*SandboxResume).preferredNodes.
 func SandboxResumePreferredNodes(r *SandboxResume) []string { return r.preferredNodes() }
+
+// AgentTriggerOutcome and AgentAdmissionFailure expose how triggers and
+// workflow steps answer a refused agent run (ADR-20261224190100).
+var (
+	AgentTriggerOutcome   = agentTriggerOutcome
+	AgentAdmissionFailure = agentAdmissionFailure
+	PullRequestEventTime  = pullRequestEventTime
+)
+
+// DesktopActionToVMMD is a desktop action's fields on vmmd's stream.
+var DesktopActionToVMMD = desktopActionToVMMD

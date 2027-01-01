@@ -13,15 +13,19 @@ func validAccountReleaseWebhookFilter(events []string) bool {
 	for _, event := range events {
 		switch AppWebhookEvent(event) {
 		case AppWebhookEvent(api.ExecutionPipelineFinishedWebhookEvent), AppWebhookEvent(api.RunBudgetThresholdWebhookEvent), AppWebhookEventExecutionFinished, AppWebhookEventDeploymentLive, AppWebhookEventDeploymentFailed,
-			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventEnvironmentGitOpsChanged,
+			AppWebhookEventRolloutCompleted, AppWebhookEventRolloutAborted, AppWebhookEventReleaseNotesReady, AppWebhookEventEnvironmentGitOpsChanged,
 			AppWebhookEvent(api.AgentRunFinishedWebhookEvent), AppWebhookEvent(api.AgentRunApprovalRequestedWebhookEvent),
+			AppWebhookEvent(api.AgentRunToolCallRequestedWebhookEvent),
+			AppWebhookEvent(api.AgentConversationRepliedWebhookEvent), AppWebhookEvent(api.AgentConversationMessageFailedWebhookEvent),
+			AppWebhookEvent(api.AgentSchedulePausedWebhookEvent), AppWebhookEvent(api.AgentCustomerLimitWebhookEvent),
 			AppWebhookEvent(api.TenantConnectionConnectedWebhookEvent), AppWebhookEvent(api.TenantConnectionReconnectRequiredWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalRequestedWebhookEvent), AppWebhookEvent(api.AgentApprovalApprovedWebhookEvent),
 			AppWebhookEvent(api.AgentApprovalDeniedWebhookEvent), AppWebhookEvent(api.AgentConnectionPausedWebhookEvent),
 			AppWebhookEvent(api.SandboxEventReady), AppWebhookEvent(api.SandboxEventPaused),
-			AppWebhookEvent(api.SandboxEventResumed), AppWebhookEvent(api.SandboxEventEnded),
+			AppWebhookEvent(api.SandboxEventResumed), AppWebhookEvent(api.SandboxEventEnded), AppWebhookEvent(api.SandboxEventExpiring),
 			AppWebhookEvent(api.SandboxEventJobFinished), AppWebhookEvent(api.SandboxEventActionFinished),
-			AppWebhookEvent(api.SandboxEventRecordingFinished), AppWebhookEvent(api.SandboxEventPipelineFinished),
+			AppWebhookEvent(api.SandboxEventRecordingFinished), AppWebhookEvent(api.SandboxEventRunFinished),
+			AppWebhookEvent(api.SandboxEventPipelineFinished),
 			AppWebhookEvent(api.SandboxEventPipelineSuperseded), AppWebhookEvent(api.SandboxEventStageRetryScheduled),
 			AppWebhookEvent(api.SandboxEventPipelineBudgetExceeded):
 		default:

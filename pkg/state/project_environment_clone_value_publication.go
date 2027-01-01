@@ -21,6 +21,9 @@ type projectCloneManagedValuePreparations struct {
 	// recorded of the stage's intended value changes (ADR-590 amendment
 	// 2026-12-18). An app without one must match its capture.
 	ValueTransforms map[string]string
+	// ProveBuckets proves the copy of every captured bucket. It is required
+	// once a workload binds one: without it no bucket is published.
+	ProveBuckets func() error
 }
 
 type projectCloneRestoredDatabase struct {
@@ -62,7 +65,8 @@ func validateCloneValuePublication(op ProjectEnvironmentCloneOperation, resource
 			return err
 		}
 		// Standalone buckets are part of the capture even without managed
-		// application secrets. A workload/value proof cannot prove their copy.
+		// application secrets. A workload/value proof cannot prove their copy;
+		// ProveBuckets does.
 		definitions := record.snapshot.Bindings
 		if definitions != nil && len(definitions.Buckets) > 0 {
 			resourceProofWorkload = record.WorkloadSlug
@@ -72,6 +76,9 @@ func validateCloneValuePublication(op ProjectEnvironmentCloneOperation, resource
 				return err
 			}
 		}
+	}
+	if resourceProofWorkload != "" && preparations.ProveBuckets != nil {
+		return preparations.ProveBuckets()
 	}
 	if resourceProofWorkload != "" {
 		return fmt.Errorf("clone workload %q: %w", resourceProofWorkload, ErrProjectEnvironmentCloneResourcePublicationProof)

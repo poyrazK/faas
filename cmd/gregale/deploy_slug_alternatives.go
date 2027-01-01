@@ -52,13 +52,7 @@ func createOrFetchAppWithAlternatives(ctx context.Context, client *Client, req, 
 	if whoErr != nil || acct.ID == "" {
 		return req.Slug, unavailable, err
 	}
-	// An organization key creates the app in the organization, so every
-	// member deploying the same checkout gets the same alternatives.
-	owner := acct.ID
-	if acct.KeyOrg != nil && acct.KeyOrg.ID != "" {
-		owner = "org:" + acct.KeyOrg.ID
-	}
-	alternatives := api.SuffixedAppSlugs(owner, req.Slug, appSlugAlternativeCount)
+	alternatives := api.SuffixedAppSlugs(appSlugOwner(acct), req.Slug, appSlugAlternativeCount)
 	for _, alt := range alternatives {
 		if confirmExisting != nil {
 			if _, getErr := client.GetApp(ctx, alt); getErr == nil && !confirmExisting(alt) {
@@ -80,6 +74,16 @@ func createOrFetchAppWithAlternatives(ctx context.Context, client *Client, req, 
 		return req.Slug, true, fmt.Errorf("app name %q is not available, nor are its alternatives %s; pick a different --name", req.Slug, strings.Join(alternatives, ", "))
 	}
 	return req.Slug, false, fmt.Errorf("slug %q and its alternatives %s are already in use; pick a different --name", req.Slug, strings.Join(alternatives, ", "))
+}
+
+// appSlugOwner is who the alternatives are derived from. An organization key
+// creates the app in the organization, so every member deploying the same
+// checkout gets the same alternatives.
+func appSlugOwner(acct api.AccountResponse) string {
+	if acct.KeyOrg != nil && acct.KeyOrg.ID != "" {
+		return "org:" + acct.KeyOrg.ID
+	}
+	return acct.ID
 }
 
 // printSlugAlternativeNotice tells the user their app has a different name

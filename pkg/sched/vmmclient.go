@@ -32,8 +32,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/qualificationwire"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -200,7 +203,7 @@ type ExecutionRestoreOutcome struct {
 	RequestedMethod fcvm.WakeMethod
 }
 
-// RestoreExecution creates the fresh networkless VM and returns only its
+// RestoreExecution creates the fresh execution VM and returns only its
 // lifecycle identity. The caller must subsequently use ExecuteExecution for
 // source/input delivery; this RPC never carries either field.
 func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRequest) (*ExecutionRestoreOutcome, error) {
@@ -217,13 +220,20 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 	} else if req.LeaseToken != "" {
 		return nil, fmt.Errorf("sched: execution lease fence requires outbound integration grants")
 	}
+	egressAllow, err := executionEgressAllow(req)
+	if err != nil {
+		return nil, err
+	}
 	fields, _ := wire.FromContext(ctx)
 	ctx = wire.WithCorrelationOutgoing(ctx, fields)
 	wireReq := &vmmdpb.RestoreExecutionRequest{
-		Instance: req.ID, AccountId: req.AccountID, Plan: string(req.Plan),
+		EgressAllow: egressAllow,
+		Instance:    req.ID, AccountId: req.AccountID, Plan: string(req.Plan),
 		Runtime: string(req.Runtime), KernelKey: req.KernelKey, BaseKey: req.BaseKey,
 		LayerKey: req.LayerKey, VcpuCount: int32(req.VcpuCount),
 		MemSizeMib: int32(req.MemSizeMiB), CpuMillicores: int32(req.CPUMillicores),
+		StartupCpuBoost: req.StartupCPUBoost,
+		EphemeralDiskMb: int32(req.Limits.EphemeralDiskMB),
 	}
 	if len(integrationIDs) > 0 {
 		wireReq.LeaseToken = req.LeaseToken
@@ -233,7 +243,7 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		wireReq.Snapshot = &vmmdpb.SnapshotRef{
 			DeploymentId: req.Snapshot.DeploymentID, VmstatePath: req.Snapshot.VMStatePath,
 			FcVersion: req.Snapshot.FCVersion, StorageKey: req.Snapshot.StorageKey,
-			VmstateStorageKey: req.Snapshot.VMStateStorageKey, Networkless: true,
+			VmstateStorageKey: req.Snapshot.VMStateStorageKey, Networkless: len(egressAllow) == 0,
 			MemBytes: req.Snapshot.MemBytes,
 		}
 	}
@@ -246,10 +256,47 @@ func (c *VMMClient) RestoreExecution(ctx context.Context, req ExecutionRestoreRe
 		defer cancel()
 	}
 	resp, err := c.cli.RestoreExecution(ctx, wireReq, grpc.WaitForReady(true))
+	if len(egressAllow) > 0 && wireReq.GetSnapshot() != nil && status.Code(err) == codes.InvalidArgument {
+		// A vmmd from before networked templates refuses names with a snapshot
+		// while reading the request, before it starts anything. The template is
+		// only a cache (ADR-005): cold boot, as that release always does.
+		wireReq.Snapshot = nil
+		resp, err = c.cli.RestoreExecution(ctx, wireReq, grpc.WaitForReady(true))
+	}
 	if err != nil {
 		return nil, liftErr(err)
 	}
+	if len(egressAllow) > 0 && !resp.GetEgressApplied() {
+		// A vmmd from before allowlists booted a guest without a network.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wire.DefaultGRPCDeadline())
+		defer cancel()
+		return nil, errors.Join(errors.New("sched: vmmd did not apply the execution's network allowlist"), c.Destroy(cleanupCtx, req.ID))
+	}
 	return &ExecutionRestoreOutcome{Instance: resp.GetInstance(), LeaseUID: int(resp.GetLeaseUid()), Method: fcvm.WakeMethod(resp.GetMethod()), RequestedMethod: fcvm.WakeMethod(resp.GetRequestedMethod())}, nil
+}
+
+// executionEgressAllow is the network allowlist to send for req, or nil for a
+// Run without a network. The mode and the names must agree, and a snapshot must
+// be of the same kind of machine (ADR-20261224160000 amendment 1).
+func executionEgressAllow(req ExecutionRestoreRequest) ([]string, error) {
+	hasSnapshot := req.Snapshot.StorageKey != "" || req.Snapshot.VMStateStorageKey != "" || req.Snapshot.VMStatePath != ""
+	if req.NetworkMode != api.ExecutionNetworkAllowlist {
+		if len(req.NetworkAllow) > 0 {
+			return nil, errors.New("sched: execution network names require the allowlist mode")
+		}
+		if hasSnapshot && !req.Snapshot.Networkless {
+			return nil, errors.New("sched: an execution without a network cannot restore a networked snapshot")
+		}
+		return nil, nil
+	}
+	if hasSnapshot && req.Snapshot.Networkless {
+		return nil, errors.New("sched: an allowlist execution cannot restore a networkless snapshot")
+	}
+	allow, err := api.NormalizeExecutionNetworkAllow(req.NetworkAllow)
+	if err != nil {
+		return nil, fmt.Errorf("sched: execution network: %w", err)
+	}
+	return allow, nil
 }
 
 // LogReceiver is the per-instance callback the vmmd Logs RPC hands
@@ -623,6 +670,9 @@ type AppSpec struct {
 	// Additive per ADR-016.
 	StaticEgressIP       string
 	StaticEgressExcluded bool
+	// Volumes are the named volume versions the deployment reads, in drive
+	// order (ADR-20261228093500).
+	Volumes []agentstore.DeploymentVolume
 }
 
 // SnapshotRef points at the snapshot to restore from and the Firecracker
@@ -806,6 +856,9 @@ func (c *VMMClient) CreateColdBoot(ctx context.Context, instance string, app App
 	if err := c.requireSecretAliasSupport(ctx, app); err != nil {
 		return nil, err
 	}
+	if err := c.requireAppVolumeSupport(ctx, app); err != nil {
+		return nil, err
+	}
 	// issue #517: lift correlation fields (wake_id, app_id, etc.)
 	// from the engine's bootCtx onto both the gRPC outbound
 	// metadata (for vmmd's slog correlation) and the proto
@@ -893,6 +946,8 @@ func (c *VMMClient) JobColdBoot(ctx context.Context, spec JobVmmSpec) (JobVmmRes
 		LeaseToken:             spec.LeaseToken,
 		QualificationExecution: execution,
 		SealedEnv:              sealedSecretsToProto(spec.SealedEnvEntries),
+		Volumes:                jobVolumesToProto(spec.Volumes),
+		SecretsAppId:           spec.SecretsAppID,
 	}
 	request.ImageProcess, request.ProcessUser, request.ProcessWorkdir = spec.ImageProcess, spec.ProcessUser, spec.ProcessWorkdir
 	if in := spec.Interactive; in != nil {
@@ -1221,6 +1276,9 @@ func (c *VMMClient) createFromSnapshot(ctx context.Context, instance string, app
 		return nil, err
 	}
 	if err := c.requireSecretAliasSupport(ctx, app); err != nil {
+		return nil, err
+	}
+	if err := c.requireAppVolumeSupport(ctx, app); err != nil {
 		return nil, err
 	}
 	// issue #517: see CreateColdBoot above for the rationale.
@@ -2162,6 +2220,7 @@ func (a AppSpec) toProto() *vmmdpb.AppSpec {
 		PrivateNetworkId:           a.PrivateNetworkID,
 		PrivateNetworkAddress:      a.PrivateNetworkAddress,
 		PrivateNetworkAllowedCidrs: a.PrivateNetworkAllowedCIDRs,
+		Volumes:                    appVolumesToProto(a.Volumes),
 	}
 	for _, rule := range a.PrivateNetworkFirewallRules {
 		out.PrivateNetworkFirewallRules = append(out.PrivateNetworkFirewallRules, &vmmdpb.PrivateNetworkFirewallRule{

@@ -44,7 +44,8 @@ func TestEventsFlagPausesPublishing(t *testing.T) {
 		return e.Do(t, http.MethodPost, "/v1/apps/paused-producer/events:publish", api.AppPublishEventRequest{Key: "k-1", Type: "order.created", Data: json.RawMessage(`{}`)}, nil)
 	}
 
-	// events is preview: off for an account without an allow rule.
+	// Off by default: only accounts with an allow rule have events.
+	srv.SeedPlatformFlag(capabilityFlag(t, "events"), platformflags.Definition{Enabled: true, Default: false})
 	eventsPaused(t, publish("account-off"), "for this account")
 	eventsPaused(t, batch(), "for this account")
 	eventsPaused(t, appPublish(), "for this account")
@@ -86,6 +87,7 @@ func TestPlatformTenantPublishFollowsTheEventsFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "events"), platformflags.Definition{Enabled: true, Default: false})
 	if p := srv.EventsPausedProblem(acct, app); p == nil || p.Code != api.CodeEventsPaused || !strings.Contains(p.Detail, "for this account") {
 		t.Fatalf("events off for the account: problem = %+v", p)
 	}
@@ -114,6 +116,7 @@ func TestBatchCreateRefusesEventTriggersWhileSubscriptionsAreOff(t *testing.T) {
 	allow := true
 	srv.SeedPlatformFlag(capabilityFlag(t, "event-triggers"), platformflags.Definition{Enabled: true,
 		Rules: []platformflags.Rule{{ID: "partner", Accounts: []string{acct}, Value: &allow}}})
+	srv.SeedPlatformFlag(capabilityFlag(t, "event-subscriptions"), platformflags.Definition{Enabled: true, Default: false})
 	app, err := (*e.Store()).CreateApp(t.Context(), state.App{AccountID: acct, Slug: "batch-fn", Type: state.AppTypeFunction})
 	if err != nil {
 		t.Fatal(err)

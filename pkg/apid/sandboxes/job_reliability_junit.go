@@ -11,12 +11,12 @@ import (
 )
 
 type jobTestEnvironment struct {
-	repository, commit, snapshot, build, network string
-	ram                                          int
+	repository, commit, snapshot, build, network, matrix string
+	ram                                                  int
 }
 
 func testEnvironment(r *agentstore.SandboxJobReliabilityRun) (jobTestEnvironment, bool) {
-	env := jobTestEnvironment{build: r.BuildID, network: r.Network, ram: r.RAMMB}
+	env := jobTestEnvironment{build: r.BuildID, network: r.Network, matrix: r.Matrix, ram: r.RAMMB}
 	if r.ExtraInputs || r.RAMMB <= 0 {
 		return env, false
 	}

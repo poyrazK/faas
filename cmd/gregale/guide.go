@@ -167,7 +167,7 @@ var guidePages = []guidePage{
 			{Do: "Deploy every function in the repo", Command: "gregale deploy"},
 			{Do: "Send a message", Command: "gregale queue send <app> --queue-name <queue> --payload '<json>'"},
 			{Do: "See queue depth, bindings and consumer liveness", Command: "gregale queue status <app>"},
-			{Do: "List and replay dead letters", Command: "gregale dlq list <app>"},
+			{Do: "List a queue's dead letters (queue dlq replay sends one again)", Command: "gregale queue dlq list <app>"},
 			{Do: "List an app's crons", Command: "gregale cron list <app>"},
 			{Do: "Show one cron's runs (its ID is in the list)", Command: "gregale cron runs <cron-id>"},
 		},

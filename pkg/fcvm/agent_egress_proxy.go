@@ -15,19 +15,24 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 // AgentEgressProxy is the proxy's registration API (agentproxy.Client).
 type AgentEgressProxy interface {
 	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec,
-		egress netip.Addr) error
+		egress netip.Addr, openWeb bool) error
 	Unregister(ctx context.Context, addr netip.Addr) error
 }
 
 // agentEgressProxyTimeout bounds one registration call. A boot waits for
 // it, so it is short; the proxy is one tunnel hop away.
 const agentEgressProxyTimeout = 5 * time.Second
+
+// agentEgressProxyRetryEvery is how often a registration is tried again
+// while the proxy restarts, within agentEgressProxyTimeout.
+const agentEgressProxyRetryEvery = 200 * time.Millisecond
 
 // agentEgressRegistration is what the proxy holds for one address.
 type agentEgressRegistration struct {
@@ -42,12 +47,21 @@ type agentEgressRegistration struct {
 	// egress is the session's dedicated address (ADR-20261220090000 §5),
 	// resent with every renewal.
 	egress netip.Addr
+	// openWeb is set while the session may reach any public site
+	// (agentproxy.Registration.OpenWeb), resent with every renewal.
+	openWeb bool
+}
+
+// agentEgressOpenWeb reports whether a session in network mode with these
+// egress rules may reach any public site.
+func agentEgressOpenWeb(network string, allow, deny []string) bool {
+	return network == api.SandboxNetworkWeb && len(allow)+len(deny) == 0
 }
 
 // registerAgentEgress registers addr for a booting VM. Without a proxy it
 // does nothing.
 func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID, upstream string,
-	broker *agentproxy.BrokerSpec, egress netip.Addr) error {
+	broker *agentproxy.BrokerSpec, egress netip.Addr, openWeb bool) error {
 	s := &m.agentEgress
 	if s.cfg == nil || s.cfg.Proxy == nil {
 		if egress.IsValid() {
@@ -58,18 +72,37 @@ func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, inst
 		}
 		return nil
 	}
+	reg := agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream, broker: broker,
+		egress: egress, openWeb: openWeb}
+	// A release restarts the proxy, or hands it to its next generation:
+	// a boot in that moment waits for it instead of failing.
+	ctx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
+	defer cancel()
+	for {
+		err := m.registerAgentEgressOnce(ctx, addr, reg)
+		if err == nil || !agentproxy.Restarting(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(agentEgressProxyRetryEvery):
+		}
+	}
+}
+
+// registerAgentEgressOnce makes one registration call and keeps reg for
+// renewals once the proxy holds it.
+func (m *Manager) registerAgentEgressOnce(ctx context.Context, addr netip.Addr, reg agentEgressRegistration) error {
+	s := &m.agentEgress
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
-	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream, broker, egress)
-	cancel()
-	if err != nil {
+	if err := s.cfg.Proxy.Register(ctx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker, reg.egress, reg.openWeb); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	if s.addrs[addr] == instance {
-		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream,
-			broker: broker, egress: egress}
+	if s.addrs[addr] == reg.instance {
+		s.registered[addr] = reg
 	}
 	m.mu.Unlock()
 	return nil
@@ -116,6 +149,9 @@ func (m *Manager) RunAgentEgressRenewal(ctx context.Context) {
 			if err := m.syncAgentDedicatedEgress(ctx); err != nil && m.log != nil {
 				m.log.Warn("fcvm: dedicated egress resync failed", "err", err)
 			}
+			if err := m.SyncAgentEdgeSources(ctx); err != nil && m.log != nil {
+				m.log.Warn("fcvm: sandbox edge address resync failed", "err", err)
+			}
 			m.renewAgentEgress(ctx)
 		}
 	}
@@ -151,7 +187,7 @@ func (m *Manager) renewOneAgentEgress(ctx context.Context, addr netip.Addr) {
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker, reg.egress)
+	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker, reg.egress, reg.openWeb)
 	cancel()
 	if err != nil && m.log != nil {
 		m.log.Warn("fcvm: agent egress registration renewal failed", "addr", addr.String(),
@@ -240,7 +276,8 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 	// booting VM's does: a host render in between keeps it on the tunnel.
 	s.starting[id] = agentEgressRule(cfg, inst.Lease.HostIP, addr, inst.AccountID, inst.SandboxID)
 	m.mu.Unlock()
-	if err := m.registerAgentEgress(ctx, addr, id, inst.AccountID, inst.SandboxID, "", nil, netip.Addr{}); err != nil {
+	openWeb := inst.Net.SandboxWeb && agentEgressOpenWeb(api.SandboxNetworkWeb, inst.webAllow, inst.webDeny)
+	if err := m.registerAgentEgress(ctx, addr, id, inst.AccountID, inst.SandboxID, "", nil, netip.Addr{}, openWeb); err != nil {
 		m.mu.Lock()
 		delete(s.starting, id)
 		s.releaseLocked(id)

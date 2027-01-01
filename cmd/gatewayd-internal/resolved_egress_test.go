@@ -273,3 +273,61 @@ func TestResolvedEgressRejectsMissingOwnershipProof(t *testing.T) {
 		}
 	}
 }
+
+// fencedVmmd grants only to the current owner, as vmmd does, and has a new
+// owner from the first grant on.
+type fencedVmmd struct {
+	vmmdpb.VmmdClient
+	owner, next *vmmdpb.ResolveServiceCallerResponse
+	grants      int
+	granted     *vmmdpb.AllowResolvedEgressRequest
+}
+
+func (v *fencedVmmd) ClientFor(context.Context, string) (vmmdpb.VmmdClient, io.Closer, bool) {
+	return v, nopCloser{}, true
+}
+
+func (v *fencedVmmd) ResolveServiceCaller(context.Context, *vmmdpb.ResolveServiceCallerRequest, ...grpc.CallOption) (*vmmdpb.ResolveServiceCallerResponse, error) {
+	return v.owner, nil
+}
+
+func (v *fencedVmmd) AllowResolvedEgress(_ context.Context, in *vmmdpb.AllowResolvedEgressRequest, _ ...grpc.CallOption) (*vmmdpb.AllowResolvedEgressAck, error) {
+	v.grants++
+	v.owner = v.next
+	if in.GetInstanceId() != v.owner.GetInstanceId() || in.GetNetworkGeneration() != v.owner.GetNetworkGeneration() {
+		return &vmmdpb.AllowResolvedEgressAck{}, nil
+	}
+	v.granted = in
+	return &vmmdpb.AllowResolvedEgressAck{Matched: true}, nil
+}
+
+// A vmmd restart gives a surviving guest a new network generation. An answer
+// that was looked up across it is still opened for that guest, and for no other.
+func TestResolvedEgressGrantFollowsItsGuestAcrossAVmmdRestart(t *testing.T) {
+	owner := func(instance, generation, app string) *vmmdpb.ResolveServiceCallerResponse {
+		return &vmmdpb.ResolveServiceCallerResponse{Matched: true, InstanceId: instance, NetworkGeneration: generation, AppId: app}
+	}
+	for _, tc := range []struct {
+		name   string
+		next   *vmmdpb.ResolveServiceCallerResponse
+		opened bool
+		grants int
+	}{
+		{"same guest, new generation", owner("a", "g2", "app"), true, 2},
+		{"address went to another guest", owner("b", "g2", "app"), false, 1},
+		{"another app", owner("a", "g2", "other"), false, 1},
+		{"guest is gone", &vmmdpb.ResolveServiceCallerResponse{}, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vmmd := &fencedVmmd{owner: owner("a", "g1", "app"), next: tc.next}
+			hook := newResolvedEgressHook(vmmd, newLocalNodeID(&namedNodes{ids: map[string]string{"node": "id"}}, "node"), nil)
+			err := finishResolvedQuery(hook, t.Context(), "10.100.0.2:1", "api.example.com", []netip.Addr{netip.MustParseAddr("198.51.100.10")}, time.Minute)
+			if tc.opened != (err == nil) || !tc.opened && !errors.Is(err, errResolvedEgressRefused) {
+				t.Fatalf("grant = %v, want opened %v", err, tc.opened)
+			}
+			if vmmd.grants != tc.grants || (vmmd.granted != nil) != tc.opened {
+				t.Fatalf("%d grants (want %d), granted %v", vmmd.grants, tc.grants, vmmd.granted)
+			}
+		})
+	}
+}

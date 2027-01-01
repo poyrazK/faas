@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -31,13 +33,15 @@ const (
 
 // Login runs in the guest and uses Claude Code's own browser and terminal
 // flow. The user opens the sign-in link shown by Claude when prompted.
-const sandboxClaudeShell = `
+const (
+	sandboxClaudeReach = `
 set -e
 if ! node -e 'fetch("https://api.anthropic.com/v1/models", {signal: AbortSignal.timeout(8000)}).then(r => { if (!r.ok && r.status !== 401) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })'; then
   echo "Could not reach the Anthropic API from this sandbox. Check web egress and Anthropic availability." >&2
   exit 1
 fi
-if [ -n "$1" ]; then
+`
+	sandboxClaudeRepo = `if [ -n "$1" ]; then
   repo_url="https://github.com/$1.git"
   origin=""
   if [ -e .git ]; then
@@ -71,11 +75,13 @@ if [ -n "$1" ]; then
     git checkout -q --detach FETCH_HEAD
   fi
 fi
-if ! claude auth status >/dev/null 2>&1; then
+`
+	sandboxClaudeLogin = `if ! claude auth status >/dev/null 2>&1; then
   claude auth login
 fi
-exec claude
 `
+	sandboxClaudeShell = sandboxClaudeReach + sandboxClaudeRepo + sandboxClaudeLogin + "exec claude\n"
+)
 
 var (
 	sandboxGitHubRepo = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -233,13 +239,20 @@ func startSandboxTerminal(ctx context.Context, client *api.Client, session api.S
 	if !session.ExpiresAt.IsZero() {
 		seconds = min(seconds, max(1, remaining))
 	}
-	env := preset.Env
-	env["TERM"] = "xterm-256color"
-	env["GIT_TERMINAL_PROMPT"] = "0"
 	return startSandboxTTY(ctx, client, session, sandboxTTYRequest{
 		Argv: []string{"/bin/bash", "-c", sandboxClaudeShell, "claude", repo, ref}, Workdir: workdir,
-		Env: env, Timeout: seconds * 1000, sandboxTerminalInput: size,
+		Env: sandboxClaudeEnv(preset), Timeout: seconds * 1000, sandboxTerminalInput: size,
 	})
+}
+
+func sandboxClaudeEnv(preset agentpresets.Preset) map[string]string {
+	env := maps.Clone(preset.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["TERM"] = "xterm-256color"
+	env["GIT_TERMINAL_PROMPT"] = "0"
+	return env
 }
 
 type sandboxTTYRequest struct {
@@ -249,6 +262,8 @@ type sandboxTTYRequest struct {
 	Timeout    int               `json:"timeout_ms"`
 	Background bool              `json:"background"`
 	TTY        bool              `json:"tty"`
+	// KeepAwake, with Timeout 0, runs until the limits the gateway works out.
+	KeepAwake *api.SandboxKeepAwake `json:"keep_awake,omitempty"`
 	sandboxTerminalInput
 }
 
@@ -271,7 +286,7 @@ func startSandboxTTY(ctx context.Context, client *api.Client, session api.Sandbo
 	if !sandboxHandle.MatchString(started.Handle) {
 		return nil, errors.New("the sandbox did not return a terminal handle")
 	}
-	terminal.handle = started.Handle
+	terminal.handle, terminal.limit, terminal.awake = started.Handle, time.Duration(command.Timeout)*time.Millisecond, command.KeepAwake != nil
 	return terminal, nil
 }
 
@@ -302,6 +317,20 @@ func cmdSandboxSessionAttach(args []string) int {
 type sandboxTerminal struct {
 	*sandboxSessionConnection
 	handle string
+	// reconnect, when set, is the command that comes back to this terminal
+	// in place of `session attach`; its sandbox stops while nobody is
+	// connected.
+	reconnect string
+	// limit is how long the command may run, once this client started it.
+	limit time.Duration
+	// awake is set when the command keeps the sandbox running with nobody
+	// connected.
+	awake bool
+	// detached, when set, is what to say when the user leaves a terminal
+	// whose command does not pause with Claude.
+	detached string
+	// timedOut is set when the command ended at that limit.
+	timedOut bool
 }
 
 func (t *sandboxTerminal) send(ctx context.Context, input sandboxTerminalInput) error {
@@ -328,7 +357,7 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return printErr("Could not resize the sandbox terminal", err)
 		}
 	}
-	_, _ = fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: gregale sandbox session attach %s %s\n", terminal.sessionID(), terminal.handle)
+	_, _ = fmt.Fprintf(osStderr, "Ctrl+] detaches. Reconnect with: %s\n", cmp.Or(terminal.reconnect, "gregale sandbox session attach "+terminal.sessionID()+" "+terminal.handle))
 	state, err := term.MakeRaw(int(input.Fd()))
 	if err != nil {
 		return printErr("Could not put the terminal in raw mode", err)
@@ -353,15 +382,38 @@ func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, in
 			return 130
 		}
 		if err == nil {
-			_, _ = fmt.Fprintln(osStderr, "\nDetached. The sandbox is still running until it expires or you end it.")
+			_, _ = fmt.Fprintln(osStderr, "\n"+terminal.detachedNote())
 			return 0
 		}
 	}
 	if err != nil {
 		return printErr("Sandbox terminal disconnected", err)
 	}
-	_, _ = fmt.Fprintln(osStderr, "\nThe terminal exited. The sandbox is still available until it expires or you end it.")
+	_, _ = fmt.Fprintln(osStderr, "\n"+terminal.exitedNote())
 	return code
+}
+
+func (t *sandboxTerminal) detachedNote() string {
+	if t.detached != "" {
+		return t.detached
+	}
+	if t.awake {
+		return "Detached. Claude Code goes on working in the sandbox. It pauses when Claude is done or waits for you, and at its spend limit."
+	}
+	if t.reconnect != "" {
+		return "Detached. The sandbox stops until you attach again."
+	}
+	return "Detached. The sandbox is still running until it expires or you end it."
+}
+
+func (t *sandboxTerminal) exitedNote() string {
+	if t.timedOut && t.awake {
+		return "The terminal was stopped at its spend limit, or at your plan's limit for a running sandbox. The sandbox keeps the work."
+	}
+	if t.timedOut {
+		return "The terminal was stopped at your plan's time limit for one command. The sandbox is still available until it expires or you end it."
+	}
+	return "The terminal exited. The sandbox is still available until it expires or you end it."
 }
 
 func relaySandboxInput(ctx context.Context, terminal *sandboxTerminal, input io.Reader) error {
@@ -398,7 +450,8 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 		}
 		if !out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			exitCode, _ := out.Exited()
-			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
+			terminal.timedOut = out.TimedOut
+			return sandboxCommandExitCode(exitCode, out.Signal, out.TimedOut), nil
 		}
 		if !wait && out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			select {

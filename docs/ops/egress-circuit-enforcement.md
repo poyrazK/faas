@@ -1,6 +1,6 @@
 # Declared outbound connection circuits
 
-Implementation: ADR-201 and ADR-570. Native acceptance is pending; the
+Implementation: ADR-201 and ADR-570, amended by ADR-20261226140000. Native acceptance is pending; the
 capability remains internal until complete-path and rollout evidence passes.
 
 ## Enable and inspect
@@ -34,7 +34,9 @@ addresses and port with a TCP reset. Existing connections continue. A declared
 host's current A/AAAA answers are refreshed each reconciliation interval,
 bounded to 64 answers per upstream and 3200 targets per app. Oversized or
 invalid DNS answers are reported as failed reconciliation, and prior known
-targets are retained. Shared address/port destinations share rejection.
+targets are retained. An address and port that a healthy declared upstream of
+the app also uses is not rejected. An upstream the prober never reached opens
+no circuit.
 Arbitrary guest DNS caches outside this answer set, UDP, application HTTP
 status codes, pooled-connection requests and background jobs without app
 identity are outside this contract.
@@ -42,8 +44,9 @@ identity are outside this contract.
 ## Recovery and failures
 
 schedd stores desired targets and a revision before fanout. A parked app keeps
-its policy. Enabled nodes read it before new/restored app network readiness;
-a failed read or failed nft seed prevents guest boot. Pending wakes also
+its policy. Enabled nodes read it before new/restored app network readiness.
+After a failed read the guest boots with the set vmmd remembers; a failed nft
+seed prevents the boot. Pending wakes also
 receive updates. Each namespace replacement is one atomic nft transaction.
 Revision fences prevent delayed RPCs from reopening a circuit already closed
 by a newer revision.
@@ -53,12 +56,13 @@ history is replayed at its real timestamps after scheduler restart. Removing
 or disabling the final upstream writes an empty policy, retained for repair
 after a missed close or restart. When fresh reads show probe evidence older
 than four intervals, rejection is released. A database outage retains the
-last committed policy and refuses unverified new boots. DNS failure preserves
-prior known targets and leaves convergence pending.
+last committed policy. An upstream that does not resolve keeps its last known
+targets, and the app's other upstreams still converge; when none resolves, the
+policy stays as it is.
 
-Turning the node flag off requires restarting vmmd. Existing namespace
-adoption/cleanup and rollout behavior must be verified on native hosts before
-using this as a production rollback procedure. An operator setting change
+Turning the node flag off requires restarting vmmd. An adopted guest gets the
+current set applied, which is empty while the flag is off. Verify that on a
+native host before using it as a production rollback procedure. An operator setting change
 alone is not proof that an existing kernel ruleset has changed.
 
 ## Customer opt-in

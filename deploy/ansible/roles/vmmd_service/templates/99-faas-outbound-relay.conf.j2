@@ -1,5 +1,6 @@
 [Service]
-{% set relay_target = faas_vmmd_outbound_relay_target | default('') %}
+{# systemd splits an unquoted value at spaces, so "a, b" becomes "a,b". #}
+{% set relay_target = faas_vmmd_outbound_relay_target | default('') | regex_replace('\\s+', '') %}
 {% if relay_target | length > 0 %}
 # App outbound relay (ADR-989). vmmd splices each app's loopback
 # GREGALE_OUTBOUND_URL connection to outboundd's relay listener after a
@@ -7,7 +8,7 @@
 # node-identity outboundd-client leaf; until that leaf exists vmmd logs an
 # error and keeps the relay closed.
 Environment=FAAS_VMMD_OUTBOUND_RELAY_TARGET={{ relay_target }}
-{% if relay_target is match('tcp://') %}
+{% if relay_target is search('(^|,)tcp://') %}
 Environment=FAAS_VMMD_OUTBOUND_CLIENT_TLS_CERT_PATH={{ vmmd_outbound_client_tls_cert_path }}
 Environment=FAAS_VMMD_OUTBOUND_CLIENT_TLS_KEY_PATH={{ vmmd_outbound_client_tls_key_path }}
 Environment=FAAS_VMMD_OUTBOUND_CLIENT_TLS_CA_PATH={{ vmmd_outbound_client_tls_ca_path }}

@@ -129,6 +129,10 @@ func templateDescription(name string) string {
 		return "push queue worker with queue-depth autoscaling and retries"
 	case "ai-chat":
 		return "OpenAI-compatible chat scaffold — bring your own key"
+	case "web-watch":
+		return "MCP tools for scheduled web and search checks with a change history in Postgres"
+	case "web-agent":
+		return "AI agent for your website — a script tag, a chat page and your own tools"
 	case "secret-reload-node":
 		return "Node.js/Postgres reference app — safely reload and ACK rotated secrets"
 	case "customer-operation-export":

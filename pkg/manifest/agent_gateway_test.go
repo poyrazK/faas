@@ -113,6 +113,7 @@ func TestAgentEgressGatewayValidateNode(t *testing.T) {
 		{"no slice", "node", func(g *AgentEgressGateway) { g.Node = "gateway" }, ""},
 		{"links overlap the tunnel", "node", func(g *AgentEgressGateway) { g.TunnelCIDR = "10.79.0.0/16" }, ""},
 		{"links overlap the overlay", "node", func(*AgentEgressGateway) {}, "10.79.255.0/24"},
+		{"edge addresses overlap the overlay", "node", func(*AgentEgressGateway) {}, "10.79.250.0/24"},
 		{"tunnel still checked", "tunnel_cidr", func(g *AgentEgressGateway) { g.TunnelCIDR = "10.100.0.0/16" }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

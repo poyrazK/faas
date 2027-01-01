@@ -22,13 +22,22 @@ func growDiskBackedFile(path string, size, minFree int64) (bool, error) {
 	if !info.Mode().IsRegular() || info.Size() >= size {
 		return false, nil
 	}
-	var fs unix.Statfs_t
-	if err := unix.Statfs(path, &fs); err != nil {
+	if err := checkDiskBackedFloor(path, minFree); err != nil {
 		return false, err
-	}
-	if free := int64(fs.Bavail) * int64(fs.Bsize); minFree > 0 && free < minFree {
-		return false, fmt.Errorf("%w: %d bytes free, floor %d", ErrSandboxDiskLow, free, minFree)
 	}
 	//nolint:forbidigo // a test's staging directory
 	return true, os.Truncate(path, size)
+}
+
+// checkDiskBackedFloor refuses with ErrSandboxDiskLow while path's
+// filesystem has less than minFree bytes free (0: no floor).
+func checkDiskBackedFloor(path string, minFree int64) error {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil {
+		return err
+	}
+	if free := int64(fs.Bavail) * int64(fs.Bsize); minFree > 0 && free < minFree {
+		return fmt.Errorf("%w: %d bytes free, floor %d", ErrSandboxDiskLow, free, minFree)
+	}
+	return nil
 }

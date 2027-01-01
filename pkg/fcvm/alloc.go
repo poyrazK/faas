@@ -114,7 +114,8 @@ type Lease struct {
 	// processGeneration distinguishes a failed restore from the replacement
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
-	// sandboxCLI selects the sandbox-only guest-initiated channel.
+	// sandboxCLI marks a sandbox session: it opens the sandbox-only
+	// guest-initiated channel and closes the ones apps use (opensHostPort).
 	sandboxCLI *sandboxCLIIdentity
 	// sandboxDocker selects the Docker Hub cache's guest-initiated channel
 	// (ADR-20261207161113 §6).
@@ -166,6 +167,10 @@ type Lease struct {
 	CPUMillicores int
 	// DisableStartupCPUBoost opts out of the bounded startup CPU allowance.
 	DisableStartupCPUBoost bool
+	// executionCPUBoost marks a code Run whose VM may use one full CPU while
+	// it starts and shortly after (ADR-171 amendment 14). Unexported: the
+	// native launch journal requires a lease's exact exported fields.
+	executionCPUBoost bool
 	// CPUWeight, when positive, is the per-VM cpu.weight instead of the
 	// plan's (ADR-20261109172421). Every app instance has one since step
 	// 6.3 (wakeLeaseCPU); jobs keep their plan's.
@@ -197,6 +202,9 @@ type Lease struct {
 	// beside SandboxManifest when a brokered session boots with template
 	// commands (ADR-20261208174206 §5); "" otherwise.
 	SandboxEgressTrustBoot string
+	// SandboxPrivateBoot is /etc/faas/sandbox-private.json, staged beside
+	// sandbox.json when a cold boot's commands run before private_start.
+	SandboxPrivateBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps

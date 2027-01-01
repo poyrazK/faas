@@ -27,3 +27,13 @@ SELECT EXISTS(SELECT 1 FROM project_environment_promotion_health h JOIN project_
 -- name: LockPromotionHealthSchedule :one
 SELECT p.account_id::text AS account_id,h.payload FROM project_environment_promotion_health h JOIN project_environment_promotions p ON p.id=h.promotion_id
 WHERE h.promotion_id=sqlc.arg(promotion_id)::text::uuid AND h.lease_token=sqlc.arg(lease_token)::text::uuid AND h.lease_until>clock_timestamp() FOR UPDATE OF h;
+
+-- name: LockEnvironmentPromotionTarget :exec
+SELECT pg_advisory_xact_lock(hashtextextended('environment-promotion:' || sqlc.arg(target)::text, 0));
+
+-- name: EnvironmentPromotionRunning :one
+SELECT EXISTS(SELECT 1 FROM project_environment_promotions p
+ WHERE p.project_id=sqlc.arg(project_id)::uuid AND p.to_environment=sqlc.arg(to_environment)::text AND p.status='running'
+ AND p.idempotency_key<>sqlc.arg(idempotency_key)::text
+ AND p.updated_at>now()-make_interval(secs=>sqlc.arg(stale_seconds)::double precision)
+ AND NOT EXISTS(SELECT 1 FROM project_environment_promotion_health h WHERE h.promotion_id=p.id))::boolean;

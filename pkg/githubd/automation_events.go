@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -42,6 +43,7 @@ type gitHubPullRequestWire struct {
 	Installation InstallationPayload `json:"installation"`
 	Sender       SenderPayload       `json:"sender"`
 	Repository   struct {
+		ID            int64  `json:"id"`
 		FullName      string `json:"full_name"`
 		DefaultBranch string `json:"default_branch"`
 		Private       bool   `json:"private"`
@@ -52,6 +54,7 @@ type gitHubPullRequestWire struct {
 		State   string        `json:"state"`
 		Draft   bool          `json:"draft"`
 		Merged  bool          `json:"merged"`
+		Updated *time.Time    `json:"updated_at"`
 		HTMLURL string        `json:"html_url"`
 		User    SenderPayload `json:"user"`
 		Labels  []struct {
@@ -78,11 +81,15 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 	if !api.GitHubPullRequestEventAction(wire.Action) {
 		return api.GitHubPullRequestEvent{}, false, nil
 	}
+	return wire.event(), true, nil
+}
+
+func (wire gitHubPullRequestWire) event() api.GitHubPullRequestEvent {
 	pr := wire.PullRequest
 	event := api.GitHubPullRequestEvent{Action: wire.Action, InstallationID: wire.Installation.ID, Sender: wire.Sender.Login,
-		Repository: api.GitHubEventRepository{FullName: wire.Repository.FullName, DefaultBranch: wire.Repository.DefaultBranch, Private: wire.Repository.Private},
+		Repository: api.GitHubEventRepository{ID: wire.Repository.ID, FullName: wire.Repository.FullName, DefaultBranch: wire.Repository.DefaultBranch, Private: wire.Repository.Private},
 		PullRequest: api.GitHubEventPullRequest{Number: pr.Number, Title: truncateUTF8(pr.Title, api.GitHubEventTitleMaxBytes),
-			State: pr.State, Draft: pr.Draft, Merged: pr.Merged, URL: pr.HTMLURL, Author: pr.User.Login,
+			State: pr.State, Draft: pr.Draft, Merged: pr.Merged, UpdatedAt: pr.Updated, URL: pr.HTMLURL, Author: pr.User.Login,
 			Head: api.GitHubEventRef{Ref: pr.Head.Ref, SHA: strings.ToLower(pr.Head.SHA)},
 			Base: api.GitHubEventRef{Ref: pr.Base.Ref, SHA: strings.ToLower(pr.Base.SHA)}}}
 	if pr.Head.Repo != nil {
@@ -99,7 +106,7 @@ func PullRequestAutomationEvent(body []byte) (api.GitHubPullRequestEvent, bool, 
 			event.PullRequest.Labels = append(event.PullRequest.Labels, name)
 		}
 	}
-	return event, true, nil
+	return event
 }
 
 // forwardPullRequest publishes a pull_request delivery as an automation

@@ -7,6 +7,7 @@ import type { AppEffectiveLimits } from './AppEffectiveLimits.js';
 import type { AppManifest } from './AppManifest.js';
 import type { AppServiceBinding } from './AppServiceBinding.js';
 import type { DeclaredRoute } from './DeclaredRoute.js';
+import type { FunctionImage } from './FunctionImage.js';
 import type { ParkedDeploymentRef } from './ParkedDeploymentRef.js';
 import type { PreviewServiceCallsPolicy } from './PreviewServiceCallsPolicy.js';
 import type { PublicAuthStatus } from './PublicAuthStatus.js';
@@ -71,6 +72,7 @@ export type AppResponse = {
    * Requests one Node or Python function worker serves at once. 0 or 1 keeps one request per worker; the plan's concurrency_per_vm bound caps it. Python runs sync handlers on threads. Takes effect on the next deploy.
    */
   function_concurrency?: number;
+  function_image?: FunctionImage;
   /**
    * Names this function's typed client may call and their app slugs, set by functions-project deploys. Stamped into the guest as GREGALE_FUNCTIONS on the next deploy.
    */
@@ -145,6 +147,18 @@ export type AppResponse = {
    */
   allowed_service_callers?: Array<string>;
   /**
+   * Environments whose deployments accept private calls from sandbox sessions that name this app. Omitted when none do.
+   */
+  sandbox_caller_environments?: Array<string>;
+  /**
+   * Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omitted when none do.
+   */
+  tenant_sandbox_caller_environments?: Array<string>;
+  /**
+   * Environments whose code may connect to sandbox sessions that let this app in with private.callers. Omitted when none may.
+   */
+  sandbox_target_environments?: Array<string>;
+  /**
    * Per-caller HTTP grants for requests reaching this app through a service binding. A missing caller entry denies that caller; any allowed_service_callers entry must also match.
    */
   allowed_service_call_scopes?: ServiceCallerScopes;
@@ -188,6 +202,14 @@ export type AppResponse = {
    * Retain superseded live deployments for revision-pinned requests for up to this many seconds. Zero disables revision pinning.
    */
   revision_pin_ttl_seconds?: number;
+  /**
+   * Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for revision_pin_ttl_seconds.
+   */
+  old_tab_protection?: boolean;
+  /**
+   * Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables: warn, or block to refuse it.
+   */
+  migration_check?: 'warn' | 'block';
   /**
    * Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast uses the aggressive ladder with the same rollback; immediate moves all traffic at once.
    */

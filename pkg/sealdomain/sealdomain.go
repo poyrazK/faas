@@ -31,12 +31,17 @@ const (
 	// plane and only the compute edges' gatewayd-public open it, so neither
 	// the daemon that talks to guests nor the one that reads customer
 	// credentials holds it.
-	EdgeTLS  Domain = "edge-tls"
-	Alerting Domain = "alerting"
-	Storage  Domain = "storage"
-	Delivery Domain = "delivery"
-	Control  Domain = "control"
-	Account  Domain = "account"
+	EdgeTLS Domain = "edge-tls"
+	// PreviewTLS holds the keys of sandbox preview domains' certificates
+	// (ADR-20261225220552 §4), customers' own names. edgednsd seals them;
+	// only the control plane's gatewayd-public opens them, never a compute
+	// edge.
+	PreviewTLS Domain = "preview-tls"
+	Alerting   Domain = "alerting"
+	Storage    Domain = "storage"
+	Delivery   Domain = "delivery"
+	Control    Domain = "control"
+	Account    Domain = "account"
 	// Neon holds the per-project Neon API keys (ADR-20261112160000 §3).
 	// neond seals and opens them on the control plane; apid, which asks
 	// neond to call Neon, never holds the identity.
@@ -167,6 +172,9 @@ var registry = []Spec{
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
 		cols("outbound_integration_credential_keys", "authorization_sealed"),
+		cols("ai_model_suppliers", "authorization_sealed"),
+		// ADR-20261222164500 slice 3: a platform tenant's own model keys.
+		cols("platform_tenant_model_keys", "authorization_sealed"),
 		// ADR-20261027090017: a seller's OAuth clients and what its tenants
 		// connected with them.
 		cols("tenant_oauth_clients", "client_secret_sealed"),
@@ -204,12 +212,17 @@ var registry = []Spec{
 	{Domain: EdgeTLS, Readers: []string{"gatewayd-public"}, Roles: computeOnly, Wired: true, Columns: join(
 		cols("edge_tls_certificates", "key_sealed"),
 	)},
+	{Domain: PreviewTLS, Readers: []string{"gatewayd-public"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("sandbox_preview_certificates", "key_sealed"),
+	)},
 	{Domain: Alerting, Readers: []string{"meterd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("alert_rules", "webhook_secret_sealed"),
 		cols("alert_webhook_stand_downs", "webhook_secret_sealed"),
 		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
 		cols("analytics_export_destinations", "secret_sealed"),
+		// ADR-20261226103000: OTLP headers, sealed by apid, opened by meterd to deliver.
+		cols("sandbox_telemetry_destinations", "headers_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
@@ -257,10 +270,17 @@ var registry = []Spec{
 		cols("accounts", "mfa_secret_encrypted"),
 		// ADR-20261209093623: the per-account key of customer-user digests.
 		cols("account_subject_keys", "key_sealed"),
+		// ADR-20261224150000: Auth admin keys that only send customer mail,
+		// and a message's bytes until it is sent. New tables, no fleet copy.
+		cols("customer_outreach_keys", "key_sealed"),
+		cols("customer_outreach_messages", "payload_sealed"),
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
 		cols("sandbox_job_secrets", "ciphertext"),
+		// ADR-20261201081510 amendment 1: a recorded session's recording
+		// key; vmmd gets only its public half.
+		cols("sandbox_sessions", "record_key_sealed"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),

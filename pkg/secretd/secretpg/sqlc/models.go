@@ -8,6 +8,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AgentContextVersion struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	Status          string
+	BuildOwner      string
+	BuildLeaseUntil pgtype.Timestamptz
+}
+
+type AgentImage struct {
+	AccountID pgtype.UUID
+	Digest    string
+	AppID     pgtype.UUID
+}
+
+type AgentRun struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AgentID      pgtype.UUID
+	AgentVersion int32
+	State        string
+	NodeID       pgtype.Text
+}
+
+type AgentVersion struct {
+	AgentID      pgtype.UUID
+	Version      int32
+	HarnessImage pgtype.Text
+}
+
 type ApiConsumer struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -19,6 +48,7 @@ type ApiConsumer struct {
 type App struct {
 	ID        pgtype.UUID
 	ProjectID pgtype.UUID
+	Manifest  []byte
 }
 
 type AppLogDrain struct {
@@ -73,6 +103,7 @@ type Deployment struct {
 	ID                 pgtype.UUID
 	AppID              pgtype.UUID
 	BuildRegistryScope []string
+	InferredProfile    []byte
 	Status             string
 	Scope              string
 }
@@ -196,6 +227,11 @@ type ProjectRegistryCredential struct {
 	PasswordEncrypted []byte
 }
 
+type SandboxBrowserProfile struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
 type SandboxCredentialSealAudit struct {
 	ID            int64
 	AccountID     pgtype.UUID
@@ -222,6 +258,8 @@ type SandboxSession struct {
 	NodeID                  pgtype.Text
 	PlacedNodeID            pgtype.Text
 	State                   string
+	Kind                    string
+	PausedAt                pgtype.Timestamptz
 	TemplateID              pgtype.UUID
 	ImageJobID              pgtype.UUID
 	RequiresAppRead         bool
@@ -229,11 +267,21 @@ type SandboxSession struct {
 	PinnedRegistryRootfsKey pgtype.Text
 	CloseRequestedAt        pgtype.Timestamptz
 	LeaseExpiresAt          pgtype.Timestamptz
+	BrowserProfileID        pgtype.UUID
+	BrowserProfileMode      pgtype.Text
 }
 
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SandboxVolumeUpload struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	State         string
+	ClaimedUntil  pgtype.Timestamptz
+	WriterNodeIds []string
 }
 
 type SecretDeveloperOpenAudit struct {
@@ -285,6 +333,12 @@ type SecretVerificationAudit struct {
 	CutoverID    pgtype.UUID
 	CredentialID pgtype.UUID
 	VerifiedAt   pgtype.Timestamptz
+}
+
+type SharedImageLayer struct {
+	ID          pgtype.UUID
+	BuilderNode string
+	ReadyAt     pgtype.Timestamptz
 }
 
 type Snapshot struct {

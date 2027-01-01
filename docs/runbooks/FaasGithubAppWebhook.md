@@ -59,6 +59,7 @@ a missing or stale PR preview, or a missed repository rename.
    `githubd_ops_total{op="webhook_push",code!="ok"}`. `signature_invalid` is
    the secret, `missing_metadata` and `invalid_payload` are a sender problem,
    `enqueue_failed` and `ci_journal_unavailable` are githubd's database.
+   `check_rerun_unavailable` means apid did not take a Check re-run.
 
 4. The same rows are in the App's settings: **GitHub App → Advanced → Recent
    Deliveries**.

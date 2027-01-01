@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -68,7 +69,7 @@ func TestPostgresAgentRunCapabilities(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := a.ReserveToolCall(ctx, identity, budget)
+			ok, err := a.ReserveToolCall(ctx, identity, budget, true)
 			if err != nil {
 				t.Error(err)
 			}
@@ -81,7 +82,7 @@ func TestPostgresAgentRunCapabilities(t *testing.T) {
 	if admitted.Load() != budget {
 		t.Fatalf("20 concurrent calls admitted %d under a budget of %d", admitted.Load(), budget)
 	}
-	if ok, err := a.ReserveToolCall(ctx, identity, 0); err != nil || ok {
+	if ok, err := a.ReserveToolCall(ctx, identity, 0, true); err != nil || ok {
 		t.Fatalf("a zero budget admitted a call: %v %v", ok, err)
 	}
 	for _, d := range []string{CapabilityBudget, CapabilityDenied} {
@@ -133,5 +134,84 @@ func TestPostgresAgentRunCapabilities(t *testing.T) {
 	}
 	if calls != budget || refused != 2 || rows != 2 {
 		t.Fatalf("summary calls=%d refused=%d decision rows=%d, want %d, 2, 2", calls, refused, rows, budget)
+	}
+}
+
+// adr: 20261224110000 — on Postgres, calls that act and calls that only read
+// are told apart, and neither a tool call nor an acting model call held over
+// a restart gets through under the lost attempt's lease.
+func TestPostgresLostAttemptCannotAct(t *testing.T) {
+	pool := agentRunsPool(t)
+	ctx := context.Background()
+	account := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, plan) VALUES ($1, 'scale')`, account); err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	agent, _, err := store.CreateAgent(ctx, account, "reader", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"},
+		PromptTemplate: "go", TimeoutSec: 300}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewPostgresAgentRuns(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() AgentRunIdentity {
+		t.Helper()
+		// A restarted run waits before its next start.
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET updated_at = now() - interval '1 hour' WHERE state = 'queued'`); err != nil {
+			t.Fatal(err)
+		}
+		lease := uuid.NewString()
+		claim, found, err := store.ClaimRun(ctx, "agentd-1", lease, time.Minute, func(string) int { return 5 })
+		if err != nil || !found {
+			t.Fatalf("claim %v %v", found, err)
+		}
+		if err := store.MarkRunning(ctx, claim.RunID, lease, "agents-1", "agent-"+claim.RunID, 1000); err != nil {
+			t.Fatal(err)
+		}
+		return AgentRunIdentity{AccountID: account, RunID: claim.RunID, LeaseToken: lease, AgentID: agent.ID, AgentVersion: 1}
+	}
+	for name, act := range map[string]func(AgentRunIdentity) error{
+		"tool call": func(run AgentRunIdentity) error {
+			ok, err := a.ReserveToolCall(ctx, run, 10, false)
+			if err == nil && !ok {
+				t.Error("a call within the budget was refused as over it")
+			}
+			return err
+		},
+		"model call": func(run AgentRunIdentity) error {
+			live, err := a.MarkAgentRunActed(ctx, run)
+			if err == nil && !live {
+				return errAgentRunNotRunning
+			}
+			return err
+		},
+	} {
+		if _, _, err := store.AdmitRun(ctx, agents.Admission{AccountID: account, Agent: "reader", Trigger: "api",
+			Limits: agents.AdmitLimits{RunsPerDay: 10, QueuedMax: 10, TimeoutMaxSec: 3600, RAMMBMax: 4096}}); err != nil {
+			t.Fatal(err)
+		}
+		lost := start()
+		if ok, err := a.ReserveToolCall(ctx, lost, 10, true); err != nil || !ok {
+			t.Fatalf("%s: a reading call = %v %v", name, ok, err)
+		}
+		if ok, err := store.RestartRun(ctx, lost.RunID, lost.LeaseToken, agents.LostTransport, 5); err != nil || !ok {
+			t.Fatalf("%s: a run that only read did not restart: %v %v", name, ok, err)
+		}
+		if err := act(lost); !errors.Is(err, errAgentRunNotRunning) {
+			t.Fatalf("%s: while queued, the lost attempt acted: %v", name, err)
+		}
+		next := start()
+		if err := act(lost); !errors.Is(err, errAgentRunNotRunning) {
+			t.Fatalf("%s: the lost attempt acted beside the next one: %v", name, err)
+		}
+		if err := act(next); err != nil {
+			t.Fatalf("%s: the next attempt cannot act: %v", name, err)
+		}
+		if ok, err := store.RestartRun(ctx, next.RunID, next.LeaseToken, agents.LostTransport, 5); err != nil || ok {
+			t.Fatalf("%s: a run that acted restarted: %v %v", name, ok, err)
+		}
 	}
 }

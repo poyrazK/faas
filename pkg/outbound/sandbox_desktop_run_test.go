@@ -28,6 +28,9 @@ type fakeRunStore struct {
 	jobs     []SandboxDesktopRunJob
 	turns    map[string]SandboxDesktopRunTurn
 	outcomes map[string]SandboxDesktopRunOutcome
+	// stops is where each repeat of a recipe ended.
+	stops     map[string]desktoprun.ReplayStop
+	claimLost bool
 }
 
 func (s *fakeRunStore) ClaimSandboxDesktopRun(context.Context) (SandboxDesktopRunJob, bool, error) {
@@ -132,6 +135,9 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 			job("openai", "gpt", nil, 0),
 			job("foreign", "foreign", nil, 0),
 		}}
+	// ADR-20261215080439 amendment 8: only a run that keeps files is told so.
+	store.jobs[0].FilesMode = api.SandboxDesktopRunFilesDownloads
+	store.jobs[1].InputFiles = []string{"orders.csv"} // amendment 9
 	worker := &SandboxDesktopRunWorker{Store: store, Handler: handler}
 	for range 7 {
 		if processed, err := worker.ProcessOne(context.Background()); !processed || err != nil {
@@ -146,6 +152,11 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	}
 	if len(bodies) != 6 {
 		t.Fatalf("provider calls = %d", len(bodies))
+	}
+	for i, b := range bodies {
+		if named := strings.Contains(b, "/workspace/orders.csv"); named != (i == 1) {
+			t.Errorf("call %d names the input file: %t", i, named)
+		}
 	}
 	for i, p := range paths {
 		want := "/v1/messages"
@@ -164,6 +175,9 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	if !strings.Contains(first, `"type":"computer_toolset_20260801"`) || !strings.Contains(first, `"name":"request_help"`) ||
 		!strings.Contains(first, "Export last month") || strings.Contains(first, `"stream":true`) {
 		t.Fatalf("first request = %s", first)
+	}
+	if !strings.Contains(first, "/workspace/outputs") || strings.Contains(bodies[1], "/workspace/outputs") {
+		t.Fatalf("the output folder is in the wrong requests: %s\n%s", first, bodies[1])
 	}
 	if o := store.outcomes["answers"]; o.Answer == nil || *o.Answer != "Exported 42 rows to leads.csv." || o.ErrorCode != "" {
 		t.Fatalf("answers = %+v", o)

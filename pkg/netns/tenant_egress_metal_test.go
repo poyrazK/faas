@@ -60,6 +60,12 @@ elif kind == "burst":
             return 0
     with concurrent.futures.ThreadPoolExecutor(20) as ex:
         print(sum(ex.map(one, range(20))))
+elif kind == "silent":
+    # Three packets of one UDP flow that gets no answer.
+    import time
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for _ in range(3):
+        s.sendto(b"q", (ip, port)); time.sleep(0.05)
 else:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(2)
     s.sendto(b"q", (ip, port)); print(s.recvfrom(64)[0].decode())
@@ -346,4 +352,41 @@ func TestMetalTenantEgressFlowsRecorded(t *testing.T) {
 		}
 	}
 	t.Fatalf("flows = %+v, want %+v", flows, want)
+}
+
+// TestMetalTenantEgressSandboxTraffic exchanges packets with listed TCP and
+// UDP ports of a web-mode sandbox session and reads them back from the
+// counting chain (ADR-20261228185458 §3). Web ports and dropped packets are
+// not in it.
+func TestMetalTenantEgressSandboxTraffic(t *testing.T) {
+	host := netip.MustParsePrefix("198.51.100.10/32")
+	topo := newEgressTopology(t, "sbt", func(c *Config) {
+		c.SandboxWeb, c.DNSGated = true, true
+		c.SandboxRuleRanges = []SandboxEgressRuleRange{{Prefix: host, Port: 443}, {Prefix: host, Port: 8080}, {Prefix: host, Port: 9999, UDP: true}, {Prefix: host, Port: 443, UDP: true}}
+	})
+	for _, tc := range []struct {
+		kind string
+		port int
+	}{{"tcp", 443}, {"tcp", 8080}, {"tcp", 8080}, {"udp", 9999}, {"silent", 443}} {
+		if reply, ok := topo.try(tc.kind, "198.51.100.10", tc.port); !ok {
+			t.Fatalf("%s %d must pass, got %q", tc.kind, tc.port, reply)
+		}
+	}
+	if reply, ok := topo.try("tcp", "198.51.100.10", 22); ok {
+		t.Fatalf("tcp 22 must be dropped, got %q", reply)
+	}
+	flows, err := ListSandboxTrafficInNetns(context.Background(), topo.inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := map[string]int64{}
+	for _, f := range flows {
+		opened[f.Protocol+strconv.Itoa(int(f.Port))] = f.Connections
+		if f.Addr != host.Addr() || f.BytesUp == 0 || (f.BytesDown == 0) != (f.Port == 443) {
+			t.Errorf("flow %+v: want bytes with %s, both ways but for the silent one", f, host.Addr())
+		}
+	}
+	if len(opened) != 3 || opened["tcp8080"] != 2 || opened["udp9999"] != 1 || opened["udp443"] != 1 {
+		t.Fatalf("flows = %+v, want two connections to tcp 8080 and one each to udp 9999 and 443", flows)
+	}
 }

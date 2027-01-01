@@ -51,6 +51,35 @@ func runNodeStarterTests(t *testing.T, name, testFile string) {
 	}
 }
 
+func TestWebAgentStarter(t *testing.T) {
+	for _, file := range []string{"test/app.test.js", "test/places.test.js"} {
+		runNodeStarterTests(t, "web-agent", file)
+	}
+}
+
+// TestWebAgentModelHasAGatewayPrice — under a cost cap the AI gateway refuses
+// a model its price catalog lacks (outbound_ai_model_unpriced), so an agent
+// that follows the README would answer nothing.
+func TestWebAgentModelHasAGatewayPrice(t *testing.T) {
+	raw, err := FS.ReadFile("web-agent/agent.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(raw, &agent); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := os.ReadFile("../../../pkg/outbound/aiprices/catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.Model == "" || !bytes.Contains(catalog, []byte(`"`+agent.Model+`":`)) {
+		t.Errorf("web-agent's model %q has no price in the AI gateway catalog", agent.Model)
+	}
+}
+
 func TestSecretReloadNodeStarterHelper(t *testing.T) {
 	runNodeStarterTests(t, "secret-reload-node", "secret-reload.test.js")
 }

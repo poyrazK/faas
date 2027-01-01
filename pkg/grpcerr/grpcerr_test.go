@@ -47,6 +47,7 @@ func TestRoundTrip_StableCodes(t *testing.T) {
 		{api.CodeSnapshotBackoff, codes.ResourceExhausted, "Snapshot backoff"},
 		{api.CodeNotImplemented, codes.Unimplemented, "Not implemented"},
 		{api.CodeDatabaseCutoverFenced, codes.FailedPrecondition, "Database cutover in progress"},
+		{api.CodeSandboxCredentialBrokerUnsupported, codes.FailedPrecondition, "Credential broker unavailable"},
 		{api.CodeAppAdmissionUnavailable, codes.Unavailable, "App admission unavailable"},
 		{api.CodeInstanceNotFreezable, codes.FailedPrecondition, "Instance not freezable"},
 		{api.CodeInstanceBusy, codes.FailedPrecondition, "Instance busy"},

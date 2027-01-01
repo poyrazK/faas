@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,11 +48,82 @@ type ExecutionNetworkMode string
 
 const ExecutionNetworkNone ExecutionNetworkMode = "none"
 
-// ExecutionNetworkPolicy is separate from the resource limits so a later ADR
-// can add a constrained allowlist without silently changing v1's deny-all
-// default.
+// ExecutionNetworkAllowlist lets a Run reach the domain names it lists on TCP
+// 80 and 443, and nothing else (ADR-20261224160000).
+const ExecutionNetworkAllowlist ExecutionNetworkMode = "allowlist"
+
+// NormalizeExecutionNetworkAllow checks an allowlist Run's domain names and
+// returns them sorted without repeats. A name matches itself and every name
+// below it. No names is not an allowlist.
+func NormalizeExecutionNetworkAllow(allow []string) ([]string, error) {
+	if len(allow) == 0 {
+		return nil, errors.New("network.allow must name at least one domain")
+	}
+	if len(allow) > ExecutionNetworkAllowMax {
+		return nil, fmt.Errorf("network.allow holds %d domains; at most %d are allowed", len(allow), ExecutionNetworkAllowMax)
+	}
+	out := slices.Clone(allow)
+	for _, name := range out {
+		if !ValidSandboxEgressRule(name) {
+			return nil, fmt.Errorf("network.allow entry %q must be a lowercase public domain name such as api.example.com", name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// ExecutionNetworkPolicy is separate from the resource limits. The zero value
+// is not a policy; a request without one gets ExecutionNetworkNone.
 type ExecutionNetworkPolicy struct {
 	Mode ExecutionNetworkMode `json:"mode"`
+	// Allow holds the domain names an allowlist Run may reach; it is empty in
+	// every other mode (ADR-20261224160000).
+	Allow []string `json:"allow,omitempty"`
+}
+
+// Validate checks a resolved policy: a known mode, with names in canonical
+// form exactly when the mode is allowlist.
+func (p ExecutionNetworkPolicy) Validate() error {
+	switch p.Mode {
+	case ExecutionNetworkNone:
+		if len(p.Allow) != 0 {
+			return errors.New("network.allow requires network.mode allowlist")
+		}
+		return nil
+	case ExecutionNetworkAllowlist:
+		allow, err := NormalizeExecutionNetworkAllow(p.Allow)
+		if err == nil && !slices.Equal(allow, p.Allow) {
+			err = errors.New("network.allow is not in canonical form")
+		}
+		return err
+	}
+	return fmt.Errorf("network.mode %q is not supported; use none or allowlist", p.Mode)
+}
+
+// resolveExecutionNetwork is the policy a request admits: none without one,
+// and an allowlist in canonical form.
+func resolveExecutionNetwork(requested *ExecutionNetworkPolicy, plan Plan) (ExecutionNetworkPolicy, *Problem) {
+	network := ExecutionNetworkPolicy{Mode: ExecutionNetworkNone}
+	if requested != nil {
+		network = *requested
+		if network.Mode == "" {
+			network.Mode = ExecutionNetworkNone
+		}
+	}
+	if network.Mode == ExecutionNetworkAllowlist {
+		if !plan.ExecutionExtensionsAllowed() {
+			return ExecutionNetworkPolicy{}, ErrExecutionExtensionsNotAllowed(plan)
+		}
+		allow, err := NormalizeExecutionNetworkAllow(network.Allow)
+		if err != nil {
+			return ExecutionNetworkPolicy{}, executionInvalid(CodeExecutionNetworkInvalid, err.Error())
+		}
+		network.Allow = allow
+	}
+	if err := network.Validate(); err != nil {
+		return ExecutionNetworkPolicy{}, executionInvalid(CodeExecutionNetworkInvalid, err.Error())
+	}
+	return network, nil
 }
 
 // ExecutionLimitRequest contains caller-selectable limits. Zero means use the
@@ -188,6 +260,10 @@ type ExecutionSnapshotShape struct {
 	Runtime         ExecutionRuntime `json:"runtime"`
 	MemoryMB        int              `json:"memory_mb"`
 	EphemeralDiskMB int              `json:"ephemeral_disk_mb"`
+	// Networked is whether the machine has a network device, as an allowlist
+	// Run's does (ADR-20261224160000 amendment 1). Operators configure these
+	// shapes separately, so it is not part of the shape's JSON.
+	Networked bool `json:"-"`
 }
 
 // SnapshotShape returns the fields that must not be silently changed between
@@ -203,6 +279,7 @@ func (r ResolvedExecutionRequest) SnapshotShape() ExecutionSnapshotShape {
 		Runtime:         r.Runtime,
 		MemoryMB:        r.Limits.MemoryMB,
 		EphemeralDiskMB: r.Limits.EphemeralDiskMB,
+		Networked:       r.Network.Mode == ExecutionNetworkAllowlist,
 	}
 }
 
@@ -267,6 +344,9 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 	if !ok || !planLimits.Allowed {
 		return ResolvedExecutionRequest{}, ErrExecutionsNotAllowed(plan)
 	}
+	if !plan.ExecutionExtensionsAllowed() && (r.UsesExtendedExecution() || r.EnvironmentID != "" || r.WorkflowID != "") {
+		return ResolvedExecutionRequest{}, ErrExecutionExtensionsNotAllowed(plan)
+	}
 	if !r.Runtime.Valid() {
 		return ResolvedExecutionRequest{}, executionInvalid(
 			CodeExecutionRuntimeInvalid,
@@ -320,18 +400,9 @@ func (r CreateExecutionRequest) Resolve(plan Plan) (ResolvedExecutionRequest, *P
 		)
 	}
 
-	network := ExecutionNetworkPolicy{Mode: ExecutionNetworkNone}
-	if r.Network != nil {
-		network = *r.Network
-		if network.Mode == "" {
-			network.Mode = ExecutionNetworkNone
-		}
-	}
-	if network.Mode != ExecutionNetworkNone {
-		return ResolvedExecutionRequest{}, executionInvalid(
-			CodeExecutionNetworkInvalid,
-			fmt.Sprintf("network mode %q is not supported; v1 requires none", network.Mode),
-		)
+	network, networkProblem := resolveExecutionNetwork(r.Network, plan)
+	if networkProblem != nil {
+		return ResolvedExecutionRequest{}, networkProblem
 	}
 
 	if err := ValidateExecutionOutputFiles(r.OutputFiles); err != nil {
@@ -602,6 +673,32 @@ func ErrExecutionsNotAllowed(plan Plan) *Problem {
 	).WithDocs(docsBase + "/plans")
 }
 
+// CodePlanLimitRunsPerDay refuses a Run while the account has admitted its
+// plan's number of Runs in the last 24 hours.
+const CodePlanLimitRunsPerDay = "plan_limit_runs_per_day"
+
+// ErrExecutionRunsPerDay is the 429 for that refusal. A slot frees 24 hours
+// after the oldest Run in the window was submitted.
+func ErrExecutionRunsPerDay(plan Plan, limit, observed int) *Problem {
+	return NewProblem(
+		http.StatusTooManyRequests,
+		CodePlanLimitRunsPerDay,
+		"Daily run limit reached",
+		fmt.Sprintf("the %s plan allows %d runs in any 24 hours; this would be run %d. Paid plans have no daily limit", plan, limit, observed),
+	).WithLimit(int64(limit), int64(observed)).WithDocs(docsBase + "/plans")
+}
+
+// ErrExecutionExtensionsNotAllowed refuses a Run feature the plan lacks to an
+// account that may create plain Runs.
+func ErrExecutionExtensionsNotAllowed(plan Plan) *Problem {
+	return NewProblem(
+		http.StatusForbidden,
+		CodeExecutionsNotAllowed,
+		"Executions are not available",
+		fmt.Sprintf("plan %q includes plain runs only; stored files, dependency environments, the extended class, tasks and workflows need Hobby or above", plan),
+	).WithDocs(docsBase + "/plans")
+}
+
 // ExecutionStatus is the durable state machine exposed to callers.
 type ExecutionStatus string
 
@@ -686,6 +783,7 @@ type ExecutionResponse struct {
 	ID                 string                     `json:"id"`
 	Status             ExecutionStatus            `json:"status"`
 	Runtime            ExecutionRuntime           `json:"runtime"`
+	Network            *ExecutionNetworkPolicy    `json:"network,omitempty"`
 	Limits             ResolvedExecutionLimits    `json:"limits"`
 	Artifacts          []ExecutionArtifact        `json:"artifacts,omitempty"`
 	Result             json.RawMessage            `json:"result,omitempty"`

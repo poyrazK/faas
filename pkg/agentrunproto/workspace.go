@@ -2,6 +2,7 @@ package agentrunproto
 
 import (
 	"archive/tar"
+	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -10,9 +11,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +41,12 @@ const (
 
 // maxWorkspaceHomePaths bounds a request's session paths.
 const maxWorkspaceHomePaths = 8
+
+// ReturnKeptOutputsEnv is "1" for a run that continues one that did not
+// succeed: it also returns the files in output/ that it leaves as they were,
+// because they were never delivered. It is not a request field, which a guest
+// from before it would refuse.
+const ReturnKeptOutputsEnv = "GREGALE_RETURN_KEPT_OUTPUTS"
 
 // Reasons a run's workspace was not kept.
 const (
@@ -83,8 +93,11 @@ type Workspace struct {
 	SHA256 string `json:"sha256,omitempty"`
 	Bytes  int64  `json:"bytes,omitempty"`
 	// Session: the archive holds harness session files.
-	Session bool   `json:"session,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	Session bool `json:"session,omitempty"`
+	// FromCheckout: the archive holds only what changed since the run's
+	// checkout was unpacked.
+	FromCheckout bool   `json:"from_checkout,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 func (s Workspace) validate(k *KeepWorkspace) error {
@@ -269,30 +282,77 @@ func (d *deadlineReader) Read(p []byte) (int, error) {
 // it creates to uid. It replaces the working directory and the checkout: what
 // the image ships there and the earlier run deleted stays deleted. Writes stay
 // inside each directory (os.Root); entry count and unpacked bytes are bounded
-// by c. It stops at deadline.
+// by c. It stops at deadline. With c.Layers the archive is that many, each
+// applied over the ones before it (ADR-20261224211500). With c.CheckoutBytes
+// the checkout stays: it was just unpacked, and the archives change it.
 func ExtractWorkspace(archive io.Reader, dirs WorkspaceDirs, uid int, c Checkout, deadline time.Time) error {
-	gz, err := gzip.NewReader(&deadlineReader{archive, deadline})
+	in := bufio.NewReader(&deadlineReader{archive, deadline})
+	gz, err := gzip.NewReader(in)
 	if err != nil {
 		return fmt.Errorf("agentrunproto: workspace is not gzip: %w", err)
 	}
-	for _, dir := range []string{dirs.Work, dirs.Repo} {
+	defer func() { _ = gz.Close() }()
+	replaced := []string{dirs.Work, dirs.Repo}
+	if c.CheckoutBytes > 0 {
+		replaced = replaced[:1]
+	}
+	for _, dir := range replaced {
 		if err := emptyDir(dir); err != nil {
 			return fmt.Errorf("agentrunproto: empty %s: %w", dir, err)
 		}
 	}
-	defer func() { _ = gz.Close() }()
-	x := &workspaceReader{tr: tar.NewReader(gz), dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c}
+	x := &workspaceReader{dirs: dirs, uid: uid, roots: map[string]*os.Root{}, limits: c, made: map[string]madeDir{}}
 	defer x.close()
-	for entries := 1; ; entries++ {
+	layers := 0
+	for ; err == nil; err = gz.Reset(in) {
+		gz.Multistream(false)
+		if layers++; layers > max(c.Layers, 1) {
+			break
+		}
+		if err := x.layer(gz); err != nil {
+			return err
+		}
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("agentrunproto: read workspace: %w", err)
+	}
+	if layers != max(c.Layers, 1) {
+		return fmt.Errorf("%w: the drive does not hold %d archives", ErrInputDrive, max(c.Layers, 1))
+	}
+	if c.CheckoutBytes > 0 && !x.overCheckout {
+		return fmt.Errorf("%w: the archives do not start from the checkout", ErrInputDrive)
+	}
+	return x.finish()
+}
+
+// layer applies one archive. The limits hold for each: a later one replaces
+// what earlier ones left. Removals count on their own, since they may come on
+// top of as many new entries.
+func (x *workspaceReader) layer(archive io.Reader) error {
+	x.tr, x.bytes = tar.NewReader(archive), 0
+	for entries, removed := 0, 0; ; {
 		hdr, err := x.tr.Next()
 		if errors.Is(err, io.EOF) {
-			return x.finish()
+			_, err := io.Copy(io.Discard, archive) // up to the next archive
+			return err
 		}
 		if err != nil {
 			return fmt.Errorf("agentrunproto: read workspace: %w", err)
 		}
-		if entries > c.MaxEntries {
-			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, c.MaxEntries)
+		if hdr.PAXRecords[checkoutRecord] != "" {
+			if x.limits.CheckoutBytes == 0 {
+				return fmt.Errorf("%w: the archive needs the checkout it starts from", ErrInputDrive)
+			}
+			x.overCheckout = true
+			continue
+		}
+		if hdr.PAXRecords[removedRecord] != "" {
+			removed++
+		} else {
+			entries++
+		}
+		if max(entries, removed) > x.limits.MaxEntries {
+			return fmt.Errorf("%w: more than %d entries", ErrWorkspaceTooLarge, x.limits.MaxEntries)
 		}
 		if err := x.entry(hdr); err != nil {
 			return fmt.Errorf("agentrunproto: restore workspace: %w", err)
@@ -334,9 +394,11 @@ type workspaceReader struct {
 	roots  map[string]*os.Root
 	limits Checkout
 	bytes  int64
-	// made are the directories to finish last: writing into one changes its
-	// time, and its mode may forbid writes.
-	made []madeDir
+	// overCheckout: an archive said it changes the checkout.
+	overCheckout bool
+	// made are the directories to finish last, by archive path: writing into
+	// one changes its time, and its mode may forbid writes.
+	made map[string]madeDir
 }
 
 type madeDir struct {
@@ -385,12 +447,15 @@ func (x *workspaceReader) entry(hdr *tar.Header) error {
 	if err != nil {
 		return err
 	}
+	if hdr.PAXRecords[removedRecord] != "" {
+		return x.removeEntry(root, top, name)
+	}
 	if err := x.mkdirAll(root, path.Dir(name)); err != nil {
 		return err
 	}
 	switch hdr.Typeflag {
 	case tar.TypeDir:
-		x.made = append(x.made, madeDir{root, name, hdr})
+		x.made[path.Join(top, name)] = madeDir{root, name, hdr}
 		return x.mkdirAll(root, name)
 	case tar.TypeSymlink:
 		if err := root.RemoveAll(name); err != nil { // the image may ship one
@@ -451,8 +516,9 @@ func (x *workspaceReader) mkdirAll(root *os.Root, name string) error {
 
 // finish sets the directories' modes and times, deepest first.
 func (x *workspaceReader) finish() error {
-	for i := len(x.made) - 1; i >= 0; i-- {
-		d := x.made[i]
+	names := slices.Sorted(maps.Keys(x.made))
+	for _, name := range slices.Backward(names) {
+		d := x.made[name]
 		if err := x.meta(d.root, d.name, d.hdr); err != nil {
 			return fmt.Errorf("agentrunproto: restore workspace directory %s: %w", d.name, err)
 		}
@@ -536,6 +602,14 @@ func WorkspaceImageKey(accountID, runID string) string {
 	return InputKeyPrefix + "workspaces/" + accountID + "/" + runID + ".img"
 }
 
+// WorkspaceChangesKey is the storage key of a kept workspace that holds only
+// what changed since the run's commit. It is next to the run's checkpoints, and
+// like them not under InputKeyPrefix: the image made from it, at
+// WorkspaceImageKey, is.
+func WorkspaceChangesKey(accountID, runID string) string {
+	return "agents/checkpoints/" + accountID + "/" + runID + "/workspace.tar.gz"
+}
+
 // ValidWorkspaceKey reports whether key names one of the account's kept
 // workspaces and nothing else.
 func ValidWorkspaceKey(key, accountID string) bool {
@@ -544,13 +618,39 @@ func ValidWorkspaceKey(key, accountID string) bool {
 	return ok && accountID != "" && !strings.Contains(accountID, "/") && isImage && uuidShape.MatchString(id)
 }
 
+// CheckpointKey is the storage key of one checkpoint's archive. It is not
+// under InputKeyPrefix: no VM can be given a checkpoint on its own.
+func CheckpointKey(accountID, runID string, attempt, step int) string {
+	return "agents/checkpoints/" + accountID + "/" + runID + "/" + strconv.Itoa(attempt) + "/" + strconv.Itoa(step) + ".tar.gz"
+}
+
+// RewindImageKey is the storage key of the input image that takes a run back
+// to step: the archives of its checkpoints up to there.
+func RewindImageKey(accountID, runID string, step int) string {
+	return InputKeyPrefix + "rewinds/" + accountID + "/" + runID + "/" + strconv.Itoa(step) + ".img"
+}
+
+// ValidRewindKey reports whether key names one of the account's rewind
+// images and nothing else.
+func ValidRewindKey(key, accountID string) bool {
+	rest, ok := strings.CutPrefix(key, InputKeyPrefix+"rewinds/"+accountID+"/")
+	id, file, _ := strings.Cut(rest, "/")
+	digits, isImage := strings.CutSuffix(file, ".img")
+	step, err := strconv.Atoi(digits)
+	return ok && accountID != "" && !strings.Contains(accountID, "/") && isImage && uuidShape.MatchString(id) &&
+		err == nil && step >= 0 && strconv.Itoa(step) == digits
+}
+
 // ValidInputKey reports whether key is what the run's input drive may hold:
 // one of the account's checkouts for a run with a checkout, one of its kept
-// workspaces for a run that continues another, and nothing otherwise.
+// workspaces for a run that continues another, one of its rewind images for
+// one that goes back to a step, and nothing otherwise.
 func (r Request) ValidInputKey(key, accountID string) bool {
 	switch {
 	case r.Checkout != nil:
 		return ValidInputKey(key, accountID)
+	case r.Restore != nil && r.Restore.Layers > 0:
+		return ValidRewindKey(key, accountID)
 	case r.Restore != nil:
 		return ValidWorkspaceKey(key, accountID)
 	}

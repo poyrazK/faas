@@ -19,7 +19,8 @@ rehearsal through schedd/vmmd still needs qualification. See
 - Explicitly declared update fields; no inserts/deletes inside recorded commands.
 - A primary key, immutable inserted-row UUID, and version advanced on every update.
 - Up to 1,000 distinct records and 4 MiB of captured key/before/after JSON per operation.
-- Plans expire after 15 minutes. Whole rehearsal snapshots are bounded to 64 MiB.
+- Plans expire after 15 minutes. Whole rehearsal snapshots are bounded to 64 MiB;
+  `--snapshot-exclude-tables` leaves unrelated tables out.
 - Candidate conflicts abort the entire approved correction. Plans never silently
   refresh versions or drop newly conflicting candidates.
 
@@ -786,6 +787,16 @@ in `GREGALE_REPAIR_DATABASE_URL`, and local Docker. The isolated restore preserv
 database encoding and locale; an unavailable locale blocks rehearsal.
 Multi-host PostgreSQL URIs retain their ordered hosts, ports and
 `target_session_attrs` during snapshot export, including IPv6 hosts.
+The snapshot creates the roles that row-level security policies and per-role
+settings name, by name only and without login.
+
+When the database is larger than 64 MiB, leave unrelated tables out with
+`--snapshot-exclude-tables public.events,audit.log`. Those tables do not exist in
+the rehearsal, so a check that reads one fails. Enrolled or partitioned tables,
+and tables with a foreign key to or from a table that stays, are refused. The
+live apply still runs every check against the complete database. See
+[the decision](adr/20261226150000-repair-snapshot-roles-size-and-refusals.md).
+
 Pre-pull the immutable sandbox image; the runner never pulls during a request:
 
 ```sh
@@ -1012,6 +1023,10 @@ plan to change the candidate selection; validation never silently drops a stale
 candidate. Schema qualification and missing payload require operator review.
 
 ### Resolve an unsuccessful or uncertain apply
+
+`repair_conflict` or `repair_check_failed` from the first hosted apply names why
+the source refused it. An unreachable source at that point leaves the operation
+approved, and an expired plan fails it.
 
 A failed apply response does not establish rollback. To stop retrying the old
 plan and recover through replacement, explicitly resolve its original identity:

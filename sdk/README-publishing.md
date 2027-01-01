@@ -38,6 +38,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 | Node | `@gregale/sdk-node` | `@gregale/sdk-node` | not published; release job off until `PUBLISH_SDK_NODE=true` |
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
+| Analytics for web pages | `@gregale/analytics-browser` | `@gregale/analytics-browser` | source package in `sdk/analytics-browser`; not published; release job off until `PUBLISH_ANALYTICS_BROWSER=true` |
 | Python | `gregale-sdk` | `gregale` (deprecated alias `faas_sdk`) | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
 
 ## What was broken
@@ -160,6 +161,18 @@ existing `NPM_TOKEN` repository secret before releasing. On each release tag it:
 The `@gregale` scope already holds the CLI's `@gregale/cli-*` packages, so no
 registration step remains.
 
+## Browser analytics SDK
+
+`release.yml` has a `publish-analytics-browser` job for
+`@gregale/analytics-browser`, off until the repository variable
+`PUBLISH_ANALYTICS_BROWSER` is `true`. It works like the Auth job below: it
+builds, tests and checks the package, and publishes the version in
+`sdk/analytics-browser/package.json` unless the registry already has it.
+`docs/flags.md` keeps showing the paste-in snippets until the first version is
+published; then point it at the package. Publish only once production runs a
+release that accepts `sent_at` on `POST /v1/events`: an older API refuses the
+SDK's batches.
+
 ## Application Auth SDK
 
 `release.yml` has a `publish-auth-sdk` job for `@gregale/auth`, the client
@@ -209,6 +222,38 @@ installs Sonra's package (Hunt 13 H13-4). `tests/test_packaging.py` now pins
 `gregale-sdk`. Until `gregale-sdk` is registered on PyPI, anyone can claim
 that name too, so customer docs install only from the repository
 ([docs/sdks.md](../docs/sdks.md)), never by bare name.
+
+## Sandbox SDKs
+
+The E2B-compatible clients and the framework adapters are eleven packages at one
+version, `sdk/SANDBOX_SDK_VERSION`:
+
+- **npm:** `@gregale/sandbox-e2b`, `@gregale/agents-sandbox`,
+  `@gregale/deepagents-sandbox`, `@gregale/mastra-sandbox`,
+  `@gregale/acp-sandbox`.
+- **PyPI:** `gregale-sandbox-e2b`, `openai-agents-gregale`,
+  `langchain-gregale`, `acp-gregale`, `harbor-gregale`,
+  `verifiers-gregale`.
+
+While the repository variable `PUBLISH_SANDBOX_SDKS` is `true`, each release
+tag packs them, installs the files in a clean project and imports every
+package, then publishes the versions the registries do not have. A version
+already published is left alone, so set a new `sdk/SANDBOX_SDK_VERSION` (and
+the eleven packages' versions, which `scripts/sandbox_sdk_pack.py check`
+compares) to ship a change.
+
+First publication, in this order:
+
+1. Owner: on PyPI, add six pending publishers. Each has owner `poyrazK`,
+   repository `faas`, workflow `release.yml`, the project name above, and the
+   environment `pypi-<project>`, for example `pypi-harbor-gregale`.
+2. Owner: confirm `NPM_TOKEN` can publish new packages in the `@gregale` scope.
+3. Run `make sandbox-sdk-pack LIVE=1` with a `GREGALE_API_KEY`: every adapter
+   against real sessions, from the packed files.
+4. Set `PUBLISH_SANDBOX_SDKS` to `true`, then cut the release tag soon after:
+   a pending publisher does not reserve its name.
+5. Check all ten pages. Only then change the install commands in
+   `docs/sandbox-beta.md` from the CLI download to the registry names.
 
 ## First registry publication
 

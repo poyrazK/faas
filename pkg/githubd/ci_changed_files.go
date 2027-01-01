@@ -76,7 +76,8 @@ func (c *httpCIChangedFiles) CIChangedFiles(ctx context.Context, installation in
 		return failed()
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Link") != "" {
+	// GitHub links to the first page even when it is the only one.
+	if resp.StatusCode != http.StatusOK || nextLink(strings.Join(resp.Header.Values("Link"), ",")) != "" {
 		return failed()
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, api.CIAutomationCompareMaxBytes+1))

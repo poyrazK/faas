@@ -1811,6 +1811,10 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("boolean", "truncated", "stale")
 		props["headings"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 		props["retrieved_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == reportDocsProblemTool:
+		required = []string{"reported", "id", "page"}
+		add("string", "id", "page", "section")
+		add("boolean", "reported")
 	case name == "gregale_get_app":
 		required = []string{"id", "slug", "status"}
 		add("string", "id", "slug", "type", "status", "url", "canonical_url")

@@ -117,6 +117,10 @@ test-managed-operation-native: ## Run native Firecracker managed workflow recove
 test-managed-postgres-native: ## Run strict deployed PostgreSQL SQL, rotation and snapshot acceptance
 	@GO="$(GO)" sh scripts/test-managed-postgres-native.sh
 
+.PHONY: test-database-metal
+test-database-metal: ## Native managed PostgreSQL on real database VMs, failing on any skip (ADR-1027; SUITES= picks some)
+	@GO="$(GO)" bash scripts/test-database-metal.sh $(SUITES)
+
 .PHONY: test-object-storage-native
 test-object-storage-native: ## Run strict shipped storage starter rotation, snapshot and cold-boot acceptance
 	@GO="$(GO)" sh scripts/test-object-storage-native.sh
@@ -522,6 +526,10 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
 
+.PHONY: ai-prices-refresh
+ai-prices-refresh: ## Regenerate the AI gateway price files from LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh --write "$(CURDIR)"
+
 .PHONY: test-ai-sdk-compat
 test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)
 	cd pkg/outbound/testdata/sdk_compat && npm ci --no-audit --no-fund --ignore-scripts
@@ -569,7 +577,7 @@ migrations-land: ## Merge origin/main into a migration-carrying branch: take mai
 	python3 scripts/migrations_land.py
 
 .PHONY: agent-eval-test
-agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
+agent-eval-test: ## Unit tests of agent-eval, first-hour acceptance and the sandbox benchmark; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
 	python3 scripts/agent-eval/mcp_benchmark_test.py
 	python3 -I scripts/ops/management-mcp-client-acceptance_test.py
@@ -579,6 +587,7 @@ agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live 
 	python3 -I scripts/first-hour/qualify_release_test.py
 	python3 -I scripts/first-hour/onboarding_test.py
 	python3 scripts/ci/start-native_test.py
+	python3 -B scripts/sandbox-benchmark/benchmark_test.py
 
 AGENT_EVAL_AGENTS ?= claude
 AGENT_EVAL_TOOLSETS ?= core,all
@@ -756,6 +765,29 @@ rng-addon-check: ## Verify the committed reseed.node is the reproducible build o
 	  cmp -s "$$tmp/reseed.node" guest/init/rngpreload/reseed.node || \
 	  { echo "rng-addon-check: committed reseed.node is not the build of reseed.c; run make rng-addon"; exit 1; }
 	@echo "rng-addon-check: OK"
+
+# The single-file Node tracing bundle guest-init preloads when the app's base
+# image has no /opt/gregale/tracing (ADR-958 amendment 2026-12-24). npm ci uses
+# the runner images' lockfile, so both ship the same OpenTelemetry versions.
+TRACING_BUNDLE := guest/init/tracingbundle/node-tracing.cjs.gz
+define build_tracing_bundle
+	tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
+	  cp guest/tracing/node/package.json guest/tracing/node/package-lock.json guest/tracing/node.cjs "$$tmp/" && \
+	  (cd "$$tmp" && npm ci --ignore-scripts --no-audit --no-fund --silent && \
+	    npx --no-install esbuild node.cjs --bundle --minify --platform=node --target=node18 \
+	      --define:GREGALE_TRACING_BUNDLED=true --log-level=warning --outfile=bundle.cjs) && \
+	  python3 -c 'import gzip,sys; sys.stdout.buffer.write(gzip.compress(open(sys.argv[1],"rb").read(), 9, mtime=0))' "$$tmp/bundle.cjs"
+endef
+
+.PHONY: tracing-bundle tracing-bundle-check
+tracing-bundle: ## Rebuild guest-init's Node tracing bundle from guest/tracing (ADR-958; needs npm)
+	@mkdir -p $(dir $(TRACING_BUNDLE)); $(build_tracing_bundle) > $(TRACING_BUNDLE).tmp && mv $(TRACING_BUNDLE).tmp $(TRACING_BUNDLE)
+
+tracing-bundle-check: ## Verify the committed Node tracing bundle is the build of guest/tracing (ADR-958; compares uncompressed bytes)
+	@out=$$(mktemp) && ($(build_tracing_bundle)) > "$$out" && \
+	  if [ "$$(gunzip -c < "$$out" | shasum -a 256)" != "$$(gunzip -c < $(TRACING_BUNDLE) | shasum -a 256)" ]; then \
+	    echo "tracing-bundle-check: $(TRACING_BUNDLE) is not the build of guest/tracing; run make tracing-bundle"; rm -f "$$out"; exit 1; fi; \
+	  rm -f "$$out"; echo "tracing-bundle-check: OK"
 
 .PHONY: migration-new
 migration-new: ## Create timestamped migration: make migration-new NAME=add_job_priority
@@ -935,13 +967,8 @@ e2e-sandbox: ## Live Paddle sandbox walk (operator-only; PR-P3). Reads secrets f
 	FAAS_PADDLE_SANDBOX_E2E=1 $(GO) test -tags paddle_sandbox_e2e -race -count=1 -run=PaddleSandbox -timeout=10m ./cmd/e2e/...
 
 .PHONY: e2e-kafka
-e2e-kafka: ## Issue #757 / ADR-118: real-broker Kafka poller e2e (testcontainers). Requires Docker on host.
-	# Build tag: kafka_e2e keeps this out of the default `make test`
-	# surface. The test is in pkg/sched/poller_kafka_e2e_test.go
-	# (whitebox — `newKafkaPoller` is unexported). Runs against a
-	# `confluentinc/confluent-local:7.5.0` container by default;
-	# override with KAFKA_TEST_IMAGE=...
-	$(GO) test -tags kafka_e2e -race -count=1 -run TestKafkaPollerE2E -timeout=5m ./pkg/sched/...
+e2e-kafka: ## ADR-20261231180000: broker trigger e2e. Set FAAS_TEST_KAFKA_ADDR, FAAS_TEST_REDIS_ADDR and DATABASE_URL for real brokers.
+	$(GO) test -count=1 -run TestBrokerE2E -timeout=15m ./pkg/sched
 
 .PHONY: doctor-paddle
 doctor-paddle: ## PR-P4 operator smoke: run `gregale billing status --watch` for 60s + tail faas-apid journal for paddle_webhook.verify_failed lines. Operator-only.
@@ -1227,6 +1254,14 @@ test-runtime-bootstraps: ## Startup-safety checks for the guest Node/Python prof
 	python3 tests/profiling/bootstrap_test.py
 	python3 tests/tracing/bootstrap_test.py
 
+.PHONY: test-issue-capture
+test-issue-capture: ## Automatic issue capture hooks against real framework releases (ADR-20261223211542)
+	npm ci --prefix tests/issuecapture --ignore-scripts --no-audit --no-fund
+	node --test tests/issuecapture/node_frameworks_test.cjs
+	python3 -m venv tests/issuecapture/.venv
+	tests/issuecapture/.venv/bin/pip install -q -r tests/issuecapture/requirements.txt
+	ISSUE_CAPTURE_PYTHON=$(CURDIR)/tests/issuecapture/.venv/bin/python python3 tests/issuecapture/python_frameworks_test.py
+
 # ADR-111: packer-builder syntax gate. Delegates to deploy/packer/Makefile:image-validate,
 # which loops `packer validate -syntax-only` over every *.pkr.hcl. Works
 # without cloud creds; gates PR #928. install-packer.sh is the deterministic
@@ -1290,6 +1325,10 @@ serving-probe-test: ## Test the compute-node serving probe (ADR-20261023124955 �
 .PHONY: cgroup-metrics-test
 cgroup-metrics-test: ## Test the per-slice cgroup metrics collector (ADR-20261023124955)
 	python3 scripts/ops/faas_cgroup_metrics_test.py
+
+.PHONY: tetragon-events-test
+tetragon-events-test: ## Test the guest-escape event reader (ADR-20261110183000)
+	python3 scripts/ops/faas_tetragon_events_test.py
 
 .PHONY: postgres-activity-metrics-test
 postgres-activity-metrics-test: ## Test the control-plane PostgreSQL activity collector
@@ -1507,7 +1546,9 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # the source of truth; the Jinja2 template is a per-host
 # verifier. Both must produce byte-identical output for the
 # default values (eth0 + 10.100.0.0/16). A regression in either
-# surface fails the build. CI runs this on every push.
+# surface fails the build. The nightly deploy-config workflow runs every row
+# (egress-render-matrix, through egress-check); dispatch it on a branch that
+# changes either renderer.
 #
 # Trailing-newline normalization: Go's HostPolicy.Render() ends
 # its output with a final `\n` (the closing brace of the
@@ -1518,7 +1559,7 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # This mirrors what cmd/e2e/sec11_sweep_test.go's
 # TestSec11_PerHostEgressTemplating does.
 .PHONY: egress-render-cross-check
-egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input (CI per-push gate)
+egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the canonical default-local input
 	@FAAS_EGRESS_ROW_SELECTOR=default-local bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 # CI matrix (ADR-055): exercise the renderer for a non-default
@@ -1528,8 +1569,7 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # a Hetzner compute node on `ens5`.
 #
 # Mega-PR-C: the matrix now exercises the overlay + v6 branches
-# too. The 5-row shape (default-local, mesh-overlay, mesh-overlay-v6,
-# hetzner-ens5, multi-overlay) is the canonical input space the
+# too. Its rows are the canonical input space the
 # Ansible host_vars can carry; a future Hetzner multi-host fleet
 # populates overlay_cidrs with the per-box /14 slices and
 # masquerade_cidr_v6 with the ULA pool. The script
@@ -1537,17 +1577,18 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # keeping the row table in one place avoids the cross-check and
 # matrix diverging over time.
 .PHONY: egress-render-matrix
-egress-render-matrix: ## Render + cross-check the full 5-row matrix (default-local, mesh-overlay, mesh-overlay-v6, hetzner-ens5, multi-overlay)
+egress-render-matrix: ## Render + cross-check every row of scripts/egress-render-cross-check.sh
 	@bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 .PHONY: egress-check
-egress-check: egress-render-cross-check ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
+egress-check: egress-render-matrix ## Cross-check the Go render against the Jinja2 template + nft -c -f if available + bridge-name guard test
 	# Post-ADR-055: there is no committed static artifact any more —
 	# the Jinja2 template `policy_nftables.conf.j2` is the
 	# ansible-side verifier, the Go renderer is the source of truth,
 	# and the byte-equality of the two surfaces for the default
 	# values is what this gate enforces (delegated to
-	# egress-render-cross-check via the prerequisite above).
+	# egress-render-matrix via the prerequisite above).
+	@bash scripts/egress-render-cross-check_test.sh
 	@bash -c 'set -e; status=0; \
 	  if command -v nft >/dev/null 2>&1; then \
 	    if go run ./cmd/faas-nft-render > /tmp/faas-egress-check.conf && nft -c -f /tmp/faas-egress-check.conf 2>/tmp/faas-egress.stderr; then \
@@ -1646,7 +1687,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  cp pkg/mcpmanagement/statepg/queries.sql pkg/mcpmanagement/statepg/schema.sql "$$tmp/pkg/mcpmanagement/statepg/"; \
 	  mkdir -p "$$tmp/pkg/ci/db"; \
 	  cp pkg/ci/db/*.sql "$$tmp/pkg/ci/db/"; \
-	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/tenantconnections pkg/state/agentcontexts pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/envchanges pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
+	  for source_package in pkg/state/toolpublicationdb pkg/referrals pkg/apid/support pkg/edgecert/certpg pkg/signd/signpg pkg/secretd/secretpg pkg/neond/neondpg pkg/releasehistory pkg/state/accountrisk pkg/state/signupfacts pkg/state/docsfeedback pkg/state/abusestrikes pkg/state/supportgrants pkg/state/realtimettl pkg/state/realtimebulk pkg/state/livekeys pkg/state/agents pkg/state/tenantconnections pkg/state/market pkg/state/webagents pkg/state/agentcontexts pkg/state/dataapiusage pkg/state/dataapimcp pkg/state/dataapibudget pkg/state/orgaccess pkg/state/resourceownership pkg/state/orgmoves pkg/state/envchanges pkg/state/appquota pkg/state/applabels pkg/state/resourcelabels pkg/state/scenariopg pkg/state/scenariopgfault pkg/state/scenarioobj pkg/rehearsalpg/runtime pkg/managedpostgres/credentialprobe pkg/tasktoolbinding/probedb; do \
 	    mkdir -p "$$tmp/$$source_package"; \
 	    cp "$$source_package/queries.sql" "$$source_package/schema.sql" "$$tmp/$$source_package/"; \
 	  done; \
@@ -1667,7 +1708,7 @@ sqlc-check: sqlc ## CI gate: verify checked-in sqlc output matches what would be
 	  mkdir -p "$$tmp/pkg/managedpostgres/connectioncapacity"; \
 	  cp pkg/managedpostgres/connectioncapacity/queries.sql pkg/managedpostgres/connectioncapacity/schema.sql "$$tmp/pkg/managedpostgres/connectioncapacity/"; \
 	  (cd "$$tmp" && $(SQLC) generate); \
-	  for package in pkg/agentmcp/mcpdb pkg/s3replication/backfilldb pkg/s3replication/qualificationdb pkg/s3replication/metricsdb pkg/s3replication/workdb pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/state/postgresdatabasetaskdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/tenantconnections/sqlc pkg/state/agentcontexts/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/envchanges/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
+	  for package in pkg/agentmcp/mcpdb pkg/s3replication/backfilldb pkg/s3replication/qualificationdb pkg/s3replication/metricsdb pkg/s3replication/workdb pkg/state/toolpublicationdb pkg/state/responsecachepublicationdb pkg/state/postgresdatabasetaskdb pkg/referrals/sqlc pkg/state/accountrisk/sqlc pkg/state/signupfacts/sqlc pkg/state/docsfeedback/sqlc pkg/state/abusestrikes/sqlc pkg/state/supportgrants/sqlc pkg/apid/support/sqlc pkg/edgecert/certpg/sqlc pkg/signd/signpg/sqlc pkg/secretd/secretpg/sqlc pkg/apid/mailoutbox/sqlc pkg/releasehistory/sqlc pkg/internalmail/sqlc pkg/productemail/sqlc pkg/mcpmanagement/statepg/sqlc pkg/ci/db/sqlc pkg/state/realtimettl/sqlc pkg/state/realtimebulk/sqlc pkg/state/livekeys/sqlc pkg/state/agents/sqlc pkg/state/tenantconnections/sqlc pkg/state/market/sqlc pkg/state/webagents/sqlc pkg/state/agentcontexts/sqlc pkg/state/dataapibudget/sqlc pkg/state/orgaccess/sqlc pkg/state/envchanges/sqlc pkg/state/resourceownership/sqlc pkg/state/appquota/sqlc pkg/state/scenariopg/sqlc pkg/state/scenariopgfault/sqlc pkg/state/scenarioobj/sqlc pkg/rehearsalpg/runtime/sqlc pkg/state/sqlc pkg/db/migrationsqlc pkg/managedpostgres/connectionfence/sqlc pkg/managedpostgres/copyinventory/sqlc pkg/managedpostgres/copyroles/sqlc pkg/managedpostgres/copydatabases/sqlc pkg/managedpostgres/copycontents/sqlc pkg/managedpostgres/credentialdelivery/sqlc pkg/managedpostgres/credentialprobe/sqlc pkg/tasktoolbinding/probedb pkg/managedpostgres/connectioncapacity/sqlc pkg/connectioncapacity/sqlc pkg/datapipeline/sqlc pkg/e2etest/migrationprobe/sqlc; do \
 	    diff -r "$$package" "$$tmp/$$package" || \
 	      { echo "sqlc-check: generated $$package is out of sync; run 'make sqlc-generate' and commit the diff"; exit 1; }; \
 	  done
@@ -1988,6 +2029,10 @@ test-auth-app: ## Application Auth template and @gregale/auth SDK unit tests (AD
 	  cp -R cmd/gregale/templates/auth "$$scratch/template" && (cd "$$scratch/template" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test) && \
 	  cp -R sdk/auth "$$scratch/sdk" && rm -rf "$$scratch/sdk/dist" "$$scratch/sdk/node_modules" && (cd "$$scratch/sdk" && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test)
 
+.PHONY: test-analytics-browser
+test-analytics-browser: ## @gregale/analytics-browser (ADR-20261220100138 §8) unit tests; needs Node 22+ and npm
+	@cd sdk/analytics-browser && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
 .PHONY: test-agents-sandbox
 test-agents-sandbox: ## @gregale/agents-sandbox (OpenAI Agents SDK backend, ADR-20261027090013 §8) unit tests; needs Node 22+ and npm
 	@cd sdk/agents-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
@@ -2017,7 +2062,30 @@ test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-2
 	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
 	@cd sdk/mastra-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
-SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale deepagents-sandbox mastra-sandbox
+.PHONY: test-acp-gregale
+test-acp-gregale: ## acp-gregale (Agent Client Protocol agents in a session, ADR-20261027090013 §12) unit tests against the pinned agent-client-protocol; needs Python 3.12+ and network for pip
+	@cd sdk/acp-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-harbor-gregale
+test-harbor-gregale: ## harbor-gregale (Harbor eval environment, ADR-20261027090013 §12) unit tests against the pinned Harbor; needs Python 3.12+ and network for pip
+	@cd sdk/harbor-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-verifiers-gregale
+test-verifiers-gregale: ## verifiers-gregale (verifiers RL runtime, ADR-20261027090013 §12) unit tests against the pinned verifiers; needs Python 3.11+ and network for pip
+	@cd sdk/verifiers-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-acp-sandbox
+test-acp-sandbox: ## @gregale/acp-sandbox (Agent Client Protocol agents in a session, ADR-20261027090013 §12) unit tests against the pinned @agentclientprotocol/sdk; needs Node 22.13+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd sdk/acp-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale acp-gregale harbor-gregale verifiers-gregale deepagents-sandbox mastra-sandbox acp-sandbox
 
 SANDBOX_SDK_OUT ?= dist/sandbox-sdk
 
@@ -2034,17 +2102,30 @@ sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against 
 	@set -e; for a in $(or $(ADAPTERS),$(SANDBOX_SMOKE_ADAPTERS)); do \
 	  echo "== $$a"; \
 	  case $$a in \
-	  langchain-gregale|openai-agents-gregale) \
+	  langchain-gregale|openai-agents-gregale|acp-gregale|harbor-gregale|verifiers-gregale) \
 	    ( cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
 	      .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py ) || exit 1 ;; \
-	  deepagents-sandbox|mastra-sandbox) \
+	  deepagents-sandbox|mastra-sandbox|acp-sandbox) \
 	    ( cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null ) || exit 1; \
 	    ( cd sdk/$$a && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run -s test:build && \
 	      node dist-test/test/live-smoke.js ) || exit 1 ;; \
 	  *) echo "sandbox-adapters-smoke: unknown adapter $$a" >&2; exit 2 ;; \
 	  esac; \
 	done
+
+.PHONY: test-sandbox-agents-example
+test-sandbox-agents-example: ## examples/sandbox-agents through the real Claude Agent SDK, Pydantic AI, CrewAI, Google ADK and Vercel AI SDK, with a local fake model; needs Python 3.12 or 3.13, Node 22.10+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd examples/sandbox-agents/node && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && \
+	  npm install --no-save --ignore-scripts --no-audit --no-fund ../../../sdk/sandbox-e2b >/dev/null && npm test
+	@set -e; cd examples/sandbox-agents/python; for a in claude_agent pydantic_agent crewai_agent adk_agent; do \
+	  v=$$(mktemp -d); $(SANDBOX_AGENTS_PYTHON) -m venv $$v; $$v/bin/pip install -q --disable-pip-version-check -r requirements-$$a.txt; \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../../../sdk/sandbox-e2b-python/src $$v/bin/python test_agents.py $$a || { rm -rf $$v; exit 1; }; \
+	  rm -rf $$v; done
+
+# CrewAI does not run on Python 3.14 yet.
+SANDBOX_AGENTS_PYTHON ?= $(shell command -v python3.12 || command -v python3.13 || echo python3)
 
 .PHONY: test-deepagents-sandbox
 test-deepagents-sandbox: ## @gregale/deepagents-sandbox (Deep Agents TypeScript backend, ADR-20261027090013 §12) unit tests against the pinned deepagents; needs Node 22.13+ and npm

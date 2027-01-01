@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  actions: write        # cancel workflow runs, dispatch ci-light
+  actions: write        # cancel workflow runs, dispatch main-caches
   contents: read
   pull-requests: read   # read each PR's mergeability
 

@@ -27,10 +27,6 @@ type savedFunnelReleasePreview struct {
 	Funnel api.InsightFunnelRequest `json:"funnel"`
 }
 
-type funnelReleaseComparisonPending struct {
-	ReadyAt time.Time `json:"ready_at"`
-}
-
 func (sc funnelReleaseScope) captureScope() insights.FunnelReleaseCaptureScope {
 	scope := insights.FunnelReleaseCaptureScope{
 		EnvironmentID: sc.env.ID, ReportID: sc.reportID, ActivationID: sc.activation.ID,
@@ -100,7 +96,7 @@ func (s *server) previewFunnelReleaseComparison(w http.ResponseWriter, r *http.R
 		var pending *insights.FunnelReleaseNotReady
 		if errors.As(err, &pending) {
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusAccepted, funnelReleaseComparisonPending{ReadyAt: pending.ReadyAt})
+			writeJSON(w, http.StatusAccepted, api.FunnelReleaseComparisonPending{ReadyAt: pending.ReadyAt})
 			return
 		}
 	}
@@ -151,11 +147,6 @@ func (s *server) saveFunnelAlertReleaseComparison(w http.ResponseWriter, r *http
 }
 
 func (s *server) saveFunnelReleaseComparison(w http.ResponseWriter, r *http.Request, acct state.Account, scope funnelReleaseScope) {
-	store, ok := s.store.(state.AnalyticsReleaseReviewStore)
-	if !ok {
-		api.WriteProblem(w, api.ErrInternal("release reviews unavailable"))
-		return
-	}
 	var req api.SaveFunnelReleaseComparisonRequest
 	if !decodeJSONLimit(w, r, &req, 256<<10) {
 		return
@@ -170,21 +161,35 @@ func (s *server) saveFunnelReleaseComparison(w http.ResponseWriter, r *http.Requ
 		report = *capture.Report
 	}
 	evidence := capture.FunnelReleaseComparisonEvidence
-	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(req.SaveToken)).String()
 	review := api.AnalyticsReleaseReview{
 		AnalyticsReleaseReviewSummary: api.AnalyticsReleaseReviewSummary{
-			ID: id, ReportName: report.Name, CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
-			Kind: api.AnalyticsReviewFunnelReleaseComparison, ReleaseID: scope.activation.ReleaseID,
+			ReportName: report.Name, Kind: api.AnalyticsReviewFunnelReleaseComparison, ReleaseID: scope.activation.ReleaseID,
 		},
 		ReportKey: r.PathValue("key"), RequestedFrom: evidence.Comparison.Previous.From,
 		Query: &report.Query, ReleaseComparison: &evidence,
 	}
+	fields := map[string]any{"activation": scope.activation.ID}
+	if scope.alert != nil {
+		fields["funnel_alert"] = scope.alert.ID
+	}
+	s.storeFunnelComparison(w, r, acct, scope.env.ID, req.SaveToken, review, fields)
+}
+
+// storeFunnelComparison saves a signed comparison once: its ID comes from the
+// capture, so a retry returns the original saved review.
+func (s *server) storeFunnelComparison(w http.ResponseWriter, r *http.Request, acct state.Account, environmentID, token string, review api.AnalyticsReleaseReview, fields map[string]any) {
+	store, ok := s.store.(state.AnalyticsReleaseReviewStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrInternal("release reviews unavailable"))
+		return
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(token)).String()
+	review.ID, review.CreatedAt = id, time.Now().UTC().Truncate(time.Microsecond)
 	ctx := r.Context()
 	status := http.StatusCreated
-	err := store.SaveFunnelReleaseReview(ctx, scope.env.ID, review)
+	err := store.SaveFunnelReleaseReview(ctx, environmentID, review)
 	if errors.Is(err, state.ErrConflict) {
-		// A retry of the same capture returns the original saved review.
-		review, err = store.GetFunnelReleaseReview(ctx, scope.env.ID, id)
+		review, err = store.GetFunnelReleaseReview(ctx, environmentID, id)
 		status = http.StatusOK
 	}
 	if err != nil {
@@ -192,14 +197,8 @@ func (s *server) saveFunnelReleaseComparison(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if status == http.StatusCreated {
-		fields := map[string]any{
-			"environment_id": scope.env.ID, "release_review": review.ID,
-			"activation": scope.activation.ID,
-		}
-		if scope.alert != nil {
-			fields["funnel_alert"] = scope.alert.ID
-		}
-		s.audit.Emit(ctx, "insights.funnel_release_comparison_saved", &acct.ID, fields)
+		fields["environment_id"], fields["release_review"] = environmentID, review.ID
+		s.audit.Emit(ctx, "insights."+review.Kind+"_saved", &acct.ID, fields)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, status, review)

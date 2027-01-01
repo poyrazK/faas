@@ -306,7 +306,7 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   listed in `unshared_apps` and left out. AI gateway calls attributed to the
   customer add their cost on top (`cost.compute_cost_millicents` and
   `cost.ai_cost_millicents` split the total; method
-  `app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3`).
+  `app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_plus_agent_compute_v4`).
   **Margin** is revenue minus cost, shown only when both are in the same
   currency. To hear about customers that cost more than they pay, see
   [negative margin alerts](alerts.md#negative-margin-alerts).
@@ -388,7 +388,7 @@ same for every account:
 | `usage_down` | Requests in the last 7 days against the 7 before: down 25%, down 50%, or stopped | 15, 30, 40 |
 | `errors_worse` | An app where the customer's error rate is at least twice the app's | 20 |
 | `open_issues` | Open issues that reached the customer | 5 each, at most 15 |
-| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) refused the customer's calls in the last 7 days | 10 |
+| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) or the customer's request budget refused its calls in the last 7 days | 10 |
 | `negative_margin` | The customer cost you more than it paid, this month or last | 15 |
 | `invoice_overdue` | An exported statement is unpaid past its due date | 25 |
 | `trial_ending` | A trial ends within 3 days and no plan was assigned since it started | 10 |
@@ -423,6 +423,190 @@ GET /v1/platform-tenant-self/health
 
 That score leaves out `negative_margin`, so the customer never learns your
 costs and its score can be higher than the one you see. It has no trend.
+
+### Find customers who want a bigger plan
+
+When a customer asks for more than it bought, Gregale refuses the request and
+counts it. A customer that keeps being refused is an upgrade signal. The
+signals are internal while they are being built (ADR-20261223121500).
+
+| Kind | What the customer reached |
+|---|---|
+| `feature` | A path that needs a [feature](api-monetization.md#plan-features) its plan does not include |
+| `requests_minute`, `requests_day` | Its request budget |
+| `ai_tokens`, `ai_cost` | A daily [AI limit](ai-gateway-customer-spend.md); counted once per integration and day |
+| `spend_cap` | Its monthly spend cap |
+
+A customer is a signal when it was refused on at least 2 of the last 7 UTC
+days, or at least 20 times in one of them. Refusals from before its current
+plan started do not count, nor do refusals by a limit you have since raised or
+removed, or of a feature the customer now has or no route needs any more. A
+request that lacks several features counts once, and every one of them is
+listed. An overdue invoice is not a signal, and a customer that is suspended
+or has a plan change scheduled never is one.
+
+```sh
+gregale api tenant ranking list --sort upgrade           # who wants more
+gregale api tenant overview --external-ref customer-42   # what, and which plan
+```
+
+The overview's `upgrade_signal` lists what the customer was refused and
+`suggested_plan`: the smallest self-serve plan that would have allowed all of
+it. It is `null` when none would, for example when the customer is on your
+biggest plan. A spend cap is the customer's own limit, so no plan is suggested
+for it, nor for an AI limit you set on the customer itself.
+
+The ranking carries each refused customer's `upgrade_signal` and accepts
+`sort=upgrade`: signals first, most refusals first. It always covers the last
+7 days, whatever month you rank.
+
+The `customer.upgrade_signal` [event](events.md) on source
+`gregale.customers` fires at most once per customer per UTC day, and only when
+the customer was refused again since the last one. The `customer-upgrade-slack`
+workflow starter posts it to Slack:
+
+```sh
+gregale workflow stored init --template customer-upgrade-slack
+```
+
+Counts reach these views within about 15 seconds, and signals are checked
+hourly. They are for finding customers to talk to, not for billing. On a
+customer's own hostname every visitor counts as that customer, crawlers
+included.
+
+### Email customers when something needs their attention
+
+Gregale can email a customer when its trial is about to end, a statement is
+overdue, its plan is too small or its health drops. The emails go out through
+your own Auth app, so they carry your sender and your email template. This is
+internal while it is being built (ADR-20261224150000).
+
+| Trigger | Sent when |
+|---|---|
+| `trial_ending` | The trial ends within 3 days and no plan was assigned since it started |
+| `statement_overdue` | An exported statement is unpaid past its due date |
+| `upgrade` | The customer is an [upgrade signal](#find-customers-who-want-a-bigger-plan) and a self-serve plan would help |
+| `health_drop` | The customer's [health score](#spot-customers-in-trouble-with-a-health-score) dropped 20 points or more, today or yesterday |
+
+When several apply, the first in this order that is on is used. A suspended
+customer is told only about an overdue statement.
+
+#### Set it up
+
+You need a [Gregale Auth](application-auth.md) app with an email provider,
+and its organizations must be
+[your customers](#make-auth-organizations-your-customers). A customer in no
+linked organization cannot be mailed.
+
+1. Put your company's **postal address** in the `customer_update` email
+   template. Laws on commercial email, such as CAN-SPAM in the United States,
+   ask for one in every such email, and Gregale does not add it for you:
+
+   ```sh
+   gregale auth emails set shop-auth customer_update --body-file customer-update.txt
+   gregale auth emails preview shop-auth customer_update --send-to you@example.com
+   ```
+
+   Keep `{{body}}` in the file: it is where the text and the stop link go.
+
+2. Make an admin key that can send these emails and nothing else, and store
+   it. Gregale seals the key and never shows it again:
+
+   ```sh
+   gregale auth admin-key create shop-auth --scopes members:notify
+   gregale api tenant outreach connect --app shop-auth
+   ```
+
+3. Turn on a trigger as `draft`, so that you approve each email:
+
+   ```sh
+   gregale api tenant outreach set --trigger trial_ending --mode draft
+   gregale api tenant outreach get
+   ```
+
+#### Approve drafts
+
+Customers are checked every hour. A draft waits up to 7 days, and one about a
+trial until the trial ends:
+
+```sh
+gregale api tenant outreach list --status draft
+gregale api tenant outreach read --message MESSAGE_ID      # the text as it would be sent
+gregale api tenant outreach approve --message MESSAGE_ID
+gregale api tenant outreach dismiss --message MESSAGE_ID
+```
+
+An approved email goes out within about a minute. Its reason is checked again
+just before that, so a customer that has paid or picked a plan in the meantime
+is not mailed. Dismissing a draft also stops emails with that trigger to that
+customer for 30 days.
+
+When you trust a trigger, `--mode auto` sends without asking. `--mode off`
+stops it and cancels what is still waiting.
+
+#### Write your own text
+
+`--title` and `--body-file` replace the built-in text; `--default-text` brings
+it back. A text can use `{{customer}}`, and these where the trigger has them:
+
+| Trigger | Also has |
+|---|---|
+| `trial_ending` | `{{date}}`, `{{link}}` |
+| `upgrade` | `{{plan}}`, `{{link}}` |
+
+`{{link}}` opens the customer's [plan page](#let-downstream-customers-change-their-own-plan)
+for 7 days, and only the body can use it. A customer that cannot pick a plan
+itself has no link, so an ending trial then uses the built-in text that asks
+it to contact you.
+
+#### How often a customer is mailed
+
+- At most one of these emails in 7 days. An ending trial does not wait for
+  that, but it counts for the emails after it.
+- The same trigger at most once in 30 days.
+- A send that may have arrived counts as sent.
+
+Each email goes to the organization's owners and admins and ends with a stop
+link. Whoever opens it and confirms stops all four triggers for the whole
+organization. You can do the same, and only you can undo it. Allow a customer
+that stopped the emails itself only when it agrees:
+
+```sh
+gregale api tenant outreach stop --id <tenant-uuid>
+gregale api tenant outreach allow --id <tenant-uuid>
+```
+
+#### See what was sent
+
+The customer overview's `outreach` part has the customer's latest emails, who
+stopped them and why it cannot be mailed. `outreach list` covers every
+customer. An email that was not sent has a `reason`:
+
+| Reason | What to do |
+|---|---|
+| `no_organization` | Link the customer's organization, and check that it has an owner or admin |
+| `no_key`, `key_refused` | Store a new key with `outreach connect` |
+| `rejected`, `retry_exhausted` | Check that the Auth app runs and has an email provider |
+| `cause_gone`, `too_soon`, `opted_out`, `trigger_off` | Nothing: the email was no longer right to send |
+
+After a failure Gregale waits 24 hours before it tries that trigger for the
+customer again, or until you store a new key.
+
+```http
+GET    /v1/account/customer-outreach
+PUT    /v1/account/customer-outreach/triggers/{trigger}   {"mode":"draft","title":"","body":""}
+PUT    /v1/account/customer-outreach/keys/{app}           {"key":"..."}
+DELETE /v1/account/customer-outreach/keys/{app}
+GET    /v1/account/customer-outreach/messages?status=draft&tenant_id={tenant-uuid}
+GET    /v1/account/customer-outreach/messages/{message-id}
+POST   /v1/account/customer-outreach/messages/{message-id}/approve
+POST   /v1/account/customer-outreach/messages/{message-id}/dismiss
+PUT    /v1/account/platform-tenants/{tenant-uuid}/outreach-stop
+DELETE /v1/account/platform-tenants/{tenant-uuid}/outreach-stop
+```
+
+A trigger's `PUT` replaces its whole setting: without `mode` it becomes
+`draft`, and without `title` or `body` the built-in text is used.
 
 ### Link an issue to the customers it hurt
 

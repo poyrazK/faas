@@ -2,6 +2,7 @@ package fcvm
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,12 +20,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/webbotauth"
+	"github.com/onebox-faas/faas/pkg/workloadidentity"
 )
 
 type sandboxCLITestStore struct {
-	app     agentstore.SandboxCLIApp
-	revoked bool
-	noLogs  bool
+	identity string
+	signs    bool
+	app      agentstore.SandboxCLIApp
+	revoked  bool
+	noLogs   bool
 }
 
 func (s *sandboxCLITestStore) SandboxCLIBinding(_ context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error) {
@@ -31,6 +37,17 @@ func (s *sandboxCLITestStore) SandboxCLIBinding(_ context.Context, accountID, sa
 		return agentstore.SandboxCLIApp{}, agentstore.ErrNotFound
 	}
 	return s.app, nil
+}
+
+func (s *sandboxCLITestStore) SandboxIdentityBinding(_ context.Context, accountID, sandboxID, nodeID, instance string) (string, error) {
+	if s.revoked || s.identity == "" || accountID != "account" || sandboxID != "sandbox" || nodeID != "node" || instance != "instance" {
+		return "", agentstore.ErrNotFound
+	}
+	return s.identity, nil
+}
+
+func (s *sandboxCLITestStore) SandboxSigningAllowed(_ context.Context, accountID, sandboxID, nodeID, instance string) (bool, error) {
+	return s.signs && !s.revoked && accountID == "account" && sandboxID == "sandbox" && nodeID == "node" && instance == "instance", nil
 }
 
 func (s *sandboxCLITestStore) LiveDeploymentForScope(_ context.Context, id, scope string) (state.Deployment, error) {
@@ -60,6 +77,7 @@ func (s *sandboxCLITestStore) ListDeploymentLogs(_ context.Context, id string, b
 func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	m := &Manager{live: make(map[string]*Instance)}
 	lease := m.beginProcessAttempt(Lease{Instance: "instance", AccountID: "account", Slot: 1, sandboxCLI: newSandboxCLIIdentity("sandbox")})
+	lease.sandboxCLI.requests = rate.NewLimiter(rate.Inf, 1) // more calls than one burst; the limit has its own test.
 	v := &JailerVMM{}
 	store := &sandboxCLITestStore{}
 	if err := m.RegisterSandboxCLIReceiver(t.Context(), v, "node", store, store); err != nil {
@@ -125,12 +143,88 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 			t.Fatalf("accepted %s: %+v", bad, got)
 		}
 	}
+	// ADR-20261223213000: only a session with an identity mints, for that
+	// identity, and only on a node that holds the signing key.
+	mint := `{"command":"identity-token","audience":"sts.amazonaws.com"}`
+	if got := call(lease, mint); got.IdentityToken != nil || !strings.Contains(got.Error, "no identity") {
+		t.Fatalf("a session without an identity minted: %+v", got)
+	}
+	store.identity = "ci-runner"
+	if got := call(lease, mint); got.IdentityToken != nil || !strings.Contains(got.Error, "not configured") {
+		t.Fatalf("a node without a key minted: %+v", got)
+	}
+	m.UseSandboxIdentitySigner(sandboxIdentitySignerFunc(func(account, sandbox, identity, audience string) (workloadidentity.Token, error) {
+		if audience == "gregale:queues" {
+			return workloadidentity.Token{}, errors.New("reserved")
+		}
+		return workloadidentity.Token{AccessToken: account + "/" + sandbox + "/" + identity + "/" + audience, ExpiresIn: 300}, nil
+	}))
+	if got := call(lease, mint); got.Error != "" || got.IdentityToken == nil || got.IdentityToken.ExpiresIn != 300 ||
+		got.IdentityToken.AccessToken != "account/sandbox/ci-runner/sts.amazonaws.com" {
+		t.Fatalf("mint: %+v", got)
+	}
+	if got := call(lease, `{"command":"identity-token","audience":"gregale:queues"}`); got.IdentityToken != nil || got.Error == "" {
+		t.Fatalf("minted a reserved audience: %+v", got)
+	}
+	for _, bad := range []string{
+		`{"command":"identity-token"}`,
+		`{"command":"identity-token","audience":"a b"}`,
+		`{"command":"identity-token","audience":"a","identity":"admin"}`,
+		`{"command":"identity-token","audience":"` + strings.Repeat("a", 513) + `"}`,
+		`{"command":"whoami","audience":"a"}`,
+	} {
+		if got := call(lease, bad); got.Error != "protocol" {
+			t.Fatalf("accepted %s: %+v", bad, got)
+		}
+	}
+	if got := call(lease, `{"command":"identity-token","audience":"`+strings.Repeat("a", sandboxproto.CLIMaxAudienceBytes)+`"}`); got.IdentityToken == nil {
+		t.Fatalf("the longest audience: %+v", got)
+	}
+	// adr: 20261226130000
+	sign := `{"command":"sign-request","authority":"shop.example.com"}`
+	if got := call(lease, sign); got.SignedRequest != nil || !strings.Contains(got.Error, "signed_requests") {
+		t.Fatalf("signed for a session that did not ask: %+v", got)
+	}
+	store.signs = true
+	if got := call(lease, sign); got.SignedRequest != nil || !strings.Contains(got.Error, "not configured") {
+		t.Fatalf("signed without a key: %+v", got)
+	}
+	signer, err := webbotauth.New(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), "https://api.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.UseSandboxRequestSigner(signer)
+	if got := call(lease, sign); got.Error != "" || got.SignedRequest == nil || got.SignedRequest.Agent != `"https://api.example.com"` ||
+		!strings.HasPrefix(got.SignedRequest.Input, "sig1=") || got.SignedRequest.ExpiresIn != 120 {
+		t.Fatalf("sign: %+v", got)
+	}
+	if got := call(lease, `{"command":"sign-request","authority":"localhost"}`); got.SignedRequest != nil || got.Error == "" {
+		t.Fatalf("signed for a host that is not public: %+v", got)
+	}
+	for _, bad := range []string{`{"command":"sign-request"}`, `{"command":"sign-request","authority":"a.com","limit":1}`,
+		`{"command":"sign-request","authority":"` + strings.Repeat("a", 261) + `"}`, `{"command":"whoami","authority":"a.com"}`} {
+		if got := call(lease, bad); got.Error != "protocol" {
+			t.Fatalf("accepted %s: %+v", bad, got)
+		}
+	}
 	stale := lease
 	stale.processGeneration--
+	if got := call(stale, sign); got.SignedRequest != nil {
+		t.Fatalf("signed for an old Firecracker process: %+v", got)
+	}
+	if got := call(stale, mint); got.IdentityToken != nil {
+		t.Fatalf("minted for an old Firecracker process: %+v", got)
+	}
 	if got := call(stale, `{"command":"whoami"}`); got.Error == "" {
 		t.Fatalf("accepted old Firecracker process: %+v", got)
 	}
 	store.revoked = true
+	if got := call(lease, sign); got.SignedRequest != nil {
+		t.Fatalf("signed for a revoked binding: %+v", got)
+	}
+	if got := call(lease, mint); got.IdentityToken != nil || got.Error == "" {
+		t.Fatalf("minted for a revoked binding: %+v", got)
+	}
 	if got := call(lease, `{"command":"status"}`); got.Error == "" {
 		t.Fatalf("accepted revoked binding: %+v", got)
 	}
@@ -140,6 +234,20 @@ type sandboxCLIBindingFunc func(context.Context) (agentstore.SandboxCLIApp, erro
 
 func (f sandboxCLIBindingFunc) SandboxCLIBinding(ctx context.Context, _, _, _, _ string) (agentstore.SandboxCLIApp, error) {
 	return f(ctx)
+}
+
+func (f sandboxCLIBindingFunc) SandboxIdentityBinding(context.Context, string, string, string, string) (string, error) {
+	return "", agentstore.ErrNotFound
+}
+
+func (f sandboxCLIBindingFunc) SandboxSigningAllowed(context.Context, string, string, string, string) (bool, error) {
+	return false, nil
+}
+
+type sandboxIdentitySignerFunc func(account, sandbox, identity, audience string) (workloadidentity.Token, error)
+
+func (f sandboxIdentitySignerFunc) MintSandbox(_ time.Time, account, sandbox, identity, audience string) (workloadidentity.Token, error) {
+	return f(account, sandbox, identity, audience)
 }
 
 func TestSandboxCLIRateLimitFollowsTheSandbox(t *testing.T) {

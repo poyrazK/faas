@@ -27,6 +27,13 @@ type contractTestStore interface {
 	state.ExecutionTaskStore
 	state.ExecutionAdmissionStore
 	state.SecretSyncFailureNoticeStore
+	state.ReleaseNotesStore
+	state.VisualCheckStore
+	state.ReleaseNotesDeliveryStore
+	state.MigrationCheckStore
+	state.OldTabReleaseStore
+	state.ReleaseReportStore
+	state.RollbackOutcomeStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
 	state.AgentGitHubActionsTrustStore
 	state.RollbackTrafficStore
@@ -47,6 +54,7 @@ type contractTestStore interface {
 	state.AccountAbuseHoldStore
 	state.AccountAbuseStrikeStore
 	state.AccountSignupFactsStore
+	state.DocsFeedbackStore
 	state.AccountHeldLinkStore
 	state.AccountRiskStore
 	state.AgentClientStore

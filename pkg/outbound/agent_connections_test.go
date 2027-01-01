@@ -198,6 +198,17 @@ func TestConnectionToolsThroughTheGateway(t *testing.T) {
 			t.Fatalf("headers %v", h)
 		}
 	}
+	// adr: 20261222121500 — amendment 6: the seller's server joins the run's
+	// trace. Only the call has a step; the list before it has none.
+	traced := 0
+	for _, h := range f.server.headers {
+		if strings.HasPrefix(h.Get("Traceparent"), "00-"+strings.ReplaceAll(capabilityTestRun.RunID, "-", "")+"-") {
+			traced++
+		}
+	}
+	if traced == 0 {
+		t.Error("the call to the seller's own server is not in the run's trace")
+	}
 	if text, isError := callConnection(t, cs, "billing__unlisted"); !isError || !strings.Contains(text, "not allowed") {
 		t.Errorf("a tool outside the policy: %q", text)
 	}

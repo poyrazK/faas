@@ -81,7 +81,7 @@ def sync_detailed(
 ) -> Response[AIAgentTrialJob | Problem]:
     """Inspect a simulated support agent trial.
 
-     Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+     Requires MFA, read and AI content read. Reports expire after one day.
 
     Args:
         slug (str):
@@ -115,7 +115,7 @@ def sync(
 ) -> AIAgentTrialJob | Problem | None:
     """Inspect a simulated support agent trial.
 
-     Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+     Requires MFA, read and AI content read. Reports expire after one day.
 
     Args:
         slug (str):
@@ -144,7 +144,7 @@ async def asyncio_detailed(
 ) -> Response[AIAgentTrialJob | Problem]:
     """Inspect a simulated support agent trial.
 
-     Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+     Requires MFA, read and AI content read. Reports expire after one day.
 
     Args:
         slug (str):
@@ -176,7 +176,7 @@ async def asyncio(
 ) -> AIAgentTrialJob | Problem | None:
     """Inspect a simulated support agent trial.
 
-     Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+     Requires MFA, read and AI content read. Reports expire after one day.
 
     Args:
         slug (str):

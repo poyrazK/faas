@@ -51,7 +51,7 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	now := time.Now().UTC()
-	events, invalid := validFlagEvents(req.Events, now)
+	events, invalid := validFlagEvents(req.Events, now, false)
 	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
 	analytics := api.Plan(acct.Plan).AnalyticsRetentionDays() > 0 &&
 		s.platformFlagFor(platformflags.ProductAnalytics, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
@@ -135,8 +135,9 @@ func validAnalyticsFields(e api.FlagEvent) bool {
 
 // validFlagEvents keeps events with a valid name and value whose time is
 // within FlagEventMaxAge before now and FlagEventMaxSkew after it; an event
-// without a time happened now.
-func validFlagEvents(in []api.FlagEvent, now time.Time) ([]state.FlagConversionEvent, int) {
+// without a time happened now. An event names its customer; with anonymous,
+// one that carries a subject may name none (ADR-20261220100138 §3).
+func validFlagEvents(in []api.FlagEvent, now time.Time, anonymous bool) ([]state.FlagConversionEvent, int) {
 	out := make([]state.FlagConversionEvent, 0, len(in))
 	invalid := 0
 	for _, e := range in {
@@ -144,7 +145,7 @@ func validFlagEvents(in []api.FlagEvent, now time.Time) ([]state.FlagConversionE
 		if at.IsZero() {
 			at = now
 		}
-		if !flags.ValidEventName(e.Name) || e.CustomerID == "" || e.Value > api.FlagEventMaxAbsValue || e.Value < -api.FlagEventMaxAbsValue ||
+		if !flags.ValidEventName(e.Name) || (e.CustomerID == "" && (!anonymous || e.Subject == "")) || e.Value > api.FlagEventMaxAbsValue || e.Value < -api.FlagEventMaxAbsValue ||
 			at.Before(now.Add(-api.FlagEventMaxAge)) || at.After(now.Add(api.FlagEventMaxSkew)) || !validAnalyticsFields(e) ||
 			strings.HasPrefix(e.Name, api.AnalyticsPlatformEventPrefix) {
 			invalid++

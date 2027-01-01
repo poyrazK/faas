@@ -12,16 +12,14 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/noticerecipients"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Store is what the notifier reads and writes.
 type Store interface {
 	state.AgentApprovalNotificationStore
-	AccountByID(ctx context.Context, id string) (state.Account, error)
-	OrgMemberByAccount(ctx context.Context, orgID, accountID string) (state.OrgMembership, error)
-	OrgByID(ctx context.Context, id string) (state.Org, error)
-	ListOrgMembers(ctx context.Context, orgID string) ([]state.OrgMembership, error)
+	noticerecipients.Store
 }
 
 // Mailer sends one plain-text email; idempotencyKey lets the provider drop a
@@ -99,7 +97,9 @@ func (n *Notifier) deliver(ctx context.Context, item state.AgentApprovalNotifica
 		return n.retry(ctx, item, err)
 	}
 	n.notifyChannels(ctx, item, now)
-	recipients, err := n.recipients(ctx, item)
+	// The member who connected the agent; when the key acts in an organization
+	// the member has left, its owners and admins (§1).
+	recipients, err := noticerecipients.Resolve(ctx, n.Store, item.OrgID, item.AccountID)
 	if err != nil {
 		return n.retry(ctx, item, err)
 	}
@@ -142,67 +142,6 @@ func (n *Notifier) deliver(ctx context.Context, item state.AgentApprovalNotifica
 		return OutcomeFailed
 	}
 	return OutcomeSent
-}
-
-// recipients are the member who connected the agent; when the key acts in
-// an organization the member has left, its owners and admins (§1). Only
-// accounts with a verified email are returned.
-func (n *Notifier) recipients(ctx context.Context, item state.AgentApprovalNotification) ([]state.Account, error) {
-	connectorIsMember, err := n.connectorIsMember(ctx, item)
-	if err != nil {
-		return nil, err
-	}
-	ids := []string{item.AccountID}
-	if !connectorIsMember {
-		members, err := n.Store.ListOrgMembers(ctx, item.OrgID)
-		if err != nil {
-			return nil, err
-		}
-		ids = ids[:0]
-		for _, m := range members {
-			if m.RemovedAt == nil && (m.Role == state.OrgRoleOwner || m.Role == state.OrgRoleAdmin) {
-				ids = append(ids, m.AccountID)
-			}
-		}
-	}
-	out := make([]state.Account, 0, len(ids))
-	for _, id := range ids {
-		acct, err := n.Store.AccountByID(ctx, id)
-		if errors.Is(err, state.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if acct.Email != "" && acct.EmailVerified() {
-			out = append(out, acct)
-		}
-	}
-	return out, nil
-}
-
-// connectorIsMember reports whether the member who connected the agent still
-// belongs to the organization the key acts in. Every key acts in one; a
-// personal organization's owner may have no membership row.
-func (n *Notifier) connectorIsMember(ctx context.Context, item state.AgentApprovalNotification) (bool, error) {
-	if item.OrgID == "" {
-		return true, nil
-	}
-	member, err := n.Store.OrgMemberByAccount(ctx, item.OrgID, item.AccountID)
-	if err == nil {
-		return member.RemovedAt == nil, nil
-	}
-	if !errors.Is(err, state.ErrNotFound) {
-		return false, err
-	}
-	org, err := n.Store.OrgByID(ctx, item.OrgID)
-	if errors.Is(err, state.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == item.AccountID, nil
 }
 
 // readyRecipients drops recipients emailed about the key within

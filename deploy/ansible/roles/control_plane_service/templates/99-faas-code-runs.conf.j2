@@ -2,6 +2,14 @@
 # ADR-171 amendment 1: POST /v1/executions (gregale run --runtime).
 [Service]
 Environment=FAAS_EXECUTION_API_ENABLED={{ (faas_code_runs_enabled | bool) | ternary('1', '0') }}
+{% if faas_code_runs_enabled | bool and faas_code_runs_free | bool %}
+# ADR-20261224120000: the Free plan holds one plain run.
+Environment=FAAS_EXECUTION_FREE_PLAN_ENABLED=1
+{% endif %}
+{% if faas_code_runs_enabled | bool and faas_code_runs_network_allowlist | bool %}
+# ADR-20261224160000: runs may reach the hosts they name.
+Environment=FAAS_EXECUTION_NETWORK_ALLOWLIST_ENABLED=1
+{% endif %}
 {% if faas_code_runs_enabled | bool and faas_code_runs_python_data | bool %}
 # ADR-383: offer the python-data-v1 profile (NumPy, pandas).
 Environment=FAAS_EXECUTION_PYTHON_DATA_V1_ENABLED=1

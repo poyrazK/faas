@@ -103,13 +103,14 @@ func (h *Handler) handleSnapshotBoot(ctx context.Context, payload snapshotBootPa
 }
 
 // settleImagePreparation ends a claimed preparation attempt. A runtime base
-// that another node changed is left for the recovery loop within its retry
-// window; any other error that is not recoverable fails the deployment.
+// that another node changed, or a signed layer that was not published again, is
+// left for the recovery loop within its retry window; any other error that is
+// not recoverable fails the deployment.
 func (h *Handler) settleImagePreparation(ctx context.Context, depID string, errp *error) {
 	err := *errp
-	if errors.Is(err, errRuntimeBaseStale) && ctx.Err() == nil && h.runtimeBaseRetries.hold(depID) {
+	if preparationDeferred(err) && ctx.Err() == nil && h.runtimeBaseRetries.hold(depID) {
 		if h.log != nil {
-			h.log.Warn("imaged: runtime base changed on another node; preparation resumes later",
+			h.log.Warn("imaged: preparation resumes later",
 				"deployment", depID, "retry_in", runtimeBaseRetryEvery, "err", err)
 		}
 		*errp = imageRecoveryError(err)

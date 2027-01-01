@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AITaskCIEvidence } from './AITaskCIEvidence.js';
 import type { AITaskConfig } from './AITaskConfig.js';
 /**
  * Arms, split and stop rules of a task rollout.
@@ -17,15 +18,6 @@ export type AITaskRolloutConfig = (AITaskConfig & {
   max_pass_loss_pp?: number;
   success_rule: string;
   comparison_id?: string;
-  ci?: {
-    run: string;
-    suite: string;
-    version: number;
-    digest: string;
-    /**
-     * Operator attestation for this reviewed manifest.
-     */
-    passed: boolean;
-  };
+  ci?: AITaskCIEvidence;
 });
 

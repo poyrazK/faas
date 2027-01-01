@@ -88,11 +88,15 @@ func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var logs CodeLogs
+	// Counted only: the logs keep each chunk as its own entry.
+	stdout, stderr := newCappedOutput(req.MaxOutputBytes), newCappedOutput(req.MaxOutputBytes)
 	raw, prob := h.call(r.Context(), c, req, nil, func(frameType uint32, chunk []byte) error {
 		if frameType == sandboxproto.FrameStderr {
-			logs.Stderr = append(logs.Stderr, text(chunk))
-		} else {
-			logs.Stdout = append(logs.Stdout, text(chunk))
+			if n := stderr.count(len(chunk)); n > 0 {
+				logs.Stderr = append(logs.Stderr, text(chunk[:n]))
+			}
+		} else if n := stdout.count(len(chunk)); n > 0 {
+			logs.Stdout = append(logs.Stdout, text(chunk[:n]))
 		}
 		return nil
 	})
@@ -100,7 +104,9 @@ func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, prob)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, codeExecution(raw, logs))
+	res := codeExecution(raw, logs)
+	res.OutputTruncated = res.OutputTruncated || stdout.truncated || stderr.truncated
+	httpkit.WriteJSON(w, http.StatusOK, res)
 }
 
 // codeRunStream streams a run: stdout and stderr, then each rich output as

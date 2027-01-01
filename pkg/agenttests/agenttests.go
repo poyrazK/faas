@@ -17,13 +17,14 @@ import (
 
 // Policy is the capability policy a case runs with. A tool that acts, or
 // that would wait for a person, is refused unless the case allows it, and
-// one it allows runs without asking. Data sources can act, so none is kept.
+// one it allows runs without asking. The same holds for the tools of
+// connections; one the run may not use is left out.
 func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityPolicy {
 	if policy == nil {
 		return nil
 	}
 	out := *policy
-	out.Tools, out.Data = nil, nil
+	out.Tools, out.Data = nil, connections(policy, allow)
 	for _, tool := range policy.Tools {
 		switch {
 		case tool.Mode == api.AgentCapabilityDeny:
@@ -34,7 +35,76 @@ func Policy(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabil
 		}
 		out.Tools = append(out.Tools, tool)
 	}
+	out.CallerTools = callerTools(policy, allow)
+	toolRules(&out, allow)
 	return &out
+}
+
+// toolRules keeps the rules and limits of the tools a case may use. Nobody
+// decides in a test, so a call that would wait is refused. For a tool the
+// case allows, a rule that asks and a limit that asks do not apply.
+func toolRules(out *api.AgentCapabilityPolicy, allow []string) {
+	rules, limits := out.Rules, out.Limits
+	out.Rules, out.Limits = nil, nil
+	for _, r := range rules {
+		if out.Lists(r.Tool) && (r.Mode != api.AgentCapabilityApprove || !slices.Contains(allow, r.Tool)) {
+			out.Rules = append(out.Rules, r)
+		}
+	}
+	for _, l := range limits {
+		if out.Lists(l.Tool) && (l.EffectiveOver() != api.AgentCapabilityApprove || !slices.Contains(allow, l.Tool)) {
+			out.Limits = append(out.Limits, l)
+		}
+	}
+	out.Unattended = len(out.Rules)+len(out.Limits) > 0
+}
+
+// usable reports whether a case may use a tool outside the gateway's own: one
+// it allows, or a read-only one the policy neither holds for a person nor
+// marks sensitive.
+func usable(policy *api.AgentCapabilityPolicy, name string, allow []string) bool {
+	switch policy.Mode(name) {
+	case api.AgentCapabilityDeny:
+		return false
+	case api.AgentCapabilityAllow:
+		return slices.Contains(allow, name) || !agenttools.Sensitive(policy, name)
+	}
+	return slices.Contains(allow, name)
+}
+
+// callerTools keeps the caller tools a case may use.
+func callerTools(policy *api.AgentCapabilityPolicy, allow []string) []api.AgentCallerTool {
+	var out []api.AgentCallerTool
+	for _, tool := range policy.CallerTools {
+		if usable(policy, tool.Name, allow) {
+			tool.Mode = api.AgentCapabilityAllow
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// connections keeps the connection tools a case may use.
+func connections(policy *api.AgentCapabilityPolicy, allow []string) *api.AgentCapabilityData {
+	var data api.AgentCapabilityData
+	for _, connection := range policy.Connections() {
+		var tools []api.AgentConnectionTool
+		for _, tool := range connection.Tools {
+			if !usable(policy, connection.ToolName(tool.Name), allow) {
+				continue
+			}
+			tool.Mode = api.AgentCapabilityAllow
+			tools = append(tools, tool)
+		}
+		if len(tools) > 0 {
+			connection.Tools = tools
+			data.Connections = append(data.Connections, connection)
+		}
+	}
+	if len(data.Connections) == 0 {
+		return nil
+	}
+	return &data
 }
 
 // Evaluate returns why the result does not meet the expectations; none when

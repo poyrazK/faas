@@ -660,6 +660,33 @@ func TestSourceRef_HappyPath(t *testing.T) {
 	}
 }
 
+// A Git deploy creates no realtime endpoints; only `gregale deploy` does. A
+// realtime trigger whose endpoint does not exist yet is refused here rather
+// than dropped, also when it names no app.
+func TestSourceRef_RefusesRealtimeTriggerWithoutEndpoint(t *testing.T) {
+	e := newSourceRefTestServer(t, api.PlanPro, "x", 7777)
+	e.gh.streamBody = nopReadCloser{bytes.NewReader(buildSourceRefTarGzWithManifest(t, `realtime:
+  endpoints:
+    - slug: agent
+      auth: none
+      consumer_groups:
+        - {channel: inbox, name: slices}
+triggers:
+  - kind: realtime
+    slug: inbox
+    config: {endpoint: agent, channel: inbox, group: slices}
+`))}
+	rec := e.post(t, "/v1/apps/x/deployments/source-ref", api.SourceRefDeployRequest{
+		Repo: "onebox-faas/hello", Ref: "0123456789abcdef0123456789abcdef01234567",
+	})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "has no realtime endpoint") {
+		t.Fatalf("status = %d, want 422 naming the trigger; body=%s", rec.Code, rec.Body)
+	}
+	if deps, err := e.store.ListDeploymentsForApp(t.Context(), e.appID, 0, 0); err != nil || len(deps) != 0 {
+		t.Fatalf("deployments = %d, err=%v; want none", len(deps), err)
+	}
+}
+
 func TestSourceRef_AppliesArchiveManifest(t *testing.T) {
 	e := newSourceRefTestServer(t, api.PlanPro, "x", 7777)
 	e.gh.streamBody = nopReadCloser{bytes.NewReader(buildSourceRefTarGzWithManifest(t, `triggers:

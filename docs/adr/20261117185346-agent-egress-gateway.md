@@ -260,6 +260,42 @@ vmmd's switch and the session path do not change.
   - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 2 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
 - The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
 
+## Amendment 2026-12-25: the tunnel's checks run beside the network build
+
+**Context.** A session with egress waited for the tunnel's checks, its registration and its host rules before vmmd started anything else. Production spends 35 ms (p50) and 53 ms (p95) before the network build, and those steps are part of it. The namespace build already runs beside the jail's staging, and the VMM joins it before the jailer starts.
+
+**Decision.** vmmd runs the same steps beside the namespace build, and the VMM joins both.
+
+- **Still before the boot.** No VMM process exists until the address is registered and the rules are installed, so no guest code runs without them.
+- **Still fails closed.** A refused tunnel starts no VM, does not fall back to a cold boot, and keeps its own error. The undo runs only after both have ended.
+- **Order kept elsewhere.** A wake under native recovery, or on a VMM that does not join its network, still runs them first.
+- vmmd logs their time as the phase `agent_egress`. It overlaps the other phases, so it is not part of their sum.
+
+## Amendment 2026-12-29: a release rolls the node's proxy by hand-off
+
+**Context.** `node_join` installed each release but never restarted `agentproxyd` on compute nodes. On production-us both nodes served rc.420 until rc.425, when it was restarted by hand. A plain restart has three costs on a node that keeps serving:
+
+- it cuts every open agent connection, at every release;
+- a session that starts meanwhile cannot register, and one with brokered credentials then failed for good;
+- a release whose proxy does not start leaves every session on the node without web egress.
+
+**Decision.**
+
+- **Hand-off.** The node's `agentproxyd` hands off on reload (ADR-1736). The successor takes the listening sockets, and the old generation finishes its connections for up to `api.HandoffDrainMaxSeconds`.
+- **Registrations move with it.** The successor copies them from its predecessor over a unix socket in the unit's private runtime directory. They hold customer credentials, which stay only in memory (ADR-20261208174206), so they never go through a file. A change that arrives during the hand-off waits for its end, then goes to the generation that serves.
+- **A new broker still cuts old connections.** The successor passes every broker change to the draining generation, so ADR-20261224200000 amendment 1 holds across both.
+- **vmmd waits out a restart.** A registration the proxy refuses because it is restarting is tried again within its 5 s. If the proxy stays away, that is a lost tunnel, which queues the session again, and no longer a node that cannot broker credentials.
+- **`node_join` rolls it before vmmd** with `faas-agentproxyd-roll`. It hands off where both releases can and restarts otherwise. If the new release does not serve within 10 s, it puts the previous release's binary back and fails the rollout. The check that daemons run the installed release now covers the proxy.
+- The unit stays `Type=simple`, so a release from before the hand-off still starts under it.
+
+**Limits.**
+
+- The first rollout with this change restarts the proxy, because the release before it cannot hand off. So does any rollout that changes the unit.
+- While the old generation drains, each generation counts the §4 connection caps on its own.
+- A gateway host (§1) still restarts its proxy at each release.
+
+**Checked** on a systemd 255 host with the role's unit: about 1,200 to 1,700 connections across a hand-off with none failed, a connection opened before it kept until its client closed it, registrations kept, and a release that does not start rolled back.
+
 ## Rejected alternatives
 
 - **A dedicated gateway host now.** That is the stronger isolation, and the owner chose speed. It remains a manifest change.

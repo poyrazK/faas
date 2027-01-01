@@ -147,11 +147,28 @@ func (s *server) accountTraceLookup(w http.ResponseWriter, r *http.Request, acct
 		return result.Spans[i].SpanID < result.Spans[j].SpanID
 	})
 
-	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "trace not found"))
+	s.addAccountTraceAgentRuns(r.Context(), acct.ID, &result)
+	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 && len(result.AgentRuns) == 0 {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "trace not found; a request's trace can take about a minute to appear, so retry shortly if the request was just made"))
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// addAccountTraceAgentRuns attaches the account's hosted agent runs of the
+// trace: the run it belongs to, and the runs its requests started.
+func (s *server) addAccountTraceAgentRuns(ctx context.Context, accountID string, result *api.AccountTraceLookupResponse) {
+	if s.agentAPI == nil || s.agentAPI.Store == nil {
+		return
+	}
+	runs, err := s.agentAPI.RunsOfTrace(ctx, accountID, result.TraceID)
+	if err != nil {
+		s.log.WarnContext(ctx, "account trace: agent runs", "err", err)
+		result.Partial = true
+		result.Errors = append(result.Errors, api.AccountTraceLookupError{Detail: "agent runs unavailable"})
+		return
+	}
+	result.AgentRuns = runs
 }
 
 // addAccountTraceEvidence attaches the retained HTTP logs and request

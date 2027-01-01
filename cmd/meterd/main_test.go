@@ -98,22 +98,19 @@ func stubMeterdDeps(cfgPath, metricsAddr string, pool *pgxpool.Pool, listenFn fu
 // subSecondIntervalsEnv returns an env reader that pins every
 // FAAS_*_INTERVAL knob to 20 ms. Used by tests that need the meterd
 // timers (sample / quota / stripe / dunning / upstream_probe /
-// upstream_part) to each fire at least once during a brief run;
+// upstream_probe_retention) to each fire at least once during a brief run;
 // without this, the production defaults (60 s / 3 min / 60 min /
-// 60 min / 30 s / 1 h) leave stripe + dunning + upstream_part
+// 60 min / 30 s / 1 h) leave stripe + dunning + upstream_probe_retention
 // dormant for the life of any unit test.
 //
-// The upstream_part knob is load-bearing: the C8 wiring always
-// spawns the partition cron via WithPartitionCreate, so /healthz
-// will report upstream_part="never" under the production default
-// (1 h) and trip the FreshTick assertion downstream. Pin both
-// upstream knobs the same way the historical four were pinned.
+// upstream_probe_retention is hourly in production, so without its knob
+// /healthz would report it "never" and trip the FreshTick assertion.
 func subSecondIntervalsEnv() func(string) string {
 	return func(k string) string {
 		switch k {
 		case "FAAS_SAMPLE_INTERVAL", "FAAS_QUOTA_INTERVAL",
 			"FAAS_STRIPE_INTERVAL", "FAAS_DUNNING_INTERVAL",
-			"FAAS_UPSTREAM_PROBE_INTERVAL", "FAAS_UPSTREAM_PROBE_PARTITION_INTERVAL":
+			"FAAS_UPSTREAM_PROBE_INTERVAL", "FAAS_UPSTREAM_PROBE_RETENTION_INTERVAL":
 			return "20ms"
 		// PR #1191 C2: pkg/mail/factory refuses to boot on a non-dev
 		// box with unset FAAS_MAIL_TRANSPORT. The unit tests are

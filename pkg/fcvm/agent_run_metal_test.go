@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -245,10 +246,79 @@ echo "now=$(date +%s)"`
 		}
 	})
 
+	// adr: 20261027090010 amendment 3 — a repository of 82,000 files, larger
+	// than the stored 512 MB layer in bytes and inodes, unpacks after a cold
+	// boot and after a restore, and one that cannot fit says so.
+	t.Run("large repository", func(t *testing.T) {
+		const files, body = 82_000, 6 << 10
+		image, checkout := metalLargeInputImage(t, files, body)
+		checkout.MaxExtractedBytes, checkout.MaxEntries = api.AgentCheckoutExtractedMaxBytes[api.PlanPro.PlanIndex()], api.AgentCheckoutEntriesMax
+		req := request(300, `set -e
+echo "files=$(find /input/repo -type f | wc -l)"
+df -Pk /work | tail -1
+dd if=/dev/zero of=/work/scratch bs=1M count=1024 2>/dev/null; echo "scratch=$(stat -c %s /work/scratch)"`)
+		req.Checkout = &checkout
+		check := func(how string, result agentrunproto.Result) {
+			t.Helper()
+			t.Logf("%s: %q", how, result.Stdout)
+			if result.Status != agentrunproto.StatusSucceeded || !strings.Contains(string(result.Stdout), fmt.Sprintf("files=%d\n", files)) ||
+				!strings.Contains(string(result.Stdout), "scratch=1073741824") {
+				t.Fatalf("%s: %s %q %q\nstdout %s\nstderr %s", how, result.Status, result.FailureCode, result.FailureMessage, result.Stdout, result.Stderr)
+			}
+		}
+		cold, took := run(t, "agent-run-large-cold", 2048, req, nil, image)
+		check(fmt.Sprintf("cold boot, %s", took), cold)
+		snap, _, err := m.CaptureAgentRunSnapshot(ctx, AgentRunCapture{Namespace: "agent-preset-metal", CaptureID: "capture-large",
+			Wake: AgentRunWakeRequest{Instance: "agent-run-capture-large", AccountID: "acct-agent-run", Plan: api.PlanPro,
+				BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000}})
+		if err != nil {
+			t.Fatalf("capture: %v", err)
+		}
+		warm, inst := restored(t, "agent-run-large-warm", snap, req, image)
+		if inst.Method != WakeRestore {
+			t.Fatalf("woke by %s: %q", inst.Method, inst.RestoreError)
+		}
+		check("restore", warm)
+
+		tight := checkout
+		tight.MaxExtractedBytes = 100 << 20
+		req.Checkout = &tight
+		result, _ := run(t, "agent-run-large-over", 1024, req, nil, image)
+		if result.FailureCode != agentrunproto.FailureCheckoutTooLarge || !strings.Contains(result.FailureMessage, "a run takes at most 100 MiB") {
+			t.Fatalf("over the limit: %q %q", result.FailureCode, result.FailureMessage)
+		}
+		t.Logf("over the limit: %s", result.FailureMessage)
+		// More files than the disk has inodes, under limits that allow them.
+		image, checkout = metalLargeInputImage(t, 300_000, 0)
+		checkout.MaxExtractedBytes, checkout.MaxEntries = 1<<30, 1_000_000
+		req.Checkout = &checkout
+		result, _ = run(t, "agent-run-large-full", 1024, req, nil, image)
+		if result.FailureCode != agentrunproto.FailureCheckoutTooLarge || !strings.Contains(result.FailureMessage, "disk is full") {
+			t.Fatalf("a full disk: %q %q", result.FailureCode, result.FailureMessage)
+		}
+		t.Logf("a full disk: %s", result.FailureMessage)
+	})
+
 	t.Run("failure returns no outputs", func(t *testing.T) {
 		result, _ := run(t, "agent-run-fail", 1024, request(60, `echo '{"a":1}' > /work/output/result.json; exit 3`), nil)
 		if result.Status != agentrunproto.StatusFailed || result.ExitCode != 3 || len(result.Result) != 0 {
 			t.Fatalf("result %+v", result)
+		}
+	})
+
+	// adr: 20261027090010 amendment 2
+	t.Run("partial outputs and the deadline", func(t *testing.T) {
+		req := request(5, `echo "{\"deadline\":$GREGALE_RUN_DEADLINE,\"now\":$(date +%s)}" > /work/output/result.json
+echo half > /work/output/notes.md; sleep 600`)
+		req.PartialOutputs, req.Env[api.AgentRunTimeoutEnv] = true, "5"
+		result, _ := run(t, "agent-run-partial", 1024, req, nil)
+		var told struct{ Deadline, Now int64 }
+		if err := json.Unmarshal(result.Result, &told); err != nil || result.Status != agentrunproto.StatusTimedOut ||
+			len(result.Files) != 1 || string(result.Files[0].Content) != "half\n" {
+			t.Fatalf("result %+v %v", result, err)
+		}
+		if left := told.Deadline - told.Now; left < 3 || left > 5 {
+			t.Fatalf("told %d s are left of 5", left)
 		}
 	})
 
@@ -355,6 +425,28 @@ echo "now=$(date +%s)"`
 	})
 }
 
+// metalLargeInputImage is an input drive with n files of size bytes, 100 to a
+// directory.
+func metalLargeInputImage(t *testing.T, n, size int) (string, agentrunproto.Checkout) {
+	t.Helper()
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	body := bytes.Repeat([]byte("repository "), size/11+1)[:size]
+	for i := range n {
+		if err := tw.WriteHeader(&tar.Header{Name: fmt.Sprintf("acme-big-0123456/d%d/f%d", i/100, i), Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(size)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return writeMetalInputImage(t, archive.Bytes())
+}
+
 // metalInputImage writes a small commit archive as an input drive.
 func metalInputImage(t *testing.T) (string, agentrunproto.Checkout) {
 	t.Helper()
@@ -381,16 +473,21 @@ func metalInputImage(t *testing.T) (string, agentrunproto.Checkout) {
 	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(archive.Bytes())
+	return writeMetalInputImage(t, archive.Bytes())
+}
+
+func writeMetalInputImage(t *testing.T, archive []byte) (string, agentrunproto.Checkout) {
+	t.Helper()
+	sum := sha256.Sum256(archive)
 	path := filepath.Join(t.TempDir(), "agent-input.img")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(agentrunproto.WriteInputImage(f, bytes.NewReader(archive.Bytes()), int64(archive.Len()), sum), f.Close()); err != nil {
+	if err := errors.Join(agentrunproto.WriteInputImage(f, bytes.NewReader(archive), int64(len(archive)), sum), f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	return path, agentrunproto.Checkout{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(archive.Len()),
+	return path, agentrunproto.Checkout{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(archive)),
 		MaxExtractedBytes: 1 << 20, MaxEntries: 100}
 }
 

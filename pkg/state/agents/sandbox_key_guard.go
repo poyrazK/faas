@@ -107,23 +107,60 @@ func (s *Store) FreeQuotaSuspendedAccountsWithRunningSandboxes(ctx context.Conte
 	return ids, nil
 }
 
-// StopAccountSandboxesForAllowance stops accountID's sessions with message:
-// queued ones are closed, running ones that keep nothing are asked to close,
-// and running persistent ones are asked to pause, so their disk and memory
-// stay. Paused sessions are left as they are. It returns the sessions it
-// acted on; a session already asked is not returned again.
+// Reasons a blocked account's sessions are stopped (ADR-20261224160500),
+// recorded as their outcome_code.
+const (
+	SandboxOutcomeAccountSuspended = "account_suspended"
+	SandboxOutcomeAccountHeld      = "account_abuse_hold"
+	SandboxOutcomeAccountDeleted   = "account_deleted"
+)
+
+// BlockedSandboxAccount is an account that may run nothing and still has a
+// session queued or running. Reason is the outcome_code of its sessions.
+type BlockedSandboxAccount struct {
+	AccountID string
+	Reason    string
+}
+
+// BlockedAccountsWithRunningSandboxes returns up to limit accounts that are
+// suspended, held for abuse or waiting for deletion and still have a session
+// queued or running. Accounts stopped for a used-up Free allowance are
+// FreeQuotaSuspendedAccountsWithRunningSandboxes.
+func (s *Store) BlockedAccountsWithRunningSandboxes(ctx context.Context, limit int) ([]BlockedSandboxAccount, error) {
+	rows, err := s.q.ListBlockedAccountsWithRunningSandboxSessions(ctx, s.pool, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list blocked accounts with running sandbox sessions: %w", err)
+	}
+	out := make([]BlockedSandboxAccount, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, BlockedSandboxAccount{AccountID: r.AccountID, Reason: r.Reason})
+	}
+	return out, nil
+}
+
+// StopAccountSandboxesForAllowance is StopAccountSandboxes for a used-up
+// Free allowance.
 func (s *Store) StopAccountSandboxesForAllowance(ctx context.Context, accountID, message string) ([]SandboxRef, error) {
+	return s.StopAccountSandboxes(ctx, accountID, SandboxOutcomeAllowanceExhausted, message)
+}
+
+// StopAccountSandboxes stops accountID's sessions with code and message as
+// their outcome: queued ones are closed, running ones that keep nothing are
+// asked to close, and running persistent ones are asked to pause, so their
+// disk and memory stay. Paused sessions are left as they are. It returns the
+// sessions it acted on; a session already asked is not returned again.
+func (s *Store) StopAccountSandboxes(ctx context.Context, accountID, code, message string) ([]SandboxRef, error) {
 	if !isUUID(accountID) {
 		return nil, nil
 	}
 	queued, err := s.q.CloseQueuedSandboxSessionsByAccount(ctx, s.pool, sqlc.CloseQueuedSandboxSessionsByAccountParams{
-		AccountID: accountID, OutcomeCode: SandboxOutcomeAllowanceExhausted, OutcomeMessage: message,
+		AccountID: accountID, OutcomeCode: code, OutcomeMessage: message,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("close queued sandbox sessions of account: %w", err)
 	}
 	closing, err := s.q.RequestRunningSandboxSessionsCloseByAccount(ctx, s.pool, sqlc.RequestRunningSandboxSessionsCloseByAccountParams{
-		AccountID: accountID, OutcomeCode: SandboxOutcomeAllowanceExhausted, OutcomeMessage: message,
+		AccountID: accountID, OutcomeCode: code, OutcomeMessage: message,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("request close of running sandbox sessions of account: %w", err)

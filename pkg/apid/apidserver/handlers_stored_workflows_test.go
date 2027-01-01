@@ -19,6 +19,25 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// A reserved app has nothing to run a workflow. Publishing used to answer 501
+// "not enabled on this installation" (production, 2026-12-26).
+func TestPublishStoredWorkflowNeedsALiveDeployment(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanHobby)
+	app, err := (*e.Store()).CreateApp(context.Background(), state.App{AccountID: (*e.Acct()).ID, Slug: "reserved", Type: state.AppTypeFunction, Runtime: "node22", RAMMB: 256, CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := api.WorkflowSpec{Name: "ci", Steps: []api.WorkflowStepSpec{{Name: "main", Path: "/ci"}}}
+	base := "/v1/apps/" + app.Slug + "/workflows/stored/ci"
+	response := e.Do(t, "PUT", base, api.SaveStoredWorkflowDraftRequest{Definition: spec}, nil)
+	var draft api.StoredWorkflowResponse
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &draft) != nil {
+		t.Fatalf("save draft: %d %s", response.Code, response.Body.String())
+	}
+	response = e.Do(t, "POST", base+"/publish", api.PublishStoredWorkflowRequest{ExpectedVersion: draft.Version}, nil)
+	apidserver.AssertProblem(t, response, http.StatusConflict, api.CodeNoLiveDeployment)
+}
+
 func TestStoredWorkflowOutboundValidationAndPublication(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanHobby)
 	app := seedWorkflowApp(t, e, "outbound-authoring")

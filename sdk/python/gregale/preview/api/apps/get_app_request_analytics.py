@@ -25,6 +25,8 @@ def _get_kwargs(
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
     compare: GetAppRequestAnalyticsCompare | Unset = UNSET,
 ) -> dict[str, Any]:
 
@@ -44,6 +46,10 @@ def _get_kwargs(
     params["group_by"] = json_group_by
 
     params["status"] = status
+
+    params["country"] = country
+
+    params["consumer_id"] = consumer_id
 
     json_compare: str | Unset = UNSET
     if not isinstance(compare, Unset):
@@ -122,6 +128,8 @@ def sync_detailed(
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
     compare: GetAppRequestAnalyticsCompare | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsResponse]:
     """Aggregated historical request analytics.
@@ -163,6 +171,8 @@ def sync_detailed(
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
         compare (GetAppRequestAnalyticsCompare | Unset):
 
     Raises:
@@ -179,6 +189,8 @@ def sync_detailed(
         until=until,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
         compare=compare,
     )
 
@@ -197,6 +209,8 @@ def sync(
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
     compare: GetAppRequestAnalyticsCompare | Unset = UNSET,
 ) -> Problem | RequestAnalyticsResponse | None:
     """Aggregated historical request analytics.
@@ -238,6 +252,8 @@ def sync(
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
         compare (GetAppRequestAnalyticsCompare | Unset):
 
     Raises:
@@ -255,6 +271,8 @@ def sync(
         until=until,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
         compare=compare,
     ).parsed
 
@@ -267,6 +285,8 @@ async def asyncio_detailed(
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
     compare: GetAppRequestAnalyticsCompare | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsResponse]:
     """Aggregated historical request analytics.
@@ -308,6 +328,8 @@ async def asyncio_detailed(
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
         compare (GetAppRequestAnalyticsCompare | Unset):
 
     Raises:
@@ -324,6 +346,8 @@ async def asyncio_detailed(
         until=until,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
         compare=compare,
     )
 
@@ -340,6 +364,8 @@ async def asyncio(
     until: datetime.datetime | Unset = UNSET,
     group_by: GetAppRequestAnalyticsGroupBy | Unset = "route",
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
     compare: GetAppRequestAnalyticsCompare | Unset = UNSET,
 ) -> Problem | RequestAnalyticsResponse | None:
     """Aggregated historical request analytics.
@@ -381,6 +407,8 @@ async def asyncio(
         until (datetime.datetime | Unset):
         group_by (GetAppRequestAnalyticsGroupBy | Unset):  Default: 'route'.
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
         compare (GetAppRequestAnalyticsCompare | Unset):
 
     Raises:
@@ -399,6 +427,8 @@ async def asyncio(
             until=until,
             group_by=group_by,
             status=status,
+            country=country,
+            consumer_id=consumer_id,
             compare=compare,
         )
     ).parsed

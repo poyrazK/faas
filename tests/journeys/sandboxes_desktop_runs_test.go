@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,8 @@ const (
 	desktopRunAnswerModel = "claude-e2e-answer"
 	desktopRunSlowModel   = "claude-e2e-slow"
 	desktopRunHelpModel   = "claude-e2e-help"
+	desktopRunFilesModel  = "claude-e2e-files"
+	desktopRunInputModel  = "claude-e2e-input"
 	desktopRunOpenAIModel = "gpt-e2e-desktop"
 	// desktopRunFile is where the scripted model's typed commands write.
 	desktopRunFile = "/tmp/e2e-desktop-run"
@@ -47,6 +51,12 @@ const (
 //     notification goes to the account's holder)
 //   - an OpenAI integration works through the Responses API's computer tool
 //     (amendment 3)
+//   - a run without a session opens a desktop of its own, which closes when
+//     the run ends (amendment 7)
+//   - a file such a run saves outlives its desktop: --output-dir and
+//     'runs download' save it (amendment 8)
+//   - --file puts local files on such a desktop, a batch runs once for each
+//     input and a schedule is saved and removed (amendments 9 and 10)
 //
 // With GREGALE_E2E_DESKTOP_RUN_INTEGRATION, an Anthropic or OpenAI
 // integration of the account with a real key, real_model also has
@@ -76,6 +86,9 @@ func TestSandboxDesktopRuns(t *testing.T) {
 	s.check("help_and_hand_back", j.helpAndHandBack)
 	s.check("openai_run", j.openAIRun)
 	s.check("list", j.list)
+	s.check("one_call_run", j.oneCallRun)
+	s.check("one_call_run_files", j.oneCallRunFiles)
+	s.check("batch_with_files", j.batchWithFiles)
 	s.check("real_model", j.realModel)
 }
 
@@ -186,7 +199,7 @@ func (j *desktopRunsJourney) connect(t *testing.T, aiProvider, path, keyPrefix s
 	_, provider := j.tg.sharedProbe(t)
 	owner, _ := j.tg.scopedKeyWithID(t, j.top, "sbx-run-"+aiProvider)
 	created := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name": j.tg.slug("sbx-run-" + aiProvider), "origin": provider, "allowed_methods": []string{"POST"},
+		"name": j.label + "-" + aiProvider, "origin": provider, "allowed_methods": []string{"POST"},
 		"allowed_path_prefixes": []string{path}, "ai_provider": aiProvider}, owner)
 	if created.err != nil || created.status/100 != 2 {
 		t.Fatalf("create the AI integration: %s", created)
@@ -291,9 +304,13 @@ func (j *desktopRunsJourney) traceAndGrouping(t *testing.T) {
 			t.Errorf("%s ran as action %d (error %q), want the turn's one action %d", a.Member, a.Seq, a.Error, chain[0].Seq)
 		}
 	}
-	// A wait joins the group once faas_sandbox_desktop_run_wait_steps is on
-	// (amendment 5); before, it runs no action and splits the turn.
-	t.Logf("metric desktop_run_wait_grouped=%d", map[bool]int{true: 1}[waited[1].Seq != 0 && waited[1].Seq == waited[2].Seq])
+	// A wait between the turn's actions is a step of the same action
+	// (amendment 5, faas_sandbox_desktop_run_wait_steps).
+	for _, a := range waited {
+		if a.Error != "" || a.Seq == 0 || a.Seq != waited[0].Seq {
+			t.Errorf("%s in the turn with a wait ran as action %d (error %q), want the turn's one action %d", a.Member, a.Seq, a.Error, waited[0].Seq)
+		}
+	}
 	if failed[0].Error == "" || failed[0].Seq != 0 || !strings.HasPrefix(failed[1].Error, "Not executed") || failed[1].Seq != 0 {
 		t.Errorf("the click off the screen and the typing after it: %+v", failed)
 	}
@@ -443,6 +460,160 @@ func (j *desktopRunsJourney) list(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("runs list %v, want %v", got, want)
 	}
+}
+
+// oneCallRun starts a run with no session: the desktop it opens closes with
+// it, and the run stays readable by the session it names.
+func (j *desktopRunsJourney) oneCallRun(t *testing.T) {
+	probe := j.tg.apiCall(http.MethodPost, "/v1/desktop-runs", map[string]any{}, j.key)
+	if probe.err == nil && probe.status == http.StatusNotFound && problemCode(probe.body) == "" {
+		t.Skip("this release has no one-call desktop runs")
+	}
+	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", "--goal", "Play the script for "+j.marker+".",
+		"--integration", j.integration, "--model", desktopRunAnswerModel, "--network", "none", "--label", "e2ej="+j.label)
+	var run struct {
+		ID        string `json:"id"`
+		SandboxID string `json:"sandbox_id"`
+		State     string `json:"state"`
+		Answer    string `json:"answer"`
+	}
+	if err := json.Unmarshal(res.stdout, &run); err != nil || run.SandboxID == "" {
+		t.Fatalf("the run printed no session (exit %d, %v): %s", res.exit, err, res.problem())
+	}
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+run.SandboxID, nil, j.key) })
+	if res.exit != 0 || run.State != "succeeded" || run.Answer == "" || run.SandboxID == j.id {
+		t.Fatalf("the run ended %s with %q on %s (exit %d): %s", run.State, run.Answer, run.SandboxID, res.exit, res.problem())
+	}
+	t.Logf("metric desktop_run_one_call_s=%.1f", res.elapsed.Seconds())
+	eventually(t, "the run's desktop closing", 2*time.Minute, time.Second, func() (bool, string) {
+		v := j.view(t, run.SandboxID)
+		if v.State == "closed" && (v.Outcome == nil || v.Outcome.Code != "run_ended") {
+			t.Fatalf("the desktop closed with outcome %+v, want run_ended", v.Outcome)
+		}
+		return v.State == "closed", v.State
+	})
+	after := desktopRunFrom(t, j.tg.ok(t, time.Minute, "sandbox", "desktop", "runs", "get", run.SandboxID, run.ID))
+	if after.State != "succeeded" || after.Answer != run.Answer {
+		t.Errorf("after the close the run is %s with %q", after.State, after.Answer)
+	}
+}
+
+// oneCallRunFiles has a run save a file in its output folder and gets it
+// with the answer, and again once the desktop is gone.
+func (j *desktopRunsJourney) oneCallRunFiles(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "with-the-run")
+	res := j.tg.run(t, desktopRunWait, "sandbox", "desktop", "run", "--goal", "Play the script for "+j.marker+".",
+		"--integration", j.integration, "--model", desktopRunFilesModel, "--network", "none", "--label", "e2ej="+j.label, "--output-dir", first)
+	if res.exit != 0 && strings.Contains(string(res.stderr), "output-dir") {
+		t.Skip("this release's CLI saves no run files")
+	}
+	var run struct {
+		ID        string `json:"id"`
+		SandboxID string `json:"sandbox_id"`
+		State     string `json:"state"`
+		Answer    string `json:"answer"`
+		Files     []struct {
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+			URL  string `json:"url"`
+		} `json:"files"`
+		FilesError    string `json:"files_error"`
+		FilesExpireAt string `json:"files_expire_at"`
+	}
+	if err := json.Unmarshal(res.stdout, &run); err != nil || run.SandboxID == "" {
+		t.Fatalf("the run printed no session (exit %d, %v): %s", res.exit, err, res.problem())
+	}
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+run.SandboxID, nil, j.key) })
+	if strings.Contains(run.Answer, "files=off") {
+		t.Skip("run files are switched off here")
+	}
+	const name = "q4/leads.csv"
+	want := j.marker + "\n"
+	if res.exit != 0 || run.State != "succeeded" || len(run.Files) != 1 || run.Files[0].Name != name || run.Files[0].Size != int64(len(want)) ||
+		run.FilesExpireAt == "" {
+		t.Fatalf("the run ended %s with %q, files %+v (%s) and exit %d: %s", run.State, run.Answer, run.Files, run.FilesError, res.exit, res.problem())
+	}
+	if got, err := os.ReadFile(filepath.Join(first, filepath.FromSlash(name))); err != nil || string(got) != want {
+		t.Errorf("--output-dir saved %q, %v", got, err)
+	}
+	eventually(t, "the run's desktop closing", 2*time.Minute, time.Second, func() (bool, string) {
+		v := j.view(t, run.SandboxID)
+		return v.State == "closed", v.State
+	})
+	later := filepath.Join(dir, "later")
+	j.tg.ok(t, time.Minute, "sandbox", "desktop", "runs", "download", run.SandboxID, run.ID, "--output-dir", later)
+	if got, err := os.ReadFile(filepath.Join(later, filepath.FromSlash(name))); err != nil || string(got) != want {
+		t.Errorf("runs download saved %q, %v", got, err)
+	}
+	if res := j.tg.apiCall(http.MethodGet, run.Files[0].URL, nil, ""); res.err == nil && res.status == http.StatusOK {
+		t.Error("the file was served without a key")
+	}
+}
+
+// batchWithFiles gives each of two runs a file of one upload, saves what they
+// left, and sets and removes a schedule.
+func (j *desktopRunsJourney) batchWithFiles(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "in")
+	if err := os.Mkdir(in, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []map[string]string{{"file": "a.csv"}, {"file": "b.csv"}}
+	for _, input := range inputs {
+		if err := os.WriteFile(filepath.Join(in, input["file"]), []byte(j.marker+" "+input["file"]+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := []string{"--integration", j.integration, "--model", desktopRunInputModel, "--network", "none", "--label", "e2ej=" + j.label, "--file", in}
+	res := j.tg.run(t, time.Minute, append([]string{"sandbox", "desktop", "batches", "create", "--inputs", string(list),
+		"--goal", "Play the script for " + j.marker + " with in/{{file}}."}, run...)...)
+	if out := string(res.stderr) + string(res.stdout); res.exit != 0 && (strings.Contains(out, "usage: ") || strings.Contains(out, "unknown sandbox desktop subcommand") ||
+		strings.Contains(out, "desktop_run_batches_unavailable") ||
+		strings.Contains(out, "sandbox_desktop_run_unavailable")) {
+		t.Skip("desktop run batches or files are not served here")
+	}
+	var batch struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+		Runs  struct {
+			Succeeded int `json:"succeeded"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(res.stdout, &batch); err != nil || res.exit != 0 || batch.ID == "" {
+		t.Fatalf("the batch did not start (exit %d, %v): %s", res.exit, err, res.problem())
+	}
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodPost, "/v1/desktop-run-batches/"+batch.ID+"/cancel", nil, j.key) })
+	eventually(t, "the batch finishing", desktopRunWait, 2*time.Second, func() (bool, string) {
+		res := j.tg.ok(t, time.Minute, "sandbox", "desktop", "batches", "get", batch.ID)
+		if err := json.Unmarshal(res.stdout, &batch); err != nil {
+			t.Fatalf("read the batch: %v %s", err, res.stdout)
+		}
+		return batch.State == "finished", string(res.stdout)
+	})
+	if batch.Runs.Succeeded != len(inputs) {
+		t.Fatalf("%d of %d runs succeeded", batch.Runs.Succeeded, len(inputs))
+	}
+	out := t.TempDir()
+	j.tg.ok(t, time.Minute, "sandbox", "desktop", "batches", "download", batch.ID, "--output-dir", out)
+	for i, input := range inputs {
+		name, want := input["file"], j.marker+" "+input["file"]+"\n"
+		if got, err := os.ReadFile(filepath.Join(out, strconv.Itoa(i+1), name)); err != nil || string(got) != want {
+			t.Errorf("run %d left %q in %s, %v; want %q", i+1, got, name, err, want)
+		}
+	}
+
+	schedule := "e2e-" + j.label
+	j.top.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/desktop-run-schedules/"+schedule, nil, j.key) })
+	j.tg.ok(t, time.Minute, append([]string{"sandbox", "desktop", "schedules", "set", schedule, "--cron", "0 0 1 1 *", "--paused",
+		"--goal", "Play the script for " + j.marker + " with in/a.csv."}, run...)...)
+	if res := j.tg.ok(t, time.Minute, "sandbox", "desktop", "schedules", "get", schedule); !strings.Contains(string(res.stdout), `"paused"`) {
+		t.Errorf("the schedule reads %s", res.stdout)
+	}
+	j.tg.ok(t, time.Minute, "sandbox", "desktop", "schedules", "rm", schedule)
 }
 
 // realModel has a real model read a value off the terminal.

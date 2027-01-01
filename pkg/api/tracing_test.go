@@ -71,7 +71,9 @@ func TestTraceFrameSignal(t *testing.T) {
 		{TraceCodecGzipProtobuf, TraceCodecGzipProtobuf, 0, true},
 		{TraceCodecProtobuf | TraceCodecLogsSignal, TraceCodecProtobuf, TraceCodecLogsSignal, true},
 		{TraceCodecJSON | TraceCodecMetricsSignal, TraceCodecJSON, TraceCodecMetricsSignal, true},
+		{TraceCodecJSON | TraceCodecIssuesSignal, TraceCodecJSON, TraceCodecIssuesSignal, true},
 		{TraceCodecProtobuf | TraceCodecLogsSignal | TraceCodecMetricsSignal, TraceCodecProtobuf, 0, false},
+		{TraceCodecJSON | TraceCodecMetricsSignal | TraceCodecIssuesSignal, TraceCodecJSON, 0, false},
 	} {
 		base, signal, ok := TraceFrameSignal(tc.codec)
 		if base != tc.base || signal != tc.signal || ok != tc.ok {

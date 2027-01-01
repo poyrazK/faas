@@ -121,13 +121,22 @@ type BrowserRecordingSegmentReservation struct {
 	QuotaBytes int64
 }
 
-// BrowserRecordingSegment is a reserved segment: where vmmd writes it and
-// at most how much.
+// BrowserRecordingSegment is a reserved segment: where vmmd writes it, at
+// most how much, and the public key it encrypts it to ("": none).
 type BrowserRecordingSegment struct {
 	RecordingID   string
 	N             int
 	StorageKey    string
 	ReservedBytes int64
+	Recipient     string
+}
+
+// BrowserRecordingKey is a session's recording key (ADR-20261201081510
+// amendment 1): the public half vmmd encrypts to, and the private half
+// sealed to the account domain, which only apid opens.
+type BrowserRecordingKey struct {
+	Recipient string
+	Sealed    []byte
 }
 
 // ReserveBrowserRecordingSegment reserves a segment within what is left of
@@ -153,7 +162,8 @@ func (s *Store) ReserveBrowserRecordingSegment(ctx context.Context, r BrowserRec
 		seg, err := s.q.GetSandboxBrowserRecordingSegment(ctx, tx, sqlc.GetSandboxBrowserRecordingSegmentParams{RecordingID: rec.ID, N: int32(r.N)})
 		switch {
 		case err == nil && seg.State == "pending":
-			out = BrowserRecordingSegment{RecordingID: rec.ID, N: r.N, StorageKey: seg.StorageKey, ReservedBytes: seg.ReservedBytes}
+			out = BrowserRecordingSegment{RecordingID: rec.ID, N: r.N, StorageKey: seg.StorageKey, ReservedBytes: seg.ReservedBytes,
+				Recipient: rec.Recipient}
 			return nil
 		case err == nil:
 			return ErrBrowserRecordingSegmentGone
@@ -177,7 +187,7 @@ func (s *Store) ReserveBrowserRecordingSegment(ctx context.Context, r BrowserRec
 			Frames: int32(r.Frames)}); err != nil {
 			return fmt.Errorf("insert browser recording segment: %w", err)
 		}
-		out = BrowserRecordingSegment{RecordingID: rec.ID, N: r.N, StorageKey: key, ReservedBytes: reserved}
+		out = BrowserRecordingSegment{RecordingID: rec.ID, N: r.N, StorageKey: key, ReservedBytes: reserved, Recipient: rec.Recipient}
 		return nil
 	})
 	if err != nil {
@@ -186,16 +196,27 @@ func (s *Store) ReserveBrowserRecordingSegment(ctx context.Context, r BrowserRec
 	return out, nil
 }
 
+// StoredBrowserRecordingSegment is a written segment. Bytes and SHA256 are
+// the archive's own, also when Sealed: encrypted to the recording's key.
+type StoredBrowserRecordingSegment struct {
+	RecordingID string
+	N           int
+	Bytes       int64
+	SHA256      string
+	Truncated   bool
+	Sealed      bool
+}
+
 // CompleteBrowserRecordingSegment marks a written segment stored and adds
-// it to its recording; truncated says the recorder stopped taking frames
+// it to its recording; Truncated says the recorder stopped taking frames
 // at the recording's cap. A reservation older than
 // BrowserRecordingPendingTTL is the sweep's and is gone.
-func (s *Store) CompleteBrowserRecordingSegment(ctx context.Context, recordingID string, n int, bytes int64, sha256 string, truncated bool) error {
-	if !isUUID(recordingID) || n < 1 || n > BrowserRecordingSegmentMax || bytes < 0 || len(sha256) != 64 {
+func (s *Store) CompleteBrowserRecordingSegment(ctx context.Context, g StoredBrowserRecordingSegment) error {
+	if !isUUID(g.RecordingID) || g.N < 1 || g.N > BrowserRecordingSegmentMax || g.Bytes < 0 || len(g.SHA256) != 64 {
 		return errors.New("complete browser recording segment: invalid segment")
 	}
-	_, err := s.q.CompleteSandboxBrowserRecordingSegment(ctx, s.pool, sqlc.CompleteSandboxBrowserRecordingSegmentParams{Bytes: bytes,
-		Truncated: truncated, Sha256: sha256, RecordingID: recordingID, N: int32(n),
+	_, err := s.q.CompleteSandboxBrowserRecordingSegment(ctx, s.pool, sqlc.CompleteSandboxBrowserRecordingSegmentParams{Bytes: g.Bytes,
+		Truncated: g.Truncated, Sha256: g.SHA256, Sealed: g.Sealed, RecordingID: g.RecordingID, N: int32(g.N),
 		PendingTtlSeconds: BrowserRecordingPendingTTL.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrBrowserRecordingSegmentGone
@@ -299,6 +320,9 @@ type BrowserRecording struct {
 	// EndedAt and ExpiresAt are zero while it records.
 	EndedAt   time.Time
 	ExpiresAt time.Time
+	// Key is the recording's key, nil when it has none; a list leaves it
+	// nil.
+	Key *BrowserRecordingKey
 }
 
 // BrowserRecordingSegmentInfo is one stored segment, as apid serves it.
@@ -309,6 +333,8 @@ type BrowserRecordingSegmentInfo struct {
 	EndMS      int64
 	Frames     int
 	StorageKey string
+	// Sealed: the stored object is encrypted to the recording's key.
+	Sealed bool
 }
 
 // BrowserRecording is the session's recording. ErrNotFound: it has none,
@@ -324,9 +350,13 @@ func (s *Store) BrowserRecording(ctx context.Context, accountID, sandboxID strin
 	if err != nil {
 		return BrowserRecording{}, fmt.Errorf("read browser recording: %w", err)
 	}
-	return BrowserRecording{ID: r.ID, SandboxID: r.SandboxID, State: r.State, MaxBytes: r.MaxBytes, Bytes: r.Bytes, Frames: int(r.Frames),
+	out := BrowserRecording{ID: r.ID, SandboxID: r.SandboxID, State: r.State, MaxBytes: r.MaxBytes, Bytes: r.Bytes, Frames: int(r.Frames),
 		DurationMS: r.DurationMs, Truncated: r.Truncated, StartedAt: tsTime(r.StartedAt), EndedAt: tsTime(r.EndedAt),
-		ExpiresAt: tsTime(r.ExpiresAt)}, nil
+		ExpiresAt: tsTime(r.ExpiresAt)}
+	if r.RecordRecipient.Valid {
+		out.Key = &BrowserRecordingKey{Recipient: r.RecordRecipient.String, Sealed: r.RecordKeySealed}
+	}
+	return out, nil
 }
 
 // BrowserRecordingSegments are a recording's stored segments, in order.
@@ -341,7 +371,7 @@ func (s *Store) BrowserRecordingSegments(ctx context.Context, recordingID string
 	out := make([]BrowserRecordingSegmentInfo, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, BrowserRecordingSegmentInfo{N: int(r.N), Bytes: r.Bytes, StartMS: r.StartMs, EndMS: r.EndMs, Frames: int(r.Frames),
-			StorageKey: r.StorageKey})
+			StorageKey: r.StorageKey, Sealed: r.Sealed})
 	}
 	return out, nil
 }

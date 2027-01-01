@@ -204,6 +204,9 @@ func (s *server) checkReleaseAutomationCandidate(ctx context.Context, store stat
 		req := api.UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &predecessor}
 		ctx = state.ContextWithDeploymentPromotion(ctx, attempt, req)
 	}
+	if p := s.trafficIngressProblem(ctx, app, d, percent); p != nil {
+		return automaticPromotionBlocked(d.ID, p)
+	}
 	ctx = state.WithReleaseAutomationFence(ctx, claim, d, review)
 	ctx = context.WithValue(ctx, bindingReleaseWorkerReadsKey{}, true)
 	request := (&http.Request{}).WithContext(ctx)

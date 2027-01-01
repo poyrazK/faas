@@ -92,3 +92,25 @@ func TestOAuthCandidateKeepsCanonicalAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An api-key server has no authorization server, and `mcp server deploy`
+// checks it on the candidate's own host.
+func TestAPIKeyCandidateNeedsNoAuthorizationServer(t *testing.T) {
+	const canonical = "https://production.example/mcp"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://production.example/.well-known/oauth-protected-resource/mcp"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"resource": canonical, "scopes_supported": []string{"tools"}})
+	}))
+	defer s.Close()
+	for mode, wantOK := range map[string]bool{AuthAPIKey: true, AuthOAuthProxy: false} {
+		c, _ := NewClient(s.URL+"/mcp", "ck_test", ProtocolVersion)
+		c.ExpectedAuth = &AuthConfig{Mode: mode, Resource: canonical, Scopes: []string{"tools"}}
+		if err := c.VerifyOAuth(context.Background()); (err == nil) != wantOK {
+			t.Errorf("%s: err = %v, want ok %v", mode, err, wantOK)
+		}
+	}
+}

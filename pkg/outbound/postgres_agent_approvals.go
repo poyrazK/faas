@@ -40,6 +40,7 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 		if req.ToolCallBudget != nil && used >= *req.ToolCallBudget {
 			return errApprovalBudget
 		}
+		var conversationID string
 		err := tx.QueryRow(ctx, `
 			WITH bound AS (
 				SELECT least(now() + make_interval(secs => $5::int),
@@ -49,26 +50,28 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 				   AND run.lease_expires_at > clock_timestamp()
 				   AND run.state = 'running' AND run.cancel_requested_at IS NULL AND run.running_at IS NOT NULL
 				   AND (SELECT count(*) FROM agent_run_approvals p
-				         WHERE p.run_id = run.id AND p.expires_at > now()
+				         WHERE p.run_id = run.id AND p.expires_at > now() AND p.created_at >= run.running_at
 				           AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id = p.id)) < $8::int
 			)
-			INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, arguments_summary, reason, expires_at)
-			SELECT $1::uuid, $2::uuid, $3, $4, $9, $11, bound.expires_at FROM bound
+			INSERT INTO agent_run_approvals (run_id, account_id, tool, arguments_sha256, arguments_summary, reason, detail, expires_at)
+			SELECT $1::uuid, $2::uuid, $3, $4, $9, $11, $12, bound.expires_at FROM bound
 			 WHERE bound.expires_at > now() + interval '1 second'
-			RETURNING id::text, expires_at`,
+			RETURNING id::text, expires_at, coalesce((SELECT m.conversation_id::text FROM agent_conversation_messages m
+			  WHERE m.run_id = $1::uuid AND m.role = 'user'), '')`,
 			run.RunID, run.AccountID, req.Tool, req.ArgumentsSHA256, api.AgentRunApprovalTimeoutSec,
 			api.AgentRunApprovalDeadlineMarginSec, run.LeaseToken, api.AgentRunApprovalsPendingMax, req.ArgumentsSummary,
-			agentrunproto.MaxTimeoutSec, req.Reason,
-		).Scan(&out.ID, &out.ExpiresAt)
+			agentrunproto.MaxTimeoutSec, req.Reason, req.Detail,
+		).Scan(&out.ID, &out.ExpiresAt, &conversationID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrApprovalRefused
 		}
 		if err != nil {
 			return fmt.Errorf("request agent run approval: %w", err)
 		}
-		payload, err := json.Marshal(api.AgentRunApprovalRequestedWebhookPayload{ApprovalID: out.ID, RunID: run.RunID,
+		payload, err := json.Marshal(api.AgentRunApprovalRequestedWebhookPayload{ApprovalID: out.ID, RunID: run.RunID, ConversationID: conversationID,
 			AgentID: run.AgentID, Tenant: run.TenantID, Tool: req.Tool, ArgumentsSHA256: req.ArgumentsSHA256,
-			ArgumentsSummary: req.ArgumentsSummary, Reason: req.Reason, ExpiresAt: out.ExpiresAt.UTC()})
+			ArgumentsSummary: req.ArgumentsSummary, ArgumentsIncomplete: api.AgentRunArgumentsIncomplete(req.ArgumentsSummary, req.ArgumentsSHA256),
+			Reason: req.Reason, Detail: req.Detail, Approver: req.Approver, ExpiresAt: out.ExpiresAt.UTC()})
 		if err != nil {
 			return fmt.Errorf("encode approval webhook: %w", err)
 		}

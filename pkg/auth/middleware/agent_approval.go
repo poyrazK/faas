@@ -115,6 +115,13 @@ func (m *Middleware) RequireAgentApprovalForPostgresBackupRefresh(w http.Respons
 	})
 }
 
+// RequireAgentApprovalForPlanUpgrade gates an agent's plan upgrade that no
+// plan mandate covers (ADR-20261225143614 §2). A person approves it whatever
+// categories the agent's approvals leave out: it commits a monthly charge.
+func (m *Middleware) RequireAgentApprovalForPlanUpgrade(w http.ResponseWriter, r *http.Request, acct state.Account, key *state.APIKey) bool {
+	return m.gateAgentRequest(w, r, acct, *key, agentapproval.PlanUpgradeRule)
+}
+
 // productionApp reports whether an app serves production: previews and
 // developer environments name their parent app.
 func productionApp(app state.App) bool {

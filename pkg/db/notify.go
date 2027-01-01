@@ -1156,6 +1156,12 @@ const (
 	NotifySandboxExtractionCreated = "sandbox_extraction_created"
 	NotifySandboxExtractionDone    = "sandbox_extraction_done"
 
+	// NotifyAgentContextEmbedding nudges outboundd's embedding workers after
+	// apid asks for vectors (ADR-20261218233807 amendment 13); the payload is
+	// file or query. The workers' poll of agent_context_embeddings stays the
+	// fallback for a lost one.
+	NotifyAgentContextEmbedding = "agent_context_embedding"
+
 	// NotifySandboxDesktopRunChanged carries a session id whenever one of its
 	// desktop runs changes hands (ADR-20261215080439 §2): queued or back to
 	// thinking wakes outboundd's run worker, acting the agentd replica that
@@ -1168,6 +1174,23 @@ const (
 	// to resume (ADR-20261124075005 amendment 21). agentd claims at once
 	// rather than on its next poll, which stays the fallback.
 	NotifySandboxSessionClaimable = "sandbox_session_claimable"
+
+	// NotifyAgentRunQueued is sent, with no payload, in the transaction that
+	// queues an agent run (ADR-20261224213000 amendment 1). agentd claims at
+	// once; its poll stays the fallback for a lost one.
+	NotifyAgentRunQueued = "agent_run_queued"
+
+	// NotifyAgentRunCancelRequested carries the id of a started agent run, in
+	// the transaction that asks to cancel it (ADR-20261224213000 amendment
+	// 2). The agentd that drives the run stops it at once; its lease renewal
+	// stays the fallback for a lost one.
+	NotifyAgentRunCancelRequested = "agent_run_cancel_requested"
+
+	// NotifyAgentConversationChanged carries a conversation id, in the
+	// transaction that saves a message or a reply (ADR-20261224213000
+	// amendment 1). It wakes the streams apid has open on the conversation;
+	// their polls stay the fallback for a lost one.
+	NotifyAgentConversationChanged = "agent_conversation_changed"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

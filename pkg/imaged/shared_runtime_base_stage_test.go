@@ -30,8 +30,7 @@ func TestEnsureDeploymentRuntimeBaseStagesSharedRunnerBase(t *testing.T) {
 }
 
 // The scan step of an image preparation attempt skips the runner base the
-// same attempt's layer build staged while the base's producers are
-// unchanged. A moved producer (another release's node published the key),
+// same attempt's layer build staged while the base's producer is unchanged. A moved producer (another release's node published the key),
 // a different base, or an attempt with no record (resumed after a restart)
 // stages as before, so a stale base is still refused (runtime_base_retry.go).
 func TestRuntimeBaseStagedThisAttempt(t *testing.T) {
@@ -46,8 +45,6 @@ func TestRuntimeBaseStagedThisAttempt(t *testing.T) {
 		h.noteStagedRuntimeBase(ctx, runtime, result)
 		return ctx
 	}
-	parentMoved := staged
-	parentMoved.Producer.Input.ParentProducerID = "parent-from-another-release"
 	noProducer := staged
 	noProducer.Producer.ID = ""
 	for _, tc := range []struct {
@@ -58,7 +55,6 @@ func TestRuntimeBaseStagedThisAttempt(t *testing.T) {
 	}{
 		{"unchanged since this attempt staged it", attempt(RuntimeNode22, staged), RuntimeNode22, true},
 		{"another base staged", attempt(RuntimePython312, staged), RuntimeNode22, false},
-		{"parent producer moved", attempt(RuntimeNode22, parentMoved), RuntimeNode22, false},
 		{"staging result without a producer", attempt(RuntimeNode22, noProducer), RuntimeNode22, false},
 		{"resumed attempt without a record", withStagedRuntimeBase(t.Context()), RuntimeNode22, false},
 		{"no attempt", t.Context(), RuntimeNode22, false},

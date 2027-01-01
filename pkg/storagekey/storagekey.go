@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -159,6 +160,36 @@ func JobLayerJobID(key string) (string, bool) {
 	name := strings.TrimSuffix(strings.TrimPrefix(key, "jobs/"), ".ext4")
 	job, _, _ := strings.Cut(name, "__")
 	return job, true
+}
+
+// sharedImagePrefix starts every shared image copy's key. It is not a UUID,
+// so no rule that reads a job ID out of a jobs/ key mistakes a copy for a
+// job's own artifact.
+const sharedImagePrefix = "jobs/shared-"
+
+// SharedImageLayer is the key of a prepared public image that several
+// accounts' runner jobs share (ADR-20261225133000): jobs/shared-<id>.ext4.
+func SharedImageLayer(id string) string {
+	return sharedImagePrefix + id + ".ext4"
+}
+
+// SharedImageLayerID returns the ID of a SharedImageLayer key.
+func SharedImageLayerID(key string) (string, bool) {
+	name, ok := strings.CutPrefix(key, sharedImagePrefix)
+	if !ok {
+		return "", false
+	}
+	id, ok := strings.CutSuffix(name, ".ext4")
+	if !ok || !canonicalUUID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// IsSharedImageLayer reports whether key is a SharedImageLayer key.
+func IsSharedImageLayer(key string) bool {
+	_, ok := SharedImageLayerID(key)
+	return ok
 }
 
 // IsSandboxTemplateLayer reports whether key is a sandbox template build's
@@ -414,6 +445,13 @@ func SandboxImageIdentity(imageKey string) string {
 // UUID.
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
+}
+
+// SandboxRunFile is where file n, from 1, of a desktop run's output folder
+// lives (ADR-20261215080439 amendment 8); actionID is the action that stored
+// it. The guest's own name for the file is only in the run's row.
+func SandboxRunFile(accountID, sandboxID, actionID string, n int) string {
+	return "sandbox-run-files/" + accountID + "/" + sandboxID + "/" + actionID + "/" + strconv.Itoa(n)
 }
 
 // SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).

@@ -42,9 +42,10 @@ type Options struct {
 	Telemetry *Telemetry
 	Profile   string
 	APIBase   string
-	// LogsAPIBase, when set, is the API origin for app log streams. They are
-	// served by the compute gateway behind the public edge, not by apid, so
-	// the hosted bridge's loopback APIBase answers them 404.
+	// LogsAPIBase, when set, is the API origin for app log streams and
+	// sandbox data calls (commands, files, services). They are served by the
+	// compute gateway behind the public edge, not by apid, so the hosted
+	// bridge's loopback APIBase answers them 404.
 	LogsAPIBase string
 	Version     string
 	Token       string
@@ -139,7 +140,7 @@ type management struct {
 	flagPlans        map[string]*flagPlan
 	budgetPlans      map[string]*budgetPlan
 	reviewedPlans    map[string]*reviewedPlan
-	// logs is the client for LogsAPIBase, built on first use.
+	// logs is edgeClient's client for LogsAPIBase, built on first use.
 	logs                         *api.Client
 	actions                      map[string]actionRecord
 	environmentActions           map[string]environmentActionRecord
@@ -332,6 +333,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerEnvironments(s, m)
 	registerFlagExperiments(s, m)
 	registerFlagChanges(s, m)
+	registerAIEvaluations(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
 	registerDataAPI(s, m)
@@ -370,9 +372,16 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerCodeRuns(s, m)
 	registerSandboxSync(s, m)
 	registerAgentContexts(s, m)
+	registerAgentRuns(s, m)
+	registerAgentImprovements(s, m)
+	registerMissions(s, m)
+	registerWebAgents(s, m)
 	registerSandboxSessionTools(s, m)
 	registerSandboxDesktop(s, m)
 	registerSandboxDesktopRuns(s, m)
+	registerSandboxBrowserRuns(s, m)
+	registerSandboxBrowserBatches(s, m)
+	registerSandboxDesktopBatches(s, m)
 	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
@@ -394,7 +403,7 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	}
 	m.toolNames[name] = true
 	m.toolWrites[name] = !readOnly
-	destructive := !readOnly && name != trackPreviewFixTool
+	destructive := !readOnly && name != trackPreviewFixTool && name != reportDocsProblemTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
 	if name == previewInspectionTool || name == verifyGitHubPushReleaseTool {
@@ -530,7 +539,10 @@ type ToolError struct {
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`
-	Recovery Recovery      `json:"recovery"`
+	// PlanUpgrade is the lowest plan that lifts a plan refusal, with its price
+	// (ADR-20261225143614).
+	PlanUpgrade *api.PlanUpgrade `json:"plan_upgrade,omitempty"`
+	Recovery    Recovery         `json:"recovery"`
 }
 
 func (m *management) toolError(err error) *mcp.CallToolResult {
@@ -539,7 +551,7 @@ func (m *management) toolError(err error) *mcp.CallToolResult {
 	var local *inputError
 	switch {
 	case errors.As(err, &apiErr):
-		p = ToolError{Code: apiErr.Problem.Code, Status: apiErr.Problem.Status, Message: apiErr.Problem.Detail, Hint: apiErr.Problem.Hint, RetryAfterSeconds: apiErr.Problem.RetryAfterSeconds}
+		p = ToolError{Code: apiErr.Problem.Code, Status: apiErr.Problem.Status, Message: apiErr.Problem.Detail, Hint: apiErr.Problem.Hint, RetryAfterSeconds: apiErr.Problem.RetryAfterSeconds, PlanUpgrade: apiErr.Problem.PlanUpgrade}
 		if p.Message == "" {
 			p.Message = apiErr.Problem.Title
 		}

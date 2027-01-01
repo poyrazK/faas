@@ -71,11 +71,25 @@ func NewApidAgentTools(base string) (*ApidAgentTools, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
+// encodeRunToolCall is the body apid reads. The arguments go compact and
+// otherwise as the agent wrote them: json.Marshal would also rewrite <, >
+// and & inside them, and apid checks a call's approval against the digest of
+// the arguments it received (approvalRequest hashes the same form).
+func encodeRunToolCall(req api.AgentRunToolCallRequest) ([]byte, error) {
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(req); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(body.Bytes(), []byte("\n")), nil
+}
+
 // AdmitRunToolCall asks apid to admit the call. apid's answers below 500
 // are final: 200 is the admission and anything else a refusal. A transport
 // error or a 5xx is tried again with the same call ID.
 func (c *ApidAgentTools) AdmitRunToolCall(ctx context.Context, req api.AgentRunToolCallRequest) (api.AgentRunToolCall, *api.Problem, error) {
-	body, err := json.Marshal(req)
+	body, err := encodeRunToolCall(req)
 	if err != nil {
 		return api.AgentRunToolCall{}, nil, fmt.Errorf("encode run tool call: %w", err)
 	}

@@ -128,6 +128,111 @@ func baseScanRefusals(t *testing.T, s baseScanTestStore) {
 	}
 }
 
+// adr: 20261026181418 — a release makes its published base current again, with
+// that base's newest scan, after another release's base replaced it.
+func baseReselect(t *testing.T, s baseScanTestStore) {
+	in, ours := baseScanFixture(t, s)
+	key, source, guest := ours.Input.Artifact.StorageKey, ours.Input.SourceReference, ours.Input.GuestInitDigest
+	passed, err := s.PublishBaseImageScan(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := s.PublishBaseImageProducer(t.Context(), state.BaseProducerFixture(t, key, "another release's layer"))
+	if err != nil || theirs.Input.SourceReference == source {
+		t.Fatalf("fixture: another release's base = %q, %v", theirs.Input.SourceReference, err)
+	}
+
+	latest, err := s.LatestBaseImageProducer(t.Context(), key, source, guest)
+	if err != nil || latest.ID != ours.ID || latest.InputHash != ours.InputHash {
+		t.Fatalf("latest = %s, %v; want our replaced %s", latest.ID, err, ours.ID)
+	}
+	for name, args := range map[string][3]string{
+		"another key":        {"base/other.ext4", source, guest},
+		"another image":      {key, "registry.example/none@" + ours.Input.SourceDigest, guest},
+		"another guest-init": {key, source, imagechain.Digest([]byte("other init"))},
+	} {
+		if _, err := s.LatestBaseImageProducer(t.Context(), args[0], args[1], args[2]); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("%s: %v, want not found", name, err)
+		}
+	}
+
+	requireCurrent := func(want state.BaseImageProducer, scanID string) {
+		t.Helper()
+		current, err := s.GetCurrentBaseImageProducer(t.Context(), key)
+		if err != nil || current.ID != want.ID {
+			t.Fatalf("current = %s, %v; want %s", current.ID, err, want.ID)
+		}
+		scan, err := s.GetCurrentBaseImageScan(t.Context(), key)
+		if scanID == "" {
+			if !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("an unscanned base has the scan %s, %v", scan.ID, err)
+			}
+			return
+		}
+		if err != nil || scan.ID != scanID {
+			t.Fatalf("current scan = %s, %v; want %s", scan.ID, err, scanID)
+		}
+	}
+	for range 2 { // selecting the current one again changes nothing
+		if got, err := s.SelectBaseImageProducer(t.Context(), ours.ID, theirs.ID); err != nil || got.ID != ours.ID {
+			t.Fatalf("select = %s, %v", got.ID, err)
+		}
+		requireCurrent(ours, passed.ID)
+	}
+	if _, err := s.GetFreshBaseImageScan(t.Context(), ours.ID, ours.InputHash); err != nil {
+		t.Fatalf("the selected base lost its scan: %v", err)
+	}
+
+	// A newer failed scan wins over the older pass.
+	failed := passed.Input
+	failed.ID, failed.Status, failed.Failure, failed.ScannerName, failed.Report = uuid.NewString(), "failed", "scanner_unavailable", "", nil
+	if _, err := s.PublishBaseImageScan(t.Context(), failed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectBaseImageProducer(t.Context(), theirs.ID, ours.ID); err != nil {
+		t.Fatal(err)
+	}
+	requireCurrent(theirs, "")
+	if _, err := s.SelectBaseImageProducer(t.Context(), ours.ID, theirs.ID); err != nil {
+		t.Fatal(err)
+	}
+	requireCurrent(ours, failed.ID)
+
+	if _, err := s.SelectBaseImageProducer(t.Context(), uuid.NewString(), ours.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("select of an unknown base = %v", err)
+	}
+	requireCurrent(ours, failed.ID)
+
+	// Another node changed the base after the caller chose one.
+	refused := func(name, id, replacedID string, current state.BaseImageProducer) {
+		t.Helper()
+		if _, err := s.SelectBaseImageProducer(t.Context(), id, replacedID); !errors.Is(err, state.ErrApplicationStandardRuntimeStale) {
+			t.Fatalf("%s: select = %v, want stale", name, err)
+		}
+		requireCurrent(current, "")
+	}
+	third, err := s.PublishBaseImageProducer(t.Context(), state.BaseProducerFixture(t, key, "a third release's layer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("a third release's base became current", ours.ID, theirs.ID, third)
+	again := ours.Input
+	again.ID = uuid.NewString()
+	newer, err := s.PublishBaseImageProducer(t.Context(), again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("our release published a newer base", ours.ID, third.ID, newer)
+	if _, err := s.SelectBaseImageProducer(t.Context(), third.ID, newer.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused("the newer one was replaced again", ours.ID, third.ID, third)
+	if _, err := s.SelectBaseImageProducer(t.Context(), newer.ID, third.ID); err != nil {
+		t.Fatalf("select our newest base: %v", err)
+	}
+}
+
+func TestMemBaseReselect(t *testing.T)      { baseReselect(t, state.NewMemStore()) }
 func TestMemBaseScanLifecycle(t *testing.T) { baseScanLifecycle(t, state.NewMemStore()) }
 func TestMemBaseScanRefusals(t *testing.T)  { baseScanRefusals(t, state.NewMemStore()) }
 func TestMemBaseScanExpiredLease(t *testing.T) {

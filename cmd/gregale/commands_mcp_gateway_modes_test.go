@@ -33,12 +33,17 @@ func TestMCPAuthEnableWritesGatewayModes(t *testing.T) {
 	}
 
 	cfg = gatewayModeSource()
+	cfg.Auth.ToolScopes = mcphosting.ScopePolicy{"search": {"read"}}
 	if err := main.MCPAuthEnableConfig(&cfg, mcphosting.AuthOAuthProxy, "https://tools.example/mcp", "https://login.example/auth/v1", "openid"); err == nil {
-		t.Fatal("oauth-proxy must refuse to drop reviewed tool scopes silently")
+		t.Fatal("oauth-proxy must refuse tool scopes Gregale Auth cannot issue")
 	}
-	cfg.Auth.ToolScopes = nil
+	// Starters list their tools without scopes; the list names them in usage.
+	cfg.Auth.ToolScopes = mcphosting.ScopePolicy{"search": {}}
 	if err := main.MCPAuthEnableConfig(&cfg, mcphosting.AuthOAuthProxy, "https://tools.example/mcp", "https://login.example/auth/v1", "openid"); err != nil {
 		t.Fatal(err)
+	}
+	if _, listed := cfg.Auth.ToolScopes["search"]; !listed {
+		t.Fatalf("oauth-proxy dropped the listed tool: %+v", cfg.Auth)
 	}
 	action = main.McpExpectedGatewayAction(cfg, []string{"RS256"}, "https://api.example")
 	if action.Issuer != "https://login.example/auth/v1" || action.JWKSURL != "https://login.example/auth/v1/.well-known/jwks.json" || action.MCP.ConsumerKey() || action.Validate() != nil {

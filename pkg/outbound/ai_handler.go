@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -49,6 +50,11 @@ func (b *observedBody) Read(p []byte) (int, error) {
 		if b.observer.runCapture != nil {
 			b.observer.runCapture.Write(p[:n])
 		}
+		b.observer.draft.Write(p[:n])
+	}
+	if errors.Is(err, io.EOF) {
+		b.observer.answer.ended = true
+		b.observer.draft.end()
 	}
 	return n, err
 }
@@ -150,6 +156,9 @@ type aiSettlement struct {
 	// settle at its admission estimate instead of zero (ADR-996).
 	reserve  aiReservation
 	billable bool
+	// outlivesCaller marks a call the provider runs to its end after the
+	// caller leaves, or whose body could not be read to tell.
+	outlivesCaller bool
 	// media and characters let a speech call settle its input characters,
 	// which the binary audio response does not report (ADR-997).
 	media      aiMediaKind
@@ -160,8 +169,10 @@ type aiSettlement struct {
 	// codeGB is the memory a code-interpreter session is charged at
 	// (ADR-1433).
 	codeGB int64
-	// leaseID keys the settlement (ADR-1120).
-	leaseID string
+	// leaseID keys the settlement (ADR-1120), and unsettled is set when
+	// every attempt at it failed.
+	leaseID   string
+	unsettled *atomic.Bool
 	// callID is the call's ID, returned in X-Gregale-AI-Call and used as
 	// its request-log entry ID (ADR 20261021171712); empty lets the store
 	// choose one.
@@ -269,7 +280,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		h.settleAICacheHit(ctx, integration, appID, settlement, observer, span, metricIntegrationID)
 		return
 	}
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
 	status, upstreamStarted := settlement.status, settlement.started
 	outcome := aiUsageOutcome(status, usage)
 	if outcome == AIUsageOutcomeError {
@@ -278,6 +289,10 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 	var timeToFirstByte time.Duration
 	if first := observer.FirstByteAt(); !first.IsZero() && first.After(upstreamStarted) {
 		timeToFirstByte = first.Sub(upstreamStarted)
+	}
+	cut := false
+	if usage, cut = observer.cutAIUsage(settlement, usage); cut {
+		usage.Known, outcome = true, AIUsageOutcomeUnknown // Known while it is priced.
 	}
 	usage, outcome = speechUsage(integration, settlement, status, usage, outcome)
 	usage, outcome = videoUsage(settlement, status, usage, outcome)
@@ -290,14 +305,18 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		// ADR 20261027132936: a call no price counts is visible.
 		h.Metrics.ObserveAIUnpriced(metricIntegrationID)
 	}
-	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
+	if cut {
+		usage.Known = false
+		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
+	} else if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
 		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
-	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture,
-		runCapture: observer.runCapture}
+	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, cut: cut, timeToFirstByte: timeToFirstByte, capture: observer.capture,
+		runCapture: observer.runCapture, runRequest: observer.runRequest}
 	if outcome != AIUsageOutcomeError {
 		settled.toolCalls, settled.toolSignature = observer.toolCalls()
+		settled.runToolCalls = runToolCalls(&observer.tools)
 	}
 	if outcome == AIUsageOutcomeKnown {
 		settled.qualityFlags = observer.qualityFlags()
@@ -307,12 +326,18 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 
 // settledAIUsage is one call's usage as it is recorded.
 type settledAIUsage struct {
-	usage           AIUsage
-	outcome         AIUsageOutcome
-	cost            aiExactCost
+	usage   AIUsage
+	outcome AIUsageOutcome
+	cost    aiExactCost
+	// cut marks an estimate of the answer a cut stream received.
+	cut             bool
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	runCapture      *runModelCapture
+	// runRequest and runToolCalls are an agent run's request body and the
+	// tools its answer called, for the run's timeline.
+	runRequest   []byte
+	runToolCalls []runToolCall
 	// toolCalls and toolSignature are the tool calls the response requested
 	// (ADR 20261020202035).
 	toolCalls     []string
@@ -336,7 +361,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	if token, ok := accessTokenFromContext(ctx); ok && token.development != nil {
 		d := token.development
 		d.status, d.cost = settlement.status, cost
-		if outcome == AIUsageOutcomeUnknown || (outcome == AIUsageOutcomeKnown && cost <= 0) {
+		if (outcome == AIUsageOutcomeUnknown && !settled.cut) || (outcome != AIUsageOutcomeError && cost <= 0) {
 			d.cost = max(d.cost, d.reserved)
 		}
 	}
@@ -353,7 +378,14 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
-	h.noteModelCall(ctx, integration, usage, outcome, cost, settled.runCapture)
+	h.noteModelCall(ctx, integration, settlement.started, settled, cost, false)
+	promptCacheSaved := promptCacheSavedMillicents(integration, usage, cost)
+	if isCustomerKeyCall(ctx) {
+		// The customer pays its provider: the run's own ledger above has the
+		// cost, and the seller's records count tokens only.
+		exact, cost, settledCost, promptCacheSaved = aiExactCost{}, 0, 0, 0
+		settled.cost = exact
+	}
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
@@ -363,38 +395,39 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "unavailable")
 		return
 	}
-	caller := appID
+	caller := aiUsageCaller(ctx, appID)
 	replay, replaying := replayPrincipalFromContext(ctx)
 	internal, isInternal := internalPrincipalFromContext(ctx)
 	switch {
 	case isInternal:
-		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = internal.outcome
 		}
 	case replaying:
-		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
 			settledOutcome = replay.outcome
 		}
-	case caller == "":
-		caller = AIUsageCallerRuns
 	}
 	instanceID := ""
 	if caller == appID {
 		instanceID = settlement.instanceID
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
 		PlatformTenantID:           settlement.customer,
-		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
+		AgentRun:                   isAgentRun,
+		PromptCacheSavedMillicents: promptCacheSaved,
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
 		settledCost: &settledCost,
+	}
+	if integration.Supplied != nil {
+		record.SupplierID = integration.Supplied.SupplierID
 	}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
@@ -427,6 +460,9 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 	h.recordContextTurn(ctx, integration, settlement, settled, cost, metricIntegrationID)
 	if err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")
+		if settlement.unsettled != nil {
+			settlement.unsettled.Store(true)
+		}
 		return
 	}
 	if internal.trial != nil {
@@ -447,8 +483,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 // usage. Nothing was spent, so caps, end users and tags are not touched.
 func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	observer *aiUsageObserver, span oteltrace.Span, metricIntegrationID string) {
-	usage := observer.Finish()
+	usage := suppliedUsage(integration, observer.Finish())
+	h.noteModelCall(ctx, integration, settlement.started, settledAIUsage{usage: AIUsage{Model: usage.Model}, outcome: AIUsageOutcomeKnown,
+		runCapture: observer.runCapture, runRequest: observer.runRequest, runToolCalls: runToolCalls(&observer.tools)}, 0, true)
 	saved := aiCallCostMillicents(integration, usage)
+	if isCustomerKeyCall(ctx) {
+		saved = 0
+	}
 	span.SetAttributes(attribute.Int64("gregale.ai.cache_saved_millicents", saved))
 	h.Metrics.ObserveAIResponseCacheSaved(metricIntegrationID, saved)
 	recorder, ok := h.Backend.(AIUsageBackend)
@@ -460,9 +501,10 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 	if caller == "" {
 		caller = AIUsageCallerRuns
 	}
+	_, isAgentRun := relayAgentRunFromContext(ctx)
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
 		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
-		PlatformTenantID: settlement.customer}
+		PlatformTenantID: settlement.customer, AgentRun: isAgentRun}
 	record.task = h.taskCall(integration, settlement, record)
 	record.rollout = rolloutSettlement(ctx, integration, settlement, record)
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }

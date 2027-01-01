@@ -22,7 +22,8 @@ import (
 
 // operatorRoutes are apid paths outside the product catalog. Operator and
 // internal routes carry their own admin authentication and env gates; health
-// and metrics are platform plumbing. They are never capability-gated.
+// and metrics are platform plumbing, and so is the key that sites read to check
+// signed browser requests (ADR-20261226130000). They are never capability-gated.
 var operatorRoutes = []string{
 	"/v1/admin",
 	"/dashboard/admin/support",
@@ -34,6 +35,7 @@ var operatorRoutes = []string{
 	"/healthz",
 	"/readyz",
 	"/metrics",
+	"/.well-known/http-message-signatures-directory",
 }
 
 // Gate maps routes to capabilities and decides their flags.

@@ -6,7 +6,7 @@ The list is generated from the code that builds each error, so a new code appear
 
 If you are fixing a failure rather than looking up one code, start with [the common codes](errors.md#common-codes), which group the frequent ones by what went wrong, or [Troubleshooting](troubleshooting.md), which goes by symptom.
 
-Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#g) · [H](#h) · [I](#i) · [J](#j) · [L](#l) · [M](#m) · [N](#n) · [O](#o) · [P](#p) · [Q](#q) · [R](#r) · [S](#s) · [T](#t) · [U](#u) · [V](#v) · [W](#w)
+Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#g) · [H](#h) · [I](#i) · [J](#j) · [K](#k) · [L](#l) · [M](#m) · [N](#n) · [O](#o) · [P](#p) · [Q](#q) · [R](#r) · [S](#s) · [T](#t) · [U](#u) · [V](#v) · [W](#w)
 
 ## A
 
@@ -14,7 +14,7 @@ Jump to: [A](#a) · [B](#b) · [C](#c) · [D](#d) · [E](#e) · [F](#f) · [G](#
 
 HTTP 403 Forbidden · Account on hold
 
-See [Networking](networking.md#outbound-connections).
+See [Networking](networking.md#outbound-connections), [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `account_deletion_confirm_required`
 
@@ -112,6 +112,12 @@ HTTP 409 Conflict · Dashboard changed
 
 HTTP 409 Conflict · Dashboard limit reached
 
+### `analytics_event_name_limit`
+
+HTTP 409 Conflict · Event name limit reached
+
+See [Flags reference](flags-reference.md).
+
 ### `analytics_export_destination_limit`
 
 HTTP 409 Conflict · Export destination limit reached
@@ -121,6 +127,12 @@ See [Flags reference](flags-reference.md).
 ### `analytics_ingest_key_limit`
 
 HTTP 409 Conflict · Ingest key limit reached
+
+See [Flags reference](flags-reference.md).
+
+### `analytics_property_key_limit`
+
+HTTP 409 Conflict · Property key limit reached
 
 See [Flags reference](flags-reference.md).
 
@@ -154,9 +166,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached; Too many event batches; Too many requests
-
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+HTTP 429 Too Many Requests · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `app_admission_unavailable`
 
@@ -179,6 +189,18 @@ See [Plans and pricing](plans.md#at-a-glance).
 HTTP 410 Gone · App deleted; App was deleted while wake was in flight
 
 See [Verify and handle alert webhooks](alerts-webhooks.md), [Alerts](alerts.md), [Crons](crons.md).
+
+### `app_event_identity_mismatch`
+
+HTTP 409 Conflict · Application changed
+
+### `app_event_publish_too_large`
+
+HTTP 413 Request Entity Too Large · Event too large
+
+### `app_event_verification_too_large`
+
+HTTP 413 Request Entity Too Large · Verification too large
 
 ### `app_has_borrowed_bucket_bindings`
 
@@ -337,6 +359,10 @@ See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 HTTP 400 Bad Request · Invalid app visibility
 
 See [Networking](networking.md).
+
+### `app_volumes_unavailable`
+
+HTTP 403 Forbidden · App volumes unavailable; Job volumes unavailable
 
 ### `app_webhook_invalid`
 
@@ -642,6 +668,12 @@ HTTP 403 Forbidden · Challenge required
 
 See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Edge rules](edge-rules.md), [Security](security.md).
 
+### `circuit_open`
+
+HTTP 503 Service Unavailable · Circuit open
+
+See [Events and subscriptions](events.md).
+
 ### `cli_auth_code_pending`
 
 HTTP 404 Not Found · Awaiting approval
@@ -783,6 +815,12 @@ HTTP 409 Conflict · Cannot recheck this switch
 HTTP 429 Too Many Requests · Too many database switches in progress
 
 See [Safe releases](releases.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
+
+### `dead_letter_not_replayable`
+
+HTTP 409 Conflict · Dead-letter event cannot be replayed
+
+See [Events and subscriptions](events.md#routing-failures-in-the-dead-letter-queue).
 
 ### `debug_regressions_unavailable`
 
@@ -942,6 +980,12 @@ Gregale could not start your new release to check it; your current release keeps
 
 See [Container compatibility](container-compatibility.md), [Troubleshooting](troubleshooting.md).
 
+### `desktop_run_batches_unavailable`
+
+HTTP 503 Service Unavailable · Desktop run batches are not available
+
+See [Give a desktop a goal](desktop-runs.md).
+
 ### `dev_debug_not_developer_environment`
 
 HTTP 409 Conflict · Debugging unavailable
@@ -1005,6 +1049,12 @@ See [`gregale dev`](gregale-dev.md).
 ### `developer_sync_history_unavailable`
 
 HTTP 503 Service Unavailable · Developer sync history unavailable
+
+### `docs_feedback_limit`
+
+HTTP 429 Too Many Requests · Docs feedback limit reached
+
+See [Use Gregale from coding agents](agents.md#documentation-for-agents).
 
 ### `domain_cert_not_issued`
 
@@ -1316,23 +1366,75 @@ HTTP 409 Conflict · Environment work ownership conflict
 
 HTTP 409 Conflict · Stage policy collection unavailable
 
+### `event_acceptance_replaced`
+
+HTTP 409 Conflict · Event acceptance replaced
+
+### `event_backlog_read_timeout`
+
+HTTP 503 Service Unavailable · Event backlog read timed out
+
+See [Events and subscriptions](events.md).
+
+### `event_delivery_capacity_exhausted`
+
+HTTP 429 Too Many Requests · Event delivery capacity exhausted
+
 ### `event_envelope_too_large`
 
 HTTP 413 Request Entity Too Large · Event envelope too large
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
+See [Events and subscriptions](events.md), [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
+
+### `event_loss_budget_exceeded`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_minimum_samples`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_observation_stale`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_promotion_timeout`
+
+HTTP 503 Service Unavailable · Event loss check timed out
+
+### `event_loss_promotion_unavailable`
+
+HTTP 409 Conflict · Event loss check unavailable
+
+### `event_loss_scan_empty`
+
+The response's `title` and `detail` describe the failure.
+
+### `event_loss_scan_truncated`
+
+The response's `title` and `detail` describe the failure.
 
 ### `event_publish_batch_too_large`
 
 HTTP 413 Request Entity Too Large · Batch too large
 
-See [Errors](errors.md).
+See [Events and subscriptions](events.md#batch-event-publishing), [Errors](errors.md).
 
 ### `event_publish_not_attempted`
 
 HTTP 503 Service Unavailable · Event not attempted
 
-See [Errors](errors.md).
+See [Errors](errors.md), [Events and subscriptions](events.md).
+
+### `event_publish_rate_limited`
+
+HTTP 429 Too Many Requests · Event publish rate limited
+
+See [Events and subscriptions](events.md#publish-rate).
+
+### `event_recipient_blocker_read_timeout`
+
+HTTP 503 Service Unavailable · Recipient blocker read timed out
 
 ### `event_recovery_changed`
 
@@ -1340,17 +1442,87 @@ HTTP 409 Conflict · Recovery plan changed
 
 See [Recover stored workflow runs](stored-workflow-recovery.md).
 
+### `event_replay_backfill_conflict`
+
+HTTP 409 Conflict · Replay job changed
+
+### `event_replay_backfill_disabled`
+
+HTTP 409 Conflict · Subscription disabled
+
+### `event_replay_backfill_limit`
+
+HTTP 429 Too Many Requests · Active backfill limit reached
+
+### `event_replay_backfill_read_timeout`
+
+HTTP 503 Service Unavailable · Replay item read timed out
+
+### `event_replay_backfill_state`
+
+HTTP 409 Conflict · Replay job is not retryable
+
+### `event_replay_backfill_timeout`
+
+HTTP 503 Service Unavailable · Replay request timed out
+
+### `event_replay_backfill_unsupported`
+
+HTTP 409 Conflict · Subscription unsupported
+
+### `event_replay_generation_changed`
+
+HTTP 409 Conflict · Replay generation changed
+
+### `event_replay_preview_changed`
+
+HTTP 409 Conflict · Subscription changed
+
+### `event_replay_preview_disabled`
+
+HTTP 409 Conflict · Subscription disabled
+
+### `event_replay_preview_read_timeout`
+
+HTTP 503 Service Unavailable · Replay preview read timed out
+
+### `event_replay_preview_unsupported`
+
+HTTP 409 Conflict · Subscription unsupported
+
+### `event_routing_impact_timeout`
+
+HTTP 503 Service Unavailable · Event routing impact read timed out
+
 ### `event_storage_capacity_exhausted`
 
 HTTP 429 Too Many Requests · Event storage capacity exhausted
 
-See [Errors](errors.md).
+See [Events and subscriptions](events.md#settled-receipt-retention), [Errors](errors.md).
 
 ### `event_stream_unavailable`
 
 The response's `title` and `detail` describe the failure.
 
 See [Errors](errors.md).
+
+### `event_subscription_filter_too_deep`
+
+HTTP 422 Unprocessable Entity · Event filter nested too deeply
+
+See [Events and subscriptions](events.md#filter-limits).
+
+### `event_subscription_filter_too_large`
+
+HTTP 422 Unprocessable Entity · Event filter too large
+
+See [Events and subscriptions](events.md#filter-limits).
+
+### `events_paused`
+
+HTTP 503 Service Unavailable · Event publishing is paused
+
+See [Events and subscriptions](events.md#pausing-events).
 
 ### `exclude_only_overlap`
 
@@ -1834,7 +2006,7 @@ HTTP 403 Forbidden · Many operations send this code; the response's `title` and
 
 HTTP 500 Internal Server Error · List failed; Delete failed; Lookup failed
 
-See [Application companions](companions.md), [Networking](networking.md).
+See [Application companions](companions.md), [Events and subscriptions](events.md), [Networking](networking.md).
 
 ### `internal_error`
 
@@ -2066,6 +2238,8 @@ See [Event-driven workloads](event-driven.md#invocation-history-retention).
 
 HTTP 409 Conflict · Invocation replay unavailable
 
+See [Events and subscriptions](events.md).
+
 ### `invocation_version_conflict`
 
 HTTP 409 Conflict · Invocation version conflict
@@ -2091,6 +2265,10 @@ See [CLI guide](cli-setup.md).
 HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+
+### `issue_browser_no_deployment`
+
+HTTP 409 Conflict · No live deployment
 
 ### `issue_compound_alert_revision_conflict`
 
@@ -2230,6 +2408,10 @@ See [Jobs](jobs.md).
 
 HTTP 403 Forbidden · Task not live
 
+### `job_volume_one_task`
+
+HTTP 400 Bad Request · One task writes a volume
+
 ### `jobs_not_allowed`
 
 HTTP 402 Payment Required · Jobs unavailable on this plan
@@ -2255,6 +2437,26 @@ HTTP 401 Unauthorized · JWT bearer token required
 ### `jwt_signature_invalid`
 
 HTTP 401 Unauthorized · JWT signature invalid
+
+## K
+
+### `keyed_replay_expired`
+
+HTTP 409 Conflict · Keyed replay deadline expired
+
+See [Events and subscriptions](events.md#keyed-delivery-deadlines).
+
+### `keyed_replay_not_allowed`
+
+HTTP 409 Conflict · Keyed replay unavailable
+
+### `keyed_replay_requires_policy`
+
+HTTP 409 Conflict · Keyed replay requires its policy
+
+### `keyed_replay_unavailable`
+
+HTTP 409 Conflict · Keyed replay unavailable
 
 ## L
 
@@ -2435,6 +2637,14 @@ Review the recorded binding in the release diff before choosing a database to re
 ### `migration_recovery_blocked`
 
 HTTP 409 Conflict · Migration recovery blocked
+
+### `migration_risks_found`
+
+HTTP 422 Unprocessable Entity · Risky migrations
+
+Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).
+
+See [Check SQL migrations before a release](migration-check.md).
 
 ### `mirror_cross_app_mismatch`
 
@@ -2794,7 +3004,7 @@ The AI gateway is not enabled on this platform
 
 ### `outbound_ai_gateway_unavailable`
 
-HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
+HTTP 403 Forbidden · AI gateway unavailable; The AI gateway is not enabled for this account; AI access tokens unavailable
 
 ### `outbound_ai_max_tokens_exceeded`
 
@@ -2868,7 +3078,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_ai_request_too_large`
 
-HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check; AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
 
 ### `outbound_ai_reservation_exceeds_budget`
 
@@ -2908,6 +3118,10 @@ The response's `title` and `detail` describe the failure.
 
 X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
 
+### `outbound_ai_tasks_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_ai_trace_invalid`
 
 X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
@@ -2918,7 +3132,7 @@ HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, R
 
 ### `outbound_ai_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable · AI integrations unavailable
 
 ### `outbound_ai_user_invalid`
 
@@ -2966,7 +3180,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable
 
 ### `outbound_execution_authorization_unavailable`
 
@@ -3084,7 +3298,7 @@ Outbound retry budget is exhausted
 
 ### `outbound_route_not_allowed`
 
-Outbound method or path is not allowed
+HTTP 403 Forbidden · Gregale models serve POST /v1/chat/completions, POST /v1/embeddings and GET /v1/models; Outbound method or path is not allowed
 
 See [Outbound integrations](outbound-integrations.md).
 
@@ -3305,6 +3519,12 @@ See [Networking](networking.md#outbound-connections).
 ### `plan_empty`
 
 HTTP 422 Unprocessable Entity · Project plan is empty
+
+### `plan_event_subscription_quota`
+
+HTTP 403 Forbidden · Event subscription limit reached
+
+See [Events and subscriptions](events.md#subscription-limits-and-removal).
 
 ### `plan_eviction_priority_reserved_not_allowed`
 
@@ -3666,6 +3886,12 @@ HTTP 402 Payment Required · Triggers unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_visual_checks_not_allowed`
+
+HTTP 402 Payment Required · Visual checks unavailable on this plan
+
+See [Plans and pricing](plans.md).
+
 ### `plan_warm_pool_not_allowed`
 
 HTTP 403 Forbidden · Warm-pool capacity is not allowed on this plan
@@ -3695,6 +3921,12 @@ See [Plans and pricing](plans.md).
 HTTP 403 Forbidden · WebSocket / Upgrade traffic is not allowed on this plan
 
 See [Plans and pricing](plans.md).
+
+### `plan_worker_replicas`
+
+HTTP 403 Forbidden · Plan worker limit
+
+See [Workers](workers.md#limits).
 
 ### `plan_workflows_not_allowed`
 
@@ -4083,6 +4315,14 @@ See [Release approvals, freezes and schedules](release-controls.md#protected-env
 HTTP 409 Conflict · Environment configuration changed
 
 Retry the command; it reads the latest configuration first.
+
+### `project_exists`
+
+HTTP 409 Conflict · Project exists
+
+### `project_limit`
+
+HTTP 409 Conflict · Project limit reached
 
 ### `project_promotion_queue_full`
 
@@ -4630,9 +4870,29 @@ A platform problem stopped the release task; your release command did not cause 
 
 See [Deploys](deploys.md), [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
+### `release_ingress_mismatch`
+
+HTTP 409 Conflict · Releases use different public proxies
+
+To change the proxy, move all traffic at once: deploy with `--rollout immediate`, or give a waiting release 100% of the traffic. To keep the canary, deploy the same primary_ingress companion and port as the serving release.
+
+See [Application companions](companions.md#changing-the-proxy).
+
 ### `release_not_parked`
 
 HTTP 409 Conflict · Release cannot be scheduled
+
+### `release_notes_commits_unavailable`
+
+HTTP 409 Conflict · No commits to summarize
+
+### `release_notes_model_required`
+
+HTTP 422 Unprocessable Entity · AI model needed
+
+### `release_notes_summary_limit`
+
+HTTP 429 Too Many Requests · Daily summary limit reached
 
 ### `release_outcome_uncertain`
 
@@ -5082,11 +5342,29 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_desktop_run_unavailable`
+
+HTTP 503 Service Unavailable · Browser runs are not available; Desktop runs are not available; Run files are not available
+
+See [Give a desktop a goal](desktop-runs.md).
+
+### `sandbox_directory_not_empty`
+
+The response's `title` and `detail` describe the failure.
+
+See [Share a folder between sandbox sessions](sandbox-folders.md).
+
 ### `sandbox_docker_unavailable`
 
 HTTP 409 Conflict · Docker unavailable
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_preview_timeout`
+
+HTTP 503 Service Unavailable · The sandbox's server took too long
+
+See [Gregale sandboxes: beta guide](sandbox-beta.md).
 
 ### `sandbox_previews_off`
 
@@ -5544,6 +5822,12 @@ See [Synthetic checks](synthetic-checks.md).
 
 ## T
 
+### `target_lookup_failed`
+
+MCP instance probe failed
+
+See [Events and subscriptions](events.md).
+
 ### `temporarily_unavailable`
 
 HTTP 503 Service Unavailable · Automatic capture is waiting
@@ -5767,6 +6051,38 @@ HTTP 409 Conflict · Verification link from another Gregale
 Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `visual_check_not_ready`
+
+HTTP 409 Conflict · Visual check still running
+
+Try again in a minute.
+
+### `visual_check_required`
+
+HTTP 409 Conflict · Release waiting for its visual check
+
+See [See what looks different in a release](visual-checks.md).
+
+### `volume_no_version`
+
+HTTP 409 Conflict · Volume has no stored version
+
+### `volume_not_shared`
+
+HTTP 403 Forbidden · Volume is not shared
+
+### `volume_publish_failed`
+
+The response's `title` and `detail` describe the failure.
+
+### `volume_version_gone`
+
+HTTP 409 Conflict · Volume version is gone
+
+### `volumes_not_placed`
+
+HTTP 503 Service Unavailable · Volumes could not be placed
 
 ## W
 

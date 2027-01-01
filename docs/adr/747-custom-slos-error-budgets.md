@@ -60,3 +60,14 @@
 1. Definitions: `app_slos`, CRUD API, `gregale slo` CLI.
 2. meterd hourly rollup with backfill; status endpoint and `gregale slo status`.
 3. SLO alerts (burn rate, budget remaining), dashboard panel, docs.
+
+## Amendment 2026-12-24: failures count, and one failure is not a burn
+
+- A latency SLO counted any fast response as good, so an app failing every
+  request in 5 ms met its latency objective. A 5xx is now never good. Hours
+  already recorded keep their counts.
+- `slo_budget_burn`, and the default burn email that reads the same value,
+  treat a window with fewer than `SLOBurnRateMinRequests` (20) requests as no
+  burn, as the built-in `slo_burn_rate` rule does. One failed request in an
+  hour of 12 read as an 83x burn of a 99.9% objective, and a rollback rule
+  could act on it. The budget itself still counts every request.

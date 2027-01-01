@@ -31,6 +31,7 @@ type DevRunStore interface {
 	AdmitDevRun(ctx context.Context, a agentstore.Admission, target agentstore.DeployTarget, declared agentstore.DeployedAgent) (agentstore.Run, error)
 	ReserveDevSource(ctx context.Context, accountID string, source agentstore.RunSource, quota int64) (bool, error)
 	CompleteDevSource(ctx context.Context, accountID, sha256 string) error
+	RunInputUntrusted(ctx context.Context, accountID, runID string) (bool, error)
 	SweepDevSources(ctx context.Context, accountID string, cutoff time.Time, limit int, remove agentstore.DevSourceRemover) (int, error)
 }
 
@@ -45,18 +46,32 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentDevRunRequestMaxBytes) {
 		return
 	}
+	if prob := replayRequest(&body); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
+	if prob == nil {
+		prob = h.outcomeChecksProblem(acct, declared.Spec)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	admission, prob := devAdmission(body)
+	if prob == nil && body.ReplayOf != "" {
+		prob = h.replayAdmission(r.Context(), store, acct, declared.Name, body.ReplayOf, &admission)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	target, prob := h.devTarget(r.Context(), acct, body.App)
 	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := h.environmentProblem(acct, declared.Spec.Harness); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -77,7 +92,8 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 
 // devAgent reads one agent of the request's manifest with the checks of a
 // deploy. Triggers are dropped: only a release starts runs. Deliveries are
-// dropped too unless the caller asks for them.
+// dropped too unless the caller asks for them, and so are keep_workspace and
+// checkpoints: nothing can continue a run of the hidden agent.
 func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan api.Plan) (agentstore.DeployedAgent, *api.Problem) {
 	invalid := func(err error) (agentstore.DeployedAgent, *api.Problem) {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
@@ -107,7 +123,9 @@ func (h *Handler) devAgent(name string, body api.CreateAgentDevRunRequest, plan 
 			prob.Detail = fmt.Sprintf("agents.%s: %s", name, prob.Detail)
 			return agentstore.DeployedAgent{}, prob
 		}
-		declared.Spec.Triggers = nil
+		declared.Spec.Triggers, declared.Spec.Rollout = nil, nil
+		// Nor does it teach the agent anything (ADR-20261224201500).
+		declared.Spec.KeepWorkspace, declared.Spec.Checkpoints, declared.Spec.Memory = false, false, nil
 		if body.Test != nil {
 			if body.Deliver {
 				return agentstore.DeployedAgent{}, api.ErrValidation("a test run makes no deliveries")
@@ -159,6 +177,15 @@ func (h *Handler) devTarget(ctx context.Context, acct state.Account, slug string
 		return target, api.ErrCapacity("could not read the app")
 	}
 	target.AppID = app.ID
+	if h.InProductionRelease != nil {
+		released, err := h.InProductionRelease(ctx, app)
+		if err != nil {
+			return target, api.ErrCapacity("could not read the app's production release")
+		}
+		if released {
+			target.Scope = "production"
+		}
+	}
 	return target, nil
 }
 
@@ -255,15 +282,39 @@ func (h *Handler) storeDevSource(ctx context.Context, accountID string, source a
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return api.ErrCapacity("could not read the staged working files")
 	}
-	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, file, n, sum)) }()
-	err = h.Files.Put(ctx, agentrunproto.InputImageKey(accountID, source.SHA256), pr)
-	_ = pr.Close()
-	if err != nil {
+	if err := h.putInputImage(ctx, accountID, source, file, sum); err != nil {
 		h.Log.Warn("agents: store working files", "account_id", accountID, "err", err)
 		return api.ErrCapacity("could not store the working files")
 	}
 	return nil
+}
+
+func (h *Handler) putInputImage(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader, sum [sha256.Size]byte) error {
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(agentrunproto.WriteInputImage(pw, archive, source.Bytes, sum)) }()
+	err := h.Files.Put(ctx, agentrunproto.InputImageKey(accountID, source.SHA256), pr)
+	_ = pr.Close()
+	return err
+}
+
+// StoreInputArchive stores an archive the caller made as a run's input drive.
+func (h *Handler) StoreInputArchive(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
+	if h.Files == nil {
+		return errors.New("agents: this host stores no run files")
+	}
+	var sum [sha256.Size]byte
+	if n, err := hex.Decode(sum[:], []byte(source.SHA256)); err != nil || n != len(sum) {
+		return fmt.Errorf("agents: %q is not an archive digest", source.SHA256)
+	}
+	return h.putInputImage(ctx, accountID, source, archive, sum)
+}
+
+// RemoveInputArchive deletes what StoreInputArchive stored.
+func (h *Handler) RemoveInputArchive(ctx context.Context, accountID, digest string) error {
+	if h.Files == nil {
+		return errors.New("agents: this host stores no run files")
+	}
+	return devSourceRemover(h.Files)(ctx, accountID, digest)
 }
 
 func validDigest(digest string) bool {
@@ -273,6 +324,13 @@ func validDigest(digest string) bool {
 
 func devSourceRemover(files storage.StorageBackend) agentstore.DevSourceRemover {
 	return func(ctx context.Context, accountID, digest string) error {
+		mark, err := files.Get(ctx, agentrunproto.CommitMarkKey(accountID, digest))
+		if err == nil {
+			return mark.Close() // also a commit's archive, which runs on it need
+		}
+		if !storage.IsNotFound(err) {
+			return fmt.Errorf("read whether a commit shares the archive: %w", err)
+		}
 		if err := files.Delete(ctx, agentrunproto.InputImageKey(accountID, digest)); err != nil && !storage.IsNotFound(err) {
 			return err
 		}

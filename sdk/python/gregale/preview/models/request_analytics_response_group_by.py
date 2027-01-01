@@ -1,6 +1,8 @@
 from typing import Literal
 
-RequestAnalyticsResponseGroupBy = Literal["consumer_id", "country", "referrer_host", "route", "status", "ua_family"]
+RequestAnalyticsResponseGroupBy = Literal[
+    "consumer_id", "country", "referrer_host", "route", "status", "status_class", "ua_family"
+]
 
 REQUEST_ANALYTICS_RESPONSE_GROUP_BY_VALUES: set[RequestAnalyticsResponseGroupBy] = {
     "consumer_id",
@@ -8,6 +10,7 @@ REQUEST_ANALYTICS_RESPONSE_GROUP_BY_VALUES: set[RequestAnalyticsResponseGroupBy]
     "referrer_host",
     "route",
     "status",
+    "status_class",
     "ua_family",
 }
 

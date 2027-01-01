@@ -101,6 +101,9 @@ type EnvironmentWorkloadSourceArtifact struct {
 	SHA256           string `json:"sha256"`
 	Bytes            int64  `json:"bytes"`
 	LogPath          string `json:"log_path"`
+	// AgentCard is the encoded card the archive's workload manifest declares.
+	// It is stored with the candidate, not in its frozen inputs.
+	AgentCard []byte `json:"-"`
 }
 
 type EnvironmentWorkloadCandidate struct {

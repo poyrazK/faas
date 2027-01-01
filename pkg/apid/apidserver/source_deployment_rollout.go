@@ -51,6 +51,9 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	if problem != nil {
 		return state.Deployment{}, nil, problem
 	}
+	if problem := s.prepareCanaryAudience(r.Context(), acct, app, req); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
 	release.ApplyDefault(r.Context(), s.store, s.log, app, acct.Plan, req)
 	if problem := s.releaseApprovalCanaryProblem(r.Context(), app, req); problem != nil {
 		return state.Deployment{}, nil, problem
@@ -73,10 +76,15 @@ func (s *server) prepareSourceDeploymentRollout(r *http.Request, acct state.Acco
 	} else if problem := s.validateAndPlanSidecars(req, acct, limits); problem != nil {
 		return state.Deployment{}, nil, problem
 	}
+	if problem := s.deployIngressProblem(r.Context(), app, req); problem != nil {
+		return state.Deployment{}, nil, problem
+	}
 	sched.park(req)
 	rollout, problem := buildDeploymentForInsert(app, req, overrides, limits, acct.Plan)
 	if problem == nil {
-		rollout.AgentVersions, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+		var pins agentPins
+		pins, problem = s.deploymentAgents(r.Context(), acct, app, rollout.Scope, manifest)
+		rollout.AgentVersions, rollout.AgentTeams = pins.versions, pins.teams
 	}
 	return rollout, sched, problem
 }

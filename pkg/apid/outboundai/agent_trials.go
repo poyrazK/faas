@@ -3,6 +3,7 @@ package outboundai
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/agenttrial"
 	"github.com/onebox-faas/faas/pkg/aitasks"
@@ -20,6 +21,19 @@ func (s *Service) trials(r *http.Request, a state.Account) bool {
 	return s.Trials != nil && s.TrialsEnabled != nil && s.TrialsEnabled(a) && s.contentReadable(r)
 }
 
+// gregaleSupplied reports the integration for Gregale's own models, which the
+// customer's price list does not price.
+func (s *Service) gregaleSupplied(ctx context.Context, account, id string) (bool, error) {
+	bindings, ok := s.Host.Store().(state.OutboundBindingStore)
+	if !ok {
+		return false, nil
+	}
+	offers, err := bindings.ListOutboundIntegrationOffers(ctx, account)
+	return slices.ContainsFunc(offers, func(o state.OutboundIntegrationOffer) bool {
+		return o.ID == id && o.CredentialSource == outbound.CredentialSourceGregale
+	}), err
+}
+
 func (s *Service) AgentTrials(w http.ResponseWriter, r *http.Request, a state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.CanRollout(a) || !s.trials(r, a) {
@@ -34,6 +48,11 @@ func (s *Service) AgentTrials(w http.ResponseWriter, r *http.Request, a state.Ac
 		store, ok := s.Host.Store().(state.OutboundAIStore)
 		if !ok {
 			return aitasks.ErrConflict
+		}
+		if supplied, err := s.gregaleSupplied(ctx, account, t.Integration); err != nil {
+			return err
+		} else if supplied {
+			return aitasks.ErrInvalid
 		}
 		prices, err := store.GetOutboundAIPrices(ctx, account, t.Integration)
 		if err != nil {

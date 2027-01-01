@@ -1,9 +1,11 @@
 from typing import Literal
 
-HostedAgentApprovalReason = Literal["policy", "taint"]
+HostedAgentApprovalReason = Literal["limit", "policy", "rule", "taint"]
 
 HOSTED_AGENT_APPROVAL_REASON_VALUES: set[HostedAgentApprovalReason] = {
+    "limit",
     "policy",
+    "rule",
     "taint",
 }
 

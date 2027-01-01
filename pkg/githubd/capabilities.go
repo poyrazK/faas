@@ -20,6 +20,8 @@ const (
 	// CapabilityPRPreviews gates pull-request preview apps. Previews also
 	// need GitHub deploys.
 	CapabilityPRPreviews = "pr-previews"
+	// CapabilityAgentContexts gates building agent contexts on a push.
+	CapabilityAgentContexts = "agent-contexts"
 )
 
 // capabilityAllowed decides a capability for a flag subject. A nil decider

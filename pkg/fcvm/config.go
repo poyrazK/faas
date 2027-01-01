@@ -460,8 +460,8 @@ type ColdBootSpec struct {
 	// the gregale.volumes boot argument.
 	SandboxNamedVolumes []SandboxNamedVolumeDrive
 	// SandboxLayerBytes sparse-extends an ephemeral sandbox session's drive1
-	// to its plan's workspace size (SandboxWorkspaceMaxMB); 0 keeps the
-	// layer's own size.
+	// to its plan's workspace size (SandboxWorkspaceMaxMB), or an agent run's
+	// to its disk (AgentRunDiskMB); 0 keeps the layer's own size.
 	SandboxLayerBytes int64
 	// Backing is the ADR-510 backing check that ran before this boot, when a
 	// restore was attempted first; it rides wake.cold_boot_breakdown.
@@ -540,6 +540,9 @@ type JobColdBootSpec struct {
 	ImageProcess   bool
 	ProcessUser    string
 	ProcessWorkdir string
+	// Volumes are the job's named volumes, files on this node
+	// (ADR-20261228093500 §4).
+	Volumes []SandboxNamedVolumeDrive
 }
 
 // BuildColdBootConfig assembles the Firecracker config for a cold boot. MMDS is

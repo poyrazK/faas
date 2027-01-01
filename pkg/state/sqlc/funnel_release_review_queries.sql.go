@@ -31,6 +31,32 @@ func (q *Queries) GetFunnelReleaseReview(ctx context.Context, db DBTX, arg GetFu
 	return snapshot, err
 }
 
+const insertFunnelDeploymentComparisonReview = `-- name: InsertFunnelDeploymentComparisonReview :exec
+INSERT INTO funnel_release_comparison_reviews (environment_id, id, change_id, report_name, created_at, snapshot)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertFunnelDeploymentComparisonReviewParams struct {
+	EnvironmentID pgtype.UUID
+	ID            pgtype.UUID
+	ChangeID      pgtype.UUID
+	ReportName    string
+	CreatedAt     pgtype.Timestamptz
+	Snapshot      []byte
+}
+
+func (q *Queries) InsertFunnelDeploymentComparisonReview(ctx context.Context, db DBTX, arg InsertFunnelDeploymentComparisonReviewParams) error {
+	_, err := db.Exec(ctx, insertFunnelDeploymentComparisonReview,
+		arg.EnvironmentID,
+		arg.ID,
+		arg.ChangeID,
+		arg.ReportName,
+		arg.CreatedAt,
+		arg.Snapshot,
+	)
+	return err
+}
+
 const insertFunnelReleaseComparisonReview = `-- name: InsertFunnelReleaseComparisonReview :exec
 INSERT INTO funnel_release_comparison_reviews (environment_id, id, release_id, report_name, created_at, snapshot)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -85,17 +111,115 @@ func (q *Queries) InsertFunnelReleaseReview(ctx context.Context, db DBTX, arg In
 	return err
 }
 
+const listDeploymentTrafficChanges = `-- name: ListDeploymentTrafficChanges :many
+SELECT c.id::text AS id, a.slug::text AS app, c.deployment_id::text AS deployment_id,
+       COALESCE(d.revision, 0)::int AS revision,
+       previous.deployment_id::text AS previous_deployment_id,
+       COALESCE(p.revision, 0)::int AS previous_revision,
+       c.rollout_started_at, c.started_at, c.ended_at
+FROM project_environments e
+JOIN apps a ON a.project_id = e.project_id AND a.account_id = e.account_id
+JOIN deployment_full_traffic_intervals c ON c.app_id = a.id AND c.scope = e.slug
+JOIN LATERAL (
+    SELECT b.deployment_id FROM deployment_full_traffic_intervals b
+    WHERE b.app_id = c.app_id AND b.scope = c.scope AND b.started_at < c.started_at
+    ORDER BY b.started_at DESC, b.id DESC LIMIT 1
+) previous ON previous.deployment_id <> c.deployment_id
+LEFT JOIN deployments d ON d.id = c.deployment_id AND d.app_id = c.app_id
+LEFT JOIN deployments p ON p.id = previous.deployment_id AND p.app_id = c.app_id
+WHERE e.account_id = $1::uuid AND e.project_id = $2::uuid
+  AND e.slug = $3::text AND c.started_at >= e.created_at
+  AND ($4::uuid IS NULL OR c.id = $4::uuid)
+  AND ($5::text = '' OR a.slug = $5::text)
+  AND ($6::uuid IS NULL OR c.deployment_id = $6::uuid)
+  AND ($7::timestamptz IS NULL OR c.started_at >= $7::timestamptz)
+  AND ($8::timestamptz IS NULL OR c.started_at < $8::timestamptz)
+ORDER BY c.started_at DESC, c.id DESC
+LIMIT $9::int
+`
+
+type ListDeploymentTrafficChangesParams struct {
+	AccountID    pgtype.UUID
+	ProjectID    pgtype.UUID
+	Environment  string
+	ID           pgtype.UUID
+	App          string
+	DeploymentID pgtype.UUID
+	Since        pgtype.Timestamptz
+	Until        pgtype.Timestamptz
+	RowLimit     int32
+}
+
+type ListDeploymentTrafficChangesRow struct {
+	ID                   string
+	App                  string
+	DeploymentID         string
+	Revision             int32
+	PreviousDeploymentID string
+	PreviousRevision     int32
+	RolloutStartedAt     pgtype.Timestamptz
+	StartedAt            pgtype.Timestamptz
+	EndedAt              pgtype.Timestamptz
+}
+
+// Full-traffic intervals whose predecessor on the same app and lane was a
+// different deployment (ADR-20261225220000). That leaves out an app's first
+// deploy, a canary that was given up, and the interval recording began with,
+// whose start is when recording began.
+func (q *Queries) ListDeploymentTrafficChanges(ctx context.Context, db DBTX, arg ListDeploymentTrafficChangesParams) ([]ListDeploymentTrafficChangesRow, error) {
+	rows, err := db.Query(ctx, listDeploymentTrafficChanges,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.Environment,
+		arg.ID,
+		arg.App,
+		arg.DeploymentID,
+		arg.Since,
+		arg.Until,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeploymentTrafficChangesRow{}
+	for rows.Next() {
+		var i ListDeploymentTrafficChangesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.App,
+			&i.DeploymentID,
+			&i.Revision,
+			&i.PreviousDeploymentID,
+			&i.PreviousRevision,
+			&i.RolloutStartedAt,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFunnelReleaseReviews = `-- name: ListFunnelReleaseReviews :many
 (
     SELECT id, config_version, flag, report_name, created_at,
-           COALESCE(snapshot->>'kind', '')::text AS kind, ''::text AS release_id
+           COALESCE(snapshot->>'kind', '')::text AS kind, ''::text AS release_id,
+           ''::text AS change_id, ''::text AS app
     FROM funnel_release_reviews WHERE environment_id = $1::uuid
     ORDER BY created_at DESC, id DESC LIMIT 50
 )
 UNION ALL
 (
     SELECT id, 0::bigint AS config_version, ''::text AS flag, report_name, created_at,
-           'funnel_release_comparison'::text AS kind, release_id::text AS release_id
+           (CASE WHEN change_id IS NULL THEN 'funnel_release_comparison' ELSE 'funnel_deployment_comparison' END)::text AS kind,
+           COALESCE(release_id::text, '')::text AS release_id, COALESCE(change_id::text, '')::text AS change_id,
+           COALESCE(snapshot->>'app', '')::text AS app
     FROM funnel_release_comparison_reviews
     WHERE environment_id = $1::uuid AND $2::boolean
     ORDER BY created_at DESC, id DESC LIMIT 50
@@ -116,6 +240,8 @@ type ListFunnelReleaseReviewsRow struct {
 	CreatedAt     pgtype.Timestamptz
 	Kind          string
 	ReleaseID     string
+	ChangeID      string
+	App           string
 }
 
 func (q *Queries) ListFunnelReleaseReviews(ctx context.Context, db DBTX, arg ListFunnelReleaseReviewsParams) ([]ListFunnelReleaseReviewsRow, error) {
@@ -135,6 +261,8 @@ func (q *Queries) ListFunnelReleaseReviews(ctx context.Context, db DBTX, arg Lis
 			&i.CreatedAt,
 			&i.Kind,
 			&i.ReleaseID,
+			&i.ChangeID,
+			&i.App,
 		); err != nil {
 			return nil, err
 		}

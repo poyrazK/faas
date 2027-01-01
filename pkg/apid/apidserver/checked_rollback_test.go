@@ -218,6 +218,20 @@ func TestCheckedRollbackPersistFailureIsLogged(t *testing.T) {
 	}
 }
 
+// A progressive rollback splits traffic, which the gateway cannot do between
+// releases behind different public proxies.
+func TestProgressiveRollbackNeedsTheSameProxy(t *testing.T) {
+	e, app, target, current := checkedRollbackAPIFixture(t)
+	target.Sidecars = json.RawMessage(`[{"name":"proxy","type":"sidecar","port":8081,"primary_ingress":true}]`)
+	_, _, problem := e.s.persistCheckedRollback(t.Context(), e.acct, app, api.RollbackRequest{Progressive: true}, target, current.ID)
+	if problem == nil || problem.Code != api.CodeReleaseIngressMismatch {
+		t.Fatalf("progressive rollback = %+v, want %s", problem, api.CodeReleaseIngressMismatch)
+	}
+	if _, _, problem := e.s.persistCheckedRollback(t.Context(), e.acct, app, api.RollbackRequest{}, target, current.ID); problem != nil && problem.Code == api.CodeReleaseIngressMismatch {
+		t.Fatalf("a rollback that moves all traffic is refused: %+v", problem)
+	}
+}
+
 func TestCheckedRollbackPreflightIsReadOnlyAndChecksArtifact(t *testing.T) {
 	e, app, target, current := checkedRollbackAPIFixture(t)
 	query := url.Values{"target_deployment_id": {target.ID}, "expected_current_deployment_id": {current.ID}}

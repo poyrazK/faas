@@ -113,6 +113,9 @@ type Handler struct {
 	// runtimeBaseRetries defers a preparation whose runtime-base staging
 	// lost to another node's base to the recovery loop; nil defers nothing.
 	runtimeBaseRetries *runtimeBaseRetries
+	// startupBaseRetry bounds how long this start stages a base again after
+	// another node changed it; nil retries nothing.
+	startupBaseRetry *startupBaseRetry
 	// deferredScans runs the deploy scan after the snapshot handoff when
 	// the app does not gate on it (ADR-075 amendment 2026-11-17); nil
 	// scans every deploy before the handoff.
@@ -134,6 +137,7 @@ type Handler struct {
 	continuousProfiling bool
 	// profileCapturesReleased decides the profile-captures capability for a
 	// deployment's account (ADR-20261023115741); nil releases it.
+	issueCaptureReleased    func(platformflags.Subject) bool
 	profileCapturesReleased func(platformflags.Subject) bool
 	// postgresPoolSizingReleased decides the postgres_pool_sizing flag for a
 	// deployment's account (ADR-20261104141122); nil releases it to none.
@@ -141,6 +145,11 @@ type Handler struct {
 	// upstreamBasesReleased decides the upstream_shared_bases flag for a
 	// deployment's account (ADR-20261205152258); nil releases it to none.
 	upstreamBasesReleased func(platformflags.Subject) bool
+	// sharedImagesReleased decides the shared_sandbox_images flag for an
+	// account (ADR-20261225133000); nil releases it to none.
+	sharedImagesReleased func(platformflags.Subject) bool
+	// sharedImageBuilds serializes this process's work on one shared copy.
+	sharedImageBuilds sharedImageBuilds
 	// upstreamIndex caches the shared index of upstream base digests.
 	upstreamIndex upstreamIndexState
 	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
@@ -413,7 +422,7 @@ func New(store state.Store, notif Notifier, puller oci.Puller, b LayerBuilder,
 	return &Handler{
 		store: store, notif: notif, oci: puller, builder: b, layerDigests: &publishedLayerDigests{}, verifiedBases: &verifiedBaseFiles{},
 		guestInitPath: guestInitPath, appsRoot: appsRoot, log: log, servingSince: time.Now().UTC(),
-		runtimeBaseRetries: newRuntimeBaseRetries(),
+		runtimeBaseRetries: newRuntimeBaseRetries(), startupBaseRetry: newStartupBaseRetry(),
 	}
 }
 
@@ -700,6 +709,26 @@ func (h *Handler) stampProfiling(manifest api.AppManifest, app state.App, acct s
 		// manifest stays what guests of every release understand.
 		cfg.AutomaticCaptures = nil
 		manifest.Profiling = &cfg
+	}
+	return manifest
+}
+
+// WithIssueCaptureRelease installs the per-account decision of the
+// issue_auto_capture platform flag (ADR-20261223211542). Without it no guest
+// gets the capture hooks.
+func (h *Handler) WithIssueCaptureRelease(released func(platformflags.Subject) bool) *Handler {
+	h.issueCaptureReleased = released
+	return h
+}
+
+// stampIssueCapture leaves issue_capture in the guest manifest only when the
+// account's plan has Issues and the feature is released to it, so no other
+// guest loads a capture hook.
+func (h *Handler) stampIssueCapture(manifest api.AppManifest, app state.App, acct state.Account) api.AppManifest {
+	subject := platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}
+	if manifest.IssueCapture != api.IssueCaptureAuto || !acct.Plan.IssueLimits().Enabled ||
+		h.issueCaptureReleased == nil || !h.issueCaptureReleased(subject) {
+		manifest.IssueCapture = ""
 	}
 	return manifest
 }
@@ -2761,7 +2790,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct)
+	manifest = h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
 		return fmt.Errorf("imaged: scoped runtime: %w", err)
@@ -2851,7 +2880,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			var reuseErr error
 			reuseKey, layerReused, reuseErr = h.reuseRegistryAppLayer(ctx, app, dep, acct, prepared, manifest, be, appsKey)
 			if reuseErr != nil {
-				_ = h.markDeployFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
+				h.markLayerFailed(ctx, dep.ID, reuseErr, "stamp reused rootfs")
 				return reuseErr
 			}
 		}
@@ -3213,7 +3242,12 @@ func (h *Handler) buildSidecarLayers(ctx context.Context, app state.App, dep sta
 			companionReuseKey = h.companionLayerReuseKey(app, acct, selected, sc.Name, contract)
 			if companionReuseKey != "" {
 				if reuseBE, beErr := h.storageFor(); beErr == nil {
-					if result, ok := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey}); ok {
+					result, ok, err := h.reuseAppLayer(scCtx, companionReuseKey, app, dep, rootfs.BuildInput{Manifest: api.SidecarBuildManifest(), Storage: reuseBE, StorageKey: layerKey})
+					if err != nil {
+						h.markLayerFailed(ctx, dep.ID, err, fmt.Sprintf("sidecar %q layer", sc.Name))
+						return findings, fmt.Errorf("imaged: sidecar %q layer: %w", sc.Name, err)
+					}
+					if ok {
 						scFindings, err := h.finishCompanionLayer(scCtx, app, dep, selected, sc, contract, layerKey, result)
 						findings = append(findings, scFindings...)
 						if err != nil {
@@ -3551,7 +3585,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		_ = h.markDeployFailed(ctx, dep.ID, err, "manifest overrides: decode failed")
 		return fmt.Errorf("imaged: apply overrides: %w", err)
 	}
-	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app), app), app)
+	manifest = applyFunctionInputSchema(applyFunctionCallables(applyFunctionConcurrency(h.stampPostgresPool(h.stampIssueCapture(h.stampProfiling(applyAppLifecycle(manifest, app), app, acct), app, acct), app, acct), app), app), app)
 	manifest = applyFunctionWorkflow(manifest, app, dep)
 	manifest, err = state.ApplyDeploymentRuntime(manifest, dep)
 	if err != nil {
@@ -3631,7 +3665,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		if pinnedRelease != nil {
 			recordedRef = pinnedRelease.SourceRef
 		}
-		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactForRef(ctx, runtime, dep.RootfsPath, recordedRef)
+		layers, sourcePath, cleanup, artifactErr := h.functionBuildArtifactWithImage(ctx, runtime, dep.RootfsPath, recordedRef, app.Manifest.FunctionImage)
 		if artifactErr != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, artifactErr, "select function build artifact")
 			return fmt.Errorf("imaged: select function build artifact: %w", artifactErr)
@@ -3650,9 +3684,9 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		buildInput.Layers = builtLayers
 		buildInput.TarballPath = dep.SourcePath
 	}
-	result, err := h.buildAppLayer(ctx, buildInput)
+	result, err := h.buildOrReuseAppLayer(ctx, layerKeys{resume: h.functionLayerResumeKey(app, dep, runtime, buildInput)}, app, dep, buildInput, nil)
 	if err != nil {
-		_ = h.markDeployFailed(ctx, dep.ID, err, "build function layer")
+		h.markLayerFailed(ctx, dep.ID, err, "build function layer")
 		return fmt.Errorf("imaged: build function layer: %w", err)
 	}
 	// A function artifact without the runner digest cannot produce complete
@@ -3680,6 +3714,24 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 		return err
 	}
 	return nil
+}
+
+// functionLayerResumeKey is a function layer's layerResumeKey, or "" when its
+// inputs cannot be identified. The layer holds this release's runner and
+// guest-init, which must match the runtime release the deployment is pinned
+// to, so an imaged with others builds the layer again.
+func (h *Handler) functionLayerResumeKey(app state.App, dep state.Deployment, runtime string, in rootfs.BuildInput) string {
+	if h.layerReuse == nil {
+		return ""
+	}
+	guestInit, initErr := h.guestInitDigests.digest(in.GuestInitPath)
+	runner, runnerErr := h.guestInitDigests.digest(in.FunctionRunnerPath)
+	if err := errors.Join(initErr, runnerErr); err != nil {
+		h.log.Warn("imaged: function layer retry key", "app", app.Slug, "err", err)
+		return ""
+	}
+	return h.layerResumeKey(app, layerReuseInputs{kind: "function", accountID: app.AccountID, imageDigest: dep.ID, runtime: runtime,
+		startCommand: runner + " " + dep.Handler, manifest: in.Manifest, guestInitDigest: guestInit, plan: in.Plan}, in.StorageKey)
 }
 
 // runnerPathFor returns the wired static-binary path for the runtime, or ""
@@ -4467,6 +4519,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	}
 	if !checkedRollback {
 		if frozen, err := h.refuseReleaseFrozenSinceDeploy(ctx, dep); err != nil || frozen {
+			return err
+		}
+		if refused, err := h.refuseIngressMismatchSinceDeploy(ctx, app, dep); err != nil || refused {
 			return err
 		}
 	}

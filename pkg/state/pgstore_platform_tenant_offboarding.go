@@ -302,6 +302,29 @@ func applyPlatformTenantOffboardingTx(ctx context.Context, tx pgx.Tx, accountID,
 		where account_id = $1::uuid and platform_tenant_id = $2::uuid and state <> 'revoked'`, accountID, tenantID, now); err != nil {
 		return err
 	}
+	// ADR-20261222164500 slice 3: a former customer's model keys go too.
+	if _, err := tx.Exec(ctx, `delete from platform_tenant_model_keys
+		where account_id = $1::uuid and tenant_id = $2::uuid`, accountID, tenantID); err != nil {
+		return err
+	}
+	// Amendment 8: it starts no more runs and gets no more email.
+	for _, query := range []string{
+		`delete from agent_customer_schedules where account_id = $1::uuid and tenant_id = $2::uuid`,
+		`delete from agent_run_notices where account_id = $1::uuid and tenant_id = $2::uuid`,
+		`delete from agent_customer_emails where account_id = $1::uuid and tenant_id = $2::uuid`,
+		// Amendment 9: its conversations and own webhook end, and the sweep
+		// removes the files it sent. An upload still being stored (3 minutes at
+		// most) stays a little longer, so the sweep runs after its archive exists.
+		`update agent_conversations set deleted_at = now() where account_id = $1::uuid and tenant_id = $2::uuid and customer_started and deleted_at is null`,
+		`update agent_customer_files set expires_at = case when ready_at is null then least(expires_at, now() + interval '15 minutes') else now() end
+			where account_id = $1::uuid and tenant_id = $2::uuid and expires_at > now()`,
+		`delete from app_webhooks where account_id = $1::uuid and platform_tenant_id = $2::uuid and customer_owned`,
+		`delete from agent_customer_limit_events where account_id = $1::uuid and tenant_id = $2::uuid`,
+	} {
+		if _, err := tx.Exec(ctx, query, accountID, tenantID); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `update platform_tenant_credential_policies set
 		allowed_scopes = ARRAY[]::text[], max_keys_per_consumer = 0, updated_at = $3
 		where account_id = $1::uuid and tenant_id = $2::uuid

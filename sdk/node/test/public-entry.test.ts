@@ -9,10 +9,10 @@ import * as previewEntry from '../src/preview.js';
 test('the default entry leaves preview services and helpers out', () => {
   const pub = publicEntry as Record<string, unknown>;
   const preview = previewEntry as Record<string, unknown>;
-  for (const name of ['AppsService', 'CronsService', 'FaaSClient', 'verifyWebhook', 'ErrNotFound']) {
+  for (const name of ['AppsService', 'CronsService', 'QueuesService', 'RealtimeService', 'StorageService', 'McpService', 'FaaSClient', 'verifyWebhook', 'ErrNotFound']) {
     assert.ok(pub[name], `${name} must stay in the default entry`);
   }
-  for (const name of ['RealtimeService', 'StorageService', 'QueuesService', 'McpService', 'createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
+  for (const name of ['createRealtimeClient', 'createLiveJob', 'createLiveJobBridge', 'realtimeLiveJobSource', 'defineJobPipeline', 'createJobPipelineClient', 'jobPipelineLiveSnapshot', 'GregaleOperations', 'insertCommitEvent']) {
     assert.equal(pub[name], undefined, `${name} is a preview export`);
     assert.ok(preview[name], `${name} must be in the preview entry`);
   }
@@ -36,5 +36,5 @@ test('only the preview client runs disposable executions', () => {
 test('preview subpaths live under ./preview', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { exports: Record<string, unknown> };
   const outside = Object.keys(pkg.exports).filter((key) => key !== './preview' && !key.startsWith('./preview/'));
-  assert.deepEqual(outside.sort(), ['.', './browser', './flags', './functions/runtime', './jobs/runtime', './lifecycle/runtime', './secrets/runtime', './workflows']);
+  assert.deepEqual(outside.sort(), ['.', './browser', './flags', './functions/runtime', './jobs/runtime', './lifecycle/runtime', './queues/runtime', './secrets/runtime', './workflows']);
 });

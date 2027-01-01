@@ -238,3 +238,16 @@ func TestProfileCanaryGatePolicyBounds(t *testing.T) {
 		t.Fatal("unbounded confirmations")
 	}
 }
+
+// adr: 20261224150000 — a customer stage at 0% gets profile checks, or a gate
+// that holds would never release it.
+func TestProfileCanaryChecksCoverCustomerStage(t *testing.T) {
+	m, d, _, _ := profileGateFixture(t)
+	d.TrafficPercent, d.CanaryPreset, d.CanaryTotalSteps, d.CanaryStages = 0, "custom", 3, []byte(customerStage)
+	later := d.CanaryStepStartedAt.Add(time.Second)
+	d.CanaryStepStartedAt = &later
+	(*m.Deployments())[d.ID] = d
+	if count, err := m.DiscoverProfileCanaryChecks(t.Context(), later); err != nil || count != 1 {
+		t.Fatalf("customer stage checks = %d, %v; want 1", count, err)
+	}
+}

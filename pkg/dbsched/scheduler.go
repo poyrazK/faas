@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dbguest"
 )
 
@@ -139,7 +140,9 @@ const (
 
 // Config tunes the scheduler.
 type Config struct {
-	// IdleTimeout parks a running database with no recorded activity.
+	// IdleTimeout parks a running database with no recorded activity, unless
+	// it has its own timeout (SetIdleTimeout). The
+	// default is the suspend timeout the API reports to customers.
 	IdleTimeout time.Duration
 	// ReadyTimeout bounds a boot until PostgreSQL accepts connections.
 	ReadyTimeout time.Duration
@@ -165,6 +168,9 @@ type Config struct {
 	BackupInterval time.Duration
 	// BackupTimeout bounds one base backup.
 	BackupTimeout time.Duration
+	// UpgradeBackupRetry is the wait before an upgrade tries its base backup
+	// again (default 5s).
+	UpgradeBackupRetry time.Duration
 	// RestoreTimeout bounds one point-in-time restore attempt.
 	RestoreTimeout time.Duration
 	// RestoreLease is how long a restore's or a bootstrap's lease lasts
@@ -274,8 +280,11 @@ type Scheduler struct {
 	// moveWG tracks operators' moves running in the background.
 	moveWG sync.WaitGroup
 	// upgrades are the major upgrades this process runs, by database id.
-	upgrades  sync.Map // database id -> *upgradeRun
-	upgradeWG sync.WaitGroup
+	upgrades sync.Map // database id -> *upgradeRun
+	// awaitingBackup: database id -> until when an upgraded database without a
+	// base backup is kept from idling out.
+	awaitingBackup sync.Map
+	upgradeWG      sync.WaitGroup
 }
 
 // nodeEvents is a per-node broadcast: wait returns a channel the next
@@ -311,7 +320,7 @@ func (e *nodeEvents) signal(node string) {
 // New builds a Scheduler with defaults for zero Config fields.
 func New(store Store, vmm VMM, cfg Config, log *slog.Logger) *Scheduler {
 	if cfg.IdleTimeout <= 0 {
-		cfg.IdleTimeout = 5 * time.Minute
+		cfg.IdleTimeout = api.ManagedPostgresSuspendTimeoutDefaultSeconds * time.Second
 	}
 	if cfg.ReadyTimeout <= 0 {
 		cfg.ReadyTimeout = time.Minute
@@ -333,6 +342,9 @@ func New(store Store, vmm VMM, cfg Config, log *slog.Logger) *Scheduler {
 	}
 	if cfg.BackupTimeout <= 0 {
 		cfg.BackupTimeout = time.Hour
+	}
+	if cfg.UpgradeBackupRetry <= 0 {
+		cfg.UpgradeBackupRetry = 5 * time.Second
 	}
 	if cfg.RestoreTimeout <= 0 {
 		cfg.RestoreTimeout = 2 * time.Hour
@@ -615,8 +627,8 @@ func (s *Scheduler) bootstrap(ctx context.Context, node Node, vm VM) (string, er
 // takeBackup runs one base backup on a running database and records it.
 // It reports whether a backup was stored.
 func (s *Scheduler) takeBackup(ctx context.Context, node Node, id string) bool {
-	at, ok := s.baseBackup(ctx, node, id)
-	if !ok {
+	at, err := s.baseBackup(ctx, node, id)
+	if err != nil {
 		return false
 	}
 	if err := s.store.RecordBackup(context.WithoutCancel(ctx), id, at); err != nil {
@@ -625,21 +637,28 @@ func (s *Scheduler) takeBackup(ctx context.Context, node Node, id string) bool {
 	return true
 }
 
+var (
+	errArchiveOff   = errors.New("dbsched: the node archives nothing")
+	errBackupFailed = errors.New("dbsched: base backup failed")
+)
+
 // baseBackup runs one base backup on a running database and reports when
-// it was stored; the caller records it.
-func (s *Scheduler) baseBackup(ctx context.Context, node Node, id string) (time.Time, bool) {
+// it was stored; the caller records it. errArchiveOff: the node archives
+// nothing.
+func (s *Scheduler) baseBackup(ctx context.Context, node Node, id string) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.BackupTimeout)
 	defer cancel()
 	resp, err := s.vmm.Control(ctx, node, id, dbguest.Request{Op: dbguest.OpBaseBackup})
 	if err == nil && resp.Error == dbguest.ErrCodeArchiveOff {
-		return time.Time{}, false
+		return time.Time{}, errArchiveOff
 	}
 	if err != nil || resp.Error != "" || resp.Backup == "" {
-		s.log.Warn("dbsched: base backup failed", "database_id", id, "err", errors.Join(err, guestError(resp)))
-		return time.Time{}, false
+		err = errors.Join(errBackupFailed, err, guestError(resp))
+		s.log.Warn("dbsched: base backup failed", "database_id", id, "err", err)
+		return time.Time{}, err
 	}
 	s.log.Info("dbsched: base backup stored", "database_id", id, "backup", resp.Backup)
-	return s.now(), true
+	return s.now(), nil
 }
 
 // BackupDue backs up, one at a time, running databases whose last base
@@ -1129,24 +1148,23 @@ func (s *Scheduler) removeOrphan(ctx context.Context, node Node, v NodeVolume) (
 	return true, s.vmm.DeleteVolume(ctx, node, v.DatabaseID)
 }
 
-// ParkIdle parks running databases idle longer than IdleTimeout and
+// ParkIdle parks running databases idle longer than their idle timeout and
 // reports how many it parked.
 func (s *Scheduler) ParkIdle(ctx context.Context) (int, error) {
 	running, err := s.store.List(ctx, StateRunning)
 	if err != nil {
 		return 0, err
 	}
-	cutoff := s.now().Add(-s.cfg.IdleTimeout)
 	parked := 0
 	for _, vm := range running {
-		if vm.AlwaysOn || vm.LastActiveAt.After(cutoff) {
+		if vm.AlwaysOn || vm.LastActiveAt.After(s.idleCutoff(vm)) || s.awaitsUpgradeBackup(vm) {
 			continue
 		}
 		if s.importing(ctx, vm) {
 			_ = s.store.Touch(ctx, vm.DatabaseID, s.now())
 			continue
 		}
-		didPark, err := s.parkIdleDatabase(ctx, vm.DatabaseID, cutoff)
+		didPark, err := s.parkIdleDatabase(ctx, vm.DatabaseID)
 		if err != nil {
 			s.log.Warn("dbsched: idle park failed", "database_id", vm.DatabaseID, "err", err)
 			continue
@@ -1158,12 +1176,16 @@ func (s *Scheduler) ParkIdle(ctx context.Context) (int, error) {
 	return parked, nil
 }
 
-func (s *Scheduler) parkIdleDatabase(ctx context.Context, id string, cutoff time.Time) (bool, error) {
+func (s *Scheduler) parkIdleDatabase(ctx context.Context, id string) (bool, error) {
 	unlock := s.lock(id)
 	defer unlock()
 	current, err := s.store.Get(ctx, id)
-	if err != nil || current.State != StateRunning || current.AlwaysOn || current.LastActiveAt.After(cutoff) {
+	if err != nil {
 		return false, err
+	}
+	cutoff := s.idleCutoff(current)
+	if current.State != StateRunning || current.AlwaysOn || current.LastActiveAt.After(cutoff) {
+		return false, nil
 	}
 	return true, s.parkLockedMode(ctx, id, cutoff)
 }
@@ -1184,20 +1206,22 @@ func (s *Scheduler) SetAlwaysOn(ctx context.Context, id string, alwaysOn bool) (
 	return s.store.Get(ctx, id)
 }
 
-// KeepWarm keeps always-on databases running: it wakes those found parked
-// and recovers those whose VM vmmd no longer runs (a node reboot). It
-// reports how many it woke.
+// KeepWarm recovers running databases whose VM vmmd no longer runs (a node
+// reboot, a dead guest) and keeps always-on databases running: it wakes
+// those it finds parked. It reports how many it woke. A scale-to-zero
+// database it recovers is only parked, for its next connection to boot.
 func (s *Scheduler) KeepWarm(ctx context.Context) (int, error) {
 	vms, err := s.store.List(ctx, StateParked, StateRunning)
 	if err != nil {
 		return 0, err
 	}
+	missing := s.missingVMs(ctx, vms)
 	woke := 0
 	for _, vm := range vms {
-		if !vm.AlwaysOn || !vm.Bootstrapped || s.refusal(ctx, vm) != nil {
+		if !vm.Bootstrapped || vm.State == StateRunning && (!missing[vm.DatabaseID] || !s.parkLost(ctx, vm)) {
 			continue
 		}
-		if vm.State == StateRunning && !s.vmLost(ctx, vm) {
+		if !vm.AlwaysOn || s.refusal(ctx, vm) != nil {
 			continue
 		}
 		if _, err := s.Wake(ctx, vm.DatabaseID); err != nil {
@@ -1268,27 +1292,104 @@ func (s *Scheduler) SettleLostNodes(ctx context.Context) (int, error) {
 	return settled, nil
 }
 
-// vmLost probes a running database and, when vmmd reports no VM, parks the
-// record so the next wake boots it again. Any other failure (an
-// unreachable node) leaves it alone: restarting a healthy database on a
-// network blip would be worse than waiting.
-func (s *Scheduler) vmLost(ctx context.Context, vm VM) bool {
-	node, err := s.node(ctx, vm.NodeID)
-	if err != nil {
-		return false
+// vmProbeTimeout bounds one liveness probe, so a guest that does not answer
+// cannot hold up the sweep.
+const vmProbeTimeout = 5 * time.Second
+
+const (
+	// vmProbeParallel bounds one sweep's probes in flight.
+	vmProbeParallel = 16
+	// vmProbeNodeTimeouts is how many probes in a row may time out before the
+	// sweep gives a node up until the next one.
+	vmProbeNodeTimeouts = 3
+)
+
+// missingVMs probes the running databases and returns those whose vmmd
+// reports no VM. The idle loop waits for it, so one node that hangs costs it
+// a few timeouts and not one for each of its databases.
+func (s *Scheduler) missingVMs(ctx context.Context, vms []VM) map[string]bool {
+	var running []VM
+	for _, vm := range vms {
+		if vm.Bootstrapped && vm.State == StateRunning {
+			running = append(running, vm)
+		}
 	}
-	_, err = s.vmm.Control(ctx, node, vm.DatabaseID, dbguest.Request{Op: dbguest.OpStatus})
-	if !errors.Is(err, ErrVMNotRunning) {
-		return false
+	// A new order each time: databases behind a few hung guests get their turn.
+	rand.Shuffle(len(running), func(i, j int) { running[i], running[j] = running[j], running[i] })
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		missing  = map[string]bool{}
+		timeouts = map[string]int{}
+		slots    = make(chan struct{}, vmProbeParallel)
+	)
+	for _, vm := range running {
+		slots <- struct{}{}
+		mu.Lock()
+		skip := timeouts[vm.NodeID] >= vmProbeNodeTimeouts
+		mu.Unlock()
+		if skip || ctx.Err() != nil {
+			<-slots
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			gone, timedOut := s.probeVM(ctx, vm)
+			mu.Lock()
+			defer mu.Unlock()
+			if timedOut {
+				timeouts[vm.NodeID]++
+				return
+			}
+			timeouts[vm.NodeID] = 0
+			if gone {
+				missing[vm.DatabaseID] = true
+			}
+		}()
 	}
+	wg.Wait()
+	return missing
+}
+
+// parkLost parks the record of a running database whose VM a probe found
+// missing, so the next wake boots it again. Nothing else would: Wake hands a
+// running record out unprobed, and each connection it fails still restarts
+// the idle clock, so a retrying client kept its database down. Any other
+// failure (an unreachable node) leaves it alone: restarting a healthy
+// database on a network blip would be worse than waiting.
+func (s *Scheduler) parkLost(ctx context.Context, vm VM) bool {
 	unlock := s.lock(vm.DatabaseID)
 	defer unlock()
+	// The database may have parked, or parked and booted again, since the
+	// sweep listed it: only what holds under its lock counts.
+	vm, err := s.store.Get(ctx, vm.DatabaseID)
+	if err != nil || vm.State != StateRunning {
+		return false
+	}
+	if gone, _ := s.probeVM(ctx, vm); !gone {
+		return false
+	}
 	if err := s.store.Transition(ctx, vm.DatabaseID, []State{StateRunning}, StateParked, TransitionOptions{LastError: errCodeVMLost}); err != nil {
 		return false
 	}
 	s.stopStandby(ctx, vm, false)
-	s.log.Warn("dbsched: running database had no VM; rebooting it", "database_id", vm.DatabaseID, "node_id", vm.NodeID)
+	s.freed.signal(vm.NodeID)
+	s.log.Warn("dbsched: running database had no VM; its next wake boots it", "database_id", vm.DatabaseID, "node_id", vm.NodeID)
 	return true
+}
+
+// probeVM reports whether vmmd answered that it runs no VM for vm, and
+// whether the probe ran out of time instead.
+func (s *Scheduler) probeVM(ctx context.Context, vm VM) (gone, timedOut bool) {
+	node, err := s.node(ctx, vm.NodeID)
+	if err != nil {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, vmProbeTimeout)
+	defer cancel()
+	_, err = s.vmm.Control(ctx, node, vm.DatabaseID, dbguest.Request{Op: dbguest.OpStatus})
+	return errors.Is(err, ErrVMNotRunning), err != nil && ctx.Err() != nil
 }
 
 // Recover settles transitions a previous schedd process left in flight:

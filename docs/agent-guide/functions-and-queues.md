@@ -12,8 +12,8 @@ A function is a handler(event, ctx) in functions/<name>/; its config in code nam
     gregale queue send <app> --queue-name <queue> --payload '<json>'
 - See queue depth, bindings and consumer liveness:
     gregale queue status <app>
-- List and replay dead letters:
-    gregale dlq list <app>
+- List a queue's dead letters (queue dlq replay sends one again):
+    gregale queue dlq list <app>
 - List an app's crons:
     gregale cron list <app>
 - Show one cron's runs (its ID is in the list):

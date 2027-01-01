@@ -64,7 +64,7 @@ func TestBrowserHelpNoticeAndListing(t *testing.T) {
 		t.Errorf("a refused request says a person was asked: %+v", res)
 	}
 	for _, on := range []bool{true, false} {
-		tool := agenttools.Browser(true, true, on)
+		tool := agenttools.Browser(agenttools.BrowserOptions{Extract: true, Form: true, Help: on})
 		if strings.Contains(tool.Description, "request_help") != on || strings.Contains(strings.Join(tool.Actions, " "), "request_help") != on {
 			t.Errorf("help %v: listed otherwise", on)
 		}

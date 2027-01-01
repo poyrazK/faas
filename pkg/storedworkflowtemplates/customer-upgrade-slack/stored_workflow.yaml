@@ -1,0 +1,24 @@
+name: customer-upgrade-slack
+trigger:
+  type: event
+  source: gregale.customers
+  event_type: customer.upgrade_signal
+steps:
+  - name: plan_helps
+    when: {ref: input.data.suggested_plan_id, op: ne, value: ""}
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#sales"
+      text: "Customer {{input.data.tenant_id}} wants more than its plan: refused {{input.data.refusals}} times on {{input.data.days}} of the last 7 days. Main limit: {{input.data.kinds.0}}. Plan {{input.data.suggested_plan_id}} would allow it."
+  - name: no_plan_helps
+    when: {ref: input.data.suggested_plan_id, op: eq, value: ""}
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#sales"
+      text: "Customer {{input.data.tenant_id}} wants more than its plan: refused {{input.data.refusals}} times on {{input.data.days}} of the last 7 days. Main limit: {{input.data.kinds.0}}. No self-serve plan would allow it."

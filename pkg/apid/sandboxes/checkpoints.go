@@ -17,8 +17,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
-	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
-	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -64,7 +62,12 @@ func (h *Handler) CreateCheckpoint(w http.ResponseWriter, r *http.Request, acct 
 	}
 	// A session linked to an app is checkpointed only by a caller who may
 	// read the app, as it is forked.
-	if _, ok := h.executionSandbox(w, r, acct, "sandbox.checkpoint.create"); !ok {
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.checkpoint.create")
+	if !ok {
+		return
+	}
+	if prob := identityCopyProblem(sb, "checkpointed"); prob != nil {
+		api.WriteProblem(w, prob)
 		return
 	}
 	k, err := store.CreateSandboxCheckpoint(r.Context(), agentstore.SandboxCheckpointCreate{AccountID: acct.ID,
@@ -86,7 +89,7 @@ func checkpointCreateProblem(acct state.Account, body api.CreateSandboxCheckpoin
 	if api.SandboxCheckpointsMax[acct.Plan.PlanIndex()] == 0 {
 		return api.ErrAgentLimit(acct.Plan, "SandboxCheckpointsMax", 0, 1)
 	}
-	return resourcelabels.Problem(labels.Change{Set: body.Labels}.Validate())
+	return sessionLabels(body.Labels)
 }
 
 // ListCheckpoints handles GET /v1/sandbox-checkpoints, newest first.
@@ -176,7 +179,17 @@ func (h *Handler) StartCheckpoint(w http.ResponseWriter, r *http.Request, acct s
 // createFromCheckpoint is POST /v1/sandboxes {checkpoint}: one session from
 // the checkpoint. The request names no shape of its own.
 func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, acct state.Account, body createBody) {
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	in := body.CreateSandboxRequest
+	// Every other field is refused, not dropped: the session is the
+	// checkpoint's.
+	rest := in
+	rest.Name, rest.GetOrCreate = "", false
+	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
+	if !unsetFields(&rest) || len(body.Manifest) > 0 || len(body.Env) > 0 {
+		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, name, get_or_create, kind, labels, idle_timeout_s and lifetime_s"))
+		return
+	}
+	if !h.capabilityOn(r, acct, checkpointsCapability) {
 		api.WriteProblem(w, api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet"))
 		return
 	}
@@ -184,23 +197,36 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	in := body.CreateSandboxRequest
-	// Every other field is refused, not dropped: the session is the
-	// checkpoint's.
-	rest := in
-	rest.Checkpoint, rest.Kind, rest.Labels, rest.IdleTimeoutS, rest.LifetimeS = "", "", nil, 0, 0
-	if !unsetFields(&rest) || len(body.Manifest) > 0 || len(body.Env) > 0 {
-		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, kind, labels, idle_timeout_s and lifetime_s"))
+	if in.GetOrCreate && h.answerNamedFrom(w, r, acct, store, body) {
 		return
 	}
 	sessions, prob := h.startCheckpoint(r, acct, store, in.Checkpoint,
-		api.StartSandboxCheckpointRequest{Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
+		api.StartSandboxCheckpointRequest{Name: in.Name, Count: 1, Kind: in.Kind, Labels: in.Labels}, in.IdleTimeoutS, in.LifetimeS)
+	if prob != nil && prob.Code == api.CodeSandboxNameTaken {
+		// Another create took the name after the lookup.
+		if in.GetOrCreate && h.answerNamedFrom(w, r, acct, store, body) {
+			return
+		}
+		prob = api.ErrSandboxNameTaken(in.Name)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	h.audit(r.Context(), "sandbox.created", sessions[0])
 	httpkit.WriteJSON(w, http.StatusCreated, h.view(acct, sessions[0], true))
+}
+
+// answerNamedFrom is answerNamed for a get_or_create from a checkpoint, whose
+// session has the tenant of the checkpoint's source. A deleted checkpoint has
+// none: a session without a tenant is still found by its name.
+func (h *Handler) answerNamedFrom(w http.ResponseWriter, r *http.Request, acct state.Account, store CheckpointStore, body createBody) bool {
+	k, err := store.SandboxCheckpoint(r.Context(), acct.ID, body.Checkpoint)
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		api.WriteProblem(w, h.checkpointProblem(acct, "sandbox.checkpoint.read", body.Checkpoint, err))
+		return true
+	}
+	return h.answerNamed(w, r, acct, body, k.TenantID)
 }
 
 // CheckpointStartable says whether the caller may start sessions from the
@@ -213,7 +239,7 @@ func (h *Handler) CheckpointStartable(r *http.Request, acct state.Account, ref s
 	if !ok || !h.Persistent || !h.Checkpoints {
 		return api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available on this platform yet")
 	}
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	if !h.capabilityOn(r, acct, checkpointsCapability) {
 		return api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet")
 	}
 	k, err := store.SandboxCheckpoint(r.Context(), acct.ID, ref)
@@ -255,12 +281,19 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	if prob == nil {
 		a.Caps, prob = h.creatorCaps(ctx, acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, a.Count)
+	}
 	if prob != nil {
 		return nil, prob
 	}
 	a.CreatedByKeyID = creatorKeyID(ctx)
+	if a.Rules, err = h.startRules(ctx, acct.ID, k.SourceID, true); err != nil {
+		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
+	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
+		h.unpace(acct, a.Count)
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
 	}
 	return sessions, nil
@@ -270,7 +303,7 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.SandboxCheckpoint, body api.StartSandboxCheckpointRequest,
 	idle, lifetime int) (agentstore.SandboxCheckpointStart, *api.Problem) {
 	idx := acct.Plan.PlanIndex()
-	a := agentstore.SandboxCheckpointStart{AccountID: acct.ID, Ref: k.ID, Count: body.Count, Kind: body.Kind, Labels: body.Labels,
+	a := agentstore.SandboxCheckpointStart{AccountID: acct.ID, Ref: k.ID, Count: body.Count, Name: body.Name, Kind: body.Kind, Labels: body.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]}
 	if a.Count == 0 {
 		a.Count = 1
@@ -296,7 +329,10 @@ func (h *Handler) checkpointStartAdmission(acct state.Account, k agentstore.Sand
 	case k.Browser && !h.Browser:
 		return a, api.ErrSandboxUnsupported("browser", "the sandbox browser is not available on this platform yet")
 	}
-	if prob := resourcelabels.Problem(labels.Change{Set: a.Labels}.Validate()); prob != nil {
+	if prob := sessionLabels(a.Labels); prob != nil {
+		return a, prob
+	}
+	if prob := api.ValidateSandboxNames(a.Name, a.Count); prob != nil {
 		return a, prob
 	}
 	persistent := a.Kind == api.SandboxKindPersistent

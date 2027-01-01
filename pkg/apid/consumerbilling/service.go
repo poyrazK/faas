@@ -354,7 +354,7 @@ func (s *Service) Statements(w http.ResponseWriter, r *http.Request) {
 			if e, err := exports.GetStatementInvoiceExport(r.Context(), c.app.AccountID, state.StatementSourceAppConsumer, st.ID); err == nil &&
 				e.Status == state.StatementInvoiceExportCompleted {
 				item.Invoice = &api.ConsumerBillingInvoice{PaymentStatus: e.PaymentStatus, AmountMinor: e.AmountMinor,
-					AmountRemainingMinor: e.AmountRemainingMinor, DueAt: e.DueAt, PaidAt: e.PaidAt, HostedInvoiceURL: e.HostedInvoiceURL}
+					AmountRemainingMinor: e.AmountRemainingMinor, AmountRefundedMinor: e.AmountRefundedMinor, DueAt: e.DueAt, PaidAt: e.PaidAt, HostedInvoiceURL: e.HostedInvoiceURL}
 			}
 		}
 		out.Statements = append(out.Statements, item)

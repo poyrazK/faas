@@ -57,7 +57,10 @@ shows them in the "API availability (30 d)" row of stat panels.
    - It also leaves out cold boots in the first minute after a snapshot
      stopped being usable (`reason="snapshot_grace"`, amendment 2). A rise in
      that reason right after a release is the refresh retiring snapshots; a
-     rise without one points at snapshots the platform keeps losing.
+     rise without one points at snapshots the platform keeps losing, or at an
+     app whose `after_restore` hook rejects every restore
+     (`schedd_init_snapshot_clean_recapture_total{outcome="held"}`,
+     ADR-20261115113000 amendment 2026-12-29).
    - It also leaves out wakes whose first upstream byte was never stamped
      (`reason="first_byte_unstamped"`, ADR-20261219122834). Those wakes have
      no platform interval: the proxy failed before response headers. A

@@ -38,6 +38,12 @@ func SandboxSnapshotKey(accountID, snapshotID string) string {
 	return sandboxSnapshotPrefix(accountID, snapshotID) + ".tar.gz"
 }
 
+// SandboxSnapshotReservationKey names the archive one reservation of a
+// snapshot writes, so an earlier reservation's late write changes nothing.
+func SandboxSnapshotReservationKey(accountID, snapshotID, reservationID string) string {
+	return sandboxSnapshotPrefix(accountID, snapshotID) + "/" + reservationID + ".tar.gz"
+}
+
 func sandboxSnapshotPrefix(accountID, snapshotID string) string {
 	return "agents/workspaces/" + accountID + "/" + snapshotID
 }
@@ -77,6 +83,15 @@ type SandboxSnapshot struct {
 	CreatedAt         time.Time
 	ReadyAt           *time.Time
 	RequiresAppRead   bool
+	// AppReadTenantID is the platform tenant whose session saved a protected
+	// snapshot, empty for the account's own.
+	AppReadTenantID string
+}
+
+// UsableIn reports whether a session of tenantID, empty for the account's
+// own, that may read apps can hold the snapshot's files.
+func (s SandboxSnapshot) UsableIn(tenantID string) bool {
+	return !s.RequiresAppRead || tenantID == "" || tenantID == s.AppReadTenantID
 }
 
 // SnapshotReservation asks for room for one archive. MaxBytes is the most
@@ -102,7 +117,7 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	// Retrying an attempt can reuse its snapshot ID after cleanup, but
 	// storage operations already started by a former reservation must have
 	// a different object key.
-	key := sandboxSnapshotPrefix(r.AccountID, r.SnapshotID) + "/" + uuid.NewString() + ".tar.gz"
+	key := SandboxSnapshotReservationKey(r.AccountID, r.SnapshotID, uuid.NewString())
 	var reserved int64
 	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
 		cancelled, err := s.q.SandboxWorkspaceCanceled(ctx, tx, sqlc.SandboxWorkspaceCanceledParams{
@@ -231,6 +246,25 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 		return nil
 	})
 	return snapshot, reused, err
+}
+
+// RetainSandboxSnapshot keeps a snapshot at least until until, for a run or
+// schedule that starts sessions from it. ErrSnapshotUnavailable: the account
+// has no ready snapshot of this ID, or it expired or is being deleted.
+func (s *Store) RetainSandboxSnapshot(ctx context.Context, accountID, id string, until time.Time) error {
+	if !isUUID(accountID) || !isUUID(id) {
+		return ErrSnapshotUnavailable
+	}
+	_, err := s.q.RetainLiveSandboxJobSource(ctx, s.pool, sqlc.RetainLiveSandboxJobSourceParams{
+		SandboxExpiresAt: pgtype.Timestamptz{Time: until, Valid: true}, SnapshotID: id, AccountID: accountID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSnapshotUnavailable
+	}
+	if err != nil {
+		return fmt.Errorf("retain sandbox snapshot: %w", err)
+	}
+	return nil
 }
 
 // CompleteSandboxSnapshot marks a pending snapshot ready with its archive's
@@ -422,32 +456,32 @@ func (s *Store) RequestPendingSandboxWorkspaceCaptureDelete(ctx context.Context,
 
 // usableSnapshot checks that a session may start from the snapshot: the
 // account's, ready, not being deleted and not past its retention.
-func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id string) (requiresAppRead bool, err error) {
+func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id string) (requiresAppRead bool, forTenant string, err error) {
 	if !isUUID(id) {
-		return false, ErrSnapshotUnavailable
+		return false, "", ErrSnapshotUnavailable
 	}
 	row, err := s.q.GetSandboxSnapshot(ctx, tx, sqlc.GetSandboxSnapshotParams{SnapshotID: id, AccountID: accountID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrSnapshotUnavailable
+		return false, "", ErrSnapshotUnavailable
 	}
 	if err != nil {
-		return false, fmt.Errorf("read sandbox snapshot: %w", err)
+		return false, "", fmt.Errorf("read sandbox snapshot: %w", err)
 	}
 	if row.State != SandboxSnapshotReady || row.DeleteRequestedAt.Valid || !row.ExpiresAt.Time.After(time.Now()) {
-		return false, ErrSnapshotUnavailable
+		return false, "", ErrSnapshotUnavailable
 	}
 	// Restoring a confidential job report would expose it through the new
 	// session's ordinary workspace endpoints.
 	if row.SandboxID != uuid.Nil.String() {
 		usesSecrets, err := s.q.SandboxJobUsesSecrets(ctx, tx, sqlc.SandboxJobUsesSecretsParams{AccountID: accountID, SandboxID: row.SandboxID})
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if usesSecrets {
-			return false, ErrSnapshotUnavailable
+			return false, "", ErrSnapshotUnavailable
 		}
 	}
-	return row.RequiresAppRead, nil
+	return row.RequiresAppRead, row.AppReadTenantID, nil
 }
 
 func snapshotFrom(row sqlc.ListSandboxSnapshotsRow) SandboxSnapshot {
@@ -457,5 +491,6 @@ func snapshotFrom(row sqlc.ListSandboxSnapshotsRow) SandboxSnapshot {
 	}
 	return SandboxSnapshot{ID: row.ID, AccountID: row.AccountID, SandboxID: row.SandboxID, State: row.State, StorageKey: row.StorageKey,
 		ReservedBytes: row.ReservedBytes, Bytes: row.Bytes, SHA256: row.Sha256, UnpackedBytes: unpackedBytes, ExpiresAt: row.ExpiresAt.Time.UTC(),
-		DeleteRequestedAt: optTime(row.DeleteRequestedAt), CreatedAt: row.CreatedAt.Time.UTC(), ReadyAt: optTime(row.ReadyAt), RequiresAppRead: row.RequiresAppRead}
+		DeleteRequestedAt: optTime(row.DeleteRequestedAt), CreatedAt: row.CreatedAt.Time.UTC(), ReadyAt: optTime(row.ReadyAt), RequiresAppRead: row.RequiresAppRead,
+		AppReadTenantID: row.AppReadTenantID}
 }

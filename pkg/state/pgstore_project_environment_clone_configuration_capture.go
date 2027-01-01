@@ -109,6 +109,9 @@ func (s *PgStore) CreateCapturedProjectEnvironmentCloneOperation(ctx context.Con
 	if presence.TargetExists {
 		return ProjectEnvironmentCloneOperation{}, ErrConflict
 	}
+	if err := checkProjectEnvironmentLimitTx(ctx, tx, request.ProjectID); err != nil {
+		return ProjectEnvironmentCloneOperation{}, err
+	}
 	op := ProjectEnvironmentCloneOperation{ID: uuid.NewString(), AccountID: request.AccountID, ProjectID: request.ProjectID, SourceEnvironment: request.SourceEnvironment,
 		TargetEnvironment: request.TargetEnvironment, IdempotencyKey: request.IdempotencyKey}
 	op.SourceReleaseSetID, err = q.ReadProjectEnvironmentCloneSourceRelease(ctx, tx, sqlc.ReadProjectEnvironmentCloneSourceReleaseParams{ProjectID: mustPgUUID(op.ProjectID), Environment: op.SourceEnvironment})

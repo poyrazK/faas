@@ -13,6 +13,10 @@ import (
 // their own handlers.
 const orgProjectMirrorPattern = "/v1/orgs/{organization}/projects/{slug}/"
 
+// orgProjectReleaseSetNames are mirrored reads that the explicit organization
+// route release-sets/{release} would otherwise take for a release id.
+var orgProjectReleaseSetNames = []string{"start", "verification-runs"}
+
 // orgProjectMirror serves a company project's operations that exist only as
 // /v1/projects/{slug}/... routes: secrets, release-set activation and
 // rollback, staging, verification runs, flags, release secrets and

@@ -4,7 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
-from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncVolume, AsyncWatchHandle
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncTemplate, AsyncVolume, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -37,9 +37,16 @@ from .filesystem import (
     WriteInfo,
 )
 from .sync import SYNC_MAX_ENTRIES, SYNC_MAX_TRANSFER_BYTES, SyncPlannedOp, SyncResult, SyncSide
+from .syncrun import RunSyncedResult
+from .syncwatch import SyncWatch
+from .transfer import TransferChange, TransferConflict, TransferResult
+from .synckeep import KeptSync, UndoSyncResult, kept_syncs, undo_sync
+from .template import TEMPLATE_CONTEXT_MAX_BYTES, Template
 from .volume import Volume
 from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
+from .wsync import Selected as SyncSelected
+from .wsync import Skipped as SyncSkipped
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -55,6 +62,7 @@ __all__ = [
     "AsyncPty",
     "AsyncSandbox",
     "AsyncSandboxPaginator",
+    "AsyncTemplate",
     "AsyncVolume",
     "AsyncWatchHandle",
     "AuthenticationException",
@@ -84,6 +92,7 @@ __all__ = [
     "Pty",
     "PtySize",
     "RateLimitException",
+    "RunSyncedResult",
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
@@ -95,14 +104,26 @@ __all__ = [
     "SnapshotInfo",
     "SYNC_MAX_ENTRIES",
     "SYNC_MAX_TRANSFER_BYTES",
+    "KeptSync",
     "SyncBulkDelete",
     "SyncConflict",
     "SyncConflictException",
     "SyncPlannedOp",
     "SyncResult",
+    "SyncSelected",
+    "SyncSkipped",
     "SyncSide",
+    "SyncWatch",
     "CheckpointInfo",
+    "TEMPLATE_CONTEXT_MAX_BYTES",
+    "Template",
+    "TransferChange",
+    "TransferConflict",
+    "TransferResult",
+    "UndoSyncResult",
     "Volume",
+    "kept_syncs",
+    "undo_sync",
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",

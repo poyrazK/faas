@@ -1,7 +1,6 @@
 package gregalemanifest
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -729,6 +728,39 @@ func TestValidate_MissingApp(t *testing.T) {
 	}
 }
 
+// A realtime trigger with no app belongs to the app being deployed, as a
+// realtime endpoint does. With several functions it must name one.
+func TestValidateRealtimeTriggerWithoutApp(t *testing.T) {
+	trigger := Trigger{Kind: TriggerKindRealtime, Slug: "agent-inbox",
+		Config: map[string]any{"endpoint": "agent", "channel": "agent-inbox", "group": "slices"}}
+	m := &Manifest{Triggers: []Trigger{trigger}, Realtime: &RealtimeConfig{Endpoints: []RealtimeEndpoint{{Slug: "agent", Auth: RealtimeAuthNone}}}}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("validate = %v", err)
+	}
+	if !trigger.Targets("any-app") || (Trigger{Kind: TriggerKindRealtime, App: "other"}).Targets("any-app") || (Trigger{Kind: TriggerKindCron}).Targets("any-app") {
+		t.Fatal("only a realtime trigger may leave out its app")
+	}
+	named := trigger
+	named.App = "web"
+	for _, both := range [][]Trigger{{trigger, named}, {named, trigger}} {
+		m.Triggers = both
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "duplicate realtime trigger") {
+			t.Fatalf("validate = %v; want the deployed app's second trigger of one slug refused", err)
+		}
+	}
+	named.Slug = "other-inbox"
+	m.Triggers = []Trigger{trigger, named}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("two slugs: validate = %v", err)
+	}
+	m.Triggers = []Trigger{trigger}
+	m.Functions = []FunctionSpec{{Name: "a", Handler: "a.handler", Runtime: "node22"}, {Name: "b", Handler: "b.handler", Runtime: "node22"}}
+	m.Realtime.Endpoints[0].App = "a"
+	if err := m.Validate(); err == nil {
+		t.Fatal("a trigger without an app passed in a manifest with several functions")
+	}
+}
+
 func TestValidate_DuplicateTriple(t *testing.T) {
 	m := &Manifest{Triggers: []Trigger{
 		{Kind: TriggerKindCron, App: "x", Schedule: "0 3 * * *", Path: "/y"},
@@ -1399,9 +1431,9 @@ func TestValidate_BucketDependencyRejectsDuplicate(t *testing.T) {
 	}
 }
 
-// jsonRaw is a tiny helper that returns a json.RawMessage from a
+// jsonRaw is a tiny helper that returns a FilterValue from a
 // literal. Keeps the table-driven fixtures readable.
-func jsonRaw(s string) json.RawMessage { return json.RawMessage(s) }
+func jsonRaw(s string) FilterValue { return FilterValue(s) }
 
 func manifestIntPtr(v int) *int { return &v }
 

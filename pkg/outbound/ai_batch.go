@@ -65,6 +65,9 @@ type batchEstimate struct {
 	tokens   int64
 	cost     int64
 	models   map[string]int
+	// unpriced marks a batch with a request whose model has no price: cost
+	// leaves that request out.
+	unpriced bool
 }
 
 func (e *batchEstimate) add(integration Integration, model string, bodyBytes int, outputCeiling int64) {
@@ -79,7 +82,9 @@ func (e *batchEstimate) add(integration Integration, model string, bodyBytes int
 		model = "unknown"
 	}
 	e.models[model]++
-	e.cost += batchCost(aiCallCostMillicents(integration, AIUsage{Model: model, Known: true, InputTokens: input, OutputTokens: outputCeiling}))
+	usage := AIUsage{Model: model, Known: true, InputTokens: input, OutputTokens: outputCeiling}
+	e.unpriced = e.unpriced || !aiModelPriced(integration, usage)
+	e.cost += batchCost(aiCallCostMillicents(integration, usage))
 }
 
 // model is the batch's most frequent model.
@@ -368,6 +373,7 @@ func (h *Handler) planBatch(w http.ResponseWriter, r *http.Request, integration 
 	model := estimate.model()
 	plan.reserve = aiReservation{tokens: estimate.tokens, cost: estimate.cost,
 		estimate: AIUsage{Model: model, Known: true, InputTokens: estimate.tokens}}
+	plan.batchUnpriced = estimate.unpriced
 	caller := appID
 	if caller == "" {
 		caller = AIUsageCallerRuns
@@ -399,9 +405,13 @@ func (h *Handler) dropUnconfirmedBatch(ctx context.Context, batch *AIBatch) {
 // finishBatchCreation passes the provider's answer through. A created batch
 // opens with its provider ID; a refused one is dropped; a created batch
 // without a readable ID cannot be polled, so it settles at its reservation.
-func (h *Handler) finishBatchCreation(ctx context.Context, w http.ResponseWriter, resp *http.Response, batch *AIBatch, metricIntegrationID string) {
+// A batch an agent run created counts against the run's spend cap at its
+// reservation, here: a batch mostly ends after the run that created it, too
+// late for its real cost to bound the run.
+func (h *Handler) finishBatchCreation(ctx context.Context, w http.ResponseWriter, resp *http.Response, batch *AIBatch, leaseID, metricIntegrationID string) {
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+		h.settleAgentRunSpend(ctx, leaseID, batch.ReservedCostMillicents, metricIntegrationID)
 		backend := h.Backend.(AIBatchBackend)
 		if id := batchProviderID(head); id != "" {
 			batch.ProviderBatchID = id
@@ -509,9 +519,9 @@ func (w *AIBatchWorker) check(ctx context.Context, batch AIBatch) (bool, error) 
 		}
 		return false, nil
 	}
-	totals := map[string]AIUsage{}
+	totals := map[string]aiBatchTotal{}
 	if status.resultPath != "" {
-		reader := &batchResultReader{provider: batch.Provider, totals: totals}
+		reader := &batchResultReader{integration: integration, totals: totals}
 		code, err := w.Handler.serveInternal(ctx, internalPrincipal{accountID: batch.AccountID, caller: aiBatchReader},
 			batch.IntegrationID, status.resultPath, batch.RawQuery, api.OutboundAIEvaluationCallTimeoutSeconds*time.Second, reader)
 		reader.finish()
@@ -519,7 +529,7 @@ func (w *AIBatchWorker) check(ctx context.Context, batch AIBatch) (bool, error) 
 			return false, nil //nolint:nilerr // unreadable results are read again at the next check.
 		}
 	}
-	return true, w.settle(ctx, integration, batch, totals)
+	return true, w.settle(ctx, batch, totals)
 }
 
 // status reads a batch from its provider.
@@ -559,15 +569,16 @@ func (w *AIBatchWorker) status(ctx context.Context, integration Integration, bat
 
 // settle records each model's usage, keyed by the batch and model, and ends
 // the batch.
-func (w *AIBatchWorker) settle(ctx context.Context, integration Integration, batch AIBatch, totals map[string]AIUsage) error {
+func (w *AIBatchWorker) settle(ctx context.Context, batch AIBatch, totals map[string]aiBatchTotal) error {
 	var tokens, cost int64
-	for model, usage := range totals {
+	for model, total := range totals {
+		usage := total.usage
 		// One settlement holds at most one reservation's bound.
 		bound := 3 * api.OutboundAIMaxTokensPerResponse
 		usage.InputTokens, usage.OutputTokens = min(usage.InputTokens, bound), min(usage.OutputTokens, bound)
 		usage.CachedInputTokens, usage.CacheWriteTokens = min(usage.CachedInputTokens, bound), min(usage.CacheWriteTokens, bound)
 		usage.WebSearches, usage.FileSearches = min(usage.WebSearches, bound), min(usage.FileSearches, bound)
-		usageCost := min(batchCost(aiCallCostMillicents(integration, usage)), api.MaxOutboundAICostMillicents)
+		usageCost := min(batchCost(total.cost.roundedUp()), api.MaxOutboundAICostMillicents)
 		record := AIUsageRecord{IntegrationID: batch.IntegrationID, Caller: batch.Caller, Outcome: AIUsageOutcomeKnown,
 			Usage: usage, CostMillicents: usageCost, LeaseID: batchSettlementKey(batch.ID, model), PlatformTenantID: batch.PlatformTenantID}
 		if _, err := w.Usage.RecordAIUsageAlerts(ctx, record); err != nil {
@@ -615,12 +626,21 @@ func batchSettlementKey(batchID, model string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, sum[:]).String()
 }
 
-// batchResultReader totals a results file's usage by model as it streams.
+// aiBatchTotal is one model's usage in a batch and its list-price cost,
+// summed over requests priced one by one: a long-context tier applies to one
+// request's prompt, never to the batch's total.
+type aiBatchTotal struct {
+	usage AIUsage
+	cost  aiExactCost
+}
+
+// batchResultReader totals a results file's usage and cost by model as it
+// streams.
 type batchResultReader struct {
-	provider string
-	totals   map[string]AIUsage
-	line     []byte
-	skip     bool
+	integration Integration
+	totals      map[string]aiBatchTotal
+	line        []byte
+	skip        bool
 }
 
 func (r *batchResultReader) Write(p []byte) (int, error) {
@@ -679,7 +699,9 @@ func (r *batchResultReader) endLine() {
 	if !usage.Known || usage.Model == "" {
 		return
 	}
-	total := r.totals[usage.Model]
+	sum := r.totals[usage.Model]
+	sum.cost = sum.cost.plus(aiCallExactCost(r.integration, usage))
+	total := &sum.usage
 	total.Model, total.Known = usage.Model, true
 	total.InputTokens += usage.InputTokens
 	total.CachedInputTokens += usage.CachedInputTokens
@@ -688,7 +710,7 @@ func (r *batchResultReader) endLine() {
 	// ADR-1433: a batch request's web and file searches.
 	total.WebSearches += usage.WebSearches
 	total.FileSearches += usage.FileSearches
-	r.totals[usage.Model] = total
+	r.totals[usage.Model] = sum
 }
 
 func (r *batchResultReader) finish() {

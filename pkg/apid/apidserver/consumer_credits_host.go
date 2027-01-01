@@ -46,7 +46,8 @@ func (h consumerCreditsHost) QuoteTenantMonthUsage(ctx context.Context, accountI
 
 // quoteTenantMonthUsage is a tenant's usage charge for the month to date:
 // what finalized revisions billed plus the unbilled usage priced now, less
-// monthly fees, which spend caps do not count (ADR-20261019100331).
+// monthly fees, which spend caps do not count (ADR-20261019100331). Agent runs
+// billed in USD beside usage in another currency are left out of it.
 func (s *server) quoteTenantMonthUsage(ctx context.Context, accountID, tenantID string, now time.Time) (string, int64, error) {
 	statements, ok := s.store.(state.PlatformTenantStatementStore)
 	if !ok {
@@ -58,10 +59,25 @@ func (s *server) quoteTenantMonthUsage(ctx context.Context, accountID, tenantID 
 	if err != nil {
 		return "", 0, err
 	}
-	currency, usage := "", int64(0)
+	main, last, usage := "", "", map[string]int64{}
+	add := func(currency string, amount int64, lines []state.PlatformTenantStatementLine, fees []state.APIConsumerStatementFee) {
+		if currency == "" {
+			return
+		}
+		last, usage[currency] = currency, usage[currency]+amount-feeTotal(fees)
+		if other := billing.TenantUsageCurrency(currency, lines, fees); other != "" {
+			main = other
+		}
+	}
+	total := func() (string, int64, error) {
+		if main == "" {
+			main = last
+		}
+		return main, usage[main], nil
+	}
 	for _, revision := range revisions {
 		if revision.Status == state.APIConsumerUsageStatementFinalized && revision.PeriodStart.Equal(start) && revision.PeriodEnd.Equal(end) {
-			currency, usage = revision.Currency, usage+revision.AmountMillicents-feeTotal(revision.Fees)
+			add(revision.Currency, revision.AmountMillicents, revision.Lines, revision.Fees)
 		}
 	}
 	plan, err := statements.PlanPlatformTenantStatement(ctx, accountID, tenantID, start, end)
@@ -74,15 +90,13 @@ func (s *server) quoteTenantMonthUsage(ctx context.Context, accountID, tenantID 
 	}
 	input, err := s.quotePlatformTenantStatement(ctx, accountID, tenantID, start, end, revision, prior, plan, true)
 	if errors.Is(err, billing.ErrNoNewTenantUsage) {
-		return currency, usage, nil
+		return total()
 	}
 	if err != nil {
 		return "", 0, err
 	}
-	if input.Currency != "" {
-		currency = input.Currency
-	}
-	return currency, usage + input.AmountMillicents - feeTotal(input.Fees), nil
+	add(input.Currency, input.AmountMillicents, input.Lines, input.Fees)
+	return total()
 }
 
 func feeTotal(fees []state.APIConsumerStatementFee) int64 {

@@ -182,6 +182,10 @@ func (s *PgStore) StorageObjectReferenced(ctx context.Context, key string) (bool
 		if retained, err := s.OperationJobImageRetained(ctx, base); retained || err != nil {
 			return true, class, err
 		}
+		if storagekey.IsSharedImageLayer(base) {
+			inUse, err := sharedImageLayerInUse(ctx, s.pool, base)
+			return inUse || err != nil, class, err
+		}
 		if !storagekey.IsJobLayer(base) {
 			return false, class, nil
 		}

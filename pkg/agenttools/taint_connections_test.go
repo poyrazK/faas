@@ -34,7 +34,7 @@ func TestConnectionCallMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := connectionPolicy(true, tc.taintMode, tc.tool)
 			// A write named close is still a write: only sessions close.
-			mode, byTaint := CallMode(p, "billing__act", json.RawMessage(`{"action":"close"}`), tc.tainted)
+			mode, byTaint := callMode(p, "billing__act", json.RawMessage(`{"action":"close"}`), tc.tainted)
 			if mode != tc.mode || byTaint != tc.byTaint {
 				t.Errorf("CallMode = %s, %v", mode, byTaint)
 			}
@@ -45,7 +45,7 @@ func TestConnectionCallMode(t *testing.T) {
 	}
 	p := connectionPolicy(false, "", read)
 	p.Sensitive = []string{"billing__act"}
-	if mode, byTaint := CallMode(p, "billing__act", nil, true); mode != api.AgentCapabilityApprove || !byTaint {
+	if mode, byTaint := callMode(p, "billing__act", nil, true); mode != api.AgentCapabilityApprove || !byTaint {
 		t.Errorf("a read-only tool named sensitive: %s, %v", mode, byTaint)
 	}
 }

@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -19,6 +20,18 @@ func (s *SandboxJobSecretService) CommandEnv(ctx context.Context, account string
 	return s.commandEnv(ctx, account, input)
 }
 
+// JobCommandEnv exposes jobCommandEnv to sandboxes_test.
+var JobCommandEnv = jobCommandEnv
+
+// StageGitHubEvent exposes stageGitHubEvent to sandboxes_test.
+var StageGitHubEvent = stageGitHubEvent
+
+// RerunGitHubEvent exposes rerunGitHubEvent to sandboxes_test.
+var RerunGitHubEvent = rerunGitHubEvent
+
+// JobCacheDigest exposes jobCacheDigest to sandboxes_test.
+var JobCacheDigest = jobCacheDigest
+
 // SandboxJobSecretNamespace exposes sandboxJobSecretNamespace.
 var SandboxJobSecretNamespace = sandboxJobSecretNamespace
 
@@ -26,8 +39,9 @@ var SandboxJobSecretNamespace = sandboxJobSecretNamespace
 func CreatorKeyID(ctx context.Context) string { return creatorKeyID(ctx) }
 
 // CreateRunProblem exposes createRunProblem to sandboxes_test.
-func (h *Handler) CreateRunProblem(acct state.Account, err error) *api.Problem {
-	return h.createRunProblem(acct, err)
+func (h *Handler) CreateRunProblem(acct state.Account, sb agentstore.Sandbox, err error) *api.Problem {
+	limit, maxActive := runsActiveMax(acct, sb)
+	return h.createRunProblem(acct, limit, maxActive, err)
 }
 
 // ToolCallOverdue exposes toolCallOverdue to sandboxes_test.
@@ -35,3 +49,28 @@ var ToolCallOverdue = toolCallOverdue
 
 // AppendRunOutput exposes appendRunOutput to sandboxes_test.
 var AppendRunOutput = appendRunOutput
+
+// ToolRunDelay exposes toolRunDelay to sandboxes_test.
+func (h *Handler) ToolRunDelay(run *agentstore.SandboxToolRun, slow time.Duration) time.Duration {
+	return h.toolRunDelay(run, slow)
+}
+
+// VolumeReadsHeld is how many of apid's volume reads are held.
+func (h *Handler) VolumeReadsHeld() int { return len(h.volumeReads.slots) }
+
+const (
+	ToolSecretNoTools = toolSecretNoTools
+	ToolSecretScript  = toolSecretScript
+)
+
+// SweepNetworkPolicies makes one pass of the network policy sweep.
+func (h *Handler) SweepNetworkPolicies(ctx context.Context) {
+	h.sweepNetworkPolicies(ctx, h.Store.(NetworkPolicyStore))
+}
+
+// EffectiveEgress computes a session's rules on a named policy.
+func EffectiveEgress(account agentstore.SandboxEgressPolicy, p agentstore.NetworkPolicy, own agentstore.SandboxOwnEgress,
+	creds []api.SandboxCredentialView, proxied bool) (allow, deny, reportAllow, reportDeny []string) {
+	e := effectiveEgress(account, p, own, creds, proxied)
+	return e.allow, e.deny, e.reportAllow, e.reportDeny
+}

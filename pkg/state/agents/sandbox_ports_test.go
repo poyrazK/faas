@@ -16,21 +16,21 @@ func TestSandboxPorts(t *testing.T) {
 	_, s := agentdFixture(t)
 	ctx := context.Background()
 	sb := admitSandbox(t, s, agents.SandboxAdmission{})
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPrivate, 2, false); err != nil {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPrivate, nil, 2, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 8080, agents.SandboxPortPublic, 2, false); err != nil {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 8080, agents.SandboxPortPublic, nil, 2, false); err != nil {
 		t.Fatal(err)
 	}
 	var limit *agents.LimitError
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 9000, agents.SandboxPortPrivate, 2, false); !errors.As(err, &limit) || limit.Observed != 2 {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 9000, agents.SandboxPortPrivate, nil, 2, false); !errors.As(err, &limit) || limit.Observed != 2 {
 		t.Fatalf("a third port at max 2 = %v", err)
 	}
 	// Exposing an exposed port again at the limit changes its visibility.
-	if p, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, 2, false); err != nil || p.Visibility != agents.SandboxPortPublic {
+	if p, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, nil, 2, false); err != nil || p.Visibility != agents.SandboxPortPublic {
 		t.Fatalf("re-expose = %+v, %v", p, err)
 	}
-	if _, err := s.ExposeSandboxPort(ctx, other, sb.ID, 4000, agents.SandboxPortPrivate, 2, false); !errors.Is(err, agents.ErrNotFound) {
+	if _, err := s.ExposeSandboxPort(ctx, other, sb.ID, 4000, agents.SandboxPortPrivate, nil, 2, false); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("another account exposed a port: %v", err)
 	}
 	if ports, _ := s.SandboxPorts(ctx, other, sb.ID); len(ports) != 0 {
@@ -56,7 +56,7 @@ func TestSandboxPorts(t *testing.T) {
 	if _, err := s.CloseSandbox(ctx, account, sb.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 5000, agents.SandboxPortPrivate, 2, false); !errors.Is(err, agents.ErrSandboxNotLive) {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 5000, agents.SandboxPortPrivate, nil, 2, false); !errors.Is(err, agents.ErrSandboxNotLive) {
 		t.Fatalf("a closing session exposed a port: %v", err)
 	}
 	if _, err := s.PreviewRoute(ctx, "not-a-uuid"); !errors.Is(err, agents.ErrNotFound) {
@@ -72,16 +72,16 @@ func TestLivePortTakesNoExposedPort(t *testing.T) {
 	_, s := agentdFixture(t)
 	ctx := context.Background()
 	sb := admitSandbox(t, s, agents.SandboxAdmission{Browser: true, NetworkMode: "web"})
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, api.SandboxBrowserLivePort, agents.SandboxPortPrivate, 2, false); err != nil {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, api.SandboxBrowserLivePort, agents.SandboxPortPrivate, nil, 2, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, port := range []int{3000, 3001} {
-		if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, port, agents.SandboxPortPrivate, 2, false); err != nil {
+		if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, port, agents.SandboxPortPrivate, nil, 2, false); err != nil {
 			t.Fatalf("port %d beside the live port at max 2: %v", port, err)
 		}
 	}
 	var limit *agents.LimitError
-	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3002, agents.SandboxPortPrivate, 2, false); !errors.As(err, &limit) || limit.Observed != 2 {
+	if _, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3002, agents.SandboxPortPrivate, nil, 2, false); !errors.As(err, &limit) || limit.Observed != 2 {
 		t.Fatalf("a third app port at max 2 = %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestSandboxRoutesAndQuotaIgnoreLegacyPublicControls(t *testing.T) {
 				}
 			}
 			// A running session at its apparent TCP quota can still allocate the reclaimed slot.
-			if port, err := s.ExposeSandboxTCPPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, 4, 2); err != nil || port.TCPPublicPort == 0 {
+			if port, err := s.ExposeSandboxTCPPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, nil, 4, 2); err != nil || port.TCPPublicPort == 0 {
 				t.Fatalf("allocate after reclaim = %+v, %v", port, err)
 			}
 			var reclaimed bool
@@ -157,5 +157,68 @@ func TestSandboxRoutesAndQuotaIgnoreLegacyPublicControls(t *testing.T) {
 				t.Fatalf("control port allocation reclaimed = %t, %v", reclaimed, err)
 			}
 		})
+	}
+}
+
+// adr: 20261224140700 §2 — a port keeps its allowlist when it is exposed
+// again without one, an empty list clears it, and the gateways' route names
+// only the restricted ports.
+func TestSandboxPortAllowedIPs(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Ports: []agents.SandboxPort{
+		{Port: 3000, Visibility: agents.SandboxPortPrivate, AllowedIPs: []string{"203.0.113.0/24", "2001:db8::/32"}},
+		{Port: 8080, Visibility: agents.SandboxPortPrivate}}})
+	p, err := s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, nil, 5, false)
+	if err != nil || len(p.AllowedIPs) != 2 {
+		t.Fatalf("exposed again = %+v, %v; want its list kept", p, err)
+	}
+	if p, err = s.ExposeSandboxTCPPort(ctx, account, sb.ID, 5432, agents.SandboxPortPrivate, &[]string{"198.51.100.7/32"}, 5, 2); err != nil ||
+		len(p.AllowedIPs) != 1 || p.TCPPublicPort == 0 {
+		t.Fatalf("TCP port = %+v, %v", p, err)
+	}
+	route, err := s.PreviewRoute(ctx, sb.ID)
+	if err != nil || route.AllowedIPs.Account != nil || len(route.AllowedIPs.Ports) != 2 || len(route.AllowedIPs.Ports[3000]) != 2 ||
+		len(route.AllowedIPs.Ports[5432]) != 1 || route.AllowedIPs.Ports[5432][0].String() != "198.51.100.7/32" {
+		t.Fatalf("route allowlists = %+v, %v", route.AllowedIPs, err)
+	}
+	if p, err = s.ExposeSandboxPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, &[]string{}, 5, false); err != nil || len(p.AllowedIPs) != 0 {
+		t.Fatalf("cleared = %+v, %v", p, err)
+	}
+	ports, err := s.SandboxPorts(ctx, account, sb.ID)
+	if err != nil || len(ports) != 3 || len(ports[0].AllowedIPs) != 0 || len(ports[1].AllowedIPs) != 1 {
+		t.Fatalf("ports = %+v, %v", ports, err)
+	}
+}
+
+// adr: 20261224140700 §2 — the account's list reaches live sessions' routes
+// at once, only that account's, and an empty one clears it.
+func TestSandboxPreviewPolicy(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{})
+	if got, err := s.SandboxPreviewPolicy(ctx, account); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("no policy = %v, %v", got, err)
+	}
+	if got, err := s.PutSandboxPreviewPolicy(ctx, other, []string{"192.0.2.0/24"}); err != nil || len(got) != 1 {
+		t.Fatalf("another account's put = %v, %v", got, err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || route.AllowedIPs.Account != nil {
+		t.Fatalf("route took another account's list: %+v, %v", route.AllowedIPs, err)
+	}
+	if _, err := s.PutSandboxPreviewPolicy(ctx, account, []string{"203.0.113.0/24"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SandboxPreviewPolicy(ctx, account); err != nil || len(got) != 1 || got[0] != "203.0.113.0/24" {
+		t.Fatalf("policy = %v, %v", got, err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || len(route.AllowedIPs.Account) != 1 {
+		t.Fatalf("route = %+v, %v", route.AllowedIPs, err)
+	}
+	if _, err := s.PutSandboxPreviewPolicy(ctx, account, nil); err != nil {
+		t.Fatal(err)
+	}
+	if route, err := s.PreviewRoute(ctx, sb.ID); err != nil || route.AllowedIPs.Account != nil {
+		t.Fatalf("route after clear = %+v, %v", route.AllowedIPs, err)
 	}
 }

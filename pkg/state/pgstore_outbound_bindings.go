@@ -153,7 +153,7 @@ func (s *PgStore) ListOutboundIntegrationOffers(ctx context.Context, accountID s
 		       integration.allowed_methods, integration.allowed_path_prefixes, integration.enabled,
 		       integration.runs_enabled,
 		       integration.credential_source,
-		       (integration.credential_source = 'operator_env' OR credential.integration_id IS NOT NULL),
+		       (integration.credential_source IN ('operator_env', 'gregale') OR credential.integration_id IS NOT NULL),
 		       integration.owner_kind, integration.daily_request_limit, account.plan,
 		       integration.rate_per_second, integration.burst, integration.max_in_flight, integration.request_timeout_ms,
 		       integration.max_retries, integration.response_cache_ttl_seconds,
@@ -258,7 +258,7 @@ func (s *PgStore) ListOutboundAppBindings(ctx context.Context, accountID, appID 
 		       (integration.enabled AND integration.provider_auth_mode = 'managed'
 		        AND cardinality(integration.allowed_methods) > 0
 		        AND cardinality(integration.allowed_path_prefixes) > 0), integration.runs_enabled, integration.credential_source,
-		       (integration.credential_source = 'operator_env' OR credential.integration_id IS NOT NULL),
+		       (integration.credential_source IN ('operator_env', 'gregale') OR credential.integration_id IS NOT NULL),
 		       binding.created_at, binding.allowed_methods, binding.allowed_path_prefixes,
 		       integration.owner_kind, integration.daily_request_limit, binding.daily_request_limit, account.plan,
 		       integration.rate_per_second, integration.burst, integration.max_in_flight, integration.request_timeout_ms,
@@ -330,6 +330,18 @@ func (s *PgStore) CreateOutboundIntegration(ctx context.Context, offer OutboundI
 	if active >= MaxCustomerOutboundIntegrations {
 		return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
 	}
+	// ADR-20261223163000 slice 3: a plan with only the agent allowance.
+	if limits, ok := api.OutboundAIAgentAllowanceForPlan(api.Plan(plan)); ok && offer.AIProvider != "" {
+		var ai int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM outbound_integrations
+			 WHERE account_id = $1 AND owner_kind = 'customer' AND enabled AND ai_provider IS NOT NULL`, accountID).Scan(&ai); err != nil {
+			return OutboundIntegrationOffer{}, mapErr(err)
+		}
+		if ai >= limits.OutboundAIAgentIntegrationsMax {
+			return OutboundIntegrationOffer{}, ErrOutboundIntegrationLimit
+		}
+	}
 	zeroTokenHash := make([]byte, 32) // Managed integrations authenticate with workload identity.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO outbound_integrations
@@ -353,10 +365,14 @@ func (s *PgStore) CreateOutboundIntegration(ctx context.Context, offer OutboundI
 	return offer, nil
 }
 
+// DeleteOutboundIntegration removes a customer integration. The one for
+// Gregale-supplied models stays: a call still running when it went could not
+// be charged. Unbinding it from an app ends that app's access.
 func (s *PgStore) DeleteOutboundIntegration(ctx context.Context, accountID, integrationID string) error {
 	command, err := s.pool.Exec(ctx, `
 		DELETE FROM outbound_integrations
-		 WHERE account_id = $1 AND id = $2 AND owner_kind = 'customer'`,
+		 WHERE account_id = $1 AND id = $2 AND owner_kind = 'customer'
+		   AND credential_source <> 'gregale'`,
 		mustPgUUID(accountID), mustPgUUID(integrationID))
 	if err != nil {
 		return mapErr(err)
@@ -437,20 +453,25 @@ func (s *PgStore) GetOutboundIntegrationUsage(ctx context.Context, accountID, in
 	var usage OutboundIntegrationUsage
 	var dailyRequestLimit int64
 	var plan string
+	var onAllowance bool
+	var allowanceCount int64
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(integration.daily_request_limit, 0),
 		       CASE WHEN admission.daily_usage_date = (now() AT TIME ZONE 'UTC')::date
 		            THEN admission.daily_request_count ELSE 0 END,
 		       to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD'),
 		       ((date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC'),
-		       account.plan
+		       account.plan, integration.owner_kind = 'customer' AND integration.ai_provider IS NOT NULL,
+		       COALESCE(allowance.request_count, 0)
 		  FROM outbound_integrations integration
 		  JOIN accounts account ON account.id = integration.account_id
 		  LEFT JOIN outbound_admission_state admission ON admission.integration_id = integration.id
+		  LEFT JOIN outbound_ai_agent_allowance_usage allowance
+		    ON allowance.account_id = account.id AND allowance.usage_date = (now() AT TIME ZONE 'UTC')::date
 		 WHERE integration.account_id = $1 AND integration.id = $2
 		   AND integration.provider_auth_mode = 'managed'`,
 		mustPgUUID(accountID), mustPgUUID(integrationID)).
-		Scan(&dailyRequestLimit, &usage.DailyRequestCount, &usage.UsageDate, &usage.ResetsAt, &plan)
+		Scan(&dailyRequestLimit, &usage.DailyRequestCount, &usage.UsageDate, &usage.ResetsAt, &plan, &onAllowance, &allowanceCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OutboundIntegrationUsage{}, ErrNotFound
 	}
@@ -458,6 +479,9 @@ func (s *PgStore) GetOutboundIntegrationUsage(ctx context.Context, accountID, in
 		return OutboundIntegrationUsage{}, mapErr(err)
 	}
 	usage.DailyRequestLimit = effectiveOutboundDailyRequestLimit(pgtype.Int8{Int64: dailyRequestLimit, Valid: dailyRequestLimit > 0}, plan)
+	if onAllowance {
+		usage.DailyRequestCount, usage.DailyRequestLimit = outboundAIAgentUsage(api.Plan(plan), usage.DailyRequestCount, usage.DailyRequestLimit, allowanceCount)
+	}
 	return usage, nil
 }
 
@@ -481,7 +505,7 @@ func (s *PgStore) BindOutboundIntegration(ctx context.Context, accountID, appID,
 		SELECT integration.id, integration.account_id, binding.app_id, integration.name,
 		       integration.origin, integration.allowed_methods, integration.allowed_path_prefixes,
 		       integration.enabled, integration.runs_enabled, integration.credential_source,
-		       (integration.credential_source = 'operator_env' OR credential.integration_id IS NOT NULL),
+		       (integration.credential_source IN ('operator_env', 'gregale') OR credential.integration_id IS NOT NULL),
 		       binding.created_at, binding.allowed_methods, binding.allowed_path_prefixes,
 		       integration.owner_kind, integration.daily_request_limit, binding.daily_request_limit, account.plan,
 		       integration.rate_per_second, integration.burst, integration.max_in_flight, integration.request_timeout_ms,
@@ -594,24 +618,29 @@ func (s *PgStore) GetOutboundBindingUsage(ctx context.Context, accountID, appID,
 	var usage OutboundBindingUsage
 	var dailyRequestLimit int64
 	var plan string
+	var onAllowance bool
+	var allowanceCount int64
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(binding.daily_request_limit, 0),
 		       CASE WHEN counter.daily_usage_date = (now() AT TIME ZONE 'UTC')::date
 		            THEN counter.daily_request_count ELSE 0 END,
 		       to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD'),
 		       ((date_trunc('day', now() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC'),
-		       account.plan
+		       account.plan, integration.owner_kind = 'customer' AND integration.ai_provider IS NOT NULL,
+		       COALESCE(allowance.request_count, 0)
 		  FROM outbound_app_bindings binding
 		  JOIN outbound_integrations integration ON integration.id = binding.integration_id
 		  JOIN accounts account ON account.id = binding.account_id
 		  JOIN apps app ON app.id = binding.app_id
 		  LEFT JOIN outbound_app_binding_usage counter
 		    ON counter.integration_id = binding.integration_id AND counter.app_id = binding.app_id
+		  LEFT JOIN outbound_ai_agent_allowance_usage allowance
+		    ON allowance.account_id = account.id AND allowance.usage_date = (now() AT TIME ZONE 'UTC')::date
 		 WHERE binding.account_id = $1 AND binding.app_id = $2 AND binding.integration_id = $3
 		   AND integration.account_id = $1 AND integration.provider_auth_mode = 'managed'
 		   AND app.account_id = $1 AND app.status <> 'deleted'`,
 		mustPgUUID(accountID), mustPgUUID(appID), mustPgUUID(integrationID)).
-		Scan(&dailyRequestLimit, &usage.DailyRequestCount, &usage.UsageDate, &usage.ResetsAt, &plan)
+		Scan(&dailyRequestLimit, &usage.DailyRequestCount, &usage.UsageDate, &usage.ResetsAt, &plan, &onAllowance, &allowanceCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OutboundBindingUsage{}, ErrNotFound
 	}
@@ -619,6 +648,9 @@ func (s *PgStore) GetOutboundBindingUsage(ctx context.Context, accountID, appID,
 		return OutboundBindingUsage{}, mapErr(err)
 	}
 	usage.DailyRequestLimit = effectiveOutboundDailyRequestLimit(pgtype.Int8{Int64: dailyRequestLimit, Valid: dailyRequestLimit > 0}, plan)
+	if onAllowance {
+		usage.DailyRequestCount, usage.DailyRequestLimit = outboundAIAgentUsage(api.Plan(plan), usage.DailyRequestCount, usage.DailyRequestLimit, allowanceCount)
+	}
 	return usage, nil
 }
 

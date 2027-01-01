@@ -205,7 +205,18 @@ func (s *stubVmmdClient) StreamDatabaseArchiveImport(context.Context, ...grpc.Ca
 	return nil, status.Error(codes.Unimplemented, "database RPCs are not used by gateway tests")
 }
 
+func (s *stubVmmdClient) WriteSandboxVolumeFiles(context.Context, *vmmdpb.WriteSandboxVolumeFilesRequest, ...grpc.CallOption) (*vmmdpb.WriteSandboxVolumeFilesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
+func (s *stubVmmdClient) CopySandboxCapture(context.Context, *vmmdpb.CopySandboxCaptureRequest, ...grpc.CallOption) (*vmmdpb.CopySandboxCaptureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+
 func (s *stubVmmdClient) DeleteSandboxVolume(context.Context, *vmmdpb.DeleteSandboxVolumeRequest, ...grpc.CallOption) (*vmmdpb.DeleteSandboxVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
+}
+func (s *stubVmmdClient) SandboxVolumeRoom(context.Context, *vmmdpb.SandboxVolumeRoomRequest, ...grpc.CallOption) (*vmmdpb.SandboxVolumeRoomResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "sandbox RPCs are not used by gateway tests")
 }
 

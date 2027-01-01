@@ -2,6 +2,7 @@
 package secretsync
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,9 @@ import (
 
 // maxBodyBytes caps a request body: a token, a source and at most 200 keys.
 const maxBodyBytes = 64 << 10
+
+// confirmFor bounds checking a saved sync's environment, and removing it.
+const confirmFor = 10 * time.Second
 
 // Service serves /v1/secret-syncs for the authenticated account.
 type Service struct {
@@ -58,6 +62,10 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	created, prob := s.save(r, *sync, req.Token)
 	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := s.confirmScope(r, req.Target, created); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -109,6 +117,53 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	return &state.SecretSync{AccountID: owner, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
 		RestartOnChange: req.RestartOnChange, IntervalSeconds: api.SecretSyncIntervalDefaultSeconds, CreatedBy: secretgroups.ActorID(r, acct)}, nil
+}
+
+// confirmScope removes a sync saved just after its project's first production
+// release started: it would write default, which no deployment reads any more
+// (ADR-20261223170000). The start moves a sync that was saved before it. A sync
+// whose scope cannot be confirmed is removed too, so the create can be retried.
+func (s Service) confirmScope(r *http.Request, target api.SecretSyncTarget, created state.SecretSync) *api.Problem {
+	if created.TargetKind != state.SecretSyncTargetApp {
+		return nil
+	}
+	// A caller that hung up must not leave the sync behind.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), confirmFor)
+	defer cancel()
+	kept, err := s.scopeStands(ctx, target, created)
+	if kept {
+		return nil
+	}
+	if deleteErr := s.Host.Store().DeleteSecretSync(ctx, created.AccountID, created.ID); deleteErr != nil && !errors.Is(deleteErr, state.ErrNotFound) {
+		return api.ErrCapacity("the sync " + created.ID + " was saved, but its environment could not be confirmed; do not create it again, check it with gregale env sync get " + created.ID)
+	}
+	s.Host.Audit(ctx, "secret.sync.deleted", &created.AccountID, map[string]any{"sync_id": created.ID, "source": created.SourceRef, "target": created.Target()})
+	if err != nil {
+		return api.ErrCapacity("the sync's environment could not be confirmed, so it was not kept; create it again")
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Production release started",
+		"the project's first production release started while the sync was saved, so it was not kept; create it again")
+}
+
+// scopeStands reports whether the saved sync writes the scope its request
+// means now, also when a release start moved it there.
+func (s Service) scopeStands(ctx context.Context, target api.SecretSyncTarget, created state.SecretSync) (bool, error) {
+	app, err := s.Host.Store().AppByID(ctx, created.AppID)
+	if err != nil {
+		return false, fmt.Errorf("read the sync's app: %w", err)
+	}
+	scope, prob := s.Host.AppScope(ctx, app, target.Scope)
+	if prob != nil {
+		return false, errors.New(prob.Detail)
+	}
+	if scope == created.Scope {
+		return true, nil
+	}
+	current, err := s.Host.Store().GetSecretSync(ctx, created.AccountID, created.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the saved sync: %w", err)
+	}
+	return current.Scope == scope, nil
 }
 
 // orgOwnedApp refuses a personal-route sync of an app an organization owns

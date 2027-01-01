@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -59,7 +60,8 @@ func wafBlockUpdate(row state.EdgeRule) (api.UpdateEdgeRuleRequest, *api.Problem
 	cur := row.Action.WAF
 	a := api.EdgeRuleWAFAction{Mode: api.EdgeWAFModeBlock, ParanoiaLevel: 1,
 		AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes,
-		ExcludeRuleIDs: append([]int(nil), cur.ExcludeRuleIDs...), GraphQLPaths: append([]string(nil), cur.GraphQLPaths...)}
+		ExcludeRuleIDs: append([]int(nil), cur.ExcludeRuleIDs...), GraphQLPaths: append([]string(nil), cur.GraphQLPaths...),
+		ExcludeFields: slices.Clone(cur.ExcludeFields)}
 	if prob := a.Validate(); prob != nil {
 		return api.UpdateEdgeRuleRequest{}, prob
 	}

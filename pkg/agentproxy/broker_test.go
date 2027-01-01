@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	req.Header.Set("X-Api-Key", testPlaceholder)
 	req.Header.Set("X-Other", testPlaceholder)
 	req.Header.Set("Cookie", "a="+testPlaceholder2)
-	n, used := b.rewrite(req, "api.example.com")
+	n, used := rewrite(req, b.credentialsFor("api.example.com"))
 	if n != 3 || len(used) == 0 {
 		t.Fatalf("swaps = %d, used = %d", n, len(used))
 	}
@@ -115,7 +116,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	// git over HTTPS: Basic x-access-token:<placeholder>.
 	req = httptest.NewRequest(http.MethodGet, "https://api.example.com/", nil)
 	req.SetBasicAuth("x-access-token", testPlaceholder)
-	if n, _ := b.rewrite(req, "api.example.com"); n != 1 {
+	if n, _ := rewrite(req, b.credentialsFor("api.example.com")); n != 1 {
 		t.Fatalf("basic swaps = %d", n)
 	}
 	if u, p, ok := req.BasicAuth(); !ok || u != "x-access-token" || p != testValue {
@@ -125,7 +126,7 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 	// Another host: nothing moves.
 	req = httptest.NewRequest(http.MethodGet, "https://evil.example.org/", nil)
 	req.Header.Set("Authorization", "Bearer "+testPlaceholder)
-	if n, _ := b.rewrite(req, "evil.example.org"); n != 0 || req.Header.Get("Authorization") != "Bearer "+testPlaceholder {
+	if n, _ := rewrite(req, b.credentialsFor("evil.example.org")); n != 0 || req.Header.Get("Authorization") != "Bearer "+testPlaceholder {
 		t.Errorf("another host swapped %d: %q", n, req.Header.Get("Authorization"))
 	}
 	// A *. host matches below its parent only.
@@ -136,9 +137,18 @@ func TestBrokerRewriteSwapsOnlyWhereTheCredentialAllows(t *testing.T) {
 
 // brokerHarness runs the proxy for one registered VM whose session brokers
 // testBrokerSpec, in front of an HTTPS upstream that answers what it saw.
-func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+func brokerHarness(t *testing.T, mutate ...func(*BrokerSpec)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
+	t.Helper()
+	return brokerHarnessWith(t, func(*Proxy) {}, mutate...)
+}
+
+// brokerHarnessWith is brokerHarness with a change to its proxy.
+func brokerHarnessWith(t *testing.T, tweak func(*Proxy), mutate ...func(*BrokerSpec)) (client func(trustSession, trustUpstream bool) *http.Client, logged func() []map[string]any) {
 	t.Helper()
 	spec := testBrokerSpec(t)
+	for _, m := range mutate {
+		m(&spec)
+	}
 	broker, err := NewBroker(spec, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +167,11 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 		w.Header().Set("X-Echo", r.Header.Get("Authorization"))
 		w.Header().Set("Trailer", "X-Echo-Trailer")
 		_ = json.NewEncoder(w).Encode(map[string]any{"host": r.Host, "auth": r.Header.Get("Authorization"),
-			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto})
+			"api_key": r.Header.Get("X-Api-Key"), "query": r.URL.RawQuery, "proto": r.Proto,
+			"path": r.URL.EscapedPath(), "fwd_sig": r.Header.Get(ForwardSignatureHeader), "fwd_id": r.Header.Get(ForwardIDHeader),
+			"fwd_time": r.Header.Get(ForwardTimestampHeader), "fwd_url": r.Header.Get(ForwardURLHeader), "fwd_auth": r.Header.Get("Gregale-Forward-Authorization"), "fwd_host": r.Header.Get(ForwardHostHeader),
+			"fwd_sandbox": r.Header.Get(ForwardSandboxHeader), "fwd_other": r.Header.Get("Gregale-Forward-Other"),
+			"fwd_underscore": strings.Join(slices.Concat(r.Header["Gregale_Forward_Sandbox_Id"], r.Header["Gregale_forward_sandbox_id"]), ",")})
 		// A trailer echoes it too, after the body.
 		w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 	}))
@@ -183,7 +197,11 @@ func brokerHarness(t *testing.T) (client func(trustSession, trustUpstream bool) 
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upAddr)
 		},
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.35")}, nil
+		},
 		PeekTimeout: 2 * time.Second, UpstreamRoots: upRoots, ConnLog: slog.New(slog.NewJSONHandler(logBuf, nil))}
+	tweak(p)
 	p.Configure(Caps{PerVM: 16, PerAccountDomain: 16, PerDomainFleet: 16})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -349,7 +367,7 @@ func TestScrubResponseCatchesEncodedForms(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/v1?key="+testPlaceholder, nil)
 	req.SetBasicAuth("x-access-token", testPlaceholder)
-	_, used := b.rewrite(req, "api.example.com")
+	_, used := rewrite(req, b.credentialsFor("api.example.com"))
 	h := http.Header{}
 	h.Set("Location", "https://api.example.com/v1/?"+req.URL.RawQuery)
 	h.Set("X-Path", "/keys/"+url.PathEscape("ab/cd+ef=="))
@@ -451,7 +469,7 @@ func TestBrokerLeafCacheIsBounded(t *testing.T) {
 func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	now := time.Now()
 	reg := testRegistry(&now)
-	srv := httptest.NewServer(Handler(reg))
+	srv := httptest.NewServer(Handler(reg, nil))
 	defer srv.Close()
 	spec := testBrokerSpec(t)
 	body, _ := json.Marshal(RegistrationRequest{AccountID: "acct", SandboxID: "sb-1", Broker: &spec})
@@ -472,7 +490,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("a bad broker = %d %s", rec.Code, rec.Body)
 	}
@@ -480,7 +498,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	var got RegistrationResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Brokered != 2 {
 		t.Fatalf("register = %d %s", rec.Code, rec.Body)
@@ -507,8 +525,32 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := testBrokerSpec(t)
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}); !errors.Is(err, ErrBrokerIgnored) {
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}, false); !errors.Is(err, ErrBrokerIgnored) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The client and the gateway's own API agree on a set with the request rules
+// marker: the gateway does not count it as a credential.
+func TestClientRegistersRequestRules(t *testing.T) {
+	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
+	h := Handler(reg, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "10.78.8.1:40000"
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, vm := testBrokerSpec(t), netip.MustParseAddr("10.78.8.2")
+	hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(&spec)
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}, false); err != nil {
+		t.Fatalf("a session with request rules did not register: %v", err)
+	}
+	if got, ok := reg.Lookup(vm); !ok || got.Broker == nil || !got.Broker.Guards("api.example.com") {
+		t.Fatalf("registration = %+v, %v", got, ok)
 	}
 }
 

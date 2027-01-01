@@ -6,7 +6,11 @@ import { SandboxError, SandboxNotFoundError, TimeoutError, VolumeVersionBehindEr
 
 /** A session as the API shows it. */
 export type SandboxView = {
+  mcp?: { url?: string };
   id: string;
+  name?: string;
+  /** A get_or_create answered with a session that was already open. */
+  reused?: boolean;
   state: 'queued' | 'starting' | 'ready' | 'frozen' | 'pausing' | 'paused' | 'resuming' | 'closed' | 'expired' | 'failed';
   /** ephemeral or persistent (ADR-20261122132055). */
   kind?: 'ephemeral' | 'persistent';
@@ -29,14 +33,15 @@ export type SandboxView = {
   paused_at?: string;
   durability?: 'node' | 'remote';
   forked_from?: string;
+  checkpoint_id?: string;
   stored_bytes?: number;
 };
 
 // A paused persistent session is live: it resumes (ADR-20261122132055).
-const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'paused', 'resuming']);
+export const LIVE = new Set(['queued', 'starting', 'ready', 'frozen', 'pausing', 'paused', 'resuming']);
 /** The states of a persistent session that has no running VM. */
 export const PAUSED = new Set(['pausing', 'paused', 'resuming']);
-const PLACED = new Set(['ready', 'frozen']);
+export const PLACED = new Set(['ready', 'frozen']);
 // A call's token works in these: a paused session's token names no VM, and
 // the data plane resumes the session on the call (ADR-20261122132055).
 const CALLABLE = new Set([...PLACED, ...PAUSED]);
@@ -110,6 +115,11 @@ export class Connection {
       await sleep(delay);
       delay = Math.min(delay * 2, 2_000);
     }
+  }
+
+  /** A token the data plane takes, for a call that names this session in its body. */
+  async token(): Promise<string> {
+    return this.#token_();
   }
 
   async #token_(): Promise<string> {

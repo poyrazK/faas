@@ -206,7 +206,7 @@ source.
 
 **Charge for it.** Signed-in callers can become your customers on a free
 plan the first time they call, and move to a paid plan later; see
-[MCP callers become customers](api-monetization.md#mcp-callers-become-customers).
+[Sell an MCP server, step by step](api-monetization.md#sell-an-mcp-server-step-by-step).
 
 **Browser clients.** `allowed_origins` in `gregale-mcp.json` is empty, which
 rejects every request that carries a browser `Origin` header. Desktop and CLI

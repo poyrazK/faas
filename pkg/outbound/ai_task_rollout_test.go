@@ -25,7 +25,7 @@ import (
 
 func TestRolloutDark(t *testing.T) {
 	on := platformflags.Definition{Enabled: true, Default: true}
-	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on})}
+	h := &Handler{AIGatewayFlags: platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayModelComparisons: on, platformflags.AIGatewayDevCredentialsAndCI: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})}
 	if h.AIGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGatewayTaskCanaries) {
 		t.Fatal("rollout visible")
 	}
@@ -148,7 +148,7 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	task := uuid.NewString()
 	flags := h.AIGatewayFlags
-	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on})
+	h.AIGatewayFlags = platformflags.NewSet(map[string]platformflags.Definition{platformflags.AIGateway: on, platformflags.AIGatewayTaskOutcomes: on, platformflags.AIGatewayTaskCanaries: {}})
 	send("PUT", task, "", "", 404)
 	h.AIGatewayFlags = flags
 	who.InstanceID = uuid.NewString()
@@ -194,6 +194,27 @@ func TestRolloutJourney(t *testing.T) {
 	if review.QualityCost != nil || review.FallbackAnalysis != nil {
 		t.Fatal("comparison calculated without opt-in")
 	}
+	// Gateways that died during a few calls: up to 2% of an arm is left out,
+	// and still charged; any other unknown spend blocks the promotion.
+	const some = ` WHERE id IN (SELECT c.id FROM outbound_ai_rollout_calls c JOIN outbound_ai_rollout_tasks t USING(rollout_id,task_id)
+ WHERE c.rollout_id=$1 AND t.arm='control' ORDER BY c.id LIMIT $2)`
+	for _, tc := range []struct {
+		status, calls, lost, compared int
+		blocked                       bool
+	}{{-1, 2, 2, 98, false}, {-1, 3, 3, 100, true}, {599, 1, 0, 100, true}} {
+		exec(`UPDATE outbound_ai_rollout_calls SET status=$3`+some, r.ID, tc.calls, tc.status)
+		v, err := store.Review(ctx, k)
+		if err != nil || v.LostControl != tc.lost || v.LostCandidate != 0 || v.Report.Control.Tasks != tc.compared ||
+			slices.Contains(v.Report.Recommendation.Reasons, "incomplete_spend") != tc.blocked ||
+			(v.Report.Recommendation.Action == "suggest_candidate") == tc.blocked {
+			t.Errorf("%d calls closed as %d: lost %d, compared %d, %+v, %v", tc.calls, tc.status, v.LostControl, v.Report.Control.Tasks, v.Report.Recommendation, err)
+		}
+		if i := slices.IndexFunc(v.Targets, func(s aitasks.Served) bool { return s.Arm == "control" }); i < 0 || v.Targets[i].Calls != 100 {
+			t.Errorf("a lost call left the targets: %+v", v.Targets)
+		}
+		exec(`UPDATE outbound_ai_rollout_calls SET status=200`+some, r.ID, tc.calls)
+	}
+	testRefusedCallsCostNothing(t, store, k, exec)
 	k.FallbackAnalysis = true
 	inspected, err := store.Review(ctx, k)
 	if err != nil || inspected.FallbackAnalysis == nil || inspected.QualityCost != nil || inspected.Rollout.Revision != review.Rollout.Revision || inspected.Report.Recommendation.Action != review.Report.Recommendation.Action {
@@ -307,6 +328,33 @@ func TestRolloutJourney(t *testing.T) {
 	send("POST", uuid.NewString(), "/call", `{"variables":{"question":"hello"}}`, 409)
 	exec(`UPDATE outbound_ai_routes SET strategy='ordered' WHERE id=$1`, cfg.Candidate)
 	r = launched
+	// A call refused after its admission, or that never reached the provider,
+	// keeps its own status: nothing is left to settle.
+	unserved := func(code int) {
+		t.Helper()
+		id := uuid.NewString()
+		exec(`INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,'control',gen_random_uuid()::text)`, r.ID, id)
+		sent := attempts.Load()
+		send("POST", id, "/call", `{"variables":{"question":"hello"}}`, code)
+		var status int
+		if err := pool.QueryRow(ctx, `SELECT status FROM outbound_ai_rollout_calls WHERE rollout_id=$1 AND task_id=$2`, r.ID, id).Scan(&status); err != nil || status != code {
+			t.Errorf("a call answered with %d was recorded as %d, %v", code, status, err)
+		}
+		receipt, err := store.Receipt(ctx, k, id)
+		if err != nil || receipt.Uncertain || receipt.Calls != 1 || receipt.Spend != 0 || attempts.Load() != sent {
+			t.Errorf("receipt %+v, %d provider calls, %v", receipt, attempts.Load()-sent, err)
+		}
+	}
+	provider.Close()
+	unserved(http.StatusBadGateway)
+	var changed time.Time
+	if err := pool.QueryRow(ctx, `SELECT updated_at FROM outbound_integrations WHERE id=$1`, integration).Scan(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Backend.(ProviderCooldownBackend).RecordProviderCooldown(ctx, integration, changed.UnixNano(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	unserved(http.StatusTooManyRequests)
 	for range 3 {
 		id := uuid.NewString()
 		exec(`INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,'candidate',gen_random_uuid()::text)`, r.ID, id)
@@ -383,6 +431,38 @@ func TestRolloutJourney(t *testing.T) {
 		t.Fatal("stale receipt", err)
 	}
 	testFallbackSettlements(t, store, k, integration, exec)
+}
+
+// testRefusedCallsCostNothing adds refused calls to a finished cohort whose
+// review suggests the candidate, and removes them again.
+func testRefusedCallsCostNothing(t *testing.T, store *aitasks.Store, k aitasks.Scope, exec func(string, ...any)) {
+	t.Helper()
+	task, call := uuid.NewString(), uuid.NewString()
+	for name, tc := range map[string]struct {
+		retried, completed bool
+		status             int
+		blocked            bool
+	}{
+		"refused, then served":         {retried: true, completed: true, status: 429},
+		"refused and failed":           {status: 429},
+		"refused and completed anyway": {completed: true, status: 429, blocked: true},
+		"served, but nothing settled":  {status: 599, blocked: true},
+		"served, then nothing settled": {retried: true, completed: true, status: 599, blocked: true},
+	} {
+		exec(`INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id,event_id,completed,quality_passed,reported_at)
+ VALUES($1,$2,'control',gen_random_uuid()::text,gen_random_uuid(),$3::boolean,CASE WHEN $3::boolean THEN true END,clock_timestamp())`, k.ID, task, tc.completed)
+		exec(`INSERT INTO outbound_ai_rollout_calls(id,rollout_id,task_id,status,finished_at) VALUES($1,$2,$3,$4,now())`, call, k.ID, task, tc.status)
+		if tc.retried {
+			exec(`WITH c AS (INSERT INTO outbound_ai_rollout_calls(id,rollout_id,task_id,status,finished_at) VALUES(gen_random_uuid(),$1,$2,200,now()) RETURNING id)
+ INSERT INTO outbound_ai_rollout_charges SELECT gen_random_uuid(),c.id,1,b.integration_id,'test',100,1,false,false FROM c, (SELECT integration_id FROM outbound_ai_rollout_charges LIMIT 1) b`, k.ID, task)
+		}
+		v, err := store.Review(t.Context(), k)
+		if err != nil || v.Report.Control.Tasks != 101 || slices.Contains(v.Report.Recommendation.Reasons, "incomplete_spend") != tc.blocked ||
+			(v.Report.Recommendation.Action == "suggest_candidate") == tc.blocked {
+			t.Errorf("%s: %+v, control %+v, %v", name, v.Report.Recommendation, v.Report.Control, err)
+		}
+		exec(`DELETE FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task)
+	}
 }
 
 // Each case breaks one condition, checks that the refusal names it and

@@ -21,6 +21,7 @@ faas_vmmd_internal_egress_hosts: []
 # ADR-989 app outbound relay. The manifest sets the split-box target to
 # tcp://outboundd.faas:8096; single-box hosts may set
 # unix:///run/faas/outboundd-relay.sock to match outboundd's relay_listen.
+# Several targets, separated by commas, are tried in order.
 faas_vmmd_outbound_relay_target: ""
 vmmd_outbound_client_tls_cert_path: /etc/faas/tls/vmmd/outboundd-client.crt
 vmmd_outbound_client_tls_key_path: /etc/faas/tls/vmmd/outboundd-client.key
@@ -104,6 +105,23 @@ vmmd_adopt_running_vms: false
 vmmd_adopt_admitted_runtimes: false
 vmmd_adopt_sandbox_sessions: false
 
+# vmmd_sandbox_volume_lazy_load starts a sandbox session before the volume
+# restored for it is downloaded, and loads each part as it is touched
+# (ADR-20261227150000). It needs a kernel of 6.14 or newer; vmmd restores
+# volumes whole on an older one.
+vmmd_sandbox_volume_lazy_load: false
+
+# vmmd_sandbox_mcp opens the outbound relay to sandbox sessions, for the MCP
+# servers they were created with (ADR-20261231093237). Turn it on for every
+# compute node before faas_sandbox_mcp, which admits such sessions; sessions
+# already running keep the port closed.
+vmmd_sandbox_mcp: false
+
+# vmmd_volume_read_cache_gb bounds the disk the named volume versions a node's
+# apps read may take (ADR-20261228093500). Empty is 200 GB; 0 boots no app with
+# volumes on the node. The cache always leaves a tenth of the disk free.
+vmmd_volume_read_cache_gb: ""
+
 # vmmd_flat_tenant_cgroups launches new tenant VMs directly under
 # faas-tenant.slice instead of their plan's sub-slice (ADR-20261109172421
 # step 6.5). Turn it on only once every compute node runs a vmmd that reads
@@ -146,6 +164,14 @@ faas_workload_identity_source_dir: ""
 faas_workload_identity_key_path: /etc/faas/secrets/workload-identity.key
 faas_workload_identity_kid_path: /etc/faas/secrets/workload-identity.kid
 faas_workload_identity_issuer: ""
+
+# ADR-20261226130000: the key that signs browser sessions' requests
+# (tasks/browser_signing.yml). The same controller-side directory goes to
+# control_plane_service and vmmd_service; empty keeps an operator-placed key.
+# An empty agent keeps the default, https://api.gregale.dev.
+faas_browser_signing_source_dir: ""
+faas_browser_signing_key_path: /etc/faas/secrets/browser-signing.key
+faas_browser_signing_agent: ""
 
 # ADR 20261029202403 amendment 1: the attach credential ring (interactive attach tokens vmmd checks; apid issues them with the same ring),
 # an operator-local file from `gregalectl credentials keygen`. Empty

@@ -2,9 +2,8 @@ name: ci
 
 # Mega tier: the complete suite. Pull requests and merges to main run the
 # light tier (ci-light.yml) instead; see its header for the split. The light
-# tier owns the 10 GB Actions cache budget; this tier only saves its lint
-# shard caches (cold lint exceeds its budget) and otherwise restores whatever
-# is warm. This workflow runs:
+# tier owns the 10 GB Actions cache budget; this tier saves nothing and
+# restores whatever is warm. This workflow runs:
 #   - nightly on main,
 #   - on workflow_dispatch for any branch,
 #   - from any workflow that calls it (workflow_call). It does not gate
@@ -144,6 +143,10 @@ jobs:
     uses: ./.github/workflows/durable-entity-developer-workflow.yml
     permissions:
       contents: read
+  durable-entity-go:
+    uses: ./.github/workflows/durable-entity-go.yml
+    permissions:
+      contents: read
   s3-multipart-integrity:
     uses: ./.github/workflows/s3-multipart-integrity.yml
     permissions:
@@ -193,7 +196,8 @@ jobs:
   go-lint:
     name: Go lint (shard ${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Runs without a cache; shard 4 took 44 minutes on 2026-12-21.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -237,15 +241,6 @@ jobs:
           python3 -m unittest discover -s scripts/ci -p lint_go_shard_test.py
       - name: lint every assigned package
         run: python3 scripts/ci/lint_go_shard.py --shard ${{ matrix.shard }} --shards 4 -- golangci-lint
-      - name: save lint shard cache
-        if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-            ~/.cache/golangci-lint
-          key: go-lint-shard-${{ matrix.shard }}-${{ runner.os }}-go${{ env.GO_VERSION }}-${{ hashFiles('go.sum') }}-${{ steps.cache-date.outputs.date }}
 
   test:
     name: lint + build
@@ -318,6 +313,8 @@ jobs:
         run: |
           python3 scripts/ci/images_lock_refresh_test.py
           python3 scripts/ci/images_lock_update_test.py
+      - name: AI price refresh tests (ADR-994)
+        run: python3 scripts/ci/ai_price_refresh_test.py
 
       # S4 PR-4a advisory: a useful regression pin should fail on the
       # merge-base. This report is intentionally non-blocking while the
@@ -388,7 +385,9 @@ jobs:
       # Gateway converge handlers hand off instead of cutting long requests
       # when nothing systemd reads changed (ADR-20261123110000).
       - name: gateway reload-or-restart helper
-        run: bash deploy/ansible/roles/_shared/files/faas-reload-or-restart_test.sh
+        run: |
+          bash deploy/ansible/roles/_shared/files/faas-reload-or-restart_test.sh
+          bash deploy/ansible/roles/agent_egress_node_gateway/files/faas-agentproxyd-roll_test.sh
 
       # cd-compute and cd-controlplane reuse one cached Ansible toolchain per
       # pin on the fleet runner; a stale or half-built cache must never run.
@@ -556,6 +555,9 @@ jobs:
 
       - name: cgroup metrics gate
         run: make cgroup-metrics-test
+
+      - name: guest-escape event reader gate
+        run: make tetragon-events-test
 
       - name: Notification receiver metrics and receipt validation
         run: make notification-receiver-metrics-test
@@ -1329,6 +1331,9 @@ jobs:
         if: matrix.id == 'b' || startsWith(matrix.id, 'd') || matrix.gates
         with:
           node-version: '22'
+      - name: automatic issue capture against real frameworks
+        if: matrix.gates
+        run: make test-issue-capture
       - name: scoped PostgreSQL rehearsal fault, permissions and recovery (no KVM)
         if: matrix.gates
         env:

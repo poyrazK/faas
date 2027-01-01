@@ -26,5 +26,9 @@ export type ProjectEnvironmentCloneResponse = {
    * Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
    */
   cache_variables_removed?: Array<string>;
+  /**
+   * What the source environment has and this clone did not copy. Create the ones the new environment needs.
+   */
+  not_copied?: Array<'crons' | 'event_subscriptions' | 'consumers' | 'alert_rules' | 'stored_workflows'>;
 };
 

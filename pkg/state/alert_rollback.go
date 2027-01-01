@@ -24,6 +24,13 @@ type AlertRollbackStore interface {
 	CommitAlertRollback(context.Context, api.AlertRollback) (api.AlertRollback, error)
 }
 
+// UnfinishedAlertRollbackStore lists rollbacks an alert asked for that did not
+// happen: failed, or still blocked, and last changed at or after since. Newest
+// first, at most api.AlertRollbackNoticeBatchSize.
+type UnfinishedAlertRollbackStore interface {
+	ListUnfinishedAlertRollbacks(ctx context.Context, since time.Time) ([]api.AlertRollback, error)
+}
+
 type ServiceAlertRollbackStore interface {
 	RefreshServiceAlertRollback(context.Context, api.AlertRollback) (api.AlertRollback, error)
 }

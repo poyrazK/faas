@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -21,12 +22,15 @@ func cmdSLOsStatus(args []string) int {
 	}
 	sloID, ok := syntheticCheckArgs(slug, fs.Args())
 	if !ok {
-		PrintUsage(os.Stderr, "usage: gregale alert slo status [<slug>|--app <slug>] <slo-id>", "slos")
+		PrintUsage(os.Stderr, "usage: gregale alert slo status [<slug>|--app <slug>] <slo-id|name>", "slos")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
+	}
+	if sloID, err = resolveSLORef(context.Background(), client, *slug, sloID); err != nil {
+		return printErr("Could not fetch SLO", err)
 	}
 	slo, err := client.GetSLO(context.Background(), *slug, sloID)
 	if err != nil {
@@ -37,6 +41,23 @@ func cmdSLOsStatus(args []string) int {
 	}
 	renderSLOStatus(osStdout, slo)
 	return 0
+}
+
+// resolveSLORef accepts an SLO's id or its name, as check commands do.
+func resolveSLORef(ctx context.Context, client *api.Client, slug, ref string) (string, error) {
+	if uuid.Validate(ref) == nil {
+		return ref, nil
+	}
+	slos, err := client.ListSLOs(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	for _, slo := range slos {
+		if slo.Name == ref {
+			return slo.ID, nil
+		}
+	}
+	return "", fmt.Errorf("no SLO named %q on %s; see gregale alert slo list --app %s", ref, slug, slug)
 }
 
 func renderSLOStatus(w io.Writer, slo api.SLOResponse) {

@@ -44,6 +44,13 @@ const apidLoopbackDefault = "http://127.0.0.1:8081"
 func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.Logger) ([]outbound.CapabilityTool, error) {
 	on := func(name string) bool { return strings.TrimSpace(getenv(name)) == "1" }
 	webFetch := &outbound.WebFetch{On: on("FAAS_OUTBOUND_AGENT_WEB_FETCH")}
+	if webFetch.On && pool != nil {
+		runs, err := outbound.NewPostgresAgentRuns(pool)
+		if err != nil {
+			return nil, err
+		}
+		webFetch.OwnHost = (&outbound.AppHosts{Runs: runs, Domain: getenv("FAAS_APPS_DOMAIN")}).Owns
+	}
 	if webFetch.On {
 		log.Info("capability gateway: web_fetch is on")
 	}
@@ -70,6 +77,12 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 			"gregale_sandbox", sandbox.On, "gregale_desktop", desktop.On, "apid", base)
 	}
 	return []outbound.CapabilityTool{webFetch, browse, browser, sandbox, desktop}, nil
+}
+
+// largeResultsEnabled is the operator's switch for shortening large tool
+// results (ADR-20261027090016 amendment 6). Off by default.
+func largeResultsEnabled(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv("FAAS_OUTBOUND_AGENT_LARGE_RESULTS")) == "1"
 }
 
 // runSandboxTasks adapts the agents store's task sessions, and the sessions
@@ -126,4 +139,28 @@ func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WE
 // MCP servers that agent versions connect to (ADR-20261027090017).
 func agentConnectionsEnabled() bool {
 	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
+}
+
+// agentCallerToolsEnabled offers runs the tools their account's own code
+// answers (ADR-20261227160000 §2).
+func agentCallerToolsEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_CALLER_TOOLS")) == "1"
+}
+
+// agentMemoryEnabled reads finished agent runs for facts to remember and
+// lists gregale_search_memory (ADR-20261224201500).
+func agentMemoryEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_MEMORY")) == "1"
+}
+
+// sandboxMCPEnabled lets sandbox sessions call the account's MCP servers they
+// were created with (ADR-20261231093237).
+func sandboxMCPEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_SANDBOX_MCP")) == "1"
+}
+
+// agentScoringEnabled grades a sample of finished agent runs
+// (ADR-20261222121500 amendment 8).
+func agentScoringEnabled() bool {
+	return strings.TrimSpace(os.Getenv("FAAS_OUTBOUND_AGENT_SCORING")) == "1"
 }

@@ -25,7 +25,7 @@ func cmdSandboxJobs(args []string) int {
 	const command = "sandbox-jobs"
 	parent, _ := lookupCliCommand(command)
 	if len(args) == 0 || sandboxJobHelp(args) {
-		PrintUsage(os.Stderr, "usage: gregale sandbox job <run|list|get|wait|logs|retry|cancel|artifact|report|compare|debug|patch|secret>", "sandbox-jobs")
+		PrintUsage(os.Stderr, "usage: gregale sandbox job <run|list|get|wait|logs|retry|cancel|artifact|report|compare|debug|patch|secret|definition|trigger>", "sandbox-jobs")
 		return 0
 	}
 	switch args[0] {
@@ -51,6 +51,10 @@ func cmdSandboxJobs(args []string) int {
 		return cmdSandboxJobPatch(args[1:])
 	case "secret":
 		return cmdSandboxJobSecret(args[1:])
+	case "definition":
+		return cmdSandboxJobSaved(args[1:])
+	case "trigger":
+		return cmdSandboxJobTrigger(args[1:])
 	case "get", "cancel":
 		return cmdSandboxJobControl(args[0], args[1:])
 	default:

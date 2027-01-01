@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const issuesCmdUsage = "usage: gregale debug issue <list|get|assign|resolve|reopen|ignore|merge|split|impact-alert|lifecycle-alerts|compound-alerts|ownership-rules|source-maps|compare-releases|bulk|tickets|links|teams|views|codeowners|tokens|create-token|revoke-token> --app <slug> [<issue-id>] [--sort recent|impact] [--min-customers N] [flags]"
+const issuesCmdUsage = "usage: gregale debug issue <list|get|assign|resolve|reopen|ignore|merge|split|impact-alert|lifecycle-alerts|compound-alerts|ownership-rules|source-maps|capture|browser-key|compare-releases|bulk|tickets|links|teams|views|codeowners|tokens|create-token|revoke-token> --app <slug> [<issue-id>] [--sort recent|impact] [--min-customers N] [flags]"
 
 func cmdIssues(args []string) int {
 	if len(args) > 0 && args[0] == "compound-alerts" {
@@ -47,6 +48,15 @@ func cmdIssues(args []string) int {
 	}
 	if len(args) > 0 && (args[0] == "explain" || args[0] == "explanations") {
 		return cmdIssueExplain(args[0], args[1:])
+	}
+	if len(args) > 0 && slices.Contains([]string{"fix", "fixes", "fix-show", "fix-open-pr"}, args[0]) {
+		return cmdIssueFix(args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "browser-key" {
+		return cmdIssueBrowserKey(args[1:])
+	}
+	if len(args) > 0 && args[0] == "capture" {
+		return cmdIssueCapture(args[1:])
 	}
 	if len(args) > 0 && args[0] == "source-maps" {
 		return cmdIssueSourceMaps(args[1:])
@@ -178,6 +188,9 @@ func cmdIssues(args []string) int {
 			if _, err := fmt.Fprintf(osStdout, "Next cursor: %s (or --all for every page)\n", out.NextCursor); err != nil {
 				return printErr("Could not write issue cursor", err)
 			}
+		}
+		if out.AutomaticCapture != nil && out.AutomaticCapture.Suggested {
+			_, _ = fmt.Fprintf(osStdout, "\nHTTP 5xx issues have no stack trace. In a Node or Python app, Gregale can capture the errors behind them, with no code:\n  gregale debug issue capture enable --app %s\n", *app)
 		}
 		return 0
 	case "get":

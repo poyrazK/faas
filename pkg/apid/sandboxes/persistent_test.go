@@ -52,7 +52,7 @@ func TestCreatePersistent(t *testing.T) {
 		"an idle timeout":          {`{"preset":"codex","kind":"persistent","idle_timeout_s":60}`, http.StatusBadRequest, api.CodeValidation},
 		"RAM over the plan":        {`{"preset":"codex","kind":"persistent","ram_mb":16384}`, http.StatusForbidden, api.CodeAgentLimit},
 		"vCPUs over the plan":      {`{"preset":"codex","kind":"persistent","vcpu":5}`, http.StatusForbidden, api.CodeAgentLimit},
-		"a volume over the plan":   {`{"preset":"codex","kind":"persistent","volume_gb":51}`, http.StatusForbidden, api.CodeAgentLimit},
+		"a volume over the plan":   {`{"preset":"codex","kind":"persistent","volume_gb":11}`, http.StatusForbidden, api.CodeAgentLimit},
 		"a volume on an ephemeral": {`{"preset":"codex","volume_gb":5}`, http.StatusBadRequest, api.CodeValidation},
 		"a workspace snapshot": {`{"preset":"codex","kind":"persistent","snapshot_id":"33333333-3333-3333-3333-333333333333"}`,
 			http.StatusBadRequest, api.CodeValidation},
@@ -90,6 +90,38 @@ func TestUpdatePersistentRefusesTimeouts(t *testing.T) {
 		if code := f.call(t, f.h.Update, pro(), http.MethodPatch, "", body, sb.ID, &p); code != http.StatusBadRequest || p.Code != api.CodeValidation {
 			t.Errorf("PATCH %s = %d %+v", body, code, p)
 		}
+	}
+}
+
+// adr: 20261224185300 — a pause names what it keeps; filesystem waits for
+// the operator's switch.
+func TestPauseMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		on         bool
+		status     int
+		code, mode string
+	}{
+		{"no body", "", true, http.StatusAccepted, "", ""},
+		{"an empty body", "{}", true, http.StatusAccepted, "", ""},
+		{"full", `{"mode":"full"}`, false, http.StatusAccepted, "", ""},
+		{"filesystem", `{"mode":"filesystem"}`, true, http.StatusAccepted, "", api.SandboxPauseFilesystem},
+		{"filesystem while off", `{"mode":"filesystem"}`, false, http.StatusUnprocessableEntity, api.CodeSandboxUnsupported, ""},
+		{"an unknown mode", `{"mode":"disk"}`, true, http.StatusBadRequest, api.CodeValidation, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.h.Persistent, f.h.FilesystemPause = true, tc.on
+			sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent"}`)
+			f.store.sessions[0].State = agentstore.SandboxReady
+			var got struct {
+				api.Sandbox
+				Code string `json:"code"`
+			}
+			if code := f.call(t, f.h.Pause, pro(), http.MethodPost, "", tc.body, sb.ID, &got); code != tc.status || got.Code != tc.code || got.PauseMode != tc.mode {
+				t.Fatalf("pause = %d %+v", code, got)
+			}
+		})
 	}
 }
 

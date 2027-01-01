@@ -462,6 +462,6 @@ test('typed helpers preserve generated return types and legacy list signatures',
     client.deployments.getBuilds({ maxPages: 2 });
     void client.flags.getProjectFlags;
     // @ts-expect-error preview namespaces stay excluded
-    client.queues;
+    client.email;
   }
 });

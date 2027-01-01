@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -156,6 +158,42 @@ func TestAgentEgressFailsClosed(t *testing.T) {
 	}
 }
 
+// meetingProbe holds each capture until n of them run at once.
+type meetingProbe struct {
+	*agentProbe
+	n       int
+	mu      sync.Mutex
+	running int
+	met     chan struct{}
+}
+
+func (p *meetingProbe) RunCapture(ctx context.Context, argv []string) ([]byte, error) {
+	p.mu.Lock()
+	p.running++
+	if p.running == p.n {
+		close(p.met)
+	}
+	p.mu.Unlock()
+	select {
+	case <-p.met:
+	case <-time.After(5 * time.Second):
+		return nil, fmt.Errorf("%v ran alone", argv)
+	}
+	return p.agentProbe.RunCapture(ctx, argv)
+}
+
+// Every session start waits for the tunnel and routing checks, so they run
+// side by side: the handshake and both families' rules.
+func TestAgentEgressChecksRunTogether(t *testing.T) {
+	m, _, probe, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	m.agentEgress.cfg.IPv6 = true
+	m.WithCaptureRunner(&meetingProbe{agentProbe: probe, n: 3, met: make(chan struct{})})
+	req, lease := agentWake("vm-9")
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentEgressLeavesOtherVMsAlone(t *testing.T) {
 	m, runner, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
 	for name, req := range map[string]WakeRequest{
@@ -200,14 +238,17 @@ func TestAgentEgressConfigAndHandshakeParsing(t *testing.T) {
 
 // fakeAgentProxy records registration calls; failRegister refuses them.
 type fakeAgentProxy struct {
+	// restarting is how many registrations a restarting proxy refuses.
+	restarting   int
 	mu           sync.Mutex
 	calls        []string
+	openWeb      []bool // each registration's
 	failRegister bool
 	unregistered chan netip.Addr
 }
 
 func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec,
-	egress netip.Addr) error {
+	egress netip.Addr, openWeb bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	call := "PUT " + addr.String() + " " + accountID + " " + sandboxID
@@ -221,8 +262,13 @@ func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID,
 		call += " from " + egress.String()
 	}
 	p.calls = append(p.calls, call)
+	p.openWeb = append(p.openWeb, openWeb)
 	if p.failRegister {
 		return errors.New("proxy unreachable")
+	}
+	if p.restarting > 0 {
+		p.restarting--
+		return fmt.Errorf("agent proxy PUT: %w", syscall.ECONNREFUSED)
 	}
 	return nil
 }
@@ -345,6 +391,33 @@ func TestAgentEgressRefusesBootTheProxyCannotRegister(t *testing.T) {
 	}
 }
 
+// adr: 20261117185346 amendment 2026-12-29 — a boot during a proxy restart
+// waits for it. One that outlasts the wait is a lost tunnel, which queues the
+// session again, never a node that cannot broker credentials, which fails it.
+func TestAgentEgressBootWaitsOutAProxyRestart(t *testing.T) {
+	broker := &agentproxy.BrokerSpec{Credentials: []agentproxy.BrokerCredential{{}}}
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{restarting: 2}
+	withAgentProxy(t, m, proxy)
+	req, lease := agentWake("vm-9")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatalf("a boot during a restart: %v", err)
+	}
+	if got := len(proxy.log()); got != 3 {
+		t.Fatalf("%d registration calls, want 3", got)
+	}
+
+	proxy.restarting = 1 << 20
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	req, lease = agentWake("vm-10")
+	req.sandboxBroker = broker
+	if _, err := m.prepareAgentEgressWake(ctx, req, lease); !errors.Is(err, errAgentEgressUnavailable) || errors.Is(err, ErrCredentialBrokerUnsupported) {
+		t.Fatalf("err = %v, want only errAgentEgressUnavailable", err)
+	}
+}
+
 // adr: 20261117185346 §4 — live registrations are renewed; a released one
 // is not.
 func TestAgentEgressRenewsLiveRegistrationsOnly(t *testing.T) {
@@ -421,5 +494,76 @@ func TestAgentEgressIPv6(t *testing.T) {
 	if !hasDefaultRouteVia("default dev wg-agent metric 1024\n", "wg-agent") || hasDefaultRouteVia("default dev eth0\n", "wg-agent") ||
 		hasDefaultRouteVia("", "wg-agent") {
 		t.Fatal("hasDefaultRouteVia")
+	}
+}
+
+// adr: 20261213134629 amendment 2026-12-31 — the proxy hears that a session
+// has rules before they apply, and that they are gone with the next renewal;
+// a session whose rules it did not take ends.
+func TestAgentEgressOpenWebFollowsTheRules(t *testing.T) {
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{unregistered: make(chan netip.Addr, 1)}
+	withAgentProxy(t, m, proxy)
+	inst := sandboxAdoptionInstance()
+	inst.webAllow, inst.webDeny = nil, nil
+	inst.resolvedEgress = map[netip.Addr]time.Time{}
+	if err := m.adoptAgentEgress(t.Context(), inst, "10.78.8.7"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.live[idLive] = inst
+	m.agentEgressAdoptedLiveLocked(idLive)
+	m.mu.Unlock()
+	update := func(rev int64, deny ...string) error {
+		return m.UpdateSandboxNetwork(t.Context(), idLive, SandboxNetworkUpdate{Revision: rev, EgressDeny: deny})
+	}
+	check := func(when string, want ...bool) {
+		t.Helper()
+		proxy.mu.Lock()
+		defer proxy.mu.Unlock()
+		if !slices.Equal(proxy.openWeb, want) {
+			t.Fatalf("%s: registrations said open web %v, want %v", when, proxy.openWeb, want)
+		}
+	}
+	check("adopted without rules", true)
+	if err := update(1, "evil-site.com"); err != nil {
+		t.Fatal(err)
+	}
+	check("rules added", true, false)
+	if err := update(2, "worse-site.com"); err != nil {
+		t.Fatal(err)
+	}
+	check("rules changed", true, false)
+	if err := update(3); err != nil {
+		t.Fatal(err)
+	}
+	m.renewAgentEgress(t.Context())
+	check("rules removed", true, false, true)
+	proxy.mu.Lock()
+	proxy.failRegister = true
+	proxy.mu.Unlock()
+	if err := update(4, "evil-site.com"); err == nil {
+		t.Fatal("rules applied while the proxy still falls back")
+	}
+	if len(inst.webDeny) != 0 || !inst.sandboxNetworkBroken {
+		t.Fatalf("a refused update left deny %v, broken %v", inst.webDeny, inst.sandboxNetworkBroken)
+	}
+}
+
+func TestAgentEgressOpenWeb(t *testing.T) {
+	for _, tc := range []struct {
+		network     string
+		allow, deny []string
+		want        bool
+	}{
+		{network: api.SandboxNetworkWeb, want: true},
+		{network: api.SandboxNetworkWeb, allow: []string{"example.com"}},
+		{network: api.SandboxNetworkWeb, deny: []string{"203.0.113.0/24"}},
+		{network: api.SandboxNetworkRegistries},
+		{},
+	} {
+		if got := agentEgressOpenWeb(tc.network, tc.allow, tc.deny); got != tc.want {
+			t.Errorf("%+v = %v", tc, got)
+		}
 	}
 }

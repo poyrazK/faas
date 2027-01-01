@@ -88,6 +88,7 @@ func NewViewPublicRoutingPinner(view PublicRoutingViewSource, exact PublicRoutin
 		if current.Lane != "" && current.Lane != normalizedPublicRoutingScope(inputs.Scope) {
 			result.RosterScope = current.Lane
 		}
+		result.Audiences = current.Audiences
 		return result, nil
 	}
 }

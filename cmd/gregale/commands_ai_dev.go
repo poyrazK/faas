@@ -175,23 +175,33 @@ func printAIDevIssued(slug string, token aidev.Token, secret, tokenOut string) {
 		"and an explicit output limit on every call.\n", token.IntegrationID, aiDevEnvironmentHeader, token.Environment)
 }
 
-// cmdAIDevSuite approves a reviewed fixture suite version by its digest, or
-// checks that a file is still the approved version.
-func cmdAIDevSuite(ctx context.Context, client *api.Client, slug, verb string, flags *aiDevFlags) int {
-	suite := aidev.Suite{Name: *flags.suite, Version: *flags.version, Digest: strings.ToLower(*flags.digest)}
-	if (*flags.file == "") == (*flags.digest == "") {
-		return printErr("Invalid suite", errors.New("give the fixture file (--file) or its SHA-256 (--digest), not both"))
+// aiFixtureSuite names a fixture suite version by its file's SHA-256, taken
+// from the file or given as a digest.
+func aiFixtureSuite(name string, version int, file, digest string) (aidev.Suite, error) {
+	suite := aidev.Suite{Name: name, Version: version, Digest: strings.ToLower(digest)}
+	if (file == "") == (digest == "") {
+		return suite, errors.New("give the fixture file or its SHA-256, not both")
 	}
-	if *flags.file != "" {
-		content, err := os.ReadFile(*flags.file) // #nosec G304 -- the operator names the file
+	if file != "" {
+		content, err := os.ReadFile(file) // #nosec G304 -- the operator names the file
 		if err != nil {
-			return printErr("Invalid suite", fmt.Errorf("read the fixture file: %w", err))
+			return suite, fmt.Errorf("read the fixture file: %w", err)
 		}
 		sum := sha256.Sum256(content)
 		suite.Digest = hex.EncodeToString(sum[:])
 	}
 	if !suite.Valid() {
-		return printErr("Invalid suite", errors.New("--suite is lowercase letters, digits and hyphens, --version is 1 or more and --digest is 64 hex characters"))
+		return suite, errors.New("the suite name is lowercase letters, digits and hyphens, the version is 1 or more and the digest is 64 hex characters")
+	}
+	return suite, nil
+}
+
+// cmdAIDevSuite approves a reviewed fixture suite version by its digest, or
+// checks that a file is still the approved version.
+func cmdAIDevSuite(ctx context.Context, client *api.Client, slug, verb string, flags *aiDevFlags) int {
+	suite, err := aiFixtureSuite(*flags.suite, *flags.version, *flags.file, *flags.digest)
+	if err != nil {
+		return printErr("Invalid suite", err)
 	}
 	body, err := json.Marshal(suite)
 	if err != nil {

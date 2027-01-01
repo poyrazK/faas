@@ -7,15 +7,28 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/outcomecheck"
 )
 
 type agentValidation struct {
 	Plan   api.Plan         `json:"plan"`
 	Agents []validatedAgent `json:"agents"`
+	Teams  []validatedTeam  `json:"teams,omitempty"`
+}
+
+type validatedTeam struct {
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	Tasks   int      `json:"tasks"`
+	// Triggers are the kinds of event that start the team.
+	Triggers []string `json:"triggers,omitempty"`
+	// Result is the task whose result is the team's.
+	Result string `json:"result"`
 }
 
 type validatedAgent struct {
@@ -25,6 +38,10 @@ type validatedAgent struct {
 	Prompt      string `json:"prompt"`
 	PromptBytes int    `json:"prompt_bytes"`
 	Tests       int    `json:"tests,omitempty"`
+	// OutcomeChecks is how many outcome checks the agent declares, and
+	// Warnings how one could pass without the run having done the work.
+	OutcomeChecks int      `json:"outcome_checks,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
 	// Workflows are the workflows the agent's triggers generate.
 	Workflows []string `json:"workflows,omitempty"`
 }
@@ -54,6 +71,12 @@ func cmdAgentValidate(args []string) int {
 		for _, workflow := range a.Workflows {
 			_, _ = fmt.Fprintf(osStdout, "  starts from %s\n", workflow)
 		}
+		for _, warning := range a.Warnings {
+			PrintWarn(osStdout, "%s: %s", a.Name, warning)
+		}
+	}
+	for _, t := range report.Teams {
+		_, _ = fmt.Fprintf(osStdout, "team %s\t%d task(s) for %s, result from %s, triggers: %s\n", t.Name, t.Tasks, strings.Join(t.Members, ", "), t.Result, teamTriggerList(t.Triggers))
 	}
 	PrintOK(osStdout, "%d agent(s) valid; the deploy checks integration, bucket and endpoint names", len(report.Agents))
 	return 0
@@ -94,7 +117,7 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 	if err != nil {
 		return agentValidation{}, err
 	}
-	if len(manifest.Agents) == 0 {
+	if len(manifest.Agents) == 0 && len(manifest.Teams) == 0 {
 		return agentValidation{}, errors.New("gregale.yaml declares no agents")
 	}
 	if err := manifest.ValidateForPlan(plan); err != nil {
@@ -114,7 +137,29 @@ func validateAgentSource(dir string, plan api.Plan) (agentValidation, error) {
 		for _, t := range triggers {
 			validated.Workflows = append(validated.Workflows, t.Workflow.Name)
 		}
+		checks, err := a.AgentOutcomeChecks()
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("agents.%s: %w", a.Name, err)
+		}
+		validated.OutcomeChecks = len(checks)
+		for _, c := range checks {
+			for _, warning := range outcomecheck.Warnings(c) {
+				validated.Warnings = append(validated.Warnings, fmt.Sprintf("outcome_checks.%s: %s", c.Name, warning))
+			}
+		}
 		report.Agents = append(report.Agents, validated)
+	}
+	for i := range manifest.Teams {
+		t := &manifest.Teams[i]
+		def, err := t.Definition(manifest.Agents)
+		if err != nil {
+			return agentValidation{}, fmt.Errorf("teams.%s: %w", t.Name, err)
+		}
+		team := validatedTeam{Name: t.Name, Tasks: len(def.Tasks), Result: def.Result, Triggers: teamTriggerKinds(def)}
+		for _, m := range def.Members {
+			team.Members = append(team.Members, m.Agent)
+		}
+		report.Teams = append(report.Teams, team)
 	}
 	return report, nil
 }

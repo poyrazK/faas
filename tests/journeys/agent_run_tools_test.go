@@ -107,13 +107,43 @@ func (j *agentToolsJourney) available(t *testing.T) {
 	j.key = j.tg.scopedKey(t, "run-tools", "apps:read", "deploy:write")
 }
 
-// released skips the test unless the capability is on for the account.
+// internalRoutes has a read route of each internal capability that has a
+// journey. The object it names need not exist.
+var internalRoutes = map[string]string{
+	"agent-contexts": "/v1/agent-context-packages",
+	"agent-offers":   "/v1/agent-offers",
+	"agents-as-code": "/v1/agents/none/rollout",
+}
+
+// released skips the test unless the capability is on for the account. The
+// feature list leaves out internal capabilities, whatever their flag says:
+// hidden_capabilities names the ones that are off for the account. One in
+// neither place is on, or unknown to this installation; only its API tells.
 func (j *agentToolsJourney) released(t *testing.T, capability string) {
+	t.Helper()
 	doc := object(t, j.tg.ok(t, time.Minute, "feature", "list").stdout)
-	if !slices.ContainsFunc(asList(field(doc, "capabilities")), func(c any) bool {
-		return str(c, "key") == capability && str(c, "enabled") == "true"
-	}) {
+	for _, c := range asList(field(doc, "capabilities")) {
+		if str(c, "key") != capability {
+			continue
+		}
+		if str(c, "enabled") != "true" {
+			t.Skipf("the %s capability is not enabled for this account: %s", capability, str(c, "unavailable_reason"))
+		}
+		return
+	}
+	if slices.Contains(asList(field(doc, "hidden_capabilities")), any(capability)) {
 		t.Skipf("the %s capability is not released to this account", capability)
+	}
+	route, ok := internalRoutes[capability]
+	if !ok {
+		t.Fatalf("the feature list does not name %s; add a read route of it to internalRoutes", capability)
+	}
+	r := j.tg.apiCall(http.MethodGet, route, nil, j.tg.scopedKey(t, "released", "apps:read"))
+	if r.err != nil {
+		t.Fatalf("GET %s: %v", route, r.err)
+	}
+	if r.status == http.StatusNotFound && strings.Contains(string(r.body), "no such API route") {
+		t.Skipf("this installation does not have the %s capability", capability)
 	}
 }
 
@@ -160,6 +190,13 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 			"run": []string{"python3", "-c", agentToolsScript, "/input/event.json", "/work/output/result.json"}},
 		"prompt_template": "Make the tool calls in /input/event.json.", "timeout_sec": agentToolsTimeoutSec, "capability_policy": policy,
 	}
+	return j.launch(t, spec, map[string]any{"inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant})
+}
+
+// launch stores spec as a new version of the agent, creating the agent
+// first, and starts a run of it with request.
+func (j *agentToolsJourney) launch(t *testing.T, spec, request map[string]any) string {
+	t.Helper()
 	path, versionField := "/v1/agents/"+j.name+"/versions", "version"
 	if !j.created {
 		spec["name"], path, versionField = j.name, "/v1/agents", "latest_version"
@@ -170,8 +207,8 @@ func (j *agentToolsJourney) start(t *testing.T, policy map[string]any, untrusted
 	}
 	j.created = true
 	version := int(num(jsonBody(t, r), versionField))
-	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs",
-		map[string]any{"version": version, "inputs": map[string]any{"calls": calls}, "input_untrusted": untrusted, "tenant": j.tenant}, j.key)
+	request["version"] = version
+	r = j.tg.apiCall(http.MethodPost, "/v1/agents/"+j.name+"/runs", request, j.key)
 	if r.err != nil || r.status != http.StatusAccepted {
 		t.Fatalf("start a run of version %d: %s", version, r)
 	}

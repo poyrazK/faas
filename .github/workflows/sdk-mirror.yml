@@ -11,6 +11,7 @@ name: sdk-mirror
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
     paths:
       - "sdk/go/**"
       - "sdk/node/**"
@@ -57,6 +58,7 @@ permissions:
 
 jobs:
   mirror:
+    if: github.event.pull_request.draft != true
     name: mirror ${{ matrix.repo }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

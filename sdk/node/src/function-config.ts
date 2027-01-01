@@ -33,6 +33,27 @@ export interface FunctionQueueBindingConfig {
   enabled?: boolean;
 }
 
+/**
+ * What a function adds to its runtime's base image. Both parts run as root
+ * when the function is built, before your code is copied in.
+ */
+export interface FunctionImageConfig {
+  /** System packages, such as `ffmpeg` or `name=version`. */
+  packages?: string[];
+  /** Shell commands, run in order after the packages. */
+  run?: string[];
+}
+
+/** A named volume the function reads. */
+export interface FunctionVolumeConfig {
+  /** The volume's name or ID. */
+  volume: string;
+  /** Where its files appear, read-only, such as `/models`. */
+  path: string;
+  /** A stored version to stay on; by default each deploy takes the newest. */
+  version?: string;
+}
+
 /** An event subscription delivering to the function. */
 export interface FunctionEventTriggerConfig {
   source: string;
@@ -58,6 +79,8 @@ export interface FunctionConfig {
   minInstances?: number;
   /** Requests one worker serves at once (function_concurrency). */
   concurrency?: number;
+  /** System packages and commands added to the runtime's base image. */
+  image?: FunctionImageConfig;
   env?: Record<string, string>;
   pruneEnv?: boolean;
   /** Secret names whose values are read from your environment at deploy. */
@@ -70,6 +93,8 @@ export interface FunctionConfig {
   webhooks?: FunctionWebhookConfig[];
   queueBindings?: FunctionQueueBindingConfig[];
   eventTriggers?: FunctionEventTriggerConfig[];
+  /** Named volumes the function reads. A deployment keeps the version it got. */
+  volumes?: FunctionVolumeConfig[];
   /** Milliseconds beforeSnapshot may take (default 500, at most 2000). */
   beforeSnapshotTimeoutMs?: number;
   /** Milliseconds afterRestore may take (default 500, at most 2000). */

@@ -81,6 +81,21 @@ func TestTaskEconomics(t *testing.T) {
 		}
 	}
 }
+
+// A task whose calls were all refused cost nothing, unless the app completed
+// it without them: then something the gateway did not see did the work.
+func TestRefusedTasks(t *testing.T) {
+	now := time.Now()
+	for _, completed := range []bool{false, true} {
+		tasks := exampleTasks(now, 90, 95)
+		tasks[0].Calls, tasks[0].Attempts, tasks[0].Cost, tasks[0].Refused, tasks[0].Completed = 0, 0, 0, true, completed
+		r := Analyze(sampleStudy(), tasks, now)
+		if blocked := slices.Contains(r.Recommendation.Reasons, "incomplete_spend"); blocked != completed || (r.Control.Unobserved == 1) != completed {
+			t.Errorf("completed %v: %+v, %d without calls", completed, r.Recommendation, r.Control.Unobserved)
+		}
+	}
+}
+
 func TestTaskIncomplete(t *testing.T) {
 	now := time.Now()
 	r := Analyze(sampleStudy(), []Task{{Started: now, Cost: 7}, {Started: now.Add(-time.Hour), Cost: 2}}, now)

@@ -31,9 +31,14 @@ func TestDue(t *testing.T) {
 	if !Due(c, now) {
 		t.Error("a never-run check is due")
 	}
-	c.LastRunAt = now.Add(-299 * time.Second)
+	c.LastRunAt = now.Add(-270 * time.Second)
 	if Due(c, now) {
-		t.Error("a check run 299 s ago on a 300 s interval is not due")
+		t.Error("a check run 270 s ago on a 300 s interval is not due")
+	}
+	// The probe started just after the pass that found it due.
+	c.LastRunAt = now.Add(-300*time.Second + 40*time.Millisecond)
+	if !Due(c, now) {
+		t.Error("a check must run on the pass one interval later, not the one after")
 	}
 	c.LastRunAt = now.Add(-300 * time.Second)
 	if !Due(c, now) {

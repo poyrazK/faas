@@ -37,7 +37,8 @@ WHERE account_id = sqlc.arg(account_id)::uuid AND external_ref = ANY(sqlc.arg(re
 
 -- name: InsertAnalyticsEventsFrom :exec
 -- InsertAnalyticsEvents with the events' source. The arrays are parallel; an
--- empty subject hash is no subject.
+-- empty subject hash is no subject, and a NULL customer an anonymous
+-- visitor (ADR-20261220100138 §3).
 INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags, source)
 SELECT sqlc.arg(account_id)::uuid, sqlc.arg(environment_id)::uuid, u.customer_id, NULLIF(u.subject_hash, ''::bytea),
        u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb, sqlc.arg(source)::text

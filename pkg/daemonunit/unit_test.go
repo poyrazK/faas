@@ -309,6 +309,7 @@ func TestDecode_RoundTripBasic(t *testing.T) {
 		ProtectKernelModules:  true,
 		ProtectControlGroups:  true,
 		ReadOnlyPaths:         []string{"/etc/faas"},
+		InaccessiblePaths:     []string{"-/proc/sys/fs/binfmt_misc"},
 		ReadWritePaths:        []string{"/var/lib/faas", "/var/log/faas", "/var/spool/faas"},
 		StateDirectory:        "faas/vmmd-failures",
 		StateDirectoryMode:    "0700",

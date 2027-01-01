@@ -56,7 +56,7 @@ import (
 // the daemon boots — the apid classifier (C4) refuses to
 // start if the salt file is missing or the wrong length. The
 // env-var mechanism is FAAS_HOST_HASH_SALT_PATH (mirrors the
-// production default /etc/faas/secrets/host_hash_salt).
+// production default /var/lib/faas/host_hash_salt).
 func writeSaltFile(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -144,8 +144,8 @@ func TestConnectionAwareE2E_FlagsOn(t *testing.T) {
 	var gotHash, gotKind, gotScope string
 	var gotPort int
 	for rows.Next() {
-		var id, appID string
-		if err := rows.Scan(&id, &gotHash, &gotKind, &gotPort, &gotScope, &appID); err != nil {
+		var id string
+		if err := rows.Scan(&id, &gotHash, &gotKind, &gotPort, &gotScope); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
 		if gotHash == expectedHash && gotKind == "postgres" {
@@ -245,8 +245,7 @@ func TestConnectionAwareE2E_FlagsOff(t *testing.T) {
 	var nProbes int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*) FROM data_upstream_probes
-		WHERE account_id = $1
-	`, accountID).Scan(&nProbes); err != nil {
+	`).Scan(&nProbes); err != nil {
 		t.Fatalf("count data_upstream_probes: %v", err)
 	}
 	if nProbes != 0 {

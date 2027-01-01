@@ -6,6 +6,10 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.project_environment_clone_response_not_copied_item import (
+    ProjectEnvironmentCloneResponseNotCopiedItem,
+    check_project_environment_clone_response_not_copied_item,
+)
 from ..models.project_environment_clone_response_shared_resources_item import (
     ProjectEnvironmentCloneResponseSharedResourcesItem,
     check_project_environment_clone_response_shared_resources_item,
@@ -39,6 +43,8 @@ class ProjectEnvironmentCloneResponse:
     cache_variables_removed: list[str] | Unset = UNSET
     """Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one
     environment, so the new environment gets a cache only when one is bound to it."""
+    not_copied: list[ProjectEnvironmentCloneResponseNotCopiedItem] | Unset = UNSET
+    """What the source environment has and this clone did not copy. Create the ones the new environment needs."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +75,13 @@ class ProjectEnvironmentCloneResponse:
         if not isinstance(self.cache_variables_removed, Unset):
             cache_variables_removed = self.cache_variables_removed
 
+        not_copied: list[str] | Unset = UNSET
+        if not isinstance(self.not_copied, Unset):
+            not_copied = []
+            for not_copied_item_data in self.not_copied:
+                not_copied_item: str = not_copied_item_data
+                not_copied.append(not_copied_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +102,8 @@ class ProjectEnvironmentCloneResponse:
             field_dict["project_secrets_copied"] = project_secrets_copied
         if cache_variables_removed is not UNSET:
             field_dict["cache_variables_removed"] = cache_variables_removed
+        if not_copied is not UNSET:
+            field_dict["not_copied"] = not_copied
 
         return field_dict
 
@@ -124,6 +139,15 @@ class ProjectEnvironmentCloneResponse:
 
         cache_variables_removed = cast(list[str], d.pop("cache_variables_removed", UNSET))
 
+        _not_copied = d.pop("not_copied", UNSET)
+        not_copied: list[ProjectEnvironmentCloneResponseNotCopiedItem] | Unset = UNSET
+        if _not_copied is not UNSET:
+            not_copied = []
+            for not_copied_item_data in _not_copied:
+                not_copied_item = check_project_environment_clone_response_not_copied_item(not_copied_item_data)
+
+                not_copied.append(not_copied_item)
+
         project_environment_clone_response = cls(
             configuration_copied=configuration_copied,
             variables_copied=variables_copied,
@@ -136,6 +160,7 @@ class ProjectEnvironmentCloneResponse:
             secret_references_copied=secret_references_copied,
             project_secrets_copied=project_secrets_copied,
             cache_variables_removed=cache_variables_removed,
+            not_copied=not_copied,
         )
 
         project_environment_clone_response.additional_properties = d

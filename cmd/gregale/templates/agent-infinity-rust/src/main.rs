@@ -294,6 +294,11 @@ async fn handle(platform: &Arc<Platform>, env: Envelope) -> Response {
             }
         };
     }
+    // Gregale delivers records here and refuses anyone else's request to this
+    // path. A record on any other path is a stranger's.
+    if !path.starts_with("/_triggers/") {
+        return json(404, serde_json::json!({ "error": "not found" }));
+    }
     let body = STANDARD.decode(&env.body_b64).unwrap_or_default();
     let resolved = match record::resolve(&body, platform).await {
         Ok(value) => value,
@@ -384,6 +389,20 @@ mod tests {
             };
             let reply = handle(&platform, request).await;
             assert_eq!(reply.status, 404);
+        }
+    }
+
+    #[tokio::test]
+    async fn records_outside_the_trigger_path_are_refused() {
+        let platform = Platform::from_env();
+        for path in ["/", "/threads/t-1", "/triggers/realtime/x"] {
+            let request = Envelope {
+                method: "POST".into(),
+                path: path.into(),
+                headers: BTreeMap::new(),
+                body_b64: String::new(),
+            };
+            assert_eq!(handle(&platform, request).await.status, 404);
         }
     }
 

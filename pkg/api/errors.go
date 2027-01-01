@@ -180,6 +180,9 @@ type Problem struct {
 	// reached its plan's limit (ADR-20261124094745), or the customer's plan
 	// page on a tenant refusal a bigger plan lifts.
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// PlanUpgrade is the lowest Gregale plan that lifts this refusal and its
+	// price, on plan-limit refusals a higher plan admits (ADR-20261225143614).
+	PlanUpgrade *PlanUpgrade `json:"plan_upgrade,omitempty"`
 	// Feature is the plan feature the customer lacks, on
 	// tenant_feature_not_included (ADR-20261221215854).
 	Feature string `json:"feature,omitempty"`
@@ -1205,6 +1208,27 @@ const (
 	// CodeReleaseApprovalCanaryRequired means the app requires approvals and
 	// the production release would take traffic without a canary to wait in.
 	CodeReleaseApprovalCanaryRequired = "release_approval_canary_required"
+	// CodeVisualCheckRequired means the release waits for its visual check to
+	// pass or to be accepted (ADR-20261229210000).
+	CodeVisualCheckRequired = "visual_check_required"
+	// CodeVisualCheckNotReady means the check still runs, so it cannot be
+	// accepted yet.
+	CodeVisualCheckNotReady = "visual_check_not_ready"
+	// CodePlanVisualChecksNotAllowed means the plan has no sandbox browsers.
+	CodePlanVisualChecksNotAllowed = "plan_visual_checks_not_allowed"
+	// CodeMigrationRisks means the app blocks risky SQL migrations and the
+	// source brings one (ADR-20261227090000).
+	CodeMigrationRisks = "migration_risks_found"
+	// CodeReleaseNotesCommitsUnavailable means a summary was asked for a release
+	// with no earlier release, or whose commits could not be read.
+	CodeReleaseNotesCommitsUnavailable = "release_notes_commits_unavailable"
+	// CodeReleaseNotesModel means no usable AI model was named for a summary.
+	CodeReleaseNotesModel = "release_notes_model_required"
+	// CodeReleaseNotesSummaryLimit means the account's daily summaries are used.
+	CodeReleaseNotesSummaryLimit = "release_notes_summary_limit"
+	// CodeReleaseIngressMismatch means a canary or traffic split would serve
+	// two releases whose public traffic enters through different workloads.
+	CodeReleaseIngressMismatch = "release_ingress_mismatch"
 	// CodeReleaseApprovalSelf means the deployer tried to approve their own
 	// release while the policy does not allow self-approval.
 	CodeReleaseApprovalSelf = "release_approval_self"
@@ -3044,11 +3068,15 @@ func StatusForCode(code string) int {
 // one line and guarantee the limit/observed/docs fields are always populated.
 
 // ErrPlanLimitApps is returned when a deploy would exceed the plan's app count.
+// observed is the current count, so the offered plan admits one more; a caller
+// whose observed value already includes the new apps replaces the offer with
+// WithPlanUpgrade(plan, PlanFitsApps(observed)).
 func ErrPlanLimitApps(l Limits, observed int) *Problem {
 	return NewProblem(http.StatusForbidden, CodePlanLimitApps,
 		"App limit reached",
 		fmt.Sprintf("%s plan allows %d deployed app(s); you have %d.", l.Plan, l.DeployedApps, observed)).
 		WithLimit(int64(l.DeployedApps), int64(observed)).
+		WithPlanUpgrade(l.Plan, PlanFitsApps(observed+1)).
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 
@@ -3136,6 +3164,7 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		"RAM over plan limit",
 		fmt.Sprintf("%s plan caps %d MB/app; requested %d MB.", l.Plan, l.RAMMB, requestedMB)).
 		WithLimit(int64(l.RAMMB), int64(requestedMB)).
+		WithPlanUpgrade(l.Plan, func(next Limits) bool { return next.RAMMB >= requestedMB }).
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 
@@ -3465,6 +3494,21 @@ func ErrAdmissionRefused(observedCents, capCents int64) *Problem {
 		WithDocs(docsBase + "/billing#spend-cap")
 }
 
+// ErrSandboxSpendCapReached refuses a new or resumed sandbox session, or a
+// new agent run, for an account whose month reached its spend cap
+// (ADR-20261214155209 amendment 4). It carries ErrAdmissionRefused's code,
+// status and limit fields, so a client handles both alike.
+func ErrSandboxSpendCapReached(observedCents, capCents int64) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodeAdmissionRefused,
+		"Spend cap reached",
+		fmt.Sprintf(
+			"Current-month overage is %d cents; configured cap is %d cents. "+
+				"Raise the cap (`gregale billing spend-cap`) to start sandboxes and agent runs again, or wait for next month.",
+			observedCents, capCents)).
+		WithLimit(capCents, observedCents).
+		WithDocs(docsBase + "/billing#spend-cap")
+}
+
 // ErrAccountSuspended is the shared execution-boundary response for an
 // account whose lifecycle forbids new or existing workload capacity. Past-due
 // accounts remain active during their grace period; callers use Account.Active
@@ -3524,6 +3568,22 @@ func ErrPlanLimitBuildMinutes(l Limits, usedMinutes int) *Problem {
 		fmt.Sprintf("%s plan includes %d build minutes a month; this month's builds used %d. Builds resume on the 1st (UTC) or after an upgrade; deploying a prebuilt image still works.", l.Plan, l.BuildMinutesPerMonth, usedMinutes)).
 		WithLimit(int64(l.BuildMinutesPerMonth), int64(usedMinutes)).
 		WithDocs(docsBase + "/plans#builds")
+}
+
+// ErrMigrationRisks refuses a deploy whose app blocks risky migrations.
+func ErrMigrationRisks(risks []MigrationRisk) *Problem {
+	const shown = 5
+	var detail strings.Builder
+	fmt.Fprintf(&detail, "The new SQL migrations can break the release that is serving, or lock its tables (%d found), and this app blocks them:", len(risks))
+	for _, risk := range risks[:min(len(risks), shown)] {
+		fmt.Fprintf(&detail, " %s;", risk.Summary())
+	}
+	if len(risks) > shown {
+		fmt.Fprintf(&detail, " and %d more;", len(risks)-shown)
+	}
+	return NewProblem(http.StatusUnprocessableEntity, CodeMigrationRisks, "Risky migrations", strings.TrimSuffix(detail.String(), ";")+".").
+		WithHint("Change the migration, write `-- gregale:allow-risk` above a statement you intend, or deploy with --accept-migration-risks (accept_migration_risks in the API).").
+		WithDocs(docsBase + "/migration-check")
 }
 
 // ErrDeployRateLimited reports an exhausted account deploy window. The
@@ -5087,6 +5147,7 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 	return NewProblem(http.StatusPaymentRequired, CodePlanCronsNotAllowed,
 		"Crons unavailable on this plan",
 		fmt.Sprintf("the %s plan does not include cron; upgrade to Hobby or above to schedule synthetic requests.", p)).
+		WithPlanUpgrade(p, PlanFitsCrons(PlanQuotaScopeApp, 1)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5105,7 +5166,19 @@ func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, PlanFitsCrons(scope, observed+1)).
 		WithDocs(docsBase + "/crons")
+}
+
+// ErrPlanCronTotal is ErrPlanCronQuota for a request that sets several crons
+// at once, such as a deployment's or a project's: observed is the count it
+// would reach, so the offered plan has to admit exactly that many, not one more.
+func ErrPlanCronTotal(plan Plan, scope string, limit, observed int) *Problem {
+	problem := ErrPlanCronQuota(plan, scope, limit, observed)
+	if scope == CronQuotaScopeFrequency {
+		return problem
+	}
+	return problem.WithPlanUpgrade(plan, PlanFitsCrons(scope, observed))
 }
 
 // CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
@@ -5121,6 +5194,7 @@ func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
 			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, planFitsCronRate(observed)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5133,6 +5207,7 @@ func ErrCronRunOverPlan(plan Plan, scope string, limit, observed int) *Problem {
 		fmt.Sprintf("%s plan runs at most %d crons for %s; %d of your enabled crons count toward it and this cron is not among the oldest %d, so it does not run. Disable or delete a cron, or upgrade.",
 			plan, limit, PlanQuotaScopeDisplayName(scope), observed, limit)).
 		WithLimit(int64(limit), int64(observed)).
+		WithPlanUpgrade(plan, PlanFitsCrons(scope, observed)).
 		WithDocs(docsBase + "/crons")
 }
 
@@ -5146,7 +5221,7 @@ func ErrPlanEventSubscriptionQuota(plan Plan, scope string, limit, observed int)
 		fmt.Sprintf("%s plan caps enabled event subscriptions at %d for %s; this deploy would leave %d. Remove event_triggers from gregale.yaml to add others.",
 			plan, limit, scopeName, observed)).
 		WithLimit(int64(limit), int64(observed)).
-		WithDocs(docsBase + "/events#subscription-limits")
+		WithDocs(docsBase + "/events#subscription-limits-and-removal")
 }
 
 // ErrEventSubscriptionFilterTooLarge is the 422 for an event_triggers filter
@@ -7582,6 +7657,12 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan doesn't include the AI gateway",
 			fmt.Sprintf("the %s plan doesn't include the AI gateway; upgrade to Hobby or higher to call AI providers through managed integrations.", p)).
+			WithDocs(docsBase + "/plans")
+	}
+	if feature == "ai_agent_allowance" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan includes the AI gateway for one agent only",
+			fmt.Sprintf("the %s plan's agent allowance covers one Anthropic integration at https://api.anthropic.com, without message capture, moderation, online evaluation or log export; upgrade to Hobby or higher for the whole AI gateway.", p)).
 			WithDocs(docsBase + "/plans")
 	}
 	if feature == "ai_semantic_cache" {

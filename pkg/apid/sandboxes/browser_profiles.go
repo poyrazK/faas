@@ -126,8 +126,12 @@ func browserProfileList(rows []agentstore.BrowserProfile) api.SandboxBrowserProf
 }
 
 func browserProfileView(p agentstore.BrowserProfile) api.SandboxBrowserProfile {
-	return api.SandboxBrowserProfile{Name: p.Name, Bytes: p.Bytes, Generation: p.Generation, CreatedAt: p.CreatedAt,
+	view := api.SandboxBrowserProfile{Name: p.Name, Bytes: p.Bytes, Generation: p.Generation, CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt, LastUsedAt: p.LastUsedAt, InUseBy: p.InUseBy}
+	if !p.ExpiresAt.IsZero() {
+		view.ExpiresAt = &p.ExpiresAt
+	}
+	return view
 }
 
 // DeleteBrowserProfile handles DELETE /v1/browser-profiles/{name}: one no

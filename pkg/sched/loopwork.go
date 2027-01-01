@@ -53,11 +53,14 @@ const (
 	workJobCancel            workKind = "job_cancel"
 	workJobDispatch          workKind = "job_dispatch"
 	workPrimeRecovery        workKind = "prime_recovery"
-	workWorkflowDispatch     workKind = "workflow_dispatch"
-	workWorkflowSchedules    workKind = "workflow_schedules"
-	workWorkflowAgentRuns    workKind = "workflow_agent_runs"
-	workTriggerDispatch      workKind = "trigger_dispatch"
-	workQueuePushDispatch    workKind = "queue_push_dispatch"
+	// workPrimeVolumes waits for a node to copy a deployment's volumes before
+	// its prime takes a slot (ADR-20261228093500 §3).
+	workPrimeVolumes      workKind = "prime_volumes"
+	workWorkflowDispatch  workKind = "workflow_dispatch"
+	workWorkflowSchedules workKind = "workflow_schedules"
+	workWorkflowAgentRuns workKind = "workflow_agent_runs"
+	workTriggerDispatch   workKind = "trigger_dispatch"
+	workQueuePushDispatch workKind = "queue_push_dispatch"
 	// workBrokerTriggerDispatch runs one external broker trigger's batch;
 	// its key is the trigger, so a trigger has one batch in flight.
 	workBrokerTriggerDispatch workKind = "broker_trigger_dispatch"
@@ -88,6 +91,11 @@ const (
 	workTargets workKind = "targets"
 	workFloor   workKind = "floor"
 	workPrewarm workKind = "prewarm"
+	// workSpare keeps spare_instances ready above demand
+	// (ADR-20261225153000). It only measures load.
+	workSpare workKind = "spare_instances"
+	// workSpareAdmit boots one app's missing spare instances.
+	workSpareAdmit workKind = "spare_instances_admit"
 	// workRetention is the hourly instance, dead-letter and cron-history
 	// retention; workWorkflowRetention and workTriggersRetention are their
 	// siblings (ADR 20261103131546).
@@ -132,11 +140,11 @@ const (
 // workKinds is the iteration order for metric pre-instantiation.
 var workKinds = []workKind{
 	workServiceRecovery, workServiceRecoverySweep,
-	workPrime, workRestart, workAppReconcile, workDeploymentReconcile, workJobCancel, workJobDispatch, workPrimeRecovery,
+	workPrime, workRestart, workAppReconcile, workDeploymentReconcile, workJobCancel, workJobDispatch, workPrimeRecovery, workPrimeVolumes,
 	workWorkflowDispatch, workWorkflowSchedules, workWorkflowAgentRuns, workTriggerDispatch, workQueuePushDispatch, workBrokerTriggerDispatch, workEventFanout,
 	workReaper, workAdoptionReport, workRehearsalFault, workRehearsalSuspend, workRehearsalSweep, workWorkerRecovery, workWorkerRecoverySweep,
 	workAppWake, workRuntimeConfigRestart, workWatchdog, workInvocationsRetention,
-	workTargets, workFloor, workPrewarm, workRetention, workWorkflowRetention, workTriggersRetention,
+	workTargets, workFloor, workPrewarm, workSpare, workSpareAdmit, workRetention, workWorkflowRetention, workTriggersRetention,
 	workAppPark, workAppDelete,
 	workInstanceFailure, workJobsReaper, workCronFireNow,
 	workCronSweep, workRecentLoad, workOperatorIntents, workHeartbeat,
@@ -197,6 +205,7 @@ var workSpecs = map[workKind]workSpec{
 	workJobCancel:            {slots: 8, overflow: overflowDrop},
 	workJobDispatch:          {slots: 1, overflow: overflowDrop},
 	workPrimeRecovery:        {slots: 1, overflow: overflowDrop},
+	workPrimeVolumes:         {slots: 32, overflow: overflowDrop},
 	workWorkflowDispatch:     {slots: api.WorkflowDispatchSlots, overflow: overflowDrop},
 	workWorkflowSchedules:    {slots: 1, overflow: overflowDrop},
 	workWorkflowAgentRuns:    {slots: 1, overflow: overflowDrop},
@@ -241,6 +250,10 @@ var workSpecs = map[workKind]workSpec{
 	workTargets: {slots: 1, overflow: overflowDrop},
 	workFloor:   {slots: 1, overflow: overflowDrop},
 	workPrewarm: {slots: 1, overflow: overflowDrop},
+	workSpare:   {slots: 1, overflow: overflowDrop},
+	// Keyed by app. A dropped or coalesced one is asked for again by the next
+	// second's tick.
+	workSpareAdmit: {slots: 8, overflow: overflowDrop},
 	// One pass of each retention at a time; a tick while one runs
 	// coalesces, and the next pass carries on where it stopped.
 	workRetention:         {slots: 1, overflow: overflowDrop},

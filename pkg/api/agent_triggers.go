@@ -29,8 +29,17 @@ const (
 	AgentTriggerWebhook  = "webhook"
 )
 
+// AgentTeamTriggerWorkflowPrefix starts the name of every workflow generated
+// for a trigger of an agent team (ADR-20261229103500 §4).
+const AgentTeamTriggerWorkflowPrefix = "gregale.team."
+
+// GeneratedWorkflowPrefixes returns the prefixes of all generated workflows.
+func GeneratedWorkflowPrefixes() []string {
+	return []string{AgentTriggerWorkflowPrefix, AgentTeamTriggerWorkflowPrefix}
+}
+
 // ErrWorkflowNameReserved is a customer workflow named like a generated one.
-var ErrWorkflowNameReserved = errors.New("workflow: names starting with " + AgentTriggerWorkflowPrefix + " are reserved")
+var ErrWorkflowNameReserved = errors.New("workflow: names starting with " + AgentTriggerWorkflowPrefix + " or " + AgentTeamTriggerWorkflowPrefix + " are reserved")
 
 // AgentTrigger is one generated workflow as an agent version stores it.
 type AgentTrigger struct {
@@ -44,9 +53,10 @@ type AgentTrigger struct {
 	Workflow   WorkflowSpec `json:"workflow"`
 }
 
-// IsAgentTriggerWorkflow reports the name of a generated workflow.
+// IsAgentTriggerWorkflow reports the name of a workflow generated for a
+// trigger of an agent or of an agent team.
 func IsAgentTriggerWorkflow(name string) bool {
-	return strings.HasPrefix(name, AgentTriggerWorkflowPrefix)
+	return strings.HasPrefix(name, AgentTriggerWorkflowPrefix) || strings.HasPrefix(name, AgentTeamTriggerWorkflowPrefix)
 }
 
 // AgentTriggerWorkflowName names the nth trigger of one kind of an agent,
@@ -135,6 +145,42 @@ func NewAgentPullRequestTrigger(agent string, n int, repository string, actions 
 		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentGitHubTriggerInput))}, ValidateWorkflowTrigger(trigger)
 }
 
+// agentCommentTriggerInput hands the agent the request as its prompt. The
+// author may push to the repository, but the pull request's own text may be
+// anyone's, so the run stays untrusted.
+const agentCommentTriggerInput = `{"input_untrusted":true,"follow_up":true,` +
+	`"prompt":"@{{input.data.comment.author}} asked this in a comment on the pull request:\n\n{{input.data.comment.request}}",` +
+	`"inputs":{"action":"commented","repository":"{{input.data.repository.full_name}}",` +
+	`"number":"{{input.data.pull_request.number}}","title":"{{input.data.pull_request.title}}","draft":"{{input.data.pull_request.draft}}",` +
+	`"head_ref":"{{input.data.pull_request.head.ref}}","head_sha":"{{input.data.pull_request.head.sha}}",` +
+	`"base_ref":"{{input.data.pull_request.base.ref}}","base_sha":"{{input.data.pull_request.base.sha}}",` +
+	`"comment":{"id":"{{input.data.comment.id}}","author":"{{input.data.comment.author}}","request":"{{input.data.comment.request}}"}},` +
+	`"github":{"repository":"{{input.data.repository.full_name}}","number":"{{input.data.pull_request.number}}"},` +
+	`"checkout":{"repository":"{{input.data.repository.full_name}}","commit":"{{input.data.pull_request.head.sha}}"}}`
+
+// NewAgentCommentTrigger runs the agent when a person who may push to the
+// repository writes "@gregale <agent> <request>" on one of its open pull
+// requests (ADR-20261225190000).
+func NewAgentCommentTrigger(agent string, n int, repository string, forks bool) (AgentTrigger, error) {
+	if !validAgentRepository(repository) {
+		return AgentTrigger{}, fmt.Errorf("repository %q must be owner/name", repository)
+	}
+	if agent == GitHubCommentRepairCommand {
+		return AgentTrigger{}, fmt.Errorf("an agent named %q cannot take comments: %q asks Gregale for a repair", agent, GitHubCommentMention+" "+agent)
+	}
+	data := map[string]any{"repository": map[string]any{"full_name": repository}, "comment": map[string]any{"agent": agent}}
+	if !forks {
+		data["pull_request"] = map[string]any{"fork": false}
+	}
+	filter, err := json.Marshal(map[string]any{"data": data})
+	if err != nil {
+		return AgentTrigger{}, err
+	}
+	trigger := &WorkflowTriggerSpec{Type: "event", Source: GitHubEventSource, EventType: GitHubPullRequestCommentEventType, Filter: filter}
+	return AgentTrigger{Kind: AgentTriggerGitHub, EventTypes: []string{GitHubPullRequestCommentEventType},
+		Workflow: agentTriggerWorkflow(agent, AgentTriggerGitHub, n, trigger, json.RawMessage(agentCommentTriggerInput))}, ValidateWorkflowTrigger(trigger)
+}
+
 const agentWebhookTriggerInput = `{"input_untrusted":true,` +
 	`"inputs":{"event_id":"{{input.id}}","event_type":"{{input.type}}","data":"{{input.data}}"}}`
 
@@ -163,4 +209,57 @@ func NewAgentWebhookTrigger(agent string, n int, endpoint string, events []strin
 	trigger := &WorkflowTriggerSpec{Type: "event", Source: AgentWebhookSourcePending, EventType: "*"}
 	return AgentTrigger{Kind: AgentTriggerWebhook, Endpoint: endpoint, EventTypes: types,
 		Workflow: agentTriggerWorkflow(agent, AgentTriggerWebhook, n, trigger, json.RawMessage(agentWebhookTriggerInput))}, nil
+}
+
+// What a trigger of a team does while an earlier mission is still open.
+const (
+	// AgentTeamOverlapSkip starts nothing.
+	AgentTeamOverlapSkip = "skip"
+	// AgentTeamOverlapReplace cancels the mission of the same pull request.
+	AgentTeamOverlapReplace = "replace"
+	// AgentTeamOverlapAllow starts another.
+	AgentTeamOverlapAllow = "allow"
+)
+
+// WorkflowTeamStep starts an agent team and ends. Only the generated
+// workflows of a team's triggers have it.
+type WorkflowTeamStep struct {
+	Name    string `json:"name"`
+	Overlap string `json:"overlap"`
+}
+
+// NewAgentTeamTrigger makes a team's trigger from one generated for an agent
+// of the same name: the same event or schedule starts the team instead.
+func NewAgentTeamTrigger(team string, n int, trigger AgentTrigger, overlap string) (AgentTrigger, error) {
+	switch {
+	case overlap == "" && trigger.Kind == AgentTriggerSchedule:
+		overlap = AgentTeamOverlapSkip
+	case overlap == "" && trigger.Kind == AgentTriggerGitHub:
+		overlap = AgentTeamOverlapReplace
+	case overlap == "":
+		overlap = AgentTeamOverlapAllow
+	case overlap == AgentTeamOverlapReplace && trigger.Kind != AgentTriggerGitHub:
+		return trigger, errors.New("overlap: only a github trigger can replace, by pull request; use skip or allow")
+	case overlap != AgentTeamOverlapSkip && overlap != AgentTeamOverlapReplace && overlap != AgentTeamOverlapAllow:
+		return trigger, fmt.Errorf("overlap %q must be skip, replace or allow", overlap)
+	}
+	name := AgentTeamTriggerWorkflowPrefix + team + "." + trigger.Kind
+	if n > 1 {
+		name = fmt.Sprintf("%s-%d", name, n)
+	}
+	trigger.Workflow.Name = name
+	trigger.Workflow.Steps = []WorkflowStepSpec{{Name: "team", Team: &WorkflowTeamStep{Name: team, Overlap: overlap}, Input: trigger.Workflow.Steps[0].Input}}
+	return trigger, nil
+}
+
+// AgentTeamTriggerKind is the kind of trigger a team's generated workflow
+// stands for; empty for any other workflow.
+func AgentTeamTriggerKind(workflow string) string {
+	rest, ok := strings.CutPrefix(workflow, AgentTeamTriggerWorkflowPrefix)
+	if !ok {
+		return ""
+	}
+	_, kind, _ := strings.Cut(rest, ".")
+	kind, _, _ = strings.Cut(kind, "-")
+	return kind
 }

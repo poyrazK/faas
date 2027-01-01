@@ -25,6 +25,10 @@ func checkSandboxJob(ctx context.Context, client *Client, directory string, requ
 	if err != nil {
 		return printErr("Sandbox job check failed", err)
 	}
+	return printSandboxJobCheck(result, directory)
+}
+
+func printSandboxJobCheck(result api.SandboxJobCheck, directory string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(result))
 	}

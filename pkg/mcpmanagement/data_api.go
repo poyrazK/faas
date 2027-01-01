@@ -409,7 +409,7 @@ func (m *management) getDataInsights(ctx context.Context, a dataInsightsArgs) (a
 	}
 	return dataapiinsights.Build(ctx, dataapiinsights.Sources{
 		Logs: func(ctx context.Context, deployment string) (io.ReadCloser, error) {
-			return m.logsClient().StreamAppLogs(ctx, a.App, deployment, false, api.LogFilter{Since: opts.Since})
+			return m.edgeClient().StreamAppLogs(ctx, a.App, deployment, false, api.LogFilter{Since: opts.Since})
 		},
 		Indexes: func(ctx context.Context) (api.DataAPIMCPResponse, error) {
 			return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPIndexes})

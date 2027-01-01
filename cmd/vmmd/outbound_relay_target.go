@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/outbound/relaywire"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -18,21 +19,45 @@ import (
 // (pkg/pki "outboundd.faas"); the dial address is a host name or IP.
 const outboundRelayServerName = "outboundd.faas"
 
-const outboundRelayDialTimeout = 5 * time.Second
-
-// outboundRelayDialer opens one connection to outboundd's relay listener.
+// outboundRelayDialer opens one connection to an outboundd relay listener.
 type outboundRelayDialer func(context.Context) (net.Conn, error)
 
-// outboundRelayTarget resolves the ADR-989 relay target. Single-box hosts
-// use outboundd's local Unix socket. A split-box TCP target needs vmmd's
+// outboundRelayTarget resolves the ADR-989 relay targets: one, or several
+// separated by commas in order of preference. Single-box hosts use
+// outboundd's local Unix socket. A split-box TCP target needs vmmd's
 // node-identity outboundd-client leaf; plaintext TCP is refused. An empty
-// target disables the relay, and guest connections are closed at once.
-func outboundRelayTarget(getenv func(string) string) (outboundRelayDialer, error) {
-	target := strings.TrimSpace(getenv("FAAS_VMMD_OUTBOUND_RELAY_TARGET"))
-	if target == "" {
+// target disables the relay, and guest connections are closed at once. One
+// bad target disables it too, so a typo cannot hide behind a working one.
+func outboundRelayTarget(getenv func(string) string, log *slog.Logger) (*relaywire.Dialer, error) {
+	configured := strings.TrimSpace(getenv("FAAS_VMMD_OUTBOUND_RELAY_TARGET"))
+	if configured == "" {
 		return nil, nil
 	}
-	dialer := &net.Dialer{Timeout: outboundRelayDialTimeout, KeepAlive: 30 * time.Second}
+	var gateways []relaywire.Gateway
+	seen := map[string]bool{}
+	for _, target := range strings.Split(configured, ",") {
+		target = strings.TrimSpace(target)
+		if seen[target] {
+			return nil, fmt.Errorf("outbound relay: target %q is listed twice", target)
+		}
+		seen[target] = true
+		dial, err := outboundRelayGateway(getenv, target)
+		if err != nil {
+			return nil, err
+		}
+		gateways = append(gateways, relaywire.Gateway{Name: target, Dial: dial})
+	}
+	return relaywire.NewDialer(gateways, func(gateway string, err error) {
+		if err != nil {
+			log.Warn("outbound relay: gateway is not answering", "gateway", gateway, "err", err)
+			return
+		}
+		log.Info("outbound relay: gateway answers again", "gateway", gateway)
+	})
+}
+
+func outboundRelayGateway(getenv func(string) string, target string) (outboundRelayDialer, error) {
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
 	switch {
 	case strings.HasPrefix(target, "unix://"):
 		path := strings.TrimPrefix(target, "unix://")

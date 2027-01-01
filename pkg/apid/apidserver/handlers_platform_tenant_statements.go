@@ -24,6 +24,7 @@ func platformTenantStatementResponse(s state.PlatformTenantStatement) api.Platfo
 	for _, line := range s.Lines {
 		out.Lines = append(out.Lines, api.PlatformTenantStatementLineResponse{
 			AppID: line.AppID, ConsumerID: line.ConsumerID, SurfaceID: line.SurfaceID, JWTAuthorizationRuleID: line.JWTAuthorizationRuleID,
+			AgentID: line.AgentID, AgentOfferRevision: line.AgentOfferRevision,
 			AIIntegrationID: line.AIIntegrationID, WindowStart: line.WindowStart, WindowEnd: line.WindowEnd,
 			BillableUnits: line.BillableUnits, RateCardID: line.RateCardID,
 			PlatformTenantRateCardID: line.PlatformTenantRateCardID, Currency: line.Currency,
@@ -114,18 +115,25 @@ func (s *server) draftPlatformTenantStatement(ctx context.Context, acct state.Ac
 	if err != nil {
 		return state.PlatformTenantStatement{}, false, err
 	}
-	if len(plan.UsageDelta) == 0 && len(plan.AIUsageDelta) == 0 && plan.HasLatest {
+	// A draft a waiver superseded (ADR-20261222164500 §3) is replaced even
+	// when nothing else is new.
+	superseded := plan.HasLatest && plan.Latest.Status == state.PlatformTenantStatementSuperseded
+	if len(plan.UsageDelta) == 0 && len(plan.AIUsageDelta) == 0 && len(plan.AgentRunDelta) == 0 && plan.HasLatest && !superseded {
 		return plan.Latest, false, nil
 	}
 	revision, priorStatus := 1, state.APIConsumerUsageStatementStatus("")
 	if plan.HasLatest {
 		revision, priorStatus = plan.Latest.Revision+1, plan.Latest.Status
 	}
-	// With a finalized revision and only AI use new, requests are not
+	// With a finalized revision and only AI use or agent runs new, requests are not
 	// re-quoted, as before AI billing. A draft is: the new revision
 	// supersedes it, and must keep its monthly fees (code review of #8792).
-	quoteRequests := len(plan.UsageDelta) > 0 || !plan.HasLatest || plan.Latest.Status == state.APIConsumerUsageStatementDraft
+	quoteRequests := len(plan.UsageDelta) > 0 || !plan.HasLatest || plan.Latest.Status != state.APIConsumerUsageStatementFinalized
 	input, err := s.quotePlatformTenantStatement(ctx, acct.ID, tenantID, start, end, revision, priorStatus, plan, quoteRequests)
+	if errors.Is(err, billing.ErrNoNewTenantUsage) && superseded {
+		statement, err := lastFinalizedTenantStatement(ctx, acct.ID, tenantID, store, start, end)
+		return statement, false, err
+	}
 	if errors.Is(err, billing.ErrNoNewTenantUsage) && plan.HasLatest {
 		return plan.Latest, false, nil // only AI use no card bills
 	}
@@ -140,9 +148,26 @@ func (s *server) draftPlatformTenantStatement(ctx context.Context, acct state.Ac
 	return statement, true, nil
 }
 
+// lastFinalizedTenantStatement is the period's newest finalized revision,
+// for a period whose later draft a waiver emptied.
+func lastFinalizedTenantStatement(ctx context.Context, accountID, tenantID string, store state.PlatformTenantStatementStore,
+	start, end time.Time) (state.PlatformTenantStatement, error) {
+	statements, err := store.ListPlatformTenantStatementHeaders(ctx, accountID, tenantID, start, end)
+	if err != nil {
+		return state.PlatformTenantStatement{}, err
+	}
+	for i := len(statements) - 1; i >= 0; i-- {
+		if statements[i].Status == state.APIConsumerUsageStatementFinalized {
+			return statements[i], nil
+		}
+	}
+	return state.PlatformTenantStatement{}, billing.ErrNoNewTenantUsage
+}
+
 // quotePlatformTenantStatement prices a revision: the request usage delta
 // when quoteRequests, then the AI gateway delta at the tenant card's markup
-// (ADR-20261212122309 slice 6).
+// (ADR-20261212122309 slice 6), then charged agent runs
+// (ADR-20261222164500).
 func (s *server) quotePlatformTenantStatement(ctx context.Context, accountID, tenantID string, start, end time.Time,
 	revision int, priorStatus state.APIConsumerUsageStatementStatus, plan state.PlatformTenantStatementPlan,
 	quoteRequests bool) (state.PlatformTenantStatementInput, error) {
@@ -153,29 +178,37 @@ func (s *server) quotePlatformTenantStatement(ctx context.Context, accountID, te
 		switch {
 		case err == nil:
 			in = quoted
-		case !errors.Is(err, billing.ErrNoNewTenantUsage) || len(plan.AIUsageDelta) == 0:
+		case !errors.Is(err, billing.ErrNoNewTenantUsage) || len(plan.AIUsageDelta)+len(plan.AgentRunDelta) == 0:
 			return in, err
 		}
 	}
-	if len(plan.AIUsageDelta) == 0 {
-		return in, nil
-	}
-	cards, ok := s.store.(state.PlatformTenantRateCardStore)
-	if !ok {
-		return in, state.ErrNotFound
-	}
-	tenantCards, err := cards.ListPlatformTenantRateCards(ctx, accountID, tenantID)
-	if err != nil {
+	if err := s.addTenantAILines(ctx, &in, plan.AIUsageDelta); err != nil {
 		return in, err
 	}
-	added, err := billing.AddTenantAIStatementLines(&in, plan.AIUsageDelta, tenantCards)
-	if err != nil {
+	if err := billing.AddTenantAgentStatementLines(&in, plan.AgentRunDelta); err != nil {
 		return in, err
 	}
-	if !added && len(in.Lines) == 0 && len(in.Fees) == 0 {
+	if len(in.Lines) == 0 && len(in.Fees) == 0 {
 		return in, billing.ErrNoNewTenantUsage
 	}
 	return in, nil
+}
+
+// addTenantAILines bills the AI gateway delta at the tenant card's markup.
+func (s *server) addTenantAILines(ctx context.Context, in *state.PlatformTenantStatementInput, delta []state.PlatformTenantAIUsageMinute) error {
+	if len(delta) == 0 {
+		return nil
+	}
+	cards, ok := s.store.(state.PlatformTenantRateCardStore)
+	if !ok {
+		return state.ErrNotFound
+	}
+	tenantCards, err := cards.ListPlatformTenantRateCards(ctx, in.AccountID, in.TenantID)
+	if err != nil {
+		return err
+	}
+	_, err = billing.AddTenantAIStatementLines(in, delta, tenantCards)
+	return err
 }
 
 func (s *server) quotePlatformTenantRequests(ctx context.Context, accountID, tenantID string, start, end time.Time,
@@ -465,7 +498,7 @@ func (s *server) finalizeTenantStatement(ctx context.Context, acct state.Account
 func tenantStatementFinalizeProblem(err error) *api.Problem {
 	if errors.Is(err, state.ErrConflict) {
 		return api.NewProblem(http.StatusConflict, api.CodeConflict,
-			"Statement cannot be finalized", "all usage must be priced in one currency before finalization")
+			"Statement cannot be finalized", "all usage must be priced in one currency before finalization, and a draft that bills an agent run waived or billed since must be drafted again")
 	}
 	return api.ErrInternal("could not finalize platform tenant statement")
 }

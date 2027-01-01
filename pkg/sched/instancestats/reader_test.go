@@ -360,3 +360,24 @@ func TestReader_RequestRatesPerSecondAt(t *testing.T) {
 		t.Fatalf("stale rates = %v, want empty", got)
 	}
 }
+
+// adr: 20261225153000 — another environment's instances and stale samples are
+// not the app's load.
+func TestReaderAppLoad(t *testing.T) {
+	now := time.Now()
+	r := NewReader()
+	r.Replace([]InstanceStat{
+		{AppID: "a", InstanceID: "1", InflightRequests: 2, RequestCountTotal: 10, RequestCountValid: true, SampledAt: now},
+		{AppID: "a", InstanceID: "2", InflightRequests: 1, SampledAt: now},
+		{AppID: "a", InstanceID: "stage", InflightRequests: 7, RequestCountTotal: 90, RequestCountValid: true, SampledAt: now},
+		{AppID: "a", InstanceID: "stale", InflightRequests: 7, SampledAt: now.Add(-time.Hour)},
+		{AppID: "b", InstanceID: "3", InflightRequests: 7, SampledAt: now},
+	})
+	inflight, requests, ok := r.AppLoad("a", map[string]struct{}{"stage": {}}, now)
+	if inflight != 3 || requests != 10 || !ok {
+		t.Fatalf("AppLoad = %d, %d, %v; want 3, 10, true", inflight, requests, ok)
+	}
+	if _, _, ok := r.AppLoad("none", nil, now); ok {
+		t.Fatal("an app with no instances reported a load")
+	}
+}

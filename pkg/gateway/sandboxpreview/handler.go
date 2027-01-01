@@ -10,21 +10,26 @@
 // do not read Postgres. A private port answers only requests carrying its
 // preview token (bearer, or the host-only cookie a browser gets by opening
 // the URL with ?gregale_preview_token=); a public port answers anyone.
-// Unknown hosts, ports that are not exposed and requests without a valid
-// token answer 404, like an absent route.
+// Unknown hosts, ports that are not exposed, requests without a valid token
+// and clients outside the port's IP allowlist (ADR-20261224140700) answer
+// 404, like an absent route.
 package sandboxpreview
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -56,6 +61,17 @@ type Route struct {
 	InstanceID string
 	// Ports maps each exposed port to its visibility.
 	Ports map[int]string
+	// AllowedIPs are the account's and the ports' IP allowlists
+	// (ADR-20261224140700).
+	AllowedIPs api.SandboxAllowlists
+	// Domains are the account's own verified preview domains.
+	Domains []string
+}
+
+// serves reports whether the route's session answers on domain, one of its
+// account's own.
+func (r Route) serves(domain string) bool {
+	return api.SandboxPreviewDomainsMax[r.Plan.PlanIndex()] > 0 && slices.Contains(r.Domains, domain)
 }
 
 // ErrNoRoute is a session that does not exist.
@@ -89,14 +105,19 @@ type Nodes interface {
 // the account is revoked, and the release to run once the response is
 // complete, or ok=false after writing the refusal.
 type Handler struct {
-	Domain  string
-	Routes  Routes
+	Domain string
+	Routes Routes
+	// Names finds ports' chosen names; nil serves none.
+	Names   Names
 	Tokens  Tokens
 	Nodes   Nodes
 	Resumer Resumer
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// AnswerTimeout is how long the guest's server has to send its response
+	// headers; zero means answerTimeout. Tests shorten it.
+	AnswerTimeout time.Duration
 
 	once    sync.Once
 	proxy   *httputil.ReverseProxy
@@ -104,6 +125,7 @@ type Handler struct {
 	mu      sync.Mutex
 	routes  map[string]cachedRoute
 	session map[string]*sessionUse
+	names   nameCache
 }
 
 type cachedRoute struct {
@@ -127,6 +149,9 @@ type target struct {
 	// already sent again after the session was found elsewhere.
 	token   string
 	retried bool
+	// connected is set once the guest's server has accepted the connection,
+	// so a timeout after it is the server's and one before it is not.
+	connected *atomic.Bool
 }
 
 type targetKey struct{}
@@ -135,6 +160,25 @@ type targetKey struct{}
 func (h *Handler) Match(host string) bool {
 	_, _, ok := api.ParseSandboxPreviewHost(hostOnly(host), h.Domain)
 	return ok
+}
+
+// MatchCustom reports whether host is a preview host on one of the session's
+// account's own domains (ADR-20261225220552 §3), as <port>-<sandbox id> or as a
+// port's chosen name (names.go). Any other host, a session that does not exist
+// and a domain of another account are false, and the request routes like any
+// other. A failed read is true: ServeHTTP answers it 503 instead of letting it
+// look like an unknown app.
+func (h *Handler) MatchCustom(ctx context.Context, host string) bool {
+	h.once.Do(h.init)
+	_, id, domain, ok, err := h.split(ctx, hostOnly(host))
+	if err != nil {
+		return true
+	}
+	if !ok || domain == h.Domain {
+		return false
+	}
+	route, found, err := h.route(ctx, id)
+	return err != nil || (found && route.serves(domain))
 }
 
 func hostOnly(host string) string {
@@ -146,7 +190,12 @@ func hostOnly(host string) string {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.once.Do(h.init)
-	port, id, ok := api.ParseSandboxPreviewHost(hostOnly(r.Host), h.Domain)
+	port, id, domain, ok, err := h.split(r.Context(), hostOnly(r.Host))
+	if err != nil {
+		h.log().Warn("sandbox preview: read chosen name", "err", err)
+		writeUnavailable(w, "the preview could not be routed; retry")
+		return
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -157,8 +206,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeUnavailable(w, "the preview could not be routed; retry")
 		return
 	}
+	if domain != h.Domain && !route.serves(domain) {
+		http.NotFound(w, r)
+		return
+	}
 	visibility := route.Ports[port]
-	if !found || !route.Live || visibility == "" {
+	// The allowlist comes before the token, the rate limit and any resume: an
+	// address that is not on it learns nothing and wakes nothing.
+	if !found || !route.Live || visibility == "" || !route.AllowedIPs.Allows(port, clientAddr(r)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -172,13 +227,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A public port's requests are view: nobody proved they may control
 	// what it serves (ADR-20261128180713 §1).
-	token, mode := "", sandboxtoken.PreviewModeView
+	token, mode, userData := "", sandboxtoken.PreviewModeView, ""
 	if visibility != api.SandboxPortPublic {
 		var claims sandboxtoken.PreviewClaims
 		if token, claims, ok = h.authorize(w, r, id, port, route); !ok {
 			return
 		}
-		mode = claims.EffectiveMode()
+		mode, userData = claims.EffectiveMode(), claims.UserData
 	}
 	// The rate limit comes before any wait for a resume, so a flood of
 	// requests to a paused session is throttled like one to a running one.
@@ -191,8 +246,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	stripPlatform(r)
 	r.Header.Set(sandboxtoken.PreviewModeHeader, mode)
-	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token})
+	if userData != "" {
+		r.Header.Set(sandboxtoken.PreviewUserDataHeader, userData)
+	}
+	ctx := context.WithValue(r.Context(), targetKey{}, target{sandboxID: id, nodeID: route.NodeID, instanceID: route.InstanceID, port: port, token: token, connected: new(atomic.Bool)})
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// clientAddr is the client address gatewayd-public pinned, or the zero Addr,
+// which no allowlist admits.
+func clientAddr(r *http.Request) netip.Addr {
+	ip, ok := gateway.TrustedClientIP(r)
+	if !ok {
+		return netip.Addr{}
+	}
+	addr, _ := netip.AddrFromSlice(ip)
+	return addr.Unmap()
 }
 
 // allowed applies the session's preview rate limit, answering 429 past it.
@@ -339,8 +408,8 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, id string, p
 
 // stripPlatform removes what is the platform's from a request before the
 // guest sees it: the preview cookie, the token parameter, and the
-// platform's own headers, Gregale-Preview-Mode among them, which the
-// gateway then sets itself.
+// platform's own headers, Gregale-Preview-Mode and Gregale-Preview-User-Data
+// among them, which the gateway then sets itself.
 func stripPlatform(r *http.Request) {
 	if cookies := r.Cookies(); len(cookies) > 0 {
 		r.Header.Del("Cookie")
@@ -352,11 +421,58 @@ func stripPlatform(r *http.Request) {
 	}
 	for name := range r.Header {
 		lower := strings.ToLower(name)
+		if deliveryHeaders[lower] {
+			continue
+		}
 		if strings.HasPrefix(lower, "x-faas-") || strings.HasPrefix(lower, "x-gregale-") || strings.HasPrefix(lower, "faas-") ||
 			strings.HasPrefix(lower, "gregale-") {
 			r.Header.Del(name)
 		}
 	}
+}
+
+// deliveryHeaders are the headers Gregale's own webhook and alert deliveries
+// carry (pkg/webhookout). A receiver in a sandbox needs them to verify a
+// delivery: stripped with the rest of the platform's headers, every account
+// webhook sent to a preview URL arrived unsigned. They are safe to pass from
+// any caller, because the receiver trusts none of them without checking the
+// HMAC against its own secret, and the gateway sets none of them itself.
+var deliveryHeaders = map[string]bool{
+	"x-faas-webhook-signature": true, "x-faas-webhook-signature-previous": true, "x-faas-delivery-id": true,
+	"x-faas-webhook-timestamp": true, "x-faas-webhook-attempt": true,
+	"x-faas-alert-signature": true, "x-faas-alert-id": true, "x-faas-alert-timestamp": true, "x-faas-alert-attempt": true,
+}
+
+// clientAddrHeaders are the headers web frameworks read a client address
+// from (as the app gateway's clientIPAliasHeaders).
+var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"}
+
+// setClientAddr gives the guest's server the client address gatewayd-public
+// pinned, in X-Forwarded-For and X-Real-Ip, and drops every copy the caller
+// sent. A caller's own X-Real-Ip used to pass through with no true address
+// beside it, so a preview app that limits or allows by client address
+// trusted whatever the caller wrote. The proxy's own X-Forwarded-For is the
+// hop from gatewayd-public, never the client, so it is replaced too.
+func setClientAddr(out http.Header, client netip.Addr) {
+	out.Del("X-Forwarded-For")
+	for _, name := range clientAddrHeaders {
+		out.Del(name)
+	}
+	if client.IsValid() {
+		out.Set("X-Forwarded-For", client.String())
+		out.Set("X-Real-Ip", client.String())
+	}
+}
+
+// answerTimeout is how long a preview waits for the guest's server to start
+// its response. A stream is not cut once its headers are sent.
+const answerTimeout = 60 * time.Second
+
+func (h *Handler) answerTimeout() time.Duration {
+	if h.AnswerTimeout > 0 {
+		return h.AnswerTimeout
+	}
+	return answerTimeout
 }
 
 func (h *Handler) init() {
@@ -365,7 +481,7 @@ func (h *Handler) init() {
 		// Every request is its own guest connection: an idle pooled
 		// connection would hold the session busy and keep it from freezing.
 		DisableKeepAlives:     true,
-		ResponseHeaderTimeout: 60 * time.Second,
+		ResponseHeaderTimeout: h.answerTimeout(),
 		ForceAttemptHTTP2:     false,
 	}
 	h.proxy = &httputil.ReverseProxy{
@@ -375,6 +491,7 @@ func (h *Handler) init() {
 			pr.Out.Host = pr.In.Host
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			setClientAddr(pr.Out.Header, clientAddr(pr.In))
 		},
 		Transport:     transport,
 		FlushInterval: -1,
@@ -413,6 +530,9 @@ func (h *Handler) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		release()
 		return nil, err
 	}
+	if t.connected != nil {
+		t.connected.Store(true)
+	}
 	return conn, nil
 }
 
@@ -435,11 +555,33 @@ func (h *Handler) proxyError(w http.ResponseWriter, r *http.Request, err error) 
 			WithLimit(int64(api.SandboxPreviewConnsPerSession), int64(api.SandboxPreviewConnsPerSession)).WithDocs(api.PlansDocsURL))
 	case errors.Is(err, context.Canceled):
 		// The client went away.
+	case answerTimedOut(r, err):
+		// The guest's server took the request and sent no headers in time.
+		// It answered like any failure, "Preview unavailable" with the code
+		// internal_error, which read as the platform's fault. The public edge
+		// sends this 504 as 503 (gateway.PlatformErrorStatus), so the code is
+		// what a client tells it by.
+		secs := int(h.answerTimeout() / time.Second)
+		api.WriteProblem(w, api.NewProblem(http.StatusGatewayTimeout, api.CodeSandboxPreviewTimeout, "The sandbox's server took too long",
+			fmt.Sprintf("the server behind this port did not start its response within %d seconds; answer sooner, or stream the response (server-sent events, WebSocket), which is not cut once it has started", secs)))
 	default:
 		h.log().Warn("sandbox preview: proxy", "host", r.Host, "err", err)
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Preview unavailable",
 			"the sandbox session did not answer the preview request"))
 	}
+}
+
+// answerTimedOut reports the transport's wait for response headers running
+// out on a connection the guest's server had accepted. A timeout before that
+// (reaching the node, opening the port) and a deadline on the request itself
+// are not the server's doing and stay a plain proxy failure.
+func answerTimedOut(r *http.Request, err error) bool {
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() || r.Context().Err() != nil {
+		return false
+	}
+	t, ok := r.Context().Value(targetKey{}).(target)
+	return ok && t.connected != nil && t.connected.Load()
 }
 
 // route returns a session's cached route, reading it once per miss.

@@ -3,9 +3,14 @@
 package executor
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // configureProcess keeps customer-created descendants in a private process
@@ -43,4 +48,29 @@ func peakMemoryMBOf(state *os.ProcessState) int {
 		return 0
 	}
 	return int((max(int64(usage.Maxrss), 0) + 1023) / 1024)
+}
+
+// clockTick is USER_HZ, the unit of /proc/<pid>/stat times on every Linux
+// architecture Gregale runs.
+const clockTick = 10 * time.Millisecond
+
+// processCPUTime is the user and system time a live process has used, 0 when
+// it cannot be read.
+func processCPUTime(pid int) time.Duration {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)) //nolint:forbidigo // Kernel counters of a process this package started.
+	if err != nil {
+		return 0
+	}
+	// The command name can hold spaces and parentheses; fields resume after
+	// its last one, with utime and stime the 12th and 13th from there.
+	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	if len(fields) < 13 {
+		return 0
+	}
+	user, userErr := strconv.ParseInt(fields[11], 10, 64)
+	system, systemErr := strconv.ParseInt(fields[12], 10, 64)
+	if userErr != nil || systemErr != nil {
+		return 0
+	}
+	return time.Duration(user+system) * clockTick
 }

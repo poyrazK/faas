@@ -31,6 +31,8 @@ def _get_kwargs(
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -63,6 +65,10 @@ def _get_kwargs(
     params["group_by"] = json_group_by
 
     params["status"] = status
+
+    params["country"] = country
+
+    params["consumer_id"] = consumer_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -138,6 +144,8 @@ def sync_detailed(
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
     """Request analytics time series.
 
@@ -150,8 +158,8 @@ def sync_detailed(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -162,6 +170,8 @@ def sync_detailed(
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -180,6 +190,8 @@ def sync_detailed(
         method=method,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
     )
 
     response = client.get_httpx_client().request(
@@ -200,6 +212,8 @@ def sync(
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
     """Request analytics time series.
 
@@ -212,8 +226,8 @@ def sync(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -224,6 +238,8 @@ def sync(
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -243,6 +259,8 @@ def sync(
         method=method,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
     ).parsed
 
 
@@ -257,6 +275,8 @@ async def asyncio_detailed(
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
 ) -> Response[Problem | RequestAnalyticsTimeseriesResponse]:
     """Request analytics time series.
 
@@ -269,8 +289,8 @@ async def asyncio_detailed(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -281,6 +301,8 @@ async def asyncio_detailed(
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -299,6 +321,8 @@ async def asyncio_detailed(
         method=method,
         group_by=group_by,
         status=status,
+        country=country,
+        consumer_id=consumer_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -317,6 +341,8 @@ async def asyncio(
     method: GetAppRequestAnalyticsTimeseriesMethod | Unset = UNSET,
     group_by: GetAppRequestAnalyticsTimeseriesGroupBy | Unset = UNSET,
     status: str | Unset = UNSET,
+    country: str | Unset = UNSET,
+    consumer_id: str | Unset = UNSET,
 ) -> Problem | RequestAnalyticsTimeseriesResponse | None:
     """Request analytics time series.
 
@@ -329,8 +355,8 @@ async def asyncio(
     timestamp. `until` is an optional RFC3339 exclusive upper bound and
     defaults to now. The endpoint is read-only, IDOR-safe, and plan-gated
     by `DebugTelemetryEnabled`.
-    Set `group_by` to country, referrer_host, ua_family, status, or consumer_id to
-    receive zero-filled series for the top 50 groups plus `__other__`.
+    Set `group_by` to country, referrer_host, ua_family, status, status_class
+    (`2xx`, `5xx`) or consumer_id to receive zero-filled series for the top 50 groups plus `__other__`.
 
     Args:
         slug (str):
@@ -341,6 +367,8 @@ async def asyncio(
         method (GetAppRequestAnalyticsTimeseriesMethod | Unset):
         group_by (GetAppRequestAnalyticsTimeseriesGroupBy | Unset):
         status (str | Unset):
+        country (str | Unset):
+        consumer_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -361,5 +389,7 @@ async def asyncio(
             method=method,
             group_by=group_by,
             status=status,
+            country=country,
+            consumer_id=consumer_id,
         )
     ).parsed

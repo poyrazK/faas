@@ -6,15 +6,30 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.get_project_environment_include import (
+    GetProjectEnvironmentInclude,
+)
 from ...models.problem import Problem
 from ...models.project_environment_response import ProjectEnvironmentResponse
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
     environment: str,
+    *,
+    include: GetProjectEnvironmentInclude | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    json_include: str | Unset = UNSET
+    if not isinstance(include, Unset):
+        json_include = include
+
+    params["include"] = json_include
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
@@ -22,6 +37,7 @@ def _get_kwargs(
             slug=quote(str(slug), safe=""),
             environment=quote(str(environment), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -72,12 +88,14 @@ def sync_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include: GetProjectEnvironmentInclude | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentResponse]:
     """Inspect one project environment.
 
     Args:
         slug (str):
         environment (str):
+        include (GetProjectEnvironmentInclude | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -90,6 +108,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        include=include,
     )
 
     response = client.get_httpx_client().request(
@@ -104,12 +123,14 @@ def sync(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include: GetProjectEnvironmentInclude | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentResponse | None:
     """Inspect one project environment.
 
     Args:
         slug (str):
         environment (str):
+        include (GetProjectEnvironmentInclude | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -123,6 +144,7 @@ def sync(
         slug=slug,
         environment=environment,
         client=client,
+        include=include,
     ).parsed
 
 
@@ -131,12 +153,14 @@ async def asyncio_detailed(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include: GetProjectEnvironmentInclude | Unset = UNSET,
 ) -> Response[Problem | ProjectEnvironmentResponse]:
     """Inspect one project environment.
 
     Args:
         slug (str):
         environment (str):
+        include (GetProjectEnvironmentInclude | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -149,6 +173,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         environment=environment,
+        include=include,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -161,12 +186,14 @@ async def asyncio(
     environment: str,
     *,
     client: AuthenticatedClient | Client,
+    include: GetProjectEnvironmentInclude | Unset = UNSET,
 ) -> Problem | ProjectEnvironmentResponse | None:
     """Inspect one project environment.
 
     Args:
         slug (str):
         environment (str):
+        include (GetProjectEnvironmentInclude | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,5 +208,6 @@ async def asyncio(
             slug=slug,
             environment=environment,
             client=client,
+            include=include,
         )
     ).parsed

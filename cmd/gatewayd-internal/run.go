@@ -77,6 +77,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/gateway/writegate"
 	"github.com/onebox-faas/faas/pkg/gatewayconfirmation"
 	"github.com/onebox-faas/faas/pkg/geoip"
@@ -85,6 +86,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/muxroute"
 	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -98,6 +100,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	marketstore "github.com/onebox-faas/faas/pkg/state/market"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/trafficdeadline"
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
@@ -501,6 +504,8 @@ func dnsTokenLookupFromEnv(provider string) string {
 // wake-only path left cron traffic invisible to the runner and the
 // meter (spec §4.4, M7).
 type synthAdapter struct {
+	// marketJobs records marketplace calls' usage; nil records none.
+	marketJobs         marketJobReporter
 	backend            gateway.Backend
 	store              state.Store
 	log                *slog.Logger
@@ -1158,6 +1163,17 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
+	marketJob, marketTool := false, ""
+	if inv.Source == state.InvocationAsyncInvoke && a.marketJobs != nil && gateway.MayBeMarketJob(req) {
+		switch call, err := a.marketJobs.JobCall(ctx, inv.ID); {
+		case err == nil:
+			marketJob, marketTool = true, call.Tool
+			//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
+			req = gateway.WithMarketJob(req, call.ID)
+		case !errors.Is(err, marketstore.ErrNotFound):
+			return inv, 0, nil, fmt.Errorf("gateway synth: find marketplace call: %w", err)
+		}
+	}
 	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
 	var answeredBy func() string
 	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
@@ -1187,6 +1203,21 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		rec.Code = http.StatusOK
 	}
 	endInvocationSpan(span, rec.Code, nil)
+	code, body := rec.Code, rec.Body.Bytes()
+	switch {
+	case marketJob && code >= http.StatusMultipleChoices && code < http.StatusBadRequest:
+		// Only a 2xx answer is sold. Left as it is, a redirect would complete the job.
+		code, body = http.StatusUnprocessableEntity, fmt.Appendf(nil, `{"message":"the service answered with a redirect (HTTP %d)"}`, rec.Code)
+	case marketTool != "" && code < http.StatusMultipleChoices && !rec.truncated():
+		// An MCP server answers 200 to a tool call that failed too.
+		var ok bool
+		if body, ok = gateway.MarketToolAnswer(inv.Payload, body); !ok {
+			code = http.StatusUnprocessableEntity
+		}
+	}
+	if publish && code < http.StatusMultipleChoices {
+		a.reportMarketJob(ctx, req, inv.ID, marketTool != "" && !rec.truncated())
+	}
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
 		a.observeInvocation(req, target, inv, version, started, rec.Code)
@@ -1202,7 +1233,6 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.ResponseRetryAfter = rounded.Format(http.TimeFormat)
 	}
-	body := rec.Body.Bytes()
 	if len(body) > 0 {
 		// Function handlers conventionally return JSON. Preserve valid JSON
 		// as raw result bytes; wrap plain-text responses so the API remains
@@ -1221,21 +1251,48 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	}
 	if rec.truncated() || len(inv.Result) > resultLimit {
 		observed := max(rec.total, int64(len(inv.Result)))
-		if publish && strictInvocationResult(inv) {
+		// A marketplace buyer does not pay for an answer it cannot read.
+		if publish && (marketJob || strictInvocationResult(inv)) {
 			inv.Result = nil
 			return inv, 0, nil, errInvocationResultTooLarge(observed, resultLimit)
 		}
 		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
-	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
-		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
+	if publish && marketJob && code >= http.StatusBadRequest && len(inv.Result) > 0 {
+		if err := a.marketJobs.RefuseJob(ctx, inv.ID, inv.Result); err != nil {
+			a.log.Warn("gateway: the answer of a failed marketplace job is not kept", "err", err, "invocation_id", inv.ID)
+		}
+	}
+	if (code >= http.StatusBadRequest && code < http.StatusInternalServerError) ||
+		(code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
 		// A 4xx or the runner's explicit handler_error means the invocation
 		// reached customer code and cannot recover by moving to another VM.
 		inv.State = state.InvocationFailed
 	} else {
 		inv.State = state.InvocationDispatching
 	}
-	return inv, rec.Code, append([]byte(nil), body...), nil
+	return inv, code, append([]byte(nil), body...), nil
+}
+
+// marketJobReporter finds the marketplace call a job serves and records what
+// the app reported for it.
+type marketJobReporter interface {
+	JobCall(ctx context.Context, invocationID string) (marketstore.ServedCall, error)
+	ReportJob(ctx context.Context, invocationID string, meters map[string]int64, toolResult bool) error
+	RefuseJob(ctx context.Context, invocationID string, refusal []byte) error
+}
+
+// reportMarketJob stores the units of a marketplace call before its job is
+// marked complete. Without them a call priced per unit is free, and so is a
+// tool call whose result the gateway did not report.
+func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string, toolResult bool) {
+	meters, ok := gateway.MarketJobMeters(req)
+	if !ok || len(meters) == 0 && !toolResult || a.marketJobs == nil {
+		return
+	}
+	if err := a.marketJobs.ReportJob(ctx, invocationID, meters, toolResult); err != nil {
+		a.log.Error("gateway: marketplace job usage not recorded", "err", err, "invocation_id", invocationID)
+	}
 }
 
 // serveSyntheticForward translates the HTTP abort signal at the buffered
@@ -1484,6 +1541,9 @@ type runDeps struct {
 	// subscriberHeartbeatInterval (30s); newNodeCache receives
 	// deps.metrics for this purpose.
 	nodeCache *nodeCache
+	// sandboxForwarder is newSandboxForwarder's, shared by sessions' calls to
+	// each other and apps' calls to sessions.
+	sandboxForwarder *sandboxtcp.Forwarder
 	// pgStore is the shared state.Store; used by the githubd proxy
 	// for the issue #294 replay dedupe and by the gatewayd audit
 	// emitter. nil in tests (the githubdProxy then skips the
@@ -2173,6 +2233,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	deps.invocationObserver = &invocationRequestObserver{}
 	deps.tenantFeatures = gateway.NewTenantFeatures(tenantFeatureStore{store: pgStore}, log)
 	synth = &synthAdapter{
+		marketJobs:      marketstore.New(pool),
 		tenantFeatures:  deps.invocationTenantFeatures,
 		backend:         backend,
 		store:           pgStore,
@@ -3162,6 +3223,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pgStore != nil {
 		// Service calls record request metrics under the target's plan.
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
+		handler.WithOldTabReleases(deps.pgStore.OldTabReleases)
 		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
 		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}
@@ -3387,12 +3449,28 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
+	if deps.pgStore != nil {
+		refusals := gateway.NewTenantRefusals(deps.pgStore, log)
+		handler.WithTenantRefusals(refusals)
+		go refusals.Run(ctx)
+		defer func() {
+			shutdownCtx, cancel := cleanup.context(ctx)
+			defer cancel()
+			if err := refusals.Flush(shutdownCtx); err != nil {
+				log.Warn("gatewayd: last customer refusals not written", "err", err)
+			}
+		}()
+	}
 	handler.WithAPIMonetization(deps.apiMonetization)
 	handler.WithAPIMonetizationFlags(deps.platformFlags)
 	handler.WithEdgeFeatureFlags(deps.platformFlags)
 	handler.WithEdgeFlags(deps.platformFlags)
 	handler.WithTrafficRevocationFenceFlags(deps.platformFlags)
 	handler.WithCapabilities(deps.capabilityAllowed)
+	if deps.pool != nil {
+		handler.WithMarket(marketstore.New(deps.pool), appsSuffix(deps.domains.Apps))
+		go handler.WatchMarket(ctx)
+	}
 	// ADR-978: order the warm-capacity queue by route priority. Rules are
 	// read only for requests that have to queue, through a 30 s cache.
 	if pgStore := deps.pgStore; pgStore != nil {
@@ -4692,7 +4770,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			AdmitRuntime:              financialBudgetServiceAdmission(pgStore),
 			APIMonetization:           deps.apiMonetization,
 			APIMonetizationFor:        handler.APIMonetizationEnabledFor,
-			AdmitManagedAsync:         gateway.ChainServiceProxyAsyncAdmitters(gateway.NewRehearsalAsyncAdmitter(pgStore), gateway.NewFunctionSendAdmitter(pgStore)),
+			AdmitManagedAsync:         gateway.ChainServiceProxyAsyncAdmitters(gateway.NewRehearsalAsyncAdmitter(pgStore), gateway.NewFunctionSendAdmitter(pgStore), gateway.NewFunctionMapAdmitter(pgStore)),
 			Provider:                  serviceEndpointProvider,
 			Resolve:                   newServiceProxyResolver(pgStore),
 			Authorize:                 newBudgetedServiceProxyAuthorizer(pgStore),
@@ -4802,6 +4880,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				appID, _, err := serviceProxyConfig.ResolveCallerIdentity(ctx, remote)
 				return appID, err
 			}, pgStore)
+			// ADR-20261225120000: a function maps over another function and
+			// collects the results at api.svc.gregale/v1/function-maps and
+			// /v1/invocations/results.
+			guestServiceProxy = gateway.WithFunctionMapAPI(guestServiceProxy, func(ctx context.Context, remote string) (string, error) {
+				appID, _, err := serviceProxyConfig.ResolveCallerIdentity(ctx, remote)
+				return appID, err
+			}, pgStore)
 			// ADR-20261113120824 §3: a function starts the workflow functions
 			// it may call, and reads and signals the runs it started, at
 			// api.svc.gregale/v1/workflow-runs.
@@ -4905,15 +4990,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// H2C is negotiated natively on the listener. No wrapper
 		// needed — the deprecated golang.org/x/net/http2/h2c package
 		// is gone.
-		deps.synth.SetHandler(unifiedMux)
-		publicListenerHandler = unifiedMux
+		keepPath := muxroute.KeepPath(unifiedMux, publicHandler)
+		deps.synth.SetHandler(keepPath)
+		publicListenerHandler = keepPath
 	} else if realtimeControlProxy != nil {
 		// Legacy/test wiring without SynthServer still needs the private
 		// control hop; keep ordinary customer routing as the catch-all.
 		mux := http.NewServeMux()
 		mux.Handle("/", publicHandler)
 		mux.Handle("/v1/internal/realtime/", realtimeControlProxy)
-		publicListenerHandler = mux
+		publicListenerHandler = muxroute.KeepPath(mux, publicHandler)
 	}
 	if deps.runtimeIngressIdentity != nil {
 		publicListenerHandler = ingress.Wrap(publicListenerHandler, deps.runtimeIngressIdentity)
@@ -4997,6 +5083,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if tlsErr != nil {
 		return tlsErr
 	}
+	deps.sandboxForwarder = newSandboxForwarder(deps)
 	if serviceTCPAddr := strings.TrimSpace(cfg.ServiceTCPListen); serviceTCPAddr != "" {
 		if err := validateServiceTCPListen(serviceTCPAddr, serviceProxyAddr); err != nil {
 			return err
@@ -5009,6 +5096,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return err
 		}
 		sessionDrains = append(sessionDrains, drainServiceTCP)
+	}
+	if guestServices != nil && deps.pool != nil && deps.sandboxForwarder != nil {
+		sessionDrains = append(sessionDrains, startSandboxCalls(ctx, deps, guestServices, errc, log))
 	}
 	if err := validateDatabaseRoute(cfg); err != nil {
 		return err
@@ -5083,6 +5173,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// public names only, never Gregale's internal ones.
 				if dnsPort == gateway.SandboxWebDNSPort {
 					dnsHandler.WithAllowedNamesOnly(api.SandboxWebHost)
+					// A session's domain policy stops the lookup, not only
+					// the connection. Without vmmd's hook below the gate
+					// opens nothing, so there is no policy to ask.
+					if deps.nodeCache != nil && deps.pgStore != nil && cfg.NodeName != "" {
+						dnsHandler.WithOwnerPolicyFirst()
+					}
 				}
 				if chaosMatchRecorder != nil {
 					dnsHandler.WithScenarioDNSChaos(newServiceDNSChaosResolver(deps.pgStore, cfg.NodeName), chaosMatchRecorder.Observe)
@@ -5125,6 +5221,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 						booting = newBootingServiceAddressCallerLookup(deps.pgStore, deps.nodeCache.cache, newLocalNodeID(deps.pgStore, cfg.NodeName))
 					}
 					dnsHandler.WithServiceAddressLookup(newServiceAddressLookup(deps.pgStore, cfg.NodeName, booting, log))
+					if callers, ok := newSandboxCallers(deps, deps.pgStore); ok && dnsPort == gateway.ServiceDiscoveryDNSPort {
+						dnsHandler.WithSandboxSessionAddresses(callers.addresses(cfg.NodeName, booting))
+					}
 					log.Info("gatewayd: service DNS answers private service addresses", "service_address_cidr", api.ServiceAddressCIDR().String())
 				}
 				// ADR-1027: app guests reach managed databases through the
@@ -5280,7 +5379,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				deps.drain.BeginShutdown()
 			}
 			//nolint:contextcheck // shutdown ctx must outlive the cancelled caller ctx (net/http contract).
-			shutdownListeners(shutdownCtx, servers, serviceDiscoveryServers, deps.synth)
+			shutdownListenersAndSessions(shutdownCtx, servers, serviceDiscoveryServers, sessionDrains, deps.synth)
 			if wakeAheadPersisted != nil {
 				select {
 				case <-wakeAheadPersisted:
@@ -5353,6 +5452,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return nil
 		}
 	}
+}
+
+// shutdownListenersAndSessions is shutdownListeners together with the raw
+// listeners' sessionDrains.
+func shutdownListenersAndSessions(ctx context.Context, servers []drainedServer, dnsServers []*dns.Server, sessionDrains []func(context.Context) error, synth *gateway.SynthServer) {
+	var sessions sync.WaitGroup
+	for _, drainSessions := range sessionDrains {
+		sessions.Go(func() { _ = drainSessions(ctx) })
+	}
+	shutdownListeners(ctx, servers, dnsServers, synth)
+	sessions.Wait()
 }
 
 // shutdownListeners stops every listener at once and waits for their

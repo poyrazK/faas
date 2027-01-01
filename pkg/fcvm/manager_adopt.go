@@ -45,7 +45,6 @@ const (
 	adoptionRefusedPrepared        = "prepared_network"
 	adoptionRefusedRehearsal       = "rehearsal"
 	adoptionRefusedBranchContained = "environment_branch_contained"
-	adoptionRefusedEgressCircuit   = "egress_circuit"
 	adoptionRefusedProductionFork  = "production_fork"
 	adoptionRefusedFunction        = "function_resources"
 	adoptionRefusedAsset           = "unsupported_asset"
@@ -245,8 +244,6 @@ func adoptionScope(chrootRoot func(string) string, adoptAdmitted bool, r resourc
 		return adoptionRefusedRehearsal, "rehearsal containment and recorder are not rebuilt"
 	case a.Network.EnvironmentBranchContained:
 		return adoptionRefusedBranchContained, "environment branch containment is not rebuilt"
-	case a.Network.EgressCircuits:
-		return adoptionRefusedEgressCircuit, "egress circuit registration is not rebuilt"
 	case r.Lease.Quarantine:
 		// ADR-732: the fork's quarantine lives on Instance.Net, which the
 		// block does not carry; a re-rendered netns would drop its chains.
@@ -440,17 +437,27 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	adopted := false
 	defer func() {
 		if !adopted {
+			m.unregisterEgressCircuitNetwork(id)
 			local := inst.Net
 			local.PrivateNetworkID = ""
 			_ = m.releasePrivateNetworkMember(context.WithoutCancel(ctx), local, id, false)
 		}
 	}()
+	if restoreEgress {
+		if err := m.adoptEgressCircuitNetwork(ctx, inst.AppID, inst.Net); err != nil {
+			m.alloc.unadopt(id)
+			return fmt.Errorf("restore egress circuits: %w", err)
+		}
+	}
 	owner := adoptedOwner{AppID: r.Adoption.Instance.AppID, DeploymentID: r.Adoption.Instance.DeploymentID}
 	if err := adopter.adoptGuestProcess(lease, *r.Process, owner, jails, binds, files); err != nil {
 		m.alloc.unadopt(id)
 		return err
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
+	if err := m.volumeReads.AdoptProcess(id, r.Process.PID); err != nil {
+		slog.Warn("vmmd: volumes an adopted guest reads are not known", "instance", id, "err", err)
+	}
 
 	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
@@ -515,6 +522,7 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	nc.GuestAppPort = a.Instance.Port
 	nc.ConntrackCap = m.conntrackCap
 	nc.IPv6 = a.Network.IPv6
+	nc.EgressCircuitEnabled = a.Network.EgressCircuits
 	for _, p := range a.Network.EgressAllowlist {
 		if prefix, err := netip.ParsePrefix(p); err == nil {
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)

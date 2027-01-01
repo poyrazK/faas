@@ -59,6 +59,13 @@ func lifecycleProblem(plan api.Plan, manifest api.AppManifest, maxConcurrency in
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid revision pin window", fmt.Sprintf("revision_pin_ttl_seconds must be between 0 and %d", api.RevisionPinMaxTTLSeconds))
 	}
+	if manifest.OldTabProtection && manifest.RevisionPinTTLSeconds == 0 {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Old tab protection needs a window",
+			"old_tab_protection keeps old releases reachable for revision_pin_ttl_seconds, so that cannot be 0 while it is on; turn both off, or choose up to 7 days")
+	}
+	if !api.ValidMigrationCheckPolicy(manifest.MigrationCheck) {
+		return api.ErrValidation("migration_check must be warn or block")
+	}
 	if err := manifest.ValidateLifecyclePlan(plan); err != nil {
 		return api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid lifecycle configuration", err.Error())
@@ -103,6 +110,7 @@ func lifecycleManifestFromCreate(req api.CreateAppRequest) api.AppManifest {
 		BeforeCheckpoint:             req.BeforeCheckpoint,
 		Warmup:                       req.Warmup,
 		Pause:                        req.Pause,
+		IssueCapture:                 req.IssueCapture,
 		Profiling:                    req.Profiling,
 		Tracing:                      req.Tracing,
 		StartupDeadlineS:             req.StartupDeadlineS,
@@ -157,6 +165,7 @@ func stateManifestFromAPI(manifest api.AppManifest) state.AppManifest {
 		BeforeCheckpoint:             manifest.BeforeCheckpoint,
 		Warmup:                       manifest.Warmup,
 		Pause:                        manifest.Pause,
+		IssueCapture:                 manifest.IssueCapture,
 		Profiling:                    manifest.Profiling,
 		Tracing:                      manifest.Tracing,
 		StartupDeadlineS:             manifest.StartupDeadlineS,
@@ -179,6 +188,8 @@ func stateManifestFromAPI(manifest api.AppManifest) state.AppManifest {
 		VersionAffinityCookie:        manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             manifest.OldTabProtection,
+		MigrationCheck:               manifest.MigrationCheck,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -211,6 +222,7 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 		BeforeCheckpoint:             manifest.BeforeCheckpoint,
 		Warmup:                       manifest.Warmup,
 		Pause:                        manifest.Pause,
+		IssueCapture:                 manifest.IssueCapture,
 		Profiling:                    manifest.Profiling,
 		Tracing:                      manifest.Tracing,
 		StartupDeadlineS:             manifest.StartupDeadlineS,
@@ -233,6 +245,8 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 		VersionAffinityCookie:        manifest.VersionAffinityCookie,
 		VersionAffinityManagedCookie: manifest.VersionAffinityManagedCookie,
 		RevisionPinTTLSeconds:        manifest.RevisionPinTTLSeconds,
+		OldTabProtection:             manifest.OldTabProtection,
+		MigrationCheck:               manifest.MigrationCheck,
 		ReleasePolicy:                manifest.ReleasePolicy,
 		ReleaseProbePaths:            manifest.ReleaseProbePaths,
 	}
@@ -241,11 +255,11 @@ func apiManifestFromState(manifest state.AppManifest) api.AppManifest {
 func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppManifest, bool) {
 	changed := req.ExecutionMode != nil || req.RestartPolicy != nil ||
 		req.StartupDeadlineS != nil || req.MaxRetries != nil || req.RequestTimeoutS != nil || req.FunctionConcurrency != nil || req.ServiceReplicas != nil ||
-		req.AfterRestore != nil || req.Pause != nil ||
+		req.AfterRestore != nil || req.Pause != nil || req.IssueCapture != nil ||
 		req.BeforeCheckpoint != nil || req.Warmup != nil || req.Profiling != nil || req.Tracing != nil ||
 		req.WorkerReplicas != nil || req.StopGracePeriodS != nil || req.StopSignal != nil ||
 		req.Favicon != nil || req.RobotsTxt != nil || req.HeadWakes != nil || req.CrawlerPolicy != nil || req.PreAuthRateLimit != nil ||
-		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.Ports != nil ||
+		req.HealthPath != nil || req.HealthPathWakes != nil || req.SessionAffinity != nil || req.VersionAffinityCookie != nil || req.VersionAffinityManagedCookie != nil || req.RevisionPinTTLSeconds != nil || req.OldTabProtection != nil || req.MigrationCheck != nil || req.Ports != nil ||
 		req.ReleasePolicy != nil || req.ReleaseProbePaths != nil
 	if !changed {
 		return api.AppManifest{}, false
@@ -285,6 +299,9 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 		} else {
 			manifest.Warmup = req.Warmup
 		}
+	}
+	if req.IssueCapture != nil {
+		manifest.IssueCapture = *req.IssueCapture
 	}
 	if req.Pause != nil {
 		manifest.Pause = *req.Pause
@@ -356,6 +373,15 @@ func mergedLifecycleManifest(app state.App, req *api.UpdateAppRequest) (api.AppM
 	if req.RevisionPinTTLSeconds != nil {
 		manifest.RevisionPinTTLSeconds = *req.RevisionPinTTLSeconds
 	}
+	if req.OldTabProtection != nil {
+		manifest.OldTabProtection = *req.OldTabProtection
+		if manifest.OldTabProtection && req.RevisionPinTTLSeconds == nil && manifest.RevisionPinTTLSeconds == 0 {
+			manifest.RevisionPinTTLSeconds = api.OldTabProtectionTTLSeconds
+		}
+	}
+	if req.MigrationCheck != nil {
+		manifest.MigrationCheck = *req.MigrationCheck
+	}
 	if req.ReleasePolicy != nil {
 		manifest.ReleasePolicy = *req.ReleasePolicy
 	}
@@ -377,6 +403,7 @@ func stateManifestForUpdate(app state.App, req *api.UpdateAppRequest) (*state.Ap
 	updated.BeforeCheckpoint = manifest.BeforeCheckpoint
 	updated.Warmup = manifest.Warmup
 	updated.Pause = manifest.Pause
+	updated.IssueCapture = manifest.IssueCapture
 	updated.Profiling = manifest.Profiling
 	updated.Tracing = manifest.Tracing
 	updated.StartupDeadlineS = manifest.StartupDeadlineS
@@ -399,6 +426,8 @@ func stateManifestForUpdate(app state.App, req *api.UpdateAppRequest) (*state.Ap
 	updated.VersionAffinityCookie = manifest.VersionAffinityCookie
 	updated.VersionAffinityManagedCookie = manifest.VersionAffinityManagedCookie
 	updated.RevisionPinTTLSeconds = manifest.RevisionPinTTLSeconds
+	updated.OldTabProtection = manifest.OldTabProtection
+	updated.MigrationCheck = manifest.MigrationCheck
 	updated.ReleasePolicy = manifest.ReleasePolicy
 	updated.ReleaseProbePaths = manifest.ReleaseProbePaths
 	return &updated, true

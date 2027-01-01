@@ -28,7 +28,9 @@ type fakeVMM struct {
 	controlErr error
 	// archive makes basebackup succeed; otherwise the guest reports
 	// archiving off.
-	archive      bool
+	archive bool
+	// backupFails is how many of the next base backups fail (negative: all).
+	backupFails  int
 	adminResp    dbguest.Response
 	lastAdminSQL string
 	// restoreBoots are the targets of restore boots; restoreFail makes
@@ -353,6 +355,10 @@ func (f *fakeVMM) Control(ctx context.Context, node Node, id string, req dbguest
 			return dbguest.Response{State: dbguest.StateReady, Error: dbguest.ErrCodeArchiveOff}, nil
 		}
 		f.record("basebackup")
+		if f.backupFails != 0 {
+			f.backupFails--
+			return dbguest.Response{State: dbguest.StateReady, Error: "archive_unavailable"}, nil
+		}
 		return dbguest.Response{State: dbguest.StateReady, Backup: "20261013T000000Z"}, nil
 	case dbguest.OpAdminSQL:
 		f.record("admin_sql")
