@@ -26,6 +26,19 @@ func TestSplitGoal(t *testing.T) {
 		"a sentence before":     {"Here is the result.\n\nGOAL: reached\nIt costs $6.", "Here is the result.\nIt costs $6.", &yes, ""},
 		"the answer on it":      {"GOAL: reached. It costs $6.", "It costs $6.", &yes, ""},
 		"JSON after it":         {"GOAL: reached\n{\"rows\": 42}", "{\"rows\": 42}", &yes, ""},
+		"a negative number":     {"GOAL: reached -12", "-12", &yes, ""},
+		"a dash and a negative": {"GOAL: reached - -12", "-12", &yes, ""},
+		"a quoted answer":       {`GOAL: reached "abc"`, `"abc"`, &yes, ""},
+		"markup in the answer":  {"**GOAL: reached** **6**", "**6**", &yes, ""},
+		"markup over it all":    {"**GOAL: reached. It costs $6.**", "It costs $6.", &yes, ""},
+		"bold with a stop":      {"**GOAL: reached.**\nDone.", "Done.", &yes, ""},
+		"underscores":           {"_GOAL: reached_\nDone.", "Done.", &yes, ""},
+		"markup on not":         {"GOAL: **not** reached - no access\nx", "x", &no, "no access"},
+		"a hyphen":              {"GOAL: not-reached: no access\nx", "x", &no, "no access"},
+		"two spaces":            {"GOAL: not  reached - no access\nx", "x", &no, "no access"},
+		"in part":               {"GOAL: partially reached - 2 of 3 saved\nx", "x", &no, "2 of 3 saved"},
+		"not fully":             {"GOAL: not fully reached - 2 of 3 saved\nx", "x", &no, "2 of 3 saved"},
+		"a list marker":         {"- GOAL: not reached - no access\nx", "x", &no, "no access"},
 		"only the line":         {"GOAL: reached", "", &yes, ""},
 		"windows line ends":     {"GOAL: not reached - no access\r\nI tried.", "I tried.", &no, "no access"},
 		"a long reason":         {"GOAL: not reached - " + long + "\nx", "x", &no, strings.Repeat("é", api.SandboxDesktopRunGoalProblemMaxChars)},
@@ -42,8 +55,10 @@ func TestSplitGoal(t *testing.T) {
 			}
 		})
 	}
-	if got := (GoalVerdict{Reached: &yes}).Answer(); got == "" {
-		t.Error("an answer that was only the line is empty")
+	for _, line := range []string{"GOAL: reached", "GOAL: not reached", "GOAL: not reached -"} {
+		if text, v := SplitGoal(line); text != "" || v.Reached == nil || v.Answer() == "" {
+			t.Errorf("%q alone = %q, %+v, answer %q", line, text, v, v.Answer())
+		}
 	}
 }
 

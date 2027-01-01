@@ -28,11 +28,39 @@ func (v GoalVerdict) Answer() string {
 	if v.Reached != nil && *v.Reached {
 		return "The goal was reached."
 	}
+	if v.Reached != nil && v.Problem == "" {
+		return "The goal was not reached."
+	}
 	return v.Problem
 }
 
-// goalLine takes the line with the markup and dashes models put around it.
-var goalLine = regexp.MustCompile("(?i)^[\\s*_#>`\"]*GOAL[*_]*:[\\s*_`]*(not[ _]reached|reached)\\b[\\s*_`\"]*[-\u2013\u2014:.,]*[\\s*_`]*(.*)$")
+// goalLine takes the line with the list marker, markup and dashes models put
+// around it: the markup that opens it, the words that deny the goal, and what
+// follows. A goal reached in part is not reached.
+var goalLine = regexp.MustCompile("(?i)^\\s*(?:(?:[-+*\u2022#>]+|\\d+[.)])\\s+)*([*_`\"]*)GOAL[*_`]*\\s*:[\\s*_`]*" +
+	"((?:not|partially|partly)[\\s*_`-]+(?:(?:fully|completely|entirely|yet)[\\s*_`-]+)?)?reached([^a-z0-9].*)?$")
+
+var (
+	// goalMarkup closes the markup of the word before it.
+	goalMarkup = regexp.MustCompile("^[*_`\"]+")
+	// goalSeparator needs a space after it: the dash of -12 is the answer's.
+	goalSeparator = regexp.MustCompile("^\\s*[-\u2013\u2014:.,]+\\s+")
+	goalNothing   = regexp.MustCompile("^[-\\s*_`\"\u2013\u2014:.,]*$")
+)
+
+// goalLineAnswer is the answer a reached goal's line goes on with, as the
+// model wrote it: only the line's own markup and separator are taken off.
+func goalLineAnswer(opening, rest string) string {
+	if goalNothing.MatchString(rest) {
+		return ""
+	}
+	if closed := goalMarkup.ReplaceAllString(rest, ""); closed != rest {
+		rest = closed
+	} else if opening != "" {
+		rest = strings.TrimSuffix(strings.TrimSpace(rest), opening)
+	}
+	return strings.TrimSpace(goalSeparator.ReplaceAllString(rest, ""))
+}
 
 // goalLineSearch is how many lines of text may come before the line: a model
 // sometimes starts with a sentence.
@@ -49,15 +77,14 @@ func SplitGoal(text string) (string, GoalVerdict) {
 			continue
 		}
 		if m := goalLine.FindStringSubmatch(line); m != nil {
-			reached := strings.EqualFold(m[1], "reached")
+			reached := m[2] == ""
 			v := GoalVerdict{Reached: &reached}
-			rest := strings.TrimSpace(strings.TrimRight(m[2], "*_`\" \t\r"))
 			before, after := strings.Join(lines[:i], "\n"), strings.Join(lines[i+1:], "\n")
 			if reached {
-				// What follows on the line belongs to the answer.
-				after = strings.TrimSpace(rest + "\n" + after)
+				after = strings.TrimSpace(goalLineAnswer(m[1], m[3]) + "\n" + after)
 			} else {
-				v.Problem = cut(rest, api.SandboxDesktopRunGoalProblemMaxChars)
+				reason := strings.TrimLeft(m[3], "-\u2013\u2014:., *_`\"\t")
+				v.Problem = cut(strings.TrimRight(reason, "*_`\" \t\r"), api.SandboxDesktopRunGoalProblemMaxChars)
 			}
 			return strings.TrimSpace(strings.TrimSpace(before) + "\n" + after), v
 		}
