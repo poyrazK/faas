@@ -329,6 +329,17 @@ calls, which gives the longest it can have taken. At most 16 tools of each are
 listed, Gemini results may have no ID, and only the Anthropic and Bedrock
 formats mark failures. A harness that shortens its history starts a new `thread`.
 
+### Model calls Gregale refused
+
+A model call over a limit never reaches the provider. The timeline has a
+`model_call_refused` event for it, with the `provider`, the `model` when the call
+named one, and the `reason`, such as `daily_cost_limit` for the integration's
+daily cost limit or `agent_run_budget` for the run's own cap. Most harnesses try
+again and wait, so a run over a daily limit looks slow until it times out.
+`gregale agent run get` shows how many calls were refused, and the API has
+`usage.refused_model_calls`. When a [route](ai-gateway.md) goes on to its next
+model, the refusal of the one before is not listed.
+
 ### Runs that loop
 
 A run loops when it makes the same tool calls 5 times in a row and gets the same
@@ -782,6 +793,31 @@ gregale agent run steps $RUN_ID
 gregale agent run rewind $RUN_ID --step 5 --prompt "Keep the old API and add a new one"
 ```
 
+For a run that did not succeed, or failed its outcome checks, `steps` suggests
+one and puts it in the command:
+
+| It suggests | When |
+|---|---|
+| the step where a loop began | the run ended in a [loop](#runs-that-loop) |
+| the last step | Gregale refused the run's last model calls. Raise that limit first, or the new run stops there too |
+| the step that called a tool which failed | the tool did not work again before the run ended |
+| the last step | nothing stands out |
+
+It reads the timeline, not what the agent thought, so a wrong decision whose
+tools all worked is not found. Only the Anthropic and Bedrock formats mark
+failures of tools inside the run's own machine.
+
+Afterwards, see whether the second run did better:
+
+```bash
+gregale agent run compare $NEW_RUN_ID            # with the run it went back in
+gregale agent run compare $RUN_ID $OTHER_RUN_ID  # any two runs
+```
+
+It shows state, time, spend, the values of `result.json` that differ, output
+files and changed paths, and what the first run used from that step on. That is
+the part the second run did again, so compare those two.
+
 Through the API, `checkpoints.steps` on `GET /v1/agent-runs/{id}` lists them, and
 `from_step` picks one:
 
@@ -821,6 +857,16 @@ includes what the agent did with commands inside its own machine.
   steps stay usable, and `checkpoints.stopped` says why.
 - Steps are deleted together after 7 days, or sooner when newer runs with
   checkpoints pass your plan's number of kept workspaces.
+
+### Go back from another agent
+
+Over MCP, in the opt-in `sandbox` toolset:
+
+| Tool | Does |
+|---|---|
+| `gregale_list_agent_run_steps` | The steps, a suggested one, and with `step` the tool calls that going back there does not undo |
+| `gregale_start_agent_run` | Goes back with `continue_from`, `from_step` and a `prompt` |
+| `gregale_compare_agent_runs` | How a run differs from the one it went back in, or from any other |
 
 ## Explain an issue
 

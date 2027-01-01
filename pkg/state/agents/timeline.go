@@ -174,8 +174,10 @@ func (s *Store) PruneTimelines(ctx context.Context) (int64, error) {
 // RunTotals sums what a run has used so far.
 type RunTotals struct {
 	ModelSpendMillicents, ModelBudgetMillicents, ModelCalls int64
-	ToolCalls, RefusedToolCalls                             int
-	BootMillis                                              *int
+	// RefusedModelCalls are in the run's timeline, so they go with it.
+	RefusedModelCalls           int64
+	ToolCalls, RefusedToolCalls int
+	BootMillis                  *int
 	// PeakMemoryMB is known once the run's VM reported its usage.
 	PeakMemoryMB *int64
 }
@@ -197,6 +199,9 @@ func (s *Store) RunTotals(ctx context.Context, accountID, runID string) (RunTota
 	}
 	if row.PeakPrivateMb.Valid {
 		out.PeakMemoryMB = &row.PeakPrivateMb.Int64
+	}
+	if out.RefusedModelCalls, err = s.q.CountAgentRunRefusedModelCalls(ctx, s.pool, sqlc.CountAgentRunRefusedModelCallsParams{RunID: runID, AccountID: accountID}); err != nil {
+		return RunTotals{}, fmt.Errorf("count refused model calls: %w", err)
 	}
 	members, err := s.q.GetAgentRunFanoutTotals(ctx, s.pool, sqlc.GetAgentRunFanoutTotalsParams{RunID: runID, AccountID: accountID})
 	if err != nil {

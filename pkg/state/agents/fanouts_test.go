@@ -207,7 +207,15 @@ func TestFanoutDeliversTheCheapest(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != run.ID {
 		t.Errorf("listed %d runs %v", len(list), err)
 	}
-	if totals, err := r.s.RunTotals(ctx, account, run.ID); err != nil || totals.ModelSpendMillicents != 700 {
+	// The model calls refused to its members are the run's (ADR-20261222121500 amendment 11).
+	if _, err := r.pool.Exec(ctx, `SELECT append_agent_run_event($1::uuid, $2::uuid, 'model_call_refused', '{"reason":"daily_cost_limit"}'::jsonb, 1000) FROM generate_series(1, 3)`,
+		claims[0].RunID, account); err != nil {
+		t.Fatal(err)
+	}
+	if totals, err := r.s.RunTotals(ctx, account, claims[0].RunID); err != nil || totals.RefusedModelCalls != 3 {
+		t.Errorf("the member's totals %+v %v", totals, err)
+	}
+	if totals, err := r.s.RunTotals(ctx, account, run.ID); err != nil || totals.ModelSpendMillicents != 700 || totals.RefusedModelCalls != 3 {
 		t.Errorf("totals %+v %v", totals, err)
 	}
 	if ends := r.advance(); len(ends) != 0 {

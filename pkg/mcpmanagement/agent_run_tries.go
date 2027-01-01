@@ -48,6 +48,7 @@ type startAgentRunArgs struct {
 	Checkout          *api.AgentCheckout     `json:"checkout,omitempty" jsonschema:"GitHub commit the run works on: repository as OWNER/REPO, and commit"`
 	GitHub            *api.AgentGitHubTarget `json:"github,omitempty" jsonschema:"Issue or pull request the agent's GitHub deliveries go to: repository as OWNER/REPO, and number"`
 	ContinueFrom      string                 `json:"continue_from,omitempty" jsonschema:"ID of a finished run to go on from, with a new prompt; leave out checkout and github"`
+	FromStep          *int                   `json:"from_step,omitempty" jsonschema:"With continue_from: go back to this step of that run instead of its end; see gregale_list_agent_run_steps. Tool calls it made after the step are not undone"`
 	InputUntrusted    bool                   `json:"input_untrusted,omitempty" jsonschema:"Set when someone outside the account wrote any of the prompt or inputs"`
 	DedupeKey         string                 `json:"dedupe_key,omitempty" jsonschema:"Your own ID of this start; the same key returns the run it already started"`
 	Tries             int                    `json:"tries,omitempty" jsonschema:"How many times to try the task; 1 turns off the agent's own tries"`
@@ -67,6 +68,9 @@ func (m *management) startAgentRun(ctx context.Context, a startAgentRunArgs) (an
 	if err := validateSegment(a.Agent, "agent"); err != nil {
 		return nil, err
 	}
+	if a.FromStep != nil && (a.ContinueFrom == "" || *a.FromStep < 0) {
+		return nil, invalid("invalid_argument", "from_step needs continue_from and must not be negative")
+	}
 	if err := a.exactNumbers(ctx); err != nil {
 		return nil, err
 	}
@@ -74,7 +78,7 @@ func (m *management) startAgentRun(ctx context.Context, a startAgentRunArgs) (an
 	if err != nil {
 		return nil, err
 	}
-	req := api.CreateAgentRunRequest{Inputs: a.Inputs, Checkout: a.Checkout, GitHub: a.GitHub, ContinueFrom: a.ContinueFrom,
+	req := api.CreateAgentRunRequest{Inputs: a.Inputs, Checkout: a.Checkout, GitHub: a.GitHub, ContinueFrom: a.ContinueFrom, FromStep: a.FromStep,
 		InputUntrusted: a.InputUntrusted, DedupeKey: a.DedupeKey, Fanout: fanout}
 	if a.Prompt != "" {
 		req.Prompt = &a.Prompt

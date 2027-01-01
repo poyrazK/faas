@@ -21,6 +21,8 @@ class HostedAgentRunUsage:
     refused_tool_calls: int
     model_budget_millicents: int | Unset = UNSET
     """The run's model spend cap, once it is running."""
+    refused_model_calls: int | Unset = UNSET
+    """Model calls that Gregale refused, such as over a daily limit. Absent when there are none."""
     boot_ms: int | Unset = UNSET
     peak_memory_mb: int | Unset = UNSET
     """Set once the run's VM has stopped."""
@@ -36,6 +38,8 @@ class HostedAgentRunUsage:
         refused_tool_calls = self.refused_tool_calls
 
         model_budget_millicents = self.model_budget_millicents
+
+        refused_model_calls = self.refused_model_calls
 
         boot_ms = self.boot_ms
 
@@ -53,6 +57,8 @@ class HostedAgentRunUsage:
         )
         if model_budget_millicents is not UNSET:
             field_dict["model_budget_millicents"] = model_budget_millicents
+        if refused_model_calls is not UNSET:
+            field_dict["refused_model_calls"] = refused_model_calls
         if boot_ms is not UNSET:
             field_dict["boot_ms"] = boot_ms
         if peak_memory_mb is not UNSET:
@@ -73,6 +79,8 @@ class HostedAgentRunUsage:
 
         model_budget_millicents = d.pop("model_budget_millicents", UNSET)
 
+        refused_model_calls = d.pop("refused_model_calls", UNSET)
+
         boot_ms = d.pop("boot_ms", UNSET)
 
         peak_memory_mb = d.pop("peak_memory_mb", UNSET)
@@ -83,6 +91,7 @@ class HostedAgentRunUsage:
             tool_calls=tool_calls,
             refused_tool_calls=refused_tool_calls,
             model_budget_millicents=model_budget_millicents,
+            refused_model_calls=refused_model_calls,
             boot_ms=boot_ms,
             peak_memory_mb=peak_memory_mb,
         )

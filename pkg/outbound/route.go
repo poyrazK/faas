@@ -268,6 +268,8 @@ func (h *Handler) serveResolvedRoute(w http.ResponseWriter, r *http.Request, rou
 // abort while consuming that discarded response ends only this attempt;
 // the route can still serve a complete response from its next target.
 func (h *Handler) serveRouteAttempt(writer *routeAttemptWriter, attempt *http.Request, translator aiResponseTranslator) {
+	attempt, noteRefusal := h.holdRunRefusal(attempt)
+	defer func() { noteRefusal(writer.discarded) }()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if recovered == http.ErrAbortHandler && writer.discarded && attempt.Context().Err() == nil { //nolint:errorlint // net/http recognizes this exact panic sentinel.

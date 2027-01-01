@@ -385,6 +385,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var agentRunGrant AgentRunGrant
+	var runCall *runModelCall
 	appID := ""
 	// callerInstance is the calling app instance a verified workload
 	// identity names, which attributes AI calls to its deployment (ADR
@@ -400,6 +401,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		principalID = AgentRunPrincipalPrefix + agentRun.RunID
+		runCall = &runModelCall{run: agentRun, provider: integration.AIProvider}
+		defer h.noteRefusal(r.Context(), w, runCall)
 		if agentRunGrant.CustomerKey {
 			if !h.guardCustomerKeyOrigin(w, integration, metricIntegrationID) {
 				return
@@ -460,6 +463,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if integration.AIProvider != "" && integration.OwnerKind == IntegrationOwnerCustomer && !isInternal && !isQualification &&
 		!h.aiAccountRates.allow(integration.AccountID, integration.AccountPlan, time.Now()) {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_account_rate_limited")
+		w.Header().Set(outboundRejectionHeader, "outbound_ai_account_rate_limited")
 		writeProblem(w, http.StatusTooManyRequests, "outbound_ai_account_rate_limited",
 			"The account's AI calls per second are at the plan limit", "1")
 		return
@@ -608,8 +612,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// ADR 20261027132936: a cost cap cannot count a model with no price.
 		rejection = checkAICallPriced(integration, aiPlan, aiEndUser, aiTags, aiTrace)
 	}
+	if runCall != nil && aiPlan != nil {
+		runCall.model = aiPlan.facts.model
+	}
 	if rejection != nil {
 		h.Metrics.ObserveRejection(metricIntegrationID, rejection.code)
+		w.Header().Set(outboundRejectionHeader, rejection.code)
 		writeProblem(w, rejection.status, rejection.code, rejection.title, "")
 		return
 	}
@@ -1270,6 +1278,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(ExecutionIdentityHeader), api.MCPProbeMaxResponseBytes)
 		return
+	}
+	if runCall != nil {
+		runCall.answered = true
 	}
 	for k, values := range resp.Header {
 		if isHopByHop(resp.Header, k) {

@@ -11679,6 +11679,28 @@ func (q *Queries) CountAgentMissionTasksAddedBy(ctx context.Context, db DBTX, ar
 	return column_1, err
 }
 
+const countAgentRunRefusedModelCalls = `-- name: CountAgentRunRefusedModelCalls :one
+SELECT count(*)::bigint AS refused FROM agent_run_events e
+ WHERE e.type='model_call_refused'
+  AND e.run_id IN (SELECT r.id FROM agent_runs r WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+   UNION ALL SELECT m.run_id FROM agent_run_fanouts f JOIN agent_run_fanout_members m ON m.fanout_run_id=f.run_id
+    WHERE f.run_id=$1::text::uuid AND f.account_id=$2::text::uuid)
+`
+
+type CountAgentRunRefusedModelCallsParams struct {
+	RunID     string
+	AccountID string
+}
+
+// The model calls of a run, or of the runs it fanned out to, that the gateway
+// refused (ADR-20261222121500 amendment 11).
+func (q *Queries) CountAgentRunRefusedModelCalls(ctx context.Context, db DBTX, arg CountAgentRunRefusedModelCallsParams) (int64, error) {
+	row := db.QueryRow(ctx, countAgentRunRefusedModelCalls, arg.RunID, arg.AccountID)
+	var refused int64
+	err := row.Scan(&refused)
+	return refused, err
+}
+
 const countAgentRunScoreTokens = `-- name: CountAgentRunScoreTokens :one
 SELECT count(*)::integer AS n FROM agent_run_score_tokens WHERE run_id=$1::text::uuid AND expires_at>now()
 `

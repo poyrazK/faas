@@ -12,6 +12,10 @@ export type HostedAgentRunUsage = {
    */
   model_budget_millicents?: number;
   model_calls: number;
+  /**
+   * Model calls that Gregale refused, such as over a daily limit. Absent when there are none.
+   */
+  refused_model_calls?: number;
   tool_calls: number;
   refused_tool_calls: number;
   boot_ms?: number;

@@ -164474,6 +164474,7 @@ components:
         model_spend_millicents: { type: integer, format: int64 }
         model_budget_millicents: { type: integer, format: int64, description: "The run's model spend cap, once it is running." }
         model_calls: { type: integer, format: int64 }
+        refused_model_calls: { type: integer, format: int64, description: "Model calls that Gregale refused, such as over a daily limit. Absent when there are none." }
         tool_calls: { type: integer }
         refused_tool_calls: { type: integer }
         boot_ms: { type: integer }
@@ -164496,7 +164497,7 @@ components:
       required: [seq, type, at, data]
       properties:
         seq: { type: integer, format: int64, description: "The event's position, from 1 without gaps." }
-        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call, loop_detected] }
+        type: { type: string, enum: [state, boot, cancel_requested, output, tool_started, tool_finished, tool_refused, approval_requested, approval_closed, tainted, model_call, loop_detected, model_call_refused] }
         at: { type: string, format: date-time }
         data: { type: object, additionalProperties: true, description: Metadata of the event; its keys depend on the type. }
         has_content: { type: boolean, description: The event's recorded content can be read. }

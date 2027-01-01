@@ -29,6 +29,9 @@ type rewindAPI struct {
 	overlap bool
 	// untimed: step 2 does not say when it began.
 	untimed bool
+	// failed: the run failed after the web_fetch did, and its third model call
+	// was refused.
+	failed  bool
 	created *api.CreateAgentRunRequest
 }
 
@@ -42,8 +45,12 @@ func (f *rewindAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.overlap {
 		third = `{"model":"m","step":3,"step_ms":150000}`
 	}
+	state, fetched, thirdKind := "succeeded", "ok", "model_call"
+	if f.failed {
+		state, fetched, thirdKind, third = "failed", "failed", "model_call_refused", `{"model":"m","step":3,"step_ms":1,"reason":"agent_run_budget"}`
+	}
 	for i, e := range [][2]string{{"state", `{"state":"running"}`}, {"model_call", `{"model":"m\u001b[2J","step":1,"step_ms":1}`}, {"tool_started", `{"tool":"web_fetch"}`},
-		{"tool_finished", `{"tool":"web_fetch","status":"ok"}`}, {"model_call", second}, {"model_call", third},
+		{"tool_finished", `{"tool":"web_fetch","status":"` + fetched + `"}`}, {"model_call", second}, {thirdKind, third},
 		{"tool_finished", `{"tool":"github.merge","status":"ok"}`}} {
 		events = append(events, api.AgentRunEvent{Seq: int64(i + 1), Type: e[0], At: at.Add(time.Duration(i) * time.Minute), Data: json.RawMessage(e[1])})
 	}
@@ -55,7 +62,7 @@ func (f *rewindAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/agent-runs/run-1":
-		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", Agent: "coder", State: "succeeded",
+		_ = json.NewEncoder(w).Encode(api.AgentRun{ID: "run-1", Agent: "coder", State: state, FinishedAt: &at,
 			Checkpoints: &api.AgentRunCheckpoints{Steps: []int{0, 1, 3}, Stopped: "too_large", ExpiresAt: &at}})
 	case "GET /v1/agent-runs/run-1/events":
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
@@ -118,6 +125,19 @@ func TestAgentRunSteps(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); code != 0 || err != nil || len(report.Steps) != 3 || report.Steps[1].Tools[0] != "web_fetch" ||
 		len(report.Steps[0].Tools) != 0 || report.Steps[2].Step != 3 {
 		t.Fatalf("json %d %v: %s", code, err, out)
+	}
+}
+
+// A run that went wrong says where, in the command to go back there.
+func TestAgentRunStepsSuggestsOne(t *testing.T) {
+	code, out, errOut := (&rewindAPI{failed: true}).run(t, "steps", "run-1")
+	for _, want := range []string{"Suggested: step 1. web_fetch failed after this step", "rewind run-1 --step 1 --prompt", "m (refused: agent_run_budget)"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("exit %d %s: stdout lacks %q:\n%s", code, errOut, want, out)
+		}
+	}
+	if _, out, _ = (&rewindAPI{}).run(t, "steps", "run-1"); strings.Contains(out, "Suggested") || !strings.Contains(out, "--step N") {
+		t.Errorf("a run that succeeded has a suggestion:\n%s", out)
 	}
 }
 

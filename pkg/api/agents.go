@@ -905,9 +905,11 @@ type AgentRunUsage struct {
 	// ModelBudgetMillicents is the run's model spend cap, once it is running.
 	ModelBudgetMillicents int64 `json:"model_budget_millicents,omitempty"`
 	ModelCalls            int64 `json:"model_calls"`
-	ToolCalls             int   `json:"tool_calls"`
-	RefusedToolCalls      int   `json:"refused_tool_calls"`
-	BootMS                *int  `json:"boot_ms,omitempty"`
+	// RefusedModelCalls are calls Gregale refused, such as over a daily limit.
+	RefusedModelCalls int64 `json:"refused_model_calls,omitempty"`
+	ToolCalls         int   `json:"tool_calls"`
+	RefusedToolCalls  int   `json:"refused_tool_calls"`
+	BootMS            *int  `json:"boot_ms,omitempty"`
 	// PeakMemoryMB is set once the run's VM has stopped.
 	PeakMemoryMB *int64 `json:"peak_memory_mb,omitempty"`
 }
@@ -927,6 +929,9 @@ const (
 	AgentRunEventTainted           = "tainted"
 	AgentRunEventModelCall         = "model_call"
 	AgentRunEventLoopDetected      = "loop_detected"
+	// AgentRunEventModelCallRefused is a model call that Gregale refused, such
+	// as over a daily limit: no provider saw it.
+	AgentRunEventModelCallRefused = "model_call_refused"
 )
 
 // AgentRunEvent is one entry of a run's timeline. Data is metadata: it never

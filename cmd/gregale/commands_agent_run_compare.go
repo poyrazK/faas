@@ -10,12 +10,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/onebox-faas/faas/pkg/agentrewind"
 	"github.com/onebox-faas/faas/pkg/agenttries"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	agentRunCompareUsage = "usage: gregale agent run compare <run-id> [--json]"
+	agentRunCompareUsage = "usage: gregale agent run compare <run-id> [<other-run-id>] [--json]"
 	agentRunChooseUsage  = "usage: gregale agent run choose <run-id> <try> [--deliver] [--json]"
 	// agentRunCompareWidth and agentRunCompareNames keep one try readable.
 	agentRunCompareWidth = 400
@@ -27,7 +28,7 @@ func cmdAgentRunCompare(args []string) int {
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || fs.Arg(0) == "" {
+	if fs.NArg() < 1 || fs.NArg() > 2 || fs.Arg(0) == "" || fs.NArg() == 2 && fs.Arg(1) == "" {
 		PrintUsage(os.Stderr, agentRunCompareUsage, "agents")
 		return 1
 	}
@@ -36,8 +37,20 @@ func cmdAgentRunCompare(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	run, err := fannedOutRun(ctx, client, fs.Arg(0))
+	if fs.NArg() == 2 {
+		return compareAgentRunPair(ctx, client, fs.Arg(0), fs.Arg(1))
+	}
+	run, err := client.GetAgentRun(ctx, fs.Arg(0))
 	if err != nil {
+		return printErr("Could not read the run", err)
+	}
+	if run.Fanout == nil && run.ContinuedFrom != "" {
+		return compareAgentRunPair(ctx, client, run.ContinuedFrom, run.ID)
+	}
+	if run.Fanout == nil && run.FanoutMember == nil {
+		return printErr("Could not compare the run", agentrewind.ErrNothingToCompare)
+	}
+	if err := agenttries.Check(run); err != nil {
 		return printErr("Could not read the run", err)
 	}
 	tries, err := agenttries.Read(ctx, client, run)
