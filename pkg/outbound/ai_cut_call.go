@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -18,18 +19,19 @@ import (
 
 // aiAnswerSeen is how much of a streamed answer arrived.
 type aiAnswerSeen struct {
-	// text and args are the bytes of generated text and of tool names and
-	// arguments, and pieces the stream events they came in: some providers
-	// send one token in each.
-	text, args, pieces int64
-	// tools counts Claude's tool calls.
-	tools int64
+	// letters, symbols and wide are the bytes of text and tool calls that
+	// are English letters and spaces, other ASCII, and the rest: they have
+	// different numbers of bytes a token.
+	letters, symbols, wide int64
+	// pieces counts the stream events they came in: some providers send one
+	// token in each. tools counts the tool calls.
+	pieces, tools int64
 	// hidden marks an answer whose stream does not show everything billed:
 	// thinking, which is hidden or summarized, tools the provider runs, whose
 	// results it bills as input, and audio.
 	hidden bool
-	// toolOpen marks a tool call still being written on Claude's streams,
-	// which send a call's arguments only once whole values are generated.
+	// toolOpen marks a tool call still being written. Claude sends a call's
+	// arguments only once whole values are generated.
 	toolOpen bool
 	// final marks an Anthropic stream that reported its final usage.
 	final bool
@@ -38,32 +40,58 @@ type aiAnswerSeen struct {
 	ended, failed bool
 }
 
-// add counts one stream event's text, and its tool names and arguments.
-func (a *aiAnswerSeen) add(text string, args ...string) {
-	before := a.text + a.args
-	a.text += int64(len(text))
-	for _, arg := range args {
-		a.args += int64(len(arg))
+// add counts one stream event's text, tool names and arguments.
+func (a *aiAnswerSeen) add(texts ...string) {
+	before := a.bytes()
+	for _, text := range texts {
+		for i := range len(text) {
+			switch c := text[i]; {
+			case c >= utf8.RuneSelf:
+				a.wide++
+			case c == ' ' || (c|0x20 >= 'a' && c|0x20 <= 'z'):
+				a.letters++
+			default:
+				a.symbols++
+			}
+		}
 	}
-	if a.text+a.args > before {
+	if a.bytes() > before {
 		a.pieces++
 	}
 }
 
-// outputTokens estimates the tokens of the answer received. Every format but
-// OpenAI's uses Claude's numbers, which are higher.
-func (a *aiAnswerSeen) outputTokens(format aiWireFormat) int64 {
-	if format == aiFormatOpenAI {
-		return max(tokensOfBytes(a.text, api.OutboundAIAnswerTextBytesPer100Tokens)+
-			tokensOfBytes(a.args, api.OutboundAIAnswerToolBytesPer100Tokens), a.pieces)
+func (a *aiAnswerSeen) bytes() int64 { return a.letters + a.symbols + a.wide }
+
+// outputTokens estimates the tokens of the answer received. Models that are
+// not OpenAI's use Claude's numbers, which are higher.
+func (a *aiAnswerSeen) outputTokens(openAI bool) int64 {
+	if openAI {
+		return max(tokensOfBytes(a.letters, api.OutboundAIAnswerLetterBytesPer100Tokens)+
+			tokensOfBytes(a.symbols, api.OutboundAIAnswerSymbolBytesPer100Tokens)+
+			tokensOfBytes(a.wide, api.OutboundAIAnswerWideBytesPer100Tokens), a.pieces)
 	}
-	return max(tokensOfBytes(a.text, api.OutboundAIClaudeAnswerTextBytesPer100Tokens)+
-		tokensOfBytes(a.args, api.OutboundAIClaudeAnswerToolBytesPer100Tokens)+
+	return max(tokensOfBytes(a.letters, api.OutboundAIClaudeAnswerLetterBytesPer100Tokens)+
+		tokensOfBytes(a.symbols, api.OutboundAIClaudeAnswerSymbolBytesPer100Tokens)+
+		tokensOfBytes(a.wide, api.OutboundAIClaudeAnswerWideBytesPer100Tokens)+
 		a.tools*api.OutboundAIClaudeAnswerTokensPerToolCall, a.pieces)
 }
 
 func tokensOfBytes(n, per100Tokens int64) int64 {
 	return (n*100 + per100Tokens - 1) / per100Tokens
+}
+
+// openAIModelFamilies are the names OpenAI's own models start with. An
+// OpenAI-compatible API can serve any model.
+var openAIModelFamilies = []string{"gpt-", "chatgpt-", "codex-", "o1", "o3", "o4"}
+
+func isOpenAIModel(model string) bool {
+	model = strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(model), "openai/"), "ft:")
+	for _, prefix := range openAIModelFamilies {
+		if strings.HasPrefix(model, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // anthropicStream reports a format whose stream can carry Anthropic events.
@@ -138,7 +166,7 @@ func (a *aiAnswerSeen) noteAnthropic(envelope *aiEnvelope) {
 			if a.toolOpen {
 				a.tools++
 			}
-			a.add(block.Text, block.Name)
+			a.add(block.Name, block.Text)
 		default:
 			a.hidden = true
 		}
@@ -169,7 +197,7 @@ func (a *aiAnswerSeen) noteConverse(envelope *aiEnvelope) {
 		if a.toolOpen {
 			a.tools++
 		}
-		a.add("", start.ToolUse.Name)
+		a.add(start.ToolUse.Name)
 		return
 	}
 	if len(envelope.Delta) == 0 {
@@ -194,14 +222,18 @@ func (a *aiAnswerSeen) noteResponses(envelope *aiEnvelope) {
 		var item aiToolItem
 		_ = json.Unmarshal(envelope.Item, &item)
 		switch item.Type {
-		case "message", "function_call", "custom_tool_call":
+		case "message":
+		case "function_call", "custom_tool_call":
+			a.toolOpen = true
+			a.tools++
 		default:
 			a.hidden = true
 		}
-	case "response.output_text.delta", "response.refusal.delta":
+	case "response.output_item.done":
+		a.toolOpen = false
+	case "response.output_text.delta", "response.refusal.delta",
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		a.add(jsonString(envelope.Delta))
-	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
-		a.add("", jsonString(envelope.Delta))
 	}
 }
 
@@ -225,11 +257,12 @@ func (a *aiAnswerSeen) noteChat(envelope *aiEnvelope) {
 	}
 	_ = json.Unmarshal(envelope.Choices, &choices)
 	for _, choice := range choices {
-		args := []string{choice.Delta.Function.Name, choice.Delta.Function.Arguments}
+		texts := []string{choice.Text, choice.Delta.Content, choice.Delta.Refusal,
+			choice.Delta.Function.Name, choice.Delta.Function.Arguments}
 		for _, call := range choice.Delta.ToolCalls {
-			args = append(args, call.Function.Name, call.Function.Arguments)
+			texts = append(texts, call.Function.Name, call.Function.Arguments)
 		}
-		a.add(choice.Text+choice.Delta.Content+choice.Delta.Refusal, args...)
+		a.add(texts...)
 		a.hidden = a.hidden || len(choice.Delta.Audio) > 0 && !bytes.Equal(choice.Delta.Audio, []byte("null"))
 	}
 }
@@ -265,8 +298,13 @@ func (o *aiUsageObserver) cutAIUsage(settlement aiSettlement, usage AIUsage) (AI
 	case !o.raw.seen && a.ended && !a.failed:
 		return usage, false // A whole answer without usage (ADR-996).
 	}
-	hidden := a.hidden || a.toolOpen || settlement.outlivesCaller || (o.format == aiFormatOpenAI && !o.responsesStream && chatModelMayThink(o.model))
-	if hidden || (a.text+a.args == 0 && (!a.failed || !o.readsText())) {
+	model := o.model
+	if model == "" {
+		model = settlement.requestModel
+	}
+	openAI := o.format == aiFormatOpenAI && isOpenAIModel(model)
+	hidden := a.hidden || (a.toolOpen && !openAI) || settlement.outlivesCaller || (o.format == aiFormatOpenAI && !o.responsesStream && chatModelMayThink(o.model))
+	if hidden || (a.bytes() == 0 && (!a.failed || !o.readsText())) {
 		if !o.raw.seen {
 			return usage, false
 		}
@@ -280,6 +318,6 @@ func (o *aiUsageObserver) cutAIUsage(settlement aiSettlement, usage AIUsage) (AI
 	if o.chatSearch {
 		usage.WebSearches = max(usage.WebSearches, reserve.WebSearches, 1) // It searches before it answers.
 	}
-	usage.OutputTokens = max(usage.OutputTokens, min(a.outputTokens(o.format), reserve.OutputTokens))
+	usage.OutputTokens = max(usage.OutputTokens, min(a.outputTokens(openAI), reserve.OutputTokens))
 	return usage, true
 }

@@ -4370,14 +4370,16 @@ const (
 	OutboundAIReserveBytesPerToken            int64 = 4
 	// These estimate the output tokens of an answer whose stream was cut
 	// before its usage (ADR-20261231150000 am. 1), in bytes per 100 tokens of
-	// text and of tool arguments. Claude also bills about 100 tokens around
-	// each tool call. Measured on billed Claude answers and with OpenAI's
-	// public tokenizer.
-	OutboundAIAnswerTextBytesPer100Tokens       int64 = 400
-	OutboundAIAnswerToolBytesPer100Tokens       int64 = 300
-	OutboundAIClaudeAnswerTextBytesPer100Tokens int64 = 270
-	OutboundAIClaudeAnswerToolBytesPer100Tokens int64 = 225
-	OutboundAIClaudeAnswerTokensPerToolCall     int64 = 100
+	// English letters and spaces, of digits and symbols, and of non-ASCII
+	// text. Claude also bills tokens around each tool call. Measured on billed
+	// Claude answers and with OpenAI's public tokenizers.
+	OutboundAIAnswerLetterBytesPer100Tokens       int64 = 500
+	OutboundAIAnswerSymbolBytesPer100Tokens       int64 = 150
+	OutboundAIAnswerWideBytesPer100Tokens         int64 = 300
+	OutboundAIClaudeAnswerLetterBytesPer100Tokens int64 = 300
+	OutboundAIClaudeAnswerSymbolBytesPer100Tokens int64 = 150
+	OutboundAIClaudeAnswerWideBytesPer100Tokens   int64 = 200
+	OutboundAIClaudeAnswerTokensPerToolCall       int64 = 100
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from

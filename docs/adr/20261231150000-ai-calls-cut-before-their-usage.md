@@ -61,23 +61,28 @@ which count as they are.
 
 ## Amendment 1 (2027-01-01): measured rates
 
-Decision 1 used 3 bytes a token for everything. Checked before release:
+Decision 1 used 3 bytes a token for everything. Measured before release, on
+billed Claude answers without thinking and with OpenAI's public tokenizers:
 
-- **Claude**, on about 30,000 billed answers without thinking (Opus 5.5 and
-  5.6, Fable 5.2): text has 2.7 to 2.8 bytes a token. A tool call bills about
-  100 tokens plus one per 2.2 to 2.5 bytes of arguments, so the old rule charged
-  about half for a stream cut after a finished tool call.
-- **OpenAI**, with its public tokenizer on the same answers: 4.1 bytes a token
-  of text and 3.1 of tool arguments, so the old rule charged a third too much
-  for text.
+- Letters, digits and symbols, and non-ASCII text differ most. OpenAI has about
+  5 bytes a token of English letters but 1.5 of digits and symbols, so JSON,
+  tables and hex came out at half or less at a flat rate.
+- Claude has about 3 bytes a token of letters and bills 70 to 100 tokens around
+  each tool call, so a stream cut after a finished tool call was charged about
+  half.
 
-The estimate now uses 2.7 bytes of text, 2.25 bytes of tool arguments and 100
-tokens a tool call for Claude, and 4 and 3 bytes for OpenAI's formats. The
-other Bedrock Converse models use Claude's rates. One token per stream event
-stays the minimum, which covers scripts with fewer bytes a token on providers
-that send a token an event. The numbers are in `pkg/api/limits.go`.
+The estimate counts the three kinds of bytes separately, with the rates in
+`pkg/api/limits.go`, and adds 100 tokens a tool call for Claude. OpenAI's rates
+apply only to models with an OpenAI name on OpenAI's formats; every other model,
+also behind an OpenAI-compatible API, uses Claude's higher rates, and settles at
+the reserved output while a Responses tool call is still being written. One
+token per stream event stays the minimum.
 
-Against about 120,000 billed answers in older logs, the estimate came to
-0.98 to 1.09 times the billed output in total, per model and kind of answer;
-the old rule came to 0.58 to 0.94. Not measured: Haiku, answers in other
-scripts, and streams that were really cut.
+Checked on about 30,000 billed Claude answers not used to choose the rates, the
+estimate came to 0.97 to 1.04 times the billed output in total, per model and
+kind of answer. Against OpenAI's tokenizers it came to 0.99 to 1.02. A single
+answer can be a third off.
+
+Not measured: Haiku, Claude in other scripts, and streams that were really cut.
+In samples of other scripts, OpenAI's current tokenizer has more bytes a token
+than the 3 used; its older one (GPT-4) has up to a third fewer for some.
