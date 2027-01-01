@@ -85,6 +85,11 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureContext}, nil
 			}
 		}
+		if req.PresetBase != "" {
+			if err := mountAgentPresetBase(req.PresetBase); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		home, err := prepareAgentRun(req)
 		if err != nil {
 			log.Error("agent run: prepare", "err", err)
@@ -118,6 +123,12 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
 		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
+		if req.PresetBase != "" {
+			env = agentPresetPath(env)
+			if err := checkAgentPresetShell("/", req.PresetBase, env); err != nil {
+				return agentPresetFailure(log, err), nil
+			}
+		}
 		argv := append([]string(nil), req.Command...)
 		argv[0] = resolveWorkloadCommandPath("/", argv[0], env)
 		proc := jobProcess{Argv: argv, Env: env, Dir: agentWorkDir,
@@ -148,10 +159,10 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			result.SaveWorkspace = saveAgentWorkspace(log, *req.KeepWorkspace, dirs)
 		}
 		if result.Status != agentrunproto.StatusSucceeded {
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
-		outputs, err := collectAgentOutputs(agentOutputDir, req, restored, false)
+		outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, false)
 		if err != nil {
 			log.Error("agent run: collect outputs", "err", err)
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, agentrunproto.FailureInfra
@@ -159,7 +170,7 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 		}
 		if outputs.failureCode != "" {
 			result.Status, result.FailureCode = agentrunproto.StatusFailed, outputs.failureCode
-			addPartialOutputs(log, &result, req, restored)
+			addPartialOutputs(log, stderr, &result, req, restored)
 			return result, nil
 		}
 		if req.Changes != nil && baseline != nil {
@@ -168,9 +179,21 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				log.Warn("agent run: repository changes", "err", err)
 			}
 		}
+		noteDroppedOutputs(stderr, outputs.dropped)
 		result.Result, result.Files = outputs.result, outputs.files
 		return result, nil
 	}
+}
+
+// agentPresetFailure ends a run whose preset cannot run in the agent's own
+// image. Only a fault of the image is explained to the customer.
+func agentPresetFailure(log *slog.Logger, err error) agentrunproto.Result {
+	log.Error("agent run: preset in the agent's image", "err", err)
+	result := agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}
+	if errors.Is(err, errAgentImageUnsupported) {
+		result.FailureCode, result.FailureMessage = agentrunproto.FailureImageUnsupported, boundedFailure(err.Error())
+	}
+	return result
 }
 
 // agentTurn runs a harness command in the run's environment.
@@ -231,15 +254,16 @@ func repairAgentResult(turn agentTurn, req agentrunproto.Request, started time.T
 
 // addPartialOutputs gives a run that did not succeed what it left in output/,
 // when the host asked for it. It never changes how the run ended.
-func addPartialOutputs(log *slog.Logger, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
+func addPartialOutputs(log *slog.Logger, stderr io.Writer, result *agentrunproto.Result, req agentrunproto.Request, restored map[string]fs.FileInfo) {
 	if !req.PartialOutputs || result.FailureCode == agentrunproto.FailureInfra {
 		return
 	}
-	outputs, err := collectAgentOutputs(agentOutputDir, req, restored, true)
+	outputs, err := agentOutputsWithKept(agentOutputDir, req, restored, true)
 	if err != nil {
 		log.Warn("agent run: collect partial outputs", "err", err)
 		return
 	}
+	noteDroppedOutputs(stderr, outputs.dropped)
 	result.Result, result.Files = outputs.result, outputs.files
 }
 

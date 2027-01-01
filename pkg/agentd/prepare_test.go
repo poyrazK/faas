@@ -10,6 +10,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
+	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -266,6 +267,30 @@ func TestPrepareRoutesCodexThroughTheRelay(t *testing.T) {
 	}
 }
 
+// adr: 20261223080000 amendment 1 — only after a run that did not succeed, and
+// never for a conversation's turn, whose workspace holds every turn's files.
+func TestPrepareReturnsKeptOutputs(t *testing.T) {
+	prompt := "go on"
+	for name, tc := range map[string]struct {
+		unsuccessful bool
+		conversation string
+		want         string
+	}{
+		"after a success":     {false, "", ""},
+		"after a failure":     {true, "", "1"},
+		"a conversation turn": {true, "conv", ""},
+	} {
+		_, req, err := prepare(agentstore.Claim{RunID: "run-2", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Prompt: &prompt, ConversationID: tc.conversation,
+			Harness: agentstore.Harness{Preset: "claude-code"}, Continue: &agentstore.Continuation{FromRunID: "run-1", FromUnsuccessful: tc.unsuccessful}})
+		if err != nil || req.Env[agentrunproto.ReturnKeptOutputsEnv] != tc.want {
+			t.Errorf("%s: %q, %v; want %q", name, req.Env[agentrunproto.ReturnKeptOutputsEnv], err, tc.want)
+		}
+		if told := strings.Contains(strings.Join(req.Command, " "), agentharness.KeptOutputsNote); told != (tc.want == "1") {
+			t.Errorf("%s: the agent is told of the files it returns: %v", name, told)
+		}
+	}
+}
+
 // adr: 20261223080000 — a follow-up resumes the harness's own session with
 // the new prompt alone, wired like a first run; without a session it is a
 // fresh conversation on the same files.
@@ -326,10 +351,20 @@ func TestPrepareFanoutMembers(t *testing.T) {
 		t.Fatalf("variant %+v %v", req, err)
 	}
 
+	// A variant runs in the agent's own image too, from the shared base.
+	variant.Harness.Image = agentimage.Ref(strings.Repeat("a", 64))
+	if _, req, err := prepare(overridden(variant)); err != nil || req.PresetBase != "claude-code" {
+		t.Fatalf("variant in the agent's image %+v %v", req, err)
+	}
+	if req.PresetBase != "" {
+		t.Fatal("a preset without an image asks for the base")
+	}
+
 	test := claim
 	test.Override.TestCommand = `echo "{prompt}" && npm test`
+	test.Harness.Image = agentimage.Ref(strings.Repeat("a", 64))
 	_, req, err = prepare(overridden(test))
-	if err != nil || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
+	if err != nil || req.PresetBase != "" || req.Command[0] != "/bin/sh" || req.Env["GREGALE_TEST_COMMAND"] != test.Override.TestCommand || req.Env[codex.Models["openai"]] != "" {
 		t.Fatalf("test %+v %v", req, err)
 	}
 	for _, arg := range req.Command {
@@ -340,6 +375,10 @@ func TestPrepareFanoutMembers(t *testing.T) {
 
 	judge := claim
 	judge.Override.Preset, judge.Override.ModelsOnly = "codex", true
+	judge.Harness.Image, judge.ImageKey = agentimage.Ref(strings.Repeat("a", 64)), "images/a"
+	if o := overridden(judge); o.Harness.Image != "" || o.ImageKey != "" {
+		t.Errorf("the judge runs in the agent's image: %+v", o.Harness)
+	}
 	if _, req, err = prepare(overridden(judge)); err != nil || string(req.Files[0].Content) != prompt || req.Env[codex.Models["openai"]] == "" {
 		t.Fatalf("judge %+v %v", req, err)
 	}

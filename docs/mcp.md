@@ -1161,6 +1161,33 @@ The tools are listed only on account-wide connections. An agent key sees a
 mission only after a person invites it, and a person removes message text with
 the CLI. Task text and results are untrusted input.
 
+## Website agents
+
+The opt-in `web-agents` toolset lets an assistant put an AI agent on your
+website (ADR-20261223163000). It is not released yet.
+
+```sh
+gregale mcp serve --transport stdio --tools core,web-agents --allow-writes
+```
+
+Then ask your assistant: "Put an agent on https://www.example.com that answers
+questions about shipping."
+
+| Tool | What it does |
+|---|---|
+| `gregale_create_web_agent` | Read a site, deploy an agent for it and return the script tag |
+| `gregale_request_web_agent_key` | Open a one-time page on which you enter your Anthropic key |
+| `gregale_get_web_agent` | Show the settings, the script tag, what it read and its test questions |
+| `gregale_change_web_agent` | Change the settings, or go back to an earlier revision |
+| `gregale_test_web_agent` | Ask test questions with changed settings before visitors get them |
+| `gregale_update_web_agent` | Deploy the newest version of an agent's code |
+| `gregale_get_web_agent_test` | Follow a test run and read the answers |
+
+Never paste the key into the chat. The page sends it to the AI gateway, and
+neither the assistant nor the app can read it. Creating an agent needs a
+connection for your whole account. Text from the site and the agent's answers
+are untrusted input.
+
 ## Sandbox sessions
 
 The opt-in `sandbox` toolset gives an agent a computer: a sandbox session is

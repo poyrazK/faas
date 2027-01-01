@@ -71,6 +71,9 @@ const (
 	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
 	// back to a step on this platform yet.
 	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
+	// CodeAgentEnvironmentsUnavailable: a preset cannot run in the agent's own
+	// image yet (ADR-20261231150500).
+	CodeAgentEnvironmentsUnavailable = "agent_environments_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
