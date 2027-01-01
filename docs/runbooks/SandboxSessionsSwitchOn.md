@@ -1107,8 +1107,7 @@ Verify:
    `/etc/codex/config.toml` has the briefing.
 3. In it, `gregale sandbox checkpoint try-1` starts a checkpoint,
    `gregale sandbox expose 3000` prints a private address, and
-   `gregale sandbox extend 10m` is refused
-   (`sandbox_self_service_not_allowed`).
+   `gregale sandbox extend 10m` says the sandbox was not created with it.
 4. A session created without `self_service` is refused all three.
 
 Off: set the setting to `false` and converge. Self-service stops at once in
