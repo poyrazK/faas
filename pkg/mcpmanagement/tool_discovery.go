@@ -22,6 +22,8 @@ var discoveryTasks = map[string]string{
 	aiTaskCanariesTool:                   "Check whether an AI task canary's candidate model is ready to promote.",
 	aiTaskStudiesTool:                    "Compare AI cost per completed task between two model routes.",
 	releaseDiffTool:                      "Compare two releases for code, package, runtime and configuration changes.",
+	startPreviewTestTool:                 "Have a browser agent test a pull request preview like a customer.",
+	getPreviewTestTool:                   "Read what an agent found when it tested a pull request preview.",
 	"gregale_preflight":                  "Check whether an image or commit is ready to deploy before creating a plan.",
 	"gregale_watch_rollout":              "Follow deployment progress through build and rollout.",
 	"gregale_get_postgres_schema":        "Inspect tables, views, columns and keys in a PostgreSQL schema. Can wake a suspended database and incur charges.",

@@ -4710,6 +4710,26 @@ var cliCommands = []cliCommand{
 			{Name: "retry", Short: "Retry the same PR preview head after configuration repair", Positionals: []string{"<preview-slug>"}, Flags: []cliFlag{
 				{Name: "head", Value: "SHA", Short: "full recorded pull request head SHA", Req: true},
 			}},
+			{Name: "tester", Short: "Show or change how an agent tests an app's previews", Notes: []string{"The agent uses your own AI integration, and its browser counts as sandbox usage.", "Each call replaces the settings."}, Examples: []string{"gregale preview tester --app my-api", "gregale preview tester --app my-api --integration \"$INTEGRATION_ID\" --model \"$MODEL\" --task \"Put a product in the cart and check out\" --automatic pull-request"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "production app slug (defaults to the linked app)"},
+				{Name: "integration", Value: "ID", Short: "your AI integration's ID"},
+				{Name: "model", Value: "MODEL", Short: "model the agent uses"},
+				{Name: "task", Value: "TEXT", Short: "what a customer does in the app; repeatable"},
+				{Name: "automatic", Value: "WHEN", Short: "test by itself: off, once per pull request, or after every push", ClosedSet: []string{"off", "pull-request", "push"}},
+				{Name: "max-steps", Value: "N", Short: "most steps the agent may take"},
+				{Name: "login", Value: "NAME=GROUP/KEY", Short: "a login from a secret group the agent may use; add :totp for a one-time code seed; repeatable"},
+				{Name: "off", Bool: true, Short: "turn the tester off"},
+			}},
+			{Name: "test", Short: "Have an agent use a pull request's preview and report what breaks", Notes: []string{"Exits with 1 when the agent found problems or could not finish."}, Examples: []string{"gregale preview test --app my-api --pr 42"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "production app slug (defaults to the linked app)"},
+				{Name: "pr", Value: "NUMBER", Short: "pull request number", Req: true},
+				{Name: "task", Value: "TEXT", Short: "what to do instead of the app's tasks; repeatable"},
+				{Name: "no-wait", Bool: true, Short: "do not wait for the result"},
+			}, Subcommands: []cliSub{
+				{Name: "list", Short: "List tests of an app's previews", Examples: []string{"gregale preview test list --app my-api --pr 42"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "production app slug (defaults to the linked app)"}, {Name: "pr", Value: "NUMBER", Short: "only this pull request"}}},
+				{Name: "show", Short: "Show what the agent found", Positionals: []string{"<test-id>"}, Examples: []string{"gregale preview test get \"$TEST_ID\" --app my-api --save pictures"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "production app slug (defaults to the linked app)"}, {Name: "save", Value: "DIR", Short: "folder to save the screenshots in"}}},
+				{Name: "cancel", Short: "Stop a test", Positionals: []string{"<test-id>"}, Examples: []string{"gregale preview test cancel \"$TEST_ID\" --app my-api"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "production app slug (defaults to the linked app)"}}},
+			}},
 			{Name: "destroy", Short: "Tear down a preview app", Examples: []string{"gregale preview delete pr-42-my-api"}, Positionals: []string{"<preview-slug>"}},
 		},
 	},

@@ -461,6 +461,7 @@ PRIORITY_RULES = [
     (r"^migration-?check$|^migration_check|^release migrations$|^deployment migrations$", "Migration check: new SQL migrations"),
     # ADR-20261225190000: preview, while the release diff is beta.
     (r"release-notes?|^release_note", "Release notes: commits"),
+    (r"preview[-_ ]?test(er|s)?$|preview[-_ ]test(er|s)?[-_ ./]|previewtest", "Preview tester: a browser agent"),
     (r"visual-?_?checks?|visualcheck|visualdiff", "Visual checks: pictures"),
     # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
     (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),

@@ -121,6 +121,8 @@ var cliTreeReadNouns = []string{
 	// `release visual` and `release visual-check` show what looks different and
 	// what is compared (ADR-20261229210000).
 	"visual", "visual-check",
+	// `preview tester` shows how an agent tests previews (ADR-20270101160000).
+	"tester",
 	// `release notes-delivery` shows where notes go (ADR-20261229180000).
 	"notes-delivery",
 	// `release migrations` shows what a release's SQL migrations can break

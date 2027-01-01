@@ -51,6 +51,10 @@ func cmdPreview(args []string) int {
 		return cmdPreviewCheckout(args[1:])
 	case "check-build":
 		return cmdPreviewCheckBuild(args[1:])
+	case "tester":
+		return cmdPreviewTester(args[1:])
+	case "test":
+		return cmdPreviewTest(args[1:])
 	case "verify-fix":
 		return cmdPreviewVerifyFix(args[1:])
 	case "track-fix":

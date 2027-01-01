@@ -346,7 +346,7 @@ func (t PreviewTest) Markdown() string {
 	if t.CommitSHA != "" {
 		commit = "commit " + t.CommitSHA[:min(7, len(t.CommitSHA))]
 	}
-	line("\n<sub>Tested %s of `%s`. An AI agent wrote this; check it before you rely on it. Screenshots: `gregale preview test show %s --app %s --save pictures`</sub>", commit, t.App, t.ID, t.App)
+	line("\n<sub>Tested %s of `%s`. An AI agent wrote this; check it before you rely on it. Screenshots: `gregale preview test get %s --app %s --save pictures`</sub>", commit, t.App, t.ID, t.App)
 	return safetext.Ellipsis(b.String(), PreviewTestCommentMaxBytes)
 }
 

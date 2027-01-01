@@ -405,3 +405,18 @@ func plain(s string, maxRunes int) string {
 	s = strings.NewReplacer("<", "(", ">", ")").Replace(safetext.Clean(s))
 	return safetext.TruncateRunes(strings.TrimSpace(s), maxRunes)
 }
+
+// ChangedFiles are the paths a git diff names, after the change.
+func ChangedFiles(diff string) []string {
+	var out []string
+	for line := range strings.Lines(diff) {
+		rest, ok := strings.CutPrefix(line, "diff --git a/")
+		if !ok {
+			continue
+		}
+		if _, path, ok := strings.Cut(strings.TrimRight(rest, "\r\n"), " b/"); ok {
+			out = append(out, path)
+		}
+	}
+	return out
+}

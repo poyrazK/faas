@@ -3742,6 +3742,12 @@ HTTP 402 Payment Required · Per-app metrics unavailable on this plan
 
 See [Plans and pricing](plans.md), [Read the wake timeline](wake-timeline.md).
 
+### `plan_preview_tester_not_allowed`
+
+HTTP 402 Payment Required · Preview tester unavailable on this plan
+
+See [Have an agent test your previews](preview-tester.md).
+
 ### `plan_private_network_not_allowed`
 
 HTTP 402 Payment Required · Plan does not unlock private network attachments
@@ -4124,6 +4130,12 @@ See [CLI guide](cli-setup.md).
 
 HTTP 409 Conflict · Preview is not ready
 
+### `preview_not_serving`
+
+HTTP 409 Conflict · No preview to test
+
+See [Have an agent test your previews](preview-tester.md).
+
 ### `preview_org_unsupported`
 
 HTTP 409 Conflict · Preview cannot be joined by an organization
@@ -4177,6 +4189,18 @@ HTTP 409 Conflict · Preview request comparison unavailable
 ### `preview_route_publication_unavailable`
 
 HTTP 409 Conflict · Route comparison cannot be published
+
+### `preview_test_active`
+
+HTTP 409 Conflict · Preview is being tested
+
+See [Have an agent test your previews](preview-tester.md).
+
+### `preview_tester_off`
+
+HTTP 409 Conflict · Preview tester is off
+
+See [Have an agent test your previews](preview-tester.md).
 
 ### `preview_verification_requires_root`
 

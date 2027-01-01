@@ -12,6 +12,7 @@ var openWorldTools = map[string]bool{
 	planDeploymentRebuildTool:           true,
 	applyDeploymentRebuildTool:          true,
 	planDeploymentCheckRetryTool:        true,
+	startPreviewTestTool:                true,
 	previewInspectionTool:               true,
 	verifyGitHubPushReleaseTool:         true,
 	checkStagedPreviewRouteTool:         true,

@@ -156,6 +156,7 @@ gregale_set_sandbox_desktop_run_schedule
 gregale_start_agent_run
 gregale_start_job
 gregale_start_mission
+gregale_start_preview_test
 gregale_start_sandbox_browser_run
 gregale_start_sandbox_browser_run_batch
 gregale_start_sandbox_checkpoint
