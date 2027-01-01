@@ -3180,7 +3180,7 @@ The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_unavailable`
 
-The response's `title` and `detail` describe the failure.
+HTTP 503 Service Unavailable
 
 ### `outbound_execution_authorization_unavailable`
 
