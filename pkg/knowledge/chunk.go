@@ -100,6 +100,7 @@ type splitter struct {
 	lines    []string
 	start    int // line number of lines[0]
 	size     int // characters in lines, with line ends
+	bytes    int // the same in bytes
 }
 
 func (s *splitter) setHeading(level int, title string) {
@@ -127,15 +128,16 @@ func (s *splitter) add(line string, number int, fenced bool) {
 			return
 		}
 	}
-	length := utf8.RuneCountInString(line) + 1
-	if s.size > 0 && s.size+length > api.KnowledgeChunkMaxChars {
+	// What the heading, and the blank line after it, leave of the limit.
+	limit := api.KnowledgeChunkMaxBytes - len(s.heading()) - 2
+	if s.bytes > 0 && s.bytes+len(line) > limit {
 		s.flush()
 	}
-	for length > api.KnowledgeChunkMaxChars {
-		head, rest := cutAtWord(line, api.KnowledgeChunkMaxChars-1)
+	for len(line) > limit {
+		var head string
+		head, line = cutAtWord(line, limit)
 		s.append(head, number)
 		s.flush()
-		line, length = rest, utf8.RuneCountInString(rest)+1
 	}
 	s.append(line, number)
 }
@@ -146,6 +148,7 @@ func (s *splitter) append(line string, number int) {
 	}
 	s.lines = append(s.lines, line)
 	s.size += utf8.RuneCountInString(line) + 1
+	s.bytes += len(line) + 1
 }
 
 func (s *splitter) flush() {
@@ -163,7 +166,7 @@ func (s *splitter) flush() {
 			Locator: Lines{Start: s.start + first, End: s.start + last - 1},
 		})
 	}
-	s.lines, s.size = nil, 0
+	s.lines, s.size, s.bytes = nil, 0, 0
 }
 
 // cut returns at most limit characters of text.
@@ -174,19 +177,14 @@ func cut(text string, limit int) string {
 	return string([]rune(text)[:limit])
 }
 
-// cutAtWord splits text after at most limit characters, at the last space in
-// the second half of that span if there is one.
+// cutAtWord splits a text longer than limit bytes, at the last space in the
+// second half of that span if there is one, and never inside a character.
 func cutAtWord(text string, limit int) (head, rest string) {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text, ""
-	}
-	at := limit
-	for i := limit; i > limit/2; i-- {
-		if runes[i] == ' ' {
-			at = i
-			break
+	at := strings.LastIndexByte(text[:limit+1], ' ')
+	if at <= limit/2 {
+		for at = limit; !utf8.RuneStart(text[at]); {
+			at--
 		}
 	}
-	return string(runes[:at]), strings.TrimLeft(string(runes[at:]), " ")
+	return text[:at], strings.TrimLeft(text[at:], " ")
 }

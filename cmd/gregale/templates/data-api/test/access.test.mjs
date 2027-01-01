@@ -245,6 +245,9 @@ test('server keys sign server claims, may act for a subject and stay out of brow
   assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'acme' } })).status, 200)
   assert.equal(state.calls.at(-1).claims.gregale_server_tenant, 'acme')
   assert.equal(state.calls[1].claims.gregale_server_tenant, undefined)
+  // The header's bytes are UTF-8, which Node shows as Latin-1.
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': Buffer.from('Zürich').toString('latin1') } })).status, 200)
+  assert.equal(state.calls.at(-1).claims.gregale_server_tenant, 'Zürich')
   assert.equal((await send('/openapi.json', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
   for (const [headers, status, code] of [
     [{ Authorization: `Bearer ${keyA}`, Origin: 'https://app.example' }, 403, 'server_key_browser_forbidden'],
@@ -253,14 +256,26 @@ test('server keys sign server claims, may act for a subject and stay out of brow
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Subject': 'bad\tsubject' }, 401, 'token_invalid'],
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Agent': 'Bad Agent' }, 401, 'token_invalid'],
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'bad\ttenant' }, 401, 'token_invalid'],
+    [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Tenant': 'Z\u00fcrich' }, 401, 'token_invalid'], // one Latin-1 byte
   ]) {
     const response = await send('/rest/v1/notes', { headers })
     assert.equal(response.status, status)
     assert.equal(JSON.parse(response.body).code, code)
   }
-  assert.equal(state.calls.length, 5)
+  assert.equal(state.calls.length, 6)
   assert.deepEqual(state.logs.filter(entry => entry.access?.kind === 'server').map(entry => entry.access.server_key_slot).slice(0, 2), ['a', 'b'])
   assert.doesNotMatch(JSON.stringify(state.logs), /gdsk_|user-42/)
+})
+
+test('knowledge base tables are not served to anyone', async t => {
+  const { state, send } = await fixture(t)
+  for (const authorization of [`Bearer ${keyA}`, 'Bearer header.payload.signature']) for (const path of [
+    '/rest/v1/gregale_kb_knowledge_documents?select=readers', '/rest/v1/gregale%5Fkb_knowledge_members', '/rest/v1/notes?select=*,gregale_kb_knowledge_documents(readers)',
+    '/rest/v1/notes?select=*,d:gregale%5Fkb_knowledge_documents(readers)']) {
+    assert.equal((await send(path, { headers: { Authorization: authorization } })).status, 404, `${authorization} ${path}`)
+  }
+  assert.equal(state.calls.length, 0)
+  assert.equal((await send('/rest/v1/notes?title=eq.gregale_kb_x', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
 })
 
 test('server keys are rejected when no slot is configured', async t => {

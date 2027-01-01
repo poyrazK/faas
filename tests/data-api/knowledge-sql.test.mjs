@@ -18,7 +18,10 @@ const tenantKey = (gregale_server_tenant, sub) => ({ ...backend, ...(gregale_ser
 async function setup(t) {
   const db = new PGlite({ extensions: { vector } })
   t.after(() => db.close())
-  await db.exec(`CREATE SCHEMA api; CREATE ROLE gregale_data_api LOGIN NOINHERIT; GRANT USAGE ON SCHEMA api TO gregale_data_api;
+  // A managed database takes EXECUTE on its owner's functions from PUBLIC. The
+  // extension's functions belong to the platform and keep it.
+  await db.exec(`CREATE EXTENSION vector; ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+    CREATE SCHEMA api; CREATE ROLE gregale_data_api LOGIN NOINHERIT; GRANT USAGE ON SCHEMA api TO gregale_data_api;
     ALTER DEFAULT PRIVILEGES IN SCHEMA api GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO gregale_data_api;
     ALTER DEFAULT PRIVILEGES IN SCHEMA api GRANT USAGE, SELECT ON SEQUENCES TO gregale_data_api;`)
   await db.exec(`BEGIN; ${migration} COMMIT;`)
@@ -152,6 +155,56 @@ test('an update is served whole, and never shows its old text to new readers', a
   assert.equal(Number((await kb.db.query('SELECT count(*) AS n FROM api.gregale_kb_knowledge_chunks')).rows[0].n), 3, 'old chunks are gone')
 })
 
+test('new readers of a waiting update do not get the text it removes', async t => {
+  const kb = await setup(t)
+  const alice = user('alice', 'acme'), bob = user('bob', 'acme')
+  const { id } = await kb.put(doc('a', { readers: ['user:alice'] }), ['refund secret'])
+  await kb.embed()
+  await kb.put(doc('a', { readers: ['user:alice'] }), ['refund safe'])
+  const [{ r }] = await kb.readers(id, ['everyone'])
+  assert.deepEqual(r.readers, ['everyone'])
+  assert.deepEqual(await kb.search(bob), [])
+  assert.deepEqual(await kb.search(alice), ['refund secret'])
+  assert.deepEqual((await kb.list()).documents[0].readers, ['everyone'])
+  await kb.embed()
+  assert.deepEqual(await kb.search(bob), ['refund safe'])
+  await kb.readers(id, ['user:bob'])
+  assert.deepEqual([await kb.search(alice), await kb.search(bob)], [[], ['refund safe']], 'applies at once without an update')
+})
+
+test('adding a failed document again queues it again', async t => {
+  const kb = await setup(t)
+  const fail = () => kb.db.exec(`UPDATE api.gregale_embed_jobs SET failed_at=now(), failure_code='x', attempts=8 WHERE row_key=(SELECT jsonb_build_object('id',id) FROM api.gregale_kb_knowledge_chunks WHERE content='refund b')`)
+  await kb.put(doc('a'), ['refund a', 'refund b'])
+  await fail()
+  await kb.embed()
+  assert.equal((await kb.list()).documents.find(d => d.external_id === 'a').state, 'failed')
+  const again = await kb.put(doc('a'), ['refund a', 'refund b'])
+  assert.deepEqual([again.state, again.chunks, again.chunks_reused], ['indexing', 2, 1])
+  assert.equal((await kb.list()).chunks_failed, 0)
+  assert.equal(await kb.embed(), 1)
+  assert.deepEqual(await kb.search(user('x', 'acme')), ['refund a', 'refund b'])
+})
+
+test('the list shows the waiting version, and no failure of text that is gone', async t => {
+  const kb = await setup(t)
+  const fail = () => kb.db.exec(`UPDATE api.gregale_embed_jobs SET failed_at=now(), failure_code='x'`)
+  const { id } = await kb.put(doc('a', { title: 'one', source_version: 'e1' }), ['refund one'])
+  await kb.embed()
+  await kb.put(doc('a', { source_version: 'e2' }), ['refund two'])
+  await fail()
+  let list = await kb.list()
+  assert.deepEqual([list.documents[0].title, list.documents[0].source_version, list.chunks_failed], [null, 'e2', 1])
+  await kb.put(doc('a', { source_version: 'e3' }), ['refund three'])
+  await kb.embed()
+  list = await kb.list()
+  assert.deepEqual([list.documents[0].source_version, list.documents[0].state, list.chunks_failed], ['e3', 'ready', 0])
+  await kb.put(doc('a'), ['refund four'])
+  await fail()
+  await kb.as(backend, 'SELECT api.knowledge_delete_document($1)', [id])
+  assert.equal((await kb.list()).chunks_failed, 0)
+})
+
 test('unchanged text costs no embedding, and a newer update replaces a waiting one', async t => {
   const kb = await setup(t)
   await kb.put(doc('a'), ['refund one'])
@@ -193,7 +246,9 @@ test('bad documents are refused and change nothing', async t => {
     [doc('a', { readers: Array.from({ length: 201 }, (_, i) => `user:${i}`) }), ['x'], /at most 200/],
     [doc('a'), [], /1 to 5000/],
     [doc('a'), [' \n'], /each chunk/],
-    [doc('a'), ['x'.repeat(8001)], /each chunk/],
+    [doc('a'), ['x'.repeat(7999)], /each chunk/],
+    [doc('a'), ['返'.repeat(2667)], /each chunk/],
+    [doc('a'), [{ content: 'x'.repeat(7990), heading: 'nine char' }], /each chunk/],
   ]) await assert.rejects(kb.put(document, chunks), error, JSON.stringify(document).slice(0, 80))
   assert.equal((await kb.list()).totals.documents, 0)
 })

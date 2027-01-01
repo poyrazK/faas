@@ -24,6 +24,11 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     AND c ->> 'gregale_server_key' IS DISTINCT FROM 'm', false)
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+-- Managed databases take EXECUTE away from PUBLIC by default, and a release
+-- grants only functions marked as RPCs. The policies and the functions of
+-- part 2 call these helpers as the caller, who gains nothing by calling one:
+-- none runs as the owner.
+GRANT EXECUTE ON FUNCTION api.gregale_kb_manager() TO PUBLIC;
 
 -- The caller's tenant: the gateway-owned claim a server key's
 -- X-Gregale-Tenant header becomes, or a signed-in user's org_id claim.
@@ -32,6 +37,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
   SELECT nullif(CASE c ->> 'gregale_access' WHEN 'server' THEN c ->> 'gregale_server_tenant' WHEN 'user' THEN c ->> 'org_id' END, '')
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_knowledge_tenant() TO PUBLIC;
 
 CREATE TABLE IF NOT EXISTS api.gregale_kb_knowledge_members (
   tenant text NOT NULL CHECK (tenant <> '' AND octet_length(tenant) <= 255),
@@ -59,6 +65,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
              WHERE m.tenant = api.gregale_kb_knowledge_tenant() AND m.subject = c ->> 'sub') END
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_knowledge_principals() TO PUBLIC;
 
 -- A document belongs to one tenant or is shared with all of them. readers
 -- lists who may read it: everyone (in its tenant), user:<subject> or
@@ -532,33 +539,44 @@ COMMENT ON FUNCTION api.search_gregale_kb_knowledge_chunks(text, integer) IS NUL
 
 CREATE INDEX IF NOT EXISTS gregale_kb_knowledge_chunks_waiting ON api.gregale_kb_knowledge_chunks (document_id, generation) WHERE embedding IS NULL;
 
--- Failed chunks are counted for the owner.
+-- Failed chunks are counted for the owner, and queued again when the same
+-- text is added again.
 DROP POLICY IF EXISTS gregale_kb_manage ON api.gregale_embed_jobs;
 CREATE POLICY gregale_kb_manage ON api.gregale_embed_jobs FOR SELECT USING ((SELECT api.gregale_kb_manager()));
+DROP POLICY IF EXISTS gregale_kb_retry ON api.gregale_embed_jobs;
+CREATE POLICY gregale_kb_retry ON api.gregale_embed_jobs FOR UPDATE
+  USING (relation_name LIKE 'gregale\_kb\_%' AND (SELECT api.gregale_kb_manager()))
+  WITH CHECK (relation_name LIKE 'gregale\_kb\_%' AND (SELECT api.gregale_kb_manager()));
 
 -- promote makes a waiting update current once every chunk has its vector, and
--- drops the chunks it replaces. The row lock makes two embedders that store
--- the last two vectors at once see each other's work.
+-- drops chunks of replaced versions. The row lock makes two embedders that
+-- store the last two vectors at once see each other's work. An embedder locks
+-- chunks before the document, so a caller that holds the document must not
+-- wait for a chunk: locked ones are skipped, and the embedder that holds them
+-- drops them here when it commits. No policy shows them meanwhile.
 CREATE OR REPLACE FUNCTION api.gregale_kb_knowledge_promote(target uuid) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   d api.gregale_kb_knowledge_documents;
+  ready boolean;
 BEGIN
   SELECT * INTO d FROM api.gregale_kb_knowledge_documents WHERE id = target FOR UPDATE;
-  IF d.id IS NULL OR d.next IS NULL THEN RETURN false; END IF;
-  IF EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c
-             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL) THEN
-    RETURN false;
+  IF d.id IS NULL THEN RETURN false; END IF;
+  ready := d.next IS NOT NULL AND NOT EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c
+             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL);
+  IF ready THEN
+    UPDATE api.gregale_kb_knowledge_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
+      chunks = (SELECT count(*) FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
+      title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
+      readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
+     WHERE id = target RETURNING * INTO d;
   END IF;
-  UPDATE api.gregale_kb_knowledge_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
-    chunks = (SELECT count(*) FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
-    title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
-    readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
-   WHERE id = target;
-  DELETE FROM api.gregale_kb_knowledge_chunks WHERE document_id = target AND generation < d.last_generation;
-  RETURN true;
+  DELETE FROM api.gregale_kb_knowledge_chunks WHERE id IN (SELECT c.id FROM api.gregale_kb_knowledge_chunks c
+    WHERE c.document_id = target AND c.generation < d.last_generation AND c.generation <> d.generation FOR UPDATE SKIP LOCKED);
+  RETURN ready;
 END
 $$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_knowledge_promote(uuid) TO PUBLIC;
 
 CREATE SCHEMA IF NOT EXISTS gregale_knowledge;
 REVOKE ALL ON SCHEMA gregale_knowledge FROM PUBLIC;
@@ -593,6 +611,16 @@ BEGIN
   RETURN clean;
 END
 $$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_readers(text[], boolean) TO PUBLIC;
+
+-- Who may read the current text while an update waits: those who may read
+-- both, because a wider list must not open what the update removes.
+CREATE OR REPLACE FUNCTION api.gregale_kb_common_readers(current_ text[], wanted text[]) RETURNS text[]
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT CASE WHEN 'everyone' = ANY (wanted) THEN current_ WHEN 'everyone' = ANY (current_) THEN wanted
+    ELSE ARRAY(SELECT r FROM unnest(current_) r WHERE r = ANY (wanted)) END
+$$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_common_readers(text[], text[]) TO PUBLIC;
 
 CREATE OR REPLACE FUNCTION api.gregale_kb_require_manager() RETURNS void
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -602,6 +630,7 @@ BEGIN
   END IF;
 END
 $$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_require_manager() TO PUBLIC;
 
 -- put_document adds a document or replaces it. document: external_id, source
 -- (default push), tenant or shared: true, readers, title, url,
@@ -631,8 +660,10 @@ BEGIN
     RAISE EXCEPTION 'a document has 1 to 5000 chunks' USING ERRCODE = '22023';
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR coalesce(c ->> 'content', '') !~ '\S'
-             OR char_length(c ->> 'content') > 8000 OR char_length(coalesce(c ->> 'heading', '')) > 500) THEN
-    RAISE EXCEPTION 'each chunk needs content of at most 8000 characters and a heading of at most 500' USING ERRCODE = '22023';
+             OR char_length(coalesce(c ->> 'heading', '')) > 500
+             -- The model reads both, two line ends apart. A token is at least one byte.
+             OR octet_length(c ->> 'content') + octet_length(coalesce(c ->> 'heading', '')) + 2 > 8000) THEN
+    RAISE EXCEPTION 'each chunk needs content, a heading of at most 500 characters, and at most 8000 bytes in all' USING ERRCODE = '22023';
   END IF;
   wanted := api.gregale_kb_readers(ARRAY(SELECT jsonb_array_elements_text(coalesce(document -> 'readers', '[]'))), is_shared);
   fingerprint := encode(sha256(convert_to(chunks::text, 'UTF8')), 'hex');
@@ -646,7 +677,12 @@ BEGIN
 
   -- The same text as the current or the waiting version: no new chunks.
   IF d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint THEN
-    reused := jsonb_array_length(chunks);
+    SELECT count(*) INTO reused FROM api.gregale_kb_knowledge_chunks c
+     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NOT NULL;
+    UPDATE api.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
+      FROM api.gregale_kb_knowledge_chunks c
+     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL
+       AND j.relation_name = 'gregale_kb_knowledge_chunks' AND j.row_key = jsonb_build_object('id', c.id);
   ELSE
     UPDATE api.gregale_kb_knowledge_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
     -- A chunk with the same text keeps its vector.
@@ -664,25 +700,18 @@ BEGIN
       RETURNING embedding IS NOT NULL AS kept
     )
     SELECT count(*) FILTER (WHERE kept) INTO reused FROM added;
-    -- An older update that never became current.
-    DELETE FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = d.id AND c.generation > d.generation AND c.generation < d.last_generation;
   END IF;
 
-  -- Until the new text is current, the old text is read only by those who may
-  -- read both: a wider list must not open what the update removes.
-  UPDATE api.gregale_kb_knowledge_documents SET next = update_, readers = CASE
-      WHEN 'everyone' = ANY (wanted) THEN readers
-      WHEN 'everyone' = ANY (readers) THEN wanted
-      ELSE ARRAY(SELECT r FROM unnest(readers) r WHERE r = ANY (wanted)) END
-   WHERE id = d.id;
+  UPDATE api.gregale_kb_knowledge_documents SET next = update_, readers = api.gregale_kb_common_readers(readers, wanted) WHERE id = d.id;
   ready := api.gregale_kb_knowledge_promote(d.id);
   RETURN jsonb_build_object('id', d.id, 'state', CASE WHEN ready THEN 'ready' ELSE 'indexing' END,
     'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted));
 END
 $$;
 
--- set_readers replaces who may read a document. The next search applies it,
--- also while an update is waiting.
+-- set_readers replaces who may read a document. The next search applies it.
+-- While an update waits, new readers wait for its text and removed ones lose
+-- the current text at once.
 CREATE OR REPLACE FUNCTION api.knowledge_set_readers(document_id uuid, readers text[]) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
 #variable_conflict use_column
@@ -696,7 +725,8 @@ BEGIN
     RAISE EXCEPTION 'no such document' USING ERRCODE = 'P0002';
   END IF;
   clean := api.gregale_kb_readers(knowledge_set_readers.readers, d.shared);
-  UPDATE api.gregale_kb_knowledge_documents t SET readers = clean, updated_at = clock_timestamp(),
+  UPDATE api.gregale_kb_knowledge_documents t SET updated_at = clock_timestamp(),
+    readers = CASE WHEN t.next IS NULL THEN clean ELSE api.gregale_kb_common_readers(t.readers, clean) END,
     next = CASE WHEN t.next IS NULL THEN NULL ELSE jsonb_set(t.next, '{readers}', to_jsonb(clean)) END
    WHERE t.id = d.id;
   RETURN jsonb_build_object('id', d.id, 'readers', to_jsonb(clean));
@@ -710,6 +740,8 @@ DECLARE
   removed integer;
 BEGIN
   PERFORM api.gregale_kb_require_manager();
+  -- Chunks first, as an embedder locks them, so neither waits for the other.
+  PERFORM 1 FROM api.gregale_kb_knowledge_chunks c WHERE c.document_id = knowledge_delete_document.document_id ORDER BY c.id FOR UPDATE;
   DELETE FROM api.gregale_kb_knowledge_documents t WHERE t.id = knowledge_delete_document.document_id;
   GET DIAGNOSTICS removed = ROW_COUNT;
   RETURN jsonb_build_object('deleted', removed = 1);
@@ -746,9 +778,12 @@ BEGIN
   RETURN jsonb_build_object(
     'totals', (SELECT jsonb_build_object('documents', count(*), 'indexing', count(*) FILTER (WHERE next IS NOT NULL),
         'without_readers', count(*) FILTER (WHERE coalesce(next -> 'readers', to_jsonb(readers)) = '[]'::jsonb)) FROM api.gregale_kb_knowledge_documents),
-    'chunks_failed', (SELECT count(*) FROM api.gregale_embed_jobs WHERE relation_name = 'gregale_kb_knowledge_chunks' AND failed_at IS NOT NULL),
+    -- A job outlives the chunk it was for when a document is replaced or deleted.
+    'chunks_failed', (SELECT count(*) FROM api.gregale_embed_jobs j JOIN api.gregale_kb_knowledge_chunks c ON c.id = (j.row_key ->> 'id')::bigint
+       WHERE j.relation_name = 'gregale_kb_knowledge_chunks' AND j.failed_at IS NOT NULL),
     'documents', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'source', p.source, 'external_id', p.external_id, 'tenant', p.tenant, 'shared', p.shared,
-        'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', coalesce(p.next ->> 'title', p.title), 'source_version', p.source_version,
+        'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', CASE WHEN p.next IS NULL THEN p.title ELSE p.next ->> 'title' END,
+        'source_version', CASE WHEN p.next IS NULL THEN p.source_version ELSE p.next ->> 'source_version' END,
         'state', CASE WHEN p.next IS NULL THEN 'ready'
           WHEN EXISTS (SELECT 1 FROM api.gregale_kb_knowledge_chunks c JOIN api.gregale_embed_jobs j
               ON j.relation_name = 'gregale_kb_knowledge_chunks' AND j.row_key = jsonb_build_object('id', c.id)
@@ -801,6 +836,7 @@ END
 $body$$sql$, '@ext@', quote_ident(ext));
 END
 $gregale_kb$;
+GRANT EXECUTE ON FUNCTION api.gregale_kb_knowledge_ranked(text, integer) TO PUBLIC;
 
 -- search returns the best passages the caller may read, each with what a
 -- citation needs. updating says that a newer version of a readable document

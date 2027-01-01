@@ -10078,6 +10078,10 @@ var cliCommands = []cliCommand{
 				{Name: "print", Short: "print the migration instead of writing it"},
 				{Name: "setup", Short: "create the Data API too when it does not exist"},
 				{Name: "database", Value: "DB", Short: "managed database for --setup"},
+				{Name: "auth", Value: "APP", Short: "Auth app whose tokens the new Data API verifies"},
+				{Name: "issuer", Value: "URL", Short: "HTTPS application JWT issuer, for --setup"},
+				{Name: "jwks-url", Value: "URL", Short: "HTTPS application JWKS URL, for --setup"},
+				{Name: "audience", Value: "AUD", Short: "application JWT audience, for --setup"},
 				{Name: "yes", Short: "do not ask before --setup creates the Data API"},
 			}, Examples: []string{"gregale knowledge create shop-data", "gregale knowledge create shop-data --setup --database shop"}},
 			{Name: "add", Short: "Add Markdown or text files, or replace them", Positionals: []string{"<api>", "<file>..."}, Notes: []string{"Files go to your Data API, never to Gregale. Adding the same ID again replaces the document once its new text is indexed."}, Flags: []cliFlag{

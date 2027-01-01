@@ -24,6 +24,11 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     AND c ->> 'gregale_server_key' IS DISTINCT FROM 'm', false)
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+-- Managed databases take EXECUTE away from PUBLIC by default, and a release
+-- grants only functions marked as RPCs. The policies and the functions of
+-- part 2 call these helpers as the caller, who gains nothing by calling one:
+-- none runs as the owner.
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_manager() TO PUBLIC;
 
 -- The caller's tenant: the gateway-owned claim a server key's
 -- X-Gregale-Tenant header becomes, or a signed-in user's {{tenant_claim}} claim.
@@ -32,6 +37,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
   SELECT nullif(CASE c ->> 'gregale_access' WHEN 'server' THEN c ->> 'gregale_server_tenant' WHEN 'user' THEN c ->> '{{tenant_claim}}' END, '')
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_{{kb}}_tenant() TO PUBLIC;
 
 CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_members (
   tenant text NOT NULL CHECK (tenant <> '' AND octet_length(tenant) <= 255),
@@ -59,6 +65,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
              WHERE m.tenant = {{schema}}.gregale_kb_{{kb}}_tenant() AND m.subject = c ->> 'sub') END
   FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::jsonb AS c) claims
 $$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_{{kb}}_principals() TO PUBLIC;
 
 -- A document belongs to one tenant or is shared with all of them. readers
 -- lists who may read it: everyone (in its tenant), user:<subject> or

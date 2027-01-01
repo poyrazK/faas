@@ -45,7 +45,8 @@ func TestSplitKeepsEveryWordWithinTheLimit(t *testing.T) {
 	word := "wörter "
 	for name, doc := range map[string]string{
 		"one line":        strings.Repeat(word, 5000),
-		"no spaces":       strings.Repeat("ü", 3*api.KnowledgeChunkMaxChars+1),
+		"no spaces":       strings.Repeat("ü", 3*api.KnowledgeChunkMaxBytes+1),
+		"japanese":        "# 返金\n" + strings.Repeat("返金は五日かかります。", 1000),
 		"many lines":      strings.Repeat(strings.Repeat(word, 10)+"\n", 800),
 		"paragraphs":      strings.Repeat(strings.Repeat(word, 60)+"\n\n", 50),
 		"long code fence": "```\n" + strings.Repeat("x y\n\n", 5000) + "```",
@@ -57,8 +58,8 @@ func TestSplitKeepsEveryWordWithinTheLimit(t *testing.T) {
 		var got strings.Builder
 		last := 0
 		for _, c := range chunks {
-			if n := utf8.RuneCountInString(c.Content); n == 0 || n > api.KnowledgeChunkMaxChars {
-				t.Fatalf("%s: chunk of %d characters", name, n)
+			if n := len(c.Heading) + 2 + len(c.Content); c.Content == "" || n > api.KnowledgeChunkMaxBytes || !utf8.ValidString(c.Content) {
+				t.Fatalf("%s: chunk of %d bytes", name, n)
 			}
 			if c.Locator.Start < last || c.Locator.End < c.Locator.Start {
 				t.Fatalf("%s: lines out of order: %+v after %d", name, c.Locator, last)
@@ -67,7 +68,7 @@ func TestSplitKeepsEveryWordWithinTheLimit(t *testing.T) {
 			got.WriteString(c.Content + "\n")
 		}
 		squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
-		if squash(got.String()) != squash(doc) {
+		if squash(got.String()) != squash(strings.TrimPrefix(doc, "# 返金\n")) {
 			t.Fatalf("%s: text changed", name)
 		}
 	}

@@ -109,10 +109,14 @@ func (f knowledgeFlags) open(ctx context.Context, app string) (*knowledgeClient,
 
 // call runs one function and decodes its JSON answer into out.
 func (c *knowledgeClient) call(ctx context.Context, function string, args, out any) error {
-	body, err := json.Marshal(args)
-	if err != nil {
+	// Without HTML escaping, which would make one < six bytes of the limit.
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(args); err != nil {
 		return err
 	}
+	body := encoded.Bytes()
 	if len(body) > api.KnowledgeDocumentBodyMax {
 		return fmt.Errorf("the document is %d KB as a request; the limit is %d KB. Split it into several documents", len(body)>>10, api.KnowledgeDocumentBodyMax>>10)
 	}

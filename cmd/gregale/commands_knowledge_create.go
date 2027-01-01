@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ import (
 const (
 	knowledgeDefaultName  = "knowledge"
 	knowledgeDefaultModel = "text-embedding-3-small"
-	knowledgeCreateUsage  = "usage: gregale knowledge create API [--name NAME] [--embed-with MODEL [--dimensions N]] [--language CONFIG] [--tenant-claim CLAIM] [--migrations DIR] [--print] [--setup --database DB [--yes]]"
+	knowledgeCreateUsage  = "usage: gregale knowledge create API [--name NAME] [--embed-with MODEL [--dimensions N]] [--language CONFIG] [--tenant-claim CLAIM] [--migrations DIR] [--print] [--setup --database DB [--auth APP | --issuer URL --jwks-url URL --audience AUD] [--yes]]"
 )
 
 var (
@@ -65,7 +66,7 @@ func renderKnowledge(s knowledgeSpec) (string, error) {
 	}
 	fill := strings.NewReplacer("{{schema}}", s.search.schema, "{{kb}}", s.name, "{{tenant_claim}}", s.tenantClaim,
 		"{{model}}", s.search.model, "{{dimensions}}", strconv.Itoa(s.search.dimensions),
-		"{{max_chunks}}", strconv.Itoa(api.KnowledgeChunksMax), "{{max_chunk_chars}}", strconv.Itoa(api.KnowledgeChunkMaxChars),
+		"{{max_chunks}}", strconv.Itoa(api.KnowledgeChunksMax), "{{max_chunk_bytes}}", strconv.Itoa(api.KnowledgeChunkMaxBytes),
 		"{{max_heading_chars}}", strconv.Itoa(api.KnowledgeHeadingMaxChars), "{{max_readers}}", strconv.Itoa(api.KnowledgeReadersMax),
 		"{{max_members}}", strconv.Itoa(api.KnowledgeGroupMembersMax), "{{max_matches}}", strconv.Itoa(api.KnowledgeSearchMatchesMax),
 		"{{exact_chunks}}", strconv.Itoa(api.KnowledgeExactSearchChunks), "{{language}}", s.search.language)
@@ -96,10 +97,17 @@ func cmdKnowledgeCreate(args []string) int {
 	setup := fs.Bool("setup", false, "create the Data API too when it does not exist")
 	database := fs.String("database", "", "managed PostgreSQL database for --setup")
 	yes := fs.Bool("yes", false, "do not ask before --setup creates the Data API")
+	ctx := context.Background()
+	verifier := knowledgeVerifier{
+		auth:     unreleasedStringFlagContext(ctx, fs, "auth", "Auth app whose tokens the new Data API verifies"),
+		issuer:   fs.String("issuer", "", "HTTPS application JWT issuer, for --setup"),
+		jwks:     fs.String("jwks-url", "", "HTTPS application JWKS URL, for --setup"),
+		audience: fs.String("audience", "", "application JWT audience, for --setup"),
+	}
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || (*printOnly && *setup) || (*database != "" && !*setup) || (*setup && *database == "") {
+	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || (*printOnly && *setup) || (*database != "" && !*setup) || (*setup && *database == "") || (verifier.given() && !*setup) {
 		PrintUsage(os.Stderr, knowledgeCreateUsage, "data-api")
 		return 1
 	}
@@ -120,19 +128,24 @@ func cmdKnowledgeCreate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	exists, err := knowledgeAPIExists(context.Background(), client, app)
+	exists, err := knowledgeAPIExists(ctx, client, app)
 	if err != nil {
 		return printErr("Could not check the Data API", err)
 	}
 	// Ask before the file is written: a declined setup leaves nothing behind.
 	create := *setup && !exists
+	if create {
+		if err := verifier.check(ctx); err != nil {
+			return printErr("Cannot create the Data API", err)
+		}
+	}
 	if create && !*yes {
 		question := fmt.Sprintf("Create Data API %s on database %s? It runs as an app and is billed like one.", app, *database)
 		if code := confirmYesNo(question, "--yes", "knowledge create --setup"); code != 0 {
 			return code
 		}
 	}
-	path, err := writeDataAPIMigration(*migrations, "knowledge_"+spec.name, sql)
+	path, written, err := writeKnowledgeMigration(*migrations, "knowledge_"+spec.name, sql)
 	if err != nil {
 		return printErr("Could not write the migration", err)
 	}
@@ -141,10 +154,14 @@ func cmdKnowledgeCreate(args []string) int {
 		return jsonOut(writeJSON(map[string]any{"app": app, "knowledge_base": spec.name, "migration": path, "data_api_exists": exists, "next": next}))
 	}
 	if !jsonOutput {
-		PrintOK(osStdout, "Wrote %s", path)
+		if written {
+			PrintOK(osStdout, "Wrote %s", path)
+		} else {
+			PrintOK(osStdout, "%s is already there and current", path)
+		}
 	}
 	if create {
-		if code := cmdDataAPICreate([]string{app, "--database", *database, "--migrations", *migrations}); code != 0 {
+		if code := cmdDataAPICreate(append([]string{app, "--database", *database, "--migrations", *migrations}, verifier.args()...)); code != 0 {
 			return code
 		}
 		next = next[:0]
@@ -157,6 +174,51 @@ func cmdKnowledgeCreate(args []string) int {
 		}
 	}
 	return 0
+}
+
+// knowledgeVerifier says whose users' tokens the new Data API accepts.
+type knowledgeVerifier struct{ auth, issuer, jwks, audience *string }
+
+func (v knowledgeVerifier) args() []string {
+	var args []string
+	for _, f := range []struct{ name, value string }{{"--auth", *v.auth}, {"--issuer", *v.issuer}, {"--jwks-url", *v.jwks}, {"--audience", *v.audience}} {
+		if f.value != "" {
+			args = append(args, f.name, f.value)
+		}
+	}
+	return args
+}
+
+func (v knowledgeVerifier) given() bool { return len(v.args()) > 0 }
+
+// check refuses what data-api create would, before anything is asked or written.
+func (v knowledgeVerifier) check(ctx context.Context) error {
+	external := *v.issuer != "" || *v.jwks != "" || *v.audience != ""
+	switch {
+	case *v.auth != "" && external:
+		return errors.New("--auth replaces --issuer, --jwks-url and --audience; pass one or the other")
+	case external && (!dataAPIHTTPS(*v.issuer) || !dataAPIHTTPS(*v.jwks) || strings.TrimSpace(*v.audience) == ""):
+		return errors.New("pass --issuer and --jwks-url as HTTPS URLs, and --audience")
+	case *v.auth == "" && !external && !applicationAuthForAccountContext(ctx):
+		return errors.New("say whose users' tokens it accepts: pass --issuer, --jwks-url and --audience")
+	}
+	return nil
+}
+
+// writeKnowledgeMigration writes the next migration, or finds the same one
+// from an earlier run, so a repeated command adds no second copy.
+func writeKnowledgeMigration(migrations, suffix, sql string) (path string, written bool, err error) {
+	earlier, err := filepath.Glob(filepath.Join(migrations, "sql", "*_"+suffix+".sql"))
+	if err != nil {
+		return "", false, err
+	}
+	for _, path := range earlier {
+		if raw, err := os.ReadFile(path); err == nil && string(raw) == sql {
+			return path, false, nil
+		}
+	}
+	path, err = writeDataAPIMigration(migrations, suffix, sql)
+	return path, err == nil, err
 }
 
 func knowledgeAPIExists(ctx context.Context, client *api.Client, app string) (bool, error) {

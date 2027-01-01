@@ -45,11 +45,86 @@ func TestKnowledgeCreateRefusesBadNames(t *testing.T) {
 	for _, args := range [][]string{
 		{"--name", "Bad"}, {"--name", "a-b"}, {"--name", strings.Repeat("a", 25)}, {"--name", "gregale_x"},
 		{"--tenant-claim", "a'b"}, {"--tenant-claim", "gregale_tenant"}, {"--embed-with", "unknown-model"}, {"--language", "x'y"},
-		{"--setup"}, {"--database", "db"},
+		{"--setup"}, {"--database", "db"}, {"--issuer", "https://auth.example"},
 	} {
 		if code := main.CmdKnowledge(append([]string{"create", "shop-data", "--print"}, args...)); code == 0 {
 			t.Errorf("accepted %v", args)
 		}
+	}
+}
+
+// A setup that data-api create would refuse writes no migration, and running
+// the command again adds no second copy.
+func TestKnowledgeCreateWritesOneMigration(t *testing.T) {
+	main.ResetJSONOut(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"status":404,"code":"not_found","title":"not found"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fk_test")
+	migrations := t.TempDir()
+	sql := filepath.Join(migrations, "sql")
+	if err := os.Mkdir(sql, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := func() int {
+		entries, err := os.ReadDir(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	_, restore := main.CaptureStdout(t)
+	defer restore()
+	create := []string{"create", "shop-data", "--migrations", migrations}
+	for _, verifier := range [][]string{
+		{"--issuer", "https://auth.example"},
+		{"--issuer", "http://auth.example", "--jwks-url", "https://auth.example/jwks", "--audience", "shop"},
+	} {
+		if code := main.CmdKnowledge(append(append([]string{}, create...), append([]string{"--setup", "--database", "shop", "--yes"}, verifier...)...)); code == 0 || files() != 0 {
+			t.Errorf("%v: exit %d, %d files", verifier, code, files())
+		}
+	}
+	for range 2 {
+		if code := main.CmdKnowledge(create); code != 0 || files() != 1 {
+			t.Fatalf("exit %d, %d files", code, files())
+		}
+	}
+	if code := main.CmdKnowledge(append(create, "--name", "manuals")); code != 0 || files() != 2 {
+		t.Fatalf("another knowledge base: exit %d, %d files", code, files())
+	}
+}
+
+// A document that fits is not refused for how JSON escapes HTML.
+func TestKnowledgeAddSendsHTMLUnescaped(t *testing.T) {
+	main.ResetJSONOut(t)
+	var base string
+	var sent int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/apps/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"slug": "shop-data", "canonical_url": base})
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		sent = len(raw)
+		_, _ = io.WriteString(w, `{"id":"d1","state":"indexing"}`)
+	}))
+	defer srv.Close()
+	base = srv.URL
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fk_test")
+	t.Setenv("GREGALE_DATA_API_SERVER_KEY", "gdsk_test")
+	file := filepath.Join(t.TempDir(), "table.md")
+	if err := os.WriteFile(file, []byte(strings.Repeat("<td>a & b</td>\n", 27_000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.CmdKnowledge([]string{"add", "shop-data", file, "--tenant", "acme", "--readers", "everyone"}); code != 0 || sent < 27_000*15 {
+		t.Fatalf("exit %d, sent %d bytes", code, sent)
 	}
 }
 

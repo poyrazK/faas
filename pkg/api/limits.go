@@ -22431,8 +22431,11 @@ const (
 	// bounds are written into the customer's migration. A document travels in
 	// one Data API request, so the body bound is the runtime's (1 MiB) with
 	// room for the envelope.
-	KnowledgeChunksMax          = 5000
-	KnowledgeChunkMaxChars      = 8000
+	KnowledgeChunksMax = 5000
+	// Heading and content, as the model reads them. A token is at least one
+	// byte, so a chunk in any script stays under the 8,191 tokens OpenAI's
+	// embedding models take; one refused chunk would fail its whole batch.
+	KnowledgeChunkMaxBytes      = 8000
 	KnowledgeChunkTargetChars   = 1500
 	KnowledgeHeadingMaxChars    = 500
 	KnowledgeReadersMax         = 200

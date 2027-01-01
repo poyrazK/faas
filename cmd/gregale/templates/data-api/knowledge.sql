@@ -10,33 +10,44 @@ COMMENT ON FUNCTION {{schema}}.search_gregale_kb_{{kb}}_chunks(text, integer) IS
 
 CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_chunks_waiting ON {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation) WHERE embedding IS NULL;
 
--- Failed chunks are counted for the owner.
+-- Failed chunks are counted for the owner, and queued again when the same
+-- text is added again.
 DROP POLICY IF EXISTS gregale_kb_manage ON {{schema}}.gregale_embed_jobs;
 CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_embed_jobs FOR SELECT USING ((SELECT {{schema}}.gregale_kb_manager()));
+DROP POLICY IF EXISTS gregale_kb_retry ON {{schema}}.gregale_embed_jobs;
+CREATE POLICY gregale_kb_retry ON {{schema}}.gregale_embed_jobs FOR UPDATE
+  USING (relation_name LIKE 'gregale\_kb\_%' AND (SELECT {{schema}}.gregale_kb_manager()))
+  WITH CHECK (relation_name LIKE 'gregale\_kb\_%' AND (SELECT {{schema}}.gregale_kb_manager()));
 
 -- promote makes a waiting update current once every chunk has its vector, and
--- drops the chunks it replaces. The row lock makes two embedders that store
--- the last two vectors at once see each other's work.
+-- drops chunks of replaced versions. The row lock makes two embedders that
+-- store the last two vectors at once see each other's work. An embedder locks
+-- chunks before the document, so a caller that holds the document must not
+-- wait for a chunk: locked ones are skipped, and the embedder that holds them
+-- drops them here when it commits. No policy shows them meanwhile.
 CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_{{kb}}_promote(target uuid) RETURNS boolean
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   d {{schema}}.gregale_kb_{{kb}}_documents;
+  ready boolean;
 BEGIN
   SELECT * INTO d FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE id = target FOR UPDATE;
-  IF d.id IS NULL OR d.next IS NULL THEN RETURN false; END IF;
-  IF EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c
-             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL) THEN
-    RETURN false;
+  IF d.id IS NULL THEN RETURN false; END IF;
+  ready := d.next IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL);
+  IF ready THEN
+    UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
+      chunks = (SELECT count(*) FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
+      title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
+      readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
+     WHERE id = target RETURNING * INTO d;
   END IF;
-  UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
-    chunks = (SELECT count(*) FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
-    title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
-    readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
-   WHERE id = target;
-  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE document_id = target AND generation < d.last_generation;
-  RETURN true;
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE id IN (SELECT c.id FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+    WHERE c.document_id = target AND c.generation < d.last_generation AND c.generation <> d.generation FOR UPDATE SKIP LOCKED);
+  RETURN ready;
 END
 $$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_{{kb}}_promote(uuid) TO PUBLIC;
 
 CREATE SCHEMA IF NOT EXISTS gregale_knowledge;
 REVOKE ALL ON SCHEMA gregale_knowledge FROM PUBLIC;
@@ -71,6 +82,16 @@ BEGIN
   RETURN clean;
 END
 $$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_readers(text[], boolean) TO PUBLIC;
+
+-- Who may read the current text while an update waits: those who may read
+-- both, because a wider list must not open what the update removes.
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_common_readers(current_ text[], wanted text[]) RETURNS text[]
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT CASE WHEN 'everyone' = ANY (wanted) THEN current_ WHEN 'everyone' = ANY (current_) THEN wanted
+    ELSE ARRAY(SELECT r FROM unnest(current_) r WHERE r = ANY (wanted)) END
+$$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_common_readers(text[], text[]) TO PUBLIC;
 
 CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_require_manager() RETURNS void
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -80,6 +101,7 @@ BEGIN
   END IF;
 END
 $$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_require_manager() TO PUBLIC;
 
 -- put_document adds a document or replaces it. document: external_id, source
 -- (default push), tenant or shared: true, readers, title, url,
@@ -109,8 +131,10 @@ BEGIN
     RAISE EXCEPTION 'a document has 1 to {{max_chunks}} chunks' USING ERRCODE = '22023';
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR coalesce(c ->> 'content', '') !~ '\S'
-             OR char_length(c ->> 'content') > {{max_chunk_chars}} OR char_length(coalesce(c ->> 'heading', '')) > {{max_heading_chars}}) THEN
-    RAISE EXCEPTION 'each chunk needs content of at most {{max_chunk_chars}} characters and a heading of at most {{max_heading_chars}}' USING ERRCODE = '22023';
+             OR char_length(coalesce(c ->> 'heading', '')) > {{max_heading_chars}}
+             -- The model reads both, two line ends apart. A token is at least one byte.
+             OR octet_length(c ->> 'content') + octet_length(coalesce(c ->> 'heading', '')) + 2 > {{max_chunk_bytes}}) THEN
+    RAISE EXCEPTION 'each chunk needs content, a heading of at most {{max_heading_chars}} characters, and at most {{max_chunk_bytes}} bytes in all' USING ERRCODE = '22023';
   END IF;
   wanted := {{schema}}.gregale_kb_readers(ARRAY(SELECT jsonb_array_elements_text(coalesce(document -> 'readers', '[]'))), is_shared);
   fingerprint := encode(sha256(convert_to(chunks::text, 'UTF8')), 'hex');
@@ -124,7 +148,12 @@ BEGIN
 
   -- The same text as the current or the waiting version: no new chunks.
   IF d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint THEN
-    reused := jsonb_array_length(chunks);
+    SELECT count(*) INTO reused FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NOT NULL;
+    UPDATE {{schema}}.gregale_embed_jobs j SET failed_at = NULL, failure_code = NULL, attempts = 0, available_at = '-infinity'
+      FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+     WHERE c.document_id = d.id AND c.generation = d.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL
+       AND j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id);
   ELSE
     UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
     -- A chunk with the same text keeps its vector.
@@ -142,25 +171,18 @@ BEGIN
       RETURNING embedding IS NOT NULL AS kept
     )
     SELECT count(*) FILTER (WHERE kept) INTO reused FROM added;
-    -- An older update that never became current.
-    DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = d.id AND c.generation > d.generation AND c.generation < d.last_generation;
   END IF;
 
-  -- Until the new text is current, the old text is read only by those who may
-  -- read both: a wider list must not open what the update removes.
-  UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET next = update_, readers = CASE
-      WHEN 'everyone' = ANY (wanted) THEN readers
-      WHEN 'everyone' = ANY (readers) THEN wanted
-      ELSE ARRAY(SELECT r FROM unnest(readers) r WHERE r = ANY (wanted)) END
-   WHERE id = d.id;
+  UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET next = update_, readers = {{schema}}.gregale_kb_common_readers(readers, wanted) WHERE id = d.id;
   ready := {{schema}}.gregale_kb_{{kb}}_promote(d.id);
   RETURN jsonb_build_object('id', d.id, 'state', CASE WHEN ready THEN 'ready' ELSE 'indexing' END,
     'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted));
 END
 $$;
 
--- set_readers replaces who may read a document. The next search applies it,
--- also while an update is waiting.
+-- set_readers replaces who may read a document. The next search applies it.
+-- While an update waits, new readers wait for its text and removed ones lose
+-- the current text at once.
 CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_set_readers(document_id uuid, readers text[]) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
 #variable_conflict use_column
@@ -174,7 +196,8 @@ BEGIN
     RAISE EXCEPTION 'no such document' USING ERRCODE = 'P0002';
   END IF;
   clean := {{schema}}.gregale_kb_readers({{kb}}_set_readers.readers, d.shared);
-  UPDATE {{schema}}.gregale_kb_{{kb}}_documents t SET readers = clean, updated_at = clock_timestamp(),
+  UPDATE {{schema}}.gregale_kb_{{kb}}_documents t SET updated_at = clock_timestamp(),
+    readers = CASE WHEN t.next IS NULL THEN clean ELSE {{schema}}.gregale_kb_common_readers(t.readers, clean) END,
     next = CASE WHEN t.next IS NULL THEN NULL ELSE jsonb_set(t.next, '{readers}', to_jsonb(clean)) END
    WHERE t.id = d.id;
   RETURN jsonb_build_object('id', d.id, 'readers', to_jsonb(clean));
@@ -188,6 +211,8 @@ DECLARE
   removed integer;
 BEGIN
   PERFORM {{schema}}.gregale_kb_require_manager();
+  -- Chunks first, as an embedder locks them, so neither waits for the other.
+  PERFORM 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = {{kb}}_delete_document.document_id ORDER BY c.id FOR UPDATE;
   DELETE FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE t.id = {{kb}}_delete_document.document_id;
   GET DIAGNOSTICS removed = ROW_COUNT;
   RETURN jsonb_build_object('deleted', removed = 1);
@@ -224,9 +249,12 @@ BEGIN
   RETURN jsonb_build_object(
     'totals', (SELECT jsonb_build_object('documents', count(*), 'indexing', count(*) FILTER (WHERE next IS NOT NULL),
         'without_readers', count(*) FILTER (WHERE coalesce(next -> 'readers', to_jsonb(readers)) = '[]'::jsonb)) FROM {{schema}}.gregale_kb_{{kb}}_documents),
-    'chunks_failed', (SELECT count(*) FROM {{schema}}.gregale_embed_jobs WHERE relation_name = 'gregale_kb_{{kb}}_chunks' AND failed_at IS NOT NULL),
+    -- A job outlives the chunk it was for when a document is replaced or deleted.
+    'chunks_failed', (SELECT count(*) FROM {{schema}}.gregale_embed_jobs j JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = (j.row_key ->> 'id')::bigint
+       WHERE j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.failed_at IS NOT NULL),
     'documents', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'source', p.source, 'external_id', p.external_id, 'tenant', p.tenant, 'shared', p.shared,
-        'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', coalesce(p.next ->> 'title', p.title), 'source_version', p.source_version,
+        'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', CASE WHEN p.next IS NULL THEN p.title ELSE p.next ->> 'title' END,
+        'source_version', CASE WHEN p.next IS NULL THEN p.source_version ELSE p.next ->> 'source_version' END,
         'state', CASE WHEN p.next IS NULL THEN 'ready'
           WHEN EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c JOIN {{schema}}.gregale_embed_jobs j
               ON j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id)
@@ -279,6 +307,7 @@ END
 $body$$sql$, '@ext@', quote_ident(ext));
 END
 $gregale_kb$;
+GRANT EXECUTE ON FUNCTION {{schema}}.gregale_kb_{{kb}}_ranked(text, integer) TO PUBLIC;
 
 -- search returns the best passages the caller may read, each with what a
 -- citation needs. updating says that a newer version of a readable document

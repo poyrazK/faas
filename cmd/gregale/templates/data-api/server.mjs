@@ -27,7 +27,7 @@ import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAl
 import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
 import { createEngineBatching, engineBatchingReport, engineBatchingSupported } from './engine-batching.mjs'
-import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverTenant, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverTenant, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety, isKnowledgeTable, namesKnowledgeTable } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
@@ -174,8 +174,9 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       const raw = req.url.slice('/rest/v1/'.length).split('?')[0]
       let path
       try { path = decodeURIComponent(raw) } catch { return problem(res, 400, 'invalid_path') }
-      // Only the change event relay reads its tables, over loopback.
-      if ([...relayTables, ...embedTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
+      // Only the change event relay reads its tables, over loopback, and only
+      // a knowledge base's functions read its tables.
+      if ([...relayTables, ...embedTables, uploadTable].includes(path) || isKnowledgeTable(path) || namesKnowledgeTable(req.url)) return problem(res, 404, 'not_found')
       if (path.includes('/')) {
         const match = /^rpc\/([a-z][a-z0-9_]{0,62})$/.exec(path)
         const read = ['GET', 'HEAD'].includes(req.method)
@@ -572,8 +573,8 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
       delete document.schemes
       document.basePath = restBasePath
       const schema = response.req.getHeader('accept-profile') ?? config.schemas[0]
-      // The change event and embedding tables are the runtime's, never part of the API.
-      for (const table of [...relayTables, ...embedTables, uploadTable]) {
+      // The change event, embedding and knowledge base tables are the runtime's, never part of the API.
+      for (const table of [...relayTables, ...embedTables, uploadTable, ...Object.keys(document.definitions ?? {}).filter(isKnowledgeTable)]) {
         delete document.paths?.[`/${table}`]
         delete document.definitions?.[table]
         for (const name of Object.keys(document.parameters ?? {})) if (name === `body.${table}` || name.startsWith(`rowFilter.${table}.`)) delete document.parameters[name]
