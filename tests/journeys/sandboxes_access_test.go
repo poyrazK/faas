@@ -326,7 +326,11 @@ func (j *sandboxJourney) ssh(t *testing.T) {
 	// A shell needs a terminal, which sshd cannot always give without root.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", "-F", filepath.Join(j.tg.home, ".config", "gregale", "ssh", "config"), "-tt", j.id+".gregale", "test -t 0 && echo terminal")
+	home, err := j.tg.cliHome(j.tg.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "ssh", "-F", filepath.Join(home, ".config", "gregale", "ssh", "config"), "-tt", j.id+".gregale", "test -t 0 && echo terminal")
 	cmd.Env, cmd.Dir = j.tg.cliEnv(j.tg.token), j.tg.home
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "terminal") {
 		t.Fatalf("ssh on a terminal: %v: %s", err, j.tg.redact(tail(string(out), 500)))
