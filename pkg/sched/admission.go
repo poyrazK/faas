@@ -477,7 +477,8 @@ type Request struct {
 	// further restriction.
 	basePool map[string]bool
 	// captureNodeID further restricts it to the only node that holds the
-	// capture the session restores; "": no further restriction.
+	// capture the session restores, and only while that node is healthy and
+	// within its CPU budgets; "": no further restriction.
 	captureNodeID string
 }
 

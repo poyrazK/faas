@@ -5536,7 +5536,7 @@ type placementSnapshot struct {
 // room is chosen and the refusal is only counted.
 func (s placementSnapshot) choose(r Request) (Placement, error) {
 	p, err := s.chooseOnce(r)
-	if err == nil || !refusedForCPU(err) {
+	if err == nil || !refusedForCPU(err) || r.captureNodeID != "" {
 		return p, err
 	}
 	r.ignoreCPUBudgets = true
@@ -5628,13 +5628,13 @@ func (e *Engine) loadPlacementSnapshotFresh(ctx context.Context, r Request) (pla
 		if r.basePool != nil {
 			nodes = agentPoolNodes(nodes, r.basePool)
 		}
-		if r.captureNodeID != "" {
-			nodes = agentPoolNodes(nodes, map[string]bool{r.captureNodeID: true})
-		}
 	}
 	// ADR-20261029085904: a node this scheduler's boots keep failing on is
 	// placed like a degraded one.
 	nodes = e.markUnprovenNodes(nodes)
+	if r.captureNodeID != "" {
+		nodes = e.healthyCaptureNode(ctx, nodes, r.captureNodeID)
+	}
 	if isServiceReplicaPlacementSpread(ctx) {
 		capacity, err := e.store.ServiceCapacityPlacement(ctx)
 		if err != nil {

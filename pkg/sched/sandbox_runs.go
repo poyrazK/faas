@@ -891,9 +891,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 			}
 		}
 		if a.Resume.RequireNode {
-			// Only that node holds the capture until its upload lands
-			// (ADR-20261122132055 §2). As a mere preference it would lose to
-			// an idler node, and the session be refused with room to spare.
+			// As a mere preference that node would lose to an idler one, and
+			// the session be refused with room to spare.
 			req.captureNodeID = a.Resume.NodeID
 		}
 	}
@@ -904,8 +903,21 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return err
 	}
 	placement, release, err := r.admitWithVolumes(ctx, a, req)
+	if err != nil && req.captureNodeID != "" && isCapacityProblem(err) {
+		// The node is full, unhealthy or out of CPU: take it only if no
+		// other node is a better place, as for any session.
+		req.captureNodeID = ""
+		placement, release, err = r.admitWithVolumes(ctx, a, req)
+	}
 	if err != nil {
 		return err
+	}
+	if a.Resume != nil && a.Resume.RequireNode && placement.NodeID != a.Resume.NodeID {
+		// Only that node holds the capture until its upload lands
+		// (ADR-20261122132055 §2); refused before placed records a node
+		// that will never run the session.
+		release()
+		return errCaptureNodeUnavailable(a.Resume.NodeID)
 	}
 	capturing := false
 	defer func() {
