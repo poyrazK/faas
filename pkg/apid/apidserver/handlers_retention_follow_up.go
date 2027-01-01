@@ -145,7 +145,7 @@ func (s *server) getRetentionFollowUp(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	progress, err := insights.MeasureRetentionFollowUp(ctx, store, scope.acct.ID, cohort, *source.RetentionFollowUp,
-		api.Plan(acct.Plan).AnalyticsRetentionDays(), time.Now())
+		s.analyticsRetentionDays(acct), time.Now())
 	if err != nil {
 		writeInsightsError(w, err)
 		return
