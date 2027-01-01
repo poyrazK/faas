@@ -334,7 +334,7 @@ func showConnectedService(ctx context.Context, agent api.WebAgent, name string) 
 	}
 	c := &webAgentConnect{url: strings.TrimRight(agent.URL, "/")}
 	config, ok, err := c.running(ctx)
-	if _, knows := config["services"]; err == nil && !(ok && knows) {
+	if _, knows := config["services"]; err == nil && (!ok || !knows) {
 		how := "gregale agent update in its directory, then gregale deploy --rollout immediate"
 		if agent.Hosted {
 			how = "gregale agent update --app " + agent.App
