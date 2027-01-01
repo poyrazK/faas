@@ -2087,6 +2087,10 @@ var SaveStoredWorkflowLiveSuite = saveStoredWorkflowLiveSuite
 var SaveStoredWorkflowResponsePlan = saveStoredWorkflowResponsePlan
 var SaveBucketUploadCheckpoint = saveBucketUploadCheckpoint
 var SaveCLIConfig = saveCLIConfig
+var CurrentProfile = currentProfile
+var LoadCLIConfig = loadCLIConfig
+var PinActiveProfile = pinActiveProfile
+var WarnIgnoredFunctionConfig = warnIgnoredFunctionConfig
 var SaveDeployIssueSourceMapsRecovery = saveDeployIssueSourceMapsRecovery
 var SaveExecutionArtifacts = saveExecutionArtifacts
 var SaveMCPNativeState = saveMCPNativeState
@@ -4051,6 +4055,14 @@ func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
 func ParseSandboxRemoteControl(args []string) error {
 	_, err := parseSandboxRemoteControl(args)
 	return err
+}
+
+// SetInsightSetupPoll shortens `insight setup`'s wait between looks for the
+// first event and returns a function that restores it.
+func SetInsightSetupPoll(d time.Duration) func() {
+	old := insightSetupPoll
+	insightSetupPoll = d
+	return func() { insightSetupPoll = old }
 }
 
 var CmdAppVolumes = cmdAppVolumes

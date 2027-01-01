@@ -18,9 +18,25 @@ type connectionProfile struct {
 
 var profileOverride string
 
+// pinnedProfile is the saved profile a running deploy started with.
+var pinnedProfile string
+
+// pinActiveProfile keeps the current profile until the returned function is
+// called. A deploy reads its connection several times, and another terminal
+// may run `config profile use` in between: the rest would go to another
+// account.
+func pinActiveProfile() func() {
+	previous := pinnedProfile
+	pinnedProfile = currentProfile()
+	return func() { pinnedProfile = previous }
+}
+
 func selectedProfile(cfg cliConfig) string {
 	if profileOverride != "" {
 		return profileOverride
+	}
+	if pinnedProfile != "" {
+		return pinnedProfile
 	}
 	if cfg.ActiveProfile != "" {
 		return cfg.ActiveProfile

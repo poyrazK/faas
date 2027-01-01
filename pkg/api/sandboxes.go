@@ -570,6 +570,9 @@ type SandboxImageSource struct {
 	Image        string
 	Pull         string
 	RegistryAuth *ImageRunRegistryAuth
+	// PublicOnly refuses an image the account cached with a registry
+	// credential: an agent named it, and supplies none.
+	PublicOnly bool
 }
 
 // SandboxPresetTemplate is the preset recorded for a session booted from a

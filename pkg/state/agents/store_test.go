@@ -295,7 +295,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261223213000: a session's OIDC identity.
 		"20261225022833100_sandbox_session_identity.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
-		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026200_agent_mission_teams.sql",
+		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026100_agent_team_versions.sql", "20261230115026200_agent_mission_teams.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
 		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
@@ -390,7 +390,7 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261226074231400_agent_customer_schedules.sql",
 	// ADR-20261223090000: reading a run looks up its issue.
 	"20261223135145100_agent_run_issues.sql", "20261223135145200_agent_run_issue_erasure.sql", "20261227200529100_agent_run_issue_fixes.sql", "20261227200529200_agent_run_issue_fixes_validate.sql",
-	"20261227122333100_agent_run_checkpoints.sql", "20261228001103100_agent_run_fanouts.sql",
+	"20261227122333100_agent_run_checkpoints.sql", "20270101095547100_agent_run_saved_checkouts.sql", "20261228001103100_agent_run_fanouts.sql",
 	"20261229160546100_agent_run_fanout_stopped.sql", "20261229160546200_agent_run_fanout_stopped_validate.sql", "20261229160546300_agent_run_fanout_stopped_swap.sql",
 	"20261230100526100_agent_run_fanout_chosen.sql",
 	// ADR-20261227160000.

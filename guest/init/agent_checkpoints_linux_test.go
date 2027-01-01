@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,9 +43,15 @@ func checkpointRun(t *testing.T, asked agentrunproto.Checkpoints) *checkpointed 
 
 func checkpointRunSending(t *testing.T, asked agentrunproto.Checkpoints, send func(context.Context, int) error) *checkpointed {
 	t.Helper()
-	dir := t.TempDir()
+	return checkpointRunIn(t, t.TempDir(), asked, send, "start")
+}
+
+// checkpointRunIn starts with start in the file a, and with the checkout in
+// dir's repo if there is one.
+func checkpointRunIn(t *testing.T, dir string, asked agentrunproto.Checkpoints, send func(context.Context, int) error, start string) *checkpointed {
+	t.Helper()
 	c := &checkpointed{send: send, work: filepath.Join(dir, "work"), spool: filepath.Join(dir, "spool")}
-	c.write(t, "a", "start")
+	c.write(t, "a", start)
 	req := agentrunproto.Request{Checkpoints: &asked,
 		KeepWorkspace: &agentrunproto.KeepWorkspace{MaxBytes: 1 << 20, MaxExtractedBytes: 1 << 20, MaxEntries: 100, HomePaths: []string{".s"}},
 		SendCheckpoint: func(ctx context.Context, cp agentrunproto.Checkpoint, archive io.Reader) error {
@@ -59,8 +66,15 @@ func checkpointRunSending(t *testing.T, asked agentrunproto.Checkpoints, send fu
 			c.sent = append(c.sent, cp)
 			return nil
 		}}
+	dirs := agentrunproto.WorkspaceDirs{Work: c.work, Repo: filepath.Join(dir, "repo"), Home: filepath.Join(dir, "home")}
+	var checkout *agentrunproto.WorkspaceState
+	if _, err := os.Stat(dirs.Repo); err == nil {
+		if checkout, err = agentrunproto.ScanCheckout(dirs, *req.KeepWorkspace, agentWorkspaceSkip, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c.agentCheckpoints = startAgentCheckpoints(context.Background(), slog.New(slog.DiscardHandler), req,
-		agentrunproto.WorkspaceDirs{Work: c.work, Repo: filepath.Join(dir, "repo"), Home: filepath.Join(dir, "home")}, c.spool,
+		dirs, checkout, c.spool,
 		func(time.Time) (func(), error) {
 			if c.freezeErr != nil {
 				return nil, c.freezeErr
@@ -100,6 +114,43 @@ func (c *checkpointed) done(t *testing.T) (reason string, steps []int) {
 
 func modelCall(body string) *http.Request {
 	return httptest.NewRequest(http.MethodPost, "/i/x/v1/messages", strings.NewReader(body))
+}
+
+// What is written just before the first checkpoint, as a run's checkout is,
+// is not stored again by the next one.
+func TestAgentCheckpointsStoreTheStartOnce(t *testing.T) {
+	dir := t.TempDir()
+	checkout := make([]byte, 200<<10)
+	_, _ = rand.Read(checkout)
+	c := checkpointRunIn(t, dir, agentrunproto.Checkpoints{MaxBytes: 1 << 20, MaxSteps: 10}, nil, string(checkout))
+	c.beforeModelCall(modelCall("{}"))
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1}) {
+		t.Fatalf("%q, %v", reason, steps)
+	}
+	if c.sent[0].Bytes < 200<<10 || c.sent[1].Bytes > 10<<10 {
+		t.Errorf("checkpoints of %d and %d bytes; want the checkout only in the first", c.sent[0].Bytes, c.sent[1].Bytes)
+	}
+}
+
+// A checkout the run did not change is in no checkpoint, however large it is.
+func TestAgentCheckpointsLeaveOutTheCheckout(t *testing.T) {
+	dir := t.TempDir()
+	checkout := make([]byte, 200<<10)
+	_, _ = rand.Read(checkout)
+	if err := errors.Join(os.Mkdir(filepath.Join(dir, "repo"), 0o755), os.WriteFile(filepath.Join(dir, "repo", "big"), checkout, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	c := checkpointRunIn(t, dir, agentrunproto.Checkpoints{MaxBytes: 20 << 10, MaxSteps: 10}, nil, "start")
+	if err := os.WriteFile(filepath.Join(dir, "repo", "new"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.beforeModelCall(modelCall("{}"))
+	if reason, steps := c.done(t); reason != "" || !slices.Equal(steps, []int{0, 1}) {
+		t.Fatalf("%q, %v", reason, steps)
+	}
+	if !c.sent[0].FromCheckout || c.sent[1].FromCheckout {
+		t.Errorf("sent %+v; want only the first to say it starts from the checkout", c.sent)
+	}
 }
 
 // A checkpoint waits for the results a call carries to reach the session,

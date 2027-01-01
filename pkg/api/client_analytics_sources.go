@@ -8,6 +8,14 @@ import (
 
 // Analytics event sources (ADR 20261205221000 §1, §4).
 
+// RegisterProjectInsightEventNames registers event names and property keys,
+// so events of visitors who have not signed up can use them.
+func (c *Client) RegisterProjectInsightEventNames(ctx context.Context, project, environment string, req RegisterInsightEventNamesRequest) (InsightEventNamesRegistered, error) {
+	var out InsightEventNamesRegistered
+	err := c.do(ctx, http.MethodPost, insightsPath(project, environment)+"/event-names", req, &out)
+	return out, err
+}
+
 // ListProjectAnalyticsIngestKeys lists an environment's active ingest keys.
 func (c *Client) ListProjectAnalyticsIngestKeys(ctx context.Context, project, environment string) (AnalyticsIngestKeyList, error) {
 	var out AnalyticsIngestKeyList

@@ -850,6 +850,40 @@ type AgentContextSemanticSearch struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+// ADR-20261218233807 amendment 15: requests for suggested fixes. evidence holds outcome notes and questions until the request ends; apid writes, outboundd stores drafts.
+type AgentContextSuggestion struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PackageID     pgtype.UUID
+	BaseVersion   int32
+	IntegrationID pgtype.UUID
+	Model         string
+	FixesMax      int32
+	TestSamples   int32
+	Failures      int32
+	Questions     int32
+	Evidence      []byte
+	Drafts        []byte
+	State         string
+	ErrorCode     string
+	ClaimedUntil  pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+// ADR-20261218233807 amendment 15: the proposals a request led to, the runs and need topics each is about, and its test; apid only.
+type AgentContextSuggestionFix struct {
+	SuggestionID pgtype.UUID
+	N            int32
+	ProposalID   pgtype.UUID
+	Reason       string
+	RunKeys      []string
+	Topics       []string
+	EvaluationID pgtype.UUID
+	TestState    string
+	TestError    string
+}
+
 // ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
 type AgentContextSuite struct {
 	ID                 pgtype.UUID
@@ -2367,20 +2401,22 @@ type AgentRunChargeWaiver struct {
 
 // ADR-20261224211500: a run's workspace before each of its model calls, for each of its attempts. Step 0 is all of it before the harness started; each later step is what changed since the one before. image_* is the input image that takes a run back to this step, made when first asked for.
 type AgentRunCheckpoint struct {
-	RunID       pgtype.UUID
-	Attempt     int32
-	Step        int32
-	AccountID   pgtype.UUID
-	Status      string
-	StorageKey  string
-	Sha256      string
-	SizeBytes   int64
-	HasSession  bool
-	ImageKey    pgtype.Text
-	ImageSha256 pgtype.Text
-	ImageBytes  pgtype.Int8
-	CreatedAt   pgtype.Timestamptz
-	ExpiresAt   pgtype.Timestamptz
+	RunID          pgtype.UUID
+	Attempt        int32
+	Step           int32
+	AccountID      pgtype.UUID
+	Status         string
+	StorageKey     string
+	Sha256         string
+	SizeBytes      int64
+	HasSession     bool
+	ImageKey       pgtype.Text
+	ImageSha256    pgtype.Text
+	ImageBytes     pgtype.Int8
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	CheckoutSha256 pgtype.Text
+	CheckoutBytes  pgtype.Int8
 }
 
 // ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
@@ -2688,6 +2724,11 @@ type AgentRunWorkspace struct {
 	ConversationID pgtype.UUID
 	// ADR-20261224211500: why the run kept no further checkpoints before it ended.
 	CheckpointsStopped pgtype.Text
+	CheckoutSha256     pgtype.Text
+	CheckoutBytes      pgtype.Int8
+	ImageKey           pgtype.Text
+	ImageSha256        pgtype.Text
+	ImageBytes         pgtype.Int8
 }
 
 // ADR-20261209153953 §3: an agent key's measured sandbox use per UTC month; apid is the only writer.
