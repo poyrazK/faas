@@ -40,6 +40,9 @@ A production app is `http://orders.internal`. Call it over plain HTTP on port
 80; port 10081 works too, so a URL copied from another app works. A parked app
 wakes for the call. WebSockets and gRPC work when the app has them on.
 
+Hosted agents have [their own setting](agent-run-tools.md#call-your-internal-apps),
+`--agent-callers`.
+
 The app sees `X-Faas-Caller-Sandbox` with the session's ID. Gregale sets it and
 removes one that anybody else sends, so the app can trust it.
 
