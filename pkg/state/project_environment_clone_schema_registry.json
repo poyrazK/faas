@@ -21574,6 +21574,20 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_mcp_grants",
+    "columns": [
+      "calls_count",
+      "calls_day",
+      "calls_per_day",
+      "issued_by_account_session",
+      "issuer_key_id",
+      "refused_calls",
+      "sandbox_id",
+      "servers"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_connector_dials",
     "columns": [
       "connector_id",

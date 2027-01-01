@@ -98,6 +98,8 @@ type JailerVMM struct {
 	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
 	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
 	sandboxBalloonSqueeze bool
+	// sandboxMCPRelay: see WithSandboxMCPRelay.
+	sandboxMCPRelay bool
 	// sandboxCores: see WithSandboxCoreScheduling.
 	sandboxCores sandboxCoreGroups
 	// cpuTemplate is the Firecracker CPU template every boot uses
@@ -2920,6 +2922,21 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListenersForWake(ctx context.Cont
 	return v.prepareRegisteredGuestVsockListeners(l, GuestVsockStreamOrigin{AppID: fields.AppID, WakeID: fields.WakeID, NodeID: fields.NodeID})
 }
 
+// WithSandboxMCPRelay opens the outbound relay's host port to sandbox
+// sessions started from now on, whose MCP gateway answers there
+// (ADR-20261231093237). vmmd names the session on each connection, and
+// outboundd gives it that gateway alone.
+func (v *JailerVMM) WithSandboxMCPRelay(enabled bool) *JailerVMM {
+	v.sandboxMCPRelay = enabled
+	return v
+}
+
+// opensHostPort is Lease.opensHostPort plus the ports this node opens by
+// switch.
+func (v *JailerVMM) opensHostPort(l Lease, port uint32) bool {
+	return l.opensHostPort(port) || v.sandboxMCPRelay && l.sandboxCLI != nil && port == VsockOutboundRelayHostPort
+}
+
 // opensHostPort reports whether a registered host port is opened to this VM.
 // A sandbox session is untrusted code as root and guest-init dials only its
 // own ports there, so it gets those and nothing else: a receiver added for
@@ -2948,12 +2965,12 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 	v.mu.Lock()
 	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		if l.opensHostPort(port) {
+		if v.opensHostPort(l, port) {
 			receivers[port] = guestVsockStreamReceiver{handle: handler}
 		}
 	}
 	for port, receiver := range v.guestVsockLeaseHandlers {
-		if !l.opensHostPort(port) {
+		if !v.opensHostPort(l, port) {
 			continue
 		}
 		receivers[port] = guestVsockStreamReceiver{

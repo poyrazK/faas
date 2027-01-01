@@ -62,7 +62,12 @@ func (h *Handler) listNamed(w http.ResponseWriter, r *http.Request, acct state.A
 		return
 	}
 	if err == nil && !RepairSession(sb) {
-		out.Items = append(out.Items, h.view(acct, sb, false))
+		item := h.view(acct, sb, false)
+		if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
+			// The caller may know the session is there, not what it reaches.
+			item.Private, item.MCP = nil, nil
+		}
+		out.Items = append(out.Items, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

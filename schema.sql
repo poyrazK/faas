@@ -83371,6 +83371,26 @@ CREATE TABLE public.sandbox_jobs (
 
 
 --
+-- Name: sandbox_mcp_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_mcp_grants (
+    sandbox_id uuid NOT NULL,
+    servers jsonb NOT NULL,
+    calls_per_day integer DEFAULT 0 NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL,
+    calls_day date DEFAULT CURRENT_DATE NOT NULL,
+    calls_count integer DEFAULT 0 NOT NULL,
+    refused_calls bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_mcp_grants_calls_count_check CHECK ((calls_count >= 0)),
+    CONSTRAINT sandbox_mcp_grants_calls_per_day_check CHECK ((calls_per_day >= 0)),
+    CONSTRAINT sandbox_mcp_grants_refused_calls_check CHECK ((refused_calls >= 0)),
+    CONSTRAINT sandbox_mcp_grants_servers_check CHECK (((jsonb_typeof(servers) = 'array'::text) AND ((jsonb_array_length(servers) >= 1) AND (jsonb_array_length(servers) <= 32))))
+);
+
+
+--
 -- Name: sandbox_named_volume_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -107910,6 +107930,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 ALTER TABLE ONLY public.sandbox_jobs
     ADD CONSTRAINT sandbox_jobs_sandbox_id_key UNIQUE (sandbox_id);
+
+
+--
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_pkey PRIMARY KEY (sandbox_id);
 
 
 --
@@ -160142,6 +160170,14 @@ ALTER TABLE ONLY public.sandbox_jobs
 
 ALTER TABLE ONLY public.sandbox_jobs
     ADD CONSTRAINT sandbox_jobs_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_mcp_grants sandbox_mcp_grants_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_mcp_grants
+    ADD CONSTRAINT sandbox_mcp_grants_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

@@ -267,6 +267,12 @@ faas_sandbox_bucket_mounts: false
 # schedd, agentd, gatewayd-internal and agent base image run the release that
 # carries them: an older guest refuses the names and the session fails.
 faas_sandbox_connectors: false
+# ADR-20261231093237: mcp on sandbox create (a sandbox calls tools of the account's
+# own MCP servers at http://127.0.0.1:2774/mcp, without their credentials).
+# apid and outboundd both read it. Turn on only after outboundd and every
+# node's vmmd run the release that carries it and vmmd_sandbox_mcp is on for
+# every compute node: without it vmmd keeps the calls out.
+faas_sandbox_mcp: false
 
 # ADR-20261225075804 §5: private.callers (apps that list the environment
 # in sandbox_target_environments connect to the sandboxes that name them),
