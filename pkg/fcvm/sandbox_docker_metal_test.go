@@ -113,7 +113,8 @@ func TestMetalSandboxDocker(t *testing.T) {
 	vmm := newMetalVMM(t, 120*time.Second)
 	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	// §6: the node's Docker Hub cache, in front of a fake Docker Hub on
-	// the host, reached by the networkless guest over vsock only.
+	// the host, reached over vsock only. A session in network mode none is
+	// offered no cache (§1).
 	hub := newFakeDockerHub(t)
 	store, err := registrycache.OpenStore(t.TempDir(), 1<<30, nil, nil)
 	if err != nil {
@@ -127,7 +128,7 @@ func TestMetalSandboxDocker(t *testing.T) {
 	start := time.Now()
 	if _, err := m.WakeSandbox(context.Background(), SandboxWakeRequest{Instance: instance, SandboxID: sandboxID, AccountID: "acct-sandbox",
 		Plan: api.PlanPro, BaseKey: base, LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 1024, CPUMillicores: 1000,
-		Network: api.SandboxNetworkNone, Docker: true}); err != nil {
+		Network: api.SandboxNetworkRegistries, Docker: true}); err != nil {
 		t.Fatalf("wake with docker: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), instance) })

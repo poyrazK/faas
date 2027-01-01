@@ -133,7 +133,7 @@ func workloadDiff(
 			continue
 		}
 		w = keepServingClass(w, a)
-		desired := resolveStartCommand(w)
+		desired := startCommandFor(a, w)
 		changed := diffFieldsChanged(a, w, desired, availableServices)
 		if len(changed) == 0 && JoinedOutsideSource(a) {
 			// The first source to name an added app takes it over, which
@@ -280,6 +280,16 @@ func resolveStartCommand(w reposcan.Workload) string {
 		quoted[i] = quoteShellArg(arg)
 	}
 	return strings.Join(quoted, " ")
+}
+
+// startCommandFor is the start command app gets from w: the one the app had
+// when it joined the project, unless the source declares its own. A prebuilt
+// image brings its own command.
+func startCommandFor(app state.App, w reposcan.Workload) string {
+	if owner := app.Manifest.OwnerStartCommand; owner != "" && w.Image == "" && (len(w.Command) == 0 || w.CommandInferred) {
+		return owner
+	}
+	return resolveStartCommand(w)
 }
 
 func quoteShellArg(arg string) string {
