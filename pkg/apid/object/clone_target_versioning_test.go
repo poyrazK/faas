@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -38,8 +39,10 @@ func cloneTargetFixture(t *testing.T, st *state.MemStore, svc *Service, backendI
 	}
 	source, err = svc.ProvisionBucket(ctx, st, source)
 	must(err)
-	_, err = st.CreateProjectEnvironmentCloneOperation(ctx, state.ProjectEnvironmentCloneOperation{AccountID: acct.ID, ProjectID: project.ID,
+	op, err := st.CreateProjectEnvironmentCloneOperation(ctx, state.ProjectEnvironmentCloneOperation{AccountID: acct.ID, ProjectID: project.ID,
 		SourceEnvironment: "production", TargetEnvironment: "stage", IdempotencyKey: "versioning", SourceRevisionHash: testRevisionHash})
+	must(err)
+	_, err = st.AdvanceProjectEnvironmentCloneOperation(ctx, acct.ID, project.ID, op.ID, op.Status, state.CloneOperationCapturing, op.Revision, nil, "")
 	must(err)
 	lease, err := st.ClaimNextProjectEnvironmentClone(ctx, uuid.NewString(), time.Minute)
 	must(err)
@@ -52,13 +55,13 @@ func cloneTargetFixture(t *testing.T, st *state.MemStore, svc *Service, backendI
 
 const testRevisionHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func cloneVersioningService(t *testing.T) (*state.MemStore, *Service, *versioningStub) {
+func cloneVersioningService(t *testing.T, defaultVersioning string) (*state.MemStore, *Service, *versioningStub) {
 	t.Helper()
 	stub := &versioningStub{status: map[string]string{}}
 	server := httptest.NewServer(stub)
 	t.Cleanup(server.Close)
 	st := state.NewMemStore()
-	return st, &Service{Host: versionedProvisionHost{receiptRecoveryHost{store: st, registry: versionedProvisionRegistry(t, server.URL)}}}, stub
+	return st, &Service{Host: versionedProvisionHost{receiptRecoveryHost{store: st, registry: provisionRegistry(t, server.URL, defaultVersioning)}}}, stub
 }
 
 // dueVersioning reports whether the sweep still has the bucket to do.
@@ -78,7 +81,7 @@ func dueVersioning(t *testing.T, st *state.MemStore, id string) (state.ObjectBuc
 
 // adr: 20261103160000
 func TestCloneTargetIsVersionedBeforeReady(t *testing.T) {
-	st, svc, stub := cloneVersioningService(t)
+	st, svc, stub := cloneVersioningService(t, objectstorage.BackendVersioningUnsupported)
 	ctx := t.Context()
 	app, _, target := cloneTargetFixture(t, st, svc, "ovh-versioned")
 	target, err := svc.ProvisionBucket(ctx, st, target)
@@ -98,7 +101,7 @@ func TestCloneTargetIsVersionedBeforeReady(t *testing.T) {
 
 // adr: 20261103160000
 func TestVersioningSweepHandlesCloneTargetAndOtherBuckets(t *testing.T) {
-	st, svc, stub := cloneVersioningService(t)
+	st, svc, stub := cloneVersioningService(t, "")
 	ctx := t.Context()
 	app, source, target := cloneTargetFixture(t, st, svc, "ovh")
 	target, err := svc.ProvisionBucket(ctx, st, target)
