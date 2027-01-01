@@ -157,7 +157,7 @@
     {"path": "sandbox-managed-agents", "source": "docs/sandbox-managed-agents.md", "unpublished": "never run against a real Claude environment; published after that test"},
     {"path": "sandbox-remote-control", "source": "docs/sandbox-remote-control.md", "unpublished": "internal capability (sandbox-handoff) and off until FAAS_SANDBOX_KEEP_AWAKE; published when it turns on"},
     {"path": "sandbox-ssh", "source": "docs/sandbox-ssh.md", "unpublished": "needs a CLI release with sandbox session ssh; published after its production check"},
-    {"path": "sandbox-job-pull-requests", "source": "docs/sandbox-job-pull-requests.md", "unpublished": "internal capability (agents), and the published CLI predates the commands (needs rc.423); published when sandboxes open to every account"},
+    {"path": "sandbox-job-pull-requests", "source": "docs/sandbox-job-pull-requests.md"},
     {"path": "sandbox-tools", "source": "docs/sandbox-tools.md", "unpublished": "off until FAAS_SANDBOX_CHECKPOINTS and FAAS_SANDBOX_TOOLS (ADR-20261218142233); published when they turn on"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},
     {"path": "service-bindings-inventory", "source": "docs/service-bindings-inventory.md"},

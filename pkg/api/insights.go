@@ -14,6 +14,21 @@ type InsightEventName struct {
 	LastSeen time.Time `json:"last_seen"`
 }
 
+// RegisterInsightEventNamesRequest is POST .../insights/event-names: the
+// event names and property keys events may use before any event that names a
+// customer carried them (ADR-20261231200000).
+type RegisterInsightEventNamesRequest struct {
+	Events     []string `json:"events,omitempty"`
+	Properties []string `json:"properties,omitempty"`
+}
+
+// InsightEventNamesRegistered echoes the registered names and keys, new and
+// already known, sorted.
+type InsightEventNamesRegistered struct {
+	Events     []string `json:"events"`
+	Properties []string `json:"properties"`
+}
+
 // Product analytics (ADR 20261117084505): event series, flag breakdowns,
 // funnels and retention over track() events, under
 // /v1/projects/{slug}/environments/{environment}/insights.
