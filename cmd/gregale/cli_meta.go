@@ -7998,7 +7998,7 @@ var cliCommands = []cliCommand{
 					}},
 			}},
 			{Name: "script", Short: "Keep scripts that repeat an agent's task without its model", Subcommands: []cliSub{
-				{Name: "put", Short: "Save a script, or replace it", Positionals: []string{"<agent>", "<name>"},
+				{Name: "set", Short: "Save a script, or replace it", Positionals: []string{"<agent>", "<name>"},
 					Notes: []string{
 						"A script is one Python file that imports gregale_run: tool() calls the agent's tools under its rules, sh() runs a command, ask() makes one model call and finish() writes the result.",
 						"The agent needs a preset without an image of its own, and a result_schema. A run keeps the script it started with.",
@@ -8008,10 +8008,10 @@ var cliCommands = []cliCommand{
 						{Name: "file", Short: "the Python script", Value: "FILE", Req: true},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
-					Examples: []string{"gregale agent script put order-report daily --file daily.py", "gregale agent run start order-report --script daily --input '{\"order\": 12}'"}},
+					Examples: []string{"gregale agent script set order-report daily --file daily.py", "gregale agent run start order-report --script daily --input '{\"order\": 12}'"}},
 				{Name: subList, Short: "List an agent's scripts", Positionals: []string{"<agent>"},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
-				{Name: "show", Short: "Print a script", Positionals: []string{"<agent>", "<name>"},
+				{Name: "get", Short: "Print a script", Positionals: []string{"<agent>", "<name>"},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "delete", Short: "Delete a script; runs that started with it go on", Positionals: []string{"<agent>", "<name>"}},
 			}},

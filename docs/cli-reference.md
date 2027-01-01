@@ -27104,13 +27104,13 @@ Prompts, answers and tool results are dropped on arrival unless --record-content
 
 ### agent script
 
-put · list · show · delete
+set · list · get · delete
 
-#### agent script put
+#### agent script set
 
 Save a script, or replace it
 
-`gregale agent script put --file <FILE> [--json] <agent> <name>`
+`gregale agent script set --file <FILE> [--json] <agent> <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -27120,7 +27120,7 @@ Save a script, or replace it
 Examples:
 
 ```sh
-gregale agent script put order-report daily --file daily.py
+gregale agent script set order-report daily --file daily.py
 gregale agent run start order-report --script daily --input '{"order": 12}'
 ```
 
@@ -27140,11 +27140,11 @@ List an agent&#39;s scripts
 |---|---|---|
 | `--json` | Print JSON |  |
 
-#### agent script show
+#### agent script get
 
 Print a script
 
-`gregale agent script show [--json] <agent> <name>`
+`gregale agent script get [--json] <agent> <name>`
 
 | Flag | Meaning | |
 |---|---|---|

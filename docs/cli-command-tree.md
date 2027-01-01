@@ -348,9 +348,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents score set` | `gregale agent score set` |
 | `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents script delete` | `gregale agent script delete` |
+| `gregale agents script get` | `gregale agent script get` |
 | `gregale agents script list` | `gregale agent script list` |
-| `gregale agents script put` | `gregale agent script put` |
-| `gregale agents script show` | `gregale agent script show` |
+| `gregale agents script set` | `gregale agent script set` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents team list` | `gregale agent team list` |
 | `gregale agents team run` | `gregale agent team run` |

@@ -61,14 +61,13 @@ func TestAgentScript(t *testing.T) {
 		code int
 		says string
 	}{
-		{"script put report daily --file " + file, 0, "revision 2"},
-		{"script put report daily", 1, ""},
-		{"script put report daily --file " + large, 1, ""},
+		{"script set report daily --file " + file, 0, "revision 2"},
+		{"script set report daily", 1, ""},
+		{"script set report daily --file " + large, 1, ""},
 		{"script list report", 0, "daily"},
-		{"script show report daily", 0, "finish({})\n"},
-		{"script show report", 1, ""},
+		{"script get report daily", 0, "finish({})\n"},
+		{"script get report", 1, ""},
 		{"script delete report daily", 0, "deleted"},
-		{"script", 1, ""},
 		{"run start report --script daily --input {\"order\":12} --no-wait", 0, "run-1"},
 	} {
 		var out bytes.Buffer

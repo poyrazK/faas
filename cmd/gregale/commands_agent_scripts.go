@@ -17,22 +17,22 @@ import (
 )
 
 const (
-	agentScriptUsage       = "usage: gregale agent script <put|list|show|delete> <agent> [args]"
-	agentScriptPutUsage    = "usage: gregale agent script put <agent> <name> --file FILE [--json]"
+	agentScriptUsage       = "usage: gregale agent script <set|list|get|delete> <agent> [args]"
+	agentScriptSetUsage    = "usage: gregale agent script set <agent> <name> --file FILE [--json]"
 	agentScriptListUsage   = "usage: gregale agent script list <agent> [--json]"
-	agentScriptShowUsage   = "usage: gregale agent script show <agent> <name> [--json]"
+	agentScriptGetUsage    = "usage: gregale agent script get <agent> <name> [--json]"
 	agentScriptDeleteUsage = "usage: gregale agent script delete <agent> <name>"
 )
 
 func cmdAgentScript(args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "put":
-			return cmdAgentScriptPut(args[1:])
+		case "set":
+			return cmdAgentScriptSet(args[1:])
 		case subList:
 			return cmdAgentScriptList(args[1:])
-		case "show":
-			return cmdAgentScriptShow(args[1:])
+		case "get":
+			return cmdAgentScriptGet(args[1:])
 		case "delete":
 			return cmdAgentScriptDelete(args[1:])
 		}
@@ -55,12 +55,12 @@ func agentScriptArgs(fs *flag.FlagSet, args []string, n int) []string {
 	return fs.Args()
 }
 
-func cmdAgentScriptPut(args []string) int {
-	fs := newFlagSet("agents script put", flag.ContinueOnError)
+func cmdAgentScriptSet(args []string) int {
+	fs := newFlagSet("agents script set", flag.ContinueOnError)
 	file := fs.String("file", "", "the Python script")
 	names := agentScriptArgs(fs, args, 2)
 	if names == nil || *file == "" {
-		PrintUsage(os.Stderr, agentScriptPutUsage, "agents")
+		PrintUsage(os.Stderr, agentScriptSetUsage, "agents")
 		return 1
 	}
 	source, err := readAgentScript(*file)
@@ -119,7 +119,7 @@ func cmdAgentScriptList(args []string) int {
 		return jsonOut(writeJSON(scripts))
 	}
 	if len(scripts.Items) == 0 {
-		_, _ = fmt.Fprintf(osStdout, "No scripts. Save one: gregale agent script put %s NAME --file FILE\n", terminalSafe(names[0]))
+		_, _ = fmt.Fprintf(osStdout, "No scripts. Save one: gregale agent script set %s NAME --file FILE\n", terminalSafe(names[0]))
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
@@ -131,10 +131,10 @@ func cmdAgentScriptList(args []string) int {
 	return 0
 }
 
-func cmdAgentScriptShow(args []string) int {
-	names := agentScriptArgs(newFlagSet("agents script show", flag.ContinueOnError), args, 2)
+func cmdAgentScriptGet(args []string) int {
+	names := agentScriptArgs(newFlagSet("agents script get", flag.ContinueOnError), args, 2)
 	if names == nil {
-		PrintUsage(os.Stderr, agentScriptShowUsage, "agents")
+		PrintUsage(os.Stderr, agentScriptGetUsage, "agents")
 		return 1
 	}
 	client, err := authedClient()
