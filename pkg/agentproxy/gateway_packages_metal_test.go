@@ -34,7 +34,7 @@ const (
 	packageAgeDays  = 30
 	fresherNPM      = "caniuse-lite" // released every few days
 	fresherPyPI     = "faker"
-	packageToolTime = 3 * time.Minute
+	packageToolTime = "180" // seconds
 )
 
 // registryRelay listens on the topology's internet host and carries each
@@ -143,7 +143,7 @@ func TestMetalAgentEgressGatewayPackageRules(t *testing.T) {
 	// run is one command in the VM, in a new directory and home.
 	run := func(script string) (string, error) {
 		work := t.TempDir()
-		cmd := exec.Command("timeout", packageToolTime.String(), "ip", "netns", "exec", g.vm1, "bash", "-c", script)
+		cmd := exec.Command("timeout", packageToolTime, "ip", "netns", "exec", g.vm1, "bash", "-c", script)
 		cmd.Dir = work
 		cmd.Env = []string{"PATH=" + tools + ":/usr/local/bin:/usr/bin:/bin", "HOME=" + work, "LANG=C.UTF-8", "CI=1",
 			"NODE_EXTRA_CA_CERTS=" + caFile, "SSL_CERT_FILE=" + bundle, "REQUESTS_CA_BUNDLE=" + bundle, "CURL_CA_BUNDLE=" + bundle, "DENO_CERT=" + bundle}
