@@ -197,6 +197,7 @@ type metalCounter struct {
 	conn *sandboxproto.Conn
 	link *sandboxproto.Link
 	seen chan int
+	last int // the newest line taken from seen
 	done chan error
 }
 
@@ -308,11 +309,10 @@ func (c *metalCounter) read(ctx context.Context) error {
 // more waits for n lines beyond those already read.
 func (c *metalCounter) more(t *testing.T, n int) {
 	t.Helper()
-	last := 0
 	for len(c.seen) > 0 {
-		last = <-c.seen
+		c.last = <-c.seen
 	}
-	c.reach(t, last+n)
+	c.reach(t, c.last+n)
 }
 
 // reach waits for line n.
@@ -321,8 +321,8 @@ func (c *metalCounter) reach(t *testing.T, n int) {
 	timeout := time.After(time.Minute)
 	for {
 		select {
-		case got := <-c.seen:
-			if got >= n {
+		case c.last = <-c.seen:
+			if c.last >= n {
 				return
 			}
 		case err := <-c.done:
