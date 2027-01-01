@@ -664,7 +664,7 @@ func (s *Store) saveJob(ctx context.Context, db sqlc.DBTX, j SandboxJob, delay t
 	}
 	params := sqlc.SaveSandboxJobParams{
 		JobID: j.ID, Token: j.Lease, NewState: j.State, NewProgress: progress,
-		DelaySeconds: int32(delay / time.Second), Release: release, CancelRequested: j.CancelRequested,
+		DelaySeconds: delay.Seconds(), Release: release, CancelRequested: j.CancelRequested,
 	}
 	save := func(db sqlc.DBTX) error {
 		rows, err := s.q.SaveSandboxJob(ctx, db, params)

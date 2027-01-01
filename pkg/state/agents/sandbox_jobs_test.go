@@ -1149,3 +1149,26 @@ func TestSandboxJobKeepsSourceLiveThroughStartup(t *testing.T) {
 		t.Fatalf("startup claim = %+v, found=%v, %v", claim, found, err)
 	}
 }
+
+func TestSandboxJobKeepsSubSecondDelay(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	s := agents.New(pool)
+	_, err := s.CreateSandboxJob(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 1}), "quick", agents.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+		SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "acme/api"}, Command: []string{"true"},
+	}}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.ClaimSandboxJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveSandboxJob(ctx, job, 500*time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	var wait float64
+	if err = pool.QueryRow(ctx, `SELECT extract(epoch FROM next_at-updated_at)::float8 FROM sandbox_jobs WHERE id=$1 AND account_id=$2`, job.ID, account).Scan(&wait); err != nil || wait != 0.5 {
+		t.Fatalf("wait %v %v", wait, err)
+	}
+}
