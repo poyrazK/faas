@@ -1,6 +1,6 @@
--- filename: 20270101073451145_sandbox_desktop_run_goal_reached_validate.sql
+-- filename: 20270101091830123_sandbox_desktop_run_goal_reached_validate.sql
 -- migration-compat: expand
--- ADR-20261215080439 amendment 12: validates the CHECK 20270101073059293 added, in its
+-- ADR-20261215080439 amendment 12: validates the CHECK 20270101091829123 added, in its
 -- own transaction so the scan never blocks writes.
 -- +goose NO TRANSACTION
 
