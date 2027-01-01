@@ -37,6 +37,7 @@ type fakeStore struct {
 	// planRetention is the plan's retention the last change passed.
 	planRetention time.Duration
 	forkWriters   bool // AllowWriters of the last ForkSandbox
+	forkRules     *agentstore.SandboxPolicyRules
 	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
@@ -47,6 +48,10 @@ type fakeStore struct {
 	admitted agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
+	// policies are named network policies, policyRevs the revision each
+	// session's rules came from (ADR-20261230143000).
+	policies   map[string]agentstore.NetworkPolicy
+	policyRevs map[string]int64
 	// network is each session's network revisions (ADR-20261210094342);
 	// networkApplies has the "VM" apply each change at once.
 	network        map[string]*agentstore.SandboxNetworkState
@@ -166,7 +171,11 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, EgressReportAllow: a.EgressReportAllow, EgressReportDeny: a.EgressReportDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
-		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress}
+	if a.NetworkPolicy != nil {
+		sb.NetworkPolicy = a.NetworkPolicy.Name
+	}
+	f.setPolicyRev(sb.ID, a.NetworkPolicy)
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {
@@ -303,7 +312,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.forkWriters = a.AllowWriters
+	f.forkWriters, f.forkRules = a.AllowWriters, a.Rules
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {
 		return nil, err

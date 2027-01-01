@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -83,13 +84,9 @@ func (v *SandboxVolumes) KeepFreeDisk(floor func() int64) {
 // (a version two sessions read) counts once. release gives them back once no
 // VM has them open; it may be called again.
 func (v *SandboxVolumes) Claim(claims []SandboxVolumeClaim) (release func(), err error) {
-	want := make(map[string]int64, len(claims))
-	for _, c := range claims {
-		path, err := v.Path(c.AccountID, c.Key)
-		if err != nil {
-			return nil, err
-		}
-		want[path] = max(want[path], int64(c.SizeGB)<<30)
+	want, err := v.claimedPaths(claims)
+	if err != nil {
+		return nil, err
 	}
 	if len(want) == 0 {
 		return func() {}, nil
@@ -104,6 +101,29 @@ func (v *SandboxVolumes) Claim(claims []SandboxVolumeClaim) (release func(), err
 		return nil, err
 	}
 	return b.hold(want), nil
+}
+
+// Fits reports whether Claim would promise claims now: ErrSandboxVolumeDiskFull
+// when not. It promises nothing and counts no refusal.
+func (v *SandboxVolumes) Fits(claims []SandboxVolumeClaim) error {
+	want, err := v.claimedPaths(claims)
+	if err != nil || len(want) == 0 {
+		return err
+	}
+	return v.roomFor(want)
+}
+
+// claimedPaths is the volume files claims name, and their sizes in bytes.
+func (v *SandboxVolumes) claimedPaths(claims []SandboxVolumeClaim) (map[string]int64, error) {
+	want := make(map[string]int64, len(claims))
+	for _, c := range claims {
+		path, err := v.Path(c.AccountID, c.Key)
+		if err != nil {
+			return nil, err
+		}
+		want[path] = max(want[path], int64(c.SizeGB)<<30)
+	}
+	return want, nil
 }
 
 // ClaimRunning counts the volumes of a VM that already runs, without a check:
@@ -136,13 +156,24 @@ func (b *volumeBudget) hold(want map[string]int64) (release func()) {
 	return sync.OnceFunc(func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		now := time.Now()
 		for path := range want {
 			h := b.held[path]
 			if h.refs--; h.refs == 0 {
+				// When it was last used, which reading it leaves no mark of
+				// (ReclaimIdle).
+				_ = os.Chtimes(path, now, now)
 				delete(b.held, path)
 			}
 		}
 	})
+}
+
+// holds reports whether a live session has claimed the volume at path.
+func (b *volumeBudget) holds(path string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.held[path] != nil
 }
 
 // roomFor checks want against the node's budget and its free disk.

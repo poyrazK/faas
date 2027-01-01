@@ -73,6 +73,7 @@ func (f SandboxFork) cloneVolumes() (volume *PendingVolumeBackup, named []*Pendi
 func discardClones(volume *PendingVolumeBackup, named []*PendingVolumeBackup) {
 	if volume != nil {
 		volume.Discard()
+		volume.unmark()
 	}
 	for _, p := range named {
 		p.Discard()

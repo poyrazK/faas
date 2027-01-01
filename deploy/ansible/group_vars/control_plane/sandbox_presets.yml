@@ -27,6 +27,9 @@ faas_sandbox_code_interpreter: false
 faas_sandbox_code_interpreter_image: "ghcr.io/poyrazk/sandbox-code-interpreter@sha256:d6ab6473d720e66ad0f9c5970325fe3bebfb02e6d7c03d89cbb9908411fa2b8a"
 
 # ADR-20261128180407: preset ubuntu, the glibc sandbox computer.
+# The account flag sandbox_ubuntu decides who gets it, from the release with
+# that flag on: an older apid opens the preset to every account, so do not turn
+# this on before then.
 faas_sandbox_ubuntu: false
 faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99fea3f5108a1a5939072dc00298cc253eed09603cb5fb3f4b90a"
 

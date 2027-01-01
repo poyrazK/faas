@@ -104,4 +104,52 @@ func TestAppVolumeCommands(t *testing.T) {
 	if out := run("app", "volume", "refresh", "api", "--force", "--no-wait"); !strings.Contains(out, "dep-2") || !refresh.Force {
 		t.Fatalf("forced refresh: %q", out)
 	}
+	wasJSON := *main.JsonOutput
+	t.Cleanup(func() { *main.JsonOutput = wasJSON })
+	list := []string{"--json", "app", "volume", "list", "api"}
+	if out := run(list...); strings.Count(out, "\n") != 2 || !strings.HasPrefix(out, `{`) || !strings.Contains(out, `"models"`) {
+		t.Fatalf("list as JSON: %q", out)
+	}
+	var refreshed api.RefreshAppVolumesResponse
+	again := []string{"--json", "app", "volume", "refresh", "api", "--no-wait"}
+	if out := run(again...); json.Unmarshal([]byte(out), &refreshed) != nil || refreshed.Deployment == nil || refreshed.Deployment.ID != "dep-2" {
+		t.Fatalf("refresh as JSON: %q", out)
+	}
+}
+
+func TestAppVolumeCommandsJSON(t *testing.T) {
+	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(api.RefreshAppVolumesResponse{UpToDate: true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AppVolumeList{Volumes: []api.AppVolume{{Name: "models", MountPath: "/models"}, {Name: "words", MountPath: "/words"}}})
+	})
+	saved := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = saved })
+
+	if code := main.CmdAppVolumes([]string{"list", "api"}); code != 0 {
+		t.Fatalf("list = %d", code)
+	}
+	var names []string
+	for line := range strings.Lines(stdout.String()) {
+		var v api.AppVolume
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatalf("list line %q: %v", line, err)
+		}
+		names = append(names, v.Name)
+	}
+	if !reflect.DeepEqual(names, []string{"models", "words"}) {
+		t.Fatalf("listed %v", names)
+	}
+	stdout.Reset()
+	if code := main.CmdAppVolumes([]string{"refresh", "api"}); code != 0 {
+		t.Fatalf("refresh = %d", code)
+	}
+	var out api.RefreshAppVolumesResponse
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || !out.UpToDate {
+		t.Fatalf("refresh printed %q: %v", stdout, err)
+	}
 }

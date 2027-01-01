@@ -492,7 +492,8 @@ func verifyInboundWebhook(_ context.Context, endpoint state.InboundWebhookEndpoi
 		eventID := strings.TrimSpace(headers.Get(api.InboundWebhookEventIDHeader))
 		eventType := strings.TrimSpace(headers.Get(api.InboundWebhookEventTypeHeader))
 		if !api.ValidInboundWebhookEventID(eventID) || !api.ValidInboundWebhookEventType(eventType) {
-			return "", "", inboundWebhookProblem(http.StatusBadRequest, "generic webhooks require a valid event id and event type header")
+			return "", "", inboundWebhookProblem(http.StatusBadRequest, fmt.Sprintf(
+				"generic webhooks require a valid %s header (1-%d printable characters without spaces) and a valid %s header", api.InboundWebhookEventIDHeader, api.WorkflowWebhookEventMaxBytes, api.InboundWebhookEventTypeHeader))
 		}
 		if problem := genericInboundWebhookTimestampProblem(headers.Get(api.InboundWebhookTimestampHeader), now); problem != nil {
 			return "", "", problem

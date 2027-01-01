@@ -110,6 +110,11 @@ type Sandbox struct {
 	// reports (ADR-20261228185458 §6).
 	EgressReportAllow []string
 	EgressReportDeny  []string
+	// NetworkPolicy names the session's named network policy, and OwnEgress
+	// holds the rules it gave itself (ADR-20261230143000); EgressAllow and
+	// EgressDeny are computed from both.
+	NetworkPolicy string
+	OwnEgress     SandboxOwnEgress
 	// StaticEgress is "shared" or "dedicated" when the session leaves from a
 	// static address (ADR-20261220090000 §1).
 	StaticEgress string
@@ -165,6 +170,9 @@ type Sandbox struct {
 	// Private is what the session may reach privately (ADR-20261223130000
 	// §1), nil for nothing. A list leaves it out.
 	Private *api.SandboxPrivate
+	// MCP is what the session may call through its MCP gateway (ADR-20261231093237),
+	// nil for nothing. A list leaves it out.
+	MCP *api.SandboxMCP
 	// Record says the browser session is recorded (ADR-20261201081510 §2).
 	Record bool
 	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
@@ -201,6 +209,9 @@ type SandboxAdmission struct {
 	// Private is the session's private access (ADR-20261223130000 §1). Its
 	// apps follow CLIApp's rules, CLIAppIssuerKeyID included.
 	Private *api.SandboxPrivate
+	// MCP is the session's MCP servers (ADR-20261231093237). They follow CLIApp's
+	// rules, CLIAppIssuerKeyID included.
+	MCP *api.SandboxMCP
 	// AppReadAllowed is the control plane's authorization for protected workspace data.
 	AppReadAllowed bool
 	// ReadableOrgApps are the ids of the organizations' apps in Private that the
@@ -293,6 +304,10 @@ type SandboxAdmission struct {
 	// reports (ADR-20261228185458 §6).
 	EgressReportAllow []string
 	EgressReportDeny  []string
+	// NetworkPolicy is the named network policy the session uses, or nil,
+	// and OwnEgress the rules it gave itself (ADR-20261230143000).
+	NetworkPolicy *NetworkPolicy
+	OwnEgress     SandboxOwnEgress
 	// VCPU and VolumeGB size a persistent session (0: the defaults), and
 	// PersistentMax is the plan's SandboxPersistentMax, checked under the
 	// account's agent lock.
@@ -463,7 +478,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	sharesApps := a.Private != nil && len(a.Private.Apps)+len(a.Private.Callers) > 0
 	// A platform tenant's session never reaches the customer's own network.
 	usesConnector := a.Private != nil && len(a.Private.Connectors) > 0
-	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector
+	requiresAppRead := a.CLIApp != "" || sharesApps || usesConnector || a.MCP != nil
 	if (a.CLIApp != "" || usesConnector) && a.TenantID != "" || requiresAppRead && a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 		return "", ErrSandboxCLIApp
 	}
@@ -512,6 +527,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", ErrEgressProxyGone
 		}
 	}
+	if err := s.networkPolicyPresent(ctx, tx, a.AccountID, a.NetworkPolicy); err != nil {
+		return "", err
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("count queued runs: %w", err)
@@ -545,6 +563,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
 		CreatedByRunTokenID: optText(a.Caps.RunTokenID), LifetimeSec: optInt(a.LifetimeSec), Name: optText(a.Name), IdentityName: optText(a.Identity),
 		PausedRetentionSec: optInt8(a.PausedRetentionSec)}
+	params.NetworkPolicyID, params.NetworkPolicyRevision = a.NetworkPolicy.params()
+	params.OwnEgressAllow, params.OwnEgressDeny, params.OwnEgressReport = optRules(a.OwnEgress.Allow), optRules(a.OwnEgress.Deny), a.OwnEgress.Report
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
@@ -621,6 +641,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.insertSandboxPrivate(ctx, tx, a, id); err != nil {
 		return "", err
 	}
+	if err := s.insertSandboxMCP(ctx, tx, a, id); err != nil {
+		return "", err
+	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
@@ -695,7 +718,10 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 	if err != nil {
 		return Sandbox{}, err
 	}
-	sb.Private, err = s.sandboxPrivate(ctx, db, id)
+	if sb.Private, err = s.sandboxPrivate(ctx, db, id); err != nil {
+		return Sandbox{}, err
+	}
+	sb.MCP, err = s.sandboxMCP(ctx, db, id)
 	return sb, err
 }
 
@@ -944,7 +970,8 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, SignedRequests: row.BrowserSignedRequests, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied, StaticEgress: row.StaticEgress,
-		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy}
+		Record: row.Record, MaxActions: int(row.MaxActions), EgressProxy: row.EgressProxy,
+		NetworkPolicy: row.NetworkPolicy, OwnEgress: SandboxOwnEgress{Allow: row.OwnEgressAllow, Deny: row.OwnEgressDeny, Report: row.OwnEgressReport}}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

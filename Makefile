@@ -117,6 +117,10 @@ test-managed-operation-native: ## Run native Firecracker managed workflow recove
 test-managed-postgres-native: ## Run strict deployed PostgreSQL SQL, rotation and snapshot acceptance
 	@GO="$(GO)" sh scripts/test-managed-postgres-native.sh
 
+.PHONY: test-database-metal
+test-database-metal: ## Native managed PostgreSQL on real database VMs, failing on any skip (ADR-1027; SUITES= picks some)
+	@GO="$(GO)" bash scripts/test-database-metal.sh $(SUITES)
+
 .PHONY: test-object-storage-native
 test-object-storage-native: ## Run strict shipped storage starter rotation, snapshot and cold-boot acceptance
 	@GO="$(GO)" sh scripts/test-object-storage-native.sh
@@ -521,6 +525,10 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 .PHONY: ai-prices-check
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
+
+.PHONY: ai-prices-refresh
+ai-prices-refresh: ## Regenerate the AI gateway price files from LiteLLM's newest prices (network; ADR-994)
+	bash scripts/ci/check_ai_price_catalog.sh --write "$(CURDIR)"
 
 .PHONY: test-ai-sdk-compat
 test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)

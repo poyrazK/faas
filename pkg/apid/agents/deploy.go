@@ -43,7 +43,10 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
 		}
 		if prob == nil {
-			prob = h.memoryProblem(acct, agent.Spec.Memory != nil)
+			prob = h.environmentProblem(acct, agent.Spec.Harness)
+		}
+		if prob == nil {
+			prob = firstProblem(h.memoryProblem(acct, agent.Spec.Memory != nil), h.scoringProblem(acct, agent.Spec.Scoring != nil))
 		}
 		if prob == nil {
 			prob = h.outcomeChecksProblem(acct, agent.Spec)
@@ -119,6 +122,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints}
 	if m := a.Memory; m != nil {
 		in.Memory = &api.AgentMemory{Provider: m.Provider, Model: m.Model}
+	}
+	if in.Scoring, err = a.AgentScoring(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
 	if in.Fanout, err = a.AgentFanout(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())

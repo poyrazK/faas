@@ -225,7 +225,7 @@ RULES = [
     (r"^/v1/apps/volumes(/|$)|^/v1/jobs/(runs/)?volumes$|^/?volumes(/refresh)?$|^app-volumes?$|^volume-mount\.|^(app|deployment|job|job-run)-volume-attachments$|^(app|job)volumes?$", "Volumes for apps, functions and jobs"),
     # Agents on any site (ADR-20261223163000).
     (r"^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
-    (r"agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
+    (r"^/logo$|agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -461,6 +461,7 @@ PRIORITY_RULES = [
     (r"^migration-?check$|^migration_check|^release migrations$|^deployment migrations$", "Migration check: new SQL migrations"),
     # ADR-20261225190000: preview, while the release diff is beta.
     (r"release-notes?|^release_note", "Release notes: commits"),
+    (r"visual-?_?checks?|visualcheck|visualdiff", "Visual checks: pictures"),
     # ADR-20261225160000: preview, while sticky revisions are part of rollouts.
     (r"^old-(browser-tabs|tab-protection)$|^old[-_ ]tabs$", "Old browser tab protection"),
     (r"release-report", "Release report: releases"),

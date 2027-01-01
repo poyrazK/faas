@@ -21,6 +21,9 @@ func TestValidateAgentAlert(t *testing.T) {
 		{"a stage", AlertMetricAgentMissedRuns, "gt", 0, "app", "env-1", false},
 		{"lt", AlertMetricAgentRunFailures, "lt", 1, "app", "", false},
 		{"a baseline", AlertMetricAgentMissedRuns, AlertComparisonAboveBaseline, 2, "app", "", false},
+		{"low score", AlertMetricAgentRunScore, "lt", 0.7, "app", "", true},
+		{"high score", AlertMetricAgentRunScore, "gt", 0.7, "app", "", false},
+		{"score over one", AlertMetricAgentRunScore, "lte", 70, "app", "", false},
 		{"another metric", AlertMetricJobFailures, "lt", 2.5, "", "env-1", true},
 	} {
 		if p := ValidateAgentAlert(tc.metric, tc.comparison, tc.threshold, tc.appID, tc.environmentID); (p == nil) != tc.ok {

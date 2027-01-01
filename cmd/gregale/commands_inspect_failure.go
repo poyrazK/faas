@@ -64,7 +64,9 @@ func firstInspectFailureText(values ...string) string {
 }
 
 func compactInspectFailureText(value string) string {
-	value = oneLine(redactErrorText(value))
+	// oneLine caps a table cell at 120 characters, which cut a deploy error
+	// just before the port it named (prod hunt r185).
+	value = strings.Join(strings.Fields(redactErrorText(value)), " ")
 	// Strip terminal control characters from persisted free-form explanations.
 	value = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 || r >= 128 && r <= 159 {

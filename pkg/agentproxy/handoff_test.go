@@ -129,11 +129,11 @@ func TestClientReportsARestartingProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}); !Restarting(err) {
+	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}, false); !Restarting(err) {
 		t.Errorf("a handed-off proxy: %v", err)
 	}
 	srv.Close()
-	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}); !errors.Is(err, syscall.ECONNREFUSED) || !Restarting(err) {
+	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}, false); !errors.Is(err, syscall.ECONNREFUSED) || !Restarting(err) {
 		t.Errorf("a stopped proxy: %v", err)
 	}
 	if Restarting(ErrBrokerIgnored) || Restarting(ErrNotYourSlice) || Restarting(nil) {
