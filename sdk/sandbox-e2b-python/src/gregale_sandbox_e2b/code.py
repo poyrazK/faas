@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .connection import Connection
-from .errors import SandboxException, UnsupportedException
+from .errors import SandboxException
 
 _FIELDS = {
     "text/plain": "text",
@@ -139,12 +139,18 @@ class CodeInterpreter:
         timeout: Optional[float] = None,
         request_timeout: Optional[float] = None,
     ) -> Execution:
-        if envs:
-            raise UnsupportedException("run_code(envs=...)", "set the session environment with sandbox.set_envs before the first run")
+        """Runs code in a context, and answers its output, results and error.
+
+        language is "python" (the default), "javascript", "typescript" or
+        "bash". Without a context the run goes to that language's default one;
+        JavaScript and TypeScript share theirs. envs are this run's own
+        environment variables, over the session's.
+        """
         body = {
             "code": code,
             "context": _context_id(context) if context is not None else None,
             "language": language,
+            "envs": envs or None,
             "timeout_ms": int(timeout * 1000) if timeout else None,
         }
         # With callbacks the run streams: output as it comes, and each
@@ -199,6 +205,7 @@ class CodeInterpreter:
         raise SandboxException("the run ended without a result")
 
     def create_code_context(self, cwd: Optional[str] = None, language: Optional[str] = None, request_timeout: Optional[float] = None) -> Context:
+        """Starts a context for "python" (the default), "javascript", "typescript" or "bash"."""
         v = self._conn.json("POST", "/code/contexts", json_body={"cwd": cwd, "language": language}, timeout=request_timeout)
         return Context(v["id"], v["language"], v["cwd"])
 

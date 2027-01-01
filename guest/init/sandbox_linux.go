@@ -176,6 +176,12 @@ func prepareSandboxDirs() error {
 			return err
 		}
 	}
+	// E2B's sandboxes have the user's home at /home/user, and code written
+	// for them names it (ADR-20270101094500). An image's own one stays.
+	//nolint:forbidigo // a fixed guest path guest-init owns
+	if err := os.Symlink(sandboxHome, sandboxE2BHome); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
 	return nil
 }
 

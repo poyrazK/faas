@@ -4,7 +4,6 @@
 // its own kernel, so variables and imports persist between runs.
 
 import { type Connection } from './connection.js';
-import { UnsupportedError } from './errors.js';
 
 /** A rich output of a run: a display, or the run's value (isMainResult). */
 export class Result {
@@ -86,14 +85,18 @@ export class Execution {
 export type Context = { id: string; language: string; cwd: string };
 
 export type RunCodeOpts = {
-  /** Only "python"; the default context when no context is given. */
+  /**
+   * "python" (the default), "javascript", "typescript" or "bash". Without a
+   * context the run goes to that language's default one; JavaScript and
+   * TypeScript share theirs.
+   */
   language?: string;
   context?: Context | string;
   onStdout?: (msg: OutputMessage) => void | Promise<void>;
   onStderr?: (msg: OutputMessage) => void | Promise<void>;
   onResult?: (result: Result) => void | Promise<void>;
   onError?: (error: ExecutionError) => void | Promise<void>;
-  /** Not supported: set the session's environment with setEnvs. */
+  /** This run's own environment variables, over the session's. */
   envs?: Record<string, string>;
   /** How long the run may take; 60 s by default, within the plan's cap. */
   timeoutMs?: number;
@@ -129,13 +132,11 @@ export class CodeInterpreter {
   }
 
   async runCode(code: string, opts: RunCodeOpts = {}): Promise<Execution> {
-    if (opts.envs && Object.keys(opts.envs).length > 0) {
-      throw new UnsupportedError('runCode({ envs })', 'set the session environment with sandbox.setEnvs before the first run');
-    }
     const body = {
       code,
       context: opts.context ? contextId(opts.context) : undefined,
       language: opts.language,
+      envs: opts.envs && Object.keys(opts.envs).length > 0 ? opts.envs : undefined,
       timeout_ms: opts.timeoutMs || undefined,
     };
     // With callbacks the run streams: output as it comes, and each result
@@ -187,6 +188,7 @@ export class CodeInterpreter {
     return exec;
   }
 
+  /** Starts a context for "python" (the default), "javascript", "typescript" or "bash". */
   async createCodeContext(opts: { cwd?: string; language?: string; signal?: AbortSignal } = {}): Promise<Context> {
     return this.#conn.json<Context>('POST', '/code/contexts', { json: { cwd: opts.cwd, language: opts.language }, signal: opts.signal });
   }

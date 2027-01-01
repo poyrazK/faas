@@ -1698,8 +1698,9 @@ still queued or running answers with `pending: true` and a `next` call to
 UUID and inputs return the first run. The tool needs a connection with
 writes and a Hobby, Pro or Scale plan.
 
-`gregale_run_sandbox_code` runs Python cells in a `code-interpreter`
-session; variables persist between calls. Large results such as images are
+`gregale_run_sandbox_code` runs Python cells, or with `language` JavaScript,
+TypeScript or Bash ones, in a `code-interpreter` session; variables persist
+between calls. Large results such as images are
 left out of the answer: save them to a file and read the file.
 
 The session's token stays in the MCP server and is never returned. Command
