@@ -1,0 +1,268 @@
+
+-- Knowledge base "{{kb}}", part 2: functions that add, change and search
+-- documents. All of them run as the caller, so the policies of part 1 decide.
+
+-- {{kb}}_search asks for the query's vector; the table's own search
+-- functions are called by it and are not served.
+UPDATE {{schema}}.gregale_embed_targets SET hybrid_function = '{{kb}}_search' WHERE relation_name = 'gregale_kb_{{kb}}_chunks';
+COMMENT ON FUNCTION {{schema}}.match_gregale_kb_{{kb}}_chunks(text, double precision[], integer) IS NULL;
+COMMENT ON FUNCTION {{schema}}.search_gregale_kb_{{kb}}_chunks(text, integer) IS NULL;
+COMMENT ON FUNCTION {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(text, integer) IS NULL;
+GRANT EXECUTE ON FUNCTION {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(text, integer) TO PUBLIC;
+
+CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_chunks_waiting ON {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation) WHERE embedding IS NULL;
+
+-- Failed chunks are counted for the owner.
+DROP POLICY IF EXISTS gregale_kb_manage ON {{schema}}.gregale_embed_jobs;
+CREATE POLICY gregale_kb_manage ON {{schema}}.gregale_embed_jobs FOR SELECT USING ((SELECT {{schema}}.gregale_kb_manager()));
+
+-- promote makes a waiting update current once every chunk has its vector, and
+-- drops the chunks it replaces. The row lock makes two embedders that store
+-- the last two vectors at once see each other's work.
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_{{kb}}_promote(target uuid) RETURNS boolean
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  d {{schema}}.gregale_kb_{{kb}}_documents;
+BEGIN
+  SELECT * INTO d FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE id = target FOR UPDATE;
+  IF d.id IS NULL OR d.next IS NULL THEN RETURN false; END IF;
+  IF EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+             WHERE c.document_id = target AND c.generation = d.last_generation AND c.embedding IS NULL) THEN
+    RETURN false;
+  END IF;
+  UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
+    title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
+    readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
+   WHERE id = target;
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks WHERE document_id = target AND generation < d.last_generation;
+  RETURN true;
+END
+$$;
+
+CREATE SCHEMA IF NOT EXISTS gregale_knowledge;
+REVOKE ALL ON SCHEMA gregale_knowledge FROM PUBLIC;
+-- Runs as the owner: the embedder that stored the vector cannot see the tables.
+CREATE OR REPLACE FUNCTION gregale_knowledge.{{kb}}_embedded() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM {{schema}}.gregale_kb_{{kb}}_promote(NEW.document_id);
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION gregale_knowledge.{{kb}}_embedded() FROM PUBLIC;
+DROP TRIGGER IF EXISTS gregale_kb_embedded ON {{schema}}.gregale_kb_{{kb}}_chunks;
+-- Deferred, so the document row is locked only while the vectors commit.
+CREATE CONSTRAINT TRIGGER gregale_kb_embedded AFTER UPDATE OF embedding ON {{schema}}.gregale_kb_{{kb}}_chunks
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.embedding IS NOT NULL) EXECUTE FUNCTION gregale_knowledge.{{kb}}_embedded();
+
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_readers(readers text[], shared boolean) RETURNS text[]
+LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  clean text[] := ARRAY(SELECT DISTINCT r FROM unnest(coalesce(readers, '{}')) r ORDER BY r);
+BEGIN
+  IF cardinality(clean) > {{max_readers}} THEN
+    RAISE EXCEPTION 'a document has at most {{max_readers}} readers; use a group' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM unnest(clean) r WHERE r IS NULL OR octet_length(r) > 261 OR r !~ '^(everyone|user:.+|group:.+)$') THEN
+    RAISE EXCEPTION 'readers are everyone, user:SUBJECT or group:NAME' USING ERRCODE = '22023';
+  END IF;
+  IF shared AND NOT clean <@ ARRAY['everyone'] THEN
+    RAISE EXCEPTION 'a shared document can be read by everyone or nobody; users and groups belong to a tenant' USING ERRCODE = '22023';
+  END IF;
+  RETURN clean;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_require_manager() RETURNS void
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NOT {{schema}}.gregale_kb_manager() THEN
+    RAISE EXCEPTION 'documents are managed with a server key that names no user or agent' USING ERRCODE = '42501';
+  END IF;
+END
+$$;
+
+-- put_document adds a document or replaces it. document: external_id, source
+-- (default push), tenant or shared: true, readers, title, url,
+-- source_version. chunks: [{content, heading, locator}].
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_put_document(document jsonb, chunks jsonb) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
+DECLARE
+  d {{schema}}.gregale_kb_{{kb}}_documents;
+  is_shared boolean := coalesce((document ->> 'shared')::boolean, false);
+  wanted text[];
+  fingerprint text;
+  update_ jsonb;
+  reused integer;
+  ready boolean;
+BEGIN
+  PERFORM {{schema}}.gregale_kb_require_manager();
+  IF jsonb_typeof(document) IS DISTINCT FROM 'object' OR coalesce(document ->> 'external_id', '') = '' THEN
+    RAISE EXCEPTION 'document needs an external_id' USING ERRCODE = '22023';
+  END IF;
+  IF is_shared = (nullif(document ->> 'tenant', '') IS NOT NULL) THEN
+    RAISE EXCEPTION 'document needs either a tenant or shared: true' USING ERRCODE = '22023';
+  END IF;
+  IF jsonb_typeof(coalesce(document -> 'readers', '[]')) <> 'array' THEN
+    RAISE EXCEPTION 'readers must be an array' USING ERRCODE = '22023';
+  END IF;
+  IF jsonb_typeof(chunks) IS DISTINCT FROM 'array' OR jsonb_array_length(chunks) NOT BETWEEN 1 AND {{max_chunks}} THEN
+    RAISE EXCEPTION 'a document has 1 to {{max_chunks}} chunks' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(chunks) c WHERE jsonb_typeof(c) <> 'object' OR coalesce(c ->> 'content', '') !~ '\S'
+             OR char_length(c ->> 'content') > {{max_chunk_chars}} OR char_length(coalesce(c ->> 'heading', '')) > {{max_heading_chars}}) THEN
+    RAISE EXCEPTION 'each chunk needs content of at most {{max_chunk_chars}} characters and a heading of at most {{max_heading_chars}}' USING ERRCODE = '22023';
+  END IF;
+  wanted := {{schema}}.gregale_kb_readers(ARRAY(SELECT jsonb_array_elements_text(coalesce(document -> 'readers', '[]'))), is_shared);
+  fingerprint := encode(sha256(convert_to(chunks::text, 'UTF8')), 'hex');
+  update_ := jsonb_build_object('title', document ->> 'title', 'url', document ->> 'url', 'source_version', document ->> 'source_version',
+    'digest', fingerprint, 'readers', to_jsonb(wanted));
+
+  INSERT INTO {{schema}}.gregale_kb_{{kb}}_documents (source, external_id, tenant, shared)
+  VALUES (coalesce(nullif(document ->> 'source', ''), 'push'), document ->> 'external_id', nullif(document ->> 'tenant', ''), is_shared)
+  ON CONFLICT (coalesce(tenant, ''), source, external_id) DO UPDATE SET updated_at = clock_timestamp()
+  RETURNING * INTO d;
+
+  -- The same text as the current or the waiting version: no new chunks.
+  IF d.next IS NULL AND d.generation > 0 AND d.digest = fingerprint OR d.next ->> 'digest' = fingerprint THEN
+    reused := jsonb_array_length(chunks);
+  ELSE
+    UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET last_generation = last_generation + 1 WHERE id = d.id RETURNING * INTO d;
+    -- A chunk with the same text keeps its vector.
+    WITH incoming AS (
+      SELECT n - 1 AS position, coalesce(c ->> 'heading', '') AS heading, coalesce(c -> 'locator', '{}') AS locator, c ->> 'content' AS content,
+        encode(sha256(convert_to(coalesce(c ->> 'heading', '') || E'\n' || (c ->> 'content'), 'UTF8')), 'hex') AS digest
+      FROM jsonb_array_elements(chunks) WITH ORDINALITY e(c, n)
+    ), known AS (
+      SELECT DISTINCT ON (c.digest) c.digest, c.embedding FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+       WHERE c.document_id = d.id AND c.embedding IS NOT NULL
+    ), added AS (
+      INSERT INTO {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation, position, heading, locator, content, digest, embedding)
+      SELECT d.id, d.last_generation, i.position, i.heading, i.locator, i.content, i.digest, k.embedding
+        FROM incoming i LEFT JOIN known k USING (digest) ORDER BY i.position
+      RETURNING embedding IS NOT NULL AS kept
+    )
+    SELECT count(*) FILTER (WHERE kept) INTO reused FROM added;
+    -- An older update that never became current.
+    DELETE FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = d.id AND c.generation > d.generation AND c.generation < d.last_generation;
+  END IF;
+
+  -- Until the new text is current, the old text is read only by those who may
+  -- read both: a wider list must not open what the update removes.
+  UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET next = update_, readers = CASE
+      WHEN 'everyone' = ANY (wanted) THEN readers
+      WHEN 'everyone' = ANY (readers) THEN wanted
+      ELSE ARRAY(SELECT r FROM unnest(readers) r WHERE r = ANY (wanted)) END
+   WHERE id = d.id;
+  ready := {{schema}}.gregale_kb_{{kb}}_promote(d.id);
+  RETURN jsonb_build_object('id', d.id, 'state', CASE WHEN ready THEN 'ready' ELSE 'indexing' END,
+    'chunks', jsonb_array_length(chunks), 'chunks_reused', reused, 'readers', to_jsonb(wanted));
+END
+$$;
+
+-- set_readers replaces who may read a document. The next search applies it,
+-- also while an update is waiting.
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_set_readers(document_id uuid, readers text[]) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
+#variable_conflict use_column
+DECLARE
+  d {{schema}}.gregale_kb_{{kb}}_documents;
+  clean text[];
+BEGIN
+  PERFORM {{schema}}.gregale_kb_require_manager();
+  SELECT * INTO d FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE t.id = {{kb}}_set_readers.document_id FOR UPDATE;
+  IF d.id IS NULL THEN
+    RAISE EXCEPTION 'no such document' USING ERRCODE = 'P0002';
+  END IF;
+  clean := {{schema}}.gregale_kb_readers({{kb}}_set_readers.readers, d.shared);
+  UPDATE {{schema}}.gregale_kb_{{kb}}_documents t SET readers = clean, updated_at = clock_timestamp(),
+    next = CASE WHEN t.next IS NULL THEN NULL ELSE jsonb_set(t.next, '{readers}', to_jsonb(clean)) END
+   WHERE t.id = d.id;
+  RETURN jsonb_build_object('id', d.id, 'readers', to_jsonb(clean));
+END
+$$;
+
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_delete_document(document_id uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
+#variable_conflict use_column
+DECLARE
+  removed integer;
+BEGIN
+  PERFORM {{schema}}.gregale_kb_require_manager();
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE t.id = {{kb}}_delete_document.document_id;
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  RETURN jsonb_build_object('deleted', removed = 1);
+END
+$$;
+
+-- set_group replaces a group's members in one tenant. No members removes it.
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_set_group(tenant text, group_name text, subjects text[]) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
+#variable_conflict use_column
+DECLARE
+  members integer;
+BEGIN
+  PERFORM {{schema}}.gregale_kb_require_manager();
+  IF cardinality(coalesce({{kb}}_set_group.subjects, '{}')) > {{max_members}} THEN
+    RAISE EXCEPTION 'a group has at most {{max_members}} members' USING ERRCODE = '22023';
+  END IF;
+  -- Two replacements of one group take turns, so neither merges with the other.
+  PERFORM pg_advisory_xact_lock(hashtextextended('gregale_kb:{{kb}}:' || {{kb}}_set_group.tenant || E'\n' || {{kb}}_set_group.group_name, 0));
+  DELETE FROM {{schema}}.gregale_kb_{{kb}}_members m WHERE m.tenant = {{kb}}_set_group.tenant AND m.group_name = {{kb}}_set_group.group_name;
+  INSERT INTO {{schema}}.gregale_kb_{{kb}}_members (tenant, group_name, subject)
+  SELECT DISTINCT {{kb}}_set_group.tenant, {{kb}}_set_group.group_name, s FROM unnest({{kb}}_set_group.subjects) s;
+  GET DIAGNOSTICS members = ROW_COUNT;
+  RETURN jsonb_build_object('tenant', {{kb}}_set_group.tenant, 'group', {{kb}}_set_group.group_name, 'members', members);
+END
+$$;
+
+-- list_documents is for the owner: every document, who reads it and whether
+-- it is indexed. Pass the last id as after for the next page.
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_list_documents(after uuid DEFAULT NULL, page_size integer DEFAULT 100) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET gregale_kb.manage = 'on' AS $$
+BEGIN
+  PERFORM {{schema}}.gregale_kb_require_manager();
+  RETURN jsonb_build_object(
+    'totals', (SELECT jsonb_build_object('documents', count(*), 'indexing', count(*) FILTER (WHERE next IS NOT NULL),
+        'without_readers', count(*) FILTER (WHERE coalesce(next -> 'readers', to_jsonb(readers)) = '[]'::jsonb)) FROM {{schema}}.gregale_kb_{{kb}}_documents),
+    'chunks_failed', (SELECT count(*) FROM {{schema}}.gregale_embed_jobs WHERE relation_name = 'gregale_kb_{{kb}}_chunks' AND failed_at IS NOT NULL),
+    'documents', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'source', p.source, 'external_id', p.external_id, 'tenant', p.tenant, 'shared', p.shared,
+        'readers', coalesce(p.next -> 'readers', to_jsonb(p.readers)), 'title', coalesce(p.next ->> 'title', p.title), 'source_version', p.source_version,
+        'state', CASE WHEN p.next IS NULL THEN 'ready'
+          WHEN EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_chunks c JOIN {{schema}}.gregale_embed_jobs j
+              ON j.relation_name = 'gregale_kb_{{kb}}_chunks' AND j.row_key = jsonb_build_object('id', c.id)
+            WHERE c.document_id = p.id AND c.generation = p.last_generation AND c.embedding IS NULL AND j.failed_at IS NOT NULL) THEN 'failed'
+          ELSE 'indexing' END,
+        'searchable', p.generation > 0, 'indexed_at', p.indexed_at) ORDER BY p.id)
+      FROM (SELECT * FROM {{schema}}.gregale_kb_{{kb}}_documents t WHERE after IS NULL OR t.id > after
+            ORDER BY t.id LIMIT least(greatest(coalesce(page_size, 100), 1), 200)) p), '[]'::jsonb));
+END
+$$;
+
+-- search returns the best passages the caller may read, each with what a
+-- citation needs. updating says that a newer version of a readable document
+-- is still being indexed.
+CREATE OR REPLACE FUNCTION {{schema}}.{{kb}}_search(query text, match_count integer DEFAULT 8) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+  SELECT jsonb_build_object(
+    'passages', coalesce((SELECT jsonb_agg(jsonb_build_object('document_id', d.id, 'title', d.title, 'url', d.url,
+        'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', c.locator, 'content', c.content,
+        'position', c.position, 'indexed_at', d.indexed_at) ORDER BY c.rank)
+      FROM {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(query, least(greatest(coalesce(match_count, 8), 1), 50))
+        WITH ORDINALITY c(id, document_id, generation, position, heading, locator, content, digest, embedding, search_text, rank)
+      JOIN {{schema}}.gregale_kb_{{kb}}_documents d ON d.id = c.document_id), '[]'::jsonb),
+    'updating', EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE next IS NOT NULL))
+$$;
+
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_put_document(jsonb, jsonb) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_put_document(jsonb, jsonb) IS '@gregale:rpc';
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_set_readers(uuid, text[]) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_set_readers(uuid, text[]) IS '@gregale:rpc';
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_delete_document(uuid) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_delete_document(uuid) IS '@gregale:rpc';
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_set_group(text, text, text[]) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_set_group(text, text, text[]) IS '@gregale:rpc';
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_list_documents(uuid, integer) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_list_documents(uuid, integer) IS '@gregale:rpc';
+REVOKE ALL ON FUNCTION {{schema}}.{{kb}}_search(text, integer) FROM PUBLIC;
+COMMENT ON FUNCTION {{schema}}.{{kb}}_search(text, integer) IS '@gregale:rpc';

@@ -47,7 +47,7 @@ export function matchServerKey(slots, token) {
 // OpenAPI catalog; the fingerprint-only serving contract stays readable.
 export function serverKeyAllows(req, permissions, config, rpc) {
   if (!permissions) return true
-  if (req.headers['x-gregale-subject'] !== undefined && !permissions.subjects) return false
+  if ((req.headers['x-gregale-subject'] !== undefined || req.headers['x-gregale-tenant'] !== undefined) && !permissions.subjects) return false
   let url
   try { url = new URL(req.url, 'http://127.0.0.1') } catch { return false }
   if (url.pathname === '/__gregale/schema') return true
@@ -75,6 +75,13 @@ export function serverSubject(value) {
   if (value === undefined) return { subject: null }
   if (typeof value !== 'string' || !value || Buffer.byteLength(value) > limits.serverKeySubjectMaxBytes || /[\u0000-\u001f\u007f]/.test(value)) return { invalid: true }
   return { subject: value }
+}
+
+// The customer a trusted backend acts for, which becomes the gregale_tenant
+// claim (ADR-20270101112429). Only a server key may name one.
+export function serverTenant(value) {
+  const named = serverSubject(value)
+  return named.invalid ? named : { tenant: named.subject }
 }
 
 // A listed MCP agent's name (ADR-20261205134954), which becomes the
@@ -234,9 +241,11 @@ export function unsafePublicRelations(rows) {
 const servingRelationsQuery = `SELECT n.nspname AS schema, c.relname AS relation, c.relkind AS kind, c.relrowsecurity AS rls,
  COALESCE((SELECT lower(o.option_value) FROM pg_options_to_table(c.reloptions) o WHERE o.option_name='security_invoker'),'') AS invoker
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f')
+ WHERE n.nspname=ANY($1::text[]) AND c.relkind IN ('r','p','v','m','f') AND c.relname !~ '^gregale_kb_'
  ORDER BY 1,2 LIMIT ${limits.relations + 1}`
 
+// Knowledge base tables are left out, so they answer 404: their rows name other
+// readers, and their functions return what a caller should see.
 // The exposed relations and whether each is row-secured, read at boot with the
 // rest of the serving contract (ADR 20261026140223).
 export async function loadRowSecurity(connection, schemas) {
