@@ -44,6 +44,11 @@ func ProjectSafeSourceApps(existing []state.App, scan reposcan.Result, migration
 	return apps, nil
 }
 
+// localGoStart is the start command project deploys stored for a plain Go app
+// before the scan left it to the image. An atomic release keeps it; the next
+// plain deploy clears it.
+const localGoStart = "go run ."
+
 // safeSourceWorkload checks one source workload of an atomic release: an
 // existing HTTP service (or a worker with --workers) whose source is all
 // that changes, with a release command only under --migrate.
@@ -52,7 +57,11 @@ func safeSourceWorkload(app state.App, w reposcan.Workload, names map[string]str
 	if !worker && (app.WorkloadClass != state.WorkloadClassHTTP || app.Manifest.ExecutionMode == api.ExecutionModeService || app.Manifest.ExecutionMode == api.ExecutionModeWorker) || w.Image != "" || len(w.ReleaseCommand) > 0 && !migrate {
 		return fmt.Errorf("safe deploy supports existing HTTP source workloads without release commands")
 	}
-	for _, field := range diffFieldsChanged(app, w, resolveStartCommand(w), names) {
+	start := startCommandFor(app, w)
+	if start == "" && w.Source == "root-floor" && app.StartCommand == localGoStart {
+		start = app.StartCommand
+	}
+	for _, field := range diffFieldsChanged(app, w, start, names) {
 		if field != "source" {
 			return fmt.Errorf("safe deploy cannot change workload configuration (%s)", field)
 		}

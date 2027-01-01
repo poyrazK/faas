@@ -866,3 +866,8 @@ type ProjectEnvironmentPromotionListResponse struct {
 	Items      []ProjectEnvironmentPromotionSummaryResponse `json:"items"`
 	NextBefore string                                       `json:"next_before,omitempty"`
 }
+
+// CreateProjectRequest is POST /v1/projects/create (ADR-20261231200000).
+type CreateProjectRequest struct {
+	Slug string `json:"slug"`
+}

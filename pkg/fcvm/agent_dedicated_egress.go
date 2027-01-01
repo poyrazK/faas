@@ -127,12 +127,14 @@ func (m *Manager) syncAgentDedicatedEgress(ctx context.Context) error {
 		return nil
 	}
 	d := cfg.Dedicated
-	m.mu.Lock()
-	pairs := m.agentDedicatedPairsLocked()
-	m.mu.Unlock()
 	s := &m.agentEgress
 	s.dedicatedMu.Lock()
 	defer s.dedicatedMu.Unlock()
+	// Read under dedicatedMu: a sync that waited with an older list would
+	// remove the address a newer one had just installed.
+	m.mu.Lock()
+	pairs := m.agentDedicatedPairsLocked()
+	m.mu.Unlock()
 	want := map[netip.Addr]bool{}
 	for _, egress := range pairs {
 		want[egress] = true

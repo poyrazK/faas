@@ -9456,6 +9456,19 @@ var cliCommands = []cliCommand{
 		HelpNotes: []string{"Events come from the Flags SDK's track(). Breakdowns take flag:KEY, property:KEY or profile:KEY; a unit's flag value is the one on its anchor event, else its earliest event that carries the flag.",
 			"With --unit subject, --by profile:KEY and --where profile.KEY:VALUE use each user's current profile."},
 		Subcommands: []cliSub{
+			{Name: "setup", Short: "Set up visitor analytics on a website and print the page snippet", Notes: []string{
+				"Creates the project when it does not exist, registers page_viewed and your event names, creates a browser key and prints a script for your pages. In a terminal it then waits for the first event. Running it again changes nothing that is already set up."},
+				Examples: []string{"gregale insight setup --project my-site --origin https://shop.example", "gregale insight setup --project my-site --origin https://shop.example --event signup --property plan"}, Flags: []cliFlag{
+					{Name: "project", Short: "project slug, created when it does not exist (default: the linked checkout's)", Value: "slug"},
+					{Name: "environment", Short: "named environment (default production)", Value: "slug"},
+					{Name: "origin", Short: "page origin such as https://shop.example (repeatable, 1 to 10)", Value: "ORIGIN", Repeatable: true, Req: true},
+					{Name: "event", Short: "another event name your pages will send (repeatable)", Value: "NAME", Repeatable: true},
+					{Name: "property", Short: "another property key your events will carry (repeatable)", Value: "KEY", Repeatable: true},
+					{Name: "key-name", Short: "name of the browser key (default website)", Value: "NAME"},
+					{Name: "wait", Short: "wait this long for the first event (default 10m in a terminal, else 0)", Value: "DURATION"}}},
+			{Name: "suggest", Short: "Suggest a first funnel and retention report from your events", Notes: []string{
+				"Reads the events of the last 7 days and orders the funnel from the most to the least common one. Request events are left out."}, Examples: []string{"gregale insight suggest --project my-site", "gregale insight suggest --project my-site --save"}, Flags: append(insightCohortMetaScope(),
+				cliFlag{Name: "save", Short: "save both as starter-funnel and starter-retention", Bool: true})},
 			{Name: "events", Short: "Count an event per day or hour", Positionals: []string{"<event>"}, Flags: append(insightsMetaCommon(),
 				cliFlag{Name: "interval", Short: "day (default) or hour", Value: "INTERVAL"},
 				cliFlag{Name: "where", Short: "property filter KEY:VALUE (repeatable)", Value: "KEY:VALUE", Repeatable: true})},
@@ -12142,6 +12155,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List projects in this account"},
 			{Name: "info", Short: "Show a project and its workloads", Positionals: []string{"<slug>"}},
+			{Name: "create", Aliases: []string{"new"}, Short: "Create an empty project without deploying", Notes: []string{"A first deploy creates its project too; create one ahead of it to count a website's visitors or to set the project up first."}, Positionals: []string{"<slug>"}, Examples: []string{"gregale project create my-site"}},
 			{Name: "environments", Aliases: []string{"envs"}, Short: "Manage project environments, releases and promotions", Subcommands: []cliSub{
 				{Name: "list", Aliases: []string{"ls"}, Short: "List environments", Positionals: []string{"<project-slug>"}},
 				{Name: "create", Short: "Create or clone an environment", Positionals: []string{"<project-slug>", "<environment-slug>"}, Flags: []cliFlag{
