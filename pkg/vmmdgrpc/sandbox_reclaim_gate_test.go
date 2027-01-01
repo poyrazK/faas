@@ -99,7 +99,7 @@ func TestSandboxFinishGate(t *testing.T) {
 
 // frozenSession is a frozen VM that records how it was thawed.
 type frozenSession struct {
-	VmmdAPI
+	VMM
 	thaw fcvm.ThawOptions
 }
 
