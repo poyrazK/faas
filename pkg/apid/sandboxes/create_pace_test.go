@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -125,22 +128,53 @@ func TestCreatePaceCoversCheckpointStarts(t *testing.T) {
 }
 
 // A job submitted over the API is a VM start: it draws on the pace, and a
-// refused one admits nothing.
+// refused one admits nothing. A rerun is one too: without it one job rerun
+// under new keys starts VMs without end.
 func TestCreatePaceCoversJobSubmits(t *testing.T) {
+	const snapshotID = "5d0f6b8e-3f43-4c43-9f5e-0b8f0c1d2e3f"
 	f := newFixture(t)
+	unpacked := int64(1024)
+	f.store.snapshots = []agentstore.SandboxSnapshot{{
+		ID: snapshotID, AccountID: account, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotReady,
+		StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: 512, SHA256: strings.Repeat("b", 64),
+		UnpackedBytes: &unpacked, ExpiresAt: f.now.Add(time.Hour),
+	}}
 	f.h.Jobs = &sandboxJobFixtureStore{sessions: f.store}
 	f.h.JobClient = api.NewClient("http://127.0.0.1:1", "")
-	f.h.UseUpCreatePace(pro())
-	r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs", strings.NewReader(`{"snapshot_id":"5d0f6b8e-3f43-4c43-9f5e-0b8f0c1d2e3f","command":["true"]}`))
-	r.Header.Set("Idempotency-Key", "paced-job")
-	w := httptest.NewRecorder()
-	f.h.CreateJob(w, r, pro())
-	var p api.Problem
-	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
-		t.Fatalf("job submit = %d %s", w.Code, w.Body)
+	post := func(handler func(http.ResponseWriter, *http.Request, state.Account), target, id, key, body string) (int, api.Problem, api.SandboxJob) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		r.Header.Set("Idempotency-Key", key)
+		if id != "" {
+			r.SetPathValue("id", id)
+		}
+		w := httptest.NewRecorder()
+		handler(w, r, pro())
+		var p api.Problem
+		var job api.SandboxJob
+		if w.Code >= 300 {
+			_ = json.Unmarshal(w.Body.Bytes(), &p)
+		} else if err := json.Unmarshal(w.Body.Bytes(), &job); err != nil {
+			t.Fatalf("%s = %d %s", target, w.Code, w.Body)
+		}
+		return w.Code, p, job
 	}
-	wantPaced(t, "a job submit", w.Code, p)
-	if len(f.store.sessions) != 0 {
-		t.Fatalf("a refused job left %d sessions", len(f.store.sessions))
+	body := `{"snapshot_id":"` + snapshotID + `","command":["true"]}`
+	code, p, job := post(f.h.CreateJob, "/v1/sandbox-jobs", "", "first", body)
+	if code != http.StatusAccepted {
+		t.Fatalf("a job within the pace = %d %+v", code, p)
+	}
+	admitted := len(f.store.sessions)
+	f.h.UseUpCreatePace(pro())
+	code, p, _ = post(f.h.CreateJob, "/v1/sandbox-jobs", "", "second", body)
+	wantPaced(t, "a job submit", code, p)
+	code, p, _ = post(f.h.RerunJob, "/v1/sandbox-jobs/"+job.ID+"/rerun", job.ID, "rerun", "")
+	wantPaced(t, "a rerun", code, p)
+	if len(f.store.sessions) != admitted {
+		t.Fatalf("refused jobs left %d sessions, want %d", len(f.store.sessions), admitted)
+	}
+	// A replay of a key that was admitted is answered, not paced.
+	if code, p, again := post(f.h.CreateJob, "/v1/sandbox-jobs", "", "first", body); code != http.StatusAccepted || again.ID != job.ID {
+		t.Fatalf("a replay past the pace = %d %+v", code, p)
 	}
 }

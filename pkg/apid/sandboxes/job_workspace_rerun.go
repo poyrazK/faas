@@ -290,7 +290,7 @@ func (h *Handler) submitWorkspaceRerun(r *http.Request, acct state.Account, orig
 			return job, err
 		}
 	}
-	return h.admitJob(r, acct, key, input)
+	return h.admitPacedJob(r, acct, key, input)
 }
 
 // workspaceCheckout loads provenance for the exact captured session and directory.

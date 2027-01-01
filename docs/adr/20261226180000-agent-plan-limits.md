@@ -81,11 +81,12 @@ within seconds bills almost nothing.
 that finds its session, and a request refused for another reason (a cap on
 open sessions, a taken name), count nothing.
 
-A job submitted over the API counts as one session (2027-01-01); a replay of
+A job a caller asks for over the API counts as one session (2027-01-01): a
+submit, a saved definition's run, a rerun and a debug session. A replay of
 its idempotency key does not.
 
-**What does not.** Job runs a trigger or a pipeline admits, job reruns,
-browser and desktop runs, hosted agent runs, context suites and resuming a
+**What does not.** Job runs a trigger or a pipeline admits, browser and
+desktop runs, hosted agent runs, context suites and resuming a
 paused session. Runs have their own caps, and a trigger's run that a pace
 dropped would be a missed CI run.
 
