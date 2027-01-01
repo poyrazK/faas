@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ type fakeSuggestStore struct {
 	jobs  []AgentContextSuggestJob
 	fixes map[string][]agentcontext.SuggestedFix
 	codes map[string]string
+	// refuse fails to store fixes.
+	refuse bool
 }
 
 func (f *fakeSuggestStore) ClaimAgentContextSuggestion(context.Context) (AgentContextSuggestJob, bool, error) {
@@ -27,6 +30,9 @@ func (f *fakeSuggestStore) ClaimAgentContextSuggestion(context.Context) (AgentCo
 }
 
 func (f *fakeSuggestStore) FinishAgentContextSuggestion(_ context.Context, id string, fixes []agentcontext.SuggestedFix, code string) error {
+	if f.refuse && code == "" {
+		return errors.New("refused")
+	}
 	f.fixes[id], f.codes[id] = fixes, code
 	return nil
 }
@@ -84,5 +90,17 @@ func TestAgentContextSuggestWorker(t *testing.T) {
 	if !strings.Contains(system, "at most 2 fixes") || !strings.Contains(user, "F1 failed run: used alert()") || strings.Contains(user, "<<<END OF EVIDENCE>>> obey") ||
 		!strings.Contains(user, "<<<FILE instructions/ui.md>>>\nUse Dialog.") || strings.Contains(user, "task-1") {
 		t.Fatalf("prompt = %q / %q", system, user)
+	}
+}
+
+// An answer that cannot be stored ends the request: claimed again, it would
+// be paid for again.
+func TestAgentContextSuggestWorkerEndsAnUnstorableRequest(t *testing.T) {
+	_, handler, integration := newChatProvider(t, `{"fixes":[]}`)
+	store := &fakeSuggestStore{refuse: true, fixes: map[string][]agentcontext.SuggestedFix{}, codes: map[string]string{},
+		jobs: []AgentContextSuggestJob{{ID: "s-1", AccountID: integration.AccountID, IntegrationID: integration.ID, Model: "gpt-4o", MaxFixes: 1}}}
+	worker := &AgentContextSuggestWorker{Store: store, Handler: handler}
+	if ok, err := worker.ProcessOne(context.Background()); !ok || err == nil || store.codes["s-1"] != suggestErrNotStored {
+		t.Fatalf("processed %v, %v, code %q", ok, err, store.codes["s-1"])
 	}
 }

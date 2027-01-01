@@ -168,6 +168,11 @@ func agentContextFixTest(f api.AgentContextSuggestedFix) string {
 		return fmt.Sprintf("%s on past calls (better %d, same %d, worse %d)", verdict, f.Test.Wins, f.Test.Ties, f.Test.Losses)
 	case f.TestError == "agent_context_test_not_injected":
 		return "not possible, the changed file is not sent with calls"
+	case f.TestError == "agent_context_proposal_stale":
+		return "not started, the live version changed first"
+	case f.TestError == "agent_context_evaluations_limit":
+		return fmt.Sprintf("not started, automatic tests use at most %d of the %d evaluations a day; run gregale agent package evaluate yourself",
+			api.AgentContextEvaluationsPerDay-api.AgentContextSuggestEvaluationsKept, api.AgentContextEvaluationsPerDay)
 	case f.TestError != "":
 		return "not started, " + f.TestError
 	case f.TestPending || f.Test != nil:

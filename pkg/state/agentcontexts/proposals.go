@@ -221,14 +221,15 @@ func (s *Store) PromoteProposal(ctx context.Context, accountID, name, proposalID
 			return nil, nil, ErrProposalStale
 		}
 		return &draft, intPtr(p.LiveVersion), nil
+	}, func(tx pgx.Tx) error {
+		if row, err = s.q.SetProposalStatus(ctx, tx, sqlc.SetProposalStatusParams{ID: row.ID, Status: api.AgentContextProposalPromoted}); err != nil {
+			return err
+		}
+		return s.answerFixTopics(ctx, tx, row, name)
 	}); err != nil {
 		return api.AgentContextProposal{}, err
 	}
-	row, err = s.q.SetProposalStatus(ctx, s.pool, sqlc.SetProposalStatusParams{ID: row.ID, Status: api.AgentContextProposalPromoted})
-	if err != nil {
-		return api.AgentContextProposal{}, err
-	}
-	return proposalView(row, name), s.answerFixTopics(ctx, row, name)
+	return proposalView(row, name), nil
 }
 
 // DiscardProposal discards a proposal that was not promoted. Its draft

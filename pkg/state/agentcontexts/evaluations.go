@@ -67,6 +67,13 @@ func (s *Store) candidate(ctx context.Context, accountID, name string, version i
 // CreateEvaluation records a replay evaluation of a candidate against the
 // live version; outboundd runs it.
 func (s *Store) CreateEvaluation(ctx context.Context, accountID, name string, req api.AgentContextEvaluationRequest) (api.AgentContextEvaluation, error) {
+	return s.createEvaluation(ctx, accountID, name, req, api.AgentContextEvaluationsPerDay, nil)
+}
+
+// createEvaluation is CreateEvaluation while the account started fewer than
+// limit evaluations in 24 hours; then, if set, runs in its transaction.
+func (s *Store) createEvaluation(ctx context.Context, accountID, name string, req api.AgentContextEvaluationRequest, limit int,
+	then func(pgx.Tx, sqlc.AgentContextEvaluation) error) (api.AgentContextEvaluation, error) {
 	if !req.Valid() {
 		return api.AgentContextEvaluation{}, invalid("", "name version or proposal, judge_integration and judge_model; "+
 			"sample_size 1 to %d, max_loss_rate 0 to 100", api.AgentContextEvaluationSampleMax)
@@ -94,14 +101,20 @@ func (s *Store) CreateEvaluation(ctx context.Context, accountID, name string, re
 		if err != nil {
 			return err
 		}
-		if n >= api.AgentContextEvaluationsPerDay {
+		if int(n) >= limit {
 			return ErrEvaluationsLimit
 		}
 		row, err := s.q.InsertEvaluation(ctx, tx, sqlc.InsertEvaluationParams{AccountID: acct, PackageID: pkg.ID,
 			BaseVersion: pkg.LiveVersion.Int32, CandidateVersion: int32(version), JudgeIntegrationID: judge, JudgeModel: req.JudgeModel,
 			SampleSize: int32(*req.SampleSize), MaxLossRate: int32(*req.MaxLossRate)})
+		if err != nil {
+			return err
+		}
 		out = evaluationView(row, name)
-		return err
+		if then != nil {
+			return then(tx, row)
+		}
+		return nil
 	})
 	return out, err
 }

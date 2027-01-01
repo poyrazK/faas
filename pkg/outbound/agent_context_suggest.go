@@ -9,6 +9,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -39,7 +40,10 @@ type AgentContextSuggestStore interface {
 }
 
 // Error codes a request can end with, besides a draft's.
-const suggestErrNoAnswer = "agent_context_suggest_no_answer"
+const (
+	suggestErrNoAnswer  = "agent_context_suggest_no_answer"
+	suggestErrNotStored = "agent_context_suggest_not_stored"
+)
 
 // AgentContextSuggestWorker runs claimed requests through Handler.
 type AgentContextSuggestWorker struct {
@@ -82,7 +86,12 @@ func (w *AgentContextSuggestWorker) ProcessOne(ctx context.Context) (bool, error
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	return true, w.Store.FinishAgentContextSuggestion(ctx, job.ID, fixes, code)
+	err = w.Store.FinishAgentContextSuggestion(ctx, job.ID, fixes, code)
+	if err != nil && code == "" {
+		// Claimed again, the customer would pay for the same answer again.
+		return true, errors.Join(err, w.Store.FinishAgentContextSuggestion(ctx, job.ID, nil, suggestErrNotStored))
+	}
+	return true, err
 }
 
 func (w *AgentContextSuggestWorker) suggest(ctx context.Context, job AgentContextSuggestJob) ([]agentcontext.SuggestedFix, string) {

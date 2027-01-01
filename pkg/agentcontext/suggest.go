@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -90,7 +91,7 @@ func (e SuggestEvidence) ParseFixes(text string, limit int) ([]SuggestedFix, err
 	}
 	out := []SuggestedFix{}
 	for _, f := range *reply.Fixes {
-		fix := SuggestedFix{Reason: cut(strings.TrimSpace(f.Reason), api.AgentContextSuggestReasonMaxBytes), Correction: strings.TrimSpace(f.Correction),
+		fix := SuggestedFix{Reason: cut(plainText(f.Reason), api.AgentContextSuggestReasonMaxBytes), Correction: plainText(f.Correction),
 			Path: f.Path, Runs: []string{}, Topics: []string{}}
 		for _, label := range f.Evidence {
 			e.trace(label, &fix)
@@ -99,9 +100,11 @@ func (e SuggestEvidence) ParseFixes(text string, limit int) ([]SuggestedFix, err
 			fix.Correction == "" || len(fix.Correction) > api.AgentContextSuggestFixMaxBytes {
 			continue
 		}
-		if CheckEditPath(fix.Path) != nil {
+		if CheckEditPath(fix.Path) != nil || plainText(fix.Path) != fix.Path {
 			fix.Path = ""
 		}
+		// Postgres bounds the stored answer.
+		fix.Runs = fix.Runs[:min(len(fix.Runs), api.AgentContextSuggestFixRunsMax)]
 		out = append(out, fix)
 	}
 	return out, nil
@@ -130,6 +133,17 @@ func (e SuggestEvidence) trace(label string, fix *SuggestedFix) {
 		add(&fix.Topics, e.Topics[n-1].Key)
 		add(&fix.Runs, e.Topics[n-1].Runs...)
 	}
+}
+
+// plainText trims s and drops control characters, which Postgres refuses
+// (NUL) or stores at six times their size.
+func plainText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // cut shortens s to at most n bytes of valid UTF-8.

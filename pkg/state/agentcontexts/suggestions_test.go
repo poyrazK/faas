@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -200,5 +201,123 @@ func TestSuggestRefusals(t *testing.T) {
 	six := 6
 	if _, err := s.Suggest(ctx, acct, "big", api.AgentContextSuggestionRequest{Integration: suggestAI, Model: "m", MaxFixes: &six}, price); err == nil {
 		t.Error("6 fixes were accepted")
+	}
+}
+
+// A fix whose test cannot start holds up nobody, replicas start a test once,
+// and a fix is only tested while it can still be accepted.
+// adr: 20261218233807
+func TestFixTestsStartOnceAndIndependently(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO outbound_integrations (id, account_id, name, ai_provider) VALUES ($1, $2, 'ai', 'anthropic')`, suggestAI, acct)
+	push := func(name string, files map[string]string, live bool) {
+		t.Helper()
+		if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, name, files), "", live); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ready stores a request whose one fix is drafted as version 2.
+	ready := func(name string, files map[string]string) string {
+		t.Helper()
+		push(name, files, true)
+		changed := map[string]string{}
+		for p, body := range files {
+			changed[p] = body
+		}
+		changed["instructions/a.md"] = "B.\n"
+		push(name, changed, false)
+		var request string
+		if err := pool.QueryRow(ctx, `WITH pkg AS (SELECT id FROM agent_context_packages WHERE name = $3),
+			p AS (INSERT INTO agent_context_proposals (account_id, package_id, base_version, version, status, correction, path)
+				SELECT $1, id, 1, 2, 'ready', 'Say B.', 'instructions/a.md' FROM pkg RETURNING id),
+			sg AS (INSERT INTO agent_context_suggestions (account_id, package_id, base_version, integration_id, model, fixes_max, test_samples, failures, questions, evidence, state, finished_at)
+				SELECT $1, id, 1, $2, 'm', 1, 2, 1, 1, '{}', 'done', now() FROM pkg RETURNING id),
+			f AS (INSERT INTO agent_context_suggestion_fixes (suggestion_id, n, proposal_id, topics) SELECT sg.id, 1, p.id, '{refund policy}' FROM sg, p)
+			SELECT id::text FROM sg`, acct, suggestAI, name).Scan(&request); err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	fix := func(name, request string) api.AgentContextSuggestedFix {
+		t.Helper()
+		out, err := s.Suggestion(ctx, acct, name, request)
+		if err != nil || len(out.Fixes) != 1 {
+			t.Fatalf("%s = %+v, %v", name, out, err)
+		}
+		return out.Fixes[0]
+	}
+	file := map[string]string{"instructions/a.md": "A.\n"}
+	push("dep", map[string]string{"knowledge/d.md": "D.\n"}, true)
+	broken := ready("broken", map[string]string{"instructions/a.md": "A.\n", "context.yaml": "requires: [dep@live]\n"})
+	stale := ready("moved", file)
+	healthy := ready("healthy", file)
+	if err := s.Delete(ctx, acct, "dep"); err != nil {
+		t.Fatal(err)
+	}
+	push("moved", map[string]string{"instructions/a.md": "C.\n"}, true)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := s.MaterializeSuggestions(ctx, 10); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if f := fix("broken", broken); f.Test != nil || f.TestPending || f.TestError != "agent_context_dependency_not_found" {
+		t.Errorf("unresolvable = %+v", f)
+	}
+	if f := fix("moved", stale); f.Test != nil || f.TestPending || f.TestError != "agent_context_proposal_stale" {
+		t.Errorf("stale = %+v", f)
+	}
+	list, err := s.ListEvaluations(ctx, acct, "healthy")
+	if f := fix("healthy", healthy); err != nil || len(list) != 1 || f.Test == nil || f.Test.ID != list[0].ID {
+		t.Errorf("healthy = %+v, evaluations %+v, %v", f, list, err)
+	}
+
+	// Automatic tests leave evaluations to the customer.
+	for range api.AgentContextEvaluationsPerDay - api.AgentContextSuggestEvaluationsKept - 1 {
+		if _, err := s.CreateEvaluation(ctx, acct, "healthy", api.AgentContextEvaluationRequest{Version: 2, JudgeIntegration: suggestAI, JudgeModel: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late := ready("late", file)
+	if _, err := s.MaterializeSuggestions(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if f := fix("late", late); f.Test != nil || f.TestError != "agent_context_evaluations_limit" {
+		t.Errorf("late = %+v", f)
+	}
+	if _, err := s.CreateEvaluation(ctx, acct, "late", api.AgentContextEvaluationRequest{Version: 2, JudgeIntegration: suggestAI, JudgeModel: "m"}); err != nil {
+		t.Errorf("the customer's own evaluation: %v", err)
+	}
+
+	// Accepting a fix answers the questions of its package's runs only.
+	for _, name := range []string{"late", "healthy"} {
+		res, err := s.Resolve(ctx, acct, name, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordRead(ctx, acct, "run-"+name, agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: res, Package: name, Version: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RecordNeed(ctx, acct, "run-"+name, "", api.AgentContextNeedRequest{Topic: "Refund policy", Question: "How long?"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.PromoteProposal(ctx, acct, "late", fix("late", late).Proposal.ID); err != nil {
+		t.Fatal(err)
+	}
+	var open string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(run_key, ',') FROM agent_context_needs WHERE status = 'open'`).Scan(&open); err != nil || open != "run-healthy" {
+		t.Errorf("open needs of %q, %v", open, err)
 	}
 }

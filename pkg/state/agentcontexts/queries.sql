@@ -1190,14 +1190,23 @@ WHERE n.account_id = @account_id AND n.status = 'open' AND res.root_package_id =
 GROUP BY n.topic_key ORDER BY count(*) DESC, n.topic_key LIMIT @lim;
 
 -- name: CapturedTurns :one
--- How many calls of a root version a test can replay, and what one uses.
-SELECT count(*)::bigint AS turns, coalesce(avg(t.input_tokens), 0)::bigint AS input_tokens,
-  coalesce(avg(t.output_tokens), 0)::bigint AS output_tokens, coalesce(avg(t.cost_millicents), 0)::bigint AS cost_millicents
-FROM agent_context_resolutions res
-JOIN agent_context_runs r ON r.resolution_id = res.id
-JOIN agent_context_turns t ON t.run_id = r.id
-WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
-  AND t.content_kept AND t.created_at >= @since::timestamptz;
+-- How many calls of a root version a test can replay, and what one uses: the
+-- mean of the largest calls, as many as a test replays, so a test of any of
+-- them uses no more.
+SELECT count(*)::bigint AS turns,
+  ceil(coalesce(avg(c.input_tokens) FILTER (WHERE c.by_input <= @largest::bigint), 0))::bigint AS input_tokens,
+  ceil(coalesce(avg(c.output_tokens) FILTER (WHERE c.by_output <= @largest), 0))::bigint AS output_tokens,
+  ceil(coalesce(avg(c.cost_millicents) FILTER (WHERE c.by_cost <= @largest), 0))::bigint AS cost_millicents
+FROM (
+  SELECT t.input_tokens, t.output_tokens, t.cost_millicents,
+    row_number() OVER (ORDER BY t.input_tokens DESC) AS by_input,
+    row_number() OVER (ORDER BY t.output_tokens DESC) AS by_output,
+    row_number() OVER (ORDER BY t.cost_millicents DESC) AS by_cost
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_turns t ON t.run_id = r.id
+  WHERE res.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+    AND t.content_kept AND t.created_at >= @since::timestamptz) c;
 
 -- name: CountSuggestionsSince :one
 SELECT count(*)::int FROM agent_context_suggestions WHERE account_id = @account_id AND created_at >= @since::timestamptz;
@@ -1233,7 +1242,8 @@ VALUES (@suggestion_id, @n, @proposal_id, @reason, @run_keys, @topics, @test_sta
 -- name: UntestedFixes :many
 -- Fixes whose proposal is drafted and whose test has not started.
 SELECT f.suggestion_id, f.n, s.account_id, s.integration_id, s.model, s.test_samples, s.base_version, pkg.name AS package_name,
-  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base
+  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base,
+  coalesce(pkg.live_version, 0)::int AS live_version
 FROM agent_context_suggestion_fixes f
 JOIN agent_context_suggestions s ON s.id = f.suggestion_id
 JOIN agent_context_proposals p ON p.id = f.proposal_id AND p.status = 'ready'
@@ -1241,12 +1251,21 @@ JOIN agent_context_packages pkg ON pkg.id = p.package_id
 WHERE f.test_state = 'waiting'
 ORDER BY s.created_at, f.n LIMIT @lim;
 
--- name: SetFixTest :exec
+-- name: SetFixTest :execrows
 UPDATE agent_context_suggestion_fixes SET test_state = @test_state, evaluation_id = sqlc.narg(evaluation_id), test_error = @test_error
-WHERE proposal_id = @proposal_id;
+WHERE proposal_id = @proposal_id AND test_state = 'waiting';
 
 -- name: ProposalFix :one
 SELECT * FROM agent_context_suggestion_fixes WHERE proposal_id = @proposal_id;
+
+-- name: AnswerPackageNeeds :execrows
+-- AnswerNeeds for the needs of one package's runs, any version.
+UPDATE agent_context_needs n
+SET status = 'answered', answer_package = @answer_package, answer_version = @answer_version,
+    answer_path = @answer_path, answered_at = now()
+FROM agent_context_resolutions res
+WHERE res.id = n.resolution_id AND res.root_package_id = @package_id
+  AND n.account_id = @account_id AND n.topic_key = @topic_key AND n.status = 'open';
 
 -- name: MoveFix :exec
 -- A redrafted fix is a new proposal with a test of its own.

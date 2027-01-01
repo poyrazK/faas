@@ -16041,7 +16041,8 @@ const (
 
 	// Suggested fixes (amendment 15): fixes per request, the failed runs and
 	// topics one reads, captured calls each fix is tested on, requests an
-	// account makes in 24 hours, and the model's answer.
+	// account makes in 24 hours, the evaluations of a day that automatic tests
+	// leave to the customer, the model's answer, and the runs kept per fix.
 	AgentContextSuggestFixesDefault    = 3
 	AgentContextSuggestFixesMax        = 5
 	AgentContextSuggestFailuresMax     = 50
@@ -16049,9 +16050,11 @@ const (
 	AgentContextSuggestTestDefault     = 5
 	AgentContextSuggestTestMax         = 20
 	AgentContextSuggestionsPerDay      = 10
+	AgentContextSuggestEvaluationsKept = 10
 	AgentContextSuggestOutputMaxTokens = 4096
 	AgentContextSuggestFixMaxBytes     = 4 << 10
 	AgentContextSuggestReasonMaxBytes  = 1000
+	AgentContextSuggestFixRunsMax      = 50
 
 	// Release notes (ADR-20261225190000): the commits listed (GitHub answers at
 	// most 250), the size of one subject, of GitHub's answer and how long apid

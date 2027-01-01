@@ -32,6 +32,8 @@ var (
 	ErrSuggestionsLimit = errors.New("agentcontexts: too many requests for fixes")
 	// ErrPackageTooLarge means the package has more text than a model drafts on.
 	ErrPackageTooLarge = errors.New("agentcontexts: the package is too large to draft on")
+	// errFixTaken means another pass started or skipped the fix's test.
+	errFixTaken = errors.New("agentcontexts: the fix's test is no longer waiting")
 )
 
 // ModelPrice prices a model's text tokens in millicents per million; ok is
@@ -82,7 +84,7 @@ func (s *Store) Suggest(ctx context.Context, accountID, name string, req api.Age
 		return api.AgentContextSuggestion{}, ErrNoEvidence
 	}
 	turns, err := s.q.CapturedTurns(ctx, s.pool, sqlc.CapturedTurnsParams{AccountID: acct, PackageID: pkg.ID, Version: pkg.LiveVersion.Int32,
-		Since: pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -api.OutboundAIRequestContentRetentionDays), Valid: true}})
+		Since: pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -api.OutboundAIRequestContentRetentionDays), Valid: true}, Largest: int64(*req.TestCalls)})
 	if err != nil {
 		return api.AgentContextSuggestion{}, err
 	}
@@ -94,8 +96,8 @@ func (s *Store) Suggest(ctx context.Context, accountID, name string, req api.Age
 		out.Estimate = suggestCost(size, len(evidence.Render()), *req.MaxFixes, tests, turns)
 		out.Estimate.UnexplainedFailures = unexplained
 		if in, answer, ok := price(ctx, accountID, req.Integration, model); ok {
-			// The replayed calls keep their own model, so they cost what
-			// they cost before.
+			// The replayed calls keep their own model, so they cost about
+			// what they cost before.
 			cost := (out.Estimate.InputTokensMax*in+out.Estimate.OutputTokensMax*answer)/1_000_000 + int64(*req.MaxFixes*tests)*turns.CostMillicents
 			out.Estimate.CostMillicentsMax = &cost
 		}
@@ -235,27 +237,32 @@ func (s *Store) Suggestion(ctx context.Context, accountID, name, suggestionID st
 
 // MaterializeSuggestions turns the fixes outboundd stored into drafting
 // proposals, and starts the test of every fix whose draft is ready, up to
-// limit of each.
+// limit of each. One that fails does not hold up the others.
 func (s *Store) MaterializeSuggestions(ctx context.Context, limit int) (int, error) {
 	ids, err := s.q.AnsweredSuggestions(ctx, s.pool, int32(limit))
 	if err != nil {
 		return 0, err
 	}
-	for i, sid := range ids {
-		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.proposeFixes(ctx, tx, sid) }); err != nil {
-			return i, err
+	done := 0
+	var failed []error
+	count := func(err error) {
+		if err != nil {
+			failed = append(failed, err)
+		} else {
+			done++
 		}
+	}
+	for _, sid := range ids {
+		count(pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.proposeFixes(ctx, tx, sid) }))
 	}
 	waiting, err := s.q.UntestedFixes(ctx, s.pool, int32(limit))
 	if err != nil {
-		return len(ids), err
+		return done, errors.Join(append(failed, err)...)
 	}
-	for i, f := range waiting {
-		if err := s.testFix(ctx, f); err != nil {
-			return len(ids) + i, err
-		}
+	for _, f := range waiting {
+		count(s.testFix(ctx, f))
 	}
-	return len(ids) + len(waiting), nil
+	return done, errors.Join(failed...)
 }
 
 func (s *Store) proposeFixes(ctx context.Context, tx pgx.Tx, sid pgtype.UUID) error {
@@ -294,39 +301,59 @@ func (s *Store) proposeFixes(ctx context.Context, tx pgx.Tx, sid pgtype.UUID) er
 
 // testFix starts the replay of one drafted fix, or records why it cannot be
 // tested. A replay swaps the pinned files and the rules, so a fix in another
-// file would compare a call with itself.
+// file would compare a call with itself. The fix is marked in the transaction
+// that records the evaluation, so two replicas never start two.
 func (s *Store) testFix(ctx context.Context, f sqlc.UntestedFixesRow) error {
 	accountID := idString(f.AccountID)
 	set := sqlc.SetFixTestParams{ProposalID: f.ProposalID, TestState: "skipped"}
-	changed, err := s.injectedChanged(ctx, accountID, f.PackageName, int(f.ProposalBase), int(f.Version))
-	if err == nil && !changed {
-		set.TestError = "agent_context_test_not_injected"
-		return s.q.SetFixTest(ctx, s.pool, set)
-	}
-	var evaluation api.AgentContextEvaluation
-	if err == nil {
-		samples := int(f.TestSamples)
-		evaluation, err = s.CreateEvaluation(ctx, accountID, f.PackageName, api.AgentContextEvaluationRequest{Version: int(f.Version),
-			JudgeIntegration: idString(f.IntegrationID), JudgeModel: f.Model, SampleSize: &samples})
-	}
-	switch {
-	case err == nil:
-		set.TestState = "started"
-		if set.EvaluationID, err = id(evaluation.ID); err != nil {
-			return err
-		}
-	case errors.Is(err, ErrEvaluationsLimit):
-		set.TestError = "agent_context_evaluations_limit"
-	case errors.Is(err, ErrJudgeUnavailable):
-		set.TestError = "agent_context_judge_unavailable"
-	case errors.Is(err, ErrPinnedTooLarge):
-		set.TestError = "agent_context_pinned_too_large"
-	case errors.Is(err, ErrCandidateIsLive), errors.Is(err, ErrNotFound), errors.Is(err, ErrFileGone):
-		set.TestError = "agent_context_test_version_gone"
-	default:
+	skip := func(code string) error {
+		set.TestError = code
+		_, err := s.q.SetFixTest(ctx, s.pool, set)
 		return err
 	}
-	return s.q.SetFixTest(ctx, s.pool, set)
+	if f.ProposalBase != f.LiveVersion {
+		return skip("agent_context_proposal_stale")
+	}
+	changed, err := s.injectedChanged(ctx, accountID, f.PackageName, int(f.ProposalBase), int(f.Version))
+	if err == nil && !changed {
+		return skip("agent_context_test_not_injected")
+	}
+	if err == nil {
+		samples := int(f.TestSamples)
+		// Automatic tests leave the customer a part of the day's evaluations.
+		_, err = s.createEvaluation(ctx, accountID, f.PackageName, api.AgentContextEvaluationRequest{Version: int(f.Version),
+			JudgeIntegration: idString(f.IntegrationID), JudgeModel: f.Model, SampleSize: &samples},
+			api.AgentContextEvaluationsPerDay-api.AgentContextSuggestEvaluationsKept, func(tx pgx.Tx, e sqlc.AgentContextEvaluation) error {
+				if e.BaseVersion != f.ProposalBase {
+					return ErrProposalStale
+				}
+				n, err := s.q.SetFixTest(ctx, tx, sqlc.SetFixTestParams{ProposalID: f.ProposalID, TestState: "started", EvaluationID: e.ID})
+				if err == nil && n == 0 {
+					err = errFixTaken
+				}
+				return err
+			})
+	}
+	var problem *agentcontext.Problem
+	switch {
+	case err == nil, errors.Is(err, errFixTaken):
+		return nil
+	case errors.Is(err, ErrProposalStale):
+		return skip("agent_context_proposal_stale")
+	case errors.Is(err, ErrEvaluationsLimit):
+		return skip("agent_context_evaluations_limit")
+	case errors.Is(err, ErrJudgeUnavailable):
+		return skip("agent_context_judge_unavailable")
+	case errors.Is(err, ErrPinnedTooLarge):
+		return skip("agent_context_pinned_too_large")
+	case errors.Is(err, ErrCandidateIsLive), errors.Is(err, ErrNotFound), errors.Is(err, ErrFileGone):
+		return skip("agent_context_test_version_gone")
+	case errors.As(err, &problem):
+		// The package cannot be resolved, such as when one it requires was
+		// deleted. Trying again would not help.
+		return skip(problem.Code)
+	}
+	return err
 }
 
 // injectedChanged reports whether two versions can inject different text: in
@@ -399,9 +426,10 @@ func (s *Store) RedraftProposal(ctx context.Context, accountID, name, proposalID
 }
 
 // answerFixTopics marks the questions a promoted fix was about answered, so
-// the next request does not read them again.
-func (s *Store) answerFixTopics(ctx context.Context, p sqlc.AgentContextProposal, name string) error {
-	fix, err := s.q.ProposalFix(ctx, s.pool, p.ID)
+// the next request does not read them again. Runs of other packages keep
+// theirs: those packages did not get the fix.
+func (s *Store) answerFixTopics(ctx context.Context, tx pgx.Tx, p sqlc.AgentContextProposal, name string) error {
+	fix, err := s.q.ProposalFix(ctx, tx, p.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -409,7 +437,7 @@ func (s *Store) answerFixTopics(ctx context.Context, p sqlc.AgentContextProposal
 		return err
 	}
 	for _, topic := range fix.Topics {
-		if _, err := s.q.AnswerNeeds(ctx, s.pool, sqlc.AnswerNeedsParams{AccountID: p.AccountID, TopicKey: topic, AnswerPackage: name,
+		if _, err := s.q.AnswerPackageNeeds(ctx, tx, sqlc.AnswerPackageNeedsParams{AccountID: p.AccountID, PackageID: p.PackageID, TopicKey: topic, AnswerPackage: name,
 			AnswerVersion: p.Version.Int32, AnswerPath: p.Path}); err != nil {
 			return err
 		}

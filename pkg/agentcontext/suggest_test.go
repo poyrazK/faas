@@ -2,6 +2,7 @@ package agentcontext
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,6 +30,8 @@ func TestSuggestedFixesNameTheirEvidence(t *testing.T) {
 			[]SuggestedFix{{Reason: "r", Correction: "Never use alert().", Path: "instructions/ui.md", Runs: []string{"run-2", "run-3"}, Topics: []string{"refund policy"}}}, nil},
 		{"unusable path", `{"fixes":[{"evidence":["F1"],"correction":"x","path":"../etc/passwd"}]}`,
 			[]SuggestedFix{{Correction: "x", Runs: []string{"run-1"}, Topics: []string{}}}, nil},
+		{"control characters", `{"fixes":[{"evidence":["F1"],"reason":"a\u0000b","correction":"x\u0000\u0001\n\ty","path":"a\u0001.md"}]}`,
+			[]SuggestedFix{{Reason: "ab", Correction: "x\n\ty", Runs: []string{"run-1"}, Topics: []string{}}}, nil},
 		{"dropped", `{"fixes":[{"evidence":["F3","Q0","Z1","F",""],"correction":"x"},{"evidence":["F1"],"correction":" "},{"evidence":["F1"],"correction":"` + long + `"}]}`,
 			[]SuggestedFix{}, nil},
 		{"limit", `{"fixes":[{"evidence":["F1"],"correction":"a","path":"a.md"},{"evidence":["F1"],"correction":"b"}]}`,
@@ -41,5 +44,16 @@ func TestSuggestedFixesNameTheirEvidence(t *testing.T) {
 		if !errors.Is(err, tc.err) || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s = %+v, %v", tc.name, got, err)
 		}
+	}
+}
+
+func TestSuggestedFixKeepsSomeRuns(t *testing.T) {
+	topic := SuggestTopic{Key: "k", Topic: "k"}
+	for i := range api.AgentContextSuggestFixRunsMax + 1 {
+		topic.Runs = append(topic.Runs, fmt.Sprintf("run-%d", i))
+	}
+	got, err := SuggestEvidence{Topics: []SuggestTopic{topic}}.ParseFixes(`{"fixes":[{"evidence":["Q1"],"correction":"x"}]}`, 1)
+	if err != nil || len(got) != 1 || len(got[0].Runs) != api.AgentContextSuggestFixRunsMax {
+		t.Fatalf("fixes = %+v, %v", got, err)
 	}
 }

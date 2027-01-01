@@ -132,6 +132,40 @@ func (q *Queries) AnswerNeeds(ctx context.Context, db DBTX, arg AnswerNeedsParam
 	return result.RowsAffected(), nil
 }
 
+const answerPackageNeeds = `-- name: AnswerPackageNeeds :execrows
+UPDATE agent_context_needs n
+SET status = 'answered', answer_package = $1, answer_version = $2,
+    answer_path = $3, answered_at = now()
+FROM agent_context_resolutions res
+WHERE res.id = n.resolution_id AND res.root_package_id = $4
+  AND n.account_id = $5 AND n.topic_key = $6 AND n.status = 'open'
+`
+
+type AnswerPackageNeedsParams struct {
+	AnswerPackage string
+	AnswerVersion int32
+	AnswerPath    string
+	PackageID     pgtype.UUID
+	AccountID     pgtype.UUID
+	TopicKey      string
+}
+
+// AnswerNeeds for the needs of one package's runs, any version.
+func (q *Queries) AnswerPackageNeeds(ctx context.Context, db DBTX, arg AnswerPackageNeedsParams) (int64, error) {
+	result, err := db.Exec(ctx, answerPackageNeeds,
+		arg.AnswerPackage,
+		arg.AnswerVersion,
+		arg.AnswerPath,
+		arg.PackageID,
+		arg.AccountID,
+		arg.TopicKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const answeredSuggestions = `-- name: AnsweredSuggestions :many
 SELECT id FROM agent_context_suggestions WHERE state = 'answered' ORDER BY created_at LIMIT $1
 `
@@ -292,16 +326,24 @@ func (q *Queries) CancelQueuedSuiteTrials(ctx context.Context, db DBTX, suiteID 
 }
 
 const capturedTurns = `-- name: CapturedTurns :one
-SELECT count(*)::bigint AS turns, coalesce(avg(t.input_tokens), 0)::bigint AS input_tokens,
-  coalesce(avg(t.output_tokens), 0)::bigint AS output_tokens, coalesce(avg(t.cost_millicents), 0)::bigint AS cost_millicents
-FROM agent_context_resolutions res
-JOIN agent_context_runs r ON r.resolution_id = res.id
-JOIN agent_context_turns t ON t.run_id = r.id
-WHERE res.account_id = $1 AND res.root_package_id = $2 AND res.root_version = $3
-  AND t.content_kept AND t.created_at >= $4::timestamptz
+SELECT count(*)::bigint AS turns,
+  ceil(coalesce(avg(c.input_tokens) FILTER (WHERE c.by_input <= $1::bigint), 0))::bigint AS input_tokens,
+  ceil(coalesce(avg(c.output_tokens) FILTER (WHERE c.by_output <= $1), 0))::bigint AS output_tokens,
+  ceil(coalesce(avg(c.cost_millicents) FILTER (WHERE c.by_cost <= $1), 0))::bigint AS cost_millicents
+FROM (
+  SELECT t.input_tokens, t.output_tokens, t.cost_millicents,
+    row_number() OVER (ORDER BY t.input_tokens DESC) AS by_input,
+    row_number() OVER (ORDER BY t.output_tokens DESC) AS by_output,
+    row_number() OVER (ORDER BY t.cost_millicents DESC) AS by_cost
+  FROM agent_context_resolutions res
+  JOIN agent_context_runs r ON r.resolution_id = res.id
+  JOIN agent_context_turns t ON t.run_id = r.id
+  WHERE res.account_id = $2 AND res.root_package_id = $3 AND res.root_version = $4
+    AND t.content_kept AND t.created_at >= $5::timestamptz) c
 `
 
 type CapturedTurnsParams struct {
+	Largest   int64
 	AccountID pgtype.UUID
 	PackageID pgtype.UUID
 	Version   int32
@@ -315,9 +357,12 @@ type CapturedTurnsRow struct {
 	CostMillicents int64
 }
 
-// How many calls of a root version a test can replay, and what one uses.
+// How many calls of a root version a test can replay, and what one uses: the
+// mean of the largest calls, as many as a test replays, so a test of any of
+// them uses no more.
 func (q *Queries) CapturedTurns(ctx context.Context, db DBTX, arg CapturedTurnsParams) (CapturedTurnsRow, error) {
 	row := db.QueryRow(ctx, capturedTurns,
+		arg.Largest,
 		arg.AccountID,
 		arg.PackageID,
 		arg.Version,
@@ -5470,9 +5515,9 @@ func (q *Queries) SemanticSearchByName(ctx context.Context, db DBTX, arg Semanti
 	return i, err
 }
 
-const setFixTest = `-- name: SetFixTest :exec
+const setFixTest = `-- name: SetFixTest :execrows
 UPDATE agent_context_suggestion_fixes SET test_state = $1, evaluation_id = $2, test_error = $3
-WHERE proposal_id = $4
+WHERE proposal_id = $4 AND test_state = 'waiting'
 `
 
 type SetFixTestParams struct {
@@ -5482,14 +5527,17 @@ type SetFixTestParams struct {
 	ProposalID   pgtype.UUID
 }
 
-func (q *Queries) SetFixTest(ctx context.Context, db DBTX, arg SetFixTestParams) error {
-	_, err := db.Exec(ctx, setFixTest,
+func (q *Queries) SetFixTest(ctx context.Context, db DBTX, arg SetFixTestParams) (int64, error) {
+	result, err := db.Exec(ctx, setFixTest,
 		arg.TestState,
 		arg.EvaluationID,
 		arg.TestError,
 		arg.ProposalID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setGitChecks = `-- name: SetGitChecks :execrows
@@ -6144,7 +6192,8 @@ func (q *Queries) TouchRun(ctx context.Context, db DBTX, arg TouchRunParams) (To
 
 const untestedFixes = `-- name: UntestedFixes :many
 SELECT f.suggestion_id, f.n, s.account_id, s.integration_id, s.model, s.test_samples, s.base_version, pkg.name AS package_name,
-  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base
+  p.id AS proposal_id, coalesce(p.version, 0)::int AS version, p.base_version AS proposal_base,
+  coalesce(pkg.live_version, 0)::int AS live_version
 FROM agent_context_suggestion_fixes f
 JOIN agent_context_suggestions s ON s.id = f.suggestion_id
 JOIN agent_context_proposals p ON p.id = f.proposal_id AND p.status = 'ready'
@@ -6165,6 +6214,7 @@ type UntestedFixesRow struct {
 	ProposalID    pgtype.UUID
 	Version       int32
 	ProposalBase  int32
+	LiveVersion   int32
 }
 
 // Fixes whose proposal is drafted and whose test has not started.
@@ -6189,6 +6239,7 @@ func (q *Queries) UntestedFixes(ctx context.Context, db DBTX, lim int32) ([]Unte
 			&i.ProposalID,
 			&i.Version,
 			&i.ProposalBase,
+			&i.LiveVersion,
 		); err != nil {
 			return nil, err
 		}
