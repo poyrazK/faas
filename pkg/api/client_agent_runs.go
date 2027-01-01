@@ -28,7 +28,7 @@ func (c *Client) QueryAgentRuns(ctx context.Context, query AgentRunQuery) (Agent
 			q.Set(name, value)
 		}
 	}
-	query.AgentSearch.Query(q)
+	query.Query(q)
 	if query.Version > 0 {
 		q.Set("version", strconv.Itoa(query.Version))
 	}

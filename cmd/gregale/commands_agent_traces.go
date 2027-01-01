@@ -76,7 +76,7 @@ func cmdAgentTraceList(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(list))
 	}
-	if len(list.Items) == 0 && (q.Agent != "" || q.Conversation != "" || q.Failed != nil || q.Before != "" || !q.AgentSearch.IsZero()) {
+	if len(list.Items) == 0 && (q.Agent != "" || q.Conversation != "" || q.Failed != nil || q.Before != "" || !q.IsZero()) {
 		_, _ = fmt.Fprintln(osStdout, "No trace matches.")
 		return 0
 	}

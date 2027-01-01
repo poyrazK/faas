@@ -176,7 +176,7 @@ func (q AgentTraceQuery) encode() string {
 			v.Set(key, value)
 		}
 	}
-	q.AgentSearch.Query(v)
+	q.Query(v)
 	if q.Failed != nil {
 		v.Set("failed", strconv.FormatBool(*q.Failed))
 	}

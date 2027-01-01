@@ -1203,7 +1203,7 @@ func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run,
 		return err
 	}
 	var err error
-	if f.AgentSearch.IsZero() {
+	if f.IsZero() {
 		err = list(s.pool)
 	} else {
 		err = s.searching(ctx, func(tx pgx.Tx) error { return list(tx) })
