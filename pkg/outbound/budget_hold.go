@@ -1,9 +1,6 @@
 package outbound
 
 import (
-	"context"
-	"fmt"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -14,15 +11,15 @@ func paidAICall(spec AdmissionSpec) bool {
 	return !spec.CustomerKey && (spec.SupplierID != "" || spec.AIReservedTokens > 0 || spec.AIReservedCostMillicents > 0)
 }
 
-// budgetHeld reports whether a pause_and_ask budget at its limit covers a paid
-// AI call (ADR-20270101150000 slice 2). The budget belongs to whoever pays for
-// the calling app, or for a call with no app to the integration's owner, as
-// FinancialModelSpend counts it. A call paid to the customer's provider is held
-// only by a budget that counts provider_models.
-func budgetHeld(ctx context.Context, tx pgx.Tx, integrationID, bindingAppID uuid.UUID) (bool, error) {
+// queueBudgetHeld queues the read of whether a pause_and_ask budget at its limit
+// covers a paid AI call (ADR-20270101150000 slice 2), in admission's first
+// round trip. The budget belongs to whoever pays for the calling app, or for a
+// call with no app to the integration's owner, as FinancialModelSpend counts
+// it. A call paid to the customer's provider is held only by a budget that
+// counts provider_models.
+func queueBudgetHeld(batch *pgx.Batch, integrationID, bindingAppID uuid.UUID) {
 	app := uuid.NullUUID{UUID: bindingAppID, Valid: bindingAppID != uuid.Nil}
-	var held bool
-	err := tx.QueryRow(ctx, `
+	batch.Queue(`
 		SELECT EXISTS (
 		  SELECT 1
 		    FROM outbound_integrations i
@@ -39,9 +36,5 @@ func budgetHeld(ctx context.Context, tx pgx.Tx, integrationID, bindingAppID uuid
 		           WHEN 'account' THEN true
 		           WHEN 'project' THEN (p.spec->'scope'->>'id')::uuid = a.project_id
 		           WHEN 'app' THEN (p.spec->'scope'->>'id')::uuid = a.id
-		           ELSE false END)`, integrationID, app).Scan(&held)
-	if err != nil {
-		return false, fmt.Errorf("read budget holds: %w", err)
-	}
-	return held, nil
+		           ELSE false END)`, integrationID, app)
 }
