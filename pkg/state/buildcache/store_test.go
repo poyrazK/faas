@@ -27,7 +27,7 @@ const (
 func open(t *testing.T) (*buildcache.Store, *pgxpool.Pool) {
 	t.Helper()
 	pool := pgtest.Open(t)
-	raw, err := migrations.FS.ReadFile("20270101141700100_build_cache.sql")
+	raw, err := migrations.FS.ReadFile("20270101210534100_build_cache.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func open(t *testing.T) (*buildcache.Store, *pgxpool.Pool) {
 
 func put(t *testing.T, s *buildcache.Store, account, key string, size, capBytes int64) buildcache.Entry {
 	t.Helper()
-	e := buildcache.Entry{ID: uuid.NewString(), AccountID: account, Key: key, SizeBytes: size, TaskDurationMS: 1200, Tag: "sig"}
+	e := buildcache.Entry{ID: uuid.NewString(), AccountID: account, Tool: buildcache.ToolTurborepo, Key: key, SizeBytes: size, TaskDurationMS: 1200, Tag: "sig"}
 	if err := s.Begin(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
@@ -66,14 +66,14 @@ func wantUsage(t *testing.T, s *buildcache.Store, account string, bytes, entries
 
 func wantMissing(t *testing.T, s *buildcache.Store, account, key string) {
 	t.Helper()
-	if _, err := s.Find(t.Context(), account, key); !errors.Is(err, buildcache.ErrNotFound) {
+	if _, err := s.Find(t.Context(), account, buildcache.ToolTurborepo, key); !errors.Is(err, buildcache.ErrNotFound) {
 		t.Fatalf("%s: got %v, want ErrNotFound", key, err)
 	}
 }
 
 func TestEntryIsVisibleOnlyAfterPublishAndOnlyToItsAccount(t *testing.T) {
 	s, _ := open(t)
-	e := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Key: "k", SizeBytes: 10}
+	e := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Tool: buildcache.ToolTurborepo, Key: "k", SizeBytes: 10}
 	if err := s.Begin(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
@@ -81,13 +81,13 @@ func TestEntryIsVisibleOnlyAfterPublishAndOnlyToItsAccount(t *testing.T) {
 	if err := s.Publish(t.Context(), e, big); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Find(t.Context(), alice, "k")
+	got, err := s.Find(t.Context(), alice, buildcache.ToolTurborepo, "k")
 	if err != nil || got.ID != e.ID || got.SizeBytes != 10 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	wantMissing(t, s, bob, "k")
 	// A discarded upload cannot be published later.
-	late := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Key: "late", SizeBytes: 5}
+	late := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Tool: buildcache.ToolTurborepo, Key: "late", SizeBytes: 5}
 	if err := errors.Join(s.Begin(t.Context(), late), s.Discard(t.Context(), late.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestReuploadReplacesTheEntry(t *testing.T) {
 	s, _ := open(t)
 	first := put(t, s, alice, "k", 10, big)
 	second := put(t, s, alice, "k", 30, big)
-	got, err := s.Find(t.Context(), alice, "k")
+	got, err := s.Find(t.Context(), alice, buildcache.ToolTurborepo, "k")
 	if err != nil || got.ID != second.ID || got.Tag != "sig" || got.TaskDurationMS != 1200 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -131,7 +131,7 @@ func TestFullCacheDropsTheLeastRecentlyUsed(t *testing.T) {
 	}
 	put(t, s, bob, "a", 10, 30)
 	// a is the oldest, but it was just used.
-	a, err := s.Find(t.Context(), alice, "a")
+	a, err := s.Find(t.Context(), alice, buildcache.ToolTurborepo, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestFullCacheDropsTheLeastRecentlyUsed(t *testing.T) {
 	put(t, s, alice, "d", 5, 30)
 	wantMissing(t, s, alice, "b")
 	for _, key := range []string{"a", "c", "d"} {
-		if _, err := s.Find(t.Context(), alice, key); err != nil {
+		if _, err := s.Find(t.Context(), alice, buildcache.ToolTurborepo, key); err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}
@@ -155,7 +155,7 @@ func TestParallelUploadsStayWithinTheCap(t *testing.T) {
 	errs := make(chan error, 40)
 	for i := range 40 {
 		wg.Go(func() {
-			e := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Key: fmt.Sprintf("k%d", i%25), SizeBytes: 10}
+			e := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Tool: buildcache.ToolTurborepo, Key: fmt.Sprintf("k%d", i%25), SizeBytes: 10}
 			if err := s.Begin(t.Context(), e); err != nil {
 				errs <- err
 				return
@@ -207,7 +207,7 @@ func TestDropAndAbandon(t *testing.T) {
 		}
 	}
 	wantUsage(t, s, alice, 0, 0)
-	lost := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Key: "lost", SizeBytes: 5}
+	lost := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Tool: buildcache.ToolTurborepo, Key: "lost", SizeBytes: 5}
 	if err := errors.Join(s.Begin(t.Context(), lost), s.Abandon(t.Context(), time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -285,4 +285,31 @@ func TestActivityAddsUpAndOldDaysGo(t *testing.T) {
 	if u, err = s.Usage(t.Context(), alice, 365); err != nil || u.Activity.Hits != 11 {
 		t.Fatalf("hits after prune %d, %v", u.Activity.Hits, err)
 	}
+}
+
+func TestToolsShareTheCapNotTheKeys(t *testing.T) {
+	s, _ := open(t)
+	for _, e := range []buildcache.Entry{{Tool: buildcache.ToolGo, SizeBytes: 0}, {Tool: buildcache.ToolGradle, SizeBytes: 10}, {Tool: buildcache.ToolBazel, SizeBytes: 20}} {
+		e.ID, e.AccountID, e.Key = uuid.NewString(), alice, "same"
+		if err := errors.Join(s.Begin(t.Context(), e), s.Publish(t.Context(), e, big)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Find(t.Context(), alice, e.Tool, "same"); err != nil || got.ID != e.ID || got.Tool != e.Tool {
+			t.Fatalf("%s: %+v, %v", e.Tool, got, err)
+		}
+	}
+	wantMissing(t, s, alice, "same") // Turborepo has none
+	wantUsage(t, s, alice, 30, 3)
+	// Clearing takes the entries without a file too, also when nothing else is left.
+	if n, err := s.Clear(t.Context(), alice); err != nil || n != 3 {
+		t.Fatalf("cleared %d, %v", n, err)
+	}
+	e := buildcache.Entry{ID: uuid.NewString(), AccountID: alice, Tool: buildcache.ToolGo, Key: "empty"}
+	if err := errors.Join(s.Begin(t.Context(), e), s.Publish(t.Context(), e, big)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Clear(t.Context(), alice); err != nil || n != 1 {
+		t.Fatalf("cleared %d, %v", n, err)
+	}
+	wantUsage(t, s, alice, 0, 0)
 }

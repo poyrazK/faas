@@ -1,4 +1,4 @@
--- Compile-time projection of migration 20270101141700100 and of the columns
+-- Compile-time projection of migration 20270101210534100 and of the columns
 -- read from accounts. It never runs against a database.
 CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL);
 CREATE TABLE build_cache_entries (

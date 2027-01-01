@@ -1,6 +1,7 @@
-// Package buildcache serves the shared build cache (ADR-20270101141700):
-// Turborepo's remote cache protocol over the platform's artifact storage. A
-// build never depends on it; an entry that cannot be served is a miss.
+// Package buildcache serves the shared build cache (ADR-20270101141700): the
+// remote cache protocols of common build tools over the platform's artifact
+// storage. A build never depends on it; an entry that cannot be served is a
+// miss.
 package buildcache
 
 import (
@@ -34,7 +35,7 @@ type Index interface {
 	Begin(ctx context.Context, e store.Entry) error
 	Discard(ctx context.Context, id string) error
 	Publish(ctx context.Context, e store.Entry, capBytes int64) error
-	Find(ctx context.Context, accountID, key string) (store.Entry, error)
+	Find(ctx context.Context, accountID, tool, key string) (store.Entry, error)
 	Touch(ctx context.Context, id string) error
 	Drop(ctx context.Context, accountID, id string) error
 	Clear(ctx context.Context, accountID string) (int64, error)
@@ -84,14 +85,18 @@ func (h *Handler) Events(w http.ResponseWriter, _ *http.Request, _ state.Account
 	httpkit.WriteJSON(w, http.StatusOK, struct{}{})
 }
 
-// Get answers GET and HEAD for one entry.
+// Get answers GET and HEAD for one Turborepo entry.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	hash := r.PathValue("hash")
 	if !hashShape.MatchString(hash) {
 		badRequest(w, "the artifact hash must be 1 to 128 letters, digits, dashes or underscores")
 		return
 	}
-	entry, err := h.index.Find(r.Context(), acct.ID, hash)
+	h.get(w, r, acct, store.ToolTurborepo, hash)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request, acct state.Account, tool, key string) {
+	entry, err := h.index.Find(r.Context(), acct.ID, tool, key)
 	if errors.Is(err, store.ErrNotFound) {
 		h.miss(w, r, acct)
 		return
@@ -124,12 +129,7 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), api.BuildCacheTransferTimeout)
 	defer cancel()
-	blobs, err := h.blobs(ctx)
-	if err != nil {
-		h.internal(w, r, "open build cache storage", err)
-		return
-	}
-	body, err := blobs.Get(ctx, blobKey(acct.ID, entry.ID))
+	body, err := h.open(ctx, entry)
 	if storage.IsNotFound(err) {
 		h.warn("build cache file is missing", h.index.Drop(ctx, acct.ID, entry.ID), "entry_id", entry.ID)
 		h.miss(w, r, acct)
@@ -154,6 +154,18 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	}
 }
 
+// open reads an entry's file; an entry of size 0 has none.
+func (h *Handler) open(ctx context.Context, e store.Entry) (io.ReadCloser, error) {
+	if e.SizeBytes == 0 {
+		return http.NoBody, nil
+	}
+	blobs, err := h.blobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return blobs.Get(ctx, blobKey(e.AccountID, e.ID))
+}
+
 func entryHeaders(w http.ResponseWriter, e store.Entry) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(e.SizeBytes, 10))
@@ -163,29 +175,45 @@ func entryHeaders(w http.ResponseWriter, e store.Entry) {
 	}
 }
 
-// Put stores one entry. A second upload of a hash replaces the first.
+// Put stores one Turborepo entry.
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	entry, problem := upload(r, acct)
+	hash := r.PathValue("hash")
+	if !hashShape.MatchString(hash) {
+		badRequest(w, "the artifact hash must be 1 to 128 letters, digits, dashes or underscores")
+		return
+	}
+	if r.ContentLength == 0 {
+		badRequest(w, "the artifact is empty")
+		return
+	}
+	if h.put(w, r, acct, store.ToolTurborepo, hash) {
+		httpkit.WriteJSON(w, http.StatusAccepted, map[string][]string{"urls": {}})
+	}
+}
+
+// put stores one entry and reports whether it did; if not, it has answered. A
+// second upload of a key replaces the first.
+func (h *Handler) put(w http.ResponseWriter, r *http.Request, acct state.Account, tool, key string) bool {
+	entry, problem := upload(r, acct, tool, key)
 	if problem != nil {
 		api.WriteProblem(w, problem)
-		return
+		return false
 	}
 	release, ok := h.transfer(w, r, acct)
 	if !ok {
-		return
+		return false
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), api.BuildCacheTransferTimeout)
 	defer cancel()
 	if err := h.store(ctx, entry, r.Body, api.BuildCacheMaxBytes(acct.Plan)); err != nil {
-		if r.Context().Err() != nil {
-			return // the client went away
+		if r.Context().Err() == nil { // else the client went away
+			h.internal(w, r, "store build cache entry", err)
 		}
-		h.internal(w, r, "store build cache entry", err)
-		return
+		return false
 	}
 	h.stats.add(acct.ID, store.Activity{Uploads: 1, UploadedBytes: entry.SizeBytes})
-	httpkit.WriteJSON(w, http.StatusAccepted, map[string][]string{"urls": {}})
+	return true
 }
 
 // store records the entry, then its file, then makes it live, so a crash at
@@ -198,7 +226,9 @@ func (h *Handler) store(ctx context.Context, e store.Entry, body io.Reader, capB
 	if err := h.index.Begin(ctx, e); err != nil {
 		return err
 	}
-	err = blobs.Put(ctx, blobKey(e.AccountID, e.ID), &exact{r: body, left: e.SizeBytes})
+	if e.SizeBytes > 0 {
+		err = blobs.Put(ctx, blobKey(e.AccountID, e.ID), &exact{r: body, left: e.SizeBytes})
+	}
 	if err == nil {
 		err = h.index.Publish(ctx, e, capBytes)
 	}
@@ -209,22 +239,18 @@ func (h *Handler) store(ctx context.Context, e store.Entry, body io.Reader, capB
 }
 
 // upload reads and checks everything about an upload but its body.
-func upload(r *http.Request, acct state.Account) (store.Entry, *api.Problem) {
-	hash, tag := r.PathValue("hash"), r.Header.Get(tagHeader)
+func upload(r *http.Request, acct state.Account, tool, key string) (store.Entry, *api.Problem) {
+	tag := r.Header.Get(tagHeader)
 	bad := func(status int, detail string) *api.Problem {
 		return api.NewProblem(status, api.CodeBadRequest, "Invalid artifact upload", detail)
 	}
 	switch limit := min(api.BuildCacheEntryMaxBytes, api.BuildCacheMaxBytes(acct.Plan)); {
 	case limit == 0:
 		return store.Entry{}, api.ErrPlanBuildCacheNotAllowed(acct.Plan)
-	case !hashShape.MatchString(hash):
-		return store.Entry{}, bad(http.StatusBadRequest, "the artifact hash must be 1 to 128 letters, digits, dashes or underscores")
 	case r.ContentLength < 0:
 		return store.Entry{}, bad(http.StatusLengthRequired, "send the artifact with a Content-Length header")
-	case r.ContentLength == 0:
-		return store.Entry{}, bad(http.StatusBadRequest, "the artifact is empty")
 	case r.ContentLength > limit:
-		return store.Entry{}, bad(http.StatusRequestEntityTooLarge, "the artifact is larger than the build cache takes; the build itself is not affected").WithByteLimit(limit, r.ContentLength)
+		return store.Entry{}, bad(http.StatusRequestEntityTooLarge, "the file is larger than the build cache takes; the build itself is not affected").WithByteLimit(limit, r.ContentLength)
 	case len(tag) > api.BuildCacheTagMaxBytes || strings.ToValidUTF8(tag, "") != tag:
 		return store.Entry{}, bad(http.StatusBadRequest, "the "+tagHeader+" header is not a signature")
 	}
@@ -234,7 +260,7 @@ func upload(r *http.Request, acct state.Account) (store.Entry, *api.Problem) {
 	if err != nil || ran < 0 {
 		ran = 0
 	}
-	return store.Entry{ID: uuid.NewString(), AccountID: acct.ID, Key: hash, SizeBytes: r.ContentLength,
+	return store.Entry{ID: uuid.NewString(), AccountID: acct.ID, Tool: tool, Key: key, SizeBytes: r.ContentLength,
 		TaskDurationMS: min(ran, api.BuildCacheTaskMax.Milliseconds()), Tag: tag}, nil
 }
 

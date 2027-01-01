@@ -1,4 +1,4 @@
--- filename: 20270101141700100_build_cache.sql
+-- filename: 20270101210534100_build_cache.sql
 -- migration-compat: expand
 -- ADR-20270101141700: the index of the shared build cache. The files are in
 -- platform storage at build-cache/<account_id>/<id>. No table references
@@ -9,10 +9,10 @@
 CREATE TABLE IF NOT EXISTS build_cache_entries (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
- tool text NOT NULL CHECK (tool IN ('turborepo')),
+ tool text NOT NULL CHECK (tool IN ('turborepo','sccache','go','gradle','bazel','nx','ccache')),
  cache_key text NOT NULL CHECK (char_length(cache_key) BETWEEN 1 AND 128),
  state text NOT NULL CHECK (state IN ('uploading','live','deleted')),
- size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+ size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
  task_duration_ms bigint NOT NULL DEFAULT 0 CHECK (task_duration_ms >= 0),
  tag text NOT NULL DEFAULT '' CHECK (char_length(tag) <= 600),
  created_at timestamptz NOT NULL DEFAULT now(),

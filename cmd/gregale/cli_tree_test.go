@@ -35,6 +35,8 @@ var cliTreeVerbs = []string{
 	// `agent package proposals open-pr` opens a pull request (ADR-20261218233807);
 	// `sandbox session folder` saves and mounts folders (ADR-20261225190000).
 	"open-pr", "save", "mount",
+	// `build cache go` is started by the go command (ADR-20270101141700).
+	"go",
 	// `mcp server credentials declare` declares a credential consumers supply.
 	"declare",
 	// `ai dev` issues expiring AI credentials for development (ADR-20261217191000).

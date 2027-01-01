@@ -102,7 +102,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v11 (ADR-20270101141700) adds build_cache:read and build_cache:write.
 	constraintFailure(insert(ScopeBuildCacheWrite))
-	upV11, downV11 := read("20270101141700200_api_key_build_cache_scopes.sql")
+	upV11, downV11 := read("20270101210534200_api_key_build_cache_scopes.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV11); err != nil {
 			t.Fatal(err)

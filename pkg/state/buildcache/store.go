@@ -16,8 +16,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/buildcache/sqlc"
 )
 
-// ToolTurborepo is the only build tool the cache serves today.
-const ToolTurborepo = "turborepo"
+// The build tools the cache serves. Each has its own keys.
+const (
+	ToolTurborepo = "turborepo"
+	ToolSccache   = "sccache"
+	ToolGo        = "go"
+	ToolGradle    = "gradle"
+	ToolBazel     = "bazel"
+	ToolNx        = "nx"
+	ToolCcache    = "ccache"
+)
 
 // ErrNotFound means the cache has no such entry.
 var ErrNotFound = errors.New("build cache: no such entry")
@@ -27,11 +35,13 @@ const noAccount = "00000000-0000-0000-0000-000000000000"
 
 // Entry is one cached file.
 type Entry struct {
-	ID, AccountID, Key string
-	SizeBytes          int64
+	ID, AccountID, Tool, Key string
+	// SizeBytes is 0 for an entry without a file.
+	SizeBytes int64
 	// TaskDurationMS is how long the cached task ran, as the uploader said.
 	TaskDurationMS int64
-	// Tag is the client's signature of the file; the cache never reads it.
+	// Tag is the client's note on the file, such as a signature; the cache
+	// never reads it.
 	Tag        string
 	LastUsedAt time.Time
 }
@@ -65,7 +75,7 @@ func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: sqlc.New()} }
 // Begin records a file before it is uploaded, so a crash leaves a row the
 // sweep can clean up after.
 func (s *Store) Begin(ctx context.Context, e Entry) error {
-	if err := s.q.InsertUploading(ctx, s.pool, sqlc.InsertUploadingParams{ID: e.ID, AccountID: e.AccountID, Tool: ToolTurborepo,
+	if err := s.q.InsertUploading(ctx, s.pool, sqlc.InsertUploadingParams{ID: e.ID, AccountID: e.AccountID, Tool: e.Tool,
 		CacheKey: e.Key, SizeBytes: e.SizeBytes, TaskDurationMs: e.TaskDurationMS, Tag: e.Tag}); err != nil {
 		return fmt.Errorf("record build cache upload: %w", err)
 	}
@@ -84,7 +94,7 @@ func (s *Store) Discard(ctx context.Context, id string) error {
 // before, and drops the least recently used entries past capBytes.
 func (s *Store) Publish(ctx context.Context, e Entry, capBytes int64) error {
 	err := s.change(ctx, e.AccountID, func(tx pgx.Tx, t *totals) error {
-		replaced, err := s.q.ReplaceLive(ctx, tx, sqlc.ReplaceLiveParams{AccountID: e.AccountID, Tool: ToolTurborepo, CacheKey: e.Key})
+		replaced, err := s.q.ReplaceLive(ctx, tx, sqlc.ReplaceLiveParams{AccountID: e.AccountID, Tool: e.Tool, CacheKey: e.Key})
 		if err != nil {
 			return err
 		}
@@ -107,15 +117,15 @@ func (s *Store) Publish(ctx context.Context, e Entry, capBytes int64) error {
 }
 
 // Find returns the live entry for key, or ErrNotFound.
-func (s *Store) Find(ctx context.Context, accountID, key string) (Entry, error) {
-	row, err := s.q.FindLive(ctx, s.pool, sqlc.FindLiveParams{AccountID: accountID, Tool: ToolTurborepo, CacheKey: key})
+func (s *Store) Find(ctx context.Context, accountID, tool, key string) (Entry, error) {
+	row, err := s.q.FindLive(ctx, s.pool, sqlc.FindLiveParams{AccountID: accountID, Tool: tool, CacheKey: key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Entry{}, ErrNotFound
 	}
 	if err != nil {
 		return Entry{}, fmt.Errorf("find build cache entry: %w", err)
 	}
-	return Entry{ID: row.ID, AccountID: accountID, Key: key, SizeBytes: row.SizeBytes, TaskDurationMS: row.TaskDurationMs,
+	return Entry{ID: row.ID, AccountID: accountID, Tool: tool, Key: key, SizeBytes: row.SizeBytes, TaskDurationMS: row.TaskDurationMs,
 		Tag: row.Tag, LastUsedAt: row.LastUsedAt.Time}, nil
 }
 
@@ -176,10 +186,10 @@ func (s *Store) trim(ctx context.Context, accountID string, capBytes int64, idle
 }
 
 // evict drops the least recently used entries until the account holds at
-// most capBytes.
+// most capBytes. A cap of 0 also drops the entries without a file.
 func (s *Store) evict(ctx context.Context, tx pgx.Tx, accountID string, capBytes int64, t *totals) error {
-	for t.bytes > capBytes {
-		sizes, err := s.q.DeleteOldest(ctx, tx, sqlc.DeleteOldestParams{AccountID: accountID, NeedBytes: t.bytes - capBytes, Batch: api.BuildCacheSweepBatch})
+	for t.bytes > capBytes || capBytes == 0 && t.entries > 0 {
+		sizes, err := s.q.DeleteOldest(ctx, tx, sqlc.DeleteOldestParams{AccountID: accountID, NeedBytes: max(t.bytes-capBytes, 1), Batch: api.BuildCacheSweepBatch})
 		if err != nil {
 			return err
 		}

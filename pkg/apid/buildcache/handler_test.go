@@ -62,11 +62,11 @@ func (m *memIndex) Publish(_ context.Context, e store.Entry, _ int64) error {
 	return nil
 }
 
-func (m *memIndex) Find(_ context.Context, accountID, key string) (store.Entry, error) {
+func (m *memIndex) Find(_ context.Context, accountID, tool, key string) (store.Entry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range m.live {
-		if e.AccountID == accountID && e.Key == key {
+		if e.AccountID == accountID && e.Tool == tool && e.Key == key {
 			return e, nil
 		}
 	}
@@ -138,6 +138,10 @@ func serve(t *testing.T) *fixture {
 	route("GET /v8/artifacts/status", f.h.Status)
 	route("GET /v8/artifacts/{hash}", f.h.Get)
 	route("PUT /v8/artifacts/{hash}", f.h.Put)
+	route("GET /{tool}/{path...}", f.h.GetFile)
+	route("PUT /{tool}/{path...}", f.h.PutFile)
+	route("PROPFIND /{tool}/{path...}", f.h.Stat)
+	route("MKCOL /{tool}/{path...}", f.h.MakeCollection)
 	route("GET /usage", f.h.Usage)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -230,9 +234,8 @@ func TestUploadRefusals(t *testing.T) {
 	}
 	// Refused by its declared size, before a byte is read.
 	r := httptest.NewRequest("PUT", "/", http.NoBody)
-	r.SetPathValue("hash", "a")
 	r.ContentLength = api.BuildCacheEntryMaxBytes + 1
-	if _, problem := upload(r, state.Account{Plan: api.PlanScale}); problem == nil || problem.Status != http.StatusRequestEntityTooLarge || *problem.Limit != api.BuildCacheEntryMaxBytes {
+	if _, problem := upload(r, state.Account{Plan: api.PlanScale}, store.ToolTurborepo, "a"); problem == nil || problem.Status != http.StatusRequestEntityTooLarge || *problem.Limit != api.BuildCacheEntryMaxBytes {
 		t.Fatalf("too large: %+v", problem)
 	}
 }
@@ -335,5 +338,58 @@ func TestSlotsBoundAnAccountAndTheProcess(t *testing.T) {
 	release()
 	if len(s.accounts) != 2 || len(s.all) != 2 {
 		t.Fatalf("%d accounts, %d slots in use", len(s.accounts), len(s.all))
+	}
+}
+
+func TestToolsKeepTheirOwnEntries(t *testing.T) {
+	f := serve(t)
+	const nx = "/nx/v1/cache/abc"
+	for path, body := range map[string]string{"/gradle/abc": "gradle", "/bazel/ac/abc": "action", "/bazel/cas/abc": "file", "/sccache/a/b/c/abc": "object", nx: "nx", "/ccache/ab/c": "ccache", "/go/abc": ""} {
+		if resp, out := f.do(t, "PUT", path, "a", strings.NewReader(body), map[string]string{"x-artifact-tag": "note"}); resp.StatusCode != 200 {
+			t.Fatalf("put %s: %d %s", path, resp.StatusCode, out)
+		}
+		resp, got := f.do(t, "GET", path, "a", nil, nil)
+		if resp.StatusCode != 200 || got != body || resp.Header.Get("x-artifact-tag") != "note" || resp.ContentLength != int64(len(body)) {
+			t.Fatalf("get %s: %d %q", path, resp.StatusCode, got)
+		}
+		if resp, _ := f.do(t, "GET", path, "b", nil, nil); resp.StatusCode != 404 {
+			t.Fatalf("another account read %s: %d", path, resp.StatusCode)
+		}
+	}
+	for path, want := range map[string]int{"/make/abc": 404, "/gradle/a%20b": 400, "/gradle/": 400, "/sccache/" + strings.Repeat("a", 129): 400} {
+		if resp, out := f.do(t, "GET", path, "a", nil, nil); resp.StatusCode != want {
+			t.Errorf("get %s: %d %s, want %d", path, resp.StatusCode, out, want)
+		}
+	}
+}
+
+// sccache looks for a folder, makes it, and stores and looks up files in it.
+func TestSccacheWebDAV(t *testing.T) {
+	f := serve(t)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		has          string
+	}{
+		{"PROPFIND", "/sccache/a/b/", 207, "<D:collection/>"},
+		{"MKCOL", "/sccache/a/b/", 201, ""},
+		{"PROPFIND", "/sccache/a/b/abc", 404, ""},
+		{"PUT", "/sccache/a/b/abc", 200, ""},
+		{"PROPFIND", "/sccache/a/b/abc", 207, "<D:getcontentlength>5<"},
+		{"GET", "/sccache/.sccache_check", 404, ""},
+		{"PUT", "/sccache/.sccache_check", 200, ""},
+		{"PROPFIND", "/gradle/a/", 405, ""},
+	} {
+		var body io.Reader
+		if tc.method == "PUT" {
+			body = strings.NewReader("hello")
+		}
+		if resp, out := f.do(t, tc.method, tc.path, "a", body, nil); resp.StatusCode != tc.status || !strings.Contains(out, tc.has) {
+			t.Errorf("%s %s: %d %s", tc.method, tc.path, resp.StatusCode, out)
+		}
+	}
+	f.h.FlushStats(t.Context())
+	if got := f.index.activity["a"]; got.Misses != 0 || got.Uploads != 1 || len(f.index.live) != 1 {
+		t.Errorf("sccache's own check was counted or stored: %+v, %d entries", got, len(f.index.live))
 	}
 }

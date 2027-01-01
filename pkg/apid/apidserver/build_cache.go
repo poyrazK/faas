@@ -70,5 +70,17 @@ func (s *server) authBuildCache(next accountHandler) http.HandlerFunc {
 		}
 		s.capabilityAllowed(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.authorizeAppResource(next))))))(w, r, acct)
 	}
-	return s.recordCredentialRefusals(s.authMw.RequireLimited(middleware.AccountHandler(s.recordCustomerErrors(budgeted))))
+	return basicAsBearer(s.recordCredentialRefusals(s.authMw.RequireLimited(middleware.AccountHandler(s.recordCustomerErrors(budgeted)))))
+}
+
+// basicAsBearer takes the API key from a Basic password, the only way Gradle
+// can send it. The user name is ignored.
+func basicAsBearer(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, key, ok := r.BasicAuth(); ok {
+			r = r.Clone(r.Context())
+			r.Header.Set("Authorization", "Bearer "+key)
+		}
+		next(w, r)
+	}
 }

@@ -3,6 +3,7 @@
 package apidserver_test
 
 import (
+	"encoding/base64"
 	"net/http"
 	"testing"
 
@@ -40,6 +41,13 @@ func TestBuildCacheKeyScopes(t *testing.T) {
 		{"reader writes", reader, http.MethodPut, artifact, false},
 		{"reader clears", reader, http.MethodDelete, "/v1/build-cache", false},
 		{"reader lists apps", reader, http.MethodGet, "/v1/apps", false},
+		{"writer writes a file", writer, http.MethodPut, "/v1/build-cache/gradle/abc", true},
+		{"writer makes a folder", writer, "MKCOL", "/v1/build-cache/sccache/a/", true},
+		{"reader reads a file", reader, http.MethodGet, "/v1/build-cache/bazel/cas/abc", true},
+		{"reader looks up a file", reader, "PROPFIND", "/v1/build-cache/sccache/a/abc", true},
+		{"reader writes a file", reader, http.MethodPut, "/v1/build-cache/gradle/abc", false},
+		{"reader makes a folder", reader, "MKCOL", "/v1/build-cache/sccache/a/", false},
+		{"deployer reads a file", deployer, http.MethodGet, "/v1/build-cache/gradle/abc", false},
 		{"deployer writes", deployer, http.MethodPut, artifact, false},
 		{"deployer reads", deployer, http.MethodGet, artifact, false},
 	} {
@@ -51,6 +59,11 @@ func TestBuildCacheKeyScopes(t *testing.T) {
 			r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": "Bearer " + tc.key})
 			if r.Code != want {
 				t.Errorf("got %d %s, want %d", r.Code, r.Body.String(), want)
+			}
+			// Gradle can only send the key as a Basic password.
+			basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("gregale:"+tc.key))
+			if r := e.do(t, tc.method, tc.path, nil, map[string]string{"Authorization": basic}); tc.path != "/v1/apps" && r.Code != want {
+				t.Errorf("with Basic got %d %s, want %d", r.Code, r.Body.String(), want)
 			}
 		})
 	}

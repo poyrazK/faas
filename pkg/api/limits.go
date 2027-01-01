@@ -11061,6 +11061,11 @@ const (
 	// well above the §14 target (~130 MB) so it's not the limiting factor; it's
 	// the ceiling we refuse to copy past. See pkg/fcvm/vmm.go::exportBuildArtifacts.
 	MaxExportedLayerBytes int64 = 4 << 30
+	// BuildCompilerCacheMaxBytes is the largest compressed compiler output an
+	// app keeps between builds and BuildCompilerCacheSaveTimeout the longest
+	// packing it may take (ADR-20270102110000).
+	BuildCompilerCacheMaxBytes    int64 = 1 << 30
+	BuildCompilerCacheSaveTimeout       = 3 * time.Minute
 	// MaxExportedTreeBytes and MaxExportedTreeEntries bound everything one
 	// export copies, not just each file. The untrusted build writes the drive:
 	// sparse files or hard links can each sit under MaxExportedLayerBytes and
@@ -26824,8 +26829,8 @@ const (
 	// BuildCacheTransfersPerAccount and BuildCacheTransfersActive bound the
 	// uploads and downloads one control-plane process carries at once. A
 	// request waits BuildCacheTransferWait for its turn.
-	BuildCacheTransfersPerAccount = 32
-	BuildCacheTransfersActive     = 128
+	BuildCacheTransfersPerAccount = 64
+	BuildCacheTransfersActive     = 256
 	BuildCacheTransferWait        = 20 * time.Second
 	// BuildCacheTransferTimeout ends one upload or download. It is well
 	// below BuildCacheUploadExpiry, after which an upload counts as lost.

@@ -1671,10 +1671,11 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "build-cache",
 		DocSlug: "build-cache",
-		Short:   "Share Turborepo results between sandboxes, CI and laptops",
+		Short:   "Share build results between sandboxes, CI and laptops",
 		Subcommands: []cliSub{
 			{Name: "status", Short: "Show what the cache holds and the time it saved", Examples: []string{"gregale build cache status"}},
-			{Name: "setup", Short: "Show how to point Turborepo at the cache", Examples: []string{"gregale build cache setup"}},
+			{Name: "setup", Short: "Show how to point a build tool at the cache", Positionals: []string{"<turborepo|nx|go|sccache|ccache|gradle|bazel>"}, Examples: []string{"gregale build cache setup sccache"}},
+			{Name: "go", Short: "Serve the go command from the cache; GOCACHEPROG runs it"},
 			{Name: "clear", Short: "Remove every entry", Flags: []cliFlag{
 				{Name: "yes", Short: "confirm the removal"},
 			}, Examples: []string{"gregale build cache clear --yes"}},

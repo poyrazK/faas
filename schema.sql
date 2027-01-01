@@ -51154,11 +51154,11 @@ CREATE TABLE public.build_cache_entries (
     deleted_at timestamp with time zone,
     CONSTRAINT build_cache_entries_cache_key_check CHECK (((char_length(cache_key) >= 1) AND (char_length(cache_key) <= 128))),
     CONSTRAINT build_cache_entries_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
-    CONSTRAINT build_cache_entries_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT build_cache_entries_size_bytes_check CHECK ((size_bytes >= 0)),
     CONSTRAINT build_cache_entries_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'live'::text, 'deleted'::text]))),
     CONSTRAINT build_cache_entries_tag_check CHECK ((char_length(tag) <= 600)),
     CONSTRAINT build_cache_entries_task_duration_ms_check CHECK ((task_duration_ms >= 0)),
-    CONSTRAINT build_cache_entries_tool_check CHECK ((tool = 'turborepo'::text))
+    CONSTRAINT build_cache_entries_tool_check CHECK ((tool = ANY (ARRAY['turborepo'::text, 'sccache'::text, 'go'::text, 'gradle'::text, 'bazel'::text, 'nx'::text, 'ccache'::text])))
 );
 
 

@@ -885,6 +885,10 @@ var routeExclude = map[string]bool{
 	"POST /v1/build-cache/turbo/v8/artifacts/events":                      true, // ADR-20270101141700, internal capability build-cache
 	"GET /v1/build-cache/turbo/v8/artifacts/{hash}":                       true, // ADR-20270101141700, internal capability build-cache
 	"PUT /v1/build-cache/turbo/v8/artifacts/{hash}":                       true, // ADR-20270101141700, internal capability build-cache
+	"GET /v1/build-cache/{tool}/{path...}":                                true, // ADR-20270101141700, internal capability build-cache
+	"PUT /v1/build-cache/{tool}/{path...}":                                true, // ADR-20270101141700, internal capability build-cache
+	"PROPFIND /v1/build-cache/{tool}/{path...}":                           true, // ADR-20270101141700, internal capability build-cache
+	"MKCOL /v1/build-cache/{tool}/{path...}":                              true, // ADR-20270101141700, internal capability build-cache
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace
