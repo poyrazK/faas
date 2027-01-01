@@ -187,7 +187,8 @@ service Vmmd {
   // evacuated through the shared store.
   //
   // CaptureSandboxMove captures a running session for target_node to pull.
-  // FailedPrecondition: this session cannot move live, or not now.
+  // FailedPrecondition: this session cannot move live. Aborted: it takes no
+  // round now (it is frozen, say), but its pause capture can still be moved.
   rpc CaptureSandboxMove(CaptureSandboxMoveRequest) returns (CaptureSandboxMoveResponse);
   // OfferSandboxMove lets target_node read one pause capture this node holds.
   rpc OfferSandboxMove(OfferSandboxMoveRequest) returns (OfferSandboxMoveResponse);

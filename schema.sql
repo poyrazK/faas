@@ -84331,7 +84331,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
     CONSTRAINT sandbox_sessions_outcome_code_check CHECK (((outcome_code IS NULL) OR (outcome_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_outcome_message_check CHECK (((outcome_message IS NULL) OR (char_length(outcome_message) <= 2048))),
-    CONSTRAINT sandbox_sessions_paused_check CHECK (((state = 'paused'::text) <= ((paused_at IS NOT NULL) AND (kind = 'persistent'::text)))),
+    CONSTRAINT sandbox_sessions_paused_v2_check CHECK (((state = 'paused'::text) <= ((paused_at IS NOT NULL) AND ((kind = 'persistent'::text) OR (resume_requested_at IS NOT NULL))))),
     CONSTRAINT sandbox_sessions_paused_retention_check CHECK (((paused_retention_sec IS NULL) OR ((kind = 'persistent'::text) AND ((paused_retention_sec >= 3600) AND (paused_retention_sec <= '3153600000'::bigint))))),
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),

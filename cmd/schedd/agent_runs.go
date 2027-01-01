@@ -57,6 +57,9 @@ func agentRunConfigFromEnv(getenv func(string) string) sched.AgentRunConfig {
 		// ADR-20261122132055 amendment "adoption across a vmmd restart",
 		// step 3: ephemeral sessions survive a lost stream, off unless asked.
 		cfg.SandboxEphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
+		// ADR-20270101150000: sessions leave a draining node while they run,
+		// off unless asked.
+		cfg.SandboxLiveMove = strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_LIVE_MOVE")) == "1"
 		// ADR-20261027090013 §12: warm session snapshots, off unless asked.
 		cfg.SandboxSnapshots = strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_SNAPSHOTS")) == "1"
 		// ADR-20261122132055 §5: the agent-pool nodes that take large shapes.

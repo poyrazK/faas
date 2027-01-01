@@ -24,7 +24,8 @@ func TestSandboxEvacuatedWhenItsNodeDrains(t *testing.T) {
 	var mu sync.Mutex
 	var reasons []string
 	control := make(chan sched.SandboxControl, 1)
-	hooks := sched.SandboxHooks{Evacuate: func(_ context.Context, reason string) error {
+	hooks := sched.SandboxHooks{Evacuate: func(_ context.Context, e sched.SandboxEvacuation) error {
+		reason := e.Reason
 		mu.Lock()
 		reasons = append(reasons, reason)
 		mu.Unlock()

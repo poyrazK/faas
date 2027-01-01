@@ -1577,7 +1577,7 @@ RETURNING id::text AS id, account_id::text AS account_id;
 SELECT DISTINCT sb.account_id::text AS account_id FROM sandbox_sessions sb
  WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
  AND (sb.state='queued'
-   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','pausing','paused','resuming'))
    OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
  AND (EXISTS (SELECT 1 FROM accounts a WHERE a.id=sb.account_id AND a.status='suspended' AND a.suspended_reason='free_quota')
    OR EXISTS (SELECT 1 FROM orgs o WHERE o.id=sb.account_id AND NOT o.personal_org AND o.status='suspended' AND o.suspended_reason='free_quota'))
@@ -1602,7 +1602,7 @@ SELECT DISTINCT sb.account_id::text AS account_id, b.reason::text AS reason
  ) b ON b.id=sb.account_id
  WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
  AND (sb.state='queued'
-   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','pausing','paused','resuming'))
    OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
  LIMIT sqlc.arg(max_rows)::integer;
 
@@ -1622,7 +1622,7 @@ SELECT DISTINCT sb.account_id::text AS account_id, h.cap_cents, h.observed_cents
  LEFT JOIN orgs o ON o.id=h.account_id AND NOT o.personal_org
  WHERE sb.closed_at IS NULL AND sb.close_requested_at IS NULL
  AND (sb.state='queued'
-   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','resuming'))
+   OR (sb.kind<>'persistent' AND sb.state IN ('starting','ready','frozen','pausing','paused','resuming'))
    OR (sb.kind='persistent' AND sb.state IN ('ready','frozen') AND sb.pause_requested_at IS NULL))
  LIMIT sqlc.arg(max_rows)::integer;
 
@@ -1661,7 +1661,7 @@ UPDATE sandbox_sessions SET
   resume_requested_at=CASE WHEN kind='persistent' THEN NULL ELSE resume_requested_at END,
   updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND close_requested_at IS NULL
- AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','resuming'))
+ AND ((kind<>'persistent' AND state IN ('starting','ready','frozen','pausing','paused','resuming'))
    OR (kind='persistent' AND state IN ('ready','frozen')
      AND (pause_requested_at IS NULL OR pause_requested_at <= now()-make_interval(secs=>sqlc.arg(repeat_seconds)::double precision))))
 RETURNING account_id::text AS account_id;
@@ -1701,7 +1701,7 @@ DELETE FROM account_abuse_strikes WHERE struck_at <= now()-make_interval(secs=>s
 UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
   close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
- AND kind<>'persistent' AND state IN ('starting','ready','frozen','resuming')
+ AND kind<>'persistent' AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;
 
 -- name: RequestPersistentSandboxSessionsPauseByAccount :many
@@ -2043,15 +2043,19 @@ UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, i
   -- restored one kept those it had (ADR-20261214102716 §3).
   browser_request_rules_applied=CASE WHEN sqlc.arg(resumed_cold)::boolean THEN sb.browser_request_rules_revision
     ELSE sb.browser_request_rules_applied END,
-  expires_at=now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision), updated_at=now()
+  -- A moved ephemeral session keeps its lifetime (ADR-20270101150000).
+  expires_at=CASE WHEN sb.kind='persistent' THEN now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision)
+    ELSE sb.expires_at END, updated_at=now()
  WHERE sb.id IN (SELECT id FROM session);
 
 -- name: BeginSandboxSessionPause :execrows
 -- agentd pauses a running persistent session (ADR-20261122132055 §1). A
--- resume asked for before this pause began belongs to an earlier one.
+-- resume asked for before this pause began belongs to an earlier one. An
+-- ephemeral session pauses only to move to another node (moving,
+-- ADR-20270101150000).
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text
- AND kind='persistent' AND state IN ('ready','frozen');
+ AND (kind='persistent' OR sqlc.arg(moving)::boolean) AND state IN ('ready','frozen');
 
 -- name: CancelSandboxSessionPause :execrows
 -- vmmd refused the pause and the VM runs on, frozen if it still is; a
@@ -2078,7 +2082,9 @@ UPDATE sandbox_sessions SET state='paused',
 -- and no VM, and expires retention_seconds from now unless it resumes.
 -- delta_base is the session's capture its memory went up
 -- as a delta against (ADR-20261122132055 memory delta amendment), '' for a
--- whole image; the capture sits one deeper in the chain.
+-- whole image; the capture sits one deeper in the chain. An ephemeral
+-- session is only ever paused on its way to another VM: it always asks for
+-- its resume and keeps its lifetime (ADR-20270101150000).
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
    WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='pausing'
@@ -2099,10 +2105,12 @@ WITH session AS (
    WHERE f.forked_from IN (SELECT session_id FROM capture) AND f.fork_capture_id IS NULL AND f.state='queued'
 )
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
-  resume_requested_at=CASE WHEN sqlc.arg(resume_after)::boolean AND sb.close_requested_at IS NULL THEN now() ELSE sb.resume_requested_at END,
+  resume_requested_at=CASE WHEN sb.kind<>'persistent' OR sqlc.arg(resume_after)::boolean AND sb.close_requested_at IS NULL THEN now()
+    ELSE sb.resume_requested_at END,
   node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
   -- The session's own retention over its plan's (ADR-20261227171500).
-  expires_at=now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, sqlc.arg(retention_seconds)::double precision)), updated_at=now()
+  expires_at=CASE WHEN sb.kind<>'persistent' THEN sb.expires_at
+    ELSE now()+make_interval(secs=>coalesce(sb.paused_retention_sec::double precision, sqlc.arg(retention_seconds)::double precision)) END, updated_at=now()
  WHERE sb.id IN (SELECT session_id FROM capture);
 
 -- name: SetSandboxSessionFrozen :execrows
@@ -2335,8 +2343,10 @@ UPDATE sandbox_sessions sb SET pinned_registry_rootfs_key=j.image_storage_key
 -- capture sweep.
 WITH ended AS (
   UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'expired' END,
-    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE 'retention' END,
-    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE 'the session stayed paused past its retention' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed')
+      WHEN kind='persistent' THEN 'retention' ELSE 'lifetime' END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message
+      WHEN kind='persistent' THEN 'the session stayed paused past its retention' ELSE 'the session reached its lifetime' END,
     closed_at=now(), updated_at=now()
    WHERE state='paused' AND (close_requested_at IS NOT NULL OR expires_at <= now())
   RETURNING id

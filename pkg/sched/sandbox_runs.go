@@ -303,6 +303,9 @@ type SandboxPaused struct {
 	// DiskOnly: the capture holds the session's disk alone
 	// (ADR-20261224185300).
 	DiskOnly bool
+	// HeldNodeID is the node a live move carried the capture to, or empty
+	// when the session's own node holds it (ADR-20270101150000).
+	HeldNodeID string
 }
 
 // SandboxTask is a sandbox task as vmmd runs it.
@@ -767,7 +770,7 @@ type SandboxHooks struct {
 	// Evacuate asks the session's owner to move it off its node
 	// (ADR-20261122132055 §7): the node is leaving the pool, or its vmmd is
 	// stopping. It runs at most once per reason.
-	Evacuate func(ctx context.Context, reason string) error
+	Evacuate func(ctx context.Context, e SandboxEvacuation) error
 	// VolumeBackup relays a backup of the session's volume taken while it
 	// runs (ADR-20261122132055 §4).
 	VolumeBackup func(ctx context.Context, b SandboxVolumeBackup) error
@@ -941,7 +944,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 		// A resumed session is never a warm capture's proof, and its capture
 		// is not the warm cache's to drop.
-		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
+		return r.runResumedSandbox(ctx, router, placement, a, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
 	// A warm snapshot has no volume drives, so vmmd cold-boots a session
@@ -970,7 +973,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 		return nil
 	}
-	err = r.runSandboxWatched(ctx, router, placement.NodeID, spec, hooks, control)
+	err = r.runSandboxWatched(ctx, router, placement.NodeID, a, spec, hooks, control)
 	if spec.Snapshot != nil && method != "" && method != vmmdpb.WakeMethod_WAKE_RESTORE.String() {
 		r.dropSandboxSnapshot(ctx, held, spec.Snapshot)
 	}
@@ -992,9 +995,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 }
 
 // runResumedSandbox runs a session restored from its pause capture.
-func (r *AgentRunner) runResumedSandbox(ctx context.Context, router sandboxRouter, placement AgentRunPlacement, spec SandboxSpec,
+func (r *AgentRunner) runResumedSandbox(ctx context.Context, router sandboxRouter, placement AgentRunPlacement, a SandboxAdmission, spec SandboxSpec,
 	hooks SandboxHooks, control <-chan SandboxControl) error {
-	if err := r.runSandboxWatched(ctx, router, placement.NodeID, spec, hooks, control); err != nil {
+	if err := r.runSandboxWatched(ctx, router, placement.NodeID, a, spec, hooks, control); err != nil {
 		return fmt.Errorf("sched: sandbox %s on node %s: %w", spec.SandboxID, placement.NodeID, err)
 	}
 	return nil
@@ -1035,10 +1038,10 @@ func (a SandboxAdmission) validate() error {
 		ramMax, vcpuMax = api.SandboxPersistentRAMMBMax[idx], api.SandboxPersistentVCPUMax[idx]
 	}
 	switch {
-	case a.Resume != nil && (!a.Persistent && !a.Resume.Fork || a.WorkspaceKey != "" || a.Task != nil || a.Resume.Snapshot.StorageKey == "" ||
+	case a.Resume != nil && (a.WorkspaceKey != "" || a.Task != nil || a.Resume.Snapshot.StorageKey == "" ||
 		a.Resume.RequireNode && a.Resume.NodeID == ""):
-		return &AgentRunInvalidError{Reason: "only a persistent session or a fork resumes, from its capture and without a workspace archive or task"}
-	case a.Volume.GB < 0 || a.Volume.GB > 0 && (!a.Persistent && !a.fork() || a.Task != nil || a.WorkspaceKey != "" || a.Volume.GB > api.SandboxVolumeMaxGB[idx]) ||
+		return &AgentRunInvalidError{Reason: "a session resumes from its capture and without a workspace archive or task"}
+	case a.Volume.GB < 0 || a.Volume.GB > 0 && (!a.Persistent && a.Resume == nil || a.Task != nil || a.WorkspaceKey != "" || a.Volume.GB > api.SandboxVolumeMaxGB[idx]) ||
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
@@ -1501,7 +1504,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			}
 		case event.GetEvacuate() != nil:
 			if hooks.Evacuate != nil {
-				err = hooks.Evacuate(ctx, event.GetEvacuate().GetReason())
+				err = hooks.Evacuate(ctx, SandboxEvacuation{Reason: event.GetEvacuate().GetReason()})
 			}
 		case event.GetNetworkApplied() != nil:
 			if hooks.NetworkApplied != nil {

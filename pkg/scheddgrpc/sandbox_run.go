@@ -157,7 +157,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: p.Snapshot.StorageKey, VmstateStorageKey: p.Snapshot.VMStateStorageKey, FcVersion: p.Snapshot.FCVersion,
 				MemBytes: p.Snapshot.MemBytes, VmstateBytes: p.VMStateBytes, PauseMs: p.PauseMs, HasBacking: p.HasBacking,
-				VolumeBackupId: p.VolumeBackupID, DeltaBaseKey: p.DeltaBaseKey, DiskOnly: p.DiskOnly}}})
+				VolumeBackupId: p.VolumeBackupID, DeltaBaseKey: p.DeltaBaseKey, DiskOnly: p.DiskOnly, HeldNodeId: p.HeldNodeID}}})
 		},
 		VolumeBackup: func(_ context.Context, b sched.SandboxVolumeBackup) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
@@ -181,8 +181,8 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		ForkRefused: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: reason}}})
 		},
-		Evacuate: func(_ context.Context, reason string) error {
-			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{Reason: reason}}})
+		Evacuate: func(_ context.Context, e sched.SandboxEvacuation) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{Reason: e.Reason, LiveMove: e.LiveMove}}})
 		},
 		NetworkApplied: func(_ context.Context, a sched.SandboxNetworkApplied) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_NetworkApplied{NetworkApplied: &scheddpb.SandboxRunNetworkApplied{

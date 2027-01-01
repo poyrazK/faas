@@ -177,17 +177,20 @@ func (s *Server) captureMoveRound(ctx context.Context, mover sandboxMover, req *
 		// lease with them.
 		return refuse("it writes a named volume")
 	}
+	notNow := func(why string) (fcvm.SandboxMoveCaptured, error) {
+		return out, status.Error(codes.Aborted, "no round of the session now: "+why)
+	}
 	if !act.forking.CompareAndSwap(false, true) {
-		return refuse("another capture is running")
+		return notNow("another capture is running")
 	}
 	defer act.forking.Store(false)
 	if act.leaving() {
-		return refuse("it is pausing or ending")
+		return notNow("it is pausing or ending")
 	}
 	if gate, ok := s.vmm.(frozenGate); ok {
 		if frozen, err := gate.AwaitFrozen(ctx, req.GetInstance()); err != nil || frozen {
 			// An idle session has nobody waiting on its pause.
-			return refuse("it is frozen")
+			return notNow("it is frozen")
 		}
 	}
 	s.beginActivity(req.GetInstance())

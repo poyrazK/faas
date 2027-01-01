@@ -59,7 +59,7 @@ func (r *AgentRunner) reattachSandbox(ctx context.Context, a SandboxAdmission, p
 	}
 	spec := SandboxSpec{Instance: req.Instance, SandboxID: a.SandboxID, AccountID: a.AccountID, Plan: a.Plan,
 		VCPU: a.VCPU, MemSizeMiB: a.RAMMB, CPUMillicores: a.CPUMillicores, Network: a.network(), Persistent: true, Reattach: true}
-	err = r.runSandboxWatched(ctx, router, nodeID, spec, hooks, control)
+	err = r.runSandboxWatched(ctx, router, nodeID, a, spec, hooks, control)
 	var st interface{ GRPCStatus() *status.Status }
 	if errors.As(err, &st) && st.GRPCStatus().Code() == codes.NotFound {
 		return ErrSandboxNotDetached

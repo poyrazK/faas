@@ -65,6 +65,12 @@ type AgentRunConfig struct {
 	// first cold-booted session there ends (ADR-20261027090013 §12). Off:
 	// every session cold-boots.
 	SandboxSnapshots bool
+	// SandboxLiveMove copies a session off a draining node while it runs
+	// (ADR-20270101150000; FAAS_SCHEDD_SANDBOX_LIVE_MOVE). Off: it is paused
+	// and resumes once the shared store holds its capture.
+	// ObserveSandboxMove, if set, counts each move by its outcome.
+	SandboxLiveMove    bool
+	ObserveSandboxMove func(outcome string)
 	// LargeNodes are the agent-pool nodes, by ID or name, that declare large
 	// session shapes (ADR-20261122132055 §5): a session above
 	// api.SandboxLargeShapeRAMMB or api.SandboxLargeShapeVCPU runs only on
@@ -206,6 +212,9 @@ type AgentRunner struct {
 	sandboxCapturing map[sandboxSnapshotShape]bool
 	// sandboxCaptureFailed is when a shape's last capture failed.
 	sandboxCaptureFailed map[sandboxSnapshotShape]time.Time
+	// moves holds a turn per session moving live off a node, by node.
+	movesMu sync.Mutex
+	moves   map[string]chan struct{}
 }
 
 // NewAgentRunner returns a runner, or ErrAgentRunsDisabled when the config
