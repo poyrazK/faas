@@ -47,7 +47,7 @@ func TestCombinedBudgetEvaluation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Two compute-unit hours on a shared database, one on a's own.
-	hour := api.ManagedPostgresOverageMillicentsPerComputeUnitHour
+	const hour int64 = api.ManagedPostgresOverageMillicentsPerComputeUnitHour
 	store.usage = []state.FinancialDatabaseUsage{
 		{DatabaseID: "1", ComputeUnitSeconds: 7200, Users: []financial.Attribution{a, b}},
 		{DatabaseID: "2", ComputeUnitSeconds: 3600, Users: []financial.Attribution{a}},

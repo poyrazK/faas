@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { FinancialBudgetMeterAmount } from './FinancialBudgetMeterAmount.js';
 /**
  * Retained evidence boundary; an absent known_millicents means evaluation unavailable, never zero. Partial known costs can trigger labelled notifications; stale observations cannot create new alerts.
  */
@@ -27,5 +28,9 @@ export type FinancialBudgetEvaluation = {
    * Why no projection is available, for example compute:insufficient_history (less than a day of evidence) or incomplete_evidence.
    */
   projection_reason?: string;
+  /**
+   * known_millicents split by meter, when the budget selects more than one.
+   */
+  meters?: Array<FinancialBudgetMeterAmount>;
 };
 

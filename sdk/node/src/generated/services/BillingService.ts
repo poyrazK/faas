@@ -294,7 +294,7 @@ export class BillingService {
    * Requires admin scope and session MFA. Idempotency-Key is required (1..255 bytes).
    * It fixes creation identity beyond replay-cache retention. Reusing an operation
    * identity cannot overwrite a changed or deleted policy. Disabled policies are drafts.
-   * Activation supports monitored notify, monitored compute-only stop_previews, and strict app/job gross compute or account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict activation requires quiet covered workloads, complete accounting and capable native owners; unavailable authority returns 422 financial_compute_not_ready.
+   * Activation supports monitored notify, monitored pause_and_ask (account, project or app; refuses new sandboxes, agent runs and paid model calls at the limit until the budget changes, while deployed apps keep serving), monitored compute-only stop_previews, and strict app/job gross compute or account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict activation requires quiet covered workloads, complete accounting and capable native owners; unavailable authority returns 422 financial_compute_not_ready.
    * Disabled drafts create no notifications or workload changes. Active notification policies never stop workloads.
    *
    * @returns FinancialBudgetResponse Saved draft with revision 1; retries retain its identity.

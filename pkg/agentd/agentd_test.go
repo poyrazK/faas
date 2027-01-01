@@ -45,6 +45,12 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 			status text NOT NULL DEFAULT 'active', suspended_reason text, abuse_hold_at timestamptz, overage_cap_cents bigint);
 		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
 			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
+		-- ADR-20270101150000: admission also reads the owner's budget holds.
+		CREATE TABLE financial_budget_policies (id uuid PRIMARY KEY, account_id uuid NOT NULL, revision bigint NOT NULL,
+			spec jsonb NOT NULL, deleted_at timestamptz);
+		CREATE TABLE financial_budget_stops (id uuid PRIMARY KEY, account_id uuid NOT NULL, policy_id uuid NOT NULL, revision bigint NOT NULL,
+			period_start timestamptz NOT NULL, period_end timestamptz NOT NULL, requested_at timestamptz NOT NULL,
+			drain_deadline timestamptz NOT NULL, resume_rule text NOT NULL, payload jsonb NOT NULL);
 		CREATE TABLE idempotency_keys (key text NOT NULL, account_id uuid NOT NULL,
 			response_status integer NOT NULL, response_body bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (account_id, key));

@@ -973,6 +973,7 @@ export type { FinancialBudgetChannelsResponse } from './models/FinancialBudgetCh
 export type { FinancialBudgetEvaluation } from './models/FinancialBudgetEvaluation.js';
 export type { FinancialBudgetHistoryResponse } from './models/FinancialBudgetHistoryResponse.js';
 export type { FinancialBudgetListResponse } from './models/FinancialBudgetListResponse.js';
+export type { FinancialBudgetMeterAmount } from './models/FinancialBudgetMeterAmount.js';
 export type { FinancialBudgetPreviewRequest } from './models/FinancialBudgetPreviewRequest.js';
 export type { FinancialBudgetPreviewResponse } from './models/FinancialBudgetPreviewResponse.js';
 export type { FinancialBudgetResponse } from './models/FinancialBudgetResponse.js';

@@ -1,11 +1,12 @@
 from typing import Literal
 
 FinancialBudgetSpecAction = Literal[
-    "notify", "reject_traffic", "stop_previews", "suspend_background", "suspend_workloads"
+    "notify", "pause_and_ask", "reject_traffic", "stop_previews", "suspend_background", "suspend_workloads"
 ]
 
 FINANCIAL_BUDGET_SPEC_ACTION_VALUES: set[FinancialBudgetSpecAction] = {
     "notify",
+    "pause_and_ask",
     "reject_traffic",
     "stop_previews",
     "suspend_background",

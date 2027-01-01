@@ -28,6 +28,12 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		-- ADR-20261214155209 amendment 4: admitting a run reads the owner's spend cap hold.
 		CREATE TABLE account_spend_cap_holds (account_id uuid PRIMARY KEY, month date NOT NULL, cap_cents bigint NOT NULL,
 			observed_cents bigint NOT NULL, reached_at timestamptz NOT NULL DEFAULT now());
+		-- ADR-20270101150000: admission also reads the owner's budget holds.
+		CREATE TABLE financial_budget_policies (id uuid PRIMARY KEY, account_id uuid NOT NULL, revision bigint NOT NULL,
+			spec jsonb NOT NULL, deleted_at timestamptz);
+		CREATE TABLE financial_budget_stops (id uuid PRIMARY KEY, account_id uuid NOT NULL, policy_id uuid NOT NULL, revision bigint NOT NULL,
+			period_start timestamptz NOT NULL, period_end timestamptz NOT NULL, requested_at timestamptz NOT NULL,
+			drain_deadline timestamptz NOT NULL, resume_rule text NOT NULL, payload jsonb NOT NULL);
 		-- ADR-20261224160500: claiming a run reads whether its owner is blocked.
 		CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL DEFAULT false, status text NOT NULL DEFAULT 'active',
 			deleted_pending boolean NOT NULL DEFAULT false, abuse_hold_at timestamptz, plan text NOT NULL DEFAULT 'pro',

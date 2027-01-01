@@ -72,15 +72,15 @@ func TestFinancialBudgetCosts(t *testing.T) {
 	exec(`SET session_replication_role = replica`)
 	database, idle, foreign := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	insertDB := func(id string, owner state.Account) {
-		exec(`INSERT INTO managed_postgres_databases(id,account_id,org_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint,state,created_at)
-			SELECT $1,$2::uuid,o.id,'db-'||left($1::text,8),'eu',17,'burstable','single','neon',repeat('a',64),'ready',$3 FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id=$2::uuid`, id, owner.ID, start)
+		exec(`INSERT INTO managed_postgres_databases(id,account_id,org_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint,state,observed_generation,provider_resource_id,created_at)
+			SELECT $1::uuid,$2::uuid,o.id,'db-'||left($1::uuid::text,8),'eu',17,'burstable','single_zone','neon',repeat('a',64),'ready',1,$1::uuid::text,$3::timestamptz FROM orgs o WHERE o.personal_org AND o.personal_owner_account_id=$2::uuid`, id, owner.ID, start)
 	}
 	insertDB(database, a)
 	insertDB(idle, a)
 	insertDB(foreign, other)
 	usage := func(db string, owner state.Account, from time.Time, meter string, quantity int64) {
 		exec(`INSERT INTO managed_postgres_usage(account_id,database_id,backend_id,backend_fingerprint,window_from,window_to,observed_at,meter,quantity,cost_millicents)
-			VALUES($1,$2,'neon',repeat('a',64),$3,$3+interval '1 hour',$3+interval '2 hours',$4,$5,1)`, owner.ID, db, from, meter, quantity)
+			VALUES($1,$2,'neon',repeat('a',64),$3::timestamptz,$3::timestamptz+interval '1 hour',$3::timestamptz+interval '2 hours',$4,$5,1)`, owner.ID, db, from, meter, quantity)
 	}
 	usage(database, a, start.Add(time.Hour), "compute_unit_seconds", 100)
 	usage(database, a, start.Add(2*time.Hour), "compute_unit_seconds", 50)
@@ -88,8 +88,8 @@ func TestFinancialBudgetCosts(t *testing.T) {
 	usage(database, a, start.Add(-time.Hour), "compute_unit_seconds", 9999)
 	usage(foreign, other, start.Add(time.Hour), "compute_unit_seconds", 9999)
 	bind := func(target state.App, key string, deleted any) {
-		exec(`INSERT INTO managed_postgres_bindings(id,account_id,database_account_id,database_id,app_id,scope,environment_key,state,created_at,deleted_at)
-			VALUES(gen_random_uuid(),$1,$1,$2,$3,'production',$4,CASE WHEN $5::timestamptz IS NULL THEN 'ready' ELSE 'deleted' END,$6,$5::timestamptz)`, a.ID, database, target.ID, key, deleted, start.AddDate(0, -2, 0))
+		exec(`INSERT INTO managed_postgres_bindings(id,account_id,database_account_id,database_id,app_id,scope,environment_key,state,created_at,deleted_at,provider_identity_id,credential_ref)
+			VALUES(gen_random_uuid(),$1,$1,$2,$3,'production',$4,CASE WHEN $5::timestamptz IS NULL THEN 'ready' ELSE 'deleted' END,$6,$5::timestamptz,gen_random_uuid()::text,gen_random_uuid()::text)`, a.ID, database, target.ID, key, deleted, start.AddDate(0, -2, 0))
 	}
 	bind(first, "DATABASE_URL", nil)
 	bind(first, "SECOND_URL", nil)
@@ -125,7 +125,7 @@ func TestFinancialBudgetCosts(t *testing.T) {
 	integration := func(source string) string {
 		id := uuid.NewString()
 		exec(`INSERT INTO outbound_integrations(id,account_id,name,origin,token_hash,rate_per_second,burst,max_in_flight,request_timeout_ms,credential_source,owner_kind,provider_auth_mode,allowed_methods,allowed_path_prefixes)
-			VALUES($1,$2,'i-'||left($1::text,8),'https://example.com',decode(md5($1::text)||md5($1::text),'hex'),1,1,1,1000,$3,'customer','managed',ARRAY['POST'],ARRAY['/'])`, id, a.ID, source)
+			VALUES($1::uuid,$2,'i-'||left($1::uuid::text,8),'https://example.com',decode(md5($1::uuid::text)||md5($1::uuid::text),'hex'),1,1,1,1000,$3,'customer','managed',ARRAY['POST'],ARRAY['/'])`, id, a.ID, source)
 		return id
 	}
 	supplied, own := integration("gregale"), integration("customer_sealed")

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.financial_budget_meter_amount import FinancialBudgetMeterAmount
+
 
 T = TypeVar("T", bound="FinancialBudgetEvaluation")
 
@@ -37,6 +41,8 @@ class FinancialBudgetEvaluation:
     projection_reason: str | Unset = UNSET
     """Why no projection is available, for example compute:insufficient_history (less than a day of evidence) or
     incomplete_evidence."""
+    meters: list[FinancialBudgetMeterAmount] | Unset = UNSET
+    """known_millicents split by meter, when the budget selects more than one."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +70,13 @@ class FinancialBudgetEvaluation:
 
         projection_reason = self.projection_reason
 
+        meters: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.meters, Unset):
+            meters = []
+            for meters_item_data in self.meters:
+                meters_item = meters_item_data.to_dict()
+                meters.append(meters_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -86,11 +99,15 @@ class FinancialBudgetEvaluation:
             field_dict["projected_millicents"] = projected_millicents
         if projection_reason is not UNSET:
             field_dict["projection_reason"] = projection_reason
+        if meters is not UNSET:
+            field_dict["meters"] = meters
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.financial_budget_meter_amount import FinancialBudgetMeterAmount
+
         d = dict(src_dict)
         period_start = datetime.datetime.fromisoformat(d.pop("period_start"))
 
@@ -116,6 +133,15 @@ class FinancialBudgetEvaluation:
 
         projection_reason = d.pop("projection_reason", UNSET)
 
+        _meters = d.pop("meters", UNSET)
+        meters: list[FinancialBudgetMeterAmount] | Unset = UNSET
+        if _meters is not UNSET:
+            meters = []
+            for meters_item_data in _meters:
+                meters_item = FinancialBudgetMeterAmount.from_dict(meters_item_data)
+
+                meters.append(meters_item)
+
         financial_budget_evaluation = cls(
             period_start=period_start,
             period_end=period_end,
@@ -129,6 +155,7 @@ class FinancialBudgetEvaluation:
             projectable=projectable,
             projected_millicents=projected_millicents,
             projection_reason=projection_reason,
+            meters=meters,
         )
 
         financial_budget_evaluation.additional_properties = d

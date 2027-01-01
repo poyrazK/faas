@@ -103,10 +103,12 @@ def sync_detailed(
      Requires admin scope and session MFA. Idempotency-Key is required (1..255 bytes).
     It fixes creation identity beyond replay-cache retention. Reusing an operation
     identity cannot overwrite a changed or deleted policy. Disabled policies are drafts.
-    Activation supports monitored notify, monitored compute-only stop_previews, and strict app/job gross
-    compute or account net compute (optionally combined with egress) suspend_workloads with zero drain
-    and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable.
-    Strict activation requires quiet covered workloads, complete accounting and capable native owners;
+    Activation supports monitored notify, monitored pause_and_ask (account, project or app; refuses new
+    sandboxes, agent runs and paid model calls at the limit until the budget changes, while deployed
+    apps keep serving), monitored compute-only stop_previews, and strict app/job gross compute or
+    account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert
+    thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict
+    activation requires quiet covered workloads, complete accounting and capable native owners;
     unavailable authority returns 422 financial_compute_not_ready.
     Disabled drafts create no notifications or workload changes. Active notification policies never stop
     workloads.
@@ -114,12 +116,12 @@ def sync_detailed(
     Args:
         idempotency_key (str):
         body (CreateFinancialBudgetRequest): New budget intent; activation supports monitored
-            notify, monitored compute-only stop_previews, and strict suspend_workloads (app/job gross
-            compute or account net compute optionally combined with egress) with zero drain and no
-            alert thresholds. Strict activation requires quiet covered workloads, complete accounting,
-            and native owners. Account strict activation also requires recorded allowances and native
-            owners capable of funded jobs. Combining compute and egress additionally requires complete
-            egress accounting and byte-capable native owners.
+            notify, monitored pause_and_ask, monitored compute-only stop_previews, and strict
+            suspend_workloads (app/job gross compute or account net compute optionally combined with
+            egress) with zero drain and no alert thresholds. Strict activation requires quiet covered
+            workloads, complete accounting, and native owners. Account strict activation also requires
+            recorded allowances and native owners capable of funded jobs. Combining compute and egress
+            additionally requires complete egress accounting and byte-capable native owners.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,10 +154,12 @@ def sync(
      Requires admin scope and session MFA. Idempotency-Key is required (1..255 bytes).
     It fixes creation identity beyond replay-cache retention. Reusing an operation
     identity cannot overwrite a changed or deleted policy. Disabled policies are drafts.
-    Activation supports monitored notify, monitored compute-only stop_previews, and strict app/job gross
-    compute or account net compute (optionally combined with egress) suspend_workloads with zero drain
-    and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable.
-    Strict activation requires quiet covered workloads, complete accounting and capable native owners;
+    Activation supports monitored notify, monitored pause_and_ask (account, project or app; refuses new
+    sandboxes, agent runs and paid model calls at the limit until the budget changes, while deployed
+    apps keep serving), monitored compute-only stop_previews, and strict app/job gross compute or
+    account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert
+    thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict
+    activation requires quiet covered workloads, complete accounting and capable native owners;
     unavailable authority returns 422 financial_compute_not_ready.
     Disabled drafts create no notifications or workload changes. Active notification policies never stop
     workloads.
@@ -163,12 +167,12 @@ def sync(
     Args:
         idempotency_key (str):
         body (CreateFinancialBudgetRequest): New budget intent; activation supports monitored
-            notify, monitored compute-only stop_previews, and strict suspend_workloads (app/job gross
-            compute or account net compute optionally combined with egress) with zero drain and no
-            alert thresholds. Strict activation requires quiet covered workloads, complete accounting,
-            and native owners. Account strict activation also requires recorded allowances and native
-            owners capable of funded jobs. Combining compute and egress additionally requires complete
-            egress accounting and byte-capable native owners.
+            notify, monitored pause_and_ask, monitored compute-only stop_previews, and strict
+            suspend_workloads (app/job gross compute or account net compute optionally combined with
+            egress) with zero drain and no alert thresholds. Strict activation requires quiet covered
+            workloads, complete accounting, and native owners. Account strict activation also requires
+            recorded allowances and native owners capable of funded jobs. Combining compute and egress
+            additionally requires complete egress accounting and byte-capable native owners.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -196,10 +200,12 @@ async def asyncio_detailed(
      Requires admin scope and session MFA. Idempotency-Key is required (1..255 bytes).
     It fixes creation identity beyond replay-cache retention. Reusing an operation
     identity cannot overwrite a changed or deleted policy. Disabled policies are drafts.
-    Activation supports monitored notify, monitored compute-only stop_previews, and strict app/job gross
-    compute or account net compute (optionally combined with egress) suspend_workloads with zero drain
-    and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable.
-    Strict activation requires quiet covered workloads, complete accounting and capable native owners;
+    Activation supports monitored notify, monitored pause_and_ask (account, project or app; refuses new
+    sandboxes, agent runs and paid model calls at the limit until the budget changes, while deployed
+    apps keep serving), monitored compute-only stop_previews, and strict app/job gross compute or
+    account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert
+    thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict
+    activation requires quiet covered workloads, complete accounting and capable native owners;
     unavailable authority returns 422 financial_compute_not_ready.
     Disabled drafts create no notifications or workload changes. Active notification policies never stop
     workloads.
@@ -207,12 +213,12 @@ async def asyncio_detailed(
     Args:
         idempotency_key (str):
         body (CreateFinancialBudgetRequest): New budget intent; activation supports monitored
-            notify, monitored compute-only stop_previews, and strict suspend_workloads (app/job gross
-            compute or account net compute optionally combined with egress) with zero drain and no
-            alert thresholds. Strict activation requires quiet covered workloads, complete accounting,
-            and native owners. Account strict activation also requires recorded allowances and native
-            owners capable of funded jobs. Combining compute and egress additionally requires complete
-            egress accounting and byte-capable native owners.
+            notify, monitored pause_and_ask, monitored compute-only stop_previews, and strict
+            suspend_workloads (app/job gross compute or account net compute optionally combined with
+            egress) with zero drain and no alert thresholds. Strict activation requires quiet covered
+            workloads, complete accounting, and native owners. Account strict activation also requires
+            recorded allowances and native owners capable of funded jobs. Combining compute and egress
+            additionally requires complete egress accounting and byte-capable native owners.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -243,10 +249,12 @@ async def asyncio(
      Requires admin scope and session MFA. Idempotency-Key is required (1..255 bytes).
     It fixes creation identity beyond replay-cache retention. Reusing an operation
     identity cannot overwrite a changed or deleted policy. Disabled policies are drafts.
-    Activation supports monitored notify, monitored compute-only stop_previews, and strict app/job gross
-    compute or account net compute (optionally combined with egress) suspend_workloads with zero drain
-    and no alert thresholds. Other enabled responses return 422 financial_budget_activation_unavailable.
-    Strict activation requires quiet covered workloads, complete accounting and capable native owners;
+    Activation supports monitored notify, monitored pause_and_ask (account, project or app; refuses new
+    sandboxes, agent runs and paid model calls at the limit until the budget changes, while deployed
+    apps keep serving), monitored compute-only stop_previews, and strict app/job gross compute or
+    account net compute (optionally combined with egress) suspend_workloads with zero drain and no alert
+    thresholds. Other enabled responses return 422 financial_budget_activation_unavailable. Strict
+    activation requires quiet covered workloads, complete accounting and capable native owners;
     unavailable authority returns 422 financial_compute_not_ready.
     Disabled drafts create no notifications or workload changes. Active notification policies never stop
     workloads.
@@ -254,12 +262,12 @@ async def asyncio(
     Args:
         idempotency_key (str):
         body (CreateFinancialBudgetRequest): New budget intent; activation supports monitored
-            notify, monitored compute-only stop_previews, and strict suspend_workloads (app/job gross
-            compute or account net compute optionally combined with egress) with zero drain and no
-            alert thresholds. Strict activation requires quiet covered workloads, complete accounting,
-            and native owners. Account strict activation also requires recorded allowances and native
-            owners capable of funded jobs. Combining compute and egress additionally requires complete
-            egress accounting and byte-capable native owners.
+            notify, monitored pause_and_ask, monitored compute-only stop_previews, and strict
+            suspend_workloads (app/job gross compute or account net compute optionally combined with
+            egress) with zero drain and no alert thresholds. Strict activation requires quiet covered
+            workloads, complete accounting, and native owners. Account strict activation also requires
+            recorded allowances and native owners capable of funded jobs. Combining compute and egress
+            additionally requires complete egress accounting and byte-capable native owners.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
