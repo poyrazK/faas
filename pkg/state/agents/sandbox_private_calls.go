@@ -40,7 +40,7 @@ func (c *SandboxPrivateCallCounts) Add(o SandboxPrivateCallCounts) {
 	c.Responses4xx, c.Responses5xx = c.Responses4xx+o.Responses4xx, c.Responses5xx+o.Responses5xx
 }
 
-func (c SandboxPrivateCallCounts) valid() bool {
+func (c SandboxPrivateCallCounts) nonNegative() bool {
 	return min(c.Calls, c.Responses2xx, c.Responses3xx, c.Responses4xx, c.Responses5xx, c.BytesUp, c.BytesDown) >= 0
 }
 
@@ -114,13 +114,13 @@ func (s *Store) RecordSandboxPrivateCalls(ctx context.Context, r SandboxPrivateC
 		groups[k].Add(c)
 	}
 	for _, g := range r.Groups {
-		if g.SandboxPrivateParty.valid() && sandboxPrivateResults[g.Result] && g.SandboxPrivateCallCounts.valid() && inRange(g.Minute) {
+		if g.valid() && sandboxPrivateResults[g.Result] && g.nonNegative() && inRange(g.Minute) {
 			add(g.SandboxPrivateCallKey, g.SandboxPrivateCallCounts)
 		}
 	}
 	refusals := make([]SandboxPrivateRefusal, 0, len(r.Refusals))
 	for _, e := range r.Refusals {
-		if e.SandboxPrivateParty.valid() && sandboxPrivateReasons[e.Reason] && e.Attempts > 0 && inRange(e.At) {
+		if e.valid() && sandboxPrivateReasons[e.Reason] && e.Attempts > 0 && inRange(e.At) {
 			refusals = append(refusals, e)
 		}
 	}
