@@ -59,6 +59,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 const (
@@ -76,6 +77,7 @@ const (
 	// and the file content it writes before the restart.
 	adoptionSandboxID     = "sbx-adopt"
 	adoptionSandboxMarker = "written-before-the-restart"
+	adoptionVolumeNote    = "stored-in-a-volume"
 	adoptionSandboxState  = `{"owner":"metal"}`
 )
 
@@ -110,6 +112,15 @@ func TestMetalAdoptionKinds(t *testing.T) {
 		res := runAdoptionKind(t, "admitted-measured")
 		if res["adopted"] != true || res["held"] != true || res["captured"] != true || res["published"] != true || (res["destroyed"] != true && res["torn_down"] != true) {
 			t.Fatalf("measured admitted guest: %v", res)
+		}
+	})
+	// adr: 20261228093500 §3 — the successor counts the VM as a reader of its
+	// volume copy, so the copy is not evicted under it.
+	t.Run("app reading a volume adopted running", func(t *testing.T) {
+		res := runAdoptionKind(t, "app-volume")
+		if res["adopted"] != true || res["readers"] != float64(1) || res["note"] != adoptionVolumeNote || res["destroyed"] != true ||
+			res["readers_after"] != float64(0) || res["copy_kept"] != true {
+			t.Fatalf("app with a volume: %v", res)
 		}
 	})
 	t.Run("sandbox session adopted running", func(t *testing.T) {
@@ -354,6 +365,8 @@ func adoptionKindBootRole(t *testing.T, dir, instance string) {
 			Instance: instance, AccountID: "acct-adopt", AppID: "app-adopt", DeploymentID: "dep-adopt",
 			BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 256, CPUMillicores: 1000, Plan: api.PlanPro,
 		}})
+	case "app-volume":
+		inst, err = bootAppVolume(t, ctx, m, dir, instance, base, layer)
 	default:
 		t.Fatalf("unknown kind %q", kind)
 	}
@@ -409,6 +422,34 @@ func bootWarmSpare(ctx context.Context, m *Manager, dir, instance, base, layer s
 	return m.Wake(ctx, WakeRequest{Instance: instance, Plan: api.PlanPro, BaseKey: base, LayerKey: layer, VcpuCount: 1, MemSizeMiB: 256, Snapshot: snap, KeepPaused: true})
 }
 
+// adoptionVolumeReads gives m the store and the volume copies both vmmds of
+// the scenario share, as a node keeps them across a restart.
+func adoptionVolumeReads(t *testing.T, m *Manager, dir string) *VolumeReadCache {
+	t.Helper()
+	store, err := storage.NewLocalStorageBackend(filepath.Join(dir, "store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.WithStorage(store)
+	reads := NewVolumeReadCache(filepath.Join(dir, "volume-reads"), 8<<30, NewSandboxVolumes(filepath.Join(dir, "volumes")))
+	reads.disk = roomyDisk
+	m.WithVolumeReads(reads)
+	return reads
+}
+
+// bootAppVolume starts an app that reads a stored version of a volume.
+func bootAppVolume(t *testing.T, ctx context.Context, m *Manager, dir, instance, base, layer string) (*Instance, error) {
+	t.Helper()
+	adoptionVolumeReads(t, m, dir)
+	account, volume, version := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	storeAppVolumeVersion(t, m.storage, dir, account, volume, version, adoptionVolumeNote)
+	if err := m.storage.Put(ctx, wire.ScanKeyForBaseKey(base), strings.NewReader(`{"image":"metal-app-volume","findings":{"CRITICAL":0}}`)); err != nil {
+		return nil, err
+	}
+	return m.Wake(ctx, WakeRequest{Instance: instance, AccountID: account, Plan: api.PlanPro, BaseKey: base, LayerKey: layer,
+		VcpuCount: 1, MemSizeMiB: 256, ReadVolumes: []ReadVolume{{VolumeID: volume, VersionID: version, MountPath: "/models"}}})
+}
+
 // adoptionKindAdoptRole is the successor for one kind.
 func adoptionKindAdoptRole(t *testing.T, dir string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -429,6 +470,10 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 	if kind == "sandbox-agent-tunnel" {
 		// As cmd/vmmd does: the gateway is on before adoption.
 		adoptionKindAgentEgress(t, m, dir)
+	}
+	var reads *VolumeReadCache
+	if kind == "app-volume" {
+		reads = adoptionVolumeReads(t, m, dir)
 	}
 	circuits := strings.HasPrefix(kind, adoptionCircuitPrefix)
 	if circuits {
@@ -476,6 +521,23 @@ func adoptionKindAdoptRole(t *testing.T, dir string) {
 			return
 		}
 		res["destroyed"] = true
+	case "app-volume":
+		res["adopted"] = rep.Adopted == 1 && m.HasInstanceOwnership(g.Instance)
+		res["readers"] = len(reads.readers)
+		m.mu.Lock()
+		inst := m.live[g.Instance]
+		m.mu.Unlock()
+		if inst != nil {
+			res["note"] = appVolumeNote(t, inst, "/models/note.txt")
+		}
+		if err := m.Destroy(ctx, g.Instance); err != nil {
+			res["destroy_error"] = err.Error()
+			return
+		}
+		res["destroyed"] = true
+		res["readers_after"] = len(reads.readers)
+		copies, err := reads.copies()
+		res["copy_kept"] = err == nil && len(copies) == 1
 	case "apptask":
 		res["killed"] = rep.Killed == 1 && rep.Adopted == 0
 		res["live"] = m.LiveCount()
@@ -946,7 +1008,7 @@ type fileProxy struct {
 }
 
 func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
-	_ netip.Addr) error {
+	_ netip.Addr, _ bool) error {
 	return p.append(fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
 }
 

@@ -118,3 +118,12 @@ version-2 request.
   every byte would take an extra hop; gateways already reach any node's vmmd.
 - **Persist session output:** terminal sessions routinely print secrets; storing
   them would create a new sensitive data class for little debugging value.
+
+## Amendment (2026-12-31): a silent client ends its session
+
+Prod hunt r154: a proxy in front of the gateway held the connection of a CLI
+that had exited, so its session kept the node's task slot for 16 minutes. The
+gateway already pings an attached client every 30 seconds; it now also ends
+the session when ten pings in a row (5 minutes) go unanswered. Every client
+answers pings while it reads its connection, however idle the session is.
+Validation: `TestAppTaskAttachEndsWhenTheClientStopsAnswering`.

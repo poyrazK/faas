@@ -95,6 +95,7 @@ func TestNewRecipeRefusesWhatItCannotRepeat(t *testing.T) {
 		Results: []Result{{ToolUseID: "t1", Toolset: "computer", Text: "OK"}}}
 	for name, steps := range map[string][]Step{
 		"a point on a screenshot": {point},
+		"a drag between points":   {savedRun()[0], ran("t2", ToolDrag, map[string]any{"x": 1, "y": 2, "to_x": 3, "to_y": 4}, shopPage(shop), false)},
 		"a run that only read":    savedRun()[1:2],
 		"a control not listed":    {savedRun()[0], ran("t2", "hover", map[string]any{"ref": 50}, shopPage(shop), false)},
 	} {

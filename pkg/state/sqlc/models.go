@@ -2206,6 +2206,10 @@ type AgentRollout struct {
 	FinishedAt       pgtype.Timestamptz
 	NoticeAt         pgtype.Timestamptz
 	NoticeAttempts   int32
+	// ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version's; null compares no scores.
+	MaxScoreDrop pgtype.Int4
+	// ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.
+	SettlingSince pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -2537,6 +2541,22 @@ type AgentRunFanoutMember struct {
 	Reason      pgtype.Text
 }
 
+// ADR-20261222121500 amendment 8: runs a model grades. The grades are agent_run_scores rows with source auto.
+type AgentRunGrading struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	RubricVersion int32
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 // ADR-20261223090000: the issue an agent run explains; a null issue_id means its evidence and answer were erased.
 type AgentRunIssue struct {
 	RunID        pgtype.UUID
@@ -2783,6 +2803,15 @@ type AgentScheduleHealth struct {
 	NoticeBody      string
 }
 
+// ADR-20261222121500 amendment 8: runs graded and model spend of an agent's automatic scoring, per UTC day.
+type AgentScoringDay struct {
+	AgentID         pgtype.UUID
+	Day             pgtype.Date
+	AccountID       pgtype.UUID
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentSellerPage struct {
 	AccountID   pgtype.UUID
 	SellerName  string
@@ -2975,6 +3004,8 @@ type AgentVersion struct {
 	// ADR-20261222121500 amendment 5: repeats after which a looping run's model calls are refused; null never stops one.
 	LoopLimit     pgtype.Int4
 	OutcomeChecks []byte
+	// ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version's runs; null grades none.
+	Scoring []byte
 }
 
 type AgentWebhookReceipt struct {
@@ -3359,6 +3390,8 @@ type AlertRule struct {
 	AnomalyEpisodeChannels          pgtype.Bool
 	EnvironmentScopeID              pgtype.UUID
 	AgentName                       pgtype.Text
+	// ADR-20261222121500 amendment 8: the score an agent_run_score_avg rule averages; null averages every score.
+	AgentScoreName pgtype.Text
 }
 
 type AlertRuleChannel struct {
@@ -5315,6 +5348,17 @@ type AppVerificationContract struct {
 	Revision       int64
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+// ADR-20261228093500 §1: named volumes an app attaches read-only.
+type AppVolumeAttachment struct {
+	AppID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type AppWafEmergencyExclusion struct {
@@ -7851,6 +7895,7 @@ type DatabaseVm struct {
 	RecoveryRegion          string
 	RestoreFromRecovery     bool
 	RestoreTimeline         int64
+	IdleTimeoutSeconds      pgtype.Int4
 }
 
 type DeadLetterEvent struct {
@@ -8642,6 +8687,17 @@ type DeploymentVerificationQuery struct {
 	ClaimedAt    pgtype.Timestamptz
 	CompletedAt  pgtype.Timestamptz
 	ExpiresAt    pgtype.Timestamptz
+}
+
+// ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.
+type DeploymentVolumeAttachment struct {
+	DeploymentID pgtype.UUID
+	VolumeID     pgtype.UUID
+	AccountID    pgtype.UUID
+	VersionID    pgtype.UUID
+	MountPath    string
+	Position     int16
+	CreatedAt    pgtype.Timestamptz
 }
 
 type DevBridgeSession struct {
@@ -12899,6 +12955,21 @@ type JobRunObject struct {
 	LastModified pgtype.Timestamptz
 }
 
+// ADR-20261228093500 §4: the volume versions a job run reads or writes over.
+type JobRunVolumeAttachment struct {
+	RunID                pgtype.UUID
+	VolumeID             pgtype.UUID
+	AccountID            pgtype.UUID
+	Mode                 string
+	VersionID            pgtype.UUID
+	MountPath            string
+	Position             int16
+	PublishingInstanceID pgtype.UUID
+	OutputManifest       []byte
+	PublishedVersionID   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+}
+
 type JobTask struct {
 	RunID           pgtype.UUID
 	TaskIndex       int32
@@ -12941,6 +13012,18 @@ type JobTaskAttempt struct {
 	OutputManifest []byte
 	WorkDecision   []byte
 	OutcomeCode    string
+}
+
+// ADR-20261228093500 §4: named volumes a job attaches.
+type JobVolumeAttachment struct {
+	JobID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type LayerArtifactRetention struct {
@@ -23770,6 +23853,7 @@ type SandboxNamedVolume struct {
 	// ADR-20261227150000: the volume the forked session writes, which this one is a copy of.
 	ForkOfVolumeID pgtype.UUID
 	UnsavedWrites  bool
+	WriterJobRunID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.4: a stored backup manifest of a named volume, immutable and point-in-time.
@@ -23787,6 +23871,20 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+	JobRunID      pgtype.UUID
+}
+
+// ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type SandboxPipelineAppPolicy struct {
@@ -24130,6 +24228,13 @@ type SandboxSession struct {
 	PausedRetentionSec pgtype.Int8
 	EgressReportAllow  []string
 	EgressReportDeny   []string
+	// ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.
+	NetworkPolicyID       pgtype.UUID
+	NetworkPolicyRevision int64
+	// ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.
+	OwnEgressAllow  []string
+	OwnEgressDeny   []string
+	OwnEgressReport bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

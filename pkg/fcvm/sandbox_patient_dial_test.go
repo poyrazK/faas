@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +61,21 @@ func TestDialSandboxSessionPatiently(t *testing.T) {
 		begun = time.Now()
 		if _, err := m.DialSandboxSessionPatiently(ctx, "dead", "sbx-dead"); err == nil || time.Since(begun) > 3*time.Second {
 			t.Fatalf("the action's second dial: %v after %s, want one short try", err, time.Since(begun))
+		}
+	})
+	// ADR-20261215080439 amendment 11: a wait for a quiet screen that cannot
+	// connect leaves the action's connect time alone.
+	t.Run("a command with its own connect time", func(t *testing.T) {
+		t.Parallel()
+		ctx := WithSandboxConnectBudget(t.Context())
+		before := ctx.Value(connectBudgetKey{}).(*atomic.Int64).Load()
+		begun := time.Now()
+		_, err := m.DialSandboxSessionPatiently(WithSandboxConnectWithin(ctx, time.Second), "dead", "sbx-dead")
+		if took := time.Since(begun); err == nil || took < time.Second || took > 4*time.Second {
+			t.Fatalf("%v after %s, want it given up after 1s", err, took)
+		}
+		if left := ctx.Value(connectBudgetKey{}).(*atomic.Int64).Load(); left != before {
+			t.Fatalf("the action has %s left to connect, want %s", time.Duration(left), time.Duration(before))
 		}
 	})
 	for _, tc := range []struct {

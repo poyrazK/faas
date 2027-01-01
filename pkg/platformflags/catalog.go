@@ -68,6 +68,9 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentAutoScoring lets a model grade a sample of an agent's runs
+	// (ADR-20261222121500 amendment 8). Off until outboundd grades them.
+	AgentAutoScoring = "agent_auto_scoring"
 	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
@@ -409,6 +412,15 @@ var catalog = []Spec{
 			"runs a release with agent memory, and outboundd has FAAS_OUTBOUND_AGENT_MEMORY=1: otherwise nothing is remembered.",
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224201500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:   AgentAutoScoring,
+		Label: "Automatic agent scoring",
+		Description: "Let agent versions have a model of the account's own grade a sample of their runs, and compare the grades in gradual rollouts. " +
+			"Accounts need agent_run_scores too. Turn it on only after outboundd has FAAS_OUTBOUND_AGENT_SCORING=1: otherwise nothing is graded.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261222121500",
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{

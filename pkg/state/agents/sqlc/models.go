@@ -1162,6 +1162,8 @@ type AgentRollout struct {
 	SharePercent     pgtype.Int4
 	RunsWanted       pgtype.Int4
 	MaxSpendIncrease pgtype.Int4
+	MaxScoreDrop     pgtype.Int4
+	SettlingSince    pgtype.Timestamptz
 	RunsAdmitted     int64
 	RunsNew          int64
 	Evidence         []byte
@@ -1445,6 +1447,21 @@ type AgentRunFanoutMember struct {
 	Reason      pgtype.Text
 }
 
+type AgentRunGrading struct {
+	RunID         pgtype.UUID
+	AccountID     pgtype.UUID
+	AgentID       pgtype.UUID
+	RubricVersion int32
+	State         string
+	Reason        pgtype.Text
+	Attempts      int32
+	ClaimedUntil  pgtype.Timestamptz
+	ClaimedAt     pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
 type AgentRunIssue struct {
 	RunID             pgtype.UUID
 	AccountID         pgtype.UUID
@@ -1645,6 +1662,14 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentScoringDay struct {
+	AgentID         pgtype.UUID
+	Day             pgtype.Date
+	AccountID       pgtype.UUID
+	Graded          int32
+	SpentMillicents int64
+}
+
 type AgentSignupLink struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID
@@ -1795,6 +1820,7 @@ type AgentVersion struct {
 	Memory                []byte
 	Checkpoints           bool
 	LoopLimit             pgtype.Int4
+	Scoring               []byte
 	SpecDigest            pgtype.Text
 	Triggers              []byte
 	Tests                 []byte
@@ -1851,6 +1877,16 @@ type App struct {
 	DeletedAt           pgtype.Timestamptz
 }
 
+type AppVolumeAttachment struct {
+	AppID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWebhook struct {
 	ID               pgtype.UUID
 	AccountID        pgtype.UUID
@@ -1885,6 +1921,7 @@ type Deployment struct {
 	TrafficPercent int32
 	Error          pgtype.Text
 	RootfsKey      string
+	ServingEndedAt pgtype.Timestamptz
 	DeletedAt      pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	Agents         []byte
@@ -1907,6 +1944,16 @@ type DeploymentAgentTest struct {
 	NextCheckAt  pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	FinishedAt   pgtype.Timestamptz
+}
+
+type DeploymentVolumeAttachment struct {
+	DeploymentID pgtype.UUID
+	VolumeID     pgtype.UUID
+	AccountID    pgtype.UUID
+	VersionID    pgtype.UUID
+	MountPath    string
+	Position     int16
+	CreatedAt    pgtype.Timestamptz
 }
 
 type Execution struct {
@@ -1955,6 +2002,48 @@ type Job struct {
 	ImageStorageKey            pgtype.Text
 	ImageMaterializationStatus string
 	ImageMaterializationError  pgtype.Text
+}
+
+type JobRun struct {
+	ID              pgtype.UUID
+	JobID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Tasks           int32
+	AggregateStatus string
+}
+
+type JobRunVolumeAttachment struct {
+	RunID                pgtype.UUID
+	VolumeID             pgtype.UUID
+	AccountID            pgtype.UUID
+	Mode                 string
+	VersionID            pgtype.UUID
+	MountPath            string
+	Position             int16
+	PublishingInstanceID pgtype.UUID
+	OutputManifest       []byte
+	PublishedVersionID   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+}
+
+type JobTask struct {
+	RunID          pgtype.UUID
+	TaskIndex      int32
+	Status         string
+	InstanceID     pgtype.UUID
+	LeaseToken     pgtype.Text
+	LeaseExpiresAt pgtype.Timestamptz
+}
+
+type JobVolumeAttachment struct {
+	JobID     pgtype.UUID
+	VolumeID  pgtype.UUID
+	AccountID pgtype.UUID
+	Mode      string
+	VersionID pgtype.UUID
+	MountPath string
+	Position  int16
+	CreatedAt pgtype.Timestamptz
 }
 
 type LayerArtifactRetention struct {
@@ -2650,6 +2739,7 @@ type SandboxNamedVolume struct {
 	SizeGb             int32
 	NodeID             pgtype.Text
 	WriterSessionID    pgtype.UUID
+	WriterJobRunID     pgtype.UUID
 	VersionRequestedAt pgtype.Timestamptz
 	LatestVersionID    pgtype.UUID
 	CopyFromVersionID  pgtype.UUID
@@ -2667,6 +2757,7 @@ type SandboxNamedVolumeVersion struct {
 	VolumeID      pgtype.UUID
 	AccountID     pgtype.UUID
 	SessionID     pgtype.UUID
+	JobRunID      pgtype.UUID
 	NodeID        string
 	Reason        string
 	State         string
@@ -2676,6 +2767,18 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type SandboxPipelineAppPolicy struct {
@@ -2903,6 +3006,11 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	EgressReportAllow           []string
 	EgressReportDeny            []string
+	NetworkPolicyID             pgtype.UUID
+	NetworkPolicyRevision       int64
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

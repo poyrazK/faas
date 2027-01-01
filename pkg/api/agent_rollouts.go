@@ -20,6 +20,10 @@ type AgentRolloutSettings struct {
 	// MaxSpendIncrease is how many percent more model spend per run than the
 	// old version's is still accepted; 0 does not compare spend.
 	MaxSpendIncrease int `json:"max_spend_increase,omitempty"`
+	// MaxScoreDrop is how many points of 100 the new version's average on any
+	// criterion of its scoring may be below the old version's; 0 does not
+	// compare scores.
+	MaxScoreDrop int `json:"max_score_drop,omitempty"`
 }
 
 // States of a rollout. A superseded one ended because its version is no
@@ -36,6 +40,7 @@ const (
 	AgentRolloutReasonFailures = "failures"
 	AgentRolloutReasonSpend    = "spend"
 	AgentRolloutReasonPerson   = "person"
+	AgentRolloutReasonScore    = "score"
 )
 
 // Actions of POST /v1/agents/{agent}/rollout.
@@ -65,6 +70,17 @@ type AgentRolloutSide struct {
 	Finished             int   `json:"finished"`
 	Failed               int   `json:"failed"`
 	ModelSpendMillicents int64 `json:"model_spend_millicents"`
+	// Scores are the model's grades of the runs since the rollout started, by
+	// criterion. Only a rollout with MaxScoreDrop has them.
+	Scores []AgentRolloutScore `json:"scores,omitempty"`
+}
+
+// AgentRolloutScore is the average grade, from 0 to 1, of a version's graded
+// runs on one criterion.
+type AgentRolloutScore struct {
+	Name    string  `json:"name"`
+	Runs    int     `json:"runs"`
+	Average float64 `json:"average"`
 }
 
 // AgentRollout is GET /v1/agents/{agent}/rollout: the agent's newest gradual
@@ -79,6 +95,25 @@ type AgentRollout struct {
 	// StartedAt is the first run since the new version was released.
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// WorstAgentRolloutDrop is the criterion on which the new version's average
+// fell furthest below the old version's, of those with enough graded runs on
+// both sides, and by how much. ok is false when none can be compared or none
+// fell.
+func WorstAgentRolloutDrop(r AgentRollout) (name string, before, after float64, ok bool) {
+	var worst float64
+	for _, now := range r.New.Scores {
+		for _, was := range r.Old.Scores {
+			if was.Name != now.Name || was.Runs < AgentRolloutScoreRunsMin || now.Runs < AgentRolloutScoreRunsMin {
+				continue
+			}
+			if drop := was.Average - now.Average; drop > worst {
+				name, before, after, worst, ok = now.Name, was.Average, now.Average, drop, true
+			}
+		}
+	}
+	return name, before, after, ok
 }
 
 // AgentRolloutRequest is POST /v1/agents/{agent}/rollout.

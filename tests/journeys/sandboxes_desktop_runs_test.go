@@ -199,7 +199,7 @@ func (j *desktopRunsJourney) connect(t *testing.T, aiProvider, path, keyPrefix s
 	_, provider := j.tg.sharedProbe(t)
 	owner, _ := j.tg.scopedKeyWithID(t, j.top, "sbx-run-"+aiProvider)
 	created := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name": j.tg.slug("sbx-run-" + aiProvider), "origin": provider, "allowed_methods": []string{"POST"},
+		"name": j.label + "-" + aiProvider, "origin": provider, "allowed_methods": []string{"POST"},
 		"allowed_path_prefixes": []string{path}, "ai_provider": aiProvider}, owner)
 	if created.err != nil || created.status/100 != 2 {
 		t.Fatalf("create the AI integration: %s", created)

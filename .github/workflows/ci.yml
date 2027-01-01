@@ -554,6 +554,9 @@ jobs:
       - name: cgroup metrics gate
         run: make cgroup-metrics-test
 
+      - name: guest-escape event reader gate
+        run: make tetragon-events-test
+
       - name: Notification receiver metrics and receipt validation
         run: make notification-receiver-metrics-test
 

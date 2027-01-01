@@ -16,6 +16,9 @@ type vmConn struct {
 	host   string
 	broker *Broker
 	cut    func()
+	// fellBack is set once the connection reached an IPv4 address its VM did
+	// not dial (dialNamed). Guarded by Registry.mu.
+	fellBack bool
 }
 
 // staleUnder reports whether b would treat c otherwise than the broker c
@@ -50,11 +53,12 @@ func (r *Registry) track(addr netip.Addr, c *vmConn) (done func(), ok bool) {
 	}, true
 }
 
-// staleConns are addr's connections b must not inherit. Caller holds r.mu.
-func (r *Registry) staleConns(addr netip.Addr, b *Broker) []*vmConn {
+// staleConns are addr's connections b must not inherit, and without openWeb
+// the ones that fell back to IPv4. Caller holds r.mu.
+func (r *Registry) staleConns(addr netip.Addr, b *Broker, openWeb bool) []*vmConn {
 	var out []*vmConn
 	for c := range r.conns[addr] {
-		if c.staleUnder(b) {
+		if c.staleUnder(b) || c.fellBack && !openWeb {
 			out = append(out, c)
 		}
 	}

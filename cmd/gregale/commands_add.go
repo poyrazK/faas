@@ -125,6 +125,9 @@ func cmdAddBucket(args []string) int {
 	// the app is known; only a project app outside a linked checkout needs
 	// --env (Snapbox SB-2). The CLI named the answer and still made the user
 	// pass it (Hunt 32 H32-23).
+	if name := strings.TrimSpace(fs.Arg(0)); fs.NArg() == 1 && !addBucketNameRE.MatchString(name) {
+		return printErr("Invalid bucket name", fmt.Errorf("%q must start with a lowercase letter and use only lowercase letters, digits and hyphens, at most 63 characters", name))
+	}
 	if fs.NArg() != 1 || strings.TrimSpace(*appSlug) == "" || !api.ValidAppSlug(strings.TrimSpace(*appSlug)) ||
 		(strings.TrimSpace(*scope) != "" && api.ValidateScope(strings.TrimSpace(*scope)) != nil) ||
 		!addBucketNameRE.MatchString(strings.TrimSpace(fs.Arg(0))) || !objectStoragePermissionOK(*permission) ||

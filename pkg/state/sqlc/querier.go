@@ -226,6 +226,12 @@ type Querier interface {
 	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
 	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	// The agent_run_score_avg alert metric (ADR-20261222121500 amendment 8): the
+	// runs scored in a window, the lowest first, with how many there are and their
+	// average on each row. A run with several scores counts once, with their
+	// average. It reads the agents agent_run_failures reads, and no dev or test
+	// runs.
+	AgentRunScoreAverage(ctx context.Context, db DBTX, arg AgentRunScoreAverageParams) ([]AgentRunScoreAverageRow, error)
 	// The agent_run_spend_usd alert metric (ADR-20261222121500 amendment 5): the
 	// model spend of the runs whose spend last changed in a window, the dearest
 	// runs first, with the total of all of them on each row. Every run counts,
@@ -1769,6 +1775,10 @@ type Querier interface {
 	CustomerOperationWorkflowTenantStatus(ctx context.Context, db DBTX, arg CustomerOperationWorkflowTenantStatusParams) (string, error)
 	CutoverCheckedRollbackTarget(ctx context.Context, db DBTX, targetID pgtype.UUID) error
 	DataRepairHealthSnapshot(ctx context.Context, db DBTX, arg DataRepairHealthSnapshotParams) ([]byte, error)
+	// The compute intervals that touch [from, to], oldest first. An interval
+	// ending exactly at from is included: a resize closes one and opens the next
+	// at the same instant, and the pair is one run.
+	DatabaseComputeIntervals(ctx context.Context, db DBTX, arg DatabaseComputeIntervalsParams) ([]DatabaseComputeIntervalsRow, error)
 	DatabaseHasUsage(ctx context.Context, db DBTX, databaseID pgtype.UUID) (bool, error)
 	// A moving database's volume counts on its node and on the node it is
 	// moving to; its memory only where it can run. A replicated database's
@@ -9988,6 +9998,10 @@ type Querier interface {
 	// An order carried the discount. A discount is redeemed once; a replay of the
 	// same order changes nothing.
 	RedeemCreditDiscount(ctx context.Context, db DBTX, arg RedeemCreditDiscountParams) (int64, error)
+	// Records whose broker no longer has them (ADR-20261231180000): the
+	// unfinished ones go on from storage like an operator's replay, keeping their
+	// attempts and the time they are due.
+	RedeliverTriggerRecordsFromStorage(ctx context.Context, db DBTX, arg RedeliverTriggerRecordsFromStorageParams) error
 	RefreshGitHubConnectionToken(ctx context.Context, db DBTX, arg RefreshGitHubConnectionTokenParams) (int64, error)
 	// ADR-20261113180000 (R5-5): a held push queue's due messages that have
 	// waited older_than restart their retention wait. due_at moves to now: the
@@ -11138,6 +11152,7 @@ type Querier interface {
 	SetDatabaseVMAlwaysOn(ctx context.Context, db DBTX, arg SetDatabaseVMAlwaysOnParams) (int64, error)
 	SetDatabaseVMComputeQuota(ctx context.Context, db DBTX, arg SetDatabaseVMComputeQuotaParams) (int64, error)
 	SetDatabaseVMHeld(ctx context.Context, db DBTX, arg SetDatabaseVMHeldParams) (int64, error)
+	SetDatabaseVMIdleTimeout(ctx context.Context, db DBTX, arg SetDatabaseVMIdleTimeoutParams) (int64, error)
 	// imaged records whether it stamped a before_checkpoint hook into the
 	// deployment's guest manifest; NULL stays for deployments built earlier.
 	SetDeploymentBeforeCheckpointHook(ctx context.Context, db DBTX, arg SetDeploymentBeforeCheckpointHookParams) (int64, error)

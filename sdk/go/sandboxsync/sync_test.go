@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -965,4 +966,77 @@ func TestSyncEmptyDirectories(t *testing.T) {
 	run("push put a.txt", "push put b/c.txt")
 	f.noDirs = false
 	run("push mkdir later")
+}
+
+// TestSyncLeavesOutWhatItCannotRead: an unreadable file or directory stays as
+// it is on both sides and is named; everything else syncs.
+func TestSyncLeavesOutWhatItCannotRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a user whose permissions count")
+	}
+	f, c := newFake(t)
+	local, o := t.TempDir(), Options{StateDir: t.TempDir()}
+	modes := func(file, dir os.FileMode) {
+		if err := errors.Join(os.Chmod(filepath.Join(local, "locked [1] "), file), os.Chmod(filepath.Join(local, "shut"), dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(planned, skipped []string) {
+		t.Helper()
+		res, err := c.Sync(context.Background(), sandboxID, local, o)
+		var ops, left []string
+		for _, op := range res.Planned {
+			ops = append(ops, op.Side+" "+op.Op+" "+op.Path)
+		}
+		for _, s := range res.Skipped {
+			left = append(left, s.Path)
+		}
+		slices.Sort(left)
+		if err != nil || !res.Applied || !slices.Equal(ops, planned) || !slices.Equal(left, skipped) {
+			t.Fatalf("planned %q, want %q; skipped %q, want %q (%v)", ops, planned, left, skipped, err)
+		}
+	}
+	writeTree(t, local, map[string]string{"locked [1] ": "one", "shut/a": "one", "b": "one"})
+	run([]string{"push put b", "push put locked [1] ", "push put shut/a"}, nil)
+	modes(0, 0)
+	t.Cleanup(func() { modes(0o644, 0o755) })
+	writeTree(t, local, map[string]string{"b": "two"})
+	run([]string{"push put b"}, []string{"locked [1] ", "shut"})
+	if got := readFile(t, f.workspace, "locked [1] ") + readFile(t, f.workspace, "shut/a") + readFile(t, f.workspace, "b"); got != "oneonetwo" {
+		t.Fatalf("the sandbox holds %q", got)
+	}
+	// What the sandbox changed meanwhile comes here afterwards.
+	writeTree(t, f.workspace, map[string]string{"locked [1] ": "theirs"})
+	if err := os.Remove(filepath.Join(f.workspace, "shut/a")); err != nil {
+		t.Fatal(err)
+	}
+	run(nil, []string{"locked [1] ", "shut"})
+	modes(0o644, 0o755)
+	run([]string{"pull put locked [1] ", "pull delete shut/a", "pull mkdir shut"}, nil)
+	if got := readFile(t, local, "locked [1] "); got != "theirs" || exists(local, "shut/a") {
+		t.Fatalf("holds %q, shut/a: %v", got, exists(local, "shut/a"))
+	}
+}
+
+// TestSyncRecordsTheLocalID: the CLI finds the record of a moved directory by
+// it, whichever of the two wrote the record.
+func TestSyncRecordsTheLocalID(t *testing.T) {
+	_, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a": "one"})
+	if _, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: state}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	want, _ := wsync.DirID(root)
+	if want == "" {
+		t.Skip("directories have no ID here")
+	}
+	if got := loadBase(BasePath(state, sandboxID, local, "."), sandboxID, local, ".").LocalID; got != want {
+		t.Fatalf("the record holds %q, want %q", got, want)
+	}
 }

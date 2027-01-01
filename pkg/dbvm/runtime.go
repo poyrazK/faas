@@ -216,6 +216,13 @@ type databaseVM struct {
 	console *os.File
 	base    string
 	record  vmRecord
+	// consoleDone closes once the console log holds all the VM wrote;
+	// failure is why the VM failed, if it did (failure.go).
+	consoleDone chan struct{}
+	failure     atomic.Pointer[string]
+	// released makes teardown run once: a second caller must not remove
+	// the jail of the VM that has since taken this one's place.
+	released sync.Once
 }
 
 // NewRuntime validates cfg and resolves the Firecracker binary, whose real
@@ -331,6 +338,7 @@ func (r *Runtime) DeleteVolume(_ context.Context, id string) error {
 	if err := validID(id); err != nil {
 		return err
 	}
+	r.reapExited(id)
 	r.mu.Lock()
 	_, running := r.vms[id]
 	r.mu.Unlock()
@@ -339,6 +347,9 @@ func (r *Runtime) DeleteVolume(_ context.Context, id string) error {
 	}
 	if err := os.Remove(r.VolumePath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("dbvm: delete volume: %w", err)
+	}
+	if err := r.deleteFailures(id); err != nil {
+		return err
 	}
 	return r.deleteMigrationBinding(id)
 }
@@ -391,15 +402,50 @@ func (r *Runtime) Running(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	vm, ok := r.vms[id]
-	if !ok {
-		return false
-	}
+	return ok && !vm.hasExited()
+}
+
+func (vm *databaseVM) hasExited() bool {
 	select {
 	case <-vm.exited:
-		return false
-	default:
 		return true
+	default:
+		return false
 	}
+}
+
+// whileRunning ends ctx once the VM exits. Dial retries until its context
+// ends, for a VM still booting; of one that died it would wait for nothing,
+// as long as the caller allows (hours, for an upgrade).
+func (vm *databaseVM) whileRunning(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-vm.exited:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// callError makes a failed call to a VM that exited meanwhile ErrNotRunning.
+func (vm *databaseVM) callError(err error) error {
+	if err != nil && vm.hasExited() {
+		return fmt.Errorf("%w: it exited during the call: %w", ErrNotRunning, err)
+	}
+	return err
+}
+
+// reapExited releases a VM that ended on its own (killed for memory, a
+// Firecracker crash), so its database can boot again.
+func (r *Runtime) reapExited(id string) {
+	vm, err := r.known(id)
+	if err != nil || !vm.hasExited() {
+		return
+	}
+	vm.failWith("the VM exited on its own")
+	r.teardown(id, vm)
 }
 
 // Start boots the database VM and returns once guest-init answers on the
@@ -442,6 +488,7 @@ func (r *Runtime) Start(ctx context.Context, req BootRequest) (err error) {
 	if _, err := os.Stat(volume); err != nil {
 		return ErrVolumeNotFound
 	}
+	r.reapExited(req.ID)
 	if req.RestoreTarget.IsZero() && req.Primary == nil && !req.Promote && req.UpgradeFrom == 0 && !req.QueryInsights && r.startFromSpare(ctx, req) {
 		return nil
 	}
@@ -451,6 +498,7 @@ func (r *Runtime) Start(ctx context.Context, req BootRequest) (err error) {
 	}
 	defer func() {
 		if err != nil {
+			vm.failWith(err.Error())
 			r.teardown(req.ID, vm)
 		}
 	}()
@@ -483,15 +531,8 @@ func (r *Runtime) Start(ctx context.Context, req BootRequest) (err error) {
 	r.restoreMigrationRelay(ctx, req.ID, vm)
 	waitCtx, cancel := context.WithTimeout(ctx, r.cfg.BootTimeout)
 	defer cancel()
-	alive, stop := context.WithCancel(waitCtx)
+	alive, stop := vm.whileRunning(waitCtx)
 	defer stop()
-	go func() {
-		select {
-		case <-vm.exited:
-			stop()
-		case <-alive.Done():
-		}
-	}()
 	if _, err = WaitState(alive, r.udsPath(vm), dbguest.StateNeedsBootstrap, dbguest.StateStarting, dbguest.StateReady, dbguest.StateStandby); err != nil {
 		return fmt.Errorf("dbvm: boot %s: %w", req.ID, err)
 	}
@@ -648,7 +689,10 @@ func (r *Runtime) Control(ctx context.Context, id string, req dbguest.Request) (
 	if err != nil {
 		return dbguest.Response{}, err
 	}
-	return Control(ctx, r.udsPath(vm), req)
+	ctx, cancel := vm.whileRunning(ctx)
+	defer cancel()
+	resp, err := Control(ctx, r.udsPath(vm), req)
+	return resp, vm.callError(err)
 }
 
 // WaitState polls a running database VM until it reports one of want.
@@ -657,7 +701,10 @@ func (r *Runtime) WaitState(ctx context.Context, id string, want ...dbguest.Stat
 	if err != nil {
 		return dbguest.Response{}, err
 	}
-	return WaitState(ctx, r.udsPath(vm), want...)
+	ctx, cancel := vm.whileRunning(ctx)
+	defer cancel()
+	resp, err := WaitState(ctx, r.udsPath(vm), want...)
+	return resp, vm.callError(err)
 }
 
 // Dial opens a client session to the database VM's PostgreSQL socket.
@@ -674,10 +721,28 @@ func (r *Runtime) dialData(ctx context.Context, id string, port uint32) (net.Con
 	if err != nil {
 		return nil, err
 	}
-	return Dial(ctx, r.udsPath(vm), port)
+	ctx, cancel := vm.whileRunning(ctx)
+	defer cancel()
+	conn, err := Dial(ctx, r.udsPath(vm), port)
+	return conn, vm.callError(err)
 }
 
+// running returns the database's live VM. One that exited on its own is not
+// running: callers then see ErrNotRunning, which schedd's sweep takes as a
+// lost VM, instead of a dead control socket's error, which it ignores.
 func (r *Runtime) running(id string) (*databaseVM, error) {
+	vm, err := r.known(id)
+	if err != nil {
+		return nil, err
+	}
+	if vm.hasExited() {
+		return nil, ErrNotRunning
+	}
+	return vm, nil
+}
+
+// known returns the database's VM, live or exited but not yet torn down.
+func (r *Runtime) known(id string) (*databaseVM, error) {
 	if err := validID(id); err != nil {
 		return nil, err
 	}
@@ -694,19 +759,24 @@ func (r *Runtime) running(id string) (*databaseVM, error) {
 // teardown. A VM that does not exit within StopTimeout is killed; PostgreSQL
 // then recovers from its WAL on the next boot.
 func (r *Runtime) Stop(ctx context.Context, id string) error {
-	vm, err := r.running(id)
+	vm, err := r.known(id)
 	if err != nil {
 		return err
 	}
 	select {
 	case <-vm.exited:
+		vm.failWith("the VM exited on its own")
 	default:
+		if reason := r.stopReason(ctx, vm); reason != "" {
+			vm.failWith(reason)
+		}
 		stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, _ = Control(stopCtx, r.udsPath(vm), dbguest.Request{Op: dbguest.OpStop})
 		cancel()
 		select {
 		case <-vm.exited:
 		case <-time.After(r.cfg.StopTimeout):
+			vm.failWith(fmt.Sprintf("did not stop within %v", r.cfg.StopTimeout))
 			_ = vm.proc.Kill()
 			<-vm.exited
 		}
@@ -716,8 +786,12 @@ func (r *Runtime) Stop(ctx context.Context, id string) error {
 }
 
 // teardown releases everything Start acquired. It is safe on a partially
-// started VM.
+// started VM, and concurrent calls return once the one release is done.
 func (r *Runtime) teardown(id string, vm *databaseVM) {
+	vm.released.Do(func() { r.release(id, vm) })
+}
+
+func (r *Runtime) release(id string, vm *databaseVM) {
 	if vm.archive != nil {
 		_ = vm.archive.Close()
 	}
@@ -741,6 +815,7 @@ func (r *Runtime) teardown(id string, vm *databaseVM) {
 			<-vm.exited
 		}
 	}
+	r.keepFailure(id, vm)
 	unmountJail(vm.binds)
 	_ = os.RemoveAll(vm.dir)
 	if vm.spareDir != "" {
