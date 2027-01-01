@@ -52,11 +52,12 @@ type Store interface {
 	TenantModelKeys(ctx context.Context, accountID, tenantID string) ([]agentstore.ModelKey, error)
 	DeleteTenantModelKey(ctx context.Context, accountID, tenantID, provider string) error
 	CreatePageLink(ctx context.Context, accountID, tenantID string, link agentstore.PageLink) (time.Time, error)
-	OpenPageLink(ctx context.Context, link, session, accountID string, ttl time.Duration) (agentstore.PageSession, error)
+	OpenPageLink(ctx context.Context, link, session, accountID, site string, ttl time.Duration) (agentstore.PageSession, error)
 	PageSession(ctx context.Context, session string) (agentstore.PageSession, error)
 	EndPageSession(ctx context.Context, session string) error
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
 	PublicStore
+	WidgetStore
 	RatingStore
 	ScheduleStore
 	FileStore

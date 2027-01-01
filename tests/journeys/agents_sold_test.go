@@ -117,6 +117,7 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("waived_run_leaves_the_bill", j.waive)
 	s.check("margin_counts_memory", j.margin)
 	s.check("page_opens_once", j.page)
+	s.check("widget_opens_on_its_site", j.widget)
 	s.check("trial_run_is_free", j.trialRun)
 	s.check("schedule_starts_a_run", j.schedule)
 	s.check("page_carries_the_seller", j.sellerPage)
