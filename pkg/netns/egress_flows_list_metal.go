@@ -44,6 +44,27 @@ func ListSandboxTrafficInNetns(ctx context.Context, netnsName string) ([]Sandbox
 	return joinSandboxTraffic(sets[0], sets[1], sets[2]), nil
 }
 
+// ReadSandboxUploadInNetns reads what a sandbox session has sent to the
+// internet and its limit. found is false for a namespace that does not count
+// it.
+func ReadSandboxUploadInNetns(ctx context.Context, netnsName string) (u SandboxUpload, found bool, err error) {
+	if netnsName == "" {
+		return SandboxUpload{}, false, fmt.Errorf("read %s: empty netns", SandboxUploadTable)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", netnsName, "nft", "-j", "list", "table", "inet", SandboxUploadTable)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if bytes.Contains(stderr.Bytes(), []byte("No such file or directory")) {
+			return SandboxUpload{}, false, nil
+		}
+		return SandboxUpload{}, false, fmt.Errorf("read %s %s: %w: %s", SandboxUploadTable, netnsName, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	u, err = parseSandboxUpload(out)
+	return u, err == nil, err
+}
+
 func listEgressSetInNetns[T any](ctx context.Context, netnsName, set string, parse func([]byte) ([]T, error)) ([]T, error) {
 	if netnsName == "" {
 		return nil, fmt.Errorf("list %s: empty netns", set)

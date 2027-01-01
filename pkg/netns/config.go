@@ -175,6 +175,9 @@ type Config struct {
 	// SandboxRegistries, but its DNS goes to the public-names resolver and
 	// the DNS gate admits whatever that resolver answered.
 	SandboxWeb bool
+	// SandboxUpload counts what a web-mode session sends to the internet and
+	// limits it (ADR-20270101090000). nil counts nothing.
+	SandboxUpload *SandboxUpload
 	// SandboxRuleRanges and SandboxRuleDeny are a web-mode session's allowed
 	// ranges (each with its port) and denied ranges (ADR-20261211105334 §3),
 	// rendered into egress_rule_ranges and egress_rule_deny when the
@@ -1098,6 +1101,7 @@ func (c Config) NftCommands() [][]string {
 	}
 	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip")...)
 	cmds = append(cmds, c.sandboxTrafficCommands(nft, "ip6")...)
+	cmds = append(cmds, c.sandboxUploadCommands()...)
 	cmds = append(cmds, c.ipv6NATRules(nft)...)
 	cmds = append(cmds, c.privateConntrackPolicyCommands(nft)...)
 	cmds = append(cmds, c.RehearsalNftCommands()...)
