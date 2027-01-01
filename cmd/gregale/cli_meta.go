@@ -7680,10 +7680,12 @@ var cliCommands = []cliCommand{
 			{Name: "update", Short: "Bring an agent's files up to the newest starter and keep your changes",
 				Notes: []string{
 					"Works on files only. Deploy the agent afterwards.",
+					"An agent that Gregale deployed itself, made from a website's address, has no files here. Name it with --app, and Gregale deploys the newest starter to it.",
 					"agent.json, agent.md and knowledge/ are never touched. tools.js, package.json, chat.css and the like are updated only if you have not changed them.",
 					"If you changed the agent's own code, nothing is changed and the command exits 1, unless you pass --replace-changed.",
 				},
 				Flags: []cliFlag{
+					{Name: "app", Short: "an agent that Gregale deployed itself", Value: "NAME"},
 					{Name: "path", Short: "the agent's directory (default: this one)", Value: "DIR"},
 					{Name: "dry-run", Short: "show what would change and change nothing", Bool: true},
 					{Name: "replace-changed", Short: "also replace agent code you changed; your version stays beside it as .old", Bool: true},

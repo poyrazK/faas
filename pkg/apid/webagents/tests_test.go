@@ -5,6 +5,7 @@ package webagents_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -45,6 +46,9 @@ func (m *memory) StartRun(_ context.Context, run store.NewRun, now time.Time) (s
 }
 
 func (m *memory) SetRunInvocation(_ context.Context, _, _, invocation string) error {
+	if m.forgetful {
+		return errors.New("the database is away")
+	}
 	m.run.InvocationID = invocation
 	return nil
 }
@@ -182,7 +186,7 @@ func TestATestRunSaysWhyTheAgentDidNotTakeIt(t *testing.T) {
 		call        api.Invocation
 		state, says string
 	}{
-		"an old agent": {api.Invocation{State: "failed", LastError: `application returned HTTP 404: {"code":"not_found"}`}, api.WebAgentTestError, "gregale agent update"},
+		"an old agent": {api.Invocation{State: "failed", LastError: `application returned HTTP 404: {"code":"not_found"}`}, api.WebAgentTestError, "gregale agent update --app acme-agent"},
 		"a crash":      {api.Invocation{State: "failed", LastError: "no healthy instance"}, api.WebAgentTestError, "no healthy instance"},
 		"on its way":   {api.Invocation{State: "dispatching"}, api.WebAgentTestQueued, ""},
 	} {
@@ -194,6 +198,15 @@ func TestATestRunSaysWhyTheAgentDidNotTakeIt(t *testing.T) {
 				t.Errorf("run = %+v", got)
 			}
 		})
+	}
+}
+
+// The agent was already told, so the run goes on and may publish.
+func TestATestRunStartsWithoutARecordOfItsCall(t *testing.T) {
+	b := tested(t)
+	b.store.forgetful = true
+	if code, run, body := b.start(`{}`); code != http.StatusAccepted || run.ID != "run-1" || b.store.run.State != api.WebAgentTestQueued {
+		t.Errorf("%d %s", code, body)
 	}
 }
 
@@ -243,6 +256,8 @@ func TestCreateWithoutAKeyThenAskForIt(t *testing.T) {
 	if w := b.call((*webagents.Handler).RequestKey, request(http.MethodPost, `{"reason":" "}`)); w.Code != http.StatusBadRequest {
 		t.Errorf("no reason: %d %s", w.Code, w.Body)
 	}
+	// A key that may only ask for secrets cannot list integrations.
+	b.api.refuse["GET /v1/outbound/integrations"] = api.NewProblem(http.StatusForbidden, "missing_scope", "No", "no")
 	w := b.call((*webagents.Handler).RequestKey, request(http.MethodPost, `{"reason":"To answer visitors"}`))
 	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), "https://enter") || !slices.Equal(asked, []string{"int-1", "To answer visitors"}) {
 		t.Errorf("%d %s, asked %v", w.Code, w.Body, asked)

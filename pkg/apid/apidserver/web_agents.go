@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -38,6 +39,13 @@ func (s *server) setWebAgents(store webagents.Store) {
 		return sitelearn.Read(ctx, site, opts)
 	}
 	h.EnterKey = s.enterIntegrationKey
+	h.Offers = func(ctx context.Context, accountID string) ([]state.OutboundIntegrationOffer, error) {
+		offers, ok := s.store.(state.OutboundBindingStore)
+		if !ok {
+			return nil, errors.New("no outbound integrations on this control-plane host")
+		}
+		return offers.ListOutboundIntegrationOffers(ctx, accountID)
+	}
 	h.Audit = func(ctx context.Context, action, accountID string, fields map[string]any) {
 		s.audit.Emit(ctx, action, &accountID, fields)
 	}

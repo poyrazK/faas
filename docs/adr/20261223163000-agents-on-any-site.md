@@ -375,7 +375,7 @@ the owner's words. A run asks all of them with changed settings.
   app is not found.
 - **Each question is a request of its own,** three at a time, handed on as
   Slack messages are (decision 11), so no request is open for long. A run that
-  stops ends after 15 minutes. An agent runs one at a time, an account 20 an
+  reports nothing for 10 minutes ends. An agent runs one at a time, an account 20 an
   hour.
 - **The agent's model judges.** It gets the question, the answer and what is
   expected as data, and says pass or fail with a reason. Without an

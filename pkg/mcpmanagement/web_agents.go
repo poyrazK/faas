@@ -28,10 +28,11 @@ const (
 	testWebAgentTool       = "gregale_test_web_agent"
 	getWebAgentTestTool    = "gregale_get_web_agent_test"
 	requestWebAgentKeyTool = "gregale_request_web_agent_key"
+	updateWebAgentTool     = "gregale_update_web_agent"
 )
 
 func init() {
-	for _, name := range []string{createWebAgentTool, getWebAgentTool, changeWebAgentTool, testWebAgentTool, getWebAgentTestTool, requestWebAgentKeyTool} {
+	for _, name := range []string{createWebAgentTool, getWebAgentTool, changeWebAgentTool, testWebAgentTool, getWebAgentTestTool, requestWebAgentKeyTool, updateWebAgentTool} {
 		toolsetOf[name], toolCapability[name] = ToolsetWebAgents, "web-agents"
 	}
 	// Creating reads the site first, for up to 25 seconds.
@@ -112,9 +113,15 @@ func registerWebAgents(s *mcp.Server, m *management) {
 	}
 	registerTool(s, m, changeWebAgentTool, "Change what a website agent says and looks like. Visitors get it within seconds, without a deploy. To try a change first, use gregale_test_web_agent.", false, m.changeWebAgent)
 	registerTool(s, m, testWebAgentTool, "Ask a website agent test questions with changed settings that visitors do not have yet. The agent's own model answers and judges, within its spending cap. Follow gregale_get_web_agent_test.", false, m.testWebAgent)
-	if !m.remote() || slices.Contains(m.opts.Capabilities, api.ScopeSecretsRequest) {
+	registerTool(s, m, updateWebAgentTool, "Deploy the newest version of a website agent's code, when a test run says the agent is too old. Keeps its settings. Only for an agent made with gregale_create_web_agent.", false, m.updateWebAgent)
+	if m.asksForSecrets() {
 		registerTool(s, m, requestWebAgentKeyTool, "Ask the user to enter their Anthropic key for a website agent via one-time entry_url, never in chat. It goes to the AI gateway, not into the app. Follow gregale_get_secret_request.", false, m.requestWebAgentKey)
 	}
+}
+
+// asksForSecrets tells whether this connection may open key pages.
+func (m *management) asksForSecrets() bool {
+	return !m.remote() || slices.Contains(m.opts.Capabilities, api.ScopeSecretsRequest)
 }
 
 func (m *management) createWebAgent(ctx context.Context, args createWebAgentArgs) (any, error) {
@@ -133,7 +140,12 @@ func (m *management) createWebAgent(ctx context.Context, args createWebAgentArgs
 	}
 	next := "The agent is being deployed; its address answers in a minute or two. Give the user script_tag for their site, before </body>."
 	if agent.NeedsKey {
-		next += " It answers nobody until its key is there: call gregale_request_web_agent_key."
+		next += " It answers nobody until its key is there: "
+		if m.asksForSecrets() {
+			next += "call " + requestWebAgentKeyTool + "."
+		} else {
+			next += "this connection may not ask for secrets, so tell the user to reconnect Gregale, allow asking for secrets, and then ask for the key."
+		}
 	}
 	return webAgentView{WebAgent: agent, Next: next}, nil
 }
@@ -153,9 +165,13 @@ func (m *management) getWebAgent(ctx context.Context, args webAgentArgs) (any, e
 	return webAgentView{WebAgent: agent, Tests: tests.Items}, nil
 }
 
-func webAgentError(err error) error {
+func isNotFoundProblem(err error) bool {
 	var p *api.APIError
-	if errors.As(err, &p) && p.Problem.Status == http.StatusNotFound {
+	return errors.As(err, &p) && p.Problem.Status == http.StatusNotFound
+}
+
+func webAgentError(err error) error {
+	if isNotFoundProblem(err) {
 		return invalid("agent_not_found", "this app has no website agent settings; make an agent with "+createWebAgentTool+", or change a setting of an agent deployed from the user's files")
 	}
 	return err
@@ -173,8 +189,30 @@ func (m *management) changeWebAgent(ctx context.Context, args changeWebAgentArgs
 		agent, err := m.client.RestoreWebAgent(ctx, args.App, args.RestoreRevision)
 		return webAgentView{WebAgent: agent}, webAgentError(err)
 	}
+	before, err := m.client.GetWebAgent(ctx, args.App)
+	if err != nil && !isNotFoundProblem(err) { // an agent without settings gets its first
+		return nil, err
+	}
 	agent, err := m.client.ChangeWebAgent(ctx, args.App, args.change())
-	return webAgentView{WebAgent: agent, Next: fmt.Sprintf("Visitors get this within seconds. To undo it, restore revision %d.", max(agent.Revision-1, 1))}, err
+	if err != nil {
+		return nil, err
+	}
+	next := "The agent had these settings already; nothing changed."
+	if agent.Revision != before.Revision {
+		next = fmt.Sprintf("Visitors get this within seconds. To undo it, restore revision %d.", max(before.Revision, 1))
+	}
+	return webAgentView{WebAgent: agent, Next: next}, nil
+}
+
+func (m *management) updateWebAgent(ctx context.Context, args webAgentArgs) (any, error) {
+	if err := validateSegment(args.App, "app"); err != nil {
+		return nil, err
+	}
+	agent, err := m.client.UpdateWebAgent(ctx, args.App)
+	if err != nil {
+		return nil, webAgentError(err)
+	}
+	return webAgentView{WebAgent: agent, Next: "The newest version is being deployed; it answers in a minute or two."}, nil
 }
 
 func (m *management) testWebAgent(ctx context.Context, args testWebAgentArgs) (any, error) {

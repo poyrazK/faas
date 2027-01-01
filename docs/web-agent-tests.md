@@ -78,6 +78,9 @@ gregale agent update
 gregale deploy --rollout immediate
 ```
 
+If Gregale deployed the agent itself, from your website's address, run
+`gregale agent update --app NAME` instead. It has no files on your machine.
+
 ## Use the API
 
 | Call | What it does |

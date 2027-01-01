@@ -81,7 +81,7 @@ func (q *Queries) AddPages(ctx context.Context, db DBTX, arg AddPagesParams) err
 
 const addRun = `-- name: AddRun :one
 INSERT INTO web_agent_test_runs (app_id, revision, settings, tests, url, publish) VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, finished_at
+RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at
 `
 
 type AddRunParams struct {
@@ -117,13 +117,14 @@ func (q *Queries) AddRun(ctx context.Context, db DBTX, arg AddRunParams) (WebAge
 		&i.InvocationID,
 		&i.Detail,
 		&i.CreatedAt,
+		&i.ActiveAt,
 		&i.FinishedAt,
 	)
 	return i, err
 }
 
 const claimRun = `-- name: ClaimRun :one
-UPDATE web_agent_test_runs SET state = 'running' WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, finished_at
+UPDATE web_agent_test_runs SET state = 'running', active_at = now() WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at
 `
 
 type ClaimRunParams struct {
@@ -148,6 +149,7 @@ func (q *Queries) ClaimRun(ctx context.Context, db DBTX, arg ClaimRunParams) (We
 		&i.InvocationID,
 		&i.Detail,
 		&i.CreatedAt,
+		&i.ActiveAt,
 		&i.FinishedAt,
 	)
 	return i, err
@@ -210,7 +212,7 @@ func (q *Queries) EndRun(ctx context.Context, db DBTX, arg EndRunParams) error {
 
 const endStaleRuns = `-- name: EndStaleRuns :exec
 UPDATE web_agent_test_runs SET state = 'error', detail = $2, finished_at = now()
-WHERE app_id = $1 AND state IN ('queued', 'running') AND created_at < $3::timestamptz
+WHERE app_id = $1 AND state IN ('queued', 'running') AND active_at < $3::timestamptz
 `
 
 type EndStaleRunsParams struct {
@@ -345,7 +347,7 @@ func (q *Queries) LockAccountRuns(ctx context.Context, db DBTX, accountID string
 }
 
 const lockRun = `-- name: LockRun :one
-SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2 FOR UPDATE
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockRunParams struct {
@@ -370,6 +372,7 @@ func (q *Queries) LockRun(ctx context.Context, db DBTX, arg LockRunParams) (WebA
 		&i.InvocationID,
 		&i.Detail,
 		&i.CreatedAt,
+		&i.ActiveAt,
 		&i.FinishedAt,
 	)
 	return i, err
@@ -406,7 +409,7 @@ func (q *Queries) Pages(ctx context.Context, db DBTX, appID pgtype.UUID) ([]Page
 }
 
 const run = `-- name: Run :one
-SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 AND id = $2
 `
 
 type RunParams struct {
@@ -431,13 +434,14 @@ func (q *Queries) Run(ctx context.Context, db DBTX, arg RunParams) (WebAgentTest
 		&i.InvocationID,
 		&i.Detail,
 		&i.CreatedAt,
+		&i.ActiveAt,
 		&i.FinishedAt,
 	)
 	return i, err
 }
 
 const runs = `-- name: Runs :many
-SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 ORDER BY created_at DESC LIMIT $2
+SELECT id, app_id, state, revision, settings, tests, results, url, publish, published_revision, invocation_id, detail, created_at, active_at, finished_at FROM web_agent_test_runs WHERE app_id = $1 ORDER BY created_at DESC LIMIT $2
 `
 
 type RunsParams struct {
@@ -468,6 +472,7 @@ func (q *Queries) Runs(ctx context.Context, db DBTX, arg RunsParams) ([]WebAgent
 			&i.InvocationID,
 			&i.Detail,
 			&i.CreatedAt,
+			&i.ActiveAt,
 			&i.FinishedAt,
 		); err != nil {
 			return nil, err
@@ -527,7 +532,7 @@ func (q *Queries) SetRunInvocation(ctx context.Context, db DBTX, arg SetRunInvoc
 }
 
 const setRunResults = `-- name: SetRunResults :exec
-UPDATE web_agent_test_runs SET results = $3 WHERE app_id = $1 AND id = $2
+UPDATE web_agent_test_runs SET results = $3, active_at = now() WHERE app_id = $1 AND id = $2
 `
 
 type SetRunResultsParams struct {

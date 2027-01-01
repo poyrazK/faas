@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
 	store "github.com/onebox-faas/faas/pkg/state/webagents"
+	"github.com/onebox-faas/faas/pkg/webagent"
 )
 
 // testsPath is where an agent is told about a run (its tests.js).
@@ -137,7 +138,11 @@ func (h *Handler) startTest(r *http.Request, acct state.Account, app state.App, 
 		// The caller may have gone, and the run must not block the next one.
 		return store.Run{}, errors.Join(err, h.Store.EndRun(context.WithoutCancel(ctx), app.ID, run.ID, "the agent could not be called"))
 	}
-	return run, h.Store.SetRunInvocation(context.WithoutCancel(ctx), app.ID, run.ID, invocation.ID)
+	// The run goes on without it: it only tells why a call was not taken.
+	if err := h.Store.SetRunInvocation(context.WithoutCancel(ctx), app.ID, run.ID, invocation.ID); err != nil {
+		h.Failed(ctx, "record test run invocation", err)
+	}
+	return run, nil
 }
 
 // agentURL is the agent's public address.
@@ -176,10 +181,10 @@ func (h *Handler) checkCall(r *http.Request, app state.App, run store.Run) (stor
 	case state.InvocationFailed, state.InvocationDeadLetter, state.InvocationExpired, state.InvocationCancelled:
 		detail = "the agent could not be called: " + clean(call.LastError, 500)
 		if strings.Contains(call.LastError, "HTTP 404") {
-			detail = "this agent was deployed before agents could be tested; update it with gregale agent update, then run the tests again"
+			detail = "this agent was deployed before agents could be tested; " + h.howToUpdate(r.Context(), app) + ", then run the tests again"
 		}
 	case state.InvocationCompleted:
-		detail = "the agent answered but did not start the tests; update it with gregale agent update, then run them again"
+		detail = "the agent answered but did not start the tests; " + h.howToUpdate(r.Context(), app) + ", then run them again"
 	default:
 		return run, nil
 	}
@@ -188,6 +193,15 @@ func (h *Handler) checkCall(r *http.Request, app state.App, run store.Run) (stor
 		return run, err
 	}
 	return h.Store.Run(r.Context(), app.ID, run.ID, time.Now())
+}
+
+// howToUpdate says how this agent gets the newest starter. One that Gregale
+// deployed has no files on the owner's machine.
+func (h *Handler) howToUpdate(ctx context.Context, app state.App) string {
+	if agent, err := h.Store.Get(ctx, app.ID); err == nil && agent.Hosted {
+		return "update it with gregale agent update --app " + app.Slug
+	}
+	return "run gregale agent update in its directory and deploy it"
 }
 
 // TestRuns handles GET /v1/apps/{slug}/web-agent/test-runs.
@@ -298,7 +312,7 @@ func (h *Handler) RequestKey(w http.ResponseWriter, r *http.Request, acct state.
 	if !httpkit.DecodeJSONLimit(w, r, &req, maxBody) {
 		return
 	}
-	integration, err := h.ownIntegration(r, app, req)
+	integration, err := h.ownIntegration(r.Context(), app, req)
 	if err != nil {
 		h.fail(w, r, "request key", err)
 		return
@@ -314,22 +328,24 @@ func (h *Handler) RequestKey(w http.ResponseWriter, r *http.Request, acct state.
 
 // ownIntegration finds the integration made for this agent. One that is
 // shared with other apps keeps its key.
-func (h *Handler) ownIntegration(r *http.Request, app state.App, req api.WebAgentKeyRequest) (string, error) {
+func (h *Handler) ownIntegration(ctx context.Context, app state.App, req api.WebAgentKeyRequest) (string, error) {
 	if n := utf8.RuneCountInString(strings.TrimSpace(req.Reason)); n == 0 || n > 280 {
 		return "", invalid("reason must have 1 to 280 characters")
 	}
 	if err := checkText("reason", req.Reason, true); err != nil {
 		return "", err
 	}
-	if _, err := h.Store.Get(r.Context(), app.ID); err != nil {
+	if _, err := h.Store.Get(ctx, app.ID); err != nil {
 		return "", err
 	}
-	offers, err := h.client(r).ListOutboundIntegrationOffers(r.Context())
+	offers, err := h.Offers(ctx, app.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("list integrations: %w", err)
 	}
-	if offer, ok := ownOffer(offers.Items, app.Slug); ok {
-		return offer.ID, nil
+	for _, offer := range offers {
+		if offer.AIProvider == api.OutboundAIProviderAnthropic && offer.Name == webagent.IntegrationName(app.Slug) {
+			return offer.ID, nil
+		}
 	}
 	return "", refuse(http.StatusConflict, api.CodeConflict, "No key of its own", "this agent uses an AI integration that was not made for it; change that integration's key with gregale ai")
 }

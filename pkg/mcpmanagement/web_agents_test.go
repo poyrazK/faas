@@ -22,6 +22,7 @@ type webAgentsAPI struct {
 	tests   []api.WebAgentTest
 	started api.StartWebAgentTestRequest
 	calls   []string
+	same    bool // the change is what the agent has
 }
 
 func (f *webAgentsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +43,12 @@ func (f *webAgentsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/apps/shop-agent/web-agent", "POST /v1/apps/shop-agent/web-agent/versions/2/restore":
 		reply(nil, agent)
 	case "PATCH /v1/apps/shop-agent/web-agent":
+		if !f.same {
+			agent.Revision++
+		}
 		reply(&f.changed, agent)
+	case "POST /v1/apps/shop-agent/web-agent/update":
+		reply(nil, agent)
 	case "GET /v1/apps/shop-agent/web-agent/tests":
 		reply(nil, api.WebAgentTestList{Items: f.tests})
 	case "PUT /v1/apps/shop-agent/web-agent/tests":
@@ -138,10 +144,13 @@ func TestWebAgentTools(t *testing.T) {
 	}
 	expect(getWebAgentTestTool, map[string]any{"app": "shop-agent", "run_id": "run-1"}, "does not say when")
 	expect(getWebAgentTool, map[string]any{"app": "shop-agent"}, "agent.js", "Do you ship?")
-	expect(changeWebAgentTool, map[string]any{"app": "shop-agent", "answers": []map[string]any{{"question": "q", "answer": "a"}}}, "restore revision 3")
+	expect(changeWebAgentTool, map[string]any{"app": "shop-agent", "answers": []map[string]any{{"question": "q", "answer": "a"}}}, "restore revision 4")
 	if f.changed.Answers == nil || (*f.changed.Answers)[0].Answer != "a" || f.changed.Name != nil {
 		t.Errorf("changed %+v", f.changed)
 	}
+	f.same = true
+	expect(changeWebAgentTool, map[string]any{"app": "shop-agent", "name": "x"}, "nothing changed")
+	expect(updateWebAgentTool, map[string]any{"app": "shop-agent"}, "being deployed")
 	expect(changeWebAgentTool, map[string]any{"app": "shop-agent", "restore_revision": 2}, "shop-agent")
 }
 

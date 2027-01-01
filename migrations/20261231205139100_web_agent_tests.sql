@@ -9,7 +9,8 @@ ALTER TABLE web_agents ADD COLUMN IF NOT EXISTS tests jsonb NOT NULL DEFAULT '[]
 
 -- One run of an agent's tests. settings are the ones it tests, made from
 -- those of revision. results maps a test's position to its outcome. url is the
--- agent's own address and invocation_id what woke it.
+-- agent's own address and invocation_id what woke it. active_at is when it
+-- was last heard of.
 CREATE TABLE IF NOT EXISTS web_agent_test_runs (
     id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     app_id             uuid NOT NULL REFERENCES web_agents (app_id) ON DELETE CASCADE,
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS web_agent_test_runs (
     invocation_id      text NOT NULL DEFAULT '' CHECK (octet_length(invocation_id) <= 128),
     detail             text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2000),
     created_at         timestamptz NOT NULL DEFAULT now(),
+    active_at          timestamptz NOT NULL DEFAULT now(),
     finished_at        timestamptz
 );
 CREATE INDEX IF NOT EXISTS web_agent_test_runs_by_app ON web_agent_test_runs (app_id, created_at DESC);

@@ -47,5 +47,6 @@ CREATE TABLE web_agent_test_runs (
     invocation_id      text NOT NULL DEFAULT '' CHECK (octet_length(invocation_id) <= 128),
     detail             text NOT NULL DEFAULT '' CHECK (octet_length(detail) <= 2000),
     created_at         timestamptz NOT NULL DEFAULT now(),
+    active_at          timestamptz NOT NULL DEFAULT now(),
     finished_at        timestamptz
 );

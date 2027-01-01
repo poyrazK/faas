@@ -35,6 +35,8 @@ type memory struct {
 	reads    int
 	tests    []api.WebAgentTest
 	run      *store.Run
+	// forgetful makes it fail to record what told the agent about a run.
+	forgetful bool
 }
 
 func (m *memory) Ensure(_ context.Context, _ string, hosted bool) error {
@@ -266,6 +268,13 @@ func newBench(t *testing.T) *bench {
 	b.h.ReadSite = func(_ context.Context, _ string, opts sitelearn.Options) (*sitelearn.Site, error) {
 		b.opts = opts
 		return b.site, b.err
+	}
+	b.h.Offers = func(context.Context, string) ([]state.OutboundIntegrationOffer, error) {
+		var out []state.OutboundIntegrationOffer
+		for _, offer := range b.api.integrations {
+			out = append(out, state.OutboundIntegrationOffer{ID: offer.ID, Name: offer.Name, AIProvider: offer.AIProvider})
+		}
+		return out, nil
 	}
 	b.h.Audit = func(_ context.Context, action, _ string, fields map[string]any) {
 		if strings.Contains(fmt.Sprint(action, fields), providerKey) {

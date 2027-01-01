@@ -64,7 +64,7 @@ SELECT tests FROM web_agents WHERE app_id = $1;
 
 -- name: EndStaleRuns :exec
 UPDATE web_agent_test_runs SET state = 'error', detail = sqlc.arg(detail), finished_at = now()
-WHERE app_id = $1 AND state IN ('queued', 'running') AND created_at < sqlc.arg(before)::timestamptz;
+WHERE app_id = $1 AND state IN ('queued', 'running') AND active_at < sqlc.arg(before)::timestamptz;
 
 -- name: ActiveRuns :one
 SELECT count(*) FROM web_agent_test_runs WHERE app_id = $1 AND state IN ('queued', 'running');
@@ -97,10 +97,10 @@ SELECT * FROM web_agent_test_runs WHERE app_id = $1 AND id = $2 FOR UPDATE;
 SELECT * FROM web_agent_test_runs WHERE app_id = $1 ORDER BY created_at DESC LIMIT sqlc.arg(kept);
 
 -- name: ClaimRun :one
-UPDATE web_agent_test_runs SET state = 'running' WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING *;
+UPDATE web_agent_test_runs SET state = 'running', active_at = now() WHERE app_id = $1 AND id = $2 AND state = 'queued' RETURNING *;
 
 -- name: SetRunResults :exec
-UPDATE web_agent_test_runs SET results = $3 WHERE app_id = $1 AND id = $2;
+UPDATE web_agent_test_runs SET results = $3, active_at = now() WHERE app_id = $1 AND id = $2;
 
 -- name: FinishRun :exec
 UPDATE web_agent_test_runs SET state = $3, published_revision = $4, detail = $5, finished_at = now() WHERE app_id = $1 AND id = $2;

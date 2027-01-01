@@ -32950,6 +32950,7 @@
   {
     "table": "web_agent_test_runs",
     "columns": [
+      "active_at",
       "app_id",
       "created_at",
       "detail",

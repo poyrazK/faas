@@ -26609,6 +26609,7 @@ const (
 	WebAgentTestAnswerMaxSize = 8_000 // what is kept of an answer
 	WebAgentTestRunsPerHour   = 20    // for an account
 	WebAgentTestRunsKept      = 30    // for an agent
-	// WebAgentTestRunTimeout ends a run whose agent stopped reporting.
-	WebAgentTestRunTimeout = 15 * time.Minute
+	// WebAgentTestRunTimeout ends a run whose agent reported nothing for this
+	// long. One question may take 3 minutes.
+	WebAgentTestRunTimeout = 10 * time.Minute
 )

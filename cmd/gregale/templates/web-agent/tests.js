@@ -1,5 +1,5 @@
 // Asks the agent your test questions with settings that visitors do not have
-// yet: `gregale agent tests`. Gregale keeps the questions and tells this app
+// yet: `gregale agent checks`. Gregale keeps the questions and tells this app
 // about a run. The app fetches the run with its own identity, answers each
 // question as a new visitor would get it, lets the model compare the answer
 // with what you expect, and reports back.
@@ -15,6 +15,7 @@ import { visitorID } from "./state.js";
 export const testsPath = "/v1/tests";
 const lanes = 3; // questions asked at the same time
 const askMs = 180_000; // for one question
+const readMs = 30_000; // for a run, which brings the site's pages
 const runID = /^[0-9a-f-]{36}$/;
 
 const note = "The visitor writes from the website's chat.";
@@ -48,6 +49,7 @@ export function createAsk({ client, secret, config, gateway, log, ...rest }) {
 // settings of a run.
 export function createTests({ call, agent, log = console, wait = sleep }) {
   let latest = null;
+  let handed = null; // the run whose first questions are on their way
 
   // open keeps the newest run, whose questions come in requests of their own.
   function open(id, job) {
@@ -62,7 +64,7 @@ export function createTests({ call, agent, log = console, wait = sleep }) {
 
   async function find(id) {
     if (latest?.id === id) return latest;
-    const res = await reach(id);
+    const res = await reach(id, { ms: readMs });
     return res && open(id, await res.json());
   }
 
@@ -70,11 +72,15 @@ export function createTests({ call, agent, log = console, wait = sleep }) {
   async function start(req, res, hand) {
     const id = req.headers["x-faas-invocation-source"] === "async_invoke" ? parseJSON(await readBody(req))?.run : null;
     if (!runID.test(id ?? "")) return json(res, 404, { code: "not_found", message: "Not found." });
-    const got = await call(`/test-runs/${id}/start`, { method: "POST" });
-    if (got.status === 409) return json(res, 200, { started: true }); // this call came twice
-    if (!got.ok) return json(res, got.status === 404 ? 404 : 502, { code: "not_started", message: "The run could not be read." });
-    const run = open(id, await got.json());
-    await Promise.all(run.tests.slice(0, lanes).map((_, index) => next(run, index, hand)));
+    const got = await call(`/test-runs/${id}/start`, { method: "POST", ms: readMs });
+    if (!got.ok && got.status !== 409) return json(res, got.status === 404 ? 404 : 502, { code: "not_started", message: "The run could not be read." });
+    // This call came twice. The first one may have taken the run and got no
+    // further, so the run goes on here unless its questions were handed on.
+    const run = got.ok ? open(id, await got.json()) : handed !== id && (await find(id));
+    if (run) {
+      await Promise.all(run.tests.slice(0, lanes).map((_, index) => next(run, index, hand)));
+      handed = id;
+    }
     json(res, 200, { started: true });
   }
 

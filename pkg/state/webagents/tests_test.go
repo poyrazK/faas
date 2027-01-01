@@ -180,3 +180,19 @@ func TestRunsAreCountedPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A long run that keeps reporting goes on, however long ago it began.
+func TestAReportingRunIsNotStale(t *testing.T) {
+	s, ctx := withTests(t), t.Context()
+	run := begin(t, s, false)
+	begun := time.Now()
+	time.Sleep(50 * time.Millisecond)
+	report(t, s, run, passed)
+	// The timeout has passed since the run began, not since its last report.
+	if got, err := s.Run(ctx, app, run.ID, begun.Add(api.WebAgentTestRunTimeout)); err != nil || got.State != api.WebAgentTestRunning {
+		t.Errorf("a reporting run = %+v, %v", got, err)
+	}
+	if got, err := s.Run(ctx, app, run.ID, time.Now().Add(api.WebAgentTestRunTimeout+time.Second)); err != nil || got.State != api.WebAgentTestError {
+		t.Errorf("a silent run = %+v, %v", got, err)
+	}
+}

@@ -1180,6 +1180,7 @@ questions about shipping."
 | `gregale_get_web_agent` | Show the settings, the script tag, what it read and its test questions |
 | `gregale_change_web_agent` | Change the settings, or go back to an earlier revision |
 | `gregale_test_web_agent` | Ask test questions with changed settings before visitors get them |
+| `gregale_update_web_agent` | Deploy the newest version of an agent's code |
 | `gregale_get_web_agent_test` | Follow a test run and read the answers |
 
 Never paste the key into the chat. The page sends it to the AI gateway, and

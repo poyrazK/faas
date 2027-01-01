@@ -53,6 +53,7 @@ type WebAgentTestRun struct {
 	InvocationID      string
 	Detail            string
 	CreatedAt         pgtype.Timestamptz
+	ActiveAt          pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
 }
 

@@ -57,7 +57,10 @@ type Handler struct {
 	// EnterKey opens a one-time page on which the caller stores an
 	// integration's key.
 	EnterKey func(r *http.Request, acct state.Account, app state.App, integrationID, reason string) (api.SecretEntryResponse, error)
-	Audit    func(ctx context.Context, action, accountID string, fields map[string]any)
+	// Offers lists an account's integrations. Whoever asks for a key need not
+	// be allowed to.
+	Offers func(ctx context.Context, accountID string) ([]state.OutboundIntegrationOffer, error)
+	Audit  func(ctx context.Context, action, accountID string, fields map[string]any)
 	// Failed logs an error and returns the problem to answer with.
 	Failed func(ctx context.Context, operation string, err error) *api.Problem
 

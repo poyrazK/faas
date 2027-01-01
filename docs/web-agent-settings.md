@@ -87,6 +87,9 @@ gregale agent update
 gregale deploy --rollout immediate
 ```
 
+If Gregale deployed the agent itself, from your website's address, run
+`gregale agent update --app NAME` instead. It has no files on your machine.
+
 ## Create an agent over the API
 
 `POST /v1/web-agents` creates and deploys an agent from your website's address.
