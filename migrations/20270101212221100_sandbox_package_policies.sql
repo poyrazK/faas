@@ -1,4 +1,4 @@
--- filename: 20270101150500100_sandbox_package_policies.sql
+-- filename: 20270101212221100_sandbox_package_policies.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -6,12 +6,16 @@ package sandboxtransfer
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
@@ -185,5 +189,55 @@ func TestNoRecordHoldsASecret(t *testing.T) {
 		if f.get(own, dir+"/.gitignore") != "*\n" {
 			t.Errorf("git would add %s's records", own)
 		}
+	}
+}
+
+// TestMarkForkSendsIndependentRequestsAtOnce: a fork waits for its mark, so
+// the older marks are read beside the listing, and the two files written
+// beside each other.
+func TestMarkForkSendsIndependentRequestsAtOnce(t *testing.T) {
+	f, _ := setup(t)
+	f.put("a", map[string]string{"app/x": "x"})
+	var mu sync.Mutex
+	arrived := map[string]chan struct{}{}
+	signal := func(name string) chan struct{} {
+		mu.Lock()
+		defer mu.Unlock()
+		if arrived[name] == nil {
+			arrived[name] = make(chan struct{})
+		}
+		return arrived[name]
+	}
+	// meet answers a request only once the other one is here too.
+	meet := func(own, other string) {
+		close(signal(own))
+		select {
+		case <-signal(other):
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s was answered before %s was sent", own, other)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch at := r.URL.Query().Get("path"); {
+		case strings.HasSuffix(r.URL.Path, "/files:manifest"):
+			meet("the listing", "the older marks")
+		case strings.HasSuffix(r.URL.Path, "/files:fetch") && at == wsync.ForkRecordDir:
+			meet("the older marks", "the listing")
+		case strings.HasSuffix(at, "/"+wsync.RecordIgnoreFile):
+			meet("the ignore file", "the mark")
+		case strings.HasSuffix(at, "/"+wsync.RecordFile):
+			meet("the mark", "the ignore file")
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f.client = api.NewClient(srv.URL, "key")
+	f.mark("a")
+	srv.Close()
+	plain := httptest.NewServer(f)
+	t.Cleanup(plain.Close)
+	got := readRecords(context.Background(), api.NewClient(plain.URL, "key"), End{SandboxID: "a", Token: "token-a", Dir: "."}, wsync.ForkRecordDir, 100, nil)
+	if len(got) != 1 || len(got[0].Entries) != 1 {
+		t.Fatalf("the mark holds %+v", got)
 	}
 }

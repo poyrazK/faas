@@ -7,7 +7,8 @@
 // command's stdin, resize and kill frames may follow while it runs. The
 // guest answers with stdout, stderr or data frames and exactly one result
 // or error frame, then closes. File paths are resolved inside the guest and
-// confined to the workspace; no host component parses a guest filesystem.
+// confined to the workspace, unless a request sets Filesystem; no host
+// component parses a guest filesystem.
 //
 // The frame header matches the other vsock protocols (agentrunproto,
 // apptaskproto): a 4-byte big-endian type and a 4-byte big-endian length.
@@ -242,6 +243,7 @@ const (
 	CodeExists           = "exists"
 	CodeFileConflict     = "file_conflict"
 	CodeOutsideWorkspace = "outside_workspace"
+	CodePermission       = "permission_denied"
 	CodeNotADirectory    = "not_a_directory"
 	CodeIsADirectory     = "is_a_directory"
 	CodeNotEmpty         = "not_empty"
@@ -335,6 +337,11 @@ type Request struct {
 	Mode      uint32 `json:"mode,omitempty"`
 	Depth     int    `json:"depth,omitempty"`
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
+	// Filesystem lets a files operation's paths be anywhere in the guest
+	// (ADR-20270101094500). They are absolute then, and RunAs is the user
+	// whose permissions apply, as for exec. A guest from before it refuses
+	// the field, so a path is never read as another one.
+	Filesystem bool `json:"filesystem,omitempty"`
 	// file_range starts at Offset unless Tail selects the final MaxBytes.
 	Offset int64 `json:"offset,omitempty"`
 	Tail   bool  `json:"tail,omitempty"`
@@ -393,6 +400,9 @@ type Request struct {
 	Context  string `json:"context,omitempty"`
 	Action   string `json:"action,omitempty"`
 	Language string `json:"language,omitempty"`
+	// CodeEnv is one code run's environment, over the session's. It is not
+	// Env, which a guest from before it would ignore rather than refuse.
+	CodeEnv map[string]string `json:"code_env,omitempty"`
 
 	// template_start; the ready timeout is TimeoutMillis.
 	StartCmd string `json:"start_cmd,omitempty"`
@@ -634,8 +644,14 @@ func (r Request) Validate() error {
 	if err == nil {
 		err = r.validateArea()
 	}
+	if err == nil {
+		err = r.validateFilesystem()
+	}
 	if err == nil && r.Chunked && r.Op != OpFileFetch {
 		err = errors.New("only a files fetch is chunked")
+	}
+	if err == nil && len(r.CodeEnv) > 0 && r.Op != OpCodeRun && r.Op != OpCodeRunStream {
+		err = errors.New("only a code run takes code_env")
 	}
 	if err == nil && r.Passive && r.Op != OpFileWatch {
 		err = errors.New("only a files watch is passive")
@@ -757,6 +773,30 @@ func (r Request) validateArea() error {
 	return nil
 }
 
+// validateFilesystem checks a files operation that leaves the workspace.
+func (r Request) validateFilesystem() error {
+	if !r.Filesystem {
+		return nil
+	}
+	paths := []string{r.Path}
+	switch r.Op {
+	case OpFileRead, OpFileWrite, OpFileList, OpFileStat, OpFileRemove, OpFileMkdir:
+	case OpFileRename:
+		paths = append(paths, r.To)
+	default:
+		return errors.New("only a files operation takes filesystem")
+	}
+	for _, p := range paths {
+		if !path.IsAbs(p) {
+			return errors.New("a path outside the workspace must be absolute")
+		}
+	}
+	if r.RunAs != "" && r.RunAs != RunAsUser && r.RunAs != RunAsRoot {
+		return fmt.Errorf("run_as must be %s or %s", RunAsUser, RunAsRoot)
+	}
+	return nil
+}
+
 // HostOnlyFields reports whether r sets a field only vmmd may set.
 func (r Request) HostOnlyFields() bool { return r.Area != "" || r.IncludeUnpackedBytes }
 
@@ -789,7 +829,7 @@ func (r Request) validateCodeRun() error {
 		return fmt.Errorf("code must be at most %d bytes of UTF-8 without NUL", MaxCodeBytes)
 	}
 	return firstError(validCodeContext(r.Context, false), positive("timeout_ms", r.TimeoutMillis, MaxTimeoutMillis),
-		positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes))
+		positive("max_output_bytes", r.MaxOutputBytes, MaxOutputBytes), validEnv(r.CodeEnv))
 }
 
 func (r Request) validateCodeContext() error {
@@ -1199,6 +1239,10 @@ type FileInfo struct {
 	Mode       uint32 `json:"mode"`
 	ModUnixMs  int64  `json:"mtime_unix_ms"`
 	LinkTarget string `json:"link_target,omitempty"`
+	// Owner and Group are names, or numbers without one, of an entry a
+	// Filesystem request names.
+	Owner string `json:"owner,omitempty"`
+	Group string `json:"group,omitempty"`
 }
 
 // FileList answers file_list.

@@ -25,7 +25,7 @@ func (s *server) getInsightAccountActivity(w http.ResponseWriter, r *http.Reques
 		writeInsightsError(w, err)
 		return
 	}
-	rng, err := insights.AccountActivityRange(from, until, time.Now(), api.Plan(acct.Plan).AnalyticsRetentionDays(), s.analyticsColdTier())
+	rng, err := insights.AccountActivityRange(from, until, time.Now(), s.analyticsRetentionDays(acct), s.analyticsColdTier())
 	if err != nil {
 		writeInsightsError(w, err)
 		return

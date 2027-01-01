@@ -231,7 +231,7 @@ func browserBatchView(b agentstore.BrowserRunBatch) api.SandboxBrowserRunBatch {
 
 func browserBatchItemView(i agentstore.BrowserRunBatchItem) api.SandboxBrowserRunBatchItem {
 	out := api.SandboxBrowserRunBatchItem{N: i.N, Inputs: i.Inputs, State: i.State, SandboxID: i.SessionID, RunID: i.RunID, Answer: i.Answer,
-		Data: i.Data, FinishedAt: i.FinishedAt}
+		Data: i.Data, GoalReached: i.GoalReached, GoalProblem: i.GoalProblem, FinishedAt: i.FinishedAt}
 	if i.State == agentstore.BrowserRunItemStarted { // Its run was deleted.
 		out.State, i.ErrorCode, i.ErrorDetail = api.SandboxDesktopRunFailed, api.CodeSandboxDesktopRunNotFound, "the run's record was deleted"
 	}

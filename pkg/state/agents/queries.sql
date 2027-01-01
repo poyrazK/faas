@@ -7935,7 +7935,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
  AND account_id = sqlc.arg(account_id)::text::uuid;
@@ -7951,7 +7952,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   coalesce(recipe, '')::text AS recipe, coalesce(recipe_revision, 0)::integer AS recipe_revision,
   coalesce(jsonb_array_length(replay), 0)::integer AS recipe_steps, skip_answer,
   coalesce(replay_stop_step, 0)::integer AS replay_stop_step, coalesce(replay_stop_reason, '')::text AS replay_stop_reason,
-  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
+  files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at,
+  goal_reached, coalesce(goal_problem, '')::text AS goal_problem
  FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
  ORDER BY created_at DESC, id DESC
@@ -8169,7 +8171,7 @@ SELECT i.session_id::text AS session_id, i.run_id::text AS run_id FROM sandbox_b
 -- name: ListBrowserRunBatches :many
 -- The account's batches, newest first, each with its items counted; with an
 -- ID, that one; with a schedule, that schedule's.
-SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled
+SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.waiting, c.active, c.succeeded, c.failed, c.cancelled, c.goal_not_reached
  FROM (SELECT * FROM sandbox_browser_run_batches l WHERE l.account_id = sqlc.arg(account_id)::text::uuid AND l.kind = sqlc.arg(kind)::text
    AND (sqlc.arg(batch_id)::text = '' OR l.id = NULLIF(sqlc.arg(batch_id)::text, '')::uuid)
    AND (sqlc.arg(schedule)::text = '' OR l.schedule = sqlc.arg(schedule)::text)
@@ -8178,14 +8180,16 @@ SELECT b.id::text AS id, b.schedule, b.request, b.created_at, b.cancelled_at, c.
    count(*) FILTER (WHERE r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person'))::integer AS active,
    count(*) FILTER (WHERE r.state = 'succeeded')::integer AS succeeded,
    count(*) FILTER (WHERE i.state = 'failed' OR r.state = 'failed' OR (i.state = 'started' AND r.id IS NULL))::integer AS failed,
-   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled
+   count(*) FILTER (WHERE i.state = 'cancelled' OR r.state = 'cancelled')::integer AS cancelled,
+   count(*) FILTER (WHERE r.state = 'succeeded' AND r.goal_reached IS FALSE)::integer AS goal_not_reached
    FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id WHERE i.batch_id = b.id) c
  ORDER BY b.created_at DESC, b.id;
 
 -- name: ListBrowserRunItems :many
 SELECT i.n, i.inputs, COALESCE(r.state, i.state)::text AS state, COALESCE(i.session_id::text, '')::text AS session_id,
   COALESCE(i.run_id::text, '')::text AS run_id, r.answer, r.data, COALESCE(r.error_code, i.error_code)::text AS error_code,
-  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at
+  COALESCE(r.error_detail, i.error_detail)::text AS error_detail, r.finished_at,
+  r.goal_reached, COALESCE(r.goal_problem, '')::text AS goal_problem
  FROM sandbox_browser_run_batch_items i LEFT JOIN sandbox_desktop_runs r ON r.id = i.run_id
  WHERE i.batch_id = sqlc.arg(batch_id)::text::uuid AND i.n > sqlc.arg(after)::integer
  ORDER BY i.n LIMIT sqlc.arg(row_limit)::integer;
@@ -8220,6 +8224,7 @@ UPDATE sandbox_desktop_runs SET state = 'acting', steps = steps + 1, claimed_at 
 UPDATE sandbox_desktop_runs SET state = sqlc.arg(state)::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
   answer = sqlc.narg(answer)::text, data = sqlc.narg(data)::jsonb, error_code = sqlc.narg(error_code)::text,
   error_detail = sqlc.narg(error_detail)::text,
+  goal_reached = sqlc.narg(goal_reached)::boolean, goal_problem = sqlc.narg(goal_problem)::text,
   calls = calls + sqlc.arg(calls)::integer, input_tokens = input_tokens + sqlc.arg(input_tokens)::bigint,
   output_tokens = output_tokens + sqlc.arg(output_tokens)::bigint,
   cache_read_tokens = cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
@@ -8253,6 +8258,7 @@ RETURNING r.session_id::text AS session_id;
 -- stored none.
 UPDATE sandbox_desktop_runs SET state = ending->>'state', finished_at = now(), updated_at = now(),
   answer = ending->>'answer', data = ending->'data', error_code = ending->>'error_code', error_detail = ending->>'error_detail',
+  goal_reached = (ending->>'goal_reached')::boolean, goal_problem = ending->>'goal_problem',
   files = sqlc.narg(files)::jsonb, files_left_out = sqlc.arg(files_left_out)::integer, files_error = sqlc.narg(files_error)::text
  WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND ending IS NOT NULL
 RETURNING session_id::text AS session_id;
@@ -8341,6 +8347,7 @@ UPDATE sandbox_desktop_runs r SET state = coalesce(r.ending->>'state', 'failed')
   claimed_at = NULL, answer = r.ending->>'answer', data = r.ending->'data',
   error_code = CASE WHEN r.ending IS NULL THEN 'sandbox_desktop_run_session_ended' ELSE r.ending->>'error_code' END,
   error_detail = CASE WHEN r.ending IS NULL THEN 'the session ended before the run did' ELSE r.ending->>'error_detail' END,
+  goal_reached = (r.ending->>'goal_reached')::boolean, goal_problem = r.ending->>'goal_problem',
   files_error = CASE WHEN r.ending IS NOT NULL THEN 'the desktop ended before the files were saved' END
  FROM sandbox_sessions sb
  WHERE sb.id = r.session_id AND (sb.state IN ('closed', 'expired', 'failed') OR (r.ending IS NOT NULL AND r.state = 'thinking'))
