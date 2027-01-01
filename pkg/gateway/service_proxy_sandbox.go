@@ -9,12 +9,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
 )
 
-// SandboxServiceCaller is the sandbox session behind a private call to an
-// app (ADR-20261223130000 §3). vmmd attested it and the caller of
+// SandboxServiceCaller is the sandbox session, or the hosted agent run
+// (ADR-20261230130000), behind a private call to an app (ADR-20261223130000
+// §3). vmmd attested it and the caller of
 // ServeSandboxCall checked its access; it never comes from the request.
 type SandboxServiceCaller struct {
 	SandboxID string
-	AccountID string
+	// AgentRunID and AgentName are there instead of SandboxID for a run.
+	AgentRunID, AgentName string
+	AccountID             string
 	// TenantID is the session's platform tenant, empty for the account's own.
 	TenantID string
 	// AppAccountID holds the app, another account than the session's for an
@@ -22,8 +25,8 @@ type SandboxServiceCaller struct {
 	AppAccountID string
 }
 
-// trustedSandboxCallerContextKey marks a request whose X-Faas-Caller-Sandbox
-// the proxy set. Every other copy of the header stops at the guest boundary.
+// trustedSandboxCallerContextKey marks a request whose X-Faas-Caller-Sandbox,
+// or agent run headers, the proxy set. Every other copy of the header stops at the guest boundary.
 type trustedSandboxCallerContextKey struct{}
 
 // ServeSandboxCall forwards a sandbox session's HTTP request to a deployment
@@ -69,16 +72,24 @@ func (p *ServiceProxy) ServeSandboxCall(w http.ResponseWriter, r *http.Request, 
 	if targetPath == "" {
 		targetPath = "/"
 	}
-	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID, SandboxTenantID: caller.TenantID}, endpoints, woken, deploymentID)
+	p.dispatch(w, r, targetPath, target, ServiceCaller{AccountID: caller.AccountID, SandboxID: caller.SandboxID, SandboxTenantID: caller.TenantID,
+		AgentRunID: caller.AgentRunID, AgentName: caller.AgentName}, endpoints, woken, deploymentID)
 }
 
-// attachSandboxCaller replaces any X-Faas-Caller-Sandbox with the attested
-// session's. applyServiceEndpointIdentity adds its platform tenant.
+// attachSandboxCaller replaces any X-Faas-Caller-Sandbox and agent run headers
+// with the attested caller's. applyServiceEndpointIdentity adds its platform tenant.
 func attachSandboxCaller(ctx context.Context, h http.Header, caller ServiceCaller) context.Context {
 	h.Del(api.SandboxCallerHeader)
-	if caller.SandboxID == "" {
+	h.Del(api.AgentRunCallerHeader)
+	h.Del(api.AgentCallerHeader)
+	switch {
+	case caller.SandboxID != "":
+		h.Set(api.SandboxCallerHeader, caller.SandboxID)
+	case caller.AgentRunID != "":
+		h.Set(api.AgentRunCallerHeader, caller.AgentRunID)
+		h.Set(api.AgentCallerHeader, caller.AgentName)
+	default:
 		return ctx
 	}
-	h.Set(api.SandboxCallerHeader, caller.SandboxID)
 	return context.WithValue(ctx, trustedSandboxCallerContextKey{}, true)
 }

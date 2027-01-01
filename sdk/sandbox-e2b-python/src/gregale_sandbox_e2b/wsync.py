@@ -10,6 +10,7 @@ UTF-8 byte order Go sorts by.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import io
@@ -393,6 +394,20 @@ def path_match(pattern: str, name: str) -> bool:
     return not n
 
 
+@functools.lru_cache(maxsize=2 * MAX_PATTERNS)
+def _segment_test(pattern: str) -> Callable[[str], bool]:
+    """path_match for one valid pattern and many names without a '/'. Nearly
+    every ignore pattern is a plain name or has one '*', which str's own
+    methods match many times faster."""
+    if any(c in pattern for c in "?[\\") or pattern.count("*") > 1:
+        return functools.partial(path_match, pattern)
+    before, star, after = pattern.partition("*")
+    if not star:
+        return pattern.__eq__
+    least = len(before) + len(after)
+    return lambda name: len(name) >= least and name.startswith(before) and name.endswith(after)
+
+
 def _valid_glob(segment: str) -> bool:
     try:
         path_match(segment, "")
@@ -446,7 +461,7 @@ def _glob_segments(parts: List[str], pat: List[str]) -> bool:
         if not rest:
             return len(parts) > 0
         return any(_glob_segments(parts[skip:], rest) for skip in range(len(parts) + 1))
-    if not parts or not path_match(pat[0], parts[0]):
+    if not parts or not _segment_test(pat[0])(parts[0]):
         return False
     return _glob_segments(parts[1:], pat[1:])
 
@@ -497,10 +512,41 @@ class Matcher:
         for p in self._patterns:
             if p.dir_only and not is_dir:
                 continue
-            hit = _glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], name)
+            hit = _glob_segments(parts, p.segments) if p.anchored else _segment_test(p.segments[0])(name)
             if hit:
                 ignored = not p.negate
         return ignored
+
+
+class WalkMatcher:
+    """Answers Matcher.ignored for many paths that come in a tree's order, as
+    a manifest lists them: a directory's own name is tested once and not again
+    for each path beneath it. Any order gives the right answers. The matcher
+    must not change meanwhile."""
+
+    def __init__(self, matcher: Matcher) -> None:
+        self._matcher = matcher
+        #: The last path's directories tested so far, from the top;
+        #: _skipped says the last of them is ignored.
+        self._dirs: List[str] = []
+        self._skipped = False
+
+    def ignored(self, rel: str, is_dir: bool) -> bool:
+        parents = rel.split("/")[:-1]
+        same = 0
+        while same < len(self._dirs) and same < len(parents) and self._dirs[same] == parents[same]:
+            same += 1
+        if self._skipped and same == len(self._dirs):
+            return True
+        self._skipped = False
+        while same < len(parents):
+            same += 1
+            self._dirs = parents[:same]
+            if self._matcher.ignored_entry("/".join(self._dirs), True):
+                self._skipped = True
+                return True
+        self._dirs = parents
+        return self._matcher.ignored_entry(rel, is_dir)
 
 
 def _escape_glob(p: str) -> str:
@@ -658,7 +704,7 @@ def _hash_file(path: str) -> str:
     return h.hexdigest()
 
 
-def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
+def syncable_remote_entry(e: "Entry", matcher: Union[Matcher, WalkMatcher]) -> bool:
     """Whether an entry the sandbox's manifest lists may be planned on: a valid
     path the matcher keeps (never .git or a staging name), naming a file or
     link with a valid hash. The sandbox is not trusted to have applied the

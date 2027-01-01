@@ -2,7 +2,7 @@
 
 Gregale names a background command by a handle; this module gives each a
 number, which is what callers know as its pid. A terminal is a background
-command on a pseudo-terminal: its output is polled like any background
+command on a pseudo-terminal: its output is followed like any background
 command's, and its input, end of input and resizes go to
 POST .../exec/{handle}/input.
 """
@@ -19,10 +19,18 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
-from .api import ApiError
+from .api import ApiError, problem_code
 from .connection import Connection
-from .errors import CommandExitException, CommandResult, NotFoundException, TimeoutException, UnsupportedException
+from .errors import CommandExitException, CommandResult, NotFoundException, RateLimitException, TimeoutException, UnsupportedException
 
+#: Output is waited for: a read is held open until there is some, so it
+#: arrives as it is written. disconnect() takes effect when a read ends.
+WAIT_S = 5.0
+#: The pause after output, which keeps a command that writes all the time from
+#: making a request per line.
+AFTER_OUTPUT_S = 0.025
+#: Between reads of a session that cannot hold one open: it started before
+#: waits existed, or other clients hold all of its waits.
 POLL_S = 0.2
 #: Failed polls or starts in a row before a command is given up on, and the
 #: wait after the first; it doubles up to RETRY_MAX_S.
@@ -102,7 +110,7 @@ def _start(conn: Connection, body: Dict[str, Any], request_timeout: Optional[flo
 
 
 class CommandHandle:
-    """A background command, polled for its output.
+    """A background command and its output, as it arrives.
 
     Output handlers given to run() or wait() are called while wait() or
     iteration follows the command.
@@ -134,6 +142,7 @@ class CommandHandle:
         self._offsets = (0, 0)
         self._exit_code: Optional[int] = None
         self._disconnected = False
+        self._can_wait = True
 
     @property
     def stdout(self) -> str:
@@ -163,11 +172,29 @@ class CommandHandle:
         """Gregale only: truncated, for stdout alone."""
         return self._stdout_truncated
 
-    def _poll(self) -> Optional[Dict[str, Any]]:
-        """The output past the offsets. A dropped poll is asked again from the
-        same place; None once disconnected."""
-        query = {"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]}
+    def _ask(self, wait_s: float) -> Optional[Dict[str, Any]]:
+        query: Dict[str, Any] = {"stdout_offset": self._offsets[0], "stderr_offset": self._offsets[1]}
+        if wait_s:
+            query.update(wait_for="output", wait_ms=max(int(wait_s * 1000), 1))
         return _ask_again(lambda: self._conn.json("GET", f"/exec/{self._handle}", query=query), lambda: self._disconnected)
+
+    def _read(self) -> Optional[Dict[str, Any]]:
+        """The output past the offsets, waiting for some when the session can.
+        A dropped read is asked again from the same place; None once
+        disconnected."""
+        if not self._can_wait:
+            return self._ask(0)
+        # A wait has to end before the request's own timeout does.
+        limit = self._conn.api.request_timeout
+        try:
+            out = self._ask(min(WAIT_S, limit / 2) if limit else WAIT_S)
+        except RateLimitException as err:
+            if problem_code(err) != "sandbox_busy":
+                raise
+            self._can_wait = False
+            return self._ask(0)
+        self._can_wait = out is not None and out.get("waited_for") == "output"
+        return out
 
     def __iter__(self) -> Iterator[Tuple[Optional[str], Optional[str], Optional[bytes]]]:
         """Yields (stdout, stderr, pty) chunks until the command ends.
@@ -175,7 +202,7 @@ class CommandHandle:
         A terminal's output comes as pty bytes; other commands' as text.
         """
         while True:
-            out = self._poll()
+            out = self._read()
             if out is None:
                 return
             raw = base64.b64decode(out["stdout"]) if out.get("stdout") else b""
@@ -208,8 +235,10 @@ class CommandHandle:
                 return
             if self._disconnected:
                 return
-            if out.get("running"):
+            if out.get("running") and not self._can_wait:
                 time.sleep(POLL_S)
+            elif out.get("running") and progressed:
+                time.sleep(AFTER_OUTPUT_S)
 
     def wait(
         self,

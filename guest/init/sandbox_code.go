@@ -165,7 +165,7 @@ func (s *sandboxServer) startCodeDriver() error {
 
 // stopCodeKernels kills the kernels a driver recorded in kernel-<id>.pid,
 // each with its process group, and removes the records. A pid is killed
-// only while its command line is still an ipykernel's.
+// only while its command line is still a kernel's.
 func stopCodeKernels(runtimeDir string) {
 	files, _ := filepath.Glob(filepath.Join(runtimeDir, "kernel-*.pid"))
 	for _, file := range files {
@@ -179,12 +179,19 @@ func stopCodeKernels(runtimeDir string) {
 			continue
 		}
 		cmdline, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline")) //nolint:forbidigo // procfs
-		if err != nil || !strings.Contains(string(cmdline), "ipykernel") {
+		if err != nil || !isCodeKernel(string(cmdline)) {
 			continue
 		}
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
+}
+
+// isCodeKernel reports whether a command line is a kernel the driver starts:
+// Python's, Bash's or Deno's for JavaScript and TypeScript.
+func isCodeKernel(cmdline string) bool {
+	return strings.Contains(cmdline, "ipykernel") || strings.Contains(cmdline, "bash_kernel") ||
+		strings.Contains(cmdline, "deno\x00jupyter")
 }
 
 // codeEvent is one line the driver answers with.
@@ -291,7 +298,7 @@ func (s *sandboxServer) codeRun(ctx context.Context, req sandboxproto.Request, c
 	done := false
 	timeout := time.Duration(req.TimeoutMillis)*time.Millisecond + sandboxCodeRunGrace
 	resultBytes := 0
-	err := s.codeCall(ctx, s.codeRequest(map[string]any{"op": "run", "context": req.Context, "code": req.Code,
+	err := s.codeCall(ctx, s.codeRequest(req.CodeEnv, map[string]any{"op": "run", "context": req.Context, "code": req.Code,
 		"timeout_ms": req.TimeoutMillis, "max_output_bytes": req.MaxOutputBytes}), timeout, func(ev codeEvent) error {
 		switch ev.Type {
 		case "stdout":
@@ -332,7 +339,7 @@ func (s *sandboxServer) codeRun(ctx context.Context, req sandboxproto.Request, c
 
 // codeContext creates, lists, restarts or removes a code context.
 func (s *sandboxServer) codeContext(ctx context.Context, req sandboxproto.Request) (any, error) {
-	body := s.codeRequest(map[string]any{"op": req.Action, "context": req.Context})
+	body := s.codeRequest(nil, map[string]any{"op": req.Action, "context": req.Context})
 	if req.Action == sandboxproto.CodeActionCreate {
 		cwd := req.Workdir
 		if cwd != "" && !filepath.IsAbs(cwd) {
@@ -360,9 +367,10 @@ func (s *sandboxServer) codeContext(ctx context.Context, req sandboxproto.Reques
 }
 
 // codeRequest adds what every driver request carries: the session's
-// environment as it is now, and the session's cap on code contexts.
-func (s *sandboxServer) codeRequest(body map[string]any) map[string]any {
-	env := s.commandEnv(nil)
+// environment as it is now with the run's own over it, and the session's cap
+// on code contexts.
+func (s *sandboxServer) codeRequest(own map[string]string, body map[string]any) map[string]any {
+	env := s.commandEnv(own)
 	if env == nil {
 		env = map[string]string{}
 	}

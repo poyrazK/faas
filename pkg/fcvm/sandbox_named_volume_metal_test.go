@@ -216,15 +216,19 @@ echo checked`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// At E2B's home path: a directory of its own, not the user's home
+	// (ADR-20270101094500).
 	next := reader
 	next.Instance, next.SandboxID = "sbx-nv-next", "sbx-nv-next"
-	next.NamedVolumes = []SandboxNamedVolumeDrive{{Path: finalPath, ReadOnly: true, MountPath: "/data"}}
+	next.NamedVolumes = []SandboxNamedVolumeDrive{{Path: finalPath, ReadOnly: true, MountPath: "/home/user"}}
 	if _, err := m.WakeSandbox(ctx, next); err != nil {
 		t.Fatalf("boot a reader of the final version: %v", err)
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), next.Instance) })
-	if out, code := userExec(t, m, next.Instance, next.SandboxID, `cat /data/note.txt`); code != 0 || strings.TrimSpace(out) != "two" {
-		t.Fatalf("the final version reads %q (exit %d), want two", out, code)
+	if out, code := userExec(t, m, next.Instance, next.SandboxID, `cat /home/user/note.txt
+ls -d /home/app/note.txt 2>/dev/null
+echo mine > /home/app/.probe && cat /home/app/.probe`); code != 0 || out != "two\nmine\n" {
+		t.Fatalf("the final version at /home/user and a write to the home read %q (exit %d), want two and mine", out, code)
 	}
 	for _, id := range []string{"sbx-nv-start-a", "sbx-nv-start-b", next.Instance} {
 		if err := m.Destroy(ctx, id); err != nil {
