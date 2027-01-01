@@ -120,20 +120,20 @@ func (s *Service) forwardAutomation(ctx context.Context, installation int64, eve
 	if s.AutomationEvents == nil || deliveryID == "" {
 		return nil
 	}
-	err := invalid
-	if err == nil {
-		var data []byte
-		if data, err = json.Marshal(event); err != nil {
+	dropped := invalid
+	if invalid == nil {
+		data, err := json.Marshal(event)
+		if err != nil {
 			return fmt.Errorf("githubd: encode %s: %w", eventType, err)
 		}
 		err = s.AutomationEvents.PublishAutomationEvent(ctx, AutomationEvent{DeliveryID: deliveryID, InstallationID: installation, Type: eventType, Data: data})
+		if err != nil && !errors.Is(err, ErrAutomationEventRejected) {
+			return fmt.Errorf("githubd: forward %s to automations: %w", eventType, err)
+		}
+		dropped = err
 	}
-	if invalid != nil || errors.Is(err, ErrAutomationEventRejected) {
-		s.Log.Warn("githubd: delivery not forwarded to automations", "delivery_id", deliveryID, "type", eventType, "err", err)
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("githubd: forward %s to automations: %w", eventType, err)
+	if dropped != nil {
+		s.Log.Warn("githubd: delivery not forwarded to automations", "delivery_id", deliveryID, "type", eventType, "err", dropped)
 	}
 	return nil
 }
