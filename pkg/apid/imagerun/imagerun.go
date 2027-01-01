@@ -66,6 +66,9 @@ type Handler struct {
 	// runner job, exactly as PUT /v1/jobs/{name}/registry-credentials does
 	// (ADR-1790). Nil means the store cannot hold job credentials.
 	SetRegistryCredential func(ctx context.Context, acct state.Account, job state.Job, cred api.PutJobRegistryCredentialRequest) *api.Problem
+	// HasRegistryCredential reports whether a runner job holds a registry
+	// credential. Nil means the store cannot hold job credentials.
+	HasRegistryCredential func(ctx context.Context, acct state.Account, job state.Job) (bool, error)
 }
 
 // request is a validated CreateImageRunRequest.
@@ -436,6 +439,16 @@ func (h *Handler) EnsureSessionImage(ctx context.Context, acct state.Account, sr
 		PullAlways: src.Pull == api.ImageRunPullAlways}
 	if job, err := h.Store.JobGetByName(ctx, acct.ID, in.Name); err == nil && job.Kind == state.JobKindImageRun {
 		in.RAMMB, in.TaskTimeoutSec = job.RAMMB, job.TaskTimeoutS
+		if src.PublicOnly && h.HasRegistryCredential != nil {
+			private, err := h.HasRegistryCredential(ctx, acct, job)
+			if err != nil {
+				return state.Job{}, "", h.ensureProblem(acct, in.Name, fmt.Errorf("read image registry credential: %w", err))
+			}
+			if private {
+				return state.Job{}, "", api.ErrSandboxUnsupported("image",
+					"an agent opens public images only, and this account pulls "+normalized+" with a registry credential; use a sandbox template")
+			}
+		}
 	}
 	res, err := h.Store.JobEnsureImageRun(ctx, in)
 	if err != nil {

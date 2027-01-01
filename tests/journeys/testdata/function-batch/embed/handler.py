@@ -1,10 +1,10 @@
 import asyncio
 
-# The journey copies the SDK's wrapper next to this file, so it checks the
+# The journey copies the SDK's wrapper into sdk_source, so it checks the
 # source tree's version rather than the last published one.
-from _function_batch import batched
+from sdk_source._function_batch import batched
 
-config = {"concurrency": 4}
+config = {"runtime": "python313", "concurrency": 4}
 
 
 @batched(max_size=4, wait_ms=500)
