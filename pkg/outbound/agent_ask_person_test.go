@@ -107,9 +107,8 @@ func TestPostgresAskPerson(t *testing.T) {
 		}
 	}
 	can(false)
-	price := int64(5000)
 	if _, _, err := store.PutOffer(ctx, account, "helper", agents.OfferSpec{Title: "Helper", Chat: true, ChatPerson: true, CustomerStart: true,
-		Pricing: api.AgentOfferPricing{Model: api.AgentPricingPerRun, PriceMillicents: &price}}, 10); err != nil {
+		PricingModel: api.AgentPricingPerRun, PriceMillicents: 5000, ModelKey: "seller", InputSchema: `{"type":"object"}`}, 10); err != nil {
 		t.Fatal(err)
 	}
 	can(false) // nobody is in the inbox

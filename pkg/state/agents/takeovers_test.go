@@ -51,7 +51,7 @@ func setPerson(t *testing.T, s *agents.Store, on bool) {
 	}
 }
 
-func count(t *testing.T, pool *pgxpool.Pool, query string, args ...any) (n int) {
+func rowCount(t *testing.T, pool *pgxpool.Pool, query string, args ...any) (n int) {
 	t.Helper()
 	if err := pool.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestPersonTakesOverAChat(t *testing.T) {
 	if _, err := s.AskForPerson(ctx, account, c.TenantID, c.ID, "again"); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM agent_chat_takeovers`); n != 1 {
+	if n := rowCount(t, pool, `SELECT count(*) FROM agent_chat_takeovers`); n != 1 {
 		t.Fatalf("%d takeovers after asking twice, want 1", n)
 	}
 	// Until somebody joins, a message waits for the agent as always.
@@ -102,7 +102,7 @@ func TestPersonTakesOverAChat(t *testing.T) {
 	}
 
 	// A visitor has sent its limit of messages; those to a person are free.
-	runs := count(t, pool, `SELECT count(*) FROM agent_runs`)
+	runs := rowCount(t, pool, `SELECT count(*) FROM agent_runs`)
 	for _, text := range []string{"order 7", "please hurry", "hello?"} {
 		if err := say(s, c, text); err != nil {
 			t.Fatalf("message to the person: %v", err)
@@ -112,7 +112,7 @@ func TestPersonTakesOverAChat(t *testing.T) {
 	if err := s.AdvanceConversations(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM agent_runs`); n != runs {
+	if n := rowCount(t, pool, `SELECT count(*) FROM agent_runs`); n != runs {
 		t.Fatalf("%d runs, want %d: a message to a person started one", n, runs)
 	}
 	msg, first, err := reply(s, c, ada, "It ships today.")
@@ -272,7 +272,7 @@ func TestChatNotices(t *testing.T) {
 	if again := claim(); len(again) != 1 || again[0].Attempts != 2 {
 		t.Fatalf("retry = %+v", again)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM app_webhook_deliveries WHERE event=$1`, api.AgentChatPersonRequestedWebhookEvent); n != 1 {
+	if n := rowCount(t, pool, `SELECT count(*) FROM app_webhook_deliveries WHERE event=$1`, api.AgentChatPersonRequestedWebhookEvent); n != 1 {
 		t.Fatalf("%d events, want 1", n)
 	}
 	chats, err := s.InboxChats(ctx, account, true, 10)
