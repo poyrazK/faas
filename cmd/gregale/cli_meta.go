@@ -1673,11 +1673,11 @@ var cliCommands = []cliCommand{
 		DocSlug: "build-cache",
 		Short:   "Share Turborepo results between sandboxes, CI and laptops",
 		Subcommands: []cliSub{
-			{Name: "status", Short: "Show what the cache holds and the time it saved", Examples: []string{"gregale build-cache status"}},
-			{Name: "setup", Short: "Show how to point Turborepo at the cache", Examples: []string{"gregale build-cache setup"}},
+			{Name: "status", Short: "Show what the cache holds and the time it saved", Examples: []string{"gregale build cache status"}},
+			{Name: "setup", Short: "Show how to point Turborepo at the cache", Examples: []string{"gregale build cache setup"}},
 			{Name: "clear", Short: "Remove every entry", Flags: []cliFlag{
 				{Name: "yes", Short: "confirm the removal"},
-			}, Examples: []string{"gregale build-cache clear --yes"}},
+			}, Examples: []string{"gregale build cache clear --yes"}},
 		},
 	},
 	{

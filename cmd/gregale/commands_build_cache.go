@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const buildCacheUsage = "usage: gregale build-cache <status|setup|clear>"
+const buildCacheUsage = "usage: gregale build cache <status|setup|clear>"
 
 func cmdBuildCache(args []string) int {
 	verbs := map[string]func(context.Context, *Client) error{"status": buildCacheStatus, "setup": buildCacheSetup, "clear": buildCacheClear}

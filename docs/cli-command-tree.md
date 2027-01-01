@@ -78,6 +78,7 @@ touch them. The tables below map each earlier name.
 | `gregale apps` | `gregale app list` |
 | `gregale audit-events` | `gregale audit` |
 | `gregale bindings` | `gregale app binding` |
+| `gregale build-cache` | `gregale build cache` |
 | `gregale cache` | `gregale edge cache` |
 | `gregale canary` | `gregale release canary` |
 | `gregale capabilities` | `gregale feature list` |
