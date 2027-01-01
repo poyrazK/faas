@@ -82884,7 +82884,7 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
-        - { name: id, in: path, required: true, description: Import ID., schema: { type: string, format: uuid } }
+        - { name: id, in: path, required: true, description: ID of the import to undo., schema: { type: string, format: uuid } }
       responses:
         '200':
           description: How many events this request deleted.
@@ -82906,7 +82906,7 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
-        - { name: id, in: path, required: true, description: Import ID., schema: { type: string, format: uuid } }
+        - { name: id, in: path, required: true, description: ID of the import to add to., schema: { type: string, format: uuid } }
       requestBody:
         required: true
         content:
@@ -119359,7 +119359,7 @@ components:
         at: { type: string, format: date-time }
         subject: { type: string, maxLength: 128 }
         customer_id: { type: string }
-        customer_ref: { type: string, description: The platform tenant's external reference. }
+        customer_ref: { type: string, description: External reference of the platform tenant the past event belongs to. }
         value: { type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000 }
         properties:
           type: object

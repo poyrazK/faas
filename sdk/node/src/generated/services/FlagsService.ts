@@ -2221,7 +2221,7 @@ export class FlagsService {
      */
     environment: string,
     /**
-     * Import ID.
+     * ID of the import to undo.
      */
     id: string,
   }): CancelablePromise<InsightImportDeletion> {
@@ -2272,7 +2272,7 @@ export class FlagsService {
      */
     environment: string,
     /**
-     * Import ID.
+     * ID of the import to add to.
      */
     id: string,
     requestBody: InsightImportBatchRequest,

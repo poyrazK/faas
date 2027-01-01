@@ -182,7 +182,7 @@ func TestWebhookExportSendsSignedBatches(t *testing.T) {
 
 	// ADR-20270101182500 §5: imported history is passed over, and a long run
 	// of it does not hold back the live event behind it.
-	store.rows = events(now.Add(-time.Hour), 90)
+	store.rows = events(now.Add(-2*time.Hour), 90)
 	for i := range store.rows[:89] {
 		store.rows[i].Source = state.AnalyticsSourceImport
 	}

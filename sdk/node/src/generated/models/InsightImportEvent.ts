@@ -11,7 +11,7 @@ export type InsightImportEvent = {
   subject?: string;
   customer_id?: string;
   /**
-   * The platform tenant's external reference.
+   * External reference of the platform tenant the past event belongs to.
    */
   customer_ref?: string;
   value?: number;

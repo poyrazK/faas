@@ -30,7 +30,7 @@ func TestInsightImports(t *testing.T) {
 		}
 	}
 	start := api.StartInsightImportRequest{Fingerprint: strings.Repeat("a", 64), Settings: strings.Repeat("b", 64), Name: "events.jsonl"}
-	call(http.MethodPost, base, start, nil, http.StatusForbidden, "forbidden")
+	call(http.MethodPost, base, start, nil, http.StatusForbidden, api.CodeForbidden)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.AnalyticsImport)
 
 	bad := start

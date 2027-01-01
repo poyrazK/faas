@@ -24,7 +24,7 @@ class InsightImportEvent:
     subject: str | Unset = UNSET
     customer_id: str | Unset = UNSET
     customer_ref: str | Unset = UNSET
-    """The platform tenant's external reference."""
+    """External reference of the platform tenant the past event belongs to."""
     value: int | Unset = UNSET
     properties: InsightImportEventProperties | Unset = UNSET
 

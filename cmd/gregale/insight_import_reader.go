@@ -52,7 +52,7 @@ type insightImportFile struct {
 // openInsightImportFile opens path, plain or gzipped. An empty format is
 // detected from the first record.
 func openInsightImportFile(path, format string, zone *time.Location) (*insightImportFile, error) {
-	file, err := os.Open(path) //nolint:gosec // the customer names the file to import
+	file, err := openCustomerFile(path)
 	if err != nil {
 		return nil, err
 	}
