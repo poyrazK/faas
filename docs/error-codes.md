@@ -5952,7 +5952,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
+See [Check API changes before a release](api-change-check.md), [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md).
 
 ### `undo_plan_changed`
 
