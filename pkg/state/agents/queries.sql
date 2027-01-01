@@ -13482,3 +13482,113 @@ SELECT s.id::text AS id, s.account_id::text AS account_id
 UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
    AND network_revision=sqlc.arg(expected_revision)::bigint AND network_policy_id=sqlc.arg(policy_id)::text::uuid;
+
+-- ADR-20270101112000: one summary of every ended run.
+
+-- name: TryLockRunSummaries :one
+-- One replica writes at a time.
+SELECT pg_try_advisory_xact_lock(hashtextextended('run-summaries', 0))::boolean;
+
+-- name: ListUnsummarisedAgentRuns :many
+-- A run cancelled in the queue used nothing and has no summary.
+SELECT r.id::text AS id, r.account_id::text AS account_id, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.agent_id::text AS agent_id,
+  a.name, r.agent_version, coalesce(o.harness_preset, v.harness_preset, '')::text AS harness,
+  coalesce(r.running_at, r.started_at, r.queued_at)::timestamptz AS started_at, r.finished_at, r.state,
+  coalesce(r.outcome_code, '')::text AS outcome_code, r.exit_code, r.ram_mb, r.boot_ms,
+  u.peak_private_mb, u.measured_ms, u.paused_ms, c.tool_calls, s.calls AS model_calls, s.spent_millicents
+  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_run_overrides o ON o.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ WHERE r.finished_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+   AND r.finished_at < now()-make_interval(secs=>sqlc.arg(settle_seconds)::double precision)
+   AND r.state IN ('succeeded','failed','timed_out','out_of_memory','cancelled')
+   AND (r.state<>'cancelled' OR r.started_at IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=r.account_id AND x.kind='agent_run' AND x.source_id=r.id)
+ ORDER BY r.finished_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListUnsummarisedSandboxes :many
+-- A job's sandbox is in the job's summary. One that never had a machine is
+-- here only when it failed.
+SELECT s.id::text AS id, s.account_id::text AS account_id, coalesce(s.tenant_id::text, '')::text AS tenant_id,
+  coalesce(p.run_id::text, '')::text AS parent_run_id, s.preset, s.created_at, s.closed_at, s.state,
+  coalesce(s.outcome_code, '')::text AS outcome_code, s.task_exit_code, s.ram_mb,
+  u.peak_private_mb, u.measured_ms, u.paused_ms,
+  ARRAY(SELECT d.domain FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused=''
+    ORDER BY d.first_seen, d.domain LIMIT sqlc.arg(max_hosts)::integer)::text[] AS hosts,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused='')::integer AS hosts_reached,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused<>'')::integer AS hosts_refused
+  FROM sandbox_sessions s
+  LEFT JOIN agent_run_sandbox_sessions p ON p.sandbox_id=s.id
+  LEFT JOIN sandbox_session_usage u ON u.sandbox_id=s.id
+ WHERE s.closed_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+   AND s.closed_at < now()-make_interval(secs=>sqlc.arg(settle_seconds)::double precision)
+   AND s.state IN ('closed','expired','failed') AND (s.state='failed' OR u.sandbox_id IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_jobs j WHERE j.account_id=s.account_id AND j.sandbox_id=s.id)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=s.account_id AND x.kind='sandbox' AND x.source_id=s.id)
+ ORDER BY s.closed_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListUnsummarisedSandboxJobs :many
+SELECT sqlc.embed(j), u.peak_private_mb, u.measured_ms, u.paused_ms,
+  ARRAY(SELECT d.domain FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused=''
+    ORDER BY d.first_seen, d.domain LIMIT sqlc.arg(max_hosts)::integer)::text[] AS hosts,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused='')::integer AS hosts_reached,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused<>'')::integer AS hosts_refused
+  FROM sandbox_jobs j LEFT JOIN sandbox_session_usage u ON u.sandbox_id=j.sandbox_id
+ WHERE j.updated_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+   AND j.updated_at < now()-make_interval(secs=>sqlc.arg(settle_seconds)::double precision)
+   AND j.state IN ('succeeded','failed','cancelled')
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=j.account_id AND x.kind='sandbox_job' AND x.source_id=j.id)
+ ORDER BY j.updated_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListUnsummarisedAgentTraces :many
+SELECT t.account_id::text AS account_id, t.trace_id::text AS id, (CASE WHEN t.agent<>'' THEN t.agent ELSE t.service END)::text AS name,
+  t.failed, t.started_at, t.ended_at, t.created_at, t.model_calls, t.tool_calls, t.input_tokens, t.output_tokens
+  FROM agent_traces t
+ WHERE t.created_at > now()-make_interval(secs=>sqlc.arg(window_seconds)::double precision)
+   AND t.created_at < now()-make_interval(secs=>sqlc.arg(settle_seconds)::double precision)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=t.account_id AND x.kind='agent_trace' AND x.source_id=t.trace_id)
+ ORDER BY t.created_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertRunSummary :execrows
+INSERT INTO run_summaries (account_id, kind, source_id, tenant_id, agent_id, parent_run_id, name, agent_version, harness, started_at, ended_at,
+  result, failure_reason, end_code, exit_code, ram_mb, peak_memory_mb, measured_ms, paused_ms, boot_ms, model_calls, tool_calls,
+  ai_spend_millicents, input_tokens, output_tokens, hosts, hosts_reached, hosts_refused)
+ VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(kind)::text, sqlc.arg(source_id)::text::uuid, nullif(sqlc.arg(tenant_id)::text, '')::uuid,
+  nullif(sqlc.arg(agent_id)::text, '')::uuid, nullif(sqlc.arg(parent_run_id)::text, '')::uuid, sqlc.arg(name)::text, sqlc.narg(agent_version)::integer,
+  sqlc.arg(harness)::text, sqlc.arg(started_at)::timestamptz, sqlc.arg(ended_at)::timestamptz, sqlc.arg(result)::text,
+  nullif(sqlc.arg(failure_reason)::text, ''), sqlc.arg(end_code)::text, sqlc.narg(exit_code)::integer, sqlc.narg(ram_mb)::integer,
+  sqlc.narg(peak_memory_mb)::bigint, sqlc.narg(measured_ms)::bigint, sqlc.narg(paused_ms)::bigint, sqlc.narg(boot_ms)::integer,
+  sqlc.narg(model_calls)::bigint, sqlc.narg(tool_calls)::integer, sqlc.narg(ai_spend_millicents)::bigint, sqlc.narg(input_tokens)::bigint,
+  sqlc.narg(output_tokens)::bigint, sqlc.arg(hosts)::text[], sqlc.narg(hosts_reached)::integer, sqlc.narg(hosts_refused)::integer)
+ ON CONFLICT DO NOTHING;
+
+-- name: ListRunSummaries :many
+SELECT kind, source_id::text AS source_id, coalesce(tenant_id::text, '')::text AS tenant_id, coalesce(parent_run_id::text, '')::text AS parent_run_id,
+  name, agent_version, harness, started_at, ended_at, result, coalesce(failure_reason, '')::text AS failure_reason, end_code, exit_code, ram_mb,
+  peak_memory_mb, measured_ms, paused_ms, boot_ms, model_calls, tool_calls, ai_spend_millicents, input_tokens, output_tokens,
+  hosts, hosts_reached, hosts_refused
+  FROM run_summaries
+ WHERE account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.arg(kind)::text='' OR kind=sqlc.arg(kind)::text)
+   AND (sqlc.arg(name)::text='' OR name=sqlc.arg(name)::text)
+   AND (sqlc.arg(result)::text='' OR result=sqlc.arg(result)::text)
+   AND (sqlc.arg(failure_reason)::text='' OR failure_reason=sqlc.arg(failure_reason)::text)
+   AND (sqlc.narg(before_ended)::timestamptz IS NULL
+     OR (ended_at, source_id) < (sqlc.narg(before_ended)::timestamptz, sqlc.arg(before_id)::text::uuid))
+   AND ended_at >= now()-make_interval(days=>sqlc.arg(retention_days)::integer)
+ ORDER BY ended_at DESC, source_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteAgentTraceSummary :exec
+DELETE FROM run_summaries WHERE account_id=sqlc.arg(account_id)::text::uuid AND kind='agent_trace' AND source_id=sqlc.arg(trace_id)::text::uuid;
+
+-- name: PruneRunSummaries :execrows
+-- As PruneAgentRunEvents: a plan without a retention keeps a day.
+DELETE FROM run_summaries WHERE (account_id, kind, source_id) IN (
+ SELECT x.account_id, x.kind, x.source_id FROM run_summaries x JOIN accounts a ON a.id=x.account_id
+  WHERE x.ended_at < now()-interval '1 day'
+    AND x.ended_at < now()-make_interval(days=>greatest(1,
+      coalesce((sqlc.arg(retention_days)::integer[])[array_position(sqlc.arg(plans)::text[], a.plan)], 1)))
+  ORDER BY x.ended_at LIMIT sqlc.arg(max_rows)::integer);

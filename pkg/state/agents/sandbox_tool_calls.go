@@ -323,6 +323,13 @@ func int4Ptr(v pgtype.Int4) *int {
 	return &n
 }
 
+func int8Ptr(v pgtype.Int8) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Int64
+}
+
 // sandboxToolErrorMessageMax is the error_message columns' bound.
 const sandboxToolErrorMessageMax = 4096
 

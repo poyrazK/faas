@@ -710,6 +710,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent trace delete", "agents trace delete"},
 	{"agent trace stats", "agents trace stats"},
 	{"agent trace settings", "agents trace settings"},
+	{"agent summaries", "agents summaries"}, // ADR-20270101112000
 	{"agent export", "agents export"},
 	{"agent scoring get", "agents scoring get"}, // ADR-20261222121500 amendment 8
 	{"agent rollout get", "agents rollout get"},

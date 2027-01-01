@@ -2228,6 +2228,38 @@ type QueueBinding struct {
 	QueueName string
 }
 
+type RunSummary struct {
+	AccountID         pgtype.UUID
+	Kind              string
+	SourceID          pgtype.UUID
+	TenantID          pgtype.UUID
+	AgentID           pgtype.UUID
+	ParentRunID       pgtype.UUID
+	Name              string
+	AgentVersion      pgtype.Int4
+	Harness           string
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	Result            string
+	FailureReason     pgtype.Text
+	EndCode           string
+	ExitCode          pgtype.Int4
+	RamMb             pgtype.Int4
+	PeakMemoryMb      pgtype.Int8
+	MeasuredMs        pgtype.Int8
+	PausedMs          pgtype.Int8
+	BootMs            pgtype.Int4
+	ModelCalls        pgtype.Int8
+	ToolCalls         pgtype.Int4
+	AiSpendMillicents pgtype.Int8
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	Hosts             []string
+	HostsReached      pgtype.Int4
+	HostsRefused      pgtype.Int4
+	CreatedAt         pgtype.Timestamptz
+}
+
 type RuntimeConfigEntry struct {
 	ConfigKey      string
 	Scope          string

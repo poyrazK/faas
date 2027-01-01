@@ -7926,6 +7926,17 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					}, Examples: []string{"gregale agent trace settings", "gregale agent trace settings --record-content on"}},
 			}},
+			{Name: "summaries", Short: "List what ended runs used and why they failed: agent runs, sandboxes, jobs and outside traces",
+				Notes: []string{"Summaries appear a few minutes after a run ends and are kept as long as your plan keeps logs. A closed sandbox has the result unknown, because only you know whether it did its work."},
+				Flags: []cliFlag{
+					{Name: "kind", Short: "only agent_run, sandbox, sandbox_job or agent_trace", Value: "KIND"},
+					{Name: "name", Short: "only this agent, sandbox preset or saved job", Value: "NAME"},
+					{Name: "result", Short: "only succeeded, failed, stopped or unknown", Value: "RESULT"},
+					{Name: "reason", Short: "only runs that failed for this reason, such as out_of_memory or timeout", Value: "REASON"},
+					{Name: "limit", Short: "how many runs to list (default 20, at most 100)", Value: "N"},
+					{Name: "before", Short: "list runs older than an earlier page, by its cursor", Value: "CURSOR"},
+					{Name: "json", Short: "Print JSON, with each run's hosts", Bool: true},
+				}, Examples: []string{"gregale agent summaries --result failed", "gregale agent summaries --kind sandbox_job --reason out_of_memory"}},
 			{Name: "score", Short: "Score a run, by hand or from your own checks", Subcommands: []cliSub{
 				{Name: subList, Short: "List a run's scores", Positionals: []string{"<run-id>"},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},

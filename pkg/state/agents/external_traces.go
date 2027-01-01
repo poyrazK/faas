@@ -365,7 +365,13 @@ func (s *Store) ExternalSpanContent(ctx context.Context, accountID, traceID, spa
 
 // DeleteExternalTrace deletes a trace with its spans and text.
 func (s *Store) DeleteExternalTrace(ctx context.Context, accountID, traceID string) error {
-	n, err := s.q.DeleteAgentTrace(ctx, s.pool, sqlc.DeleteAgentTraceParams{AccountID: accountID, TraceID: intake.UUID(traceID)})
+	var n int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		if n, err = s.q.DeleteAgentTrace(ctx, tx, sqlc.DeleteAgentTraceParams{AccountID: accountID, TraceID: intake.UUID(traceID)}); err != nil {
+			return err
+		}
+		return s.q.DeleteAgentTraceSummary(ctx, tx, sqlc.DeleteAgentTraceSummaryParams{AccountID: accountID, TraceID: intake.UUID(traceID)})
+	})
 	if err != nil {
 		return fmt.Errorf("delete trace: %w", err)
 	}

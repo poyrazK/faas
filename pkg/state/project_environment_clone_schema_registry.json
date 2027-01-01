@@ -28095,6 +28095,41 @@
     "kind": "operational"
   },
   {
+    "table": "run_summaries",
+    "columns": [
+      "account_id",
+      "agent_id",
+      "agent_version",
+      "ai_spend_millicents",
+      "boot_ms",
+      "created_at",
+      "end_code",
+      "ended_at",
+      "exit_code",
+      "failure_reason",
+      "harness",
+      "hosts",
+      "hosts_reached",
+      "hosts_refused",
+      "input_tokens",
+      "kind",
+      "measured_ms",
+      "model_calls",
+      "name",
+      "output_tokens",
+      "parent_run_id",
+      "paused_ms",
+      "peak_memory_mb",
+      "ram_mb",
+      "result",
+      "source_id",
+      "started_at",
+      "tenant_id",
+      "tool_calls"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_trace_spans",
     "columns": [
       "account_id",

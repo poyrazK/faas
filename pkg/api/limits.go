@@ -14885,6 +14885,9 @@ var (
 	// AgentOutputRetentionDays is how long a run's outputs are kept.
 	AgentOutputRetentionDays = [4]int{0, 7, 30, 90}
 
+	// Summaries of ended runs (ADR-20270101112000) are kept as long as run
+	// outputs, and a day on a plan that keeps none (RunSummaryKeepDays).
+
 	// AgentRunEventStreamsPerAccount is how many run timelines an account may
 	// follow live at once on one apid (ADR-20261222121500), by plan.
 	AgentRunEventStreamsPerAccount = [4]int{0, 5, 20, 50}

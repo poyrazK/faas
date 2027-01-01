@@ -135,6 +135,9 @@ const (
 	// AgentExternalTraces lets an account send traces of agents that run
 	// outside Gregale, and read them (ADR-20261228150000).
 	AgentExternalTraces = "agent_external_traces"
+	// RunSummaries lets an account read the summaries of its ended agent
+	// runs, sandboxes and jobs (ADR-20270101112000).
+	RunSummaries = "run_summaries"
 	// AgentRunScores lets an account score its agent runs, and its web pages'
 	// visitors with a token (ADR-20261222121500 amendment 7).
 	AgentRunScores = "agent_run_scores"
@@ -818,6 +821,16 @@ var catalog = []Spec{
 		Label:       "Traces of outside agents",
 		Description: "Let an account send OpenTelemetry traces of agents that run outside Gregale to /v1/agent-traces/v1/traces, within its plan's monthly quota, and read them over the API, CLI and MCP (gregale agent trace). Off, the routes answer 404, so exporters drop their spans; stored traces are kept until they expire.",
 		ADR:         "ADR-20261228150000",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         RunSummaries,
+		Label:       "Run summaries",
+		Description: "Let an account read one summary of each of its ended agent runs, sandboxes, sandbox jobs and outside traces at /v1/run-summaries (gregale agent summaries): size, peak memory, calls, hosts and why it failed. agentd writes them only with FAAS_AGENTD_RUN_SUMMARIES=1. Off, the route answers 404; stored summaries are kept until they expire.",
+		ADR:         "ADR-20270101112000",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan},
 		RetireBy:    "2027-06-30",

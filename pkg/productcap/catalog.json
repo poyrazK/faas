@@ -212,6 +212,7 @@
         "/v1/agent-trace-stats",
         "/v1/agent-traces",
         "/v1/agents",
+        "/v1/run-summaries",
         "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
         "/v1/browser-recordings",

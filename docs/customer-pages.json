@@ -22,6 +22,7 @@
     {"path": "agent-conversations", "source": "docs/agent-conversations.md", "unpublished": "internal capability (agent-conversations); published when it reaches beta"},
     {"path": "agent-run-tools", "source": "docs/agent-run-tools.md", "unpublished": "internal capability (agents); published when hosted agent runs reach beta"},
     {"path": "agent-traces", "source": "docs/agent-traces.md", "unpublished": "switched off (agent_external_traces); published when outside traces are turned on"},
+    {"path": "run-summaries", "source": "docs/run-summaries.md", "unpublished": "switched off (run_summaries); published when run summaries are released"},
     {"path": "agent-context-packages", "source": "docs/agent-context-packages.md", "unpublished": "internal capability (agent-contexts); published when it reaches beta"},
     {"path": "agent-connections", "source": "docs/agent-connections.md", "unpublished": "switched off (faas_agent_connections); published when agent connections are turned on"},
     {"path": "sell-agents", "source": "docs/sell-agents.md", "unpublished": "internal capability (agent-offers); published when selling agents reaches beta"},

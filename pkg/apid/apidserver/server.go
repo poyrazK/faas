@@ -4828,6 +4828,7 @@ func (s *server) handler() http.Handler {
 	// Traces of agents that run outside Gregale (ADR-20261228150000). The
 	// intake asks for no MFA, as other telemetry pushes: exporters are programs.
 	mux.HandleFunc("POST /v1/agent-traces/v1/traces", s.authLimited(s.requireScope(api.ScopesTracesWriteSurface...)(s.agentTracesRoute((*agenttraces.Handler).Ingest))))
+	mux.HandleFunc("GET /v1/run-summaries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listRunSummaries))))
 	mux.HandleFunc("GET /v1/agent-traces", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).List)))))
 	mux.HandleFunc("GET /v1/agent-traces/{trace}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).Get)))))
 	mux.HandleFunc("GET /v1/agent-traces/{trace}/spans/{span}/content", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentTracesRoute((*agenttraces.Handler).GetContent)))))

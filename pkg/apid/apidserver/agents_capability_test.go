@@ -60,6 +60,7 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodGet, "/v1/agents/triage/stats", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agent-telemetry", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agent-traces", nil, nil),
+			e.do(t, http.MethodGet, "/v1/run-summaries", nil, nil),
 			e.do(t, http.MethodPost, "/v1/agent-traces/v1/traces", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agent-trace-settings", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agent-runs/7f9c2ba4-0000-4000-8000-000000000001/scores", nil, nil),

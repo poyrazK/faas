@@ -67,7 +67,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		defer stopMetrics()
 	}
 	store := agentstore.New(pool)
-	replica := agentd.New(store, scheddpb.NewScheddClient(conn), cfg, log).WithMetrics(metrics)
+	replica := agentd.New(store, scheddpb.NewScheddClient(conn), cfg, log).WithMetrics(metrics).WithRunSummaries(store, cfg.RunSummaries)
 	closeDeps, err := withOptionalFeatures(ctx, os.Getenv, replica, features{store: store, grants: state.NewPgStore(pool), metrics: metrics}, log)
 	if err != nil {
 		return err
@@ -297,6 +297,8 @@ func configFromEnv(getenv func(string) string) (agentd.Config, string, *tls.Conf
 	cfg.OutcomeChecks = strings.TrimSpace(getenv("FAAS_AGENTD_OUTCOME_CHECKS")) == "1"
 	// ADR-20261225190100: off until schedd knows the hand-over frames.
 	cfg.RunHandover = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_HANDOVER")) == "1"
+	// ADR-20270101112000: off until the DPA names the record.
+	cfg.RunSummaries = strings.TrimSpace(getenv("FAAS_AGENTD_RUN_SUMMARIES")) == "1"
 	target := strings.TrimSpace(getenv("FAAS_AGENTD_SCHEDD_TARGET"))
 	if target == "" {
 		target = "unix:///run/faas/schedd.sock"

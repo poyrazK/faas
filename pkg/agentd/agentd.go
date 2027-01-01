@@ -92,6 +92,9 @@ type Config struct {
 	// RunHandover hands the running runs of a replica that stops to the next
 	// one (ADR-20261225190100). It stays off until schedd knows the frames.
 	RunHandover bool
+	// RunSummaries writes one summary of every ended run
+	// (ADR-20270101112000).
+	RunSummaries bool
 	// OutcomeChecks holds a succeeded run in verifying until its version's
 	// outcome checks have ended (ADR-20261225110748). It stays off until every
 	// apid runs the checks and knows the state.
@@ -160,6 +163,8 @@ type Agentd struct {
 	conversations    *conversations
 	metrics          *Metrics
 	cancels          runCancels
+	summaries        RunSummaryStore
+	writeSummaries   bool
 
 	mu           sync.Mutex
 	backoffUntil time.Time
@@ -254,6 +259,9 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	if a.summaries != nil {
+		go a.summarise(ctx)
+	}
 	go a.settleVerified(ctx)
 	go a.advanceFanouts(ctx)
 	go a.watchCancels(ctx)

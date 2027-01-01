@@ -13700,6 +13700,20 @@ func (q *Queries) DeleteAgentTraceExports(ctx context.Context, db DBTX, arg Dele
 	return err
 }
 
+const deleteAgentTraceSummary = `-- name: DeleteAgentTraceSummary :exec
+DELETE FROM run_summaries WHERE account_id=$1::text::uuid AND kind='agent_trace' AND source_id=$2::text::uuid
+`
+
+type DeleteAgentTraceSummaryParams struct {
+	AccountID string
+	TraceID   string
+}
+
+func (q *Queries) DeleteAgentTraceSummary(ctx context.Context, db DBTX, arg DeleteAgentTraceSummaryParams) error {
+	_, err := db.Exec(ctx, deleteAgentTraceSummary, arg.AccountID, arg.TraceID)
+	return err
+}
+
 const deleteAppVolumes = `-- name: DeleteAppVolumes :exec
 DELETE FROM app_volume_attachments WHERE app_id=$1::text::uuid
 `
@@ -25528,6 +25542,88 @@ func (q *Queries) InsertRunSandboxTaskCall(ctx context.Context, db DBTX, arg Ins
 	return result.RowsAffected(), nil
 }
 
+const insertRunSummary = `-- name: InsertRunSummary :execrows
+INSERT INTO run_summaries (account_id, kind, source_id, tenant_id, agent_id, parent_run_id, name, agent_version, harness, started_at, ended_at,
+  result, failure_reason, end_code, exit_code, ram_mb, peak_memory_mb, measured_ms, paused_ms, boot_ms, model_calls, tool_calls,
+  ai_spend_millicents, input_tokens, output_tokens, hosts, hosts_reached, hosts_refused)
+ VALUES ($1::text::uuid, $2::text, $3::text::uuid, nullif($4::text, '')::uuid,
+  nullif($5::text, '')::uuid, nullif($6::text, '')::uuid, $7::text, $8::integer,
+  $9::text, $10::timestamptz, $11::timestamptz, $12::text,
+  nullif($13::text, ''), $14::text, $15::integer, $16::integer,
+  $17::bigint, $18::bigint, $19::bigint, $20::integer,
+  $21::bigint, $22::integer, $23::bigint, $24::bigint,
+  $25::bigint, $26::text[], $27::integer, $28::integer)
+ ON CONFLICT DO NOTHING
+`
+
+type InsertRunSummaryParams struct {
+	AccountID         string
+	Kind              string
+	SourceID          string
+	TenantID          string
+	AgentID           string
+	ParentRunID       string
+	Name              string
+	AgentVersion      pgtype.Int4
+	Harness           string
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	Result            string
+	FailureReason     string
+	EndCode           string
+	ExitCode          pgtype.Int4
+	RamMb             pgtype.Int4
+	PeakMemoryMb      pgtype.Int8
+	MeasuredMs        pgtype.Int8
+	PausedMs          pgtype.Int8
+	BootMs            pgtype.Int4
+	ModelCalls        pgtype.Int8
+	ToolCalls         pgtype.Int4
+	AiSpendMillicents pgtype.Int8
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	Hosts             []string
+	HostsReached      pgtype.Int4
+	HostsRefused      pgtype.Int4
+}
+
+func (q *Queries) InsertRunSummary(ctx context.Context, db DBTX, arg InsertRunSummaryParams) (int64, error) {
+	result, err := db.Exec(ctx, insertRunSummary,
+		arg.AccountID,
+		arg.Kind,
+		arg.SourceID,
+		arg.TenantID,
+		arg.AgentID,
+		arg.ParentRunID,
+		arg.Name,
+		arg.AgentVersion,
+		arg.Harness,
+		arg.StartedAt,
+		arg.EndedAt,
+		arg.Result,
+		arg.FailureReason,
+		arg.EndCode,
+		arg.ExitCode,
+		arg.RamMb,
+		arg.PeakMemoryMb,
+		arg.MeasuredMs,
+		arg.PausedMs,
+		arg.BootMs,
+		arg.ModelCalls,
+		arg.ToolCalls,
+		arg.AiSpendMillicents,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.Hosts,
+		arg.HostsReached,
+		arg.HostsRefused,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSandboxAPIAction = `-- name: InsertSandboxAPIAction :one
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
 SELECT sb.id, sb.account_id, n.next_seq,
@@ -31684,6 +31780,121 @@ func (q *Queries) ListRetiredSandboxWarmSnapshots(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const listRunSummaries = `-- name: ListRunSummaries :many
+SELECT kind, source_id::text AS source_id, coalesce(tenant_id::text, '')::text AS tenant_id, coalesce(parent_run_id::text, '')::text AS parent_run_id,
+  name, agent_version, harness, started_at, ended_at, result, coalesce(failure_reason, '')::text AS failure_reason, end_code, exit_code, ram_mb,
+  peak_memory_mb, measured_ms, paused_ms, boot_ms, model_calls, tool_calls, ai_spend_millicents, input_tokens, output_tokens,
+  hosts, hosts_reached, hosts_refused
+  FROM run_summaries
+ WHERE account_id=$1::text::uuid
+   AND ($2::text='' OR kind=$2::text)
+   AND ($3::text='' OR name=$3::text)
+   AND ($4::text='' OR result=$4::text)
+   AND ($5::text='' OR failure_reason=$5::text)
+   AND ($6::timestamptz IS NULL
+     OR (ended_at, source_id) < ($6::timestamptz, $7::text::uuid))
+   AND ended_at >= now()-make_interval(days=>$8::integer)
+ ORDER BY ended_at DESC, source_id DESC LIMIT $9::integer
+`
+
+type ListRunSummariesParams struct {
+	AccountID     string
+	Kind          string
+	Name          string
+	Result        string
+	FailureReason string
+	BeforeEnded   pgtype.Timestamptz
+	BeforeID      string
+	RetentionDays int32
+	MaxRows       int32
+}
+
+type ListRunSummariesRow struct {
+	Kind              string
+	SourceID          string
+	TenantID          string
+	ParentRunID       string
+	Name              string
+	AgentVersion      pgtype.Int4
+	Harness           string
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	Result            string
+	FailureReason     string
+	EndCode           string
+	ExitCode          pgtype.Int4
+	RamMb             pgtype.Int4
+	PeakMemoryMb      pgtype.Int8
+	MeasuredMs        pgtype.Int8
+	PausedMs          pgtype.Int8
+	BootMs            pgtype.Int4
+	ModelCalls        pgtype.Int8
+	ToolCalls         pgtype.Int4
+	AiSpendMillicents pgtype.Int8
+	InputTokens       pgtype.Int8
+	OutputTokens      pgtype.Int8
+	Hosts             []string
+	HostsReached      pgtype.Int4
+	HostsRefused      pgtype.Int4
+}
+
+func (q *Queries) ListRunSummaries(ctx context.Context, db DBTX, arg ListRunSummariesParams) ([]ListRunSummariesRow, error) {
+	rows, err := db.Query(ctx, listRunSummaries,
+		arg.AccountID,
+		arg.Kind,
+		arg.Name,
+		arg.Result,
+		arg.FailureReason,
+		arg.BeforeEnded,
+		arg.BeforeID,
+		arg.RetentionDays,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunSummariesRow{}
+	for rows.Next() {
+		var i ListRunSummariesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.SourceID,
+			&i.TenantID,
+			&i.ParentRunID,
+			&i.Name,
+			&i.AgentVersion,
+			&i.Harness,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.Result,
+			&i.FailureReason,
+			&i.EndCode,
+			&i.ExitCode,
+			&i.RamMb,
+			&i.PeakMemoryMb,
+			&i.MeasuredMs,
+			&i.PausedMs,
+			&i.BootMs,
+			&i.ModelCalls,
+			&i.ToolCalls,
+			&i.AiSpendMillicents,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.Hosts,
+			&i.HostsReached,
+			&i.HostsRefused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxActions = `-- name: ListSandboxActions :many
 SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
   coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
@@ -35035,6 +35246,328 @@ func (q *Queries) ListUndeliveredWorkflowAgentRuns(ctx context.Context, db DBTX,
 			&i.OutcomeCode,
 			&i.OutcomeMessage,
 			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsummarisedAgentRuns = `-- name: ListUnsummarisedAgentRuns :many
+SELECT r.id::text AS id, r.account_id::text AS account_id, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.agent_id::text AS agent_id,
+  a.name, r.agent_version, coalesce(o.harness_preset, v.harness_preset, '')::text AS harness,
+  coalesce(r.running_at, r.started_at, r.queued_at)::timestamptz AS started_at, r.finished_at, r.state,
+  coalesce(r.outcome_code, '')::text AS outcome_code, r.exit_code, r.ram_mb, r.boot_ms,
+  u.peak_private_mb, u.measured_ms, u.paused_ms, c.tool_calls, s.calls AS model_calls, s.spent_millicents
+  FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+  JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_run_overrides o ON o.run_id=r.id
+  LEFT JOIN agent_run_usage u ON u.run_id=r.id
+  LEFT JOIN agent_run_capability_summaries c ON c.run_id=r.id
+  LEFT JOIN agent_run_ai_spend s ON s.run_id=r.id
+ WHERE r.finished_at > now()-make_interval(secs=>$1::double precision)
+   AND r.finished_at < now()-make_interval(secs=>$2::double precision)
+   AND r.state IN ('succeeded','failed','timed_out','out_of_memory','cancelled')
+   AND (r.state<>'cancelled' OR r.started_at IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=r.account_id AND x.kind='agent_run' AND x.source_id=r.id)
+ ORDER BY r.finished_at LIMIT $3::integer
+`
+
+type ListUnsummarisedAgentRunsParams struct {
+	WindowSeconds float64
+	SettleSeconds float64
+	MaxRows       int32
+}
+
+type ListUnsummarisedAgentRunsRow struct {
+	ID              string
+	AccountID       string
+	TenantID        string
+	AgentID         string
+	Name            string
+	AgentVersion    int32
+	Harness         string
+	StartedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	State           string
+	OutcomeCode     string
+	ExitCode        pgtype.Int4
+	RamMb           pgtype.Int4
+	BootMs          pgtype.Int4
+	PeakPrivateMb   pgtype.Int8
+	MeasuredMs      pgtype.Int8
+	PausedMs        pgtype.Int8
+	ToolCalls       pgtype.Int4
+	ModelCalls      pgtype.Int8
+	SpentMillicents pgtype.Int8
+}
+
+// A run cancelled in the queue used nothing and has no summary.
+func (q *Queries) ListUnsummarisedAgentRuns(ctx context.Context, db DBTX, arg ListUnsummarisedAgentRunsParams) ([]ListUnsummarisedAgentRunsRow, error) {
+	rows, err := db.Query(ctx, listUnsummarisedAgentRuns, arg.WindowSeconds, arg.SettleSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsummarisedAgentRunsRow{}
+	for rows.Next() {
+		var i ListUnsummarisedAgentRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.TenantID,
+			&i.AgentID,
+			&i.Name,
+			&i.AgentVersion,
+			&i.Harness,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.State,
+			&i.OutcomeCode,
+			&i.ExitCode,
+			&i.RamMb,
+			&i.BootMs,
+			&i.PeakPrivateMb,
+			&i.MeasuredMs,
+			&i.PausedMs,
+			&i.ToolCalls,
+			&i.ModelCalls,
+			&i.SpentMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsummarisedAgentTraces = `-- name: ListUnsummarisedAgentTraces :many
+SELECT t.account_id::text AS account_id, t.trace_id::text AS id, (CASE WHEN t.agent<>'' THEN t.agent ELSE t.service END)::text AS name,
+  t.failed, t.started_at, t.ended_at, t.created_at, t.model_calls, t.tool_calls, t.input_tokens, t.output_tokens
+  FROM agent_traces t
+ WHERE t.created_at > now()-make_interval(secs=>$1::double precision)
+   AND t.created_at < now()-make_interval(secs=>$2::double precision)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=t.account_id AND x.kind='agent_trace' AND x.source_id=t.trace_id)
+ ORDER BY t.created_at LIMIT $3::integer
+`
+
+type ListUnsummarisedAgentTracesParams struct {
+	WindowSeconds float64
+	SettleSeconds float64
+	MaxRows       int32
+}
+
+type ListUnsummarisedAgentTracesRow struct {
+	AccountID    string
+	ID           string
+	Name         string
+	Failed       bool
+	StartedAt    pgtype.Timestamptz
+	EndedAt      pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	ModelCalls   int32
+	ToolCalls    int32
+	InputTokens  int64
+	OutputTokens int64
+}
+
+func (q *Queries) ListUnsummarisedAgentTraces(ctx context.Context, db DBTX, arg ListUnsummarisedAgentTracesParams) ([]ListUnsummarisedAgentTracesRow, error) {
+	rows, err := db.Query(ctx, listUnsummarisedAgentTraces, arg.WindowSeconds, arg.SettleSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsummarisedAgentTracesRow{}
+	for rows.Next() {
+		var i ListUnsummarisedAgentTracesRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.ID,
+			&i.Name,
+			&i.Failed,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.CreatedAt,
+			&i.ModelCalls,
+			&i.ToolCalls,
+			&i.InputTokens,
+			&i.OutputTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsummarisedSandboxJobs = `-- name: ListUnsummarisedSandboxJobs :many
+SELECT j.id, j.account_id, j.sandbox_id, j.idempotency_key, j.request, j.progress, j.state, j.cancel_requested, j.lease_token, j.lease_until, j.next_at, j.created_at, j.updated_at, j.expires_at, u.peak_private_mb, u.measured_ms, u.paused_ms,
+  ARRAY(SELECT d.domain FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused=''
+    ORDER BY d.first_seen, d.domain LIMIT $1::integer)::text[] AS hosts,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused='')::integer AS hosts_reached,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=j.sandbox_id AND d.refused<>'')::integer AS hosts_refused
+  FROM sandbox_jobs j LEFT JOIN sandbox_session_usage u ON u.sandbox_id=j.sandbox_id
+ WHERE j.updated_at > now()-make_interval(secs=>$2::double precision)
+   AND j.updated_at < now()-make_interval(secs=>$3::double precision)
+   AND j.state IN ('succeeded','failed','cancelled')
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=j.account_id AND x.kind='sandbox_job' AND x.source_id=j.id)
+ ORDER BY j.updated_at LIMIT $4::integer
+`
+
+type ListUnsummarisedSandboxJobsParams struct {
+	MaxHosts      int32
+	WindowSeconds float64
+	SettleSeconds float64
+	MaxRows       int32
+}
+
+type ListUnsummarisedSandboxJobsRow struct {
+	SandboxJob    SandboxJob
+	PeakPrivateMb pgtype.Int8
+	MeasuredMs    pgtype.Int8
+	PausedMs      pgtype.Int8
+	Hosts         []string
+	HostsReached  int32
+	HostsRefused  int32
+}
+
+func (q *Queries) ListUnsummarisedSandboxJobs(ctx context.Context, db DBTX, arg ListUnsummarisedSandboxJobsParams) ([]ListUnsummarisedSandboxJobsRow, error) {
+	rows, err := db.Query(ctx, listUnsummarisedSandboxJobs,
+		arg.MaxHosts,
+		arg.WindowSeconds,
+		arg.SettleSeconds,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsummarisedSandboxJobsRow{}
+	for rows.Next() {
+		var i ListUnsummarisedSandboxJobsRow
+		if err := rows.Scan(
+			&i.SandboxJob.ID,
+			&i.SandboxJob.AccountID,
+			&i.SandboxJob.SandboxID,
+			&i.SandboxJob.IdempotencyKey,
+			&i.SandboxJob.Request,
+			&i.SandboxJob.Progress,
+			&i.SandboxJob.State,
+			&i.SandboxJob.CancelRequested,
+			&i.SandboxJob.LeaseToken,
+			&i.SandboxJob.LeaseUntil,
+			&i.SandboxJob.NextAt,
+			&i.SandboxJob.CreatedAt,
+			&i.SandboxJob.UpdatedAt,
+			&i.SandboxJob.ExpiresAt,
+			&i.PeakPrivateMb,
+			&i.MeasuredMs,
+			&i.PausedMs,
+			&i.Hosts,
+			&i.HostsReached,
+			&i.HostsRefused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsummarisedSandboxes = `-- name: ListUnsummarisedSandboxes :many
+SELECT s.id::text AS id, s.account_id::text AS account_id, coalesce(s.tenant_id::text, '')::text AS tenant_id,
+  coalesce(p.run_id::text, '')::text AS parent_run_id, s.preset, s.created_at, s.closed_at, s.state,
+  coalesce(s.outcome_code, '')::text AS outcome_code, s.task_exit_code, s.ram_mb,
+  u.peak_private_mb, u.measured_ms, u.paused_ms,
+  ARRAY(SELECT d.domain FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused=''
+    ORDER BY d.first_seen, d.domain LIMIT $1::integer)::text[] AS hosts,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused='')::integer AS hosts_reached,
+  (SELECT count(*) FROM sandbox_session_domains d WHERE d.sandbox_id=s.id AND d.refused<>'')::integer AS hosts_refused
+  FROM sandbox_sessions s
+  LEFT JOIN agent_run_sandbox_sessions p ON p.sandbox_id=s.id
+  LEFT JOIN sandbox_session_usage u ON u.sandbox_id=s.id
+ WHERE s.closed_at > now()-make_interval(secs=>$2::double precision)
+   AND s.closed_at < now()-make_interval(secs=>$3::double precision)
+   AND s.state IN ('closed','expired','failed') AND (s.state='failed' OR u.sandbox_id IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_jobs j WHERE j.account_id=s.account_id AND j.sandbox_id=s.id)
+   AND NOT EXISTS (SELECT 1 FROM run_summaries x WHERE x.account_id=s.account_id AND x.kind='sandbox' AND x.source_id=s.id)
+ ORDER BY s.closed_at LIMIT $4::integer
+`
+
+type ListUnsummarisedSandboxesParams struct {
+	MaxHosts      int32
+	WindowSeconds float64
+	SettleSeconds float64
+	MaxRows       int32
+}
+
+type ListUnsummarisedSandboxesRow struct {
+	ID            string
+	AccountID     string
+	TenantID      string
+	ParentRunID   string
+	Preset        string
+	CreatedAt     pgtype.Timestamptz
+	ClosedAt      pgtype.Timestamptz
+	State         string
+	OutcomeCode   string
+	TaskExitCode  pgtype.Int4
+	RamMb         int32
+	PeakPrivateMb pgtype.Int8
+	MeasuredMs    pgtype.Int8
+	PausedMs      pgtype.Int8
+	Hosts         []string
+	HostsReached  int32
+	HostsRefused  int32
+}
+
+// A job's sandbox is in the job's summary. One that never had a machine is
+// here only when it failed.
+func (q *Queries) ListUnsummarisedSandboxes(ctx context.Context, db DBTX, arg ListUnsummarisedSandboxesParams) ([]ListUnsummarisedSandboxesRow, error) {
+	rows, err := db.Query(ctx, listUnsummarisedSandboxes,
+		arg.MaxHosts,
+		arg.WindowSeconds,
+		arg.SettleSeconds,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnsummarisedSandboxesRow{}
+	for rows.Next() {
+		var i ListUnsummarisedSandboxesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.TenantID,
+			&i.ParentRunID,
+			&i.Preset,
+			&i.CreatedAt,
+			&i.ClosedAt,
+			&i.State,
+			&i.OutcomeCode,
+			&i.TaskExitCode,
+			&i.RamMb,
+			&i.PeakPrivateMb,
+			&i.MeasuredMs,
+			&i.PausedMs,
+			&i.Hosts,
+			&i.HostsReached,
+			&i.HostsRefused,
 		); err != nil {
 			return nil, err
 		}
@@ -39026,6 +39559,30 @@ DELETE FROM agent_object_import_batches b USING due WHERE b.id=due.id
 func (q *Queries) PruneObjectImportBatches(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, pruneObjectImportBatches)
 	return err
+}
+
+const pruneRunSummaries = `-- name: PruneRunSummaries :execrows
+DELETE FROM run_summaries WHERE (account_id, kind, source_id) IN (
+ SELECT x.account_id, x.kind, x.source_id FROM run_summaries x JOIN accounts a ON a.id=x.account_id
+  WHERE x.ended_at < now()-interval '1 day'
+    AND x.ended_at < now()-make_interval(days=>greatest(1,
+      coalesce(($1::integer[])[array_position($2::text[], a.plan)], 1)))
+  ORDER BY x.ended_at LIMIT $3::integer)
+`
+
+type PruneRunSummariesParams struct {
+	RetentionDays []int32
+	Plans         []string
+	MaxRows       int32
+}
+
+// As PruneAgentRunEvents: a plan without a retention keeps a day.
+func (q *Queries) PruneRunSummaries(ctx context.Context, db DBTX, arg PruneRunSummariesParams) (int64, error) {
+	result, err := db.Exec(ctx, pruneRunSummaries, arg.RetentionDays, arg.Plans, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneSandboxCaptureReceipts = `-- name: PruneSandboxCaptureReceipts :exec
@@ -50003,6 +50560,20 @@ SELECT pg_try_advisory_xact_lock(hashtextextended('agent-run-timeline-prune', 0)
 // One replica prunes at a time.
 func (q *Queries) TryLockAgentRunTimelinePrune(ctx context.Context, db DBTX) (bool, error) {
 	row := db.QueryRow(ctx, tryLockAgentRunTimelinePrune)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const tryLockRunSummaries = `-- name: TryLockRunSummaries :one
+
+SELECT pg_try_advisory_xact_lock(hashtextextended('run-summaries', 0))::boolean
+`
+
+// ADR-20270101112000: one summary of every ended run.
+// One replica writes at a time.
+func (q *Queries) TryLockRunSummaries(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockRunSummaries)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
