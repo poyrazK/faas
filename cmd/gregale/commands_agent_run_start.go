@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|escalate|judge] [--retry feedback|fresh] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
+	agentRunStartUsage = "usage: gregale agent run start <agent> [--prompt TEXT] [--input JSON|@FILE] [--checkout OWNER/REPO@COMMIT] [--github OWNER/REPO#NUMBER] [--script NAME] [--fanout N] [--variants PRESET,...] [--test COMMAND] [--pick cheapest|first|escalate|judge] [--retry feedback|fresh] [--judge-instructions TEXT] [--fanout-budget USD] [--no-wait] [--json]"
 )
 
 type agentRunStartOptions struct {
-	agent, prompt, input, checkout, github            string
+	agent, prompt, input, checkout, github, script    string
 	variants, test, pick, retry, instructions, budget string
 	count                                             int
 	noWait                                            bool
@@ -74,6 +74,7 @@ func parseAgentRunStart(args []string) (agentRunStartOptions, bool) {
 	fs.StringVar(&o.input, "input", "", "JSON inputs, or @FILE")
 	fs.StringVar(&o.checkout, "checkout", "", "GitHub commit the run works on, as OWNER/REPO@COMMIT")
 	fs.StringVar(&o.github, "github", "", "issue or pull request for github_comment deliveries, as OWNER/REPO#NUMBER")
+	fs.StringVar(&o.script, "script", "", "follow this script of the agent instead of its model")
 	fs.IntVar(&o.count, "fanout", 0, "try the task N times and keep the best result; 1 turns off the agent's own fan-out")
 	fs.StringVar(&o.variants, "variants", "", "comma-separated harness presets the tries take turns on")
 	fs.StringVar(&o.test, "test", "", "shell command that must pass on a try's files")
@@ -90,7 +91,7 @@ func parseAgentRunStart(args []string) (agentRunStartOptions, bool) {
 }
 
 func (o agentRunStartOptions) request() (api.CreateAgentRunRequest, error) {
-	var req api.CreateAgentRunRequest
+	req := api.CreateAgentRunRequest{Script: o.script}
 	var err error
 	if o.prompt != "" {
 		req.Prompt = &o.prompt

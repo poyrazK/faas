@@ -7997,6 +7997,24 @@ var cliCommands = []cliCommand{
 						{Name: "rater", Short: "only this rater's; without it every rater's", Value: "ID"},
 					}},
 			}},
+			{Name: "script", Short: "Keep scripts that repeat an agent's task without its model", Subcommands: []cliSub{
+				{Name: "put", Short: "Save a script, or replace it", Positionals: []string{"<agent>", "<name>"},
+					Notes: []string{
+						"A script is one Python file that imports gregale_run: tool() calls the agent's tools under its rules, sh() runs a command, ask() makes one model call and finish() writes the result.",
+						"The agent needs a preset without an image of its own, and a result_schema. A run keeps the script it started with.",
+						"When a step fails, the run fails and names the step.",
+					},
+					Flags: []cliFlag{
+						{Name: "file", Short: "the Python script", Value: "FILE", Req: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent script put order-report daily --file daily.py", "gregale agent run start order-report --script daily --input '{\"order\": 12}'"}},
+				{Name: subList, Short: "List an agent's scripts", Positionals: []string{"<agent>"},
+					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "show", Short: "Print a script", Positionals: []string{"<agent>", "<name>"},
+					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "delete", Short: "Delete a script; runs that started with it go on", Positionals: []string{"<agent>", "<name>"}},
+			}},
 			{Name: "telemetry", Short: "Send finished runs to your own tracing tool", Subcommands: []cliSub{
 				{Name: subList, Short: "List where finished runs are sent as OpenTelemetry traces"},
 				{Name: "create", Short: "Send every finished run to your observability tool", Positionals: []string{"<name>"},
@@ -8610,6 +8628,7 @@ var cliCommands = []cliCommand{
 						{Name: "input", Short: "inputs as a JSON object, or @FILE", Value: "JSON"},
 						{Name: "checkout", Short: "GitHub commit the run works on", Value: "OWNER/REPO@COMMIT"},
 						{Name: "github", Short: "issue or pull request for github_comment deliveries", Value: "OWNER/REPO#NUMBER"},
+						{Name: "script", Short: "follow this script of the agent instead of its model; see gregale agent script", Value: "NAME"},
 						{Name: "fanout", Short: "try the task N times and keep the best result; 1 turns off the agent's own fan-out", Value: "N"},
 						{Name: "variants", Short: "comma-separated harness presets the tries take turns on", Value: "PRESET,..."},
 						{Name: "test", Short: "shell command that must pass on a try's files", Value: "COMMAND"},
