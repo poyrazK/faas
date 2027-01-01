@@ -14159,7 +14159,9 @@ var (
 	SandboxDesktopRunWaitMaxSec      = 30
 	SandboxDesktopRunHelpPollSec     = 15
 	SandboxDesktopRunNoteMaxChars    = 2_000
-	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
+	// The reason a run gives for a goal it did not reach.
+	SandboxDesktopRunGoalProblemMaxChars = 500
+	SandboxDesktopRunAnswerMaxBytes      = 64 << 10
 	// ADR-20261215080439 amendment 8: a one-call run keeps at most
 	// SandboxDesktopRunFilesMax files of its output folder, with paths of at
 	// most SandboxDesktopRunFileNameMaxBytes, for
@@ -16068,6 +16070,16 @@ const (
 	AgentContextRunSweepBatch     = 500
 	AgentContextTurnBodyMaxBytes  = 8 << 20
 	AgentContextRunTurnsMax       = 10_000
+
+	// The usage report (amendment 14): the newest runs it covers, the open
+	// topics it names, and when it calls a file unused, worth pinning (the
+	// share of runs that read it) or large.
+	AgentContextUsageRunsMax           = 1000
+	AgentContextUsageNeedsMax          = 10
+	AgentContextUsageFindingRunsMin    = 20
+	AgentContextUsagePinReadPercent    = 80
+	AgentContextUsageLargePinnedTokens = 2000
+
 	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
 	// may inject (about 32,000 tokens), and how long outboundd reuses a
 	// rendered resolution of name@live before resolving it again.
