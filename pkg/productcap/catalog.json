@@ -6898,6 +6898,17 @@
       ]
     },
     {
+      "id": "sandbox-private-networking",
+      "name": "Sandbox private networking",
+      "category": "runtime",
+      "description": "Private calls between sandbox sessions and apps, and between sessions of a group (private.apps, private.callers and private.group on create). Needs apid's FAAS_SANDBOX_PRIVATE_* switches as well as this flag. Connectors to a customer's own network are separate.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261225075804-apps-call-sandboxes-and-shared-private-access",
+      "acceptance_test": "pkg/apid/sandboxes/private_test.go::TestSandboxPrivateNetworkingNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "sandbox-tools",
       "name": "Sandbox tools",
       "category": "runtime",

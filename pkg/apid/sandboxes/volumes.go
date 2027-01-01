@@ -84,6 +84,8 @@ const (
 	checkpointsCapability     = "sandbox-checkpoints"
 	namedVolumesCapability    = "sandbox-named-volumes"
 	codeInterpreterCapability = "sandbox-code-interpreter"
+
+	privateNetworkingCapability = "sandbox-private-networking"
 )
 
 func namedVolumesUnsupported() *api.Problem {
