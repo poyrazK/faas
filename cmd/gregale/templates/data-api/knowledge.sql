@@ -2,13 +2,11 @@
 -- Knowledge base "{{kb}}", part 2: functions that add, change and search
 -- documents. All of them run as the caller, so the policies of part 1 decide.
 
--- {{kb}}_search asks for the query's vector; the table's own search
--- functions are called by it and are not served.
+-- {{kb}}_search asks for the query's vector. The table's own search functions
+-- are not served.
 UPDATE {{schema}}.gregale_embed_targets SET hybrid_function = '{{kb}}_search' WHERE relation_name = 'gregale_kb_{{kb}}_chunks';
 COMMENT ON FUNCTION {{schema}}.match_gregale_kb_{{kb}}_chunks(text, double precision[], integer) IS NULL;
 COMMENT ON FUNCTION {{schema}}.search_gregale_kb_{{kb}}_chunks(text, integer) IS NULL;
-COMMENT ON FUNCTION {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(text, integer) IS NULL;
-GRANT EXECUTE ON FUNCTION {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(text, integer) TO PUBLIC;
 
 CREATE INDEX IF NOT EXISTS gregale_kb_{{kb}}_chunks_waiting ON {{schema}}.gregale_kb_{{kb}}_chunks (document_id, generation) WHERE embedding IS NULL;
 
@@ -31,6 +29,7 @@ BEGIN
     RETURN false;
   END IF;
   UPDATE {{schema}}.gregale_kb_{{kb}}_documents SET generation = last_generation, next = NULL, indexed_at = clock_timestamp(),
+    chunks = (SELECT count(*) FROM {{schema}}.gregale_kb_{{kb}}_chunks c WHERE c.document_id = target AND c.generation = d.last_generation),
     title = d.next ->> 'title', url = d.next ->> 'url', source_version = d.next ->> 'source_version', digest = d.next ->> 'digest',
     readers = ARRAY(SELECT jsonb_array_elements_text(d.next -> 'readers'))
    WHERE id = target;
@@ -239,6 +238,48 @@ BEGIN
 END
 $$;
 
+-- ranked merges the keyword and the vector ranking by reciprocal rank
+-- (ADR-20261129190000). An index scan over every tenant's vectors finds
+-- little for a caller who may read few of them, so up to {{exact_chunks}} readable
+-- chunks are compared one by one, and the index serves only larger readers.
+DO $gregale_kb$
+DECLARE
+  ext text;
+BEGIN
+  SELECT n.nspname INTO ext FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector';
+  EXECUTE replace($sql$
+CREATE OR REPLACE FUNCTION {{schema}}.gregale_kb_{{kb}}_ranked(query text, match_count integer) RETURNS TABLE (chunk_id bigint, score numeric)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp SET hnsw.iterative_scan = strict_order AS $body$
+DECLARE
+  v @ext@.vector({{dimensions}}) := {{schema}}.gregale_embed_query('{{model}}', query)::@ext@.vector({{dimensions}});
+  tsq tsquery := websearch_to_tsquery('{{language}}'::regconfig, query);
+  pool integer := 3 * match_count;
+  nearest bigint[];
+BEGIN
+  IF (SELECT coalesce(sum(d.chunks), 0) FROM {{schema}}.gregale_kb_{{kb}}_documents d) <= {{exact_chunks}} THEN
+    WITH readable AS MATERIALIZED (
+      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance
+        FROM {{schema}}.gregale_kb_{{kb}}_documents d JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.document_id = d.id AND c.generation = d.generation
+       WHERE c.embedding IS NOT NULL)
+    SELECT array_agg(r.id ORDER BY r.distance, r.id) INTO nearest FROM (SELECT * FROM readable ORDER BY distance, id LIMIT pool) r;
+  ELSE
+    SELECT array_agg(r.id ORDER BY r.distance) INTO nearest FROM (
+      SELECT c.id, c.embedding OPERATOR(@ext@.<=>) v AS distance FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+       WHERE c.embedding IS NOT NULL ORDER BY c.embedding OPERATOR(@ext@.<=>) v LIMIT pool) r;
+  END IF;
+  RETURN QUERY
+  WITH keyword AS (
+    SELECT k.id, row_number() OVER (ORDER BY k.rank DESC, k.id) AS r FROM (
+      SELECT c.id, ts_rank_cd(c.search_text, tsq) AS rank FROM {{schema}}.gregale_kb_{{kb}}_chunks c
+       WHERE c.search_text @@ tsq ORDER BY rank DESC, c.id LIMIT pool) k)
+  SELECT u.id, sum(1.0 / (60 + u.r)) FROM (
+    SELECT k.id, k.r FROM keyword k UNION ALL SELECT n.id, n.r FROM unnest(nearest) WITH ORDINALITY n(id, r)) u
+   GROUP BY u.id ORDER BY 2 DESC, 1 LIMIT match_count;
+END
+$body$$sql$, '@ext@', quote_ident(ext));
+END
+$gregale_kb$;
+
 -- search returns the best passages the caller may read, each with what a
 -- citation needs. updating says that a newer version of a readable document
 -- is still being indexed.
@@ -247,9 +288,9 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
   SELECT jsonb_build_object(
     'passages', coalesce((SELECT jsonb_agg(jsonb_build_object('document_id', d.id, 'title', d.title, 'url', d.url,
         'external_id', d.external_id, 'source_version', d.source_version, 'heading', c.heading, 'locator', c.locator, 'content', c.content,
-        'position', c.position, 'indexed_at', d.indexed_at) ORDER BY c.rank)
-      FROM {{schema}}.hybrid_search_gregale_kb_{{kb}}_chunks(query, least(greatest(coalesce(match_count, 8), 1), 50))
-        WITH ORDINALITY c(id, document_id, generation, position, heading, locator, content, digest, embedding, search_text, rank)
+        'position', c.position, 'indexed_at', d.indexed_at) ORDER BY r.score DESC, c.id)
+      FROM {{schema}}.gregale_kb_{{kb}}_ranked(query, least(greatest(coalesce(match_count, 8), 1), {{max_matches}})) r
+      JOIN {{schema}}.gregale_kb_{{kb}}_chunks c ON c.id = r.chunk_id
       JOIN {{schema}}.gregale_kb_{{kb}}_documents d ON d.id = c.document_id), '[]'::jsonb),
     'updating', EXISTS (SELECT 1 FROM {{schema}}.gregale_kb_{{kb}}_documents WHERE next IS NOT NULL))
 $$;

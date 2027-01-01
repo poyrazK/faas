@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS {{schema}}.gregale_kb_{{kb}}_documents (
   digest text,
   generation integer NOT NULL DEFAULT 0,
   last_generation integer NOT NULL DEFAULT 0,
+  chunks integer NOT NULL DEFAULT 0, -- of generation
   next jsonb,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),

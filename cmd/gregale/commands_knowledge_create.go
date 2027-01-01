@@ -27,7 +27,7 @@ const (
 
 var (
 	// knowledgeName leaves room in PostgreSQL's 63 bytes for the longest name
-	// derived from it, hybrid_search_gregale_kb_<name>_chunks.
+	// derived from it, gregale_kb_<name>_chunks_embedding_hnsw.
 	knowledgeName        = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
 	knowledgeTenantClaim = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 )
@@ -49,7 +49,7 @@ func newKnowledgeSpec(name, model string, dimensions int, language, tenantClaim 
 		err = search.withEmbedder(model, "heading,content", dimensions, true)
 	}
 	if err == nil {
-		err = search.withText("heading,content", language, "search_text", true)
+		err = search.withText("heading,content", language, "search_text", false)
 	}
 	return knowledgeSpec{name: name, tenantClaim: tenantClaim, search: search}, err
 }
@@ -67,7 +67,8 @@ func renderKnowledge(s knowledgeSpec) (string, error) {
 		"{{model}}", s.search.model, "{{dimensions}}", strconv.Itoa(s.search.dimensions),
 		"{{max_chunks}}", strconv.Itoa(api.KnowledgeChunksMax), "{{max_chunk_chars}}", strconv.Itoa(api.KnowledgeChunkMaxChars),
 		"{{max_heading_chars}}", strconv.Itoa(api.KnowledgeHeadingMaxChars), "{{max_readers}}", strconv.Itoa(api.KnowledgeReadersMax),
-		"{{max_members}}", strconv.Itoa(api.KnowledgeGroupMembersMax))
+		"{{max_members}}", strconv.Itoa(api.KnowledgeGroupMembersMax), "{{max_matches}}", strconv.Itoa(api.KnowledgeSearchMatchesMax),
+		"{{exact_chunks}}", strconv.Itoa(api.KnowledgeExactSearchChunks), "{{language}}", s.search.language)
 	var b strings.Builder
 	for _, part := range []string{"data-api/knowledge-tables.sql", "", "data-api/knowledge.sql"} {
 		if part == "" {

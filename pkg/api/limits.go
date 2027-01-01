@@ -22439,6 +22439,7 @@ const (
 	KnowledgeGroupMembersMax    = 10_000
 	KnowledgeDocumentBodyMax    = 1000 << 10
 	KnowledgeSearchMatchesMax   = 50
+	KnowledgeExactSearchChunks  = 5000
 	KnowledgeResponseMaxBytes   = 16 << 20
 	KnowledgeRequestTimeout     = 30 * time.Second
 	KnowledgeDocumentsPageLimit = 200
