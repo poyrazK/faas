@@ -190,7 +190,7 @@ func (s *Store) addPrivateRefusals(ctx context.Context, tx pgx.Tx, refusals []Sa
 	if _, err := s.q.AddSandboxPrivateRefusals(ctx, tx, p); err != nil {
 		return err
 	}
-	gone, err := s.q.TrimSandboxPrivateRefusals(ctx, tx, sqlc.TrimSandboxPrivateRefusalsParams{SandboxIds: p.SandboxIds, Kept: api.SandboxTrafficRefusalsMax})
+	gone, err := s.q.TrimSandboxPrivateRefusals(ctx, tx, sqlc.TrimSandboxPrivateRefusalsParams{SandboxIds: p.SandboxIds, Kept: int32(api.SandboxTrafficRefusalsMax)})
 	if err != nil {
 		return err
 	}
