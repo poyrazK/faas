@@ -4918,6 +4918,24 @@ HTTP 404 Not Found · Saved segment unavailable
 
 HTTP 409 Conflict · Validation window locked
 
+### `release_revert_change_not_found`
+
+HTTP 404 Not Found · Not a change of this release
+
+See [Find the change that broke a release](release-cause.md).
+
+### `release_revert_github_unavailable`
+
+HTTP 502 Bad Gateway · GitHub unavailable
+
+See [Find the change that broke a release](release-cause.md).
+
+### `release_revert_refused`
+
+HTTP 409 Conflict · Change not reverted
+
+See [Find the change that broke a release](release-cause.md).
+
 ### `release_scheduled`
 
 HTTP 409 Conflict · Release is scheduled

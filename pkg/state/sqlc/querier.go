@@ -10055,6 +10055,10 @@ type Querier interface {
 	// leave traffic and end their rollouts as aborted; a retained revision stays
 	// live at 0%, as in RetireLiveDeploymentSiblings.
 	ReleaseCanariesForVerification(ctx context.Context, db DBTX, arg ReleaseCanariesForVerificationParams) (int64, error)
+	// The errors a release raised that the release before it did not, with the
+	// newest occurrence's stack. Payloads can be large, so only the keys the
+	// caller reads leave the database.
+	ReleaseCauseIssues(ctx context.Context, db DBTX, arg ReleaseCauseIssuesParams) ([]ReleaseCauseIssuesRow, error)
 	ReleaseCloneCheckpointConfiguration(ctx context.Context, db DBTX, arg ReleaseCloneCheckpointConfigurationParams) (int64, error)
 	ReleaseCloneCheckpointObjectFence(ctx context.Context, db DBTX, arg ReleaseCloneCheckpointObjectFenceParams) (int64, error)
 	ReleaseCloneCheckpointPostgresFence(ctx context.Context, db DBTX, arg ReleaseCloneCheckpointPostgresFenceParams) (int64, error)

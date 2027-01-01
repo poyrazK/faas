@@ -143,6 +143,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 188 | Old browser tab protection: open pages keep the files, and Next.js calls, of the release they loaded | `old-browser-tabs`, `gregale app update --old-tab-protection`, `pkg/gateway/old_tabs.go` | `old-tab-protection` preview | — | preview |
 | 187 | Release report: releases, failed releases and time to recover | `release-report`, `gregale release report`, `/v1/release-report` | `release-report` preview | — | preview |
 | 192 | Visual checks: pictures of pages in each release next to the one before it, and an optional hold | `visual-checks`, `gregale release visual`, `gregale release visual-check`, `/v1/deployments/{id}/visual-check` | `visual-checks` preview | — | preview |
+| 194 | Release cause: the change that likely broke a release, with its evidence, and a draft revert on request | `release-cause`, `gregale release cause`, `/v1/deployments/{id}/release-cause` | `release-cause` preview | — | preview |
 | 26 | Deployment aliases | `deployment-aliases`, `gregale alias` | **MISSING** | — | beta |
 | 27 | Pull-request previews | `previews` | `pr-previews` ga | — | GA |
 | 28 | Release gates on customer signals | `release-gates` | `release-gates` beta | — | beta |

@@ -23,6 +23,7 @@ func TestAgentWorkflowDiscoveryRanking(t *testing.T) {
 		{"why is GET /catalog slow?", "gregale_get_scoped_incident_bundle"},
 		{"did the fix work after rollback?", "gregale_verify_incident_recovery"},
 		{"compare releases", releaseDiffTool},
+		{"which pull request broke the release?", releaseCauseTool},
 		{"is my image ready to deploy?", "gregale_preflight"},
 		{"follow rollout progress", "gregale_watch_rollout"},
 		{"show PostgreSQL tables and columns", "gregale_get_postgres_schema"},

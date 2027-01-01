@@ -47173,6 +47173,60 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/deployments/{id}/release-cause:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    get:
+      tags: [deployments]
+      operationId: getReleaseCause
+      summary: Find the change that broke a release.
+      description: "Compares the errors and routes that got worse since the release before it with the files each pull request or commit changed. The status is likely only when the evidence singles out one change. Commits need the project's GitHub repository to be connected; otherwise the status is unavailable and note says why."
+      responses:
+        '200':
+          description: The failures and the suspected changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseCause' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/deployments/{id}/release-cause/revert:
+    parameters:
+      - $ref: '#/components/parameters/Id32'
+    post:
+      tags: [deployments]
+      operationId: openReleaseRevert
+      summary: Open a draft pull request that undoes one change of a release.
+      description: "Puts the files the change touched back to their earlier versions, on a new branch from the project's production branch. Refused when later commits changed the same files. Nothing is merged. Asking again returns the same pull request."
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenReleaseRevertRequest' }
+      responses:
+        '200':
+          description: The draft pull request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseRevert' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The change cannot be undone by itself, or GitHub refused.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502':
+          description: GitHub could not be reached.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   /v1/deployments/{id}/release-notes:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -167529,6 +167583,86 @@ components:
         title: { type: string }
         author: { type: string }
         url: { type: string, format: uri }
+    ReleaseCause:
+      description: "What went wrong in a release and which of its changes likely caused it."
+      type: object
+      required: [app, deployment_id, status, summary, rolled_back, failures, suspects, changes_checked, total_changes]
+      properties:
+        app: { type: string }
+        deployment_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 0 }
+        baseline_id: { type: string, format: uuid }
+        baseline_revision: { type: integer, minimum: 0 }
+        status: { type: string, enum: [likely, unclear, no_failure, no_code_change, first_release, unavailable] }
+        summary: { type: string }
+        rolled_back: { type: boolean, description: "Traffic left this release for an earlier one." }
+        rolled_back_at: { type: string, format: date-time }
+        reason: { type: string, description: "Why it was rolled back, as the rollout recorded it." }
+        failures:
+          type: array
+          items: { $ref: '#/components/schemas/ReleaseCauseFailure' }
+        suspects:
+          type: array
+          description: "The changes with evidence against them, the likeliest first."
+          items: { $ref: '#/components/schemas/ReleaseCauseSuspect' }
+        changes_checked: { type: integer, minimum: 0, description: "The changes whose files were compared with the failures." }
+        total_changes: { type: integer, minimum: 0 }
+        other_changes: { type: string, description: "The settings that changed with the code." }
+        note: { type: string }
+    ReleaseCauseFailure:
+      description: "An error the release before did not raise, or a route that got worse."
+      type: object
+      required: [kind, title]
+      properties:
+        kind: { type: string, enum: [error, failing_route, slow_route] }
+        title: { type: string }
+        issue_id: { type: string, format: uuid }
+        events: { type: integer, format: int64, minimum: 0 }
+        file: { type: string }
+        line: { type: integer, minimum: 0 }
+        route: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        server_errors: { type: integer, format: int64, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        baseline_p95_ms: { type: integer, minimum: 0 }
+    ReleaseCauseSuspect:
+      description: "A pull request, or a commit that names none."
+      type: object
+      required: [commit_sha, title, url, confidence, evidence]
+      properties:
+        commit_sha: { type: string }
+        pull_request: { type: integer, minimum: 1 }
+        title: { type: string }
+        author: { type: string }
+        url: { type: string, format: uri }
+        confidence: { type: string, enum: [high, medium, low] }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/ReleaseCauseEvidence' }
+    ReleaseCauseEvidence:
+      description: "One reason to suspect a change."
+      type: object
+      required: [kind, detail]
+      properties:
+        kind: { type: string, enum: [error_line, error_file, route_file, only_change] }
+        detail: { type: string }
+        file: { type: string }
+        line: { type: integer, minimum: 1 }
+    OpenReleaseRevertRequest:
+      type: object
+      required: [commit_sha]
+      properties:
+        commit_sha: { type: string, pattern: '^[0-9a-f]{40}$', description: "A change the release brought, as release-cause names it." }
+    ReleaseRevert:
+      description: "The draft pull request that undoes a change."
+      type: object
+      required: [commit_sha, pull_request, url, branch, base_branch]
+      properties:
+        commit_sha: { type: string }
+        pull_request: { type: integer, format: int64, minimum: 1 }
+        url: { type: string, format: uri }
+        branch: { type: string }
+        base_branch: { type: string }
     ReleaseNotesSummary:
       description: "A short text an AI model wrote from the commit subjects."
       type: object

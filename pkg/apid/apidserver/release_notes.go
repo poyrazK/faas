@@ -95,7 +95,7 @@ func (s *server) releaseNotes(ctx context.Context, acct state.Account, pair rele
 	if err := s.fillReleaseCommits(ctx, acct, pair, repository, installation, &notes); err != nil {
 		notes.CommitsNote = releasenotes.GitHubUnavailable
 		if errors.Is(err, githubd.ErrCommitsNotFound) {
-			notes.CommitsNote = "GitHub no longer has one of these commits, or the Gregale GitHub App cannot read the repository"
+			notes.CommitsNote = releasenotes.CommitsGone
 		} else {
 			logCustomerFailure(s.log, "read release commits", err)
 		}

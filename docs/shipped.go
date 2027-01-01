@@ -344,6 +344,7 @@ import "embed"
 //go:embed realtime.md
 //go:embed redis.md
 //go:embed registry-credentials.md
+//go:embed release-cause.md
 //go:embed release-command-failures.md
 //go:embed release-controls.md
 //go:embed release-notes.md
@@ -804,6 +805,7 @@ var Shipped = []ShippedPage{
 	{Slug: "realtime", File: "realtime.md"},
 	{Slug: "redis", File: "redis.md"},
 	{Slug: "registry-credentials", File: "registry-credentials.md"},
+	{Slug: "release-cause", File: "release-cause.md"},
 	{Slug: "release-command-failures", File: "release-command-failures.md"},
 	{Slug: "release-controls", File: "release-controls.md"},
 	{Slug: "release-notes", File: "release-notes.md"},

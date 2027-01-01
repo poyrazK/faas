@@ -3685,6 +3685,7 @@ var cliCommands = []cliCommand{
 			{Path: []string{"advance"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"summary"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"notes"}, Position: 1, Role: cliCompletionDeploymentID},
+			{Path: []string{"cause"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"migrations"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"timeline"}, Position: 1, Role: cliCompletionDeploymentID},
 			{Path: []string{"event-check", "start"}, Position: 1, Role: cliCompletionDeploymentID},
@@ -3810,6 +3811,11 @@ var cliCommands = []cliCommand{
 				{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels that get the notes"},
 				{Name: "off", Bool: true, Short: "stop sending the notes"},
 				{Name: "webhooks", Bool: true, Short: "send the notes only to webhooks that name release.notes.ready"},
+			}},
+			{Name: "cause", Short: "Show which change broke a release, and open a draft revert", Notes: []string{"Compares new errors, failing routes and slower routes with the files each pull request or commit changed.", "--open-revert opens a draft pull request on GitHub. It never merges, and refuses when later commits changed the same files."}, Examples: []string{"gregale release cause v42 --app my-api", "gregale release cause v42 --app my-api --open-revert"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "open-revert", Bool: true, Short: "open a draft pull request that undoes the likely change"},
+				{Name: "commit", Value: "SHA", Short: "with --open-revert, the change to undo instead of the likely one"},
 			}},
 			{Name: "migrations", Short: "Show what a release's new SQL migrations can break or lock", Notes: []string{"Source deploys with a release command are checked. Migrations are the .sql files in migrations, migration, migrate and drizzle directories."}, Examples: []string{"gregale release migrations v42 --app my-api", "gregale release migrations v42 --app my-api --check"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},

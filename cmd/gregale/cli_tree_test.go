@@ -126,6 +126,9 @@ var cliTreeReadNouns = []string{
 	// `release migrations` shows what a release's SQL migrations can break
 	// (ADR-20261227090000).
 	"migrations",
+	// `release cause` shows which change broke a release
+	// (ADR-20270101150000).
+	"cause",
 }
 
 // Rule 6: hyphens only inside these compound words.

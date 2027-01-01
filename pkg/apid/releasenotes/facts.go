@@ -17,6 +17,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/githubd"
 )
 
+// CommitsGone says why GitHub has no comparison for two commits.
+const CommitsGone = "GitHub no longer has one of these commits, or the Gregale GitHub App cannot read the repository"
+
 var (
 	squashSubject = regexp.MustCompile(`^(.*\S)\s+\(#([1-9][0-9]{0,8})\)$`)
 	mergeSubject  = regexp.MustCompile(`^Merge pull request #([1-9][0-9]{0,8}) from \S+$`)
@@ -27,7 +30,7 @@ func Fill(notes *api.ReleaseNotes, repository string, added githubd.CommitCompar
 	notes.CommitsKnown, notes.TotalCommits = true, max(added.Total, len(added.Commits))
 	seen := map[int]bool{}
 	for _, c := range slices.Backward(newest(added.Commits)) {
-		commit, pull := describe(repository, c)
+		commit, pull := Describe(repository, c)
 		notes.Commits = append(notes.Commits, commit)
 		if commit.Author != "" && !slices.Contains(notes.Authors, commit.Author) {
 			notes.Authors = append(notes.Authors, commit.Author)
@@ -39,7 +42,7 @@ func Fill(notes *api.ReleaseNotes, repository string, added githubd.CommitCompar
 	}
 	slices.SortFunc(notes.Authors, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	for _, c := range slices.Backward(newest(removed)) {
-		commit, _ := describe(repository, c)
+		commit, _ := Describe(repository, c)
 		notes.RemovedCommits = append(notes.RemovedCommits, commit)
 	}
 }
@@ -49,7 +52,9 @@ func newest(commits []githubd.ComparedCommit) []githubd.ComparedCommit {
 	return commits[max(0, len(commits)-api.ReleaseNotesMaxCommits):]
 }
 
-func describe(repository string, c githubd.ComparedCommit) (api.ReleaseNotesCommit, api.ReleaseNotesPullRequest) {
+// Describe names a commit and the pull request its message says it merged; the
+// number is zero without one.
+func Describe(repository string, c githubd.ComparedCommit) (api.ReleaseNotesCommit, api.ReleaseNotesPullRequest) {
 	base := "https://github.com/" + repository
 	first, rest, _ := strings.Cut(c.Message, "\n")
 	commit := api.ReleaseNotesCommit{SHA: c.SHA, Subject: line(first), Author: line(c.Author), URL: base + "/commit/" + c.SHA}

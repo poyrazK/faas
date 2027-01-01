@@ -1863,6 +1863,17 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("object", "release_evidence", "release_action")
 		add("object", "failure_evidence", "build_logs", "next")
 		add("string", "build_logs_status")
+	case name == releaseCauseTool:
+		required = []string{"app", "deployment_id", "status", "summary", "rolled_back", "failures", "suspects", "changes_checked", "total_changes"}
+		add("string", "app", "deployment_id", "baseline_id", "status", "summary", "rolled_back_at", "reason", "other_changes", "note")
+		add("integer", "revision", "baseline_revision", "changes_checked", "total_changes")
+		add("boolean", "rolled_back")
+		props["failures"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"kind", "title"}}}
+		props["suspects"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"commit_sha", "title", "url", "confidence", "evidence"}}}
+	case name == openReleaseRevertTool:
+		required = []string{"commit_sha", "pull_request", "url", "branch", "base_branch"}
+		add("string", "commit_sha", "url", "branch", "base_branch")
+		add("integer", "pull_request")
 	case name == releaseDiffTool:
 		required = []string{"app", "scope", "deployment_id", "against", "summary", "config", "dependencies", "runtime", "details_truncated"}
 		add("string", "app", "scope", "deployment_id", "against", "summary", "package_name")
@@ -1935,7 +1946,7 @@ func postgresMigrationTrafficToolSchema() map[string]any {
 }
 
 func toolIdempotent(name string, readOnly bool) bool {
-	if name == applyDeploymentCheckRetryTool || name == applyDeploymentRebuildTool || name == publishRepairDraftTool {
+	if name == applyDeploymentCheckRetryTool || name == applyDeploymentRebuildTool || name == publishRepairDraftTool || name == openReleaseRevertTool {
 		return true
 	}
 	if name == revalidateRepairPatchTool {
