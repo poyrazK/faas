@@ -54,6 +54,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS` | agentd | `dropin` |  |  | `` | ADR-20261215080439 amendment 5: 1 runs a wait between a desktop run turn's grouped actions as a step of their desktop_steps action instead of ending the group; agentd_service 50-faas-agentd.conf sets it from faas_sandbox_desktop_run_wait_steps while FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS is on, once every agent-run node's vmmd knows the step |
 | `FAAS_AGENTD_SANDBOX_VOLUME_CHUNK_GC` | agentd | `dropin` |  |  | `` | ADR-20261227150000 §3: 1 deletes the stored sandbox volume chunks no backup has named for a day, account by account; agentd_service 50-faas-agentd.conf sets it from faas_agentd_sandbox_volume_chunk_gc |
 | `FAAS_AGENTD_SANDBOX_WORKSPACES` | agentd | `dropin` |  |  | `` | ADR-20261027090013 step 7 persisted workspaces: 1, with FAAS_AGENTD_SANDBOXES=1, grants workspace:persist reservations and sweeps the archives from the artifact store (FAAS_STORAGE_*) under agents/workspaces/; unset refuses persists |
+| `FAAS_AGENTD_SAVE_SINCE_CHECKOUT` | agentd | `dropin` |  |  | `` | ADR-20261224211500 amendment 3: 1, with FAAS_AGENTD_RUN_WORKSPACES=1, has a run that started from a commit keep only what changed since; turn on only after every node's schedd, vmmd and agent guest run a release that knows checkout_bytes, or runs that go on from such files fail there; unset keeps everything, and files kept while it was 1 can still be continued |
 | `FAAS_AGENTD_SCHEDD_TARGET` | agentd | `dropin` |  | unix:///run/faas/schedd.sock | `` | ADR-20261027090014 agentd: schedd gRPC target; tcp:// targets need the FAAS_AGENTD_SCHEDD_TLS_* client certificate |
 | `FAAS_AGENTD_SCHEDD_TLS_CA_PATH` | agentd | `dropin` |  |  | `` | ADR-20261027090014 agentd: CA that verifies schedd; used with FAAS_AGENTD_SCHEDD_TLS_CERT_PATH |
 | `FAAS_AGENTD_SCHEDD_TLS_CERT_PATH` | agentd | `dropin` |  |  | `` | ADR-20261027090014 agentd: client certificate for schedd over tcp://; unset dials without TLS (unix sockets) |
@@ -1485,7 +1486,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_VMMD_TARGET_URL` | vmmd | `dropin` |  |  | `` |  |
 | `FAAS_VMMD_TCP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
 | `FAAS_VMMD_UDP_BRIDGE_PATH` | shared | `default` |  |  | `` |  |
-| `FAAS_VMMD_VOLUME_READ_CACHE_GB` | vmmd | `dropin` |  | 200 | `` | ADR-20261228093500 §3: disk the named volume versions this node's apps read may take, in GB; a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb |
+| `FAAS_VMMD_VOLUME_READ_CACHE_GB` | vmmd | `dropin` |  | 40 | `` | ADR-20261228093500 §3: disk the named volume versions this node's apps and jobs read may take, in GB, within sandbox_volume_node_budget_gb (ADR-20270101200000); a tenth of the disk always stays free; 0 boots no app with volumes; ansible vmmd_volume_read_cache_gb |
 | `FAAS_VMM_SOCK` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CA_PATH` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_VMM_TLS_CERT_PATH` | imaged | `dropin` |  |  | `` |  |

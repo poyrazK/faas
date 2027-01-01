@@ -1668,6 +1668,44 @@ def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
 
 
 @dataclass
+class Sending:
+    """What syncs pushed since the last one known to have ended well, kept in
+    the record from before each push starts. A push whose answer is lost may
+    still have been applied, or be applied later; without this the next sync
+    would take its own files for changes made in the sandbox."""
+
+    #: A path may be here more than once, with each version sent.
+    puts: List[Entry] = field(default_factory=list)
+    deletes: List[str] = field(default_factory=list)
+    #: The empty directories made or removed.
+    dirs: List[str] = field(default_factory=list)
+
+    def plus(self, plan: SyncPlan, dirs: Iterable[str]) -> "Sending":
+        """This and what a sync is about to push."""
+        puts = {(e.path, version(e)): e for e in self.puts}
+        for op in plan.push:
+            if op.entry is not None:
+                puts.setdefault((op.path, version(op.entry)), op.entry)
+        deletes = {*self.deletes, *(op.path for op in plan.push if op.entry is None)}
+        return Sending(list(puts.values()), sorted(deletes), sorted({*self.dirs, *dirs}))
+
+    def landed(self, base: Index, base_dirs: List[str], remote: Index, remote_dirs: Optional[Dirs]) -> List[str]:
+        """Puts into base what the sandbox holds of it; what did not arrive,
+        or changed there afterwards, keeps its old base. Answers base_dirs
+        with its directories as the sandbox has them now; remote_dirs is None
+        when it lists none."""
+        for e in self.puts:
+            if e.path in remote and version(remote[e.path]) == version(e):
+                base[e.path] = e
+        for p in self.deletes:
+            if p not in remote:
+                base.pop(p, None)
+        if remote_dirs is None:
+            return base_dirs
+        return sorted({d for d in base_dirs if d not in self.dirs} | {d for d in self.dirs if d in remote_dirs})
+
+
+@dataclass
 class Agreed:
     """The record of a sync."""
 
@@ -1676,6 +1714,17 @@ class Agreed:
     git_head: Optional[str] = None
     #: When it was saved, in Unix milliseconds.
     synced_at: int = 0
+    #: What was pushed since the last sync known to have ended well.
+    sending: Sending = field(default_factory=Sending)
+    #: Names the record whose kept contents (Bases) this one's entries still
+    #: need: the session's source, until a sync ended well and kept its own.
+    bases_from: Optional[str] = None
+
+
+def record_name(file: Optional[str]) -> Optional[str]:
+    """The name of the record at file, for another to say it needs the
+    contents beside it; None for none."""
+    return os.path.basename(file).removesuffix(".json") if file else None
 
 
 def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agreed]:
@@ -1686,12 +1735,24 @@ def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Optional[Agre
         if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
             return None
         entries = new_index(Entry.from_json(e) for e in b.get("entries") or [])
-        return Agreed(entries, list(b.get("dirs") or []), b.get("git_head") or None, int(b.get("synced_at_ms") or 0))
+        s = b.get("sending") or {}
+        sending = Sending([Entry.from_json(e) for e in s.get("puts") or []], list(s.get("deletes") or []), list(s.get("dirs") or []))
+        return Agreed(entries, list(b.get("dirs") or []), b.get("git_head") or None, int(b.get("synced_at_ms") or 0), sending, record_name(b.get("bases_from")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], dirs: List[str], git_head: Optional[str]) -> None:
+def save_base(
+    file: str,
+    sandbox_id: str,
+    local: str,
+    rel: str,
+    entries: List[Entry],
+    dirs: List[str],
+    git_head: Optional[str],
+    sending: Optional[Sending] = None,
+    bases_from: Optional[str] = None,
+) -> None:
     """Saves the pair's record. local_id, by which the CLI knows a directory
     that was moved, is kept from the one before."""
     d = os.path.dirname(file)
@@ -1701,6 +1762,10 @@ def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[En
         body["dirs"] = dirs
     if git_head:
         body["git_head"] = git_head
+    if sending is not None:
+        body["sending"] = {"puts": [e.to_json() for e in sending.puts], "deletes": sending.deletes, "dirs": sending.dirs}
+    if bases_from:
+        body["bases_from"] = bases_from
     try:
         with open(file, "rb") as old:
             local_id = json.loads(old.read()).get("local_id")

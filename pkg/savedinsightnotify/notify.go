@@ -48,8 +48,11 @@ type Runner struct {
 	// Released reports whether the saved insight's account still has saved
 	// insights and product analytics; nil releases every account.
 	Released func(ctx context.Context, si state.SavedInsight) bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	// DeployComparisons reports whether the release monitor also checks
+	// ordinary deploys for the insight's project; nil always checks them.
+	DeployComparisons func(ctx context.Context, si state.SavedInsight) bool
+	Log               *slog.Logger
+	Now               func() time.Time
 	// Outcome counts each run by outcome (ok, failed, not_released).
 	Outcome func(outcome string)
 }
@@ -322,6 +325,16 @@ func (r *Runner) savedValue(ctx context.Context, si state.SavedInsight, now time
 	defer cancel()
 	res, err := insights.RunSaved(ctx, r.Store, si, api.Plan(si.Plan).AnalyticsRetentionDays(), now)
 	return res.Value, err
+}
+
+// advancedRetentionDays is the plan's analytics retention for work only paid
+// plans have (release monitors, recovery and follow-ups); 0 stops it after a
+// downgrade to Free (ADR-20261210122852 am. 5).
+func advancedRetentionDays(plan string) int {
+	if p := api.Plan(plan); p.AdvancedAnalyticsAllowed() {
+		return p.AnalyticsRetentionDays()
+	}
+	return 0
 }
 
 // earliest returns the earlier of two optional times.

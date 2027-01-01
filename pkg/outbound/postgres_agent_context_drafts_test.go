@@ -100,4 +100,56 @@ func TestPostgresAgentContextDraftClaim(t *testing.T) {
 	if again, _ := contexts.Proposal(ctx, account.ID, "frontend", p.ID); again.Status != api.AgentContextProposalReady {
 		t.Fatalf("late finish changed the proposal: %+v", again)
 	}
+
+	// A request for fixes: outboundd claims it once with its evidence and
+	// files, and apid proposes what it answers (amendment 15).
+	res, err := contexts.Resolve(ctx, account.ID, "frontend", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := contexts.RecordRead(ctx, account.ID, "task-1", agentcontexts.ReadEvent{Kind: api.AgentContextEventInject, Resolution: res, Package: "frontend", Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := contexts.SetOutcome(ctx, account.ID, "task-1", api.AgentContextOutcomeRequest{Result: "failure", Note: "used alert()"}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func() string {
+		t.Helper()
+		out, err := contexts.Suggest(ctx, account.ID, "frontend", api.AgentContextSuggestionRequest{Integration: offer.ID, Model: "gpt-4o"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.ID
+	}
+	first := ask()
+	suggest, ok, err := backend.ClaimAgentContextSuggestion(ctx)
+	if err != nil || !ok || suggest.ID != first || suggest.AccountID != account.ID || suggest.IntegrationID != offer.ID || suggest.MaxFixes != 3 ||
+		len(suggest.Files) != 2 || len(suggest.Evidence.Failures) != 1 || suggest.Evidence.Failures[0].Reason != "used alert()" {
+		t.Fatalf("claimed request = %+v, %t, %v", suggest, ok, err)
+	}
+	if _, ok, err := backend.ClaimAgentContextSuggestion(ctx); ok || err != nil {
+		t.Fatalf("second claim: ok=%t err=%v", ok, err)
+	}
+	if err := backend.FinishAgentContextSuggestion(ctx, first, []agentcontext.SuggestedFix{{Correction: "Never use alert().", Runs: []string{"task-1"}, Topics: []string{}}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := contexts.MaterializeSuggestions(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := contexts.Suggestion(ctx, account.ID, "frontend", first); err != nil || out.State != api.AgentContextSuggestionDone || len(out.Fixes) != 1 {
+		t.Fatalf("answered request = %+v, %v", out, err)
+	}
+	if err := backend.FinishAgentContextSuggestion(ctx, ask(), nil, "agent_context_draft_call_failed"); err != nil {
+		t.Fatal(err)
+	}
+	expired := ask() // The failed one no longer blocks the package.
+	if _, err := pool.Exec(ctx, `UPDATE agent_context_suggestions SET created_at = now() - interval '1 hour' WHERE id = $1`, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := backend.ClaimAgentContextSuggestion(ctx); ok || err != nil {
+		t.Fatalf("claimed an expired request: %t, %v", ok, err)
+	}
+	if out, err := contexts.Suggestion(ctx, account.ID, "frontend", expired); err != nil || out.State != api.AgentContextSuggestionFailed || out.ErrorCode != "agent_context_suggest_expired" || out.EndedAt == nil {
+		t.Fatalf("expired request = %+v, %v", out, err)
+	}
 }

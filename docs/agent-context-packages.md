@@ -291,6 +291,31 @@ recorded when the run ends: a run that succeeded is a `success`, a cancelled
 one is `abandoned`, and any other end is a `failure`. An outcome you record
 yourself wins.
 
+## See which files help
+
+```sh
+gregale agent package usage shop
+gregale agent package usage shop --version 3 --days 7
+```
+
+For each file of the version you see how many runs had it, how many got it
+injected or read it, the tokens it added to calls, and how often runs
+succeeded with it and without it. Below that are the topics your agents asked
+about and nobody answered. After 20 runs the report also points out:
+
+- files that no run used. Remove them, or give them a title that says when
+  they matter. For a file in `rules/`, check its `paths` and `words`;
+- files that most runs read themselves. Pin them to save the extra step;
+- large files that are sent with every call. Shorten them, or move the
+  details to a file that is not pinned.
+
+A rule for some tasks counts only in the runs it was added to.
+
+Success rates count only runs that reported an outcome. A lower rate with a
+file does not prove that the file is bad: agents may open it only for hard
+tasks. Files read from a `/context` drive are not counted, so they can show as
+unused.
+
 ## Improve it
 
 ```sh
@@ -309,6 +334,31 @@ draft version, never a live one:
 gregale agent package proposals create shop --run task-42 --correction 'Never use alert(); use Dialog.'
 gregale agent package proposals submit shop <proposal id>
 ```
+
+### Let a model suggest corrections
+
+```sh
+gregale agent package suggest shop --integration <integration-id> --model <model>
+```
+
+The model reads the package's files, the notes of failed runs of the live
+version and the questions nobody answered. It suggests up to three
+corrections. You see what it reads and the highest cost first, and it starts
+only when you say yes. The calls run on your own
+[AI integration](ai-gateway.md) and count in its spending and limits.
+
+Each suggestion is a proposal like one you write yourself, and it is tested on
+past calls when it changes a file that is sent with calls. Nothing goes live
+until you promote it.
+
+- Give failed runs a reason, or the model has nothing to learn from:
+  `gregale agent context outcome set ticket-142 failure --note 'used alert()'`.
+- The test needs captured calls. Turn on content capture for the integration
+  your agents call.
+- After you accept one suggestion, the others are based on an old version. Draft
+  one again with `gregale agent package proposals redraft shop <proposal id>`.
+
+### Send a proposal to your repository
 
 If the package follows a branch, `submit` puts the change into your
 repository's own files and opens a pull request to that branch. Review and

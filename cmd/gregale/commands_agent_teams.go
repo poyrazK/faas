@@ -83,14 +83,14 @@ func agentTeamList(app string) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "TEAM\tVERSION\tAGENTS\tTASKS\tTRIGGERS\tBUDGET")
+	_, _ = fmt.Fprintln(tw, "TEAM\tVERSION\tAGENTS\tTASKS\tTRIGGERS\tDELIVERS\tBUDGET")
 	for _, t := range out.Items {
 		names := make([]string, 0, len(t.Definition.Members))
 		for _, m := range t.Definition.Members {
 			names = append(names, m.Agent)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%d\t%s\t%s\n", t.Name, t.Version, strings.Join(names, ", "), len(t.Definition.Tasks),
-			teamTriggerList(teamTriggerKinds(t.Definition)), centsUSD(t.Definition.BudgetCents))
+		_, _ = fmt.Fprintf(tw, "%s\tv%d\t%s\t%d\t%s\t%s\t%s\n", t.Name, t.Version, strings.Join(names, ", "), len(t.Definition.Tasks),
+			listOrNone(teamTriggerKinds(t.Definition)), listOrNone(teamDeliveryTypes(t.Definition)), centsUSD(t.Definition.BudgetCents))
 	}
 	_ = tw.Flush()
 	return 0
@@ -105,7 +105,16 @@ func teamTriggerKinds(def api.AgentTeamDefinition) []string {
 	return out
 }
 
-func teamTriggerList(kinds []string) string {
+// teamDeliveryTypes lists where a team sends its result.
+func teamDeliveryTypes(def api.AgentTeamDefinition) []string {
+	var out []string
+	for _, d := range def.Deliver {
+		out = append(out, d.Type)
+	}
+	return out
+}
+
+func listOrNone(kinds []string) string {
 	if len(kinds) == 0 {
 		return "none"
 	}
@@ -144,6 +153,16 @@ func printMissionTeam(m api.AgentMission) {
 		if len(part.body) > 0 {
 			_, _ = fmt.Fprintf(osStdout, "  %s: %s\n", part.name, terminalSafe(terminalSafeLine(string(part.body), 2000)))
 		}
+	}
+	for _, d := range t.Deliveries {
+		line := d.Type + ": " + d.State
+		if d.URL != "" {
+			line += " " + d.URL
+		}
+		if d.Outcome != nil {
+			line += " (" + d.Outcome.Code + ") " + d.Outcome.Message
+		}
+		_, _ = fmt.Fprintf(osStdout, "  Delivery %s\n", terminalSafe(terminalSafeLine(strings.TrimSpace(line), 2000)))
 	}
 }
 
