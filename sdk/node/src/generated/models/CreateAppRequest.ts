@@ -48,6 +48,10 @@ export type CreateAppRequest = {
    */
   sandbox_caller_environments?: Array<string>;
   /**
+   * Environments whose deployments accept private calls from the account's hosted agents that name this app. Omit or [] to accept none.
+   */
+  agent_caller_environments?: Array<string>;
+  /**
    * Environments whose deployments accept private calls from platform tenants' sandbox sessions that name this app. Omit or [] to accept none.
    */
   tenant_sandbox_caller_environments?: Array<string>;

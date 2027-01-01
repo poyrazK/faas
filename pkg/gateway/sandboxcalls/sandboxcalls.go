@@ -1,8 +1,9 @@
 // Package sandboxcalls serves a sandbox session's private connections
 // (ADR-20261223130000 §3): HTTP to an internal app the session and the app
 // agreed on, and TCP to another session of its group or to a service behind a
-// connector (ADR-20261226073706). vmmd attests the
-// session on every connection; this package checks its access against the
+// connector (ADR-20261226073706). A hosted agent run's connections come the
+// same way (runs.go). vmmd attests the
+// session or run on every connection; this package checks its access against the
 // database for every connection and every HTTP request.
 package sandboxcalls
 
@@ -37,8 +38,8 @@ const (
 
 // Errors an App lookup returns for a call the app does not take.
 var (
-	// ErrAppRefuses: the app does not list the environment in
-	// sandbox_caller_environments.
+	// ErrAppRefuses: the app does not list the environment in the setting for
+	// this kind of caller, such as sandbox_caller_environments.
 	ErrAppRefuses = errors.New("app does not accept sandbox calls")
 	// ErrAppUnavailable: the app is gone, held, in maintenance or has no
 	// deployment in the environment.
@@ -46,8 +47,9 @@ var (
 )
 
 // AppQuery is a session's call to an app: the session's account and platform
-// tenant, and the environment it calls.
-type AppQuery struct{ AppID, SandboxID, AccountID, TenantID, Environment string }
+// tenant, and the environment it calls. AgentRunID is there instead of
+// SandboxID for a hosted agent run.
+type AppQuery struct{ AppID, SandboxID, AgentRunID, AccountID, TenantID, Environment string }
 
 // AppCall is one admitted HTTP call's target.
 type AppCall struct {
@@ -58,6 +60,8 @@ type AppCall struct {
 	AppAccountID string
 	// tenantID is the calling session's platform tenant.
 	tenantID string
+	// agentName is the calling run's agent.
+	agentName string
 }
 
 // Server serves the sandbox socket.
@@ -78,6 +82,14 @@ type Server struct {
 	// Bucket answers a request of a session's bucket mounts
 	// (ADR-20261231182920 §3). Nil when they are not served.
 	Bucket func(w http.ResponseWriter, r *http.Request, h sandboxprivate.Header)
+	// Runs is the access of hosted agent runs, and RunService carries conn to
+	// a connector's service for one whose access was checked. Nil when runs
+	// have no private access.
+	Runs       RunStore
+	RunService func(ctx context.Context, conn net.Conn, d agentstore.RunPrivateDial) error
+	// Recheck is how often an open connection of a run is checked again; zero
+	// is api.AgentPrivateRecheckSec.
+	Recheck time.Duration
 	// PeerUID reads the connecting process's uid; AllowedUID is vmmd's.
 	PeerUID    func(net.Conn) (int, error)
 	AllowedUID int
@@ -132,7 +144,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		opening.Go(func() {
 			h, name, ok := s.open(conn)
 			switch {
-			case !ok:
+			case !ok, h.AgentRunID != "" && name.Peer != "": // a run is in no group
 				_ = conn.Close()
 			case name.Peer != "":
 				peers.Go(func() {
@@ -142,6 +154,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			case name.Service != "":
 				peers.Go(func() {
 					defer func() { _ = conn.Close() }()
+					if h.AgentRunID != "" {
+						s.serveRunService(ctx, conn, h, name)
+						return
+					}
 					s.serveService(ctx, conn, h, name)
 				})
 			default:
@@ -259,18 +275,35 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "the calling sandbox is unknown")
 		return
 	}
-	if wait, ok := s.requests.allow(h.SandboxID, time.Now()); !ok {
+	admit, refused, caller := s.admitApp, refuse, "a sandbox"
+	if h.AgentRunID != "" {
+		admit, refused, caller = s.admitRunApp, refuseRun, "an agent run"
+	}
+	if wait, ok := s.requests.allow(h.SandboxID+h.AgentRunID, time.Now()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
-		refuse(w, http.StatusTooManyRequests, fmt.Sprintf("a sandbox may send its apps %d requests a second", api.SandboxPrivateRequestsPerSecond))
+		refused(w, http.StatusTooManyRequests, fmt.Sprintf("%s may send its apps %d requests a second", caller, api.SandboxPrivateRequestsPerSecond))
 		return
 	}
-	call, ok := s.admitApp(w, r, h, name)
+	call, ok := admit(w, r, h, name)
 	if !ok {
 		return
 	}
 	stripCallerHeaders(r.Header)
-	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)
+	if h.AgentRunID != "" {
+		watched, done := s.watchedRequest(r, h, name)
+		defer done()
+		r = watched
+	}
+	s.Call(w, r, gateway.SandboxServiceCaller{SandboxID: h.SandboxID, AgentRunID: h.AgentRunID, AgentName: call.agentName, AccountID: h.AccountID,
+		TenantID: call.tenantID, AppAccountID: call.AppAccountID}, call)
 }
+
+// The app settings that accept callers.
+const (
+	sandboxCallersSetting       = "sandbox_caller_environments"
+	tenantSandboxCallersSetting = "tenant_sandbox_caller_environments"
+	agentCallersSetting         = "agent_caller_environments"
+)
 
 // admitApp checks both sides' access for one request, or answers the refusal.
 func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxprivate.Header, name sandboxproto.PrivateName) (AppCall, bool) {
@@ -296,29 +329,38 @@ func (s *Server) admitApp(w http.ResponseWriter, r *http.Request, h sandboxpriva
 		return AppCall{}, false
 	}
 	call, err := s.App(lookup, AppQuery{AppID: target.AppID, SandboxID: h.SandboxID, AccountID: h.AccountID, TenantID: target.TenantID, Environment: name.Environment})
-	var problem *api.Problem
-	switch {
-	case errors.Is(err, ErrAppRefuses):
-		environment := api.SandboxPrivateEnvironmentName(name.Environment)
-		setting := "sandbox_caller_environments"
+	if err != nil {
+		setting := sandboxCallersSetting
 		if target.TenantID != "" {
-			setting = "tenant_" + setting
+			setting = tenantSandboxCallersSetting
 		}
-		refuse(w, http.StatusForbidden, fmt.Sprintf("%s does not accept sandbox calls in %s; add it to the app's %s", name.App, environment, setting))
-		return AppCall{}, false
-	case errors.Is(err, ErrAppUnavailable):
-		refuse(w, http.StatusServiceUnavailable, h.Name+" has no deployment that can take calls")
-		return AppCall{}, false
-	case errors.As(err, &problem):
-		api.WriteProblem(w, problem)
-		return AppCall{}, false
-	case err != nil:
-		s.Log.Warn("sandbox private call: load app", "sandbox_id", h.SandboxID, "app", target.AppID, "err", err)
-		refuse(w, http.StatusServiceUnavailable, "the app could not be read; retry shortly")
+		s.refuseApp(w, h, name, setting, target.AppID, err)
 		return AppCall{}, false
 	}
 	call.tenantID = target.TenantID
 	return call, true
+}
+
+// refuseApp answers for a call the app's side does not take. setting is the
+// app's list of the environments that accept this kind of caller.
+func (s *Server) refuseApp(w http.ResponseWriter, h sandboxprivate.Header, name sandboxproto.PrivateName, setting, appID string, err error) {
+	answer, callers := refuse, "sandbox calls"
+	if h.AgentRunID != "" {
+		answer, callers = refuseRun, "calls of hosted agents"
+	}
+	var problem *api.Problem
+	switch {
+	case errors.Is(err, ErrAppRefuses):
+		answer(w, http.StatusForbidden, fmt.Sprintf("%s does not accept %s in %s; add it to the app's %s", name.App, callers,
+			api.SandboxPrivateEnvironmentName(name.Environment), setting))
+	case errors.Is(err, ErrAppUnavailable):
+		answer(w, http.StatusServiceUnavailable, h.Name+" has no deployment that can take calls")
+	case errors.As(err, &problem):
+		api.WriteProblem(w, problem)
+	default:
+		s.Log.Warn("sandbox private call: load app", "sandbox_id", h.SandboxID, "run_id", h.AgentRunID, "app", appID, "err", err)
+		answer(w, http.StatusServiceUnavailable, "the app could not be read; retry shortly")
+	}
 }
 
 // stripCallerHeaders removes every header that names a caller, a route or a

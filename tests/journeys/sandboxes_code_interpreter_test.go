@@ -63,6 +63,20 @@ func (j *sandboxJourney) runCode(t *testing.T, id, token string, body map[string
 	return out
 }
 
+// codeLanguages runs a cell of each language but Python, and one with its own
+// environment (ADR-20270101094500).
+func (j *sandboxJourney) codeLanguages(t *testing.T, id, token string) {
+	t.Helper()
+	j.runCode(t, id, token, map[string]any{"code": "let n: number = 41", "language": "typescript"})
+	if got := j.runCode(t, id, token, map[string]any{"code": "n + 1", "language": "javascript"}); got.value() != "42" {
+		t.Errorf("n + 1 in JavaScript = %+v, want 42", got)
+	}
+	got := j.runCode(t, id, token, map[string]any{"code": "echo $RUN_NAME", "language": "bash", "envs": map[string]string{"RUN_NAME": "journey"}})
+	if got.Error != nil || strings.TrimSpace(strings.Join(got.Logs.Stdout, "")) != "journey" {
+		t.Errorf("echo $RUN_NAME in Bash = %+v, want journey", got)
+	}
+}
+
 // codeInterpreter: a code-interpreter session keeps Python state between
 // runs, answers output, values, charts and errors, survives a run past its
 // timeout, and keeps contexts apart. Where the account's capability view
@@ -127,5 +141,6 @@ func (j *sandboxJourney) codeInterpreter(t *testing.T) {
 	if got := j.runCode(t, id, token, map[string]any{"code": "x", "context": second.ID}); got.Error == nil || got.Error.Name != "NameError" {
 		t.Errorf("x in a second context = %+v, want a NameError", got)
 	}
+	j.codeLanguages(t, id, token)
 	j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key)
 }

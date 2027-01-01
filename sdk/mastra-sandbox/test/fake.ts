@@ -1,10 +1,10 @@
 // A fake Gregale API for the provider's tests. With local set, a foreground
-// command runs on this machine (the guest helper and the shim's file calls
-// outside /workspace use plain shell and python3), so tests use absolute
-// paths in a temporary directory.
+// command runs on this machine (the guest helper uses python3) and the file
+// API reaches absolute paths here too, as it does in a session
+// (ADR-20270101094500), so tests use ones in a temporary directory.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { GregaleSandbox, type GregaleSandboxOptions } from '../src/index.js';
 
@@ -158,8 +158,15 @@ export class FakeGregale {
     if (method === 'GET' && sub === '/exec') {
       return json(200, { commands: [...this.background].map(([handle, c]) => ({ handle, argv: c.argv, running: !c.killed && c.polls <= c.running })) });
     }
-    if (sub === '/files' && this.workspace) {
-      const file = `${this.workspace}/${url.searchParams.get('path')}`;
+    const path = url.searchParams.get('path') ?? '';
+    const outside = this.local && path.startsWith('/');
+    if (sub === '/files:stat' && outside) {
+      const st = statSync(path, { throwIfNoEntry: false });
+      if (!st) return json(404, { code: 'sandbox_entry_not_found', detail: 'no such file' });
+      return json(200, { path, type: st.isDirectory() ? 'dir' : 'file', size: st.size, mode: st.mode & 0o777, mtime_unix_ms: Math.trunc(st.mtimeMs) });
+    }
+    if (sub === '/files' && (outside || this.workspace)) {
+      const file = outside ? path : `${this.workspace}/${path}`;
       if (method === 'PUT') {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, Buffer.from(await new Response(init.body).arrayBuffer()));

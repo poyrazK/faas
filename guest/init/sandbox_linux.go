@@ -42,7 +42,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Error("sandbox: workspace volume", "err", err)
 		return err
 	}
-	if err := prepareSandboxDirs(); err != nil {
+	vols, err := bootNamedVolumes()
+	if err != nil {
+		log.Error("sandbox: named volumes", "err", err)
+		return err
+	}
+	if err := prepareSandboxDirs(!volumesTakeE2BHome(vols)); err != nil {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
 	}
@@ -165,8 +170,8 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 }
 
 // prepareSandboxDirs makes the workspace and the user's home, both owned by
-// the session's user.
-func prepareSandboxDirs() error {
+// the session's user, and the link to the home at E2B's path when linkHome.
+func prepareSandboxDirs(linkHome bool) error {
 	for _, dir := range []string{sandboxWorkspace, sandboxHome} {
 		//nolint:forbidigo // fixed guest directories guest-init owns, not customer paths
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -177,7 +182,7 @@ func prepareSandboxDirs() error {
 			return err
 		}
 	}
-	return nil
+	return linkE2BHome(sandboxE2BHome, sandboxHome, linkHome)
 }
 
 // openSandboxPTY allocates a terminal owned by uid.

@@ -1793,9 +1793,10 @@ CREATE TABLE sandbox_mcp_grants (
 CREATE TABLE sandbox_connector_dials (
  ticket_sha256 bytea PRIMARY KEY,
  connector_id uuid NOT NULL,
- sandbox_id uuid NOT NULL,
+ sandbox_id uuid,
  service text NOT NULL,
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL,
+ agent_run_id uuid
 );
 
 CREATE TABLE sandbox_bucket_mounts (

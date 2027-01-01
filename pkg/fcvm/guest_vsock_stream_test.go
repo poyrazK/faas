@@ -145,8 +145,9 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 		want  []uint32
 		mcp   bool
 	}{
-		"app":     {Lease{}, append(slices.Clone(apps), leaseAddedLater), false},
-		"session": {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}, false},
+		"app":       {Lease{}, append(slices.Clone(apps), leaseAddedLater), false},
+		"agent run": {Lease{agentRun: true}, append(slices.Clone(apps), leaseAddedLater, sandboxproto.PrivateHostPort), false},
+		"session":   {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}, false},
 		// ADR-20261231093237: the switch opens the relay to sessions and nothing else.
 		"mcp session":    {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{VsockOutboundRelayHostPort, sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.BucketHostPort}, true},
 		"mcp app":        {Lease{}, append(slices.Clone(apps), leaseAddedLater), true},
