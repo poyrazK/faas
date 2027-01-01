@@ -78,3 +78,6 @@ tried again even if its job has no retries.
   volumes fill the node by then, the wake is refused for capacity.
 - `vmmd_sandbox_volume_refusals_total` and its alert now count refused apps and
   jobs too.
+- A job's copy shares its base's blocks until it writes over them. The budget
+  counts the copy whole, but the free-disk floor takes the shared blocks as
+  written, so one job can use up to one volume (10 GB) of the floor.
