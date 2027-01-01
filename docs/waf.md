@@ -5,8 +5,8 @@ they reach your app. It detects SQL injection, cross-site scripting, path
 traversal, remote file inclusion, command injection, Log4Shell and
 Spring4Shell style injection, prototype pollution, SSRF, scanners and header
 injection. In block mode, a detected attack gets 403 and your app never
-wakes. WAF rules are on Pro and above, on `*.gregale.app` and custom domains
-alike.
+wakes. Every plan has WAF rules, on `*.gregale.app` and custom domains alike;
+the plan sets [how many and how much traffic they check](#cost-and-speed).
 
 ## Start in observe mode
 
@@ -81,13 +81,25 @@ and output encoding in the app, and declare the body's shape with a
 
 ## Cost and speed
 
-Checks take about 1 ms of CPU per matched request. When your app's check
-budget (roughly 500 requests a second) runs out, the rest pass unchecked and
-are counted as `inline_skipped`: the WAF never slows your app down to keep up.
+Checks take about 1 ms of CPU per matched request, and more with a body. Each
+app has a check budget per gateway, set by its plan:
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| WAF rules per app | 1 | 2 | 5 | 20 |
+| `warn` and `block` checks, requests a second | about 25 | about 100 | about 500 | about 500 |
+| Time for sampled checks, ms a second | 20 | 80 | 400 | 400 |
+| Paranoia level 2 (observe) | No | No | Yes | Yes |
+
+When the budget runs out, the rest pass unchecked and are counted as
+`inline_skipped`: the WAF never slows your app down to keep up. A flood can
+use up the budget on any plan, and soonest on Free, so a `block` rule is one
+layer of protection, not the only one. Add a
+[`throttle` rule](edge-rules.md) to limit how fast clients can send.
 
 ## Get alerts
 
-The `edge_waf_detections` alert preset notifies you of bursts of detections.
+On Pro and above, the `edge_waf_detections` alert preset notifies you of bursts of detections.
 See [Alerts](alerts.md).
 
 ## Related

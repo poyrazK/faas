@@ -345,13 +345,16 @@ func ValidateEdgeRuleAction(kind string, raw json.RawMessage, matchPath string, 
 		}
 		return a.Validate()
 	case state.EdgeRuleKindWAF:
-		// Per-plan availability (Free/Hobby 0) is enforced in
-		// CreateEdgeRuleIfUnderQuota via Limits.EdgeRulesWAFPerApp.
+		// The per-app rule count is enforced in CreateEdgeRuleIfUnderQuota
+		// via Limits.EdgeRulesWAFPerApp.
 		var a api.EdgeRuleWAFAction
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return api.ErrValidation(fmt.Sprintf("waf action: %v", err))
 		}
-		return a.Validate()
+		if prob := a.Validate(); prob != nil {
+			return prob
+		}
+		return a.ValidateForPlan(plan)
 	case state.EdgeRuleKindChallenge:
 		// Per-plan availability (Free 0) is enforced in
 		// CreateEdgeRuleIfUnderQuota via Limits.EdgeRulesChallengePerApp.

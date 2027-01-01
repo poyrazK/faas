@@ -2034,3 +2034,49 @@ Tests: `TestEvaluateFieldExclusions` (pkg/edgewaf),
 `TestEdgeWAFFieldExclusionsForPath`, `TestEdgeRuleWAFActionExcludeFields`
 (pkg/api), `TestWAFReviewFieldSuggestions`, `TestWAFFieldExclusionsUpdate`
 (pkg/apid/edgerules), `TestEdgeWAF` (tests/journeys).
+
+## Amendment 31 (2027-01-01): WAF rules on every plan, with a budget per plan
+
+**Context.** Step 1 kept WAF rules to Pro and above as a CPU decision, before
+checks had budgets. Every app then got the same budget, so opening the kind as
+it was would let a handful of busy Free apps crowd out paying ones: the node
+has two sampled-check workers and one queue for all of them.
+
+**Decision** (owner, 2026-12-31).
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| Rules per app | 1 | 2 | 5 | 20 |
+| In-path ms/s (burst) | 25 (250) | 100 (500) | 500 (1000) | 500 (1000) |
+| Sampled ms/s (burst) | 20 (250) | 80 (500) | 400 (2000) | 400 (2000) |
+| Paranoia level | 1 | 1 | 2 | 2 |
+
+- The budgets live in `Limits.EdgeWAF`. The gateway applies the app's current
+  plan to each check, so an upgrade or downgrade needs no rule change. A
+  level 2 rule kept through a downgrade runs at level 1.
+- A small budget keeps the full budget's debt. One 64 KiB body can cost a
+  second of worker time; with a debt of one Free burst most of that would be
+  forgiven, and a few Free apps with large bodies could hold both workers.
+- Rules stay opt-in, and no plan gets one by default. The offer to switch to
+  `block` reads seven days of detections on every plan that gets suggestions,
+  though Hobby can list only three.
+- The `edge_waf_detections` alert preset stays on Pro and above.
+
+**Evidence.** @@EVIDENCE@@
+
+**Rejected.** Holding Free checks to a quarter of the in-path slots: paying
+apps skipped nothing, but quiet Free apps skipped 38-64% of theirs during the
+flood. Budgets alone protected both.
+
+**Consequences.** On Free, `block` is best effort: past roughly 25 requests a
+second, fewer with bodies, requests pass unchecked and are counted as skipped.
+More Free apps flooding at once than measured can still fill the sampled-check
+workers; `gateway_waf_inspections_total{outcome="dropped"}` shows it.
+
+Release: no schema change, usual deploy order. Between the control plane's
+release and the gateways', an N-1 gateway gives a new Free or Hobby rule the
+full budget; rolling the gateways back brings that back for as long as it
+lasts.
+Tests: `TestPlanBudgets`, `TestSmallPlanPaysForCostlyCheck`,
+`TestDecodeUsesPlanBudget` (pkg/edgewaf), `TestEdgeWAFPlanLimits` (pkg/api),
+`TestWAFSamplePlan` (pkg/gateway).

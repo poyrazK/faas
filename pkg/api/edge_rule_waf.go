@@ -104,6 +104,17 @@ func (a *EdgeRuleWAFAction) Validate() *Problem {
 	return a.validateExclusions()
 }
 
+// ValidateForPlan refuses settings plan does not include: paranoia level 2
+// below Pro (ADR-831 amendment 31). Call it after Validate.
+func (a *EdgeRuleWAFAction) ValidateForPlan(plan Plan) *Problem {
+	if limit := EdgeWAFLimitsFor(plan).MaxParanoiaLevel; a.ParanoiaLevel > limit {
+		return ErrValidation(fmt.Sprintf(
+			"waf action: paranoia_level %d is on the Pro plan and above; the %s plan allows up to %d",
+			a.ParanoiaLevel, plan, limit))
+	}
+	return nil
+}
+
 func (a *EdgeRuleWAFAction) validateGraphQLPaths() *Problem {
 	if len(a.GraphQLPaths) > MaxEdgeWAFGraphQLPaths {
 		return ErrValidation(fmt.Sprintf(

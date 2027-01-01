@@ -1,9 +1,9 @@
 package edgewaf
 
 // An opt-in load run for offering kind=waf rules on every plan: a few paying
-// apps share one gateway with many small Free apps, some of them flooding.
-// It compares today's equal per-app budgets with smaller lower-plan budgets,
-// and with those plus a lower-plan slot cap and a paid-first sample queue.
+// apps share one gateway with many small apps, some of them flooding. It
+// compares giving every app the full budget with Free and Hobby budgets
+// (ADR-831 amendment 31).
 //
 //	FAAS_WAF_MIXED_LOAD=1 go test ./pkg/edgewaf/ -run TestMixedPlanLoad -v
 
@@ -41,114 +41,24 @@ func (o *classObserver) ObserveWAFInspection(appID, outcome string, _ float64) {
 func (*classObserver) ObserveWAFDetection(string, string) {}
 func (*classObserver) ObserveWAFRuleMatch(string, int)    {}
 
-// mixedPolicy is one way to share the gateway's WAF capacity between plans.
-type mixedPolicy struct {
-	name string
-	// inline and sampled are a Free app's budgets; zero is the shipped one.
-	inline, sampled budgetRate
-	// tiered caps lower-plan in-path checks at a quarter of the slots and
-	// serves paid samples first.
-	tiered bool
-}
-
-// mixedPool applies a mixedPolicy around a real Inspector.
-type mixedPool struct {
-	*Inspector
-	policy   mixedPolicy
-	lowSlots *slotPool
-	lowQueue chan job
-}
-
-func newMixedPool(t *testing.T, p mixedPolicy, obs Observer, norm, flood int) *mixedPool {
+// newMixedInspector compiles the rule sets and starts each flooding app with
+// its burst spent, so a flood is measured in its steady state.
+func newMixedInspector(t *testing.T, obs Observer, plan api.Plan, flood int) *Inspector {
 	t.Helper()
-	m := &mixedPool{Inspector: New(obs, nil), policy: p, lowQueue: make(chan job, api.EdgeWAFQueueDepth)}
-	m.lowSlots = newSlotPool(m.inlineSlots.size/4, api.EdgeWAFInlineAccountSharePercent)
-	if _, err := m.inlineWAF(true); err != nil {
+	i := New(obs, nil)
+	if _, err := i.inlineWAF(true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.engine(1); err != nil {
+	if _, err := i.engine(1); err != nil {
 		t.Fatal(err)
 	}
-	inline, sampled := p.inline, p.sampled
-	if inline == (budgetRate{}) {
-		inline = inlineRate
-	}
-	if sampled == (budgetRate{}) {
-		sampled = sampleRate
-	}
-	now := time.Now()
-	seed := func(id string, spent bool) {
-		a, b := newWorkerBudget(inline, now), newWorkerBudget(sampled, now)
-		if spent { // a flood is measured in its steady state, past its burst
-			a.balance, b.balance = 0, 0
-		}
-		m.inlineBudgets.m[id], m.budgets.m[id] = a, b
-	}
-	for n := range norm {
-		seed("norm-"+strconv.Itoa(n), false)
-	}
+	inline, sampled := planRates(plan)
 	for n := range flood {
-		seed("flood-"+strconv.Itoa(n), true)
+		id := "flood-" + strconv.Itoa(n)
+		i.inlineBudgets.m[id], i.budgets.m[id] = newWorkerBudget(inline, time.Now()), newWorkerBudget(sampled, time.Now())
+		i.inlineBudgets.m[id].balance, i.budgets.m[id].balance = 0, 0
 	}
-	return m
-}
-
-func (m *mixedPool) check(s gateway.WAFSample) gateway.WAFInlineResult {
-	if m.policy.tiered && appClass(s.AppID) != "paid" {
-		if ok, _ := m.lowSlots.acquire(s.AccountID, m.inlineWait); !ok {
-			return gateway.WAFInlineResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBusy}
-		}
-		defer m.lowSlots.release(s.AccountID)
-	}
-	return m.CheckInline(s)
-}
-
-func (m *mixedPool) submit(s gateway.WAFSample) {
-	if !m.policy.tiered || appClass(s.AppID) == "paid" {
-		m.Submit(s)
-		return
-	}
-	j := job{sample: s, estimateMs: estimateMs(s.ParanoiaLevel, s.ScoredBodyBytes())}
-	if !m.admit(s.AppID, j.estimateMs) {
-		m.obs.ObserveWAFInspection(s.AppID, OutcomeSampledOut, 0)
-		return
-	}
-	select {
-	case m.lowQueue <- j:
-	default:
-		m.settle(j, 0)
-		m.obs.ObserveWAFInspection(s.AppID, OutcomeDropped, 0)
-	}
-}
-
-func (m *mixedPool) run(ctx context.Context) {
-	if !m.policy.tiered {
-		m.Run(ctx)
-		return
-	}
-	var wg sync.WaitGroup
-	for range api.EdgeWAFWorkers {
-		wg.Go(func() {
-			for {
-				var j job
-				select {
-				case j = <-m.queue:
-				default:
-					select {
-					case <-ctx.Done():
-						return
-					case j = <-m.queue:
-					case j = <-m.lowQueue:
-					}
-				}
-				if ctx.Err() != nil {
-					return
-				}
-				m.settle(j, m.inspect(j.sample))
-			}
-		})
-	}
-	wg.Wait()
+	return i
 }
 
 // mixedRequest is the n-th request of an app: paid and normal apps send
@@ -180,29 +90,22 @@ func TestMixedPlanLoad(t *testing.T) {
 		}
 		return def
 	}
-	seconds, norm, flood := env("SECONDS", 8), env("NORMAL", 130), env("FLOOD", 8)
-	free := func(def, burst int, name string) budgetRate {
-		return budgetRate{perSecond: float64(env(name, def)), burst: float64(env(name+"_BURST", burst))}
-	}
-	inline, sampled := free(50, 500, "INLINE"), free(40, 500, "SAMPLED")
-	today := mixedPolicy{name: "today"}
-	small := mixedPolicy{name: "small budgets", inline: inline, sampled: sampled}
-	tiered := mixedPolicy{name: "small+tiered", inline: inline, sampled: sampled, tiered: true}
-	t.Logf("GOMAXPROCS %d, %d slots, %d workers; Free in-path %+v, sampled %+v; %d normal, %d flooding, %ds each",
-		runtime.GOMAXPROCS(0), New(&classObserver{}, nil).InlineSlots(), api.EdgeWAFWorkers, inline, sampled, norm, flood, seconds)
+	seconds, norm, flood := env("SECONDS", 8), env("NORMAL", 130), env("FLOOD", 40)
+	t.Logf("GOMAXPROCS %d, %d slots, %d workers; %d normal and %d flooding apps beside 4 on Pro, %ds each",
+		runtime.GOMAXPROCS(0), New(&classObserver{}, nil).InlineSlots(), api.EdgeWAFWorkers, norm, flood, seconds)
 	for _, r := range []struct {
-		policy      mixedPolicy
+		plan        api.Plan // of the normal and flooding apps
 		norm, flood int
 	}{
-		{today, 0, 0}, // control A
-		{today, norm, 0},
-		{tiered, norm, 0},
-		{today, norm, flood},
-		{small, norm, flood},
-		{tiered, norm, flood},
-		{today, 0, 0}, // control B
+		{api.PlanPro, 0, 0}, // control A
+		{api.PlanFree, norm, 0},
+		{api.PlanPro, norm, flood}, // every app with the full budget
+		{api.PlanFree, norm, flood},
+		{api.PlanHobby, norm, flood},
+		{api.PlanHobby, norm, flood / 4},
+		{api.PlanPro, 0, 0}, // control B
 	} {
-		runMixedLoad(t, r.policy, r.norm, r.flood, seconds)
+		runMixedLoad(t, r.plan, r.norm, r.flood, seconds)
 	}
 }
 
@@ -221,14 +124,14 @@ func p95(v []float64) float64 {
 	return v[int(0.95*float64(len(v)))]
 }
 
-func runMixedLoad(t *testing.T, policy mixedPolicy, norm, flood, seconds int) {
+func runMixedLoad(t *testing.T, plan api.Plan, norm, flood, seconds int) {
 	t.Helper()
 	obs := &classObserver{n: map[string]int{}}
-	m := newMixedPool(t, policy, obs, norm, flood)
+	i := newMixedInspector(t, obs, plan, flood)
 	runtime.GC()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { m.run(ctx); close(done) }()
+	go func() { i.Run(ctx); close(done) }()
 
 	st := &mixedStats{ms: map[string][]float64{}, n: map[string]int{}}
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
@@ -246,12 +149,15 @@ func runMixedLoad(t *testing.T, policy mixedPolicy, norm, flood, seconds int) {
 					}
 					time.Sleep(time.Until(next))
 					s, attack := mixedRequest(class, n)
-					s.AppID, s.AccountID = id, "acct-"+id
+					s.AppID, s.AccountID, s.Plan = id, "acct-"+id, plan
+					if class == "paid" {
+						s.Plan = api.PlanPro
+					}
 					if a%2 == 1 { // every second app only observes
-						reqs.Go(func() { m.submit(s) })
+						reqs.Go(func() { i.Submit(s) })
 						continue
 					}
-					reqs.Go(func() { m.serve(s, class, attack, st) })
+					reqs.Go(func() { serveMixed(i, s, class, attack, st) })
 				}
 			})
 		}
@@ -275,22 +181,22 @@ func runMixedLoad(t *testing.T, policy mixedPolicy, norm, flood, seconds int) {
 	cpu = cpuSeconds(t) - cpu
 	cancel()
 	<-done
-	t.Logf("%-14s normal %3d flood %2d: CPU %.2f cores, probe p95 %.2f ms", policy.name, norm, flood, cpu/float64(seconds), p95(st.probeMs))
+	t.Logf("%-5s normal %3d flood %2d: CPU %.2f cores, probe p95 %.2f ms", plan, norm, flood, cpu/float64(seconds), p95(st.probeMs))
 	for _, c := range []string{"paid", "norm", "flood"} {
 		st.report(t, c, obs)
 	}
 }
 
-// serve is a block rule: the in-path check, then, for a request it let
+// serveMixed is a block rule: the in-path check, then, for a request it let
 // through, a sample when the check was skipped or the request has a body.
-func (m *mixedPool) serve(s gateway.WAFSample, class string, attack bool, st *mixedStats) {
+func serveMixed(i *Inspector, s gateway.WAFSample, class string, attack bool, st *mixedStats) {
 	in := s
 	if len(in.Body) > api.EdgeWAFMaxInlineBodyBytes {
 		in.Body, in.BodyTruncated = in.Body[:api.EdgeWAFMaxInlineBodyBytes], true
 	}
-	res := m.check(in)
+	res := i.CheckInline(in)
 	if res.Outcome == gateway.WAFInlineSkipped || (res.Outcome == gateway.WAFInlineClean && len(s.Body) > 0) {
-		m.submit(s)
+		i.Submit(s)
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()

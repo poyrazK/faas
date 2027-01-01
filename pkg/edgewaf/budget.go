@@ -11,6 +11,16 @@ import (
 type budgetRate struct {
 	perSecond float64
 	burst     float64
+	// debt is how far a check costing more than its estimate may take the
+	// balance below zero; 0 is one burst.
+	debt float64
+}
+
+func (r budgetRate) maxDebt() float64 {
+	if r.debt > 0 {
+		return r.debt
+	}
+	return r.burst
 }
 
 // sampleRate bounds off-path inspection (ADR-831 amendment 2); inlineRate
@@ -35,10 +45,20 @@ var (
 	emergencySpareRate = budgetRate{perSecond: api.EdgeWAFEmergencySpareMsPerSecond, burst: api.EdgeWAFEmergencySpareMsBurst}
 )
 
+// planRates are an app's in-path and off-path budgets on its plan (ADR-831
+// amendment 31). A small budget keeps the full one's debt: one 64 KiB body can
+// cost a second, and forgiving all but a small burst of it would let a few
+// Free apps with large bodies hold the workers.
+func planRates(plan api.Plan) (inline, sampled budgetRate) {
+	l := api.EdgeWAFLimitsFor(plan)
+	return budgetRate{perSecond: float64(l.InlineMsPerSecond), burst: float64(l.InlineMsBurst), debt: inlineRate.burst},
+		budgetRate{perSecond: float64(l.SampledMsPerSecond), burst: float64(l.SampledMsBurst), debt: sampleRate.burst}
+}
+
 // workerBudget is one app's share of WAF worker time, in milliseconds. A
 // check is admitted only while the balance is positive, charged an estimate
 // on admission, and trued up to its measured time afterwards. The balance may
-// go negative, down to minus one burst: an app whose checks cost more than
+// go negative, down to minus one burst (or the rate's debt): an app whose checks cost more than
 // estimated waits longer for its next one instead of having the overrun
 // forgiven.
 type workerBudget struct {
@@ -71,7 +91,7 @@ func (b *workerBudget) admit(now time.Time, estimateMs float64) bool {
 // settle replaces the estimate charged at admission with the measured time.
 func (b *workerBudget) settle(now time.Time, estimateMs, actualMs float64) {
 	b.refill(now)
-	b.balance = min(max(b.balance+estimateMs-actualMs, -b.rate.burst), b.rate.burst)
+	b.balance = min(max(b.balance+estimateMs-actualMs, -b.rate.maxDebt()), b.rate.burst)
 }
 
 // budgets is a keyed (per-app, or per app and network) set of workerBudgets

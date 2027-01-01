@@ -128,13 +128,15 @@ func TestGetEdgeRuleSuggestions(t *testing.T) {
 	if rec.Code != http.StatusOK || out.Window != "3d" {
 		t.Fatalf("hobby: status %d window %q", rec.Code, out.Window)
 	}
+	suggestsWAF := false
 	for _, sg := range out.Suggestions {
 		if sg.Params["path"] == "/api/session" {
 			t.Fatalf("hobby: suggested a path the throttle rule covers: %+v", sg)
 		}
-		if sg.Recipe == api.EdgeRuleRecipeInspectAttacks {
-			t.Fatalf("hobby: suggested the WAF, which the plan does not include: %+v", sg)
-		}
+		suggestsWAF = suggestsWAF || sg.Recipe == api.EdgeRuleRecipeInspectAttacks
+	}
+	if !suggestsWAF { // every plan has WAF rules (ADR-831 amendment 31)
+		t.Fatalf("hobby: no WAF suggestion in %+v", out.Suggestions)
 	}
 
 	fake.err = errors.New("telemetry down")
@@ -309,6 +311,24 @@ func TestWAFPromotionsIgnoreIneligibleRulesEvents(t *testing.T) {
 	}
 }
 
+// adr: 831 amendment 31 — a plan that lists fewer days of events is offered
+// block on the same seven days of evidence as the others.
+func TestWAFPromotionsReadAWeekOnEveryPlan(t *testing.T) {
+	now := time.Now().UTC()
+	rule := promotionRule("11111111-1111-4111-8111-111111111111", api.EdgeRuleAppHosts, api.EdgeWAFModeObserve, now)
+	app := state.App{ID: rule.AppID, AccountID: rule.AccountID, Slug: "cart"}
+	sixDaysAgo := []state.EdgeRuleEvent{{RuleID: rule.ID, AppID: rule.AppID, OccurredAt: now.AddDate(0, 0, -6), Outcome: state.EdgeRuleEventDetected,
+		Method: "POST", Path: "/readme", ClientIP: "203.0.113.9", WAFRuleIDs: []int{932230}, WAFCategories: []string{"rce"}, WAFScore: 5}}
+	for _, plan := range []api.Plan{api.PlanFree, api.PlanHobby, api.PlanPro} {
+		if out := promotionOffersOn(t, plan, app, []state.EdgeRule{rule}, nil); len(out) != 1 {
+			t.Errorf("%s: a clean rule got offers %+v, want one", plan, out)
+		}
+		if out := promotionOffersOn(t, plan, app, []state.EdgeRule{rule}, sixDaysAgo); len(out) != 0 {
+			t.Errorf("%s: offered block over a detection left for review: %+v", plan, out)
+		}
+	}
+}
+
 // promotionRule is a WAF rule old and unchanged enough to be offered block.
 func promotionRule(id, host, mode string, now time.Time) state.EdgeRule {
 	return state.EdgeRule{ID: id, AppID: "0b8f6a52-3f4e-4f39-9a51-5d1c0f6f8a11", AccountID: "5a0c2b8e-1d7f-4c3a-8e6b-2f9d4a7c1e33", Kind: state.EdgeRuleKindWAF, Enabled: true,
@@ -316,8 +336,14 @@ func promotionRule(id, host, mode string, now time.Time) state.EdgeRule {
 		CreatedAt: now.AddDate(0, 0, -30), UpdatedAt: now.AddDate(0, 0, -30)}
 }
 
-// promotionOffers is app's block offers with WAF blocking released.
+// promotionOffers is a Pro app's block offers with WAF blocking released.
 func promotionOffers(t *testing.T, app state.App, rules []state.EdgeRule, events []state.EdgeRuleEvent) []api.EdgeWAFPromotion {
+	t.Helper()
+	return promotionOffersOn(t, api.PlanPro, app, rules, events)
+}
+
+// promotionOffersOn is promotionOffers on plan.
+func promotionOffersOn(t *testing.T, plan api.Plan, app state.App, rules []state.EdgeRule, events []state.EdgeRuleEvent) []api.EdgeWAFPromotion {
 	t.Helper()
 	mem := state.NewMemStore()
 	if err := mem.RecordEdgeRuleEvents(t.Context(), events); err != nil {
@@ -326,7 +352,7 @@ func promotionOffers(t *testing.T, app state.App, rules []state.EdgeRule, events
 	fake := &promotionStore{telemetryStore: telemetryStore{MemStore: mem}, rules: rules}
 	svc := &Service{Host: releaseHost{suggestionHost: suggestionHost{store: statetest.NewMem(fake), app: app},
 		released: map[string]bool{featureWAFBlocking.flag: true}}}
-	out, err := svc.RecipeSuggestions(t.Context(), state.Account{ID: app.AccountID, Plan: api.PlanPro}, app, 7)
+	out, err := svc.RecipeSuggestions(t.Context(), state.Account{ID: app.AccountID, Plan: plan}, app, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
