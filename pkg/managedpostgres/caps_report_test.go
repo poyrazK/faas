@@ -81,6 +81,10 @@ func TestCapEnforcerCountsReportedUse(t *testing.T) {
 		{name: "coverage from last month reads from the month start", created: month.AddDate(0, -2, 0), reported: 600,
 			coverage: []UsageProgress{{DatabaseID: "db-a", CollectedUntil: month.Add(-time.Hour)}, {DatabaseID: "db-other", CollectedUntil: collected}},
 			wantFrom: month, wantQuota: 5*hour - 600},
+		// Prod hunt r196: a database nothing is reported for lifted the limit.
+		{name: "an absent report keeps the collected use", created: month, ledger: 2 * hour, counter: 600, reportErr: ErrUsageNotReported,
+			coverage:  []UsageProgress{{DatabaseID: "db-a", CollectedUntil: collected}},
+			wantQuota: 600 + 5*hour - 2*hour},
 		{name: "a failed report changes nothing", created: month, reportErr: ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -76,6 +76,10 @@ func (p *Provider) computeUnitSecondsBetween(ctx context.Context, projectID stri
 	}
 	if err := validateConsumptionCoverage(project, managedpostgres.UsageWindow{From: from, To: to}); err != nil {
 		closed := to.Add(-time.Hour)
+		if consumptionFrames(project) == 0 {
+			// The project exists and nothing at all is reported for it.
+			err = managedpostgres.ErrUsageNotReported
+		}
 		switch {
 		case !lastOpen:
 			return 0, err

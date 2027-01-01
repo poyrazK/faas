@@ -25,6 +25,12 @@ func TestObjectConditionalURLMigrationRoundTrip(t *testing.T) {
 		{strings.TrimSuffix(base, "}") + `,"if_match":"bad\nheader"}`, false},
 		{strings.TrimSuffix(base, "}") + `,"extra":true}`, false},
 		{`{"method":"GET","key":"key","expires_in":60,"if_none_match":"*"}`, false},
+		// Prod hunt r165: a GET bound to an ETag without a checksum.
+		{`{"method":"GET","key":"key","expires_in":60,"if_match":"\"old\""}`, true},
+		{`{"method":"GET","key":"key","expires_in":60,"if_match":"old"}`, false},
+		{`{"method":"GET","key":"key","expires_in":60,"if_match":"\"old\"","if_none_match":"*"}`, false},
+		{`{"method":"GET","key":"key","expires_in":60,"if_match":"\"old\"","version_id":"00000000-0000-4000-8000-000000000001"}`, false},
+		{`{"method":"HEAD","key":"key","expires_in":60,"if_match":"\"old\""}`, false},
 		{`{"method":"GET","key":"key","expires_in":60,"version_id":"00000000-0000-4000-8000-000000000001"}`, true},
 		{strings.TrimSuffix(base, "}") + `,"content_type":"application/octet-stream","multipart":{"upload_id":"00000000-0000-4000-8000-000000000001","part_number":1},"if_none_match":"*"}`, false},
 	} {

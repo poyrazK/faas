@@ -237,6 +237,14 @@ func (r *Reconciler) reconcileOne(ctx context.Context, deliveries state.BillingD
 		return nil
 	}
 	identity, err := r.Store.BillingIdentity(ctx, acct.ID, r.ProviderName)
+	if errors.Is(err, state.ErrNotFound) {
+		// A complimentary account is on a paid plan without a customer at the
+		// provider: nothing was sent, so nothing can drift. Any other paid
+		// account without an identity stays a failure.
+		if free, freeErr := state.IsComplimentaryAccount(ctx, r.Store, acct.ID); freeErr == nil && free {
+			return nil
+		}
+	}
 	if err != nil {
 		return &reconcileError{reason: "identity", err: fmt.Errorf("load %s billing identity: %w", r.ProviderName, err)}
 	}

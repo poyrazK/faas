@@ -621,14 +621,11 @@ func lockReleaseStartValues(ctx context.Context, tx pgx.Tx, members []ProjectRel
 	}
 	slices.Sort(apps)
 	for _, app := range apps {
-		id, err := operationUUID(app)
-		if err != nil {
+		if _, err := operationUUID(app); err != nil {
 			return ErrInvalidArgument
 		}
-		for _, scope := range []string{DefaultEnvScope, "production"} {
-			if err := sqlc.New().LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: id, Scope: scope}); err != nil {
-				return mapErr(err)
-			}
+		if err := lockAppConfigWrite(ctx, tx, app, DefaultEnvScope, "production"); err != nil {
+			return err
 		}
 	}
 	return nil

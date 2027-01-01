@@ -30,6 +30,11 @@ func (s *Service) ListInvoices(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, problem)
 		return
 	}
+	if !state.ValidInvoiceCursor(q.Get("cursor")) {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad cursor",
+			"cursor must be the next_cursor of an earlier page"))
+		return
+	}
 	invoices, err := payments.ListStatementInvoices(r.Context(), acct.ID, filter, s.now(), q.Get("cursor"), limit)
 	if errors.Is(err, state.ErrInvalidArgument) {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "invalid status or cursor"))

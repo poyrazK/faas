@@ -87,6 +87,12 @@ func (d storageDelivery) closeMonths(ctx context.Context) error {
 			failures = append(failures, fmt.Errorf("account %s: read account: %w", rec.AccountID, err))
 			continue
 		}
+		if free, err := state.IsComplimentaryAccount(ctx, d.b.Accounts, acct.ID); err != nil {
+			failures = append(failures, fmt.Errorf("account %s: read complimentary grant: %w", rec.AccountID, err))
+			continue
+		} else if free {
+			continue
+		}
 		target := rec.StorageMillicents
 		if !acct.Plan.IsPaid() {
 			target = 0
@@ -134,6 +140,13 @@ func (d storageDelivery) stepAccount(ctx context.Context, id string, month, end 
 		return fmt.Errorf("read account: %w", err)
 	}
 	if !acct.Plan.IsPaid() {
+		return nil
+	}
+	// A complimentary account has no customer at the billing provider, so
+	// there is nobody to charge (prod hunt r198).
+	if free, err := state.IsComplimentaryAccount(ctx, d.b.Accounts, id); err != nil {
+		return fmt.Errorf("read complimentary grant: %w", err)
+	} else if free {
 		return nil
 	}
 	if p, err := d.progress.GetSandboxStorageBillingProgress(ctx, d.policy.Provider, id, month, d.mode); err == nil && !storageStepDue(p, d.now) {

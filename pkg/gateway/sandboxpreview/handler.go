@@ -445,7 +445,7 @@ var deliveryHeaders = map[string]bool{
 
 // clientAddrHeaders are the headers web frameworks read a client address
 // from (as the app gateway's clientIPAliasHeaders).
-var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"}
+var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip", "Cf-Connecting-Ip", "Cf-Connecting-Ipv6"}
 
 // setClientAddr gives the guest's server the client address gatewayd-public
 // pinned, in X-Forwarded-For and X-Real-Ip, and drops every copy the caller
@@ -454,6 +454,7 @@ var clientAddrHeaders = []string{"Forwarded", "True-Client-Ip", "X-Real-Ip", "X-
 // trusted whatever the caller wrote. The proxy's own X-Forwarded-For is the
 // hop from gatewayd-public, never the client, so it is replaced too.
 func setClientAddr(out http.Header, client netip.Addr) {
+	api.ClearUnderscoredTrustHeaders(out)
 	out.Del("X-Forwarded-For")
 	for _, name := range clientAddrHeaders {
 		out.Del(name)

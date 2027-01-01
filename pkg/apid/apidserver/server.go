@@ -8179,7 +8179,7 @@ func (p *fallbackProbe) Write(body []byte) (int, error) {
 // and is still counted below as a 5xx. Without it the panic unwound to
 // net/http, which dropped the connection and skipped every counter.
 func (s *server) observeWrap(h http.Handler) http.Handler {
-	h = middleware.Recovery(s.log)(h)
+	h = middleware.Recovery(s.log)(middleware.RefuseNULInURL(h))
 	if s.ops == nil {
 		return h
 	}
@@ -8788,11 +8788,15 @@ func (s *server) idempotentReserved(w http.ResponseWriter, r *http.Request, acct
 }
 
 func replayIdempotent(w http.ResponseWriter, status int, body []byte) {
-	w.Header().Set("Content-Type", "application/json")
+	if len(body) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Idempotent-Replayed", "true")
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+	if len(body) > 0 {
+		_, _ = w.Write(body)
+	}
 }
 
 // requireIdempotency is the stricter companion used by provider-admin

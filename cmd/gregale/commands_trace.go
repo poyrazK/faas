@@ -90,11 +90,11 @@ func cmdTrace(args []string) int {
 		// No such trace: request ids share the 32-hex shape.
 		slug, slugErr := resolveAppFlagOrContext(options.app)
 		if slugErr != nil {
-			return printErr("Trace not found", fmt.Errorf("no retained trace has id %s; if it is a request id, pass --app <slug> or run in a linked directory", id))
+			return printErr("Trace not found", fmt.Errorf("no retained trace has id %s; if it is a request id, pass --app <slug> or run in a linked directory. %s", id, traceIngestHint))
 		}
 		ref, evidence, reqErr := resolveTraceRequest(ctx, client, slug, id)
 		if apiErrorStatus(reqErr) == 404 {
-			return printErr("Not found", fmt.Errorf("no retained trace %s, and no retained request %s on %s", id, id, slug))
+			return printErr("Not found", fmt.Errorf("no retained trace %s, and no retained request %s on %s. %s", id, id, slug, traceIngestHint))
 		}
 		if reqErr != nil {
 			return printErr("Could not find request "+id+" on "+slug, reqErr)
@@ -106,11 +106,18 @@ func cmdTrace(args []string) int {
 		return printErr("Request ids belong to one app", fmt.Errorf("pass --app <slug> or run in a linked directory: %w", err))
 	}
 	ref, evidence, err := resolveTraceRequest(ctx, client, slug, id)
+	if apiErrorStatus(err) == 404 {
+		err = fmt.Errorf("%w. %s", err, traceIngestHint)
+	}
 	if err != nil {
 		return printErr("Could not find request "+id+" on "+slug, err)
 	}
 	return traceFromRequest(ctx, client, ref, evidence, options)
 }
+
+// traceIngestHint covers the gap between a request and its telemetry: a
+// lookup right after the request answers 404 although nothing is wrong.
+const traceIngestHint = "A request made in the last minute may not be indexed yet; try again shortly"
 
 // traceFromRequest follows a resolved request to its trace, or shows the
 // request's own evidence when there is no trace to follow. --watch and the

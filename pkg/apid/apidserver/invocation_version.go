@@ -15,6 +15,9 @@ import (
 // enqueueVersionedInvocation captures the selected release when work is
 // accepted. The drain validates it again at delivery, including after retries.
 func (s *server) enqueueVersionedInvocation(ctx context.Context, requestHeaders http.Header, inv state.Invocation, capacityDetail string, work ...*api.InvokeWork) (state.Invocation, *api.Problem) {
+	if api.JSONHasNUL(inv.Payload) {
+		return state.Invocation{}, api.ErrNULValue("payload")
+	}
 	var problem *api.Problem
 	inv, problem = s.prepareInvocationVersion(ctx, requestHeaders, inv)
 	if problem != nil {

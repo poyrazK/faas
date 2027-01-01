@@ -305,6 +305,12 @@ func (s *server) sessionAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := sessioncookie.Get(r)
 		if err != nil || c.Value == "" {
+			if strings.HasPrefix(r.URL.Path, "/v1/") && r.Header.Get("Authorization") != "" {
+				// An API client cannot follow a redirect to a sign-in page.
+				api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Sign-in session required",
+					"this route takes a dashboard session, not an API key"))
+				return
+			}
 			http.Redirect(w, r, loginPath+"?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}

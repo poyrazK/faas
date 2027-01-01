@@ -510,11 +510,11 @@ func TestLegacyCredentialRetirementPreservesOwnedData(t *testing.T) {
 // Prod hunt r179: a copy whose inherited login the owner may not disable
 // retried for ever as an ordinary outage.
 func TestInheritedLoginRefusalKeepsItsName(t *testing.T) {
-	refused := inheritedLoginError(&pgconn.PgError{Code: pgerrcode.InsufficientPrivilege, Message: "private detail"})
+	refused := inheritedLoginError("gregale_test", &pgconn.PgError{Code: pgerrcode.InsufficientPrivilege, Message: "private detail"})
 	if err := credentialSQLError(refused); !errors.Is(err, pgerrors.ErrInheritedLoginLocked) || !errors.Is(err, managedpostgres.ErrUnavailable) || strings.Contains(err.Error(), "private detail") {
 		t.Fatalf("refusal = %v", err)
 	}
-	if err := inheritedLoginError(&pgconn.PgError{Code: pgerrcode.AdminShutdown}); errors.Is(err, pgerrors.ErrInheritedLoginLocked) {
+	if err := inheritedLoginError("gregale_test", &pgconn.PgError{Code: pgerrcode.AdminShutdown}); errors.Is(err, pgerrors.ErrInheritedLoginLocked) {
 		t.Fatalf("an outage was taken for a refusal: %v", err)
 	}
 }

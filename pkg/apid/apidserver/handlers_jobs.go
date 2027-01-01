@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -884,6 +885,9 @@ func (s *server) buildJob(acct state.Account, req api.CreateJobRequest) (state.J
 	if cap := api.JobMaxRetries[idx]; retryMax > cap {
 		return state.Job{}, api.ErrJobQuota(acct.Plan, "retry_max", cap, retryMax)
 	}
+	if slices.ContainsFunc(req.Command, func(arg string) bool { return strings.IndexByte(arg, 0) >= 0 }) {
+		return state.Job{}, api.ErrNULValue("command")
+	}
 	envOverrides, prob := encodeEnvOverrides(req.EnvOverrides)
 	if prob != nil {
 		return state.Job{}, prob
@@ -913,6 +917,11 @@ func (s *server) buildJob(acct state.Account, req api.CreateJobRequest) (state.J
 func encodeEnvOverrides(env map[string]string) (json.RawMessage, *api.Problem) {
 	if env == nil {
 		return nil, nil
+	}
+	for key, value := range env {
+		if strings.IndexByte(key, 0) >= 0 || strings.IndexByte(value, 0) >= 0 {
+			return nil, api.ErrNULValue("env_overrides")
+		}
 	}
 	b, err := json.Marshal(env)
 	if err != nil {
@@ -1157,10 +1166,9 @@ func (s *server) updateJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	var envOverrides json.RawMessage
 	if req.EnvOverrides != nil {
-		envOverrides, err = json.Marshal(req.EnvOverrides)
-		if err != nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-				"Invalid env_overrides", err.Error()))
+		var prob *api.Problem
+		if envOverrides, prob = encodeEnvOverrides(req.EnvOverrides); prob != nil {
+			api.WriteProblem(w, prob)
 			return
 		}
 	}

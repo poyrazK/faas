@@ -24,7 +24,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const bucketTransferUsage = "usage: gregale bucket upload <app> <bucket-id> <key> <file> [--content-type TYPE] [--if-match ETAG | --if-none-match '*'] [--checksum sha256] [--parallel N] [--resume UPLOAD-ID] [--timeout DURATION] | gregale bucket download <app> <bucket-id> <key> <file> [--force] [--version-id VERSION] [--parallel N [--resume]] [--timeout DURATION]"
+const bucketUploadUsage = "gregale bucket upload <app> <bucket-id> <key> <file> [--content-type TYPE] [--if-match ETAG | --if-none-match '*'] [--checksum sha256] [--parallel N] [--resume UPLOAD-ID] [--timeout DURATION]"
+const bucketDownloadUsage = "gregale bucket download <app> <bucket-id> <key> <file> [--force] [--version-id VERSION] [--parallel N [--resume]] [--timeout DURATION]"
+const bucketTransferUsage = "usage: " + bucketUploadUsage + " | " + bucketDownloadUsage
 
 type bucketTransferOptions struct {
 	userMetadata, tags                                                 map[string]string
@@ -159,7 +161,13 @@ func cmdBucketTransfer(args []string) int {
 	if err != nil {
 		// An over-long key printed only the usage line (prod 2026-11-19).
 		printCommandValidation(osStderr, "%v\n", err)
-		PrintUsage(osStderr, bucketTransferUsage, "bucket")
+		usage := bucketTransferUsage
+		if len(args) > 0 && args[0] == "upload" {
+			usage = "usage: " + bucketUploadUsage
+		} else if len(args) > 0 && args[0] == "download" {
+			usage = "usage: " + bucketDownloadUsage
+		}
+		PrintUsage(osStderr, usage, "bucket")
 		return 1
 	}
 	c, err := authedClient()

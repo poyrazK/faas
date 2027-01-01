@@ -128,6 +128,8 @@ func TestFromRequest(t *testing.T) {
 		wantErr bool
 		check   func(t *testing.T, f state.ReleaseFreeze)
 	}{
+		{name: "window of 90 days", req: api.CreateReleaseFreezeRequest{Kind: "window", EndsAt: "2027-01-17T10:00:00Z", Reason: "incident"}},
+		{name: "window past 90 days", req: api.CreateReleaseFreezeRequest{Kind: "window", EndsAt: "2038-03-17T09:00:00Z", Reason: "typo"}, wantErr: true},
 		{name: "window defaults to now", req: api.CreateReleaseFreezeRequest{Kind: "window", EndsAt: "2026-10-19T12:00:00Z", Reason: "incident"},
 			check: func(t *testing.T, f state.ReleaseFreeze) {
 				if f.StartsAt == nil || !f.StartsAt.Equal(now) || f.EndsAt == nil {

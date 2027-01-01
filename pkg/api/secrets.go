@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -75,6 +76,10 @@ func errEmptySecretValue() *Problem {
 func (r PutAppSecretRequest) Validate(maxBytes int) *Problem {
 	if r.Value == "" {
 		return errEmptySecretValue()
+	}
+	// A process environment cannot carry a NUL: the app would fail to start.
+	if strings.IndexByte(r.Value, 0) >= 0 {
+		return ErrNULValue("secret value")
 	}
 	if maxBytes > 0 && len(r.Value) > maxBytes {
 		return ErrSecretValueTooLarge(Limits{SecretValueMaxBytes: maxBytes}, len(r.Value))
@@ -350,6 +355,10 @@ type RotateAppSecretRequest struct {
 func (r RotateAppSecretRequest) Validate(maxBytes int) *Problem {
 	if r.Value == "" {
 		return errEmptySecretValue()
+	}
+	// A process environment cannot carry a NUL: the app would fail to start.
+	if strings.IndexByte(r.Value, 0) >= 0 {
+		return ErrNULValue("secret value")
 	}
 	if maxBytes > 0 && len(r.Value) > maxBytes {
 		return ErrSecretValueTooLarge(Limits{SecretValueMaxBytes: maxBytes}, len(r.Value))

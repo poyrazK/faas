@@ -34,6 +34,9 @@ type PutAppEnvRequest struct {
 // Returns *Problem directly (not error) so the call site can pass it
 // straight to api.WriteProblem without an AsProblem unwrap.
 func (r PutAppEnvRequest) Validate(maxBytes int) *Problem {
+	if strings.IndexByte(r.Value, 0) >= 0 {
+		return ErrNULValue("env value")
+	}
 	if maxBytes > 0 && len(r.Value) > maxBytes {
 		return ErrEnvVarValueTooLarge(Limits{EnvValueMaxBytes: maxBytes}, len(r.Value))
 	}

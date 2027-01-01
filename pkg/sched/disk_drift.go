@@ -111,6 +111,7 @@ type DiskDrift struct {
 	now              func() time.Time
 	timeout          time.Duration
 	objectsProcessed int
+	reasons          map[string]int // this tick's discrepancies by reason
 	// metrics may be nil; SnapshotDiskDrift() is itself nil-safe so
 	// Tick doesn't have to nil-check before each Inc.
 	metrics *wire.OpsMetrics
@@ -275,6 +276,7 @@ func (d *DiskDrift) WithStorage(b storage.StorageBackend) *DiskDrift {
 func (d *DiskDrift) Tick(ctx context.Context) (drift int, tickErr error) {
 	started := time.Now()
 	d.objectsProcessed = 0
+	d.reasons = make(map[string]int)
 	defer func() {
 		d.metrics.ObserveSnapshotDiskDriftAudit(tickErr == nil, time.Since(started), d.objectsProcessed)
 	}()
@@ -519,7 +521,7 @@ func (d *DiskDrift) scanDiskForDrift(ctx context.Context, root string, diskDirs 
 
 	if drift > 0 {
 		d.log.Warn("disk-drift: discrepancies observed",
-			"drift", drift, "rows", len(rows), "snap_dir", root)
+			"drift", drift, "reasons", d.reasons, "rows", len(rows), "snap_dir", root)
 	}
 	return drift, nil
 }
@@ -650,7 +652,7 @@ func (d *DiskDrift) tickWithStorage(ctx context.Context, expected map[string]sta
 
 	if drift > 0 {
 		d.log.Warn("disk-drift: discrepancies observed",
-			"drift", drift, "rows", len(rows))
+			"drift", drift, "reasons", d.reasons, "rows", len(rows))
 	}
 	return drift, nil
 }
@@ -705,6 +707,9 @@ func canonicalSnapshotCaptureID(value string) bool {
 func (d *DiskDrift) recordDrift(reason, path string) int {
 	d.log.Debug("disk-drift: discrepancy",
 		"reason", reason, "path", path)
+	if d.reasons != nil {
+		d.reasons[reason]++
+	}
 	if c := d.metrics.SnapshotDiskDrift(); c != nil {
 		c.Inc()
 	}

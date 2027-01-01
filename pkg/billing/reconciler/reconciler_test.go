@@ -7,6 +7,7 @@
 package reconciler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -413,6 +414,32 @@ func TestReconciler_FreePlanSkipped(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if strings.Contains(string(body), `account_id="`+id+`"`) {
 		t.Errorf("expected free-plan account to be skipped, got:\n%s", body)
+	}
+}
+
+// A complimentary account has no customer at the provider; another paid
+// account without one is still a failure (prod hunt r198).
+func TestReconciler_ComplimentaryAccountWithoutIdentitySkipped(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	var ids []string
+	for _, email := range []string{"free-of-charge@example.com", "no-customer@example.com"} {
+		acct, err := store.CreateAccount(ctx, email, api.PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, acct.ID)
+	}
+	if err := store.SetComplimentaryAccount(ctx, state.ComplimentaryAccount{AccountID: ids[0], Plan: api.PlanPro, Reason: "test", GrantedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	rec := New("polar", store, &stubProvider{}, slog.New(slog.NewTextHandler(&logs, nil)), nil)
+	if err := rec.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); strings.Contains(got, ids[0]) || !strings.Contains(got, ids[1]) {
+		t.Fatalf("logged failures = %s; want only %s", got, ids[1])
 	}
 }
 

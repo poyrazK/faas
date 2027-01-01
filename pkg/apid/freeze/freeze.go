@@ -289,6 +289,10 @@ func FromRequest(req api.CreateReleaseFreezeRequest, owner state.ReleaseFreezeOw
 			if !end.After(start) || !end.After(now) {
 				return f, api.ErrValidation("ends_at must be after starts_at and in the future")
 			}
+			if end.Sub(start) > api.ReleaseFreezeWindowMax {
+				return f, api.ErrValidation(fmt.Sprintf("a freeze lasts at most %d days; leave out ends_at to freeze until you lift it",
+					int(api.ReleaseFreezeWindowMax/(24*time.Hour))))
+			}
 			f.EndsAt = &end
 		}
 	case api.ReleaseFreezeKindWeekly:

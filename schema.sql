@@ -27824,6 +27824,11 @@ BEGIN
  END IF;
  IF NOT coalesce(valid_object_versioned_url_request(r-ARRAY['if_match','if_none_match']),false) THEN RETURN false; END IF;
  IF NOT (r ? 'if_match' OR r ? 'if_none_match') THEN RETURN true; END IF;
+ IF r->>'method'='GET' THEN
+  RETURN NOT (r ?| ARRAY['if_none_match','multipart','version_id']) AND
+   jsonb_typeof(r->'if_match') IS NOT DISTINCT FROM 'string' AND octet_length(r->>'if_match')<=256 AND
+   (r->>'if_match') COLLATE "C" ~ '^"[!#-~]+"$';
+ END IF;
  IF r->>'method'<>'PUT' OR r ? 'multipart' OR r ? 'if_match' AND r ? 'if_none_match' THEN RETURN false; END IF;
  IF r ? 'if_match' AND (jsonb_typeof(r->'if_match') IS DISTINCT FROM 'string' OR octet_length(r->>'if_match') NOT BETWEEN 1 AND 256 OR (r->>'if_match') ~ '[\x01-\x1f\x7f]') THEN RETURN false; END IF;
  IF r ? 'if_none_match' AND (jsonb_typeof(r->'if_none_match') IS DISTINCT FROM 'string' OR r->>'if_none_match'<>'*') THEN RETURN false; END IF;
@@ -37440,8 +37445,16 @@ END $$;
 CREATE FUNCTION public.serialize_app_config_value_write() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE target record;
+DECLARE
+ target record;
+ receipt_columns CONSTANT text[] := ARRAY['updated_at','delivered_version','delivery_status','last_delivery_attempt_at','last_delivered_at',
+  'last_delivery_error_code','last_delivered_wake_id','last_delivered_instance_id','last_runtime_reload_version',
+  'last_runtime_reload_revision','last_runtime_reload_projection','last_runtime_reload_signal',
+  'last_runtime_reload_at','last_runtime_reload_error_code','last_runtime_reload_instance_id'];
 BEGIN
+ IF TG_TABLE_NAME='app_secrets' AND TG_OP='UPDATE' THEN
+  IF to_jsonb(NEW)-receipt_columns = to_jsonb(OLD)-receipt_columns THEN RETURN NEW; END IF;
+ END IF;
  FOR target IN
   SELECT DISTINCT app_id,scope FROM (
    SELECT CASE WHEN TG_OP='INSERT' THEN NULL ELSE OLD.app_id END app_id,

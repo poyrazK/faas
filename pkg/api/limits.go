@@ -2893,6 +2893,11 @@ const ReleaseFreezeReasonMax = 200
 const ReleaseFreezeWeeklyMaxMinutes = 7 * 24 * 60
 const ReleaseFreezeAfterRollbackMax = 24 * time.Hour
 
+// ReleaseFreezeWindowMax bounds a one-off freeze that names its end. A typo
+// such as --for 99999h blocked releases until 2038 (prod hunt r197). A freeze
+// meant to last until someone lifts it gives no end.
+const ReleaseFreezeWindowMax = 90 * 24 * time.Hour
+
 // Release gates (ADR-20261019071734). An app holds at most
 // ReleaseGatesPerAppMax gates. Defaults: an SLO gate fails at a burn rate of
 // ReleaseGateDefaultMaxBurnRate, a new_errors gate at more than

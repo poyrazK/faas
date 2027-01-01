@@ -75,6 +75,20 @@ type RetryingSender struct {
 // difference between a 422 (bad address) and a 4xx-loop that
 // eventually times out.
 func (r *RetryingSender) Send(ctx context.Context, msg Message) error {
+	err := r.send(ctx, msg)
+	if err != nil && r.Metrics != nil {
+		// The message never reached the provider and nothing sends it again.
+		var te *TransientError
+		if errors.As(err, &te) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			r.Metrics.RecordFailure(ReasonTransient)
+		} else {
+			r.Metrics.RecordFailure(ReasonPermanent)
+		}
+	}
+	return err
+}
+
+func (r *RetryingSender) send(ctx context.Context, msg Message) error {
 	inner := r.Inner
 	if inner == nil {
 		return errors.New("mail: RetryingSender.Inner is nil")

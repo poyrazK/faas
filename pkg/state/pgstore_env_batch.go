@@ -12,10 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/retry"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -24,22 +22,9 @@ func (s *PgStore) ApplyEnvBatch(ctx context.Context, in EnvBatchChange) (api.Env
 	if err != nil {
 		return api.EnvBatchResponse{}, err
 	}
-	// Legacy multi-row writers can encounter a lock-order deadlock with the
-	// new transaction. PostgreSQL rolls that transaction back in full; retry
-	// with the same receipt identity and revision instead of weakening guards.
-	for attempt := 0; ; attempt++ {
-		if err := retry.Wait(ctx, 25*time.Millisecond, 500*time.Millisecond, attempt); err != nil {
-			return api.EnvBatchResponse{}, err
-		}
-		out, err := s.applyEnvBatchTx(ctx, in, hash)
-		var pgErr *pgconn.PgError
-		if attempt >= 2 || !errors.As(err, &pgErr) || pgErr.Code != "40P01" && pgErr.Code != "40001" {
-			return out, err
-		}
-		if err := ctx.Err(); err != nil {
-			return api.EnvBatchResponse{}, err
-		}
-	}
+	// The retry keeps the same receipt identity and revision, so it never
+	// weakens a guard.
+	return retryConfigDeadlock(ctx, func() (api.EnvBatchResponse, error) { return s.applyEnvBatchTx(ctx, in, hash) })
 }
 
 func (s *PgStore) EnvBatchReceipt(ctx context.Context, accountID, appID, scope, requestID, proof string) (api.EnvBatchResponse, error) {
@@ -107,7 +92,7 @@ func (s *PgStore) applyEnvBatchTx(ctx context.Context, in EnvBatchChange, hash [
 	if err = q.LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: mustPgUUID(in.AppID), Scope: in.Scope}); err != nil {
 		return api.EnvBatchResponse{}, err
 	}
-	if err = q.LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: mustPgUUID(in.AppID), Scope: "__env_quota__"}); err != nil {
+	if err = q.LockAppConfigScope(ctx, tx, sqlc.LockAppConfigScopeParams{AppID: mustPgUUID(in.AppID), Scope: configQuotaLockScope}); err != nil {
 		return api.EnvBatchResponse{}, err
 	}
 	if _, err = q.LockEnvBatchOwner(ctx, tx, sqlc.LockEnvBatchOwnerParams{AppID: mustPgUUID(in.AppID), AccountID: mustPgUUID(in.AccountID)}); err != nil {

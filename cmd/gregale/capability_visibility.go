@@ -277,6 +277,11 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 		// The selected lead determines which capability, if any, is needed.
 		return path, false
 	}
+	if !helpRequest && len(args) >= 3 && args[0] == "release" && args[1] == "rollback" && args[2] == "status" && !rollbackStatusNamesSwitch(args[3:]) {
+		// Only the switch form belongs to database rollbacks; --operation
+		// follows an ordinary one, as `gregale rollback status` does.
+		return path, false
+	}
 	capability := cliPathCapability(path)
 	if path == "debug bundle" && !helpRequest && len(args) >= 2 {
 		// Exact request export retains its debugger gate. Scoped capture and

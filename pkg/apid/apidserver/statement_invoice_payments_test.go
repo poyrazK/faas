@@ -90,4 +90,7 @@ func TestStatementInvoicePaymentStatusAndNotifications(t *testing.T) {
 	if res := f.e.Do(t, http.MethodGet, "/v1/account/statement-invoices?status=owed", nil, nil); res.Code != http.StatusBadRequest {
 		t.Fatalf("unknown status: %d", res.Code)
 	}
+	if res := f.e.Do(t, http.MethodGet, "/v1/account/statement-invoices?cursor=garbage", nil, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("unknown cursor: %d", res.Code)
+	}
 }

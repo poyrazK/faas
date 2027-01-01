@@ -26042,6 +26042,11 @@ func (s *PgStore) ReapManagedRealtimePublishIdempotency(ctx context.Context, lim
 }
 
 func (s *PgStore) PutIdempotent(ctx context.Context, accountID, key string, status int, body []byte) error {
+	if body == nil {
+		// A 204 has no body. Stored as NULL it broke the column's constraint,
+		// so the key stayed in flight and every retry got a 409 (r203).
+		body = []byte{}
+	}
 	_, err := s.pool.Exec(ctx,
 		`insert into idempotency_keys (key, account_id, response_status, response_body)
 		 values ($1, $2, $3, $4)
@@ -26750,12 +26755,18 @@ func (s *PgStore) DeleteAppSecretInScopeWithRevocation(ctx context.Context, acco
 	if accountID == "" || appID == "" || scope == "" || key == "" {
 		return AppSecretRevocation{}, ErrInvalidArgument
 	}
+	return retryConfigDeadlock(ctx, func() (AppSecretRevocation, error) {
+		return s.deleteAppSecretInScopeOnce(ctx, accountID, appID, scope, key)
+	})
+}
+
+func (s *PgStore) deleteAppSecretInScopeOnce(ctx context.Context, accountID, appID, scope, key string) (AppSecretRevocation, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return AppSecretRevocation{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := lockAppSecretTarget(ctx, tx, appID, scope, key); err != nil {
+	if err := lockAppSecretWrite(ctx, tx, appID, scope, key); err != nil {
 		return AppSecretRevocation{}, err
 	}
 	r, err := deleteAppSecretInScopeTx(ctx, tx, accountID, appID, scope, key)
@@ -26891,6 +26902,12 @@ func (s *PgStore) GetAppSecretRevocation(ctx context.Context, accountID, appID, 
 // releases it automatically. A provisioning, ready, failed, or deleting
 // binding continues to own its target until it reaches the deleted tombstone.
 func (s *PgStore) mutateCustomerAppSecret(ctx context.Context, appID, scope, key, query string, arguments ...any) (pgconn.CommandTag, error) {
+	return retryConfigDeadlock(ctx, func() (pgconn.CommandTag, error) {
+		return s.mutateCustomerAppSecretOnce(ctx, appID, scope, key, query, arguments...)
+	})
+}
+
+func (s *PgStore) mutateCustomerAppSecretOnce(ctx context.Context, appID, scope, key, query string, arguments ...any) (pgconn.CommandTag, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return pgconn.CommandTag{}, err
@@ -26901,9 +26918,10 @@ func (s *PgStore) mutateCustomerAppSecret(ctx context.Context, appID, scope, key
 		return pgconn.CommandTag{}, ErrInvalidArgument
 	}
 	// Binding reservations and managed secret writes take the target lock
-	// before any apps row lock, so take it first here too. The app lock still
-	// precedes the write, whose release-snapshot trigger locks the app.
-	if err := lockAppSecretTarget(ctx, tx, appID, scope, key); err != nil {
+	// before any apps row lock, so take it first here too, then the config
+	// locks. The app lock still precedes the write, whose release-snapshot
+	// trigger locks the app.
+	if err := lockAppSecretWrite(ctx, tx, appID, scope, key); err != nil {
 		return pgconn.CommandTag{}, err
 	}
 	if _, err := sqlc.New().LockRuntimeSecretAppExclusive(ctx, tx, sqlc.LockRuntimeSecretAppExclusiveParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(appID)}); err != nil {

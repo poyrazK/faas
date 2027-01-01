@@ -951,6 +951,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// the transport is unset. Both escapes are documented in the
 	// boot hint below so the message names every escape hatch.
 	mailer := deps.mailer
+	var mailMetrics mail.Metrics
 	if mailer == nil {
 		var err error
 		mailer, err = mail.SenderFromEnv(deps.getenv, log)
@@ -960,6 +961,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				"    - set FAAS_MAIL_TRANSPORT=resend (or postmark) plus FAAS_MAIL_FROM and the provider key in /etc/faas/sealed.env\n"+
 				"    - set FAAS_MAIL_TRANSPORT=log to keep mail in the journal\n"+
 				"    - set FAAS_DEV=1 on a dev/CI box where unset transport should resolve to log", err)
+		}
+		if registered, merr := mail.NewPrometheusMetrics(ops.Registry(), ops.MetricPrefix()); merr != nil {
+			log.Warn("meterd: mail metrics unavailable", "err", merr)
+		} else {
+			mailMetrics = registered
 		}
 	}
 	// PR #1191 fixup: wrap the transport with the decorator stack so
@@ -976,9 +982,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				Inner:         mailer,
 				TransportName: transportLabel,
 				Log:           log,
+				Metrics:       mailMetrics,
 			},
-			Store: mailStoreCheckerAdapter{s: store},
-			Log:   log,
+			Store:   mailStoreCheckerAdapter{s: store},
+			Log:     log,
+			Metrics: mailMetrics,
 		}
 	}
 
@@ -1833,7 +1841,7 @@ func buildSafeDeployOrchestrator(deps runDeps, store state.Store, ops *wire.OpsM
 	// the store at the seam.
 	storeAdapter := &safedeployStoreAdapter{store: store}
 	const actorSentinel = "meterd:safedeploy"
-	orchestrator := safedeploy.NewOrchestrator(storeAdapter, log, actorSentinel, actorSentinel)
+	orchestrator := safedeploy.NewOrchestrator(storeAdapter, log, actorSentinel, "")
 	if token == "" {
 		// #1926: without the safe-release tokens nothing advances a canary
 		// ladder, but a deployment with no ladder (or one already at its last

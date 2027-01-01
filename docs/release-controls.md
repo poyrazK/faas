@@ -302,6 +302,8 @@ gregale release freeze list [--app my-api | --org acme]
 gregale release freeze lift <id> [--app my-api | --org acme]
 ```
 
+A one-off freeze lasts at most 90 days. To freeze until someone lifts it, give no end.
+
 A company organization owns the freezes of its apps, whoever created the app.
 A freeze on all apps with `--org` covers every app of that organization; a
 freeze with `--all-apps` covers only your personal apps. On a company app,
