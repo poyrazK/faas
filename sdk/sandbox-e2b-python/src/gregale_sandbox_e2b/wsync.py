@@ -10,6 +10,7 @@ UTF-8 byte order Go sorts by.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import io
@@ -393,6 +394,20 @@ def path_match(pattern: str, name: str) -> bool:
     return not n
 
 
+@functools.lru_cache(maxsize=2 * MAX_PATTERNS)
+def _segment_test(pattern: str) -> Callable[[str], bool]:
+    """path_match for one valid pattern and many names without a '/'. Nearly
+    every ignore pattern is a plain name or has one '*', which str's own
+    methods match many times faster."""
+    if any(c in pattern for c in "?[\\") or pattern.count("*") > 1:
+        return functools.partial(path_match, pattern)
+    before, star, after = pattern.partition("*")
+    if not star:
+        return pattern.__eq__
+    least = len(before) + len(after)
+    return lambda name: len(name) >= least and name.startswith(before) and name.endswith(after)
+
+
 def _valid_glob(segment: str) -> bool:
     try:
         path_match(segment, "")
@@ -446,7 +461,7 @@ def _glob_segments(parts: List[str], pat: List[str]) -> bool:
         if not rest:
             return len(parts) > 0
         return any(_glob_segments(parts[skip:], rest) for skip in range(len(parts) + 1))
-    if not parts or not path_match(pat[0], parts[0]):
+    if not parts or not _segment_test(pat[0])(parts[0]):
         return False
     return _glob_segments(parts[1:], pat[1:])
 
@@ -497,7 +512,7 @@ class Matcher:
         for p in self._patterns:
             if p.dir_only and not is_dir:
                 continue
-            hit = _glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], name)
+            hit = _glob_segments(parts, p.segments) if p.anchored else _segment_test(p.segments[0])(name)
             if hit:
                 ignored = not p.negate
         return ignored

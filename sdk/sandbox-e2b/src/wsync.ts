@@ -270,6 +270,25 @@ export function pathMatch(pattern: string, name: string): boolean {
   return n.length === 0;
 }
 
+const segmentTests = new Map<string, (name: string) => boolean>();
+
+/**
+ * pathMatch for one valid pattern and many names without a '/'. Nearly every ignore pattern is a plain name or has one
+ * '*', which string methods match many times faster.
+ */
+function segmentTest(pattern: string): (name: string) => boolean {
+  let test = segmentTests.get(pattern);
+  if (!test) {
+    const [before, after, more] = pattern.split('*');
+    if (/[?[\\]/.test(pattern) || more !== undefined) test = (name) => pathMatch(pattern, name);
+    else if (after === undefined) test = (name) => name === pattern;
+    else test = (name) => name.length >= before!.length + after.length && name.startsWith(before!) && name.endsWith(after);
+    if (segmentTests.size >= 2 * MAX_PATTERNS) segmentTests.clear();
+    segmentTests.set(pattern, test);
+  }
+  return test;
+}
+
 function validGlob(segment: string): boolean {
   try {
     pathMatch(segment, '');
@@ -321,7 +340,7 @@ function globSegments(parts: string[], pat: string[]): boolean {
     }
     return false;
   }
-  if (parts.length === 0 || !pathMatch(pat[0]!, parts[0]!)) return false;
+  if (parts.length === 0 || !segmentTest(pat[0]!)(parts[0]!)) return false;
   return globSegments(parts.slice(1), pat.slice(1));
 }
 
@@ -377,7 +396,7 @@ export class Matcher {
     let ignored = false;
     for (const p of this.#patterns) {
       if (p.dirOnly && !isDir) continue;
-      const hit = p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, name);
+      const hit = p.anchored ? globSegments(parts, p.segments) : segmentTest(p.segments[0]!)(name);
       if (hit) ignored = !p.negate;
     }
     return ignored;

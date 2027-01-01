@@ -838,23 +838,6 @@ test('Sandbox.sync reports a conflict the sandbox found while applying', async (
   }
 });
 
-test('WalkMatcher answers what Matcher does, in any order of paths', () => {
-  const names = ['a', 'b', 'build', 'keep', 'x.log', '.git', 'src', 'a.go'];
-  const lines = ['build/', '*.log', '!keep/*.log', '/a/b', 'src/**/x.log', '!/a/build/', '/b/*', '!/b/keep', 'a.go/'];
-  let seed = 1;
-  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-  for (let i = 0; i < 100; i++) {
-    const picked = lines.filter(() => rnd(2) === 0);
-    const m = new w.Matcher(picked);
-    const walk = new w.WalkMatcher(m);
-    for (let j = 0; j < 200; j++) {
-      const p = Array.from({ length: 1 + rnd(5) }, () => names[rnd(names.length)]).join('/');
-      const dir = rnd(2) === 0;
-      assert.equal(walk.ignored(p, dir), m.ignored(p, dir), `${JSON.stringify(picked)} ${p} ${dir}`);
-    }
-  }
-});
-
 test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();
@@ -884,6 +867,31 @@ test('a name with a line break is not a sync path and no scan lists it', async (
   await fsp.writeFile(path.join(dir, 'd\nir', 'c'), '3');
   const { entries } = await w.scan(dir, new w.Matcher([]));
   assert.deepEqual(entries.map((e) => e.path), ['ok']);
+});
+
+test('a pattern of one name matches what pathMatch does', () => {
+  const names = ['a', 'ab', 'aba', 'a.log', '.log', 'log', '*', 'a*', '\u00e9a', '[a]', 'a?'];
+  for (const p of ['a', 'a*', '*a', '*', 'a*a', '*.log', 'a**', '*a*', '?', 'a?', '[ab]*', '\\*', 'a\\*', '\u00e9*']) {
+    const m = new w.Matcher([p]);
+    for (const name of names) assert.equal(m.ignored(name, false), w.pathMatch(p, name), `${p} ${name}`);
+  }
+});
+
+test('WalkMatcher answers what Matcher does, in any order of paths', () => {
+  const names = ['a', 'b', 'build', 'keep', 'x.log', '.git', 'src', 'a.go'];
+  const lines = ['build/', '*.log', '!keep/*.log', '/a/b', 'src/**/x.log', '!/a/build/', '/b/*', '!/b/keep', 'a.go/'];
+  let seed = 1;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 100; i++) {
+    const picked = lines.filter(() => rnd(2) === 0);
+    const m = new w.Matcher(picked);
+    const walk = new w.WalkMatcher(m);
+    for (let j = 0; j < 200; j++) {
+      const p = Array.from({ length: 1 + rnd(5) }, () => names[rnd(names.length)]).join('/');
+      const dir = rnd(2) === 0;
+      assert.equal(walk.ignored(p, dir), m.ignored(p, dir), `${JSON.stringify(picked)} ${p} ${dir}`);
+    }
+  }
 });
 
 test('a manifest entry the local side would skip is dropped before planning', () => {

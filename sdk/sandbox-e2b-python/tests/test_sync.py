@@ -331,6 +331,24 @@ class VectorsTest(unittest.TestCase):
         entries, _ = w.scan(d, w.Matcher([]))
         self.assertEqual([e.path for e in entries], ["ok"])
 
+    def test_segment_test_answers_what_path_match_does(self) -> None:
+        names = ["", "a", "ab", "aba", "a.log", ".log", "log", "*", "a*", "\u00e9a", "a\nb", "[a]", "a?"]
+        for p in ["a", "a*", "*a", "*", "a*a", "*.log", "**", "a**", "*a*", "?", "a?", "[ab]*", "\\*", "a\\*", "\u00e9*"]:
+            for name in names:
+                self.assertEqual(w._segment_test(p)(name), w.path_match(p, name), (p, name))
+
+    def test_walk_matcher_answers_what_matcher_does(self) -> None:
+        names = ["a", "b", "build", "keep", "x.log", ".git", "src", "a.go"]
+        lines = ["build/", "*.log", "!keep/*.log", "/a/b", "src/**/x.log", "!/a/build/", "/b/*", "!/b/keep", "a.go/"]
+        rng = random.Random(1)
+        for _ in range(100):
+            picked = [line for line in lines if rng.random() < 0.5]
+            m = w.Matcher(picked)
+            walk = w.WalkMatcher(m)
+            for _ in range(200):
+                p, is_dir = "/".join(rng.choices(names, k=rng.randint(1, 5))), rng.random() < 0.5
+                self.assertEqual(walk.ignored(p, is_dir), m.ignored(p, is_dir), (picked, p, is_dir))
+
     def test_untrusted_manifest_entries_are_dropped(self) -> None:
         h = "a" * 64
         m = w.Matcher(["*.secret"])
@@ -1065,18 +1083,6 @@ class SandboxSyncTest(unittest.TestCase):
         r = sb.sync(self.local, state_dir=self.state, allow_deletes=True)
         self.assertEqual((r.applied, r.pulled.deleted, r.held_deletes), (True, 20, []))
         self.assertFalse(os.path.exists(os.path.join(self.local, "src")))
-
-    def test_walk_matcher_answers_what_matcher_does(self) -> None:
-        names = ["a", "b", "build", "keep", "x.log", ".git", "src", "a.go"]
-        lines = ["build/", "*.log", "!keep/*.log", "/a/b", "src/**/x.log", "!/a/build/", "/b/*", "!/b/keep", "a.go/"]
-        rng = random.Random(1)
-        for _ in range(100):
-            picked = [line for line in lines if rng.random() < 0.5]
-            m = w.Matcher(picked)
-            walk = w.WalkMatcher(m)
-            for _ in range(200):
-                p, is_dir = "/".join(rng.choices(names, k=rng.randint(1, 5))), rng.random() < 0.5
-                self.assertEqual(walk.ignored(p, is_dir), m.ignored(p, is_dir), (picked, p, is_dir))
 
     def test_conflict_found_while_applying(self) -> None:
         put(self.local, "a.txt", "one")
