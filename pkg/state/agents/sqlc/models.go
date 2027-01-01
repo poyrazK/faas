@@ -2806,6 +2806,12 @@ type SandboxNetworkPolicy struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type SandboxPackagePolicy struct {
+	AccountID pgtype.UUID
+	Policy    []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SandboxPipelineAppPolicy struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
@@ -3036,6 +3042,7 @@ type SandboxSession struct {
 	OwnEgressAllow              []string
 	OwnEgressDeny               []string
 	OwnEgressReport             bool
+	Packages                    []byte
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

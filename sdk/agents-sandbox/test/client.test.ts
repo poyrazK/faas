@@ -476,6 +476,9 @@ test('create waits for the VM and materializes the manifest', async () => {
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', networkPolicy: 'ci' } }), TypeError);
   // §2 — an empty policy, such as an unset variable, never clears the session's rules.
   await assert.rejects(session.updateNetwork({ policy: '' }), /policy is empty/);
+  // adr: 20270101150000 — package rules travel in the API's names.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { packages: { malware: 'block', minAgeDays: 3, ageExempt: ['npm:@acme/ui'] } } });
+  assert.deepEqual(fake.created, { preset: 'codex', packages: { malware: 'block', min_age_days: 3, age_exempt: ['npm:@acme/ui'] } });
   // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.
   await client.create({ manifest: new Manifest({ entries: {} }), options: { staticEgress: 'shared' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', static_egress: 'shared' } });

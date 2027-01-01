@@ -20440,6 +20440,18 @@ func (q *Queries) GetSandboxNetworkPolicy(ctx context.Context, db DBTX, arg GetS
 	return i, err
 }
 
+const getSandboxPackagePolicy = `-- name: GetSandboxPackagePolicy :one
+SELECT policy FROM sandbox_package_policies WHERE account_id = $1::text::uuid
+`
+
+// ADR-20270101150000: the account's package rules for its sandbox sessions.
+func (q *Queries) GetSandboxPackagePolicy(ctx context.Context, db DBTX, accountID string) ([]byte, error) {
+	row := db.QueryRow(ctx, getSandboxPackagePolicy, accountID)
+	var policy []byte
+	err := row.Scan(&policy)
+	return policy, err
+}
+
 const getSandboxPortPreviewName = `-- name: GetSandboxPortPreviewName :one
 SELECT (n.label || '.' || d.domain)::text AS hostname FROM sandbox_preview_names n JOIN sandbox_preview_domains d ON d.id = n.domain_id
  WHERE n.sandbox_id = $1::text::uuid AND n.port = $2::integer
@@ -20604,7 +20616,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, browser_signed_requests, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
-  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials, coalesce(packages, 'null'::jsonb)::jsonb AS packages,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
@@ -20689,6 +20701,7 @@ type GetSandboxSessionRow struct {
 	BrowserRequestRulesApplied  int64
 	RequiresAppRead             bool
 	Credentials                 []byte
+	Packages                    []byte
 	CreatedByKeyID              string
 	StaticEgress                string
 	Record                      bool
@@ -20768,6 +20781,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.BrowserRequestRulesApplied,
 		&i.RequiresAppRead,
 		&i.Credentials,
+		&i.Packages,
 		&i.CreatedByKeyID,
 		&i.StaticEgress,
 		&i.Record,
@@ -26026,7 +26040,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
+  credentials_sealed,credentials_set,credentials,packages,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -26036,7 +26050,7 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
-  src.credentials_sealed,src.credentials_set,src.credentials,
+  src.credentials_sealed,src.credentials_set,src.credentials,src.packages,
   $5::text::uuid, $6::text::uuid,
   -- A persistent fork keeps its source's paused retention (ADR-20261227171500 §3).
   CASE WHEN $1::text='persistent' THEN src.paused_retention_sec END, $7::text
@@ -26085,7 +26099,7 @@ INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
+  credentials_sealed,credentials_set,credentials,packages,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, $2::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($3::integer, src.idle_timeout_sec),
   $4::timestamptz, $5::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -26096,10 +26110,12 @@ SELECT coalesce(NULLIF($1::text, '')::uuid, gen_random_uuid()), src.account_id, 
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- A tool version's checkpoint never passes credentials on (ADR-20261218142233 §1):
   -- calls, a grantee's too, must not run with the publisher's, even ones added
-  -- to the source after the publish was checked.
-  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
-  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
-  CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$8::text::uuid,
+  -- to the source after the publish was checked. A set that holds package rules
+  -- and no credential (ADR-20270101150000) is passed on.
+  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_sealed END,
+  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials_set END,
+  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.credentials END,
+  CASE WHEN k.tool_version_id IS NULL OR coalesce(src.credentials, '[]'::jsonb) = '[]'::jsonb THEN src.packages END,$8::text::uuid,
   $9::text::uuid, $10::boolean,
   CASE WHEN $2::text='persistent' THEN src.paused_retention_sec END, $11::text
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$6::text::uuid AND k.source_session_id=src.id
@@ -26427,7 +26443,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,paused_retention_sec)
+  credentials_sealed,credentials_set,credentials,packages,created_by_key_id,created_by_run_token_id,lifetime_sec,name,identity_name,paused_retention_sec)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -26448,8 +26464,8 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $53::text,$54::integer,$55::text,
   $56::text::uuid,$57::text,
   $58::text,$59::integer,
-  $60::bytea,$61::text::uuid,$62::jsonb,
-  $63::text::uuid,$64::text::uuid,$65::integer,$66::text,$67::text,$68::bigint)
+  $60::bytea,$61::text::uuid,$62::jsonb,$63::jsonb,
+  $64::text::uuid,$65::text::uuid,$66::integer,$67::text,$68::text,$69::bigint)
 RETURNING id::text AS id
 `
 
@@ -26516,6 +26532,7 @@ type InsertSandboxSessionParams struct {
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.Text
 	Credentials                 []byte
+	Packages                    []byte
 	CreatedByKeyID              pgtype.Text
 	CreatedByRunTokenID         pgtype.Text
 	LifetimeSec                 pgtype.Int4
@@ -26588,6 +26605,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CredentialsSealed,
 		arg.CredentialsSet,
 		arg.Credentials,
+		arg.Packages,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
 		arg.LifetimeSec,
@@ -33112,7 +33130,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, browser_payment_frames, browser_signed_requests, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
-  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials, coalesce(packages, 'null'::jsonb)::jsonb AS packages,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions, coalesce(identity_name, '')::text AS identity_name,
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
@@ -33206,6 +33224,7 @@ type ListSandboxSessionsRow struct {
 	BrowserRequestRulesApplied  int64
 	RequiresAppRead             bool
 	Credentials                 []byte
+	Packages                    []byte
 	CreatedByKeyID              string
 	StaticEgress                string
 	Record                      bool
@@ -33299,6 +33318,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.BrowserRequestRulesApplied,
 			&i.RequiresAppRead,
 			&i.Credentials,
+			&i.Packages,
 			&i.CreatedByKeyID,
 			&i.StaticEgress,
 			&i.Record,
@@ -39632,6 +39652,22 @@ func (q *Queries) PutSandboxNetworkPolicy(ctx context.Context, db DBTX, arg PutS
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const putSandboxPackagePolicy = `-- name: PutSandboxPackagePolicy :exec
+INSERT INTO sandbox_package_policies (account_id, policy)
+VALUES ($1::text::uuid, $2::jsonb)
+ON CONFLICT (account_id) DO UPDATE SET policy = EXCLUDED.policy, updated_at = now()
+`
+
+type PutSandboxPackagePolicyParams struct {
+	AccountID string
+	Policy    []byte
+}
+
+func (q *Queries) PutSandboxPackagePolicy(ctx context.Context, db DBTX, arg PutSandboxPackagePolicyParams) error {
+	_, err := db.Exec(ctx, putSandboxPackagePolicy, arg.AccountID, arg.Policy)
+	return err
 }
 
 const putSandboxPipelineAppPolicy = `-- name: PutSandboxPipelineAppPolicy :execrows
@@ -50376,12 +50412,13 @@ UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
   credentials_sealed=CASE WHEN $10::boolean THEN $11::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN $10::boolean THEN $12::text::uuid ELSE credentials_set END,
   credentials=CASE WHEN $10::boolean THEN $13::jsonb ELSE credentials END,
+  packages=CASE WHEN $10::boolean THEN $14::jsonb ELSE packages END,
   network_revision=network_revision+1, updated_at=now()
- WHERE id=$14::text::uuid AND account_id=$15::text::uuid
+ WHERE id=$15::text::uuid AND account_id=$16::text::uuid
  AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
  AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
- AND network_revision=$16::bigint
- AND (NOT $17::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+ AND network_revision=$17::bigint
+ AND (NOT $18::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
    OR (network_credentials_update AND network_live_lease = lease_token))
 RETURNING network_revision, state
 `
@@ -50400,6 +50437,7 @@ type UpdateSandboxSessionNetworkParams struct {
 	CredentialsSealed     []byte
 	CredentialsSet        pgtype.Text
 	Credentials           []byte
+	Packages              []byte
 	SessionID             string
 	AccountID             string
 	ExpectedRevision      int64
@@ -50436,6 +50474,7 @@ func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg 
 		arg.CredentialsSealed,
 		arg.CredentialsSet,
 		arg.Credentials,
+		arg.Packages,
 		arg.SessionID,
 		arg.AccountID,
 		arg.ExpectedRevision,

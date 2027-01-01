@@ -191,6 +191,11 @@ Environment=FAAS_SANDBOX_REPAIR=1
 # ADR-20261027090013 step 8: preview URLs under this domain
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
+{% if faas_sandbox_package_rules | default(false) | bool %}
+# ADR-20270101150000 §6: package rules for sandbox sessions.
+Environment=FAAS_SANDBOX_PACKAGE_RULES=1
+Environment=FAAS_SANDBOX_PACKAGE_MALWARE_DEFAULT={{ faas_sandbox_package_malware_default | default('off', true) }}
+{% endif %}
 {% if faas_sandbox_network_policies | default(false) | bool %}
 # ADR-20261230143000 §4: named network policies for web sandbox sessions.
 Environment=FAAS_SANDBOX_NETWORK_POLICIES=1

@@ -23864,6 +23864,13 @@ type SandboxNetworkPolicy struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+// ADR-20270101150000 account default package rules for sandbox sessions, written by apid.
+type SandboxPackagePolicy struct {
+	AccountID pgtype.UUID
+	Policy    []byte
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SandboxPipelineAppPolicy struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
@@ -24212,6 +24219,8 @@ type SandboxSession struct {
 	OwnEgressAllow  []string
 	OwnEgressDeny   []string
 	OwnEgressReport bool
+	// ADR-20270101150000 the package rules in credentials_sealed, as GET shows them; NULL for none.
+	Packages []byte
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

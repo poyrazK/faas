@@ -330,6 +330,12 @@ These are built but switched off. Write to us if you need one.
 - Public TCP ports (a raw TCP address on the edge, for Postgres or SSH).
   `gregale sandbox session port-forward` works.
 - Checkpoints and named volumes.
+- Package rules. `gregale sandbox package policy set --malware block
+  --min-package-age 3` refuses npm and PyPI packages on the public malware list
+  and versions published less than 3 days ago, in every session with network
+  access. A session can add stricter rules (`packages` in the API). On every
+  plan. In a Docker session, containers must trust
+  `/etc/gregale/egress-ca.pem` to install packages.
 - Named network policies. Save egress rules once with
   `gregale sandbox network policy set ci --allow github.com` and start web
   sessions on them with `--policy ci` (`network.policy` in the API). An edit

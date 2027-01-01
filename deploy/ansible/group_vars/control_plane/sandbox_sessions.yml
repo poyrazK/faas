@@ -25,6 +25,14 @@ faas_sandbox_egress_udp_rules: false
 # ADR-20261230143000 §4: named network policies (apid only). On only after every
 # apid runs the release that carries them.
 faas_sandbox_network_policies: false
+# ADR-20270101150000 §6: package rules for sandbox sessions. On only once
+# agentproxyd and vmmd on every node run the release that carries them, since
+# an older one refuses the session, and the gateways keep the malware list
+# (faas_agentproxyd_malware_list).
+faas_sandbox_package_rules: false
+# The malware mode of accounts that chose none: off, report or block. Not
+# before vmmd adopts sessions with a sealed set across its restart (§6).
+faas_sandbox_package_malware_default: "off"
 # ADR-20261228185458: keep and serve each web-mode session's connections by minute
 # and its refusals (agentd and apid). On only after agentproxyd, vmmd, schedd
 # and agentd run the release that carries it.

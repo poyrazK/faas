@@ -4678,6 +4678,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/sandbox-browser-challenge-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutChallengeChannels))))))
 	mux.HandleFunc("GET /v1/sandbox-egress-addresses", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressAddresses)))))
 	mux.HandleFunc("GET /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressPolicy)))))
+	// ADR-20270101150000: the account's rules for packages its sessions install.
+	mux.HandleFunc("GET /v1/sandbox-package-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetPackagePolicy)))))
+	mux.HandleFunc("PUT /v1/sandbox-package-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutPackagePolicy))))))
 	mux.HandleFunc("PUT /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutEgressPolicy))))))
 	// ADR-20261230143000: named network policies for web sessions.
 	mux.HandleFunc("GET /v1/sandbox-network-policies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListNetworkPolicies)))))

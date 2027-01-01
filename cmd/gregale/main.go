@@ -733,6 +733,8 @@ func run(args []string) (status int) {
 		return cmdSandboxTelemetry(args[1:])
 	case "sandbox-network-policy":
 		return cmdSandboxNetworkPolicy(args[1:])
+	case "sandbox-package-policy":
+		return cmdSandboxPackagePolicy(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":

@@ -52,8 +52,8 @@ func (h *Handler) UpdateNetwork(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	if body.Network == nil && body.Credentials == nil {
-		api.WriteProblem(w, api.ErrValidation("give network, credentials or both"))
+	if body.Network == nil && body.Credentials == nil && body.Packages == nil {
+		api.WriteProblem(w, api.ErrValidation("give network, credentials or packages"))
 		return
 	}
 	// The revision is read before the session row the change is built from:
@@ -109,7 +109,8 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
-		Network: networkView(sb.NetworkMode, a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny), Credentials: sb.Credentials}
+		Network: networkView(sb.NetworkMode, a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny), Credentials: sb.Credentials,
+		Packages: a.Packages}
 	if a.NetworkPolicy != nil {
 		out.Network.Policy = a.NetworkPolicy.Name
 	}
@@ -211,7 +212,20 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}
+	// New credentials make a new sealed set, which keeps the session's package
+	// rules; the account's may have changed since, but live sessions keep what
+	// they started with.
+	a.Packages = sb.Packages
 	change := agentstore.SandboxNetworkChange{}
+	if body.Packages != nil {
+		if body.Credentials == nil && len(sb.Credentials) > 0 {
+			// apid cannot open the set to put new rules beside the old values.
+			return change, a, api.ErrValidation("this session has credentials: give them again with packages, since both are sealed together")
+		}
+		if prob := h.applyPackages(ctx, acct, &a, body.Packages); prob != nil {
+			return change, a, prob
+		}
+	}
 	switch {
 	case body.Credentials != nil && hasTypedCredential(sb.Credentials, *body.Credentials):
 		// The sealed blob carries a session's typed credentials beside its
@@ -226,15 +240,17 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		// (ADR-20261207161113 §12).
 		return change, a, api.ErrValidation("this session's registry credentials are set when it is created; " +
 			"a network update cannot change its credentials")
-	case body.Credentials != nil && len(*body.Credentials) > 0:
-		caller := credentialCaller{By: sessionCreator(r, acct), Groups: h.groupCredentialAccess(r)}
-		if prob := h.credentials(ctx, acct, *body.Credentials, caller, &a); prob != nil {
+	case body.Credentials != nil || body.Packages != nil:
+		var creds []api.SandboxCredential
+		caller := credentialCaller{By: sessionCreator(r, acct)}
+		if body.Credentials != nil && len(*body.Credentials) > 0 {
+			creds, caller.Groups = *body.Credentials, h.groupCredentialAccess(r)
+		}
+		if prob := h.credentials(ctx, acct, creds, caller, &a); prob != nil {
 			return change, a, prob
 		}
-		change.ReplaceCredentials = true
+		change.ReplaceCredentials, change.Packages = true, a.Packages
 		change.CredentialsSealed, change.CredentialsSet, change.Credentials = a.CredentialsSealed, a.CredentialsSet, a.Credentials
-	case body.Credentials != nil:
-		change.ReplaceCredentials = true
 	case body.Network != nil && len(sb.Credentials) > 0:
 		// Kept credentials keep their hosts on a new allow list, and kept
 		// forwards need their service allowed as at create. Host rules open
@@ -382,6 +398,7 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 			creds = append(creds, c)
 		}
 		fields["credentials"] = creds
+		fields["packages"] = packageAudit(c.Packages)
 	}
 	h.Audit(ctx, "sandbox.network.updated", sb.AccountID, fields)
 }

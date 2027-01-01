@@ -14280,6 +14280,14 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxPackageMinAgeDaysMax bounds min_age_days of a package policy, and
+	// SandboxPackageRefsMax each of its age_exempt and deny lists
+	// (ADR-20270101150000).
+	SandboxPackageMinAgeDaysMax = 90
+	SandboxPackageRefsMax       = 200
+	// SandboxPackagePolicyRequestMaxBytes bounds a PUT of the account's package
+	// policy: two full lists of long package names.
+	SandboxPackagePolicyRequestMaxBytes = 160 << 10
 	// SandboxNetworkPoliciesMax bounds an account's named network policies
 	// (ADR-20261230143000 §1).
 	SandboxNetworkPoliciesMax = [4]int{1, 5, 20, 100}

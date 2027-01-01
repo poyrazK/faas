@@ -68,8 +68,9 @@ func (f *fakeStore) UpdateSandboxNetwork(_ context.Context, accountID, id string
 	}
 	f.setPolicyRev(id, c.NetworkPolicy)
 	if c.ReplaceCredentials {
-		sb.Credentials = c.Credentials
+		sb.Credentials, sb.Packages = c.Credentials, c.Packages
 	}
+	f.change = c
 	n.Revision++
 	if f.networkApplies {
 		n.AppliedRevision = n.Revision

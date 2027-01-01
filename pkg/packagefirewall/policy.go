@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Ecosystem is a package registry family.
@@ -31,12 +33,8 @@ const (
 	Block  Mode = "block"
 )
 
-// Policy limits.
-const (
-	MinAgeDaysMax = 90
-	RefsMax       = 200
-	refMaxBytes   = 300
-)
+// refMaxBytes bounds one package reference.
+const refMaxBytes = 300
 
 // Policy is one VM's package rules.
 type Policy struct {
@@ -62,8 +60,8 @@ func (s refSet) has(eco Ecosystem, name, version string) bool {
 }
 
 func parseRefs(field string, refs []string) (refSet, error) {
-	if len(refs) > RefsMax {
-		return nil, fmt.Errorf("%s: at most %d packages", field, RefsMax)
+	if len(refs) > api.SandboxPackageRefsMax {
+		return nil, fmt.Errorf("%s: at most %d packages", field, api.SandboxPackageRefsMax)
 	}
 	out := refSet{}
 	for _, ref := range refs {
@@ -129,8 +127,8 @@ func (p Policy) compile() (*compiled, error) {
 	default:
 		return nil, errors.New("malware is off, report or block")
 	}
-	if p.MinAgeDays < 0 || p.MinAgeDays > MinAgeDaysMax {
-		return nil, fmt.Errorf("min_age_days is 0 to %d", MinAgeDaysMax)
+	if p.MinAgeDays < 0 || p.MinAgeDays > api.SandboxPackageMinAgeDaysMax {
+		return nil, fmt.Errorf("min_age_days is 0 to %d", api.SandboxPackageMinAgeDaysMax)
 	}
 	var err error
 	if c.exempt, err = parseRefs("age_exempt", p.AgeExempt); err != nil {

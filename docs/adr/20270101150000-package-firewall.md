@@ -52,11 +52,18 @@ An agent in a sandbox installs packages nobody looked at. Most attacks on npm an
 - A node that does not know the policy must refuse the set rather than drop the rules: a marker as in ADR-20261224200000 §7, with a feature of its own (`package_rules`). The gateway also answers whether it took them, and vmmd fails closed if it did not.
 - The policy is part of the broker spec, so a changed policy cuts the session's open connections to the registries, and a hand-off passes it on. Port 80 to the registries is closed when a rule can refuse anything.
 
+- **Who decides.** A session's rules are the account's with its own on top, which can be stricter and never weaker: a later mode, a higher age, more denied packages, fewer exemptions. The platform's default mode applies only where the account named none, and a session may go below it. Sessions opened by an agent's tools take the account's rules. Live sessions and forks keep the rules they started with.
+- apid cannot open a sealed set, so a change of the rules of a session with credentials needs the credentials given again. New credentials keep the rules.
+- **Docker.** Containers in a session's Docker Engine do not trust its CA, so a package install in one fails on TLS until the image or the run mounts `/etc/gregale/egress-ca.pem`. Rules an account or session asks for apply there all the same; the platform's default does not.
+- A tool version starts with its source's rules while the source has no credential. A source given credentials after the publish passes on neither them nor the rules.
+- A `browse` task and the platform's own sessions have no rules: they install nothing a customer chose.
+
 ### 6. Rollout
 
 1. The rules and the list sync, as a package nothing calls. **Built.**
 2. `agentproxyd`: policy in the registration, the list's refresh, metrics and a log line per refusal. **Built**, with the timer off behind `faas_agentproxyd_malware_list`; no session has a policy yet.
-3. apid, agentd and vmmd: `packages` on sandbox create and as an account default, the CA for every session, CLI, SDKs and MCP. Behind a switch.
+3. apid and vmmd: `packages` on sandbox create and network update, an account policy (`/v1/sandbox-package-policy`), the CA for every session with a rule, CLI and TypeScript SDK. **Built**, behind `faas_sandbox_package_rules` (off).
+   - Before step 4: vmmd ends a session with a sealed set when it restarts, since the set is not in its journal. With rules for every account each vmmd release would end every networked session, so vmmd must first adopt sessions whose set holds no credential.
 4. `malware: report` for every account. Look at every match for false ones, and at installs that fail on TLS.
 5. `malware: block` for every account, announced first.
 6. A shared cache of public packages. Then app builds, hosted agent runs, and other registries.

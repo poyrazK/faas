@@ -294,6 +294,27 @@ addresses are not affected. Failed orders: `journalctl -u faas-edgednsd | grep
 "sandbox preview"`; the customer sees the same reason in the domain's
 `certificate_error`.
 
+#### Package rules
+
+`faas_sandbox_package_rules` renders apid's `FAAS_SANDBOX_PACKAGE_RULES`
+(ADR-20270101150000): `gregale sandbox package policy` and `packages` on `web`
+and `registries` sessions. Before turning it on:
+
+1. `faas-agentproxyd` and `vmmd` on every node run a release that has it. An
+   older one refuses a session with rules (`credential_broker_unsupported`).
+2. `faas_agentproxyd_malware_list` is on and the list has loaded on every
+   gateway (docs/runbooks/agent-egress-gateway.md). Until then `malware: block`
+   blocks nothing.
+3. `FAAS_FLEET_AGE_RECIPIENT_PATH` is set for apid, as for credentials.
+
+Only accounts that set rules are affected. `faas_sandbox_package_malware_default`
+gives every other account `report` or `block`; leave it `off` until the ADR's
+§6 lists its conditions as met. A vmmd restart ends a session with rules, as it
+does one with credentials.
+
+Turning the switch off starts new sessions **without** rules, those of accounts
+with a policy too. Running sessions keep theirs.
+
 #### Named network policies
 
 `faas_sandbox_network_policies` renders apid's `FAAS_SANDBOX_NETWORK_POLICIES`

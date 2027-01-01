@@ -86,7 +86,7 @@ func RequestRulesMarker() BrokerCredential {
 }
 
 // PackageRulesFeature is what a spec with package rules requires.
-const PackageRulesFeature = "package_rules"
+const PackageRulesFeature = api.SandboxPackageRulesFeature
 
 // PackageRulesMarker is the marker of a spec with package rules: a proxy
 // from before them refuses the spec rather than drop them.

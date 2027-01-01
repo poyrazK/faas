@@ -114,6 +114,20 @@ func (c *Client) SandboxEgressPolicy(ctx context.Context) (SandboxEgressPolicy, 
 	return out, c.do(ctx, "GET", "/v1/sandbox-egress-policy", nil, &out)
 }
 
+// SandboxPackagePolicy reads the account's rules for the packages its
+// sessions install (ADR-20270101150000).
+func (c *Client) SandboxPackagePolicy(ctx context.Context) (SandboxPackagePolicy, error) {
+	var out SandboxPackagePolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-package-policy", nil, &out)
+}
+
+// PutSandboxPackagePolicy replaces the account's package rules; the zero
+// value clears them. Sessions admitted afterwards take them.
+func (c *Client) PutSandboxPackagePolicy(ctx context.Context, p SandboxPackages) (SandboxPackagePolicy, error) {
+	var out SandboxPackagePolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-package-policy", p, &out)
+}
+
 // SandboxEgressAddresses lists the addresses sessions with static egress
 // leave from (ADR-20261220090000 §2).
 func (c *Client) SandboxEgressAddresses(ctx context.Context) (SandboxEgressAddresses, error) {

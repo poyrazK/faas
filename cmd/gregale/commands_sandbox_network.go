@@ -16,12 +16,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--policy NAME|none] [--allow RULE]... [--deny RULE]... [--report-only] [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--policy NAME|none] [--allow RULE]... [--deny RULE]... [--report-only] [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials] [--malware MODE] [--min-package-age DAYS] [--age-exempt-package PACKAGE]... [--deny-package PACKAGE]..."
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
-func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	var req api.UpdateSandboxNetworkRequest
+func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool, packages *api.SandboxPackages) (api.UpdateSandboxNetworkRequest, string) {
+	req := api.UpdateSandboxNetworkRequest{Packages: packages}
 	switch {
 	case clearRules && (len(allow) > 0 || len(deny) > 0):
 		return req, "--clear-rules cannot be combined with --allow or --deny"
@@ -43,8 +43,8 @@ func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clea
 		}
 		req.Credentials = &c
 	}
-	if req.Network == nil && req.Credentials == nil {
-		return req, "give --policy, --allow, --deny, --clear-rules, a credential flag or --clear-credentials"
+	if req.Network == nil && req.Credentials == nil && packages == nil {
+		return req, "give --policy, --allow, --deny, --clear-rules, a credential flag, --clear-credentials or a package rule"
 	}
 	return req, ""
 }
@@ -65,6 +65,7 @@ func cmdSandboxSessionNetwork(args []string) int {
 	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
 	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
 	clearCreds := fs.Bool("clear-credentials", false, "remove every brokered credential")
+	packages := addSandboxPackageFlags(fs)
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -88,7 +89,7 @@ func cmdSandboxSessionNetwork(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	req, problem := sandboxNetworkRequest(*policy, allow, deny, *reportOnly, *clearRules, creds, *clearCreds)
+	req, problem := sandboxNetworkRequest(*policy, allow, deny, *reportOnly, *clearRules, creds, *clearCreds, packages.rules())
 	if problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		PrintUsage(os.Stderr, sandboxSessionNetworkUsage, "sandbox-sessions")

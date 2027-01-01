@@ -99,6 +99,10 @@ type SandboxCredentialsSealed struct {
 	// Typed are the session's typed credentials (ADR-20261124075005
 	// amendment 27 §2); vmmd opens one when a type_secret action asks.
 	Typed []SandboxTypedCredential `json:"typed,omitempty"`
+	// Packages are the session's package rules (ADR-20270101150000), with a
+	// SandboxPackageRulesFeature marker at the front of Credentials. The CA
+	// then covers the registries too.
+	Packages *SandboxPackages `json:"packages,omitempty"`
 }
 
 // SandboxTypedCredential is one typed credential inside the sealed blob.
@@ -129,8 +133,9 @@ type SandboxSealedCredential struct {
 	// Docker config under DockerRegistry.
 	DockerRegistry string `json:"docker_registry,omitempty"`
 	DockerUsername string `json:"docker_username,omitempty"`
-	// Requires is set on the marker that comes first in a set a node must
-	// know SandboxRequestRulesFeature to run; it has no other field.
+	// Requires is set on the markers that come first in a set: the features
+	// (SandboxRequestRulesFeature, SandboxPackageRulesFeature) a node must
+	// know to run it. A marker has no other field.
 	Requires string `json:"requires,omitempty"`
 	// Use, Allow and URL are the request's npm, forward or rules use, rules and
 	// forward URL. Vars are plain variables the guest gets with it.

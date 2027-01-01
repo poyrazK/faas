@@ -561,6 +561,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/traffic/refusals":                             true,
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-package-policy":                                      true,
+	"PUT /v1/sandbox-package-policy":                                      true,
 	"GET /v1/sandbox-network-policies":                                    true,
 	"GET /v1/sandbox-network-policies/{name}":                             true,
 	"PUT /v1/sandbox-network-policies/{name}":                             true,

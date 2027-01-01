@@ -48,6 +48,10 @@ type fakeStore struct {
 	admitted agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
+	// packages is the account's package policy, and change the last network
+	// change the store took.
+	packages api.SandboxPackages
+	change   agentstore.SandboxNetworkChange
 	// policies are named network policies, policyRevs the revision each
 	// session's rules came from (ADR-20261230143000).
 	policies   map[string]agentstore.NetworkPolicy
@@ -171,7 +175,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, EgressReportAllow: a.EgressReportAllow, EgressReportDeny: a.EgressReportDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
-		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Packages: a.Packages, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress}
 	if a.NetworkPolicy != nil {
 		sb.NetworkPolicy = a.NetworkPolicy.Name
 	}

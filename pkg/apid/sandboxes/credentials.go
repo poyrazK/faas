@@ -21,6 +21,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -70,12 +71,16 @@ func newCredentialPlaceholder() (string, error) {
 }
 
 // credentials fills a's brokered credentials from creds, after the network
-// and its egress policy are known.
+// and its egress policy are known, and seals a's package rules with them.
+// Every path that admits a session calls it, with no creds too.
 func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []api.SandboxCredential, caller credentialCaller,
 	a *agentstore.SandboxAdmission) *api.Problem {
 	modelChosen := caller.ModelChosen
 	if len(creds) == 0 && caller.Registry == nil {
-		return nil
+		if a.Packages == nil || caller.Check {
+			return nil
+		}
+		return h.sealPackages(a)
 	}
 	if !api.SandboxBrokeredCredentials[acct.Plan.PlanIndex()] {
 		return api.ErrAgentLimit(acct.Plan, "SandboxBrokeredCredentials", 0, 1)
@@ -167,16 +172,9 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 		return nil
 	}
 	set := uuid.NewString()
-	namespace := api.SandboxCredentialsNamespace(set)
 	sealed := api.SandboxCredentialsSealed{}
-	// The broker CA vouches only for brokered hosts, and only a session
-	// with one needs it (ADR-20261124075005 amendment 27 §2).
-	if brokerHosts := brokeredHosts(creds, registryHosts); len(brokerHosts) > 0 {
-		caCert, caKey, err := agentproxy.NewSessionCA(set, brokerHosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
-		if err != nil {
-			return api.ErrValidation("credentials: " + err.Error())
-		}
-		sealed.CACertPEM, sealed.CAKeyPEM = caCert, caKey
+	if prob := sessionCA(set, brokeredHosts(creds, registryHosts), a.Packages, &sealed); prob != nil {
+		return prob
 	}
 	views := make([]api.SandboxCredentialView, 0, len(creds))
 	for i, c := range creds {
@@ -233,6 +231,36 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	if sealedNeedRequestRules(sealed.Credentials) {
 		sealed.Credentials = append([]api.SandboxSealedCredential{{Requires: api.SandboxRequestRulesFeature}}, sealed.Credentials...)
 	}
+	return h.sealSet(a, set, sealed, views)
+}
+
+// sessionCA gives a session's set the CA its guest will trust. It vouches
+// only for the brokered hosts and, with package rules, the registries;
+// without either the session needs none (ADR-20261124075005 amendment 27 §2).
+func sessionCA(set string, hosts []string, packages *api.SandboxPackages, sealed *api.SandboxCredentialsSealed) *api.Problem {
+	if packages != nil {
+		hosts = append(slices.Clone(hosts), packagefirewall.Hosts()...)
+		slices.Sort(hosts)
+		hosts = slices.Compact(hosts)
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	caCert, caKey, err := agentproxy.NewSessionCA(set, hosts, time.Now(), time.Duration(api.SandboxCredentialCAValidityDays)*24*time.Hour)
+	if err != nil {
+		return api.ErrValidation("credentials: " + err.Error())
+	}
+	sealed.CACertPEM, sealed.CAKeyPEM = caCert, caKey
+	return nil
+}
+
+// sealSet seals a session's set, its package rules included, and puts it
+// on a.
+func (h *Handler) sealSet(a *agentstore.SandboxAdmission, set string, sealed api.SandboxCredentialsSealed, views []api.SandboxCredentialView) *api.Problem {
+	if a.Packages != nil {
+		sealed.Packages = a.Packages
+		sealed.Credentials = append([]api.SandboxSealedCredential{{Requires: api.SandboxPackageRulesFeature}}, sealed.Credentials...)
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -241,10 +269,10 @@ func (h *Handler) credentials(ctx context.Context, acct state.Account, creds []a
 	}
 	plain := buf.Bytes()
 	if len(plain) > SandboxCredentialsPlainMax {
-		return api.ErrValidation(fmt.Sprintf("the credentials take %d bytes together; a session takes at most %d", len(plain), SandboxCredentialsPlainMax)).
+		return api.ErrValidation(fmt.Sprintf("the credentials and package rules take %d bytes together; a session takes at most %d", len(plain), SandboxCredentialsPlainMax)).
 			WithLimit(int64(SandboxCredentialsPlainMax), int64(len(plain))).WithDocs(api.SandboxCredentialsDocsURL)
 	}
-	blob, err := h.SealCredentials(namespace, plain)
+	blob, err := h.SealCredentials(api.SandboxCredentialsNamespace(set), plain)
 	clear(plain)
 	if err != nil {
 		return api.ErrSandboxUnsupported("credentials", "this control plane cannot seal credentials: "+err.Error())

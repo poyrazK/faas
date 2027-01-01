@@ -16,6 +16,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/packagefirewall"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -78,13 +79,20 @@ func (m *Manager) openSandboxCredentials(req SandboxWakeRequest) (*sandboxCreden
 	spec := &agentproxy.BrokerSpec{CACertPEM: sealed.CACertPEM, CAKeyPEM: sealed.CAKeyPEM}
 	env := make(map[string]string, len(sealed.Credentials))
 	var dockerAuths []sandboxproto.DockerAuth
+	if p := sealed.Packages; p != nil {
+		spec.Packages = &packagefirewall.Policy{Malware: packagefirewall.Mode(p.Malware), MinAgeDays: p.MinAgeDays,
+			AgeExempt: p.AgeExempt, Deny: p.Deny}
+	}
 	for i, c := range sealed.Credentials {
 		if c.Requires != "" {
-			if i > 0 || c.Requires != api.SandboxRequestRulesFeature {
+			// Markers come first. The proxy must know the rules too
+			// (ADR-20261224200000 §7, ADR-20270101150000 §5); NewBroker below
+			// refuses a repeated one, and package rules without theirs.
+			if i != len(spec.Credentials) || i > 0 && spec.Credentials[i-1].Requires == "" ||
+				c.Requires != api.SandboxRequestRulesFeature && c.Requires != api.SandboxPackageRulesFeature {
 				return nil, fmt.Errorf("%w: the credentials need %q", ErrCredentialBrokerUnsupported, c.Requires)
 			}
-			// The proxy must know the rules too (ADR-20261224200000 §7).
-			spec.Credentials = append(spec.Credentials, agentproxy.RequestRulesMarker())
+			spec.Credentials = append(spec.Credentials, agentproxy.BrokerCredential{Requires: c.Requires})
 			continue
 		}
 		// An npm token, a forward and rules leave nothing in the guest.
