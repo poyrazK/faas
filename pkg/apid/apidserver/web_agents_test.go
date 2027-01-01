@@ -40,6 +40,8 @@ func TestWebAgentsHiddenUntilReleased(t *testing.T) {
 		"/v1/apps/reports/web-agent/update":             http.MethodPost,
 		"/v1/apps/reports/web-agent/tests":              http.MethodGet,
 		"/v1/apps/reports/web-agent/test-runs":          http.MethodPost,
+		"/v1/apps/reports/web-agent/services/inspect":   http.MethodPost,
+		"/v1/apps/reports/web-agent/services/shop":      http.MethodPut,
 		"/v1/apps/reports/web-agent/test-runs/x":        http.MethodGet,
 		"/v1/apps/reports/web-agent/key-requests":       http.MethodPost,
 	} {
@@ -139,6 +141,34 @@ func TestWebAgentSettingsReachTheRunningAgent(t *testing.T) {
 		if r := e.Do(t, http.MethodGet, live, nil, auth); r.Code != http.StatusUnauthorized {
 			t.Errorf("%s: %d %s", name, r.Code, r.Body)
 		}
+	}
+}
+
+// A connected service reaches the running agent through the gateway, with its
+// key stored as an integration that only this app may use.
+func TestWebAgentServiceReachesTheRunningAgent(t *testing.T) {
+	e := apidserver.SetupPGHandler(t, api.PlanHobby).WithWebAgentsForTest()
+	app := apidserver.SeedPGApp(t, e, "shop-agent")
+	path := "/v1/apps/" + app.Slug + "/web-agent/services/shop"
+	// No key: nothing of the gateway is involved, and nothing is looked up.
+	document := `{"openapi":"3.1.0","servers":[{"url":"https://api.shop.test/v1"}],"paths":{"/orders":{"get":{"operationId":"list_orders"}}}}`
+	req := api.ConnectWebAgentServiceRequest{WebAgentServiceSource: api.WebAgentServiceSource{OpenAPI: document}, Actions: []api.WebAgentServiceChoice{{Name: "list_orders"}}}
+	r := e.Do(t, http.MethodPut, path, req, nil)
+	var agent api.WebAgent
+	if err := json.Unmarshal(r.Body.Bytes(), &agent); err != nil || r.Code != http.StatusOK || len(agent.Services) != 1 || agent.Services[0].URL != "https://api.shop.test/v1" {
+		t.Fatalf("connect: %d %s %v", r.Code, r.Body, err)
+	}
+	// An address inside the platform is refused before anything is read.
+	for _, address := range []string{"https://127.0.0.1/mcp", "https://10.0.0.2/mcp", "https://[::1]/mcp"} {
+		if r := e.Do(t, http.MethodPost, "/v1/apps/"+app.Slug+"/web-agent/services/inspect", api.WebAgentServiceSource{MCP: address}, nil); r.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s", address, r.Code, r.Body)
+		}
+	}
+	if r := e.Do(t, http.MethodDelete, path, nil, nil); r.Code != http.StatusNoContent {
+		t.Fatalf("disconnect: %d %s", r.Code, r.Body)
+	}
+	if r := e.Do(t, http.MethodDelete, path, nil, nil); r.Code != http.StatusNotFound {
+		t.Fatalf("disconnect again: %d %s", r.Code, r.Body)
 	}
 }
 

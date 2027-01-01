@@ -110,6 +110,27 @@ func TestCmdWebAgentConnectHandoff(t *testing.T) {
 	if code := run("--to", "#support"); code != 0 || p.secret("AGENT_HANDOFF_TO") != "#support" {
 		t.Fatalf("connect handoff to Slack = %d, to %q", code, p.secret("AGENT_HANDOFF_TO"))
 	}
+	if p.secret("AGENT_HANDOFF_LIVE") != "" {
+		t.Fatal("the team answers in the chat although nobody asked for that")
+	}
+	if code := run("--to", "team@example.test", "--from", "agent@example.test", "--live"); code == 0 {
+		t.Fatal("--live was accepted for email")
+	}
+	p.beforeLive = true
+	if code := run("--to", "#support", "--live"); code == 0 || p.secret("AGENT_HANDOFF_LIVE") != "" {
+		t.Fatalf("--live for an older agent = %d", code)
+	}
+	p.beforeLive = false
+	if code := run("--to", "#support", "--live"); code != 0 || p.secret("AGENT_HANDOFF_LIVE") != "on" {
+		t.Fatalf("connect handoff --live = %d, %q", code, p.secret("AGENT_HANDOFF_LIVE"))
+	}
+	// Mail cannot be answered in the chat, so the team leaves it.
+	if code := run("--to", "team@example.test", "--from", "agent@example.test"); code != 0 || p.secret("AGENT_HANDOFF_LIVE") != "off" {
+		t.Fatalf("connect handoff to email again = %d, live %q", code, p.secret("AGENT_HANDOFF_LIVE"))
+	}
+	if code := main.CmdWebAgents([]string{"connect", "mcp", "--path", "support", "--live"}); code == 0 {
+		t.Fatal("--live was accepted for another place")
+	}
 	if code := main.CmdWebAgents([]string{"connect", "mcp", "--path", "support", "--to", "#support"}); code == 0 {
 		t.Fatal("--to was accepted for another place")
 	}

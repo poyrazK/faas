@@ -40,6 +40,8 @@ type Agent struct {
 	SeenRevision int64
 	SeenAt       time.Time
 	UpdatedAt    time.Time
+	// Services are the services whose actions the agent uses.
+	Services []api.WebAgentService
 }
 
 // Version is one earlier state of the settings.
@@ -103,7 +105,11 @@ func (s *Store) Get(ctx context.Context, appID string) (Agent, error) {
 	if err != nil {
 		return Agent{}, fmt.Errorf("webagents: get: %w", notFound(err))
 	}
-	return Agent{Hosted: row.Hosted, Revision: row.Revision, Settings: row.Settings, PagesRevision: row.PagesRevision, SiteURL: row.SiteUrl,
+	var services []api.WebAgentService
+	if err := json.Unmarshal(row.Services, &services); err != nil {
+		return Agent{}, fmt.Errorf("webagents: read services: %w", err)
+	}
+	return Agent{Services: services, Hosted: row.Hosted, Revision: row.Revision, Settings: row.Settings, PagesRevision: row.PagesRevision, SiteURL: row.SiteUrl,
 		SiteMore: row.SiteMore, SiteReadAt: row.SiteReadAt.Time, Pages: int(row.Pages), SeenRevision: row.SeenRevision.Int64, SeenAt: row.SeenAt.Time,
 		UpdatedAt: row.UpdatedAt.Time}, nil
 }
@@ -278,4 +284,36 @@ func (s *Store) Seen(ctx context.Context, appID string, revision int64) error {
 		return fmt.Errorf("webagents: seen: %w", err)
 	}
 	return nil
+}
+
+// SetServices replaces the agent's services by what change makes of them, one
+// change at a time.
+func (s *Store) SetServices(ctx context.Context, appID string, change func([]api.WebAgentService) ([]api.WebAgentService, error)) error {
+	id, err := parseID(appID)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		raw, err := s.q.LockServices(ctx, tx, id)
+		if err != nil {
+			return fmt.Errorf("webagents: lock services: %w", notFound(err))
+		}
+		var services []api.WebAgentService
+		if err := json.Unmarshal(raw, &services); err != nil {
+			return fmt.Errorf("webagents: read services: %w", err)
+		}
+		if services, err = change(services); err != nil {
+			return err
+		}
+		if services == nil {
+			services = []api.WebAgentService{}
+		}
+		if raw, err = json.Marshal(services); err != nil {
+			return err
+		}
+		if err := s.q.SetServices(ctx, tx, sqlc.SetServicesParams{AppID: id, Services: raw}); err != nil {
+			return fmt.Errorf("webagents: set services: %w", err)
+		}
+		return nil
+	})
 }

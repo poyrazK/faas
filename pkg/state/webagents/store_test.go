@@ -32,7 +32,7 @@ func open(t *testing.T) *webagents.Store {
 	}
 	var up string
 	for _, n := range names { // in order
-		if strings.HasSuffix(n.Name(), "_web_agent_live_settings.sql") || strings.HasSuffix(n.Name(), "_web_agent_tests.sql") {
+		if strings.HasSuffix(n.Name(), "_web_agent_live_settings.sql") || strings.HasSuffix(n.Name(), "_web_agent_tests.sql") || strings.HasSuffix(n.Name(), "_web_agent_services.sql") {
 			raw, err := migrations.FS.ReadFile(n.Name())
 			if err != nil {
 				t.Fatal(err)
@@ -166,5 +166,48 @@ func TestSiteReadsAreCountedPerAccount(t *testing.T) {
 	}
 	if err := s.TakeRead(ctx, account, otherApp, at.Add(time.Hour), 3); err != nil {
 		t.Fatalf("next hour: %v", err)
+	}
+}
+
+// A change of services reaches the running agent and is not in the history.
+func TestServices(t *testing.T) {
+	s, ctx := open(t), t.Context()
+	add := func(name string) func([]api.WebAgentService) ([]api.WebAgentService, error) {
+		return func(now []api.WebAgentService) ([]api.WebAgentService, error) {
+			return append(now, api.WebAgentService{Name: name, Actions: []api.WebAgentServiceAction{{Tool: name + "_x", InputSchema: json.RawMessage(`{"type":"object"}`)}}}), nil
+		}
+	}
+	if err := s.SetServices(ctx, app, add("shop")); !errors.Is(err, webagents.ErrNotFound) {
+		t.Fatalf("an app without settings: %v", err)
+	}
+	if err := s.Ensure(ctx, app, false); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Get(ctx, app)
+	if err != nil || len(before.Services) != 0 {
+		t.Fatalf("at first: %+v %v", before, err)
+	}
+	var wait sync.WaitGroup
+	for _, name := range []string{"a", "b", "c", "d"} {
+		wait.Go(func() {
+			if err := s.SetServices(ctx, app, add(name)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wait.Wait()
+	after, err := s.Get(ctx, app)
+	if err != nil || len(after.Services) != 4 || after.PagesRevision != before.PagesRevision+4 || after.Revision != before.Revision {
+		t.Fatalf("after 4 changes at once: %+v %v", after, err)
+	}
+	refused := errors.New("no")
+	if err := s.SetServices(ctx, app, func([]api.WebAgentService) ([]api.WebAgentService, error) { return nil, refused }); !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	if err := s.SetServices(ctx, app, func([]api.WebAgentService) ([]api.WebAgentService, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := s.Get(ctx, app); err != nil || len(last.Services) != 0 {
+		t.Fatalf("after all were taken away: %+v %v", last, err)
 	}
 }

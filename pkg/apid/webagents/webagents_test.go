@@ -24,7 +24,10 @@ import (
 	store "github.com/onebox-faas/faas/pkg/state/webagents"
 )
 
-const providerKey = "sk-ant-test-value"
+const (
+	providerKey = "sk-ant-test-value"
+	serviceKey  = "shop-test-value"
+)
 
 // memory is a Store for one app.
 type memory struct {
@@ -104,6 +107,21 @@ func (m *memory) TakeRead(_ context.Context, _, _ string, _ time.Time, limit int
 	return nil
 }
 
+func (m *memory) SetServices(_ context.Context, _ string, change func([]api.WebAgentService) ([]api.WebAgentService, error)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.agent == nil {
+		return store.ErrNotFound
+	}
+	next, err := change(m.agent.Services)
+	if err != nil {
+		return err
+	}
+	m.agent.Services = next
+	m.agent.PagesRevision++
+	return nil
+}
+
 func (m *memory) Seen(_ context.Context, _ string, revision int64) error {
 	m.agent.SeenRevision, m.agent.SeenAt = revision, time.Now()
 	return nil
@@ -116,6 +134,7 @@ type platform struct {
 	apps         map[string]bool
 	taken        map[string]bool
 	integrations []api.OutboundIntegrationOffer
+	made         int // integrations
 	secrets      map[string]string
 	deployments  []api.DeploymentResponse
 	policy       api.PutOutboundAIPolicyRequest
@@ -232,6 +251,13 @@ func (p *platform) gateway(w http.ResponseWriter, r *http.Request, call string, 
 			p.t.Error(err)
 		}
 		reply(struct{}{})
+	case r.Method == http.MethodDelete && strings.HasPrefix(call, "DELETE /v1/outbound/integrations/"):
+		p.integrations = slices.DeleteFunc(p.integrations, func(offer api.OutboundIntegrationOffer) bool { return strings.HasSuffix(call, "/"+offer.ID) })
+		w.WriteHeader(http.StatusNoContent)
+	case strings.Contains(string(body), "Bearer "+serviceKey):
+		p.key = serviceKey
+		p.integrations[len(p.integrations)-1].CredentialConfigured = true
+		reply(struct{}{})
 	case strings.Contains(string(body), providerKey):
 		p.key = providerKey
 		p.integrations[len(p.integrations)-1].CredentialConfigured = true
@@ -241,7 +267,9 @@ func (p *platform) gateway(w http.ResponseWriter, r *http.Request, call string, 
 	case r.Method == http.MethodPost:
 		var req api.CreateOutboundIntegrationRequest
 		_ = json.Unmarshal(body, &req)
-		offer := api.OutboundIntegrationOffer{ID: "int-1", Name: req.Name, AIProvider: req.AIProvider, Enabled: true, OwnerKind: "customer"}
+		offer := api.OutboundIntegrationOffer{ID: fmt.Sprintf("int-%d", p.made+1), Name: req.Name, AIProvider: req.AIProvider, Enabled: true, OwnerKind: "customer",
+			Origin: req.Origin, AllowedMethods: req.AllowedMethods, AllowedPathPrefixes: req.AllowedPathPrefixes}
+		p.made++
 		p.integrations = append(p.integrations, offer)
 		reply(offer)
 	default:
@@ -277,7 +305,7 @@ func newBench(t *testing.T) *bench {
 		return out, nil
 	}
 	b.h.Audit = func(_ context.Context, action, _ string, fields map[string]any) {
-		if strings.Contains(fmt.Sprint(action, fields), providerKey) {
+		if text := fmt.Sprint(action, fields); strings.Contains(text, providerKey) || strings.Contains(text, serviceKey) {
 			t.Error("the key is in the audit log")
 		}
 	}

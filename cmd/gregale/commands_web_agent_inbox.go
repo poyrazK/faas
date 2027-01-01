@@ -31,6 +31,7 @@ const (
 
 	webAgentHandoffTo     = "AGENT_HANDOFF_TO"
 	webAgentHandoffFrom   = "AGENT_HANDOFF_FROM"
+	webAgentHandoffLive   = "AGENT_HANDOFF_LIVE"
 	webAgentSaveQuestions = "AGENT_SAVE_QUESTIONS"
 
 	webAgentQuestionsBucket = "questions"
@@ -70,13 +71,19 @@ func (c *webAgentConnect) turnOn(ctx context.Context, names, values []string, on
 
 // handoff sets who receives a chat when a visitor needs a person.
 func (c *webAgentConnect) handoff(ctx context.Context) int {
-	if _, ok, err := c.running(ctx); err != nil {
+	config, ok, err := c.running(ctx)
+	if err != nil {
 		return printErr("Could not reach the agent", err)
-	} else if !ok {
+	}
+	if _, knowsLive := config["live"]; !ok || c.live && !knowsLive {
 		return printErr("Cannot connect this agent yet", errWebAgentOld)
 	}
 	names, values := []string{webAgentHandoffTo}, []string{c.to}
-	if webAgentSlackChannel.MatchString(c.to) {
+	slack := webAgentSlackChannel.MatchString(c.to)
+	if c.live && !slack {
+		return printErr("Invalid agent connect arguments", errors.New("--live needs a Slack channel: --to '#support'"))
+	}
+	if slack {
 		if c.from != "" {
 			return printErr("Invalid agent connect arguments", errors.New("--from is for email"))
 		}
@@ -98,13 +105,23 @@ func (c *webAgentConnect) handoff(ctx context.Context) int {
 		names = append(names, webAgentHandoffFrom, api.CustomerEmailURLEnv)
 		values = []string{c.to, from, strings.TrimRight(c.client.BaseURL(), "/") + "/v1/email"}
 	}
-	if err := c.turnOn(ctx, names, values, func(config map[string]any) bool { return config["handoff"] == true }); err != nil {
+	if c.live {
+		names, values = append(names, webAgentHandoffLive), append(values, "on")
+	} else if config["live"] == true {
+		names, values = append(names, webAgentHandoffLive), append(values, "off")
+	}
+	if err := c.turnOn(ctx, names, values, func(config map[string]any) bool {
+		return config["handoff"] == true && (config["live"] == true) == c.live
+	}); err != nil {
 		return printErr("Handover is not set up", err)
 	}
 	return c.done(webAgentConnection{Place: "handoff", Connected: true, Name: c.to}, func(out io.Writer) {
 		PrintOK(out, "%s hands chats over to %s", c.name, c.to)
 		if strings.HasPrefix(c.to, "#") || !strings.Contains(c.to, "@") {
 			_, _ = fmt.Fprintf(out, "In that channel, type /invite @%s, or it cannot post there.\n", c.name)
+		}
+		if c.live {
+			_, _ = fmt.Fprintln(out, "Reply in the chat's thread: the visitor reads it in the chat, and the agent stays quiet.\nStart a line with // for a note that stays in Slack. Write !agent to give the chat back to the agent.")
 		}
 		_, _ = fmt.Fprintf(out, "Try it: open %s and write \"I want to talk to a person\".\n", c.url)
 	})

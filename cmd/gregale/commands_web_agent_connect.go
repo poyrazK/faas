@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	webAgentConnectUsage = "usage: gregale agent connect <slack|discord|mcp|handoff|questions> [--to WHO] [--from ADDRESS] [--path DIR]"
+	webAgentConnectUsage = "usage: gregale agent connect <slack|discord|mcp|handoff|questions> [--to WHO] [--from ADDRESS] [--live] [--path DIR]"
 
 	webAgentSlackSecret  = "SLACK_SIGNING_SECRET"
 	webAgentSlackToken   = "SLACK_BOT_TOKEN"
@@ -77,6 +77,7 @@ type webAgentConnect struct {
 	client      *api.Client
 	app         api.AppResponse
 	to, from    string // handoff only
+	live        bool   // handoff only
 }
 
 func cmdWebAgentConnect(args []string) int {
@@ -91,11 +92,12 @@ func cmdWebAgentConnect(args []string) int {
 	dir := fs.String("path", ".", "the agent's directory")
 	to := fs.String("to", "", "handoff: an email address or a Slack channel (default: your account's address)")
 	from := fs.String("from", "", "handoff: the sender, on a domain you verified for email")
-	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || places[fs.Arg(0)] == nil || fs.Arg(0) != "handoff" && *to+*from != "" {
+	live := fs.Bool("live", false, "handoff: your team answers in the visitor's chat by replying in Slack")
+	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || places[fs.Arg(0)] == nil || fs.Arg(0) != "handoff" && (*to+*from != "" || *live) {
 		return printErr("Invalid agent connect arguments", errors.New(webAgentConnectUsage))
 	}
 	place := fs.Arg(0)
-	c := &webAgentConnect{dir: *dir, to: strings.TrimSpace(*to), from: strings.TrimSpace(*from)}
+	c := &webAgentConnect{dir: *dir, to: strings.TrimSpace(*to), from: strings.TrimSpace(*from), live: *live}
 	if err := c.checkFiles(place); err != nil {
 		return printErr("Cannot connect this agent yet", err)
 	}

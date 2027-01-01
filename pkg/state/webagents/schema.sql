@@ -1,5 +1,6 @@
 -- Compile-time projection of the web agent tables. The migration
--- *_web_agent_live_settings.sql and *_web_agent_tests.sql own them; this never runs against a database.
+-- *_web_agent_live_settings.sql, *_web_agent_tests.sql and
+-- *_web_agent_services.sql own them; this never runs against a database.
 CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 CREATE TABLE web_agents (
     app_id         uuid PRIMARY KEY REFERENCES apps (id) ON DELETE CASCADE,
@@ -16,7 +17,8 @@ CREATE TABLE web_agents (
     seen_at        timestamptz,
     created_at     timestamptz NOT NULL DEFAULT now(),
     updated_at     timestamptz NOT NULL DEFAULT now(),
-    tests          jsonb NOT NULL DEFAULT '[]'
+    tests          jsonb NOT NULL DEFAULT '[]',
+    services       jsonb NOT NULL DEFAULT '[]'
 );
 CREATE TABLE web_agent_versions (
     app_id     uuid NOT NULL REFERENCES web_agents (app_id) ON DELETE CASCADE,

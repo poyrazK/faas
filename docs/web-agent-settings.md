@@ -29,7 +29,9 @@ use the files again, clear a setting:
 gregale agent settings set --clear color
 ```
 
-Tools, limits, Slack and Discord stay in the agent's files.
+Tools you wrote, limits, Slack and Discord stay in the agent's files. To let the
+agent use a service without code, see
+[Connect your agent to your tools](web-agent-tools.md).
 
 If your page's script tag has `data-color`, the button keeps that color. Remove
 `data-color` to let it follow the setting; browsers may show the old color for

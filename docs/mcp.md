@@ -1180,6 +1180,9 @@ questions about shipping."
 | `gregale_get_web_agent` | Show the settings, the script tag, what it read and its test questions |
 | `gregale_change_web_agent` | Change the settings, or go back to an earlier revision |
 | `gregale_test_web_agent` | Ask test questions with changed settings before visitors get them |
+| `gregale_inspect_web_agent_service` | See what an MCP server or an API could do for the agent |
+| `gregale_connect_web_agent_service` | Let the agent use the actions you agree on |
+| `gregale_disconnect_web_agent_service` | Take a service away and delete its key |
 | `gregale_update_web_agent` | Deploy the newest version of an agent's code |
 | `gregale_get_web_agent_test` | Follow a test run and read the answers |
 

@@ -245,6 +245,16 @@ account's email address, and your reply goes to the visitor. For a Slack
 channel, connect Slack first and add `--to '#support'`. For another address, add
 `--to` and a `--from` on a domain you verified for [email](email.md).
 
+With Slack, your team can answer in the visitor's chat:
+
+```bash
+gregale agent connect handoff --to '#support' --live
+```
+
+Reply in the thread and the visitor reads it in the chat. The agent stays quiet
+until someone writes `!agent` in the thread or the visitor goes back to the
+assistant. A line that starts with `//` stays in Slack.
+
 ## See what it could not answer
 
 ```bash
