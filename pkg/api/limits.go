@@ -4130,6 +4130,11 @@ const (
 	RolloutMetricDefaultMinUnits    = 100
 )
 
+// ProjectsMaxPerAccount bounds the projects an account or organization may
+// hold when it creates one without a deploy; a deploy is bounded by its apps
+// instead (ADR-20261231200000).
+const ProjectsMaxPerAccount = 500
+
 // Flag experiment bounds (ADR 20261115163113). The monthly conversion event
 // quota is per plan: Limits.FlagEventsPerMonth.
 const (

@@ -21,7 +21,7 @@ import (
 
 func cmdProjects(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move|add-app>", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects <list|info|create|update|environments|rm|rollback|preview-secrets|import|export|move|add-app>", "projects")
 		return 1
 	}
 	switch args[0] {
@@ -29,6 +29,8 @@ func cmdProjects(args []string) int {
 		return cmdProjectsList(args[1:])
 	case "info":
 		return cmdProjectsInfo(args[1:])
+	case "create", "new":
+		return cmdProjectsCreate(args[1:])
 	case "update":
 		return cmdProjectsUpdate(args[1:])
 	case "environments", "envs":
@@ -57,12 +59,8 @@ func cmdProjects(args []string) int {
 		}
 		return cmdAppProject(append([]string{args[0], "--project", args[1]}, args[2:]...))
 	default:
-		// The command is `project`; `project create` also named the old
-		// plural and gave no way to create one (prod 2026-11-19).
+		// The command is `project`, not the old plural (prod 2026-11-19).
 		printCommandValidation(os.Stderr, "unknown project subcommand %q\n", args[0])
-		if args[0] == "create" || args[0] == "new" {
-			_, _ = fmt.Fprintln(os.Stderr, "A project is created by its first deploy: run `gregale deploy --project` in the project's directory.")
-		}
 		return unknownSubcommandChoices(os.Stderr, "projects", nestedCliCommand("projects"), args[0])
 	}
 }
