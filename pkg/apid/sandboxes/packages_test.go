@@ -201,7 +201,7 @@ func TestPackageRulesLiveUpdate(t *testing.T) {
 		t.Fatalf("credentials = %d, rules %+v, answer %+v", code, p, out.Packages)
 	}
 	// Rules alone would drop the credentials, whose values apid cannot read.
-	if code, _ = update(`{"packages":{"min_age_days":3}}`); code != http.StatusUnprocessableEntity {
+	if code, _ = update(`{"packages":{"min_age_days":3}}`); code != http.StatusBadRequest {
 		t.Fatalf("rules without the credentials = %d", code)
 	}
 	// Without credentials the rules stay.
