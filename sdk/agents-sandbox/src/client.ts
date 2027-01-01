@@ -231,6 +231,17 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   pausedRetentionS?: number;
   /**
+   * false leaves out the text that tells a coding agent preset's agent about
+   * its sandbox (ADR-20270101160500).
+   */
+  briefing?: boolean;
+  /**
+   * What code in the session may do to the session itself: save a checkpoint,
+   * extend its lifetime within the plan, or open a port privately. Nothing by
+   * default (ADR-20270101160500).
+   */
+  selfService?: ('checkpoint' | 'extend' | 'ports')[];
+  /**
    * Brokered credentials (ADR-20261208174206): the session sees a
    * placeholder in each env variable, and the egress gateway swaps the real
    * value in only on HTTPS requests to the credential's hosts. Implies
@@ -819,6 +830,8 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
     paused_retention_s: options.pausedRetentionS,
+    briefing: options.briefing,
+    self_service: options.selfService,
     browser_profile: options.browserProfile,
     desktop_profile: options.desktopProfile,
     record: options.record || undefined,

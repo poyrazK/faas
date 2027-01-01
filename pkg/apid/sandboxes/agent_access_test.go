@@ -72,7 +72,9 @@ func (s *selfStore) LiveSandboxSelfService(_ context.Context, c agentstore.Sandb
 	return s.allowed, s.live && c.InstanceID == "vm", nil
 }
 
-type relayClaims struct{ c workloadidentity.SandboxRelayClaims }
+type relayClaims struct {
+	c workloadidentity.SandboxRelayClaims
+}
 
 func (v relayClaims) VerifySandboxRelay(token string, _ time.Time) (workloadidentity.SandboxRelayClaims, error) {
 	if token != "signed" {
