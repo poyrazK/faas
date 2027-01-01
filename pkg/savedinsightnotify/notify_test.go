@@ -26,6 +26,8 @@ type sent struct {
 type fakeSender struct {
 	mu   sync.Mutex
 	sent []sent
+	// failures is how many of the next sends reach nobody.
+	failures int
 }
 
 func (f *fakeSender) SendToChannels(_ context.Context, chans []state.NotificationChannel, msg alertchannels.Message, _ time.Time) (int, int) {
@@ -36,6 +38,10 @@ func (f *fakeSender) SendToChannels(_ context.Context, chans []state.Notificatio
 		kinds = append(kinds, c.Kind)
 	}
 	f.sent = append(f.sent, sent{event: msg.Event, channels: kinds, summary: msg.Summary, dashboardURL: msg.DashboardURL})
+	if f.failures > 0 {
+		f.failures--
+		return len(chans), 0
+	}
 	return len(chans), len(chans)
 }
 

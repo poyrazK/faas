@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -68,6 +69,13 @@ func startWorkspaceChain(t *testing.T, programs map[string]string, env ...string
 			h.DumpLogs(t)
 		}
 	})
+	// A test host may have less free disk than production nodes keep
+	// (sandbox_node_min_free_disk_gb); vmmd applies the setting hot.
+	if _, err := state.NewPgStore(pool).UpsertRuntimeConfig(ctx, state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
+		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot,
+		Reason: "agent chain acceptance on a small test host"}); err != nil {
+		t.Fatal(err)
+	}
 	releaseFlag(t, ctx, pool, platformflags.AgentRunWorkspaces)
 	client := apiClient{t: t, base: h.APIDURL, token: h.SeedAccount(ctx, api.PlanPro, "workspaces")}
 

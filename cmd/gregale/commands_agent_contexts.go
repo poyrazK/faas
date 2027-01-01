@@ -25,7 +25,7 @@ import (
 
 const (
 	agentContextsUsage       = "usage: gregale agent context <create|list|get|build|builds|versions|rm|package|runs|bind|unbind|bindings|needs> [args]"
-	agentContextPackageUsage = "usage: gregale agent package <init|push|git|list|get|diff|resolve|render|read|search|semantic|usage|promote|rollback|rm|propose|proposals|evaluate|evaluations|suite|canary> [args]"
+	agentContextPackageUsage = "usage: gregale agent package <init|push|git|list|get|diff|resolve|render|read|search|semantic|usage|promote|rollback|rm|suggest|propose|proposals|evaluate|evaluations|suite|canary> [args]"
 	agentContextPushUsage    = "usage: gregale agent package push <dir> [--name NAME] [--note TEXT] [--live]"
 	agentContextVersionHelp  = "version number, or live (default)"
 )
@@ -106,6 +106,8 @@ func cmdAgentContextPackage(args []string) int {
 		return cmdAgentContextRollback(args[1:])
 	case subRm:
 		return cmdAgentContextRm(args[1:])
+	case "suggest":
+		return cmdAgentContextSuggest(args[1:])
 	case "propose":
 		return cmdAgentContextPropose(args[1:])
 	case "proposals":

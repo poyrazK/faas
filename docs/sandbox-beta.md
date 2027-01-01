@@ -231,6 +231,9 @@ work as flags; everything else goes in the file.
   `--template NAME`, or `"template": "NAME"` in a job file.
 - **Pipelines.** A stored workflow can run saved job definitions as stages and
   hand files and outputs from one to the next.
+- **GitHub.** On Hobby, Pro and Scale, a saved job can run on pull requests, pushes
+  and a schedule, and report a GitHub Check. See [Run sandbox jobs on pull
+  requests](sandbox-job-pull-requests.md).
 
 A job counts as one of your running sessions, and the limits and prices below
 apply to it.

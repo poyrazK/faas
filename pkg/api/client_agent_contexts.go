@@ -401,3 +401,23 @@ func (c *Client) GetAgentContextUsage(ctx context.Context, name string, version,
 	var out AgentContextUsage
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
+
+// SuggestAgentContextFixes asks a model for fixes to a package's live
+// version, or with DryRun only for what that would cost.
+func (c *Client) SuggestAgentContextFixes(ctx context.Context, name string, req AgentContextSuggestionRequest) (AgentContextSuggestion, error) {
+	var out AgentContextSuggestion
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "suggestions"), req, &out)
+}
+
+// GetAgentContextSuggestion returns a request for fixes and its proposals.
+func (c *Client) GetAgentContextSuggestion(ctx context.Context, name, id string) (AgentContextSuggestion, error) {
+	var out AgentContextSuggestion
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "suggestions", url.PathEscape(id)), nil, &out)
+}
+
+// RedraftAgentContextProposal drafts a proposal's correction again on the
+// version that is live now. The answer is a new proposal.
+func (c *Client) RedraftAgentContextProposal(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "redraft"), nil, &out)
+}

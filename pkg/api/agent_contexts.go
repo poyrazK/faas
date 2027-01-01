@@ -997,3 +997,88 @@ type AgentContextUsageNeed struct {
 	Count int64  `json:"count"`
 	Runs  int64  `json:"runs"`
 }
+
+// Suggested fixes (ADR-20261218233807 amendment 15).
+const (
+	// AgentContextSuggestionEstimate marks a dry run's answer: nothing was
+	// started or stored.
+	AgentContextSuggestionEstimate = "estimate"
+	AgentContextSuggestionRunning  = "running"
+	AgentContextSuggestionDone     = "done"
+	AgentContextSuggestionFailed   = "failed"
+)
+
+// AgentContextSuggestionRequest asks a model of one of the account's AI
+// integrations for fixes to a package's live version. DryRun answers with
+// the estimate only.
+type AgentContextSuggestionRequest struct {
+	Integration string `json:"integration"`
+	Model       string `json:"model"`
+	MaxFixes    *int   `json:"max_fixes,omitempty"`
+	// TestCalls is how many captured calls each fix is replayed on; 0
+	// tests none.
+	TestCalls *int `json:"test_calls,omitempty"`
+	DryRun    bool `json:"dry_run,omitempty"`
+}
+
+// Normalized fills omitted settings with their defaults.
+func (r AgentContextSuggestionRequest) Normalized() AgentContextSuggestionRequest {
+	r.MaxFixes = intOrDefault(r.MaxFixes, AgentContextSuggestFixesDefault)
+	r.TestCalls = intOrDefault(r.TestCalls, AgentContextSuggestTestDefault)
+	return r
+}
+
+// Valid checks a normalized request's ranges.
+func (r AgentContextSuggestionRequest) Valid() bool {
+	r = r.Normalized()
+	return r.Integration != "" && strings.TrimSpace(r.Model) != "" && len(r.Model) <= 256 &&
+		*r.MaxFixes >= 1 && *r.MaxFixes <= AgentContextSuggestFixesMax &&
+		*r.TestCalls >= 0 && *r.TestCalls <= AgentContextSuggestTestMax
+}
+
+// AgentContextSuggestion is a request for fixes and what came of it.
+type AgentContextSuggestion struct {
+	ID          string `json:"id,omitempty"`
+	Package     string `json:"package"`
+	BaseVersion int    `json:"base_version"`
+	State       string `json:"state"`
+	Integration string `json:"integration"`
+	Model       string `json:"model"`
+	MaxFixes    int    `json:"max_fixes"`
+	TestCalls   int    `json:"test_calls"`
+	// Failures and Questions are what the model reads: failed runs that say
+	// why, and topics nobody answered.
+	Failures  int                         `json:"failures"`
+	Questions int                         `json:"questions"`
+	Estimate  *AgentContextSuggestionCost `json:"estimate,omitempty"`
+	ErrorCode string                      `json:"error_code,omitempty"`
+	Fixes     []AgentContextSuggestedFix  `json:"fixes,omitempty"`
+	CreatedAt *time.Time                  `json:"created_at,omitempty"`
+	EndedAt   *time.Time                  `json:"ended_at,omitempty"`
+}
+
+// AgentContextSuggestionCost is the most a request should use.
+type AgentContextSuggestionCost struct {
+	// UnexplainedFailures are failed runs without a reason, which the model
+	// cannot use.
+	UnexplainedFailures int64 `json:"unexplained_failures"`
+	ModelCallsMax       int64 `json:"model_calls_max"`
+	InputTokensMax      int64 `json:"input_tokens_max"`
+	OutputTokensMax     int64 `json:"output_tokens_max"`
+	// CostMillicentsMax is absent when the model has no known price.
+	CostMillicentsMax *int64 `json:"cost_millicents_max,omitempty"`
+}
+
+// AgentContextSuggestedFix is one fix: a proposal, what it is based on, and
+// its test on past calls.
+type AgentContextSuggestedFix struct {
+	Reason   string                  `json:"reason,omitempty"`
+	Runs     []string                `json:"runs,omitempty"`
+	Topics   []string                `json:"topics,omitempty"`
+	Proposal AgentContextProposal    `json:"proposal"`
+	Test     *AgentContextEvaluation `json:"test,omitempty"`
+	// TestError says why the fix was not tested.
+	TestError string `json:"test_error,omitempty"`
+	// TestPending is true until the test has ended or was skipped.
+	TestPending bool `json:"test_pending,omitempty"`
+}
