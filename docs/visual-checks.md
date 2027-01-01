@@ -81,6 +81,10 @@ gregale release visual v42 --app my-api --accept --comment "new pricing page"
   serves, and soon after the app or your account is deleted for good.
 - An account's checks run one after another.
 
+Agents on the [MCP server](mcp.md) read the result and its pictures with
+`gregale_get_visual_check` from the `release` toolset. They cannot accept a
+change.
+
 ## Related
 
 - [What changed between releases](releases-diff.md)

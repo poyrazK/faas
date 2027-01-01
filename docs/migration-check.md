@@ -105,3 +105,6 @@ In the API this is `accept_migration_risks` on the source deploy. Retries and
 rebuilds of an earlier release, and pull request previews, are never refused.
 When the check itself fails, the deploy goes on and the check's status is
 `unavailable`.
+
+Agents on the [MCP server](mcp.md) read the same result with
+`gregale_get_migration_check` from the `release` toolset.

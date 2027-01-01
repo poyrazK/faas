@@ -128,6 +128,9 @@ jobs:
 
 `GREGALE_TOKEN` is an API key that can read deployments.
 
+Agents on the [MCP server](mcp.md) read release notes with
+`gregale_get_release_notes` from the `release` toolset.
+
 ## Related
 
 - [See what a release changes](releases-diff.md)

@@ -603,6 +603,10 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
 | `gregale_get_environment_action` | One environment plan's recorded approval/attempt, redacted promotion reference and recovery guidance; no approval credentials or automatic execution. |
 | `gregale_get_release_review` | Read a pinned **Changes since last activation** review from its copied `review_url`. The `release` toolset returns one page of recorded events, net change counts, evidence coverage, and timestamped workload adoption counts when available. Continue with `next_arguments`. |
+| `gregale_get_migration_check` | What a deployment's new SQL migrations can break or lock while the previous release still serves, with file, line, table and a safer way. See [Migration check](migration-check.md). `release` toolset. |
+| `gregale_get_visual_check` | Which pages look different after a release. Pass `page` and `picture` (`before`, `after` or `difference`) to see one picture. Only a person can accept a change that holds a rollout. See [Visual checks](visual-checks.md). `release` toolset. |
+| `gregale_get_release_notes` | Commits, pull requests, authors and a change summary since the previous release, or since the deployment in `against`. See [Release notes](release-notes.md). `release` toolset. |
+| `gregale_get_release_report` | Release frequency, failed releases and recovery time for one app or the account. A connection limited to selected apps must set `app`. See [Release report](release-report.md). `release` toolset. |
 | `gregale_list_apps` | Apps sorted by slug; `limit` defaults to 20, maximum 100; continue with `next_offset`. |
 | `gregale_get_app` | One app's status, URLs, deployment availability, and resource settings. |
 
