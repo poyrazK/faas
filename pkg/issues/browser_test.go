@@ -30,7 +30,7 @@ func browserEvent(edit func(*api.IssueBrowserEvent)) api.IssueBrowserEvent {
 
 func normalizeBrowserTest(t *testing.T, edit func(*api.IssueBrowserEvent)) (api.IssueEvent, string) {
 	t.Helper()
-	event, fingerprint, _, err := NormalizeBrowser(browserEvent(edit), chromeUA, browserNow, api.PlanHobby.IssueLimits())
+	event, fingerprint, _, err := NormalizeBrowser(browserEvent(edit), chromeUA, browserNow, api.PlanHobby.IssueLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestBrowserStackFormats(t *testing.T) {
 		"firefox bare": {"@https://a.example/m.js:3:7", ""},
 		"safari":       {"global code@https://a.example/m.js:3:7", "global code"},
 	} {
-		frames := parseBrowserStack(tc.stack)
+		frames, _ := parseBrowserStack(tc.stack)
 		if len(frames) != 1 || frames[0] != (api.IssueFrame{File: "https://a.example/m.js", Function: tc.function, Line: 3, Column: 7, InApp: true}) {
 			t.Errorf("%s: %+v", name, frames)
 		}
@@ -177,7 +177,7 @@ func TestBrowserNoiseIsFiltered(t *testing.T) {
 		"extension on top": {"x", "    at f (chrome-extension://abc/c.js:1:2)\n    at g (https://a.example/m.js:1:2)", false},
 		"no stack":         {"boom", "", false},
 	} {
-		_, _, _, err := NormalizeBrowser(browserEvent(func(in *api.IssueBrowserEvent) { in.Message, in.StackTrace = tc.message, tc.stack }), "", browserNow, api.PlanHobby.IssueLimits())
+		_, _, _, err := NormalizeBrowser(browserEvent(func(in *api.IssueBrowserEvent) { in.Message, in.StackTrace = tc.message, tc.stack }), "", browserNow, api.PlanHobby.IssueLimits(), nil)
 		if errors.Is(err, ErrBrowserFiltered) != tc.filtered || !tc.filtered && err != nil {
 			t.Errorf("%s: err = %v", name, err)
 		}
@@ -188,6 +188,7 @@ func TestBrowserEvidenceNeedsTheBrowserPath(t *testing.T) {
 	base := api.IssueEvent{EventID: "0b8f8a52-6f0e-4d0c-9f3c-0a1b2c3d4e5f", OccurredAt: browserNow, ExceptionType: "E", Message: "m"}
 	for name, edit := range map[string]func(*api.IssueEvent){
 		"source kind": func(e *api.IssueEvent) { e.SourceKind = "browser" },
+		"both":        func(e *api.IssueEvent) { e.SourceKind, e.GroupingStrategy = "browser", BrowserStrategy },
 		"strategy":    func(e *api.IssueEvent) { e.GroupingStrategy = BrowserStrategy },
 		"context":     func(e *api.IssueEvent) { e.Browser = &api.IssueBrowserContext{Name: "Chrome"} },
 	} {
