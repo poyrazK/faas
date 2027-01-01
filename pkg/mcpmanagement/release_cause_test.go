@@ -51,12 +51,13 @@ func TestReleaseCauseTools(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		args any
+		code string
 	}{
-		{releaseCauseTool, releaseCauseArgs{App: "shop", DeploymentID: "foreign"}},
-		{openReleaseRevertTool, openReleaseRevertArgs{App: "shop", DeploymentID: "foreign", CommitSHA: sha}},
-		{openReleaseRevertTool, openReleaseRevertArgs{App: "shop", DeploymentID: "r2", CommitSHA: "main"}},
+		{releaseCauseTool, releaseCauseArgs{App: "shop", DeploymentID: "foreign"}, "app_access_denied"},
+		{openReleaseRevertTool, openReleaseRevertArgs{App: "shop", DeploymentID: "foreign", CommitSHA: sha}, "app_access_denied"},
+		{openReleaseRevertTool, openReleaseRevertArgs{App: "shop", DeploymentID: "r2", CommitSHA: "main"}, "invalid_argument"},
 	} {
-		if view := callTool(t, ctx, cs, tc.tool, tc.args, true); string(view["code"]) != `"invalid_argument"` {
+		if view := callTool(t, ctx, cs, tc.tool, tc.args, true); string(view["code"]) != `"`+tc.code+`"` {
 			t.Errorf("%s %+v: code %s", tc.tool, tc.args, view["code"])
 		}
 	}

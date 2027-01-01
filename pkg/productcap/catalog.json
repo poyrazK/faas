@@ -6259,6 +6259,27 @@
       ]
     },
     {
+      "id": "release-cause",
+      "name": "Release cause",
+      "category": "delivery",
+      "description": "Show which pull request or commit likely broke a release, with the evidence, and open a draft revert on request.",
+      "maturity": "preview",
+      "plans": [
+        "free",
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/release-cause",
+      "acceptance_test": "pkg/apid/apidserver/release_cause_test.go::TestReleaseCauseAPI",
+      "routes": [
+        "/v1/deployments/{}/release-cause"
+      ],
+      "cli": [
+        "deployment cause"
+      ]
+    },
+    {
       "id": "release-commands",
       "name": "Release commands",
       "category": "delivery",
@@ -6298,27 +6319,6 @@
       ],
       "cli": [
         "release-gates"
-      ]
-    },
-    {
-      "id": "release-cause",
-      "name": "Release cause",
-      "category": "delivery",
-      "description": "Show which pull request or commit likely broke a release, with the evidence, and open a draft revert on request.",
-      "maturity": "preview",
-      "plans": [
-        "free",
-        "hobby",
-        "pro",
-        "scale"
-      ],
-      "docs_url": "/docs/release-cause",
-      "acceptance_test": "pkg/apid/apidserver/release_cause_test.go::TestReleaseCauseAPI",
-      "routes": [
-        "/v1/deployments/{}/release-cause"
-      ],
-      "cli": [
-        "deployment cause"
       ]
     },
     {

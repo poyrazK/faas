@@ -17,10 +17,9 @@ import (
 )
 
 func (s *server) registerReleaseCauseRoutes(mux *http.ServeMux) {
-	const path = "/v1/deployments/{id}/release-cause"
-	mux.HandleFunc("GET "+path, s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseCause)))
+	mux.HandleFunc("GET /v1/deployments/{id}/release-cause", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseCause)))
 	// A revert writes to the customer's repository, so reading is not enough.
-	mux.HandleFunc("POST "+path+"/revert", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.openReleaseRevert)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/release-cause/revert", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.openReleaseRevert)))))
 }
 
 func (s *server) releaseCauseService() releasecause.Service {
