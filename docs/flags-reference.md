@@ -11,7 +11,7 @@ Flag commands run in a linked checkout take the project from it; elsewhere add
 
 | Command | What it does |
 |---|---|
-| `gregale flag init [KEY]` | Create a first flag, off, and print the code that checks it (Node, Python or Go) |
+| `gregale flag init [KEY]` | Create a first flag, off, and print the code that checks it (Node, Python or Go). `--app APP` names the app (default: the linked one); an app in no project is first moved into one, after asking or with `--yes` |
 | `gregale flag list` | List flags with their state, default and rule count |
 | `gregale flag create KEY` | Create an enabled boolean flag, or a variant flag with `--variants a,b` |
 | `gregale flag set KEY` | Change a flag's default, description, owner or expiry |

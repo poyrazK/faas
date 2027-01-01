@@ -376,9 +376,13 @@ func defaultLinkedProject(project *string) {
 func needsProjectUsage(command, project, extra string) string {
 	usage := fmt.Sprintf("gregale %s needs --project (or a linked checkout)%s", command, extra)
 	if project == "" {
-		usage += "\nNo project yet? In your app's directory, run `gregale deploy --project --project-slug APP --adopt`. " +
-			"It creates project APP, moves your app APP into it and deploys it again. " +
-			"If the directory has several services, one of them must be named APP."
+		if strings.HasPrefix(command, "flag ") {
+			usage += "\nNo project yet? In your app's directory, run `gregale flag init KEY`. " +
+				"It creates a project, moves your app into it without a deploy and creates the flag."
+		} else {
+			usage += "\nNo project yet? Run `gregale project create APP`, then `gregale project add-app APP APP`. " +
+				"It moves your app APP into project APP without a deploy."
+		}
 	}
 	return usage
 }

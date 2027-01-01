@@ -13,21 +13,12 @@ Every command, configuration field, API route, error code and limit is in the
 ## Start in five minutes
 
 Flags, events and saved insights belong to a project. An app that was
-deployed on its own has none yet. Create one from the app's directory; `APP`
-is the app's name:
-
-```bash
-gregale deploy --project --project-slug APP --adopt
-```
-
-This creates project `APP`, moves the app into it and deploys it again. The
-app keeps its URL, custom domains, secrets, variables, start command and
-deployment history. If the directory has several services (a Compose file, or a
-Procfile with more than one process), one of them must be named `APP`;
-otherwise the deploy stops before it changes anything.
-Then add `--project APP` to the commands on this page. To put another app in
-the same project, run `gregale project add-app PROJECT APP`. An app in a
-project cannot leave it yet.
+deployed on its own is in none yet. `gregale flag init` in step 1 fixes that:
+it asks once, creates a project with the app's name and moves the app into it.
+The app keeps running with the same URL, custom domains, secrets, variables
+and deployments, and it is not deployed again. An app in a project cannot
+leave it yet. To put another app in the same project, run
+`gregale project add-app PROJECT APP`.
 
 1. **Start from the example, or add Flags to your app.** `gregale init
    --template flags-node` scaffolds a Node.js app with one flag and one
@@ -37,6 +28,10 @@ project cannot leave it yet.
    ```bash
    gregale flag init new-export        # creates the flag, off, and prints the code for Node, Python or Go
    ```
+
+   Run it in the directory you deployed from, or name the app with `--app APP`.
+   In a script, `--yes` moves the app without asking. The commands below then
+   find the project on their own; elsewhere add `--project`.
 
    The SDK reads the API URL from `GREGALE_API_URL`, which Gregale sets in
    every app.

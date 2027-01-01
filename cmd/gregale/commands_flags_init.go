@@ -75,11 +75,14 @@ func detectFlagInitLanguage(dir string) string {
 
 // cmdFlagsInit is `gregale flag init [KEY]`: create a first flag (unless
 // --no-create) and print the code that checks it in the project's language.
+// An app that is in no project is first moved into one.
 func cmdFlagsInit(args []string) int {
 	fs := newFlagSet("flags-init", flag.ContinueOnError)
 	project := fs.String("project", "", "project slug")
 	environment := fs.String("environment", "production", "named project environment")
 	lang := fs.String("lang", "", "node, python or go (default: detected from the directory)")
+	app := fs.String("app", "", "app to add the flag to, when it has no project yet (default: the linked app)")
+	yes := fs.Bool("yes", false, "move an app without a project into one without asking")
 	noCreate := fs.Bool("no-create", false, "only print the code; create no flag")
 	positionals, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -108,10 +111,21 @@ func cmdFlagsInit(args []string) int {
 	snippet = fmt.Sprintf(snippet, key)
 
 	created, version := false, int64(0)
+	target := flagInitProject{Linked: true}
+	ownApp := *app == ""
+	if *project != "" && *app != "" {
+		PrintUsage(os.Stderr, "gregale flag init takes --project or --app, not both", "flags")
+		return 1
+	}
 	if !*noCreate {
-		defaultLinkedProject(project)
-		if *project == "" {
-			PrintUsage(os.Stderr, needsProjectUsage("flag init", "", ", or --no-create"), "flags")
+		if *app == "" {
+			defaultLinkedProject(project)
+			if *project == "" {
+				*app = linkedAppForMissingSlug()
+			}
+		}
+		if *project == "" && *app == "" {
+			PrintUsage(os.Stderr, "gregale flag init needs your app: run it in the app's directory after a deploy, or pass --app APP (or --project PROJECT, or --no-create)", "flags")
 			return 1
 		}
 		client, err := authedClient()
@@ -119,6 +133,15 @@ func cmdFlagsInit(args []string) int {
 			return printErr("Not logged in", err)
 		}
 		ctx := context.Background()
+		if *project == "" {
+			var code int
+			if target, code = flagInitTarget(ctx, client, *app, *environment, *yes, ownApp); code != 0 {
+				return code
+			}
+			*project = target.Slug
+		} else if linked, err := linkedProjectSlug("."); err != nil || linked != *project {
+			target.Linked = false
+		}
 		snap, err := readFlagsSnapshot(ctx, client, *project, *environment)
 		if err != nil {
 			return printErr("Flags operation failed", err)
@@ -132,9 +155,20 @@ func cmdFlagsInit(args []string) int {
 		}
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(map[string]any{"key": key, "lang": *lang, "created": created, "version": version, "snippet": snippet}))
+		return jsonOut(writeJSON(map[string]any{"key": key, "lang": *lang, "created": created, "version": version, "snippet": snippet,
+			"project": *project, "project_created": target.Created, "app_moved": target.Moved}))
 	}
 	w := osStdout
+	if target.Moved {
+		if target.Created {
+			PrintOK(w, "Created project %s", target.Slug)
+		}
+		PrintOK(w, "Moved app %s into project %s; it keeps running as it is", target.App, target.Slug)
+	}
+	projectArg := ""
+	if !target.Linked {
+		projectArg = " --project " + *project
+	}
 	switch {
 	case created:
 		_, _ = fmt.Fprintf(w, "Created %s (off for everyone: default false, version %d) in %s/%s.\n\n", key, version, *project, *environment)
@@ -142,8 +176,8 @@ func cmdFlagsInit(args []string) int {
 		_, _ = fmt.Fprintf(w, "%s already exists in %s/%s; nothing changed.\n\n", key, *project, *environment)
 	}
 	_, _ = fmt.Fprintf(w, "1. Install the %s SDK: https://gregale.dev/docs/sdks\n\n2. Check the flag (%s):\n\n%s\n\n", *lang, *lang, indentLines(snippet, "    "))
-	_, _ = fmt.Fprintf(w, "3. Deploy, then turn it on step by step:\n\n    gregale flag rollout set %[1]s 10\n    gregale flag rollout set %[1]s 10 --stages 10,50,100 --every 1h\n\n", key)
-	_, _ = fmt.Fprintf(w, "4. See who got it and what happened:\n\n    gregale flag inspect --key %[1]s --customer-id CUSTOMER\n    gregale insight event list %[1]s_done\n", key)
+	_, _ = fmt.Fprintf(w, "3. Deploy, then turn it on step by step:\n\n    gregale flag rollout set %[1]s 10%[2]s\n    gregale flag rollout set %[1]s 10 --stages 10,50,100 --every 1h%[2]s\n\n", key, projectArg)
+	_, _ = fmt.Fprintf(w, "4. See who got it and what happened:\n\n    gregale flag inspect --key %[1]s --customer-id CUSTOMER%[2]s\n    gregale insight event list %[1]s_done%[2]s\n", key, projectArg)
 	return 0
 }
 
