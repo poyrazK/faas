@@ -304,3 +304,23 @@ func TestCutClaudeBehindOpenAIFormats(t *testing.T) {
 		})
 	}
 }
+
+// A provider can end its stream cleanly because the call was cut; the answer
+// is still a cut one.
+func TestObservedBodyCleanEndAfterACut(t *testing.T) {
+	cutCall, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name  string
+		call  context.Context
+		ended bool
+	}{{"whole answer", t.Context(), true}, {"cut call", cutCall, false}, {"no provider request", nil, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newAIUsageObserverFormat(aiFormatOpenAI, "text/event-stream", nil)
+			_, err := io.ReadAll(&observedBody{ReadCloser: io.NopCloser(strings.NewReader(cutEvents(`{"model":"gpt-4o","choices":[{"delta":{"content":"a"}}]}`))), observer: o, call: tc.call})
+			if err != nil || o.answer.ended != tc.ended || o.answer.bytes() != 1 {
+				t.Fatalf("ended %v with %d bytes, %v; want ended %v", o.answer.ended, o.answer.bytes(), err, tc.ended)
+			}
+		})
+	}
+}
