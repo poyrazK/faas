@@ -88,7 +88,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		// ADR-20261222164500 amendment 8: admitting a run reads its offer's free runs.
 		"20261224201203800_agent_page_sessions.sql", "20261226074231100_agent_offer_trials_connections.sql", "20261226074231200_agent_offer_trials_connections_validate.sql",
 		"20261226074231400_agent_customer_schedules.sql",
-		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270101192954100_agent_run_model_error.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270101235000100_agent_run_model_error.sql",
 		// ADR-20261225073835: a run's claim reads the mission task it works on.
 		"20261227143718200_agent_mission_task_records.sql", "20261228200232100_agent_mission_files.sql", "20261230115026100_agent_team_versions.sql", "20261230115026200_agent_mission_teams.sql",
 		// ADR-20261223090000: reading a run looks up its issue.

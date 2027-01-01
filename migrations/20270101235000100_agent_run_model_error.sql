@@ -1,4 +1,4 @@
--- filename: 20270101192954100_agent_run_model_error.sql
+-- filename: 20270101235000100_agent_run_model_error.sql
 -- migration-compat: expand
 -- ADR-20261224190100 amendment 1: why a run's latest model call failed, when
 -- neither its spend cap nor a mission refused it. The columns are nullable and
