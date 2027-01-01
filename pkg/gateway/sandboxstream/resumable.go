@@ -469,7 +469,7 @@ func (c *call) attach(ctx context.Context, link *sandboxproto.Link, client vmmdp
 		stop()
 		return true, err
 	}
-	conn.raw, err = startCall(rawCtx, client, &vmmdpb.SandboxCallStart{Instance: instance, SandboxId: c.sandboxID, Request: body})
+	conn.raw, err = startCall(rawCtx, client, &vmmdpb.SandboxCallStart{Instance: instance, SandboxId: c.sandboxID, Request: body}) //nolint:contextcheck // the stream lives as long as the call; stop bounds this try.
 	if err != nil {
 		stop()
 		return refusesResume(err), err
@@ -494,7 +494,7 @@ func (c *call) attach(ctx context.Context, link *sandboxproto.Link, client vmmdp
 	c.mu.Lock()
 	c.conn, c.instance = conn, instance
 	c.mu.Unlock()
-	if err := link.Attach(c.ctx, conn, resumed.Received, nil); err != nil {
+	if err := link.Attach(c.ctx, conn, resumed.Received, nil); err != nil { //nolint:contextcheck // the link lives as long as the call.
 		return true, err
 	}
 	return false, nil
