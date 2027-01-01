@@ -203,7 +203,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
-		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil,
+		Actions: script == "actions", EgressPolicy: script == "egress", UploadLimit: script == "upload", Reattached: start.GetReattach() != nil,
 		Base: echoBase(script, start)}}}); err != nil {
 		return err
 	}
@@ -211,6 +211,12 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{
 		Method: 1, Samples: 1, ExpectedSamples: 1, MeasuredMs: 1000, BillableMbMs: 264_000, PeakPrivateMb: 100}}}); err != nil {
 		return err
+	}
+	if script == "upload" {
+		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Upload{Upload: &scheddpb.SandboxRunUpload{
+			SentBytes: start.GetUploadLimitBytes(), LimitReached: true}}}); err != nil {
+			return err
+		}
 	}
 	if script == "egress" {
 		// vmmd's domain log (ADR-20261117091026 §4), a repeat included.

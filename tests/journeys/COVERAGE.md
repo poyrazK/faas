@@ -616,6 +616,13 @@ reaches, edits the policy and waits for the running session to lose one host
 and gain another. It also checks that a policy in use cannot be deleted. It
 skips while named network policies are off.
 
+`TestSandboxUploadLimit` (ADR-20270101090000, full tier) starts a web session
+with an upload limit of 1 MiB, sends more than that, sees the internet close
+while the session still runs commands, reads the reached limit from the API,
+and raises the limit with the CLI to open the internet again. It skips while
+upload limits are off. Not covered: the two events, the alert metric and a
+named policy's limit (tests on Postgres cover them).
+
 `TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
 a session, limits its port to every address and gets the page, limits it to an
 address nobody has and gets 404 with the right token, exposes the port again

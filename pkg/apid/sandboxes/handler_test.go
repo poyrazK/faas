@@ -34,6 +34,7 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
+	alerts int // SandboxNetworkAlerts
 	// planRetention is the plan's retention the last change passed.
 	planRetention time.Duration
 	forkWriters   bool // AllowWriters of the last ForkSandbox
@@ -171,7 +172,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, EgressReportAllow: a.EgressReportAllow, EgressReportDeny: a.EgressReportDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
-		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress, UploadLimitMB: a.UploadLimitMB}
 	if a.NetworkPolicy != nil {
 		sb.NetworkPolicy = a.NetworkPolicy.Name
 	}

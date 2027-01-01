@@ -269,6 +269,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox egress policy", "sandbox-egress-policy"},
 	// ADR-20261230143000: named network policies for web sessions.
 	{"sandbox network policy", "sandbox-network-policy"},
+	// ADR-20270101090000 §5: when the account hears of refused connections.
+	{"sandbox network alerts", "sandbox-network-alerts"},
 	// ADR-20261226073706: connectors to the account's own network.
 	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.

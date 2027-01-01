@@ -1307,6 +1307,10 @@ type Querier interface {
 	// job_name narrows it to the account's jobs of that name (ADR-045
 	// amendment 1).
 	CountAccountFailedJobRuns(ctx context.Context, db DBTX, arg CountAccountFailedJobRunsParams) (int64, error)
+	// The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
+	// refusals in the traffic logs of the account's sessions that were open in
+	// the window. Refusals past a log's cap are in sandbox_traffic.
+	CountAccountSandboxRefusals(ctx context.Context, db DBTX, arg CountAccountSandboxRefusalsParams) (int64, error)
 	CountActiveAppForks(ctx context.Context, db DBTX, arg CountActiveAppForksParams) (CountActiveAppForksRow, error)
 	CountActiveBindingVerificationRuns(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountActiveMigrationVerifications(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
@@ -5219,6 +5223,8 @@ type Querier interface {
 	// An account's daily refusal counts from since, by tenant, day, plan and
 	// limit.
 	ListAccountPlatformTenantRefusals(ctx context.Context, db DBTX, arg ListAccountPlatformTenantRefusalsParams) ([]ListAccountPlatformTenantRefusalsRow, error)
+	// The destinations those sessions were refused most.
+	ListAccountSandboxRefusals(ctx context.Context, db DBTX, arg ListAccountSandboxRefusalsParams) ([]ListAccountSandboxRefusalsRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
 	// plan's DebugTelemetryRetentionDays cap. Observations that include the

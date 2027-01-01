@@ -256,6 +256,33 @@ func (q *Queries) CountAccountFailedJobRuns(ctx context.Context, db DBTX, arg Co
 	return total, err
 }
 
+const countAccountSandboxRefusals = `-- name: CountAccountSandboxRefusals :one
+WITH open AS MATERIALIZED (
+  SELECT s.id FROM sandbox_sessions s WHERE s.account_id = $3::text::uuid
+   AND (s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming') OR s.updated_at >= $1::timestamptz)
+)
+SELECT ((SELECT count(*) FROM open o JOIN sandbox_traffic_refusals r ON r.sandbox_id = o.id
+          WHERE r.refused_at > $1::timestamptz AND r.reason = ANY ($2::text[]))
+      + coalesce((SELECT sum(t.connections) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
+          WHERE t.minute > $1::timestamptz AND t.result = 'refused'), 0))::bigint AS total
+`
+
+type CountAccountSandboxRefusalsParams struct {
+	Since     pgtype.Timestamptz
+	Reasons   []string
+	AccountID string
+}
+
+// The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
+// refusals in the traffic logs of the account's sessions that were open in
+// the window. Refusals past a log's cap are in sandbox_traffic.
+func (q *Queries) CountAccountSandboxRefusals(ctx context.Context, db DBTX, arg CountAccountSandboxRefusalsParams) (int64, error) {
+	row := db.QueryRow(ctx, countAccountSandboxRefusals, arg.Since, arg.Reasons, arg.AccountID)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
 const countAgentRunFailures = `-- name: CountAgentRunFailures :one
 SELECT count(*)::bigint AS total
   FROM agents g
@@ -494,6 +521,64 @@ func (q *Queries) ListAccountFailedJobRuns(ctx context.Context, db DBTX, arg Lis
 			&i.DeadLetterCount,
 			&i.FinishedAt,
 			&i.FirstError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountSandboxRefusals = `-- name: ListAccountSandboxRefusals :many
+SELECT r.host, r.port, r.reason, count(*)::bigint AS refusals, count(DISTINCT r.sandbox_id)::bigint AS sandboxes
+  FROM sandbox_sessions s JOIN sandbox_traffic_refusals r ON r.sandbox_id = s.id
+ WHERE s.account_id = $1::text::uuid
+   AND (s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming') OR s.updated_at >= $2::timestamptz)
+   AND r.refused_at > $2::timestamptz AND r.reason = ANY ($3::text[])
+ GROUP BY r.host, r.port, r.reason
+ ORDER BY refusals DESC, r.host, r.port, r.reason
+ LIMIT $4::integer
+`
+
+type ListAccountSandboxRefusalsParams struct {
+	AccountID string
+	Since     pgtype.Timestamptz
+	Reasons   []string
+	RowLimit  int32
+}
+
+type ListAccountSandboxRefusalsRow struct {
+	Host      string
+	Port      int32
+	Reason    string
+	Refusals  int64
+	Sandboxes int64
+}
+
+// The destinations those sessions were refused most.
+func (q *Queries) ListAccountSandboxRefusals(ctx context.Context, db DBTX, arg ListAccountSandboxRefusalsParams) ([]ListAccountSandboxRefusalsRow, error) {
+	rows, err := db.Query(ctx, listAccountSandboxRefusals,
+		arg.AccountID,
+		arg.Since,
+		arg.Reasons,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountSandboxRefusalsRow{}
+	for rows.Next() {
+		var i ListAccountSandboxRefusalsRow
+		if err := rows.Scan(
+			&i.Host,
+			&i.Port,
+			&i.Reason,
+			&i.Refusals,
+			&i.Sandboxes,
 		); err != nil {
 			return nil, err
 		}

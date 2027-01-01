@@ -365,3 +365,27 @@ SET notice = sqlc.arg(notice)::text, attempts = attempts + 1, lease_until = NULL
     notice_body = CASE WHEN sqlc.arg(notice)::text = 'pending' THEN notice_body ELSE '' END,
     stopped_notice_at = CASE WHEN state = 'stopped' AND sqlc.arg(notice)::text = 'sent' THEN sqlc.arg(now)::timestamptz ELSE stopped_notice_at END
 WHERE agent_id = sqlc.arg(agent_id)::uuid AND state = sqlc.arg(state)::text AND changed_at = sqlc.arg(changed_at)::timestamptz;
+
+-- name: CountAccountSandboxRefusals :one
+-- The sandbox_refused_connections alert metric (ADR-20270101090000 §5): the
+-- refusals in the traffic logs of the account's sessions that were open in
+-- the window. Refusals past a log's cap are in sandbox_traffic.
+WITH open AS MATERIALIZED (
+  SELECT s.id FROM sandbox_sessions s WHERE s.account_id = sqlc.arg(account_id)::text::uuid
+   AND (s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming') OR s.updated_at >= sqlc.arg(since)::timestamptz)
+)
+SELECT ((SELECT count(*) FROM open o JOIN sandbox_traffic_refusals r ON r.sandbox_id = o.id
+          WHERE r.refused_at > sqlc.arg(since)::timestamptz AND r.reason = ANY (sqlc.arg(reasons)::text[]))
+      + coalesce((SELECT sum(t.connections) FROM open o JOIN sandbox_traffic t ON t.sandbox_id = o.id
+          WHERE t.minute > sqlc.arg(since)::timestamptz AND t.result = 'refused'), 0))::bigint AS total;
+
+-- name: ListAccountSandboxRefusals :many
+-- The destinations those sessions were refused most.
+SELECT r.host, r.port, r.reason, count(*)::bigint AS refusals, count(DISTINCT r.sandbox_id)::bigint AS sandboxes
+  FROM sandbox_sessions s JOIN sandbox_traffic_refusals r ON r.sandbox_id = s.id
+ WHERE s.account_id = sqlc.arg(account_id)::text::uuid
+   AND (s.state IN ('queued','starting','ready','frozen','pausing','paused','resuming') OR s.updated_at >= sqlc.arg(since)::timestamptz)
+   AND r.refused_at > sqlc.arg(since)::timestamptz AND r.reason = ANY (sqlc.arg(reasons)::text[])
+ GROUP BY r.host, r.port, r.reason
+ ORDER BY refusals DESC, r.host, r.port, r.reason
+ LIMIT sqlc.arg(row_limit)::integer;

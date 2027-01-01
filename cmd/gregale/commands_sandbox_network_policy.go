@@ -18,7 +18,7 @@ const (
 	sandboxNetworkPolicyUsage     = "usage: gregale sandbox network policy <list|get|set|rm>"
 	sandboxNetworkPolicyListUsage = "usage: gregale sandbox network policy list"
 	sandboxNetworkPolicyGetUsage  = "usage: gregale sandbox network policy get <name>"
-	sandboxNetworkPolicySetUsage  = "usage: gregale sandbox network policy set <name> [--allow RULE]... [--deny RULE]... [--report-only]"
+	sandboxNetworkPolicySetUsage  = "usage: gregale sandbox network policy set <name> [--allow RULE]... [--deny RULE]... [--report-only] [--upload-limit SIZE]"
 	sandboxNetworkPolicyRmUsage   = "usage: gregale sandbox network policy delete <name>"
 )
 
@@ -99,6 +99,7 @@ func sandboxNetworkPolicySet(args []string) int {
 	fs.Var(&allow, "allow", "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)")
 	fs.Var(&deny, "deny", "deny a domain or a public range on every port (repeatable)")
 	reportOnly := fs.Bool("report-only", false, "do not enforce the rules: the traffic log marks what they would have refused")
+	uploadLimit := fs.String("upload-limit", "", sandboxUploadLimitShort)
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -111,15 +112,22 @@ func sandboxNetworkPolicySet(args []string) int {
 		printCommandValidation(os.Stderr, "the policy name must be 1-63 lowercase letters, digits and dashes, starting with a letter or digit, and not \"none\"\n")
 		return 1
 	}
-	if len(allow)+len(deny) == 0 {
-		printCommandValidation(os.Stderr, "give --allow or --deny; `gregale sandbox network policy delete %s` deletes the policy\n", name)
+	if len(allow)+len(deny) == 0 && *uploadLimit == "" {
+		printCommandValidation(os.Stderr, "give --allow, --deny or --upload-limit; `gregale sandbox network policy delete %s` deletes the policy\n", name)
 		return 1
 	}
-	if problem := sandboxEgressPolicyRules(allow, deny); problem != "" {
+	if problem := sandboxEgressPolicyRules(allow, deny); problem != "" && len(allow)+len(deny) > 0 {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		return 1
 	}
 	req := api.PutSandboxNetworkPolicyRequest{Allow: allow, Deny: deny}
+	if *uploadLimit != "" {
+		var err error
+		if req.UploadLimitMB, err = sandboxUploadLimitFlag(*uploadLimit); err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
+	}
 	if *reportOnly {
 		req.Enforcement = api.SandboxEnforcementReport
 	}
@@ -167,6 +175,9 @@ func printSandboxNetworkPolicy(p api.SandboxNetworkPolicy) {
 	}
 	if len(p.Deny) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  deny  %s\n", strings.Join(p.Deny, ", "))
+	}
+	if p.UploadLimitMB > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  each sends at most %s to the internet\n", sandboxUploadLimitText(p.UploadLimitMB))
 	}
 	_, _ = fmt.Fprintf(osStdout, "  used by %d sandboxes", p.Sandboxes.Active)
 	if p.Sandboxes.Pending > 0 {

@@ -16,11 +16,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--policy NAME|none] [--allow RULE]... [--deny RULE]... [--report-only] [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials]"
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--policy NAME|none] [--allow RULE]... [--deny RULE]... [--report-only] [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--npm-credential GROUP/KEY[@HOST]]... [--model INTEGRATION_ID=GROUP/KEY]... [--credentials-file FILE] [--clear-credentials] [--upload-limit SIZE|none]"
 
 // sandboxNetworkRequest builds the change the flags ask for; ok is false
 // when they ask for none or contradict each other.
-func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool, uploadLimit string) (api.UpdateSandboxNetworkRequest, string) {
 	var req api.UpdateSandboxNetworkRequest
 	switch {
 	case clearRules && (len(allow) > 0 || len(deny) > 0):
@@ -43,8 +43,18 @@ func sandboxNetworkRequest(policy string, allow, deny []string, reportOnly, clea
 		}
 		req.Credentials = &c
 	}
-	if req.Network == nil && req.Credentials == nil {
-		return req, "give --policy, --allow, --deny, --clear-rules, a credential flag or --clear-credentials"
+	if uploadLimit != "" {
+		mb := 0
+		if uploadLimit != "none" {
+			var err error
+			if mb, err = sandboxUploadLimitFlag(uploadLimit); err != nil {
+				return req, err.Error()
+			}
+		}
+		req.UploadLimitMB = &mb
+	}
+	if req.Network == nil && req.Credentials == nil && req.UploadLimitMB == nil {
+		return req, "give --policy, --allow, --deny, --clear-rules, --upload-limit, a credential flag or --clear-credentials"
 	}
 	return req, ""
 }
@@ -65,6 +75,7 @@ func cmdSandboxSessionNetwork(args []string) int {
 	fs.Var(&modelArgs, "model", "give the session an AI gateway integration: INTEGRATION_ID=GROUP/KEY, an access token's secret (repeatable)")
 	credentialsFile := fs.String("credentials-file", "", "credentials as a JSON array, with request rules and forwards; - is stdin")
 	clearCreds := fs.Bool("clear-credentials", false, "remove every brokered credential")
+	uploadLimit := fs.String("upload-limit", "", sandboxUploadLimitShort+"; none lifts the session's own limit")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -88,7 +99,7 @@ func cmdSandboxSessionNetwork(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	req, problem := sandboxNetworkRequest(*policy, allow, deny, *reportOnly, *clearRules, creds, *clearCreds)
+	req, problem := sandboxNetworkRequest(*policy, allow, deny, *reportOnly, *clearRules, creds, *clearCreds, *uploadLimit)
 	if problem != "" {
 		printCommandValidation(os.Stderr, "%s\n", problem)
 		PrintUsage(os.Stderr, sandboxSessionNetworkUsage, "sandbox-sessions")
@@ -114,6 +125,9 @@ func cmdSandboxSessionNetwork(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "  policy %s\n", out.Network.Policy)
 	}
 	printSandboxRules("  ", out.Network.Allow, out.Network.Deny)
+	if text := sandboxUploadText(out.Network); text != "" {
+		_, _ = fmt.Fprintf(osStdout, "  upload %s\n", text)
+	}
 	if r := out.Network.Reported; r != nil {
 		_, _ = fmt.Fprintln(osStdout, "  reported, not enforced:")
 		printSandboxRules("    ", r.Allow, r.Deny)

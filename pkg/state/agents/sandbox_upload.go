@@ -15,10 +15,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
-// sandboxAlertReasons are the refusals that say a session tried something it
-// may not reach. A connection limit or a budget says only that it was busy.
-var sandboxAlertReasons = []string{"policy", "platform", "no_hostname", "request_rule"}
-
 // RecordSandboxUpload records what the node counted session id sending to
 // the internet, and whether its limit refuses more, while this replica holds
 // the session's lease.
@@ -34,7 +30,7 @@ func (s *Store) alertRefusals(ctx context.Context, id, token string, now time.Ti
 	window := time.Duration(api.SandboxRefusalAlertWindowSec) * time.Second
 	_, err := s.q.AlertSandboxRefusals(ctx, s.pool, sqlc.AlertSandboxRefusalsParams{SessionID: id, LeaseToken: token,
 		WindowStart: pgTime(now.Add(-window)), WindowS: int32(api.SandboxRefusalAlertWindowSec), //nolint:gosec // G115: a small constant.
-		QuietSince: pgTime(now.Add(-time.Duration(api.SandboxRefusalAlertEverySec) * time.Second)), Reasons: sandboxAlertReasons,
+		QuietSince: pgTime(now.Add(-time.Duration(api.SandboxRefusalAlertEverySec) * time.Second)), Reasons: api.SandboxRefusalAlertReasons,
 		MaxHosts: int32(api.SandboxRefusalAlertHostsMax), DefaultRefusals: int32(api.SandboxRefusalAlertDefault), Now: pgTime(now)}) //nolint:gosec // G115: small constants.
 	if err != nil {
 		return fmt.Errorf("alert session refusals: %w", err)

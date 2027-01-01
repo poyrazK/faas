@@ -67,7 +67,9 @@ func (c Config) SandboxUploadReplaceCommands(u SandboxUpload, hadLimit bool) [][
 // only those to the internet: the private ranges are Gregale's own endpoints
 // and the account's private services. Gregale's public addresses do count,
 // since any account's app answers there. At the limit every packet the guest
-// sends out is refused, acknowledgements too, which ends its connections.
+// sends out is refused, acknowledgements too, which ends its connections. The
+// kernel refuses a quota used past its limit, so one the session is already
+// past starts full.
 func (c Config) sandboxUploadRules(u SandboxUpload) [][]string {
 	rule := func(match ...string) []string {
 		return c.uploadNFT(append([]string{"add", "rule", "inet", SandboxUploadTable, sandboxUploadChain, "iifname", c.Tap, "ct", "direction", "original"}, match...)...)
@@ -76,7 +78,7 @@ func (c Config) sandboxUploadRules(u SandboxUpload) [][]string {
 	if u.LimitBytes > 0 {
 		cmds = append(cmds,
 			c.uploadNFT("add", "quota", "inet", SandboxUploadTable, sandboxUploadQuota, "{", "over", strconv.FormatInt(u.LimitBytes, 10), "bytes",
-				"used", strconv.FormatInt(max(u.SentBytes, 0), 10), "bytes", ";", "}"),
+				"used", strconv.FormatInt(min(max(u.SentBytes, 0), u.LimitBytes), 10), "bytes", ";", "}"),
 			rule("quota", "name", sandboxUploadQuota, "goto", sandboxUploadOver))
 	}
 	return append(cmds, rule("counter", "name", sandboxUploadSent))

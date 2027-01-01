@@ -875,9 +875,10 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
    * drops the session's own rules unless allow or deny give them again. A
    * running session applies the change before this resolves, cutting
    * connections to addresses it no longer allows; a paused one takes it
-   * when it resumes. Resolves to 'live' or 'next_start'.
+   * when it resumes. uploadLimitMb is the most the session may send to the
+   * internet, in MiB, and 0 lifts its own limit. Resolves to 'live' or 'next_start'.
    */
-  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+  async updateNetwork(update: { policy?: string; allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[]; uploadLimitMb?: number }): Promise<'live' | 'next_start'> {
     // An unset variable passed as '' must not clear the session's own rules.
     if (update.policy === '') throw new TypeError("updateNetwork: policy is empty; name a network policy, or give 'none' to leave it");
     const json: Record<string, unknown> = {};
@@ -885,7 +886,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       json.network = { policy: update.policy, allow: update.allow ?? [], deny: update.deny ?? [] };
     }
     if (update.credentials !== undefined) json.credentials = update.credentials;
-    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny or credentials');
+    if (update.uploadLimitMb !== undefined) json.upload_limit_mb = update.uploadLimitMb;
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give policy, allow, deny, credentials or uploadLimitMb');
     const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
     return out.applied;
   }

@@ -46,6 +46,11 @@ func TestSandboxUploadCommands(t *testing.T) {
 	if got := render(c); !strings.Contains(got, "upload_limit { over 1000 bytes used 7 bytes ; }") || !strings.Contains(got, "packets 0 bytes 7 ;") {
 		t.Errorf("limited session:\n%s", got)
 	}
+	// The kernel refuses a quota used past its limit.
+	c.SandboxUpload.SentBytes = 1500
+	if got := render(c); !strings.Contains(got, "over 1000 bytes used 1000 bytes ; }") || !strings.Contains(got, "packets 0 bytes 1500 ;") {
+		t.Errorf("session past its limit:\n%s", got)
+	}
 	c.SandboxUpload.LimitBytes = 0
 	if got := render(c); strings.Contains(got, "quota") || !strings.Contains(got, "counter name upload_sent") {
 		t.Errorf("unlimited session:\n%s", got)

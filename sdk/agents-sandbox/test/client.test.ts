@@ -474,6 +474,11 @@ test('create waits for the VM and materializes the manifest', async () => {
   await client.create({ manifest: new Manifest({ entries: {} }), options: { networkPolicy: 'ci' } });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', policy: 'ci' } });
   await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', networkPolicy: 'ci' } }), TypeError);
+  // adr: 20270101090000 §1 — an upload limit implies web and is whole MiB.
+  await client.create({ manifest: new Manifest({ entries: {} }), options: { uploadLimitMb: 500 } });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', upload_limit_mb: 500 } });
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { uploadLimitMb: 0.5 } }), TypeError);
+  await assert.rejects(client.create({ manifest: new Manifest({ entries: {} }), options: { network: 'none', uploadLimitMb: 5 } }), TypeError);
   // §2 — an empty policy, such as an unset variable, never clears the session's rules.
   await assert.rejects(session.updateNetwork({ policy: '' }), /policy is empty/);
   // adr: 20261220090000 §1 — static egress implies web and excludes a proxy.

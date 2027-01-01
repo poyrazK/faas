@@ -4168,7 +4168,8 @@ const (
 	AlertMetricFailedInvocs                                 AlertMetric = "failed_invocations"
 	AlertMetricAPIUp                                        AlertMetric = "api_up"
 	AlertMetricAccountSpendEUR                              AlertMetric = "account_spend_eur"
-	AlertMetricNegativeMarginCustomers                      AlertMetric = "negative_margin_customers" // customers below zero USD margin, account-wide (ADR-20261209093623 am. 1)
+	AlertMetricNegativeMarginCustomers                      AlertMetric = "negative_margin_customers"   // customers below zero USD margin, account-wide (ADR-20261209093623 am. 1)
+	AlertMetricSandboxRefusedConnections                    AlertMetric = "sandbox_refused_connections" // connections sandbox sessions may not make, account-wide (ADR-20270101090000 §5)
 	AlertMetricFailedDeployments                            AlertMetric = "deployment_failed"
 	AlertMetricCertExpirySeconds                            AlertMetric = "cert_expiry_seconds"
 	AlertMetricCertIssuanceFailed                           AlertMetric = "cert_issuance_failed"

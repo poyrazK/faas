@@ -6421,6 +6421,7 @@ var cliCommands = []cliCommand{
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "policy", Short: "use this network policy (see sandbox network policy); uses web", Value: "NAME"},
+				{Name: "upload-limit", Short: sandboxUploadLimitShort + "; uses web", Value: "SIZE"},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
 				{Name: "static-egress", Short: "leave from a published address you can allowlist (see sandbox egress address list); uses web unless --network says registries", Value: "KIND",
 					ClosedSet: []string{api.SandboxStaticEgressSharedMode}},
@@ -6708,8 +6709,9 @@ var cliCommands = []cliCommand{
 					Value: "INTEGRATION_ID=GROUP/KEY", Repeatable: true},
 				{Name: "credentials-file", Short: "credentials as a JSON array, with request rules (allow) and forwards to your own service; - is stdin", Value: "FILE"},
 				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
+				{Name: "upload-limit", Short: sandboxUploadLimitShort + "; none lifts the session's own limit", Value: "SIZE"},
 			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
-				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --allow github.com --report-only", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
+				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --allow github.com --report-only", "gregale sandbox session network update $SANDBOX_ID --clear-credentials", "gregale sandbox session network update $SANDBOX_ID --upload-limit 2GB"}},
 			{Name: "network-suggestion", Short: "Suggest allow rules that cover what a session reached", Positionals: []string{"<id>"},
 				Notes:    []string{"The hosts are the names the session's own code gave, so read the list before you use it. It is never applied for you."},
 				Examples: []string{"gregale sandbox session network suggest $SANDBOX_ID"}},
@@ -7272,9 +7274,24 @@ var cliCommands = []cliCommand{
 				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
 				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
 				{Name: "report-only", Short: "do not enforce the rules: the traffic log marks what they would have refused", Bool: true},
+				{Name: "upload-limit", Short: sandboxUploadLimitShort, Value: "SIZE"},
 			}, Notes: []string{"The rules replace the policy whole. Running sandboxes on the policy take them within seconds, which closes connections the new rules refuse; paused ones take them when they resume. The rules must stay inside the account's egress policy. Ports and address ranges need a paid plan."},
 				Examples: []string{"gregale sandbox network policy set ci --allow github.com --allow registry.npmjs.org", "gregale sandbox session create --policy ci"}},
 			{Name: subRm, Short: "Delete a network policy that no open sandbox uses", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20270101090000 §5.
+		Name:    "sandbox-network-alerts",
+		DocSlug: "sandbox-network-alerts",
+		Short:   "Choose when a session's refused connections send an event",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show when sandbox.connections_refused is sent"},
+			{Name: "set", Short: "Set how many refused connections send the event", Flags: []cliFlag{
+				{Name: "refusals", Short: "refused connections of one session within 10 minutes that send the event", Value: "N", Req: true},
+			}, Notes: []string{"The event is on by default at 20. It counts connections a session may not make: hosts its rules refuse, private addresses and names the platform never allows. A session sends it at most once an hour. Receive it with an account webhook or an event subscription."},
+				Examples: []string{"gregale sandbox network alerts set --refusals 50"}},
+			{Name: "off", Short: "Stop sending the event"},
 		},
 	},
 	{
