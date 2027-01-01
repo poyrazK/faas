@@ -57,6 +57,19 @@ func addAppToProject(t *testing.T, store state.Store) {
 	if moved.ID != web.ID || moved.Slug != web.Slug || moved.ProjectID != project.ID || moved.WorkloadName != web.Slug {
 		t.Fatalf("moved app = id %s slug %s project %s workload %s", moved.ID, moved.Slug, moved.ProjectID, moved.WorkloadName)
 	}
+	if moved.Manifest.OwnerStartCommand != "" {
+		t.Fatalf("owner start command = %q for an app without one", moved.Manifest.OwnerStartCommand)
+	}
+	pinned, start := standalone("add-app-pinned"), "python worker_http.py"
+	if _, err := store.UpdateApp(ctx, pinned.ID, state.UpdateAppParams{StartCommand: &start}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(pinned); err != nil {
+		t.Fatalf("move an app with a start command: %v", err)
+	}
+	if got, err := store.AppByID(ctx, pinned.ID); err != nil || got.Manifest.OwnerStartCommand != start || !got.Manifest.AddedToProject {
+		t.Fatalf("moved app manifest = %+v, %v, want owner start command %q", got.Manifest, err, start)
+	}
 	members, err := store.AppsForProject(ctx, acct.ID, project.ID)
 	if err != nil || !slices.ContainsFunc(members, func(a state.App) bool { return a.ID == web.ID }) {
 		t.Fatalf("project members after the move: %v %v", members, err)

@@ -12,6 +12,23 @@ Every command, configuration field, API route, error code and limit is in the
 
 ## Start in five minutes
 
+Flags, events and saved insights belong to a project. An app that was
+deployed on its own has none yet. Create one from the app's directory; `APP`
+is the app's name:
+
+```bash
+gregale deploy --project --project-slug APP --adopt
+```
+
+This creates project `APP`, moves the app into it and deploys it again. The
+app keeps its URL, custom domains, secrets, variables, start command and
+deployment history. If the directory has several services (a Compose file, or a
+Procfile with more than one process), one of them must be named `APP`;
+otherwise the deploy stops before it changes anything.
+Then add `--project APP` to the commands on this page. To put another app in
+the same project, run `gregale project add-app PROJECT APP`. An app in a
+project cannot leave it yet.
+
 1. **Start from the example, or add Flags to your app.** `gregale init
    --template flags-node` scaffolds a Node.js app with one flag and one
    tracked event and no dependencies (its README walks through customers,
