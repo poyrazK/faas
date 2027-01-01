@@ -312,13 +312,32 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
 - **Pull requests:** every hosted run gets the repository at the pull request's
   commit in `/input/repo`, and its task's files in `/input/files`: 40 files and
   10 MiB at most. Changes to the repository stay in that run, so an agent hands
-  them over as a patch file.
+  them over as a patch file. Only the last task's changes can be opened as a
+  pull request; see deliveries.
 - **Large events:** a webhook event over 16 KiB is not in the agents' prompts.
   They get it as a file, `team-inputs.json`.
 - **End:** the mission finishes when no task is left. Its result is the last
   task's, or that of the work its last check approved. Name another with
   `result` on the team.
-- **Deliveries:** the agents' own `deliver` settings don't apply in a team.
+- **Deliveries:** `deliver` on the team sends its result once, when the mission
+  finishes, so after every check has passed. It takes the types and fields of an
+  agent's `deliver`, whose own settings don't apply in a team:
+
+  ```yaml
+      deliver:
+        - {type: github_comment, field: summary}
+        - {type: github_pull_request}
+        - {type: bucket, bucket: reports, prefix: notes/}
+        - {type: email, field: summary}
+  ```
+
+  The comment, review, check and pull request need a `github: pull_request`
+  trigger. A later mission of the same pull request updates the team's comment.
+  `gregale agent mission get <mission-id>` lists what became of each delivery.
+  `skipped` means there was nothing to send, for example because you started
+  the team without a pull request, finished the mission early, redacted the
+  result, or a person did the last task. A failed delivery doesn't reopen the mission, and nobody is
+  notified of it.
 - **Notices:** the organization's owners and admins, and its alert channels,
   are told when the team waits for a person.
 

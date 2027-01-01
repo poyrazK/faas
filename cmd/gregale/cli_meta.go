@@ -6904,6 +6904,18 @@ var cliCommands = []cliCommand{
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+				// ADR-20261218233807 amendment 15.
+				{Name: "suggest", Short: "Ask a model for fixes from failed runs and unanswered questions", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "integration", Short: "the ID of the AI integration to use", Value: "INTEGRATION_ID"},
+					{Name: "model", Short: "the model that suggests, drafts and compares", Value: "MODEL"},
+					{Name: "max-fixes", Short: "most fixes to suggest (default 3, at most 5)", Value: "N"},
+					{Name: "test-calls", Short: "past calls to test each fix on (default 5, at most 20; 0 tests none)", Value: "N"},
+					{Name: "dry-run", Short: "only show what it reads and costs", Bool: true},
+					{Name: "yes", Short: "do not ask before starting", Bool: true},
+					{Name: "no-wait", Short: "do not wait for the fixes", Bool: true},
+					{Name: "show", Short: "show an earlier request", Value: "ID"},
+				}, Notes: []string{"The package's files, the notes of failed runs and the questions are sent to that provider, on your key. Nothing goes live until you promote it."},
+					Examples: []string{"gregale agent package suggest shop --integration 6f1c... --model claude-sonnet-5-6"}},
 				// ADR-20261218233807 §8.
 				{Name: "propose", Short: "Propose a correction to a package's live version as a draft version", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "correction", Short: "the correction", Value: "TEXT"},
@@ -6919,6 +6931,8 @@ var cliCommands = []cliCommand{
 					{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
 					{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 					{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+					{Name: "redraft", Short: "Draft a model's proposal again on the live version", Positionals: []string{"<name>", "<id>"},
+						Notes: []string{"For a draft that failed, or that a newer live version overtook. The answer is a new proposal."}},
 					{Name: "open-pr", Short: "Open a pull request with a proposal's changes on the branch the package follows", Positionals: []string{"<name>", "<id>"},
 						Notes: []string{"Asking again returns the same pull request. Merging it stores a version, as any push to the branch does."}},
 				}},

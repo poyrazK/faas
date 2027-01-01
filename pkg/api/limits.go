@@ -13441,8 +13441,10 @@ var (
 	ExecutionConcurrentPerAccount = [4]int{1, 1, 5, 20}
 	// ExecutionRunsPerDay caps the Runs an account admits in any
 	// ExecutionRunsWindow; 0 is no cap. Free's bounds the output its Runs leave
-	// in the control-plane database, up to 1 MiB each for a day
-	// (ADR-20261224120000 amendment 1).
+	// in the control-plane database, up to 1 MiB each for a day. A Run that
+	// timed out or failed before its code started leaves none and does not
+	// count, up to ExecutionUnstartedRunsPerDay of them (ADR-20261224120000
+	// amendments 1 and 2).
 	ExecutionRunsPerDay = [4]int{200, 0, 0, 0}
 	// Extended Runs share the total cap and have a separate smaller live cap.
 	ExecutionExtendedConcurrentPerAccount = [4]int{0, 1, 1, 2}
@@ -16112,6 +16114,24 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+
+	// Suggested fixes (amendment 15): fixes per request, the failed runs and
+	// topics one reads, captured calls each fix is tested on, requests an
+	// account makes in 24 hours, the evaluations of a day that automatic tests
+	// leave to the customer, the model's answer, and the runs kept per fix.
+	AgentContextSuggestFixesDefault    = 3
+	AgentContextSuggestFixesMax        = 5
+	AgentContextSuggestFailuresMax     = 50
+	AgentContextSuggestTopicsMax       = 20
+	AgentContextSuggestTestDefault     = 5
+	AgentContextSuggestTestMax         = 20
+	AgentContextSuggestionsPerDay      = 10
+	AgentContextSuggestEvaluationsKept = 10
+	AgentContextSuggestOutputMaxTokens = 4096
+	AgentContextSuggestFixMaxBytes     = 4 << 10
+	AgentContextSuggestReasonMaxBytes  = 1000
+	AgentContextSuggestFixRunsMax      = 50
+
 	// Release notes (ADR-20261225190000): the commits listed (GitHub answers at
 	// most 250), the size of one subject, of GitHub's answer and how long apid
 	// waits for it.
@@ -25733,6 +25753,14 @@ const ExecutionFreeLiveMax = 8
 
 // ExecutionRunsWindow is the rolling window ExecutionRunsPerDay counts in.
 const ExecutionRunsWindow = 24 * time.Hour
+
+// ExecutionUnstartedRunsPerDay is how many Runs that ended before their code
+// started ExecutionRunsPerDay leaves out of its count in one window. The caller
+// picks the timeout, down to ExecutionTimeoutMinMS, so without this bound short
+// Runs that never start could be submitted in a loop all day, each leaving rows
+// in the control-plane database. A Free account admits at most
+// ExecutionRunsPerDay plus this many.
+const ExecutionUnstartedRunsPerDay = 800
 
 // ExecutionFreeSourceMaxBytes caps a Free Run's source and, separately, its
 // input at Hobby's size. The invocation ladder the paid plans reuse is 0 on Free.

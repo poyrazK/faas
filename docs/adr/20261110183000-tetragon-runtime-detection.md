@@ -133,3 +133,7 @@ Limits: the count leaves the host with Prometheus' next scrape (15 seconds),
 and the event itself stays on the host until the log pipeline is on. Root on
 the node can stop the reader, which raises `FaasTetragonBlind`, not a page. It
 can also imitate an accepted program, or write the .prom file itself.
+
+**Rollout.** bhs-3 first (2026-12-24). On 2027-01-01 a drill there raised the
+page in 31 seconds, with Tetragon at 0.2% of a core and the reader below 0.1%,
+and bhs-2 was added.
