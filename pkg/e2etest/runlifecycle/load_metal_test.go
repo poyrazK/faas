@@ -47,6 +47,23 @@ type loadAccount struct {
 	client *api.Client
 }
 
+type loadRun struct {
+	loadTimes
+	account string
+	id      string
+	status  api.ExecutionStatus
+	// wait is admission to a running guest.
+	wait time.Duration
+}
+
+func timesOf(runs []loadRun) []loadTimes {
+	times := make([]loadTimes, 0, len(runs))
+	for _, run := range runs {
+		times = append(times, run.loadTimes)
+	}
+	return times
+}
+
 func (f *runFixture) loadAccounts(t *testing.T, plan api.Plan, count, lanes int) []loadAccount {
 	t.Helper()
 	store := state.NewPgStore(f.h.Pool)
@@ -256,7 +273,7 @@ func TestSourceLoadMetal(t *testing.T) {
 		_, p95, n := loadSummary(t, "paid", got[0])
 		loadSummary(t, "free", got[1])
 		// Free Runs still queued when the paid lanes stop do not count.
-		served := startedWithin(got[1], began.Add(loadSettle), began.Add(loadPhase))
+		served := startedWithin(timesOf(got[1]), began.Add(loadSettle), began.Add(loadPhase))
 		t.Logf("free: started_beside_paid=%d", served)
 		if n != len(got[0]) {
 			t.Error("a paid Run failed under Free load")
@@ -280,7 +297,7 @@ func TestSourceLoadMetal(t *testing.T) {
 			t.Errorf("paid Runs waited %s at p50, too short to show the order", p50)
 		}
 		loadSummary(t, "free", got[1])
-		ahead := overtaken(got[0], got[1])
+		ahead := overtaken(timesOf(got[0]), timesOf(got[1]))
 		t.Logf("free: started_ahead_of_waiting_paid=%d", ahead)
 		if ahead > 0 {
 			t.Errorf("%d Free Runs started while a paid Run waited", ahead)
