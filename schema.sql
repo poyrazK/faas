@@ -7,6 +7,7 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -126331,6 +126332,13 @@ CREATE UNIQUE INDEX sandbox_dedicated_egress_assignments_open ON public.sandbox_
 --
 
 CREATE INDEX sandbox_desktop_runs_account_idx ON public.sandbox_desktop_runs USING btree (account_id);
+
+
+--
+-- Name: sandbox_desktop_runs_account_list_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_desktop_runs_account_list_idx ON public.sandbox_desktop_runs USING btree (account_id, created_at DESC, id DESC);
 
 
 --
