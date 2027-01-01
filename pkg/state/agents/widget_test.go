@@ -201,7 +201,7 @@ func TestVisitorsLeaveRoomForCustomers(t *testing.T) {
 	offerChat(t, s)
 	ctx := context.Background()
 	one := 1
-	if err := s.PutPlanAgent(ctx, account, goldPlan, "triage", agents.PlanAgent{MaxConcurrent: &one, MaxRunsPerDay: &one}); err != nil {
+	if err := s.PutPlanAgent(ctx, account, goldPlan, "triage", agents.PlanAgentSpec{MaxConcurrent: &one, MaxRunsPerDay: &one}); err != nil {
 		t.Fatal(err)
 	}
 	limits := agents.ConversationPlanLimits(api.PlanPro)

@@ -318,10 +318,17 @@ gregale agent offer widget set --visitor-messages 2 --visitor-messages-per-day 5
 ```
 
 You pay for the models of these messages. The daily limit is for all visitors
-together: 100 unless you change it, at most 1,000. Visitors can only chat, and
-only with agents of the sign-up plan that need no files, inputs, connections or
-customer's own model key, and that do not remember their customers. A visitor's
-conversation is deleted a day after its last message.
+together: 100 unless you change it, at most 1,000. To keep room for customers
+who signed in, visitors must also sign in once visitors and customers together
+have started a quarter of your plan's daily runs.
+
+Visitors can only chat, and only with agents of the sign-up plan that need no
+files, inputs, connections or customer's own model key, and that do not remember
+their customers. A visitor's conversation is deleted a day after its last
+message.
+
+All visitors are one tenant in your tenant list, "Website visitors". Suspend it to
+stop them at once.
 
 To take the widget off every site, run `gregale agent offer widget delete`. The
 script tag works again when you set sites.
