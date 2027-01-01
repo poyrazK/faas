@@ -7305,7 +7305,7 @@ var cliCommands = []cliCommand{
 				{Name: "refusals", Short: "refused connections of one session within 10 minutes that send the event", Value: "N", Req: true},
 			}, Notes: []string{"The event is on by default at 20. It counts connections a session may not make: hosts its rules refuse, private addresses and names the platform never allows. A session sends it at most once an hour. Receive it with an account webhook or an event subscription."},
 				Examples: []string{"gregale sandbox network alerts set --refusals 50"}},
-			{Name: "off", Short: "Stop sending the event"},
+			{Name: "disable", Short: "Stop sending the event"},
 		},
 	},
 	{

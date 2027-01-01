@@ -8274,7 +8274,7 @@ Delete a network policy that no open sandbox uses
 
 Choose when a session&#39;s refused connections send an event
 
-`gregale sandbox network alerts <get|set|off>`
+`gregale sandbox network alerts <get|set|disable>`
 
 ##### sandbox network alerts get
 
@@ -8300,11 +8300,11 @@ gregale sandbox network alerts set --refusals 50
 
 The event is on by default at 20. It counts connections a session may not make: hosts its rules refuse, private addresses and names the platform never allows. A session sends it at most once an hour. Receive it with an account webhook or an event subscription.
 
-##### sandbox network alerts off
+##### sandbox network alerts disable
 
 Stop sending the event
 
-`gregale sandbox network alerts off`
+`gregale sandbox network alerts disable`
 
 ### sandbox connector
 

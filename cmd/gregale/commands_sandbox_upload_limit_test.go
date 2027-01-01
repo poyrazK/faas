@@ -53,7 +53,7 @@ func TestSandboxUploadLimitCommands(t *testing.T) {
 		{[]string{"network", "policy", "set", "ci", "--upload-limit", "500mb"}, "each sends at most 500.0 MiB", `PUT /v1/sandbox-network-policies/ci {"upload_limit_mb":500}`},
 		{[]string{"network", "alerts", "get"}, "refused 50 connections within 10 minutes", "GET /v1/sandbox-network-alerts"},
 		{[]string{"network", "alerts", "set", "--refusals", "50"}, "refused 50", `PUT /v1/sandbox-network-alerts {"refusals":50}`},
-		{[]string{"network", "alerts", "off"}, "", `PUT /v1/sandbox-network-alerts {"refusals":0}`},
+		{[]string{"network", "alerts", "disable"}, "", `PUT /v1/sandbox-network-alerts {"refusals":0}`},
 	} {
 		before := len(sent)
 		if code, out := run(tc.args...); code != 0 || !strings.Contains(out, tc.out) || !slices.Equal(sent[before:], []string{tc.want}) {

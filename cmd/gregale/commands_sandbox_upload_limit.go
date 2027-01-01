@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	sandboxNetworkAlertsUsage = "usage: gregale sandbox network alerts <get|set --refusals N|off>"
+	sandboxNetworkAlertsUsage = "usage: gregale sandbox network alerts <get|set --refusals N|disable>"
 	sandboxUploadLimitShort   = "the most a session may send to the internet, such as 500MB or 2GB; past it the session runs on without internet access"
 )
 
@@ -71,7 +71,7 @@ func cmdSandboxNetworkAlerts(args []string) int {
 	var refusals *int
 	switch args[0] {
 	case subGet:
-	case "off":
+	case "disable":
 		refusals = new(int)
 	case "set":
 		fs := newFlagSet("sandbox network alerts set", flag.ContinueOnError)
@@ -83,7 +83,7 @@ func cmdSandboxNetworkAlerts(args []string) int {
 			return usage()
 		}
 		if *n < 1 || *n > api.SandboxRefusalAlertMax {
-			printCommandValidation(os.Stderr, "--refusals must be from 1 to %d; `gregale sandbox network alerts off` turns the event off\n", api.SandboxRefusalAlertMax)
+			printCommandValidation(os.Stderr, "--refusals must be from 1 to %d; `gregale sandbox network alerts disable` turns the event off\n", api.SandboxRefusalAlertMax)
 			return 1
 		}
 		refusals, args = n, args[:1]
