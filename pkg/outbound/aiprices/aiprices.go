@@ -149,7 +149,7 @@ func (c *Catalog) Models(provider string) []Entry {
 }
 
 // bedrockRegionPrefixes are cross-region inference profile prefixes.
-var bedrockRegionPrefixes = []string{"us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "us-gov."}
+var bedrockRegionPrefixes = []string{"us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.", "in.", "us-gov."}
 
 // Lookup finds the catalog entry for a provider-reported or path model. It
 // tries the exact name, then the name without a "models/" path prefix, a

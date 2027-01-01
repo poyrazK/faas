@@ -113,3 +113,15 @@ A cost measurement on production found two faults. The catalog priced Claude Hai
   - A JSON body too large to buffer has its first 64 KiB read for a top-level `model`, as uploads already have. The call is then reserved and priced by that model. Its bill comes from the answer, as before.
   - When the start names no model, a call under a cost cap gets `413 outbound_ai_request_too_large`, which says to put `model` first.
 - **Consequences:** spend reported from now on is higher for these calls, and caps are reached sooner. Past days keep the lower figure. Apps with guardrails that restrict calls, content policies and Bedrock keep the 4 MiB limit. The gateway does not hold larger bodies in memory.
+
+## Amendment 5 (2027-01-01): long-prompt prices per model, and a weekly price refresh
+
+The price catalog was five weeks old. New models were refused under a cost cap (`gpt-6.3-astra`) or counted at an older model's price (`claude-opus-5-6` as `claude-opus-5`), and GPT-5.6 had become dearer, so caps counted too little. The weekly check had failed each of those weeks, and nobody acted on it. Comparing with the providers' pages also showed that the hand-written long-context table was wrong both ways: it lacked OpenAI's tier above 272,000 prompt tokens and Gemini 3.1 Pro's above 200,000, and it charged Claude Sonnet 4.6, which has one price at every length, a surcharge.
+
+- **Decision:**
+  - The long-context tiers are generated with the prices, per provider and model, from LiteLLM's long-prompt prices (`long_context.json`). One percentage covers every input price, so it is the largest of the input, cache-read and cache-write ratios. A model LiteLLM drops keeps its tier; a model it lists without one loses it.
+  - The weekly workflow `ai-prices.yml` regenerates the files. When a price changed, it pushes a branch and opens or comments on one issue that lists the changes, with a link that opens the pull request. A person opens it, as for base images (ADR 20261024132405), because the repository's Actions token may not. Prices that fell, or moved by half or more, come first, to be compared with the provider's page.
+- **Alternatives rejected:**
+  - *Let outboundd fetch prices at run time.* An upstream mistake would change customers' caps and reports with nobody looking.
+  - *Merge the refresh automatically.* Same reason.
+- **Consequences:** spend reported from the release on is higher for prompts above 272,000 tokens on OpenAI models and lower for long Claude Sonnet 4.6 prompts. Past days keep their figures. An integration's own price list still wins.

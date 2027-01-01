@@ -19,7 +19,9 @@ so a budget never under-counts:
 - built-in tool prices (ADR-1433): per web search from LiteLLM's
   search_context_cost_per_query (the dearest context size), and for
   OpenAI and Azure OpenAI models the file search price and the price per GB
-  code-interpreter container session.
+  code-interpreter container session;
+- long-context tiers (--long-context): the prompt size above which a model
+  costs more, and by how much, from LiteLLM's *_above_<n>k_tokens prices.
 
 Run it with an isolated interpreter on a downloaded file kept in its own
 directory, for example:
@@ -29,14 +31,17 @@ directory, for example:
       --commit <litellm commit sha> --generated 2026-10-19 \
       --output pkg/outbound/aiprices/catalog.json \\
       --max-output pkg/outbound/aiprices/max_output.json \\
-      --max-input pkg/outbound/aiprices/max_input.json
+      --max-input pkg/outbound/aiprices/max_input.json \\
+      --long-context pkg/outbound/aiprices/long_context.json
 
-`make ai-prices-check` (weekly, workflow ai-prices.yml) runs it on LiteLLM's
-newest commit and fails when that adds models the catalog lacks.
+`make ai-prices-refresh` does all of that from LiteLLM's newest commit, and
+`make ai-prices-check` only says what it would change. The weekly workflow
+ai-prices.yml pushes a refresh branch.
 """
 
 import argparse
 import json
+import re
 from decimal import ROUND_CEILING, Decimal
 
 # Gateway provider -> (LiteLLM providers, key prefixes to strip).
@@ -198,6 +203,46 @@ def input_limit(entry):
     return None
 
 
+# LiteLLM's base-tier long-prompt input price, e.g.
+# input_cost_per_token_above_272k_tokens; _priority, _flex and _batches
+# variants are other service tiers.
+LONG_CONTEXT_FIELD = re.compile(r"input_cost_per_token_above_(\d+)k_tokens")
+# api.OutboundAILongContext* bounds.
+MIN_TIER_TOKENS, MAX_TIER_TOKENS = 1_000, 2_000_000
+MAX_TIER_PERCENT = 1_000
+
+
+def long_context_tier(entry):
+    """[above input tokens, input percent, output percent], or None for a flat price.
+
+    One percentage covers every input price, so it is the largest of the
+    input, cache-read and cache-write ratios: a cap must not under-count.
+    With several thresholds the lowest starts the dearest percentages.
+    """
+    thresholds = sorted(int(match[1]) for match in map(LONG_CONTEXT_FIELD.fullmatch, entry)
+                        if match and entry[match[0]] is not None)
+    if not thresholds:
+        return None
+
+    def percent(fields):
+        ratios = [Decimal(100)]
+        for field in fields:
+            base = entry.get(field)
+            for threshold in thresholds:
+                above = entry.get(f"{field}_above_{threshold}k_tokens")
+                if base and above:
+                    ratios.append(Decimal(above) / Decimal(base) * 100)
+        # Prices are decimals, so an exact ratio can carry division noise.
+        return int(max(ratios).quantize(Decimal("0.0001")).to_integral_value(ROUND_CEILING))
+
+    tier = [thresholds[0] * 1000,
+            percent(("input_cost_per_token", "cache_read_input_token_cost", "cache_creation_input_token_cost")),
+            percent(("output_cost_per_token",))]
+    if not MIN_TIER_TOKENS <= tier[0] <= MAX_TIER_TOKENS or max(tier[1:]) > MAX_TIER_PERCENT or max(tier[1:]) == 100:
+        return None
+    return tier
+
+
 def render_max_outputs(meta, max_outputs, unit="tokens: the longest response a generation model returns"):
     out = dict(meta)
     out["unit"] = unit
@@ -205,7 +250,7 @@ def render_max_outputs(meta, max_outputs, unit="tokens: the longest response a g
     return json.dumps(out, indent=1, sort_keys=False) + "\n"
 
 
-def build(data, max_outputs=None, max_inputs=None):
+def build(data, max_outputs=None, max_inputs=None, tiers=None):
     container = data.get(CONTAINER_ENTRY, {}).get("code_interpreter_cost_per_session")
     container_usd = None if container is None else Decimal(container)
     providers = {}
@@ -246,6 +291,13 @@ def build(data, max_outputs=None, max_inputs=None):
             # entry: a spend cap must not under-count.
             if name not in models or price_weight(row) > price_weight(models[name]):
                 models[name] = row
+                # The tier belongs to the entry whose prices are used.
+                if tiers is not None and not video:
+                    tier = long_context_tier(entry)
+                    if tier is None:
+                        tiers.setdefault(gateway, {}).pop(name, None)
+                    else:
+                        tiers.setdefault(gateway, {})[name] = tier
             # A generation model's longest response: the gateway reserves it
             # when a call names no output ceiling (cost-control review
             # 2026-11-19, N17). The larger of two entries never under-counts.
@@ -283,6 +335,17 @@ def keep_previous(previous, current):
     return {gateway: dict(sorted(models.items())) for gateway, models in sorted(merged.items())}
 
 
+def keep_tiers(previous, tiers, listed):
+    """tiers plus the previous tiers of models LiteLLM no longer lists.
+
+    A model it still lists without a tier lost its surcharge, so its old tier
+    goes.
+    """
+    gone = {gateway: {name: tier for name, tier in models.items() if name not in listed.get(gateway, {})}
+            for gateway, models in (previous or {}).items()}
+    return {gateway: models for gateway, models in keep_previous(gone, tiers).items() if models}
+
+
 def price_weight(row):
     return sum(value for value in row if value is not None)
 
@@ -313,6 +376,7 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--max-output", help="also write each generation model's longest response here (max_output.json)")
     parser.add_argument("--max-input", help="also write each generation model's context window here (max_input.json)")
+    parser.add_argument("--long-context", help="also write each model's long-context tier here (long_context.json)")
     parser.add_argument("--keep", action="store_true",
                         help="keep the rows of models already in the output files that LiteLLM no longer lists: "
                              "dropping one would refuse its calls under a cost cap")
@@ -331,7 +395,8 @@ def main():
     }
     previous = {}
     if args.keep:
-        for name, path in (("catalog", args.output), ("max_output", args.max_output), ("max_input", args.max_input)):
+        for name, path in (("catalog", args.output), ("max_output", args.max_output), ("max_input", args.max_input),
+                           ("long_context", args.long_context)):
             try:
                 with open(path, encoding="utf-8") as handle:
                     previous[name] = json.load(handle)["providers"]
@@ -340,7 +405,10 @@ def main():
     with open(args.output, "w", encoding="utf-8") as handle:
         max_outputs = {} if args.max_output else None
         max_inputs = {} if args.max_input else None
-        providers = build(data, max_outputs, max_inputs)
+        tiers = {}
+        providers = build(data, max_outputs, max_inputs, tiers)
+        if args.keep:
+            tiers = keep_tiers(previous.get("long_context"), tiers, providers)
         if args.keep:
             providers = keep_previous(previous.get("catalog"), providers)
         handle.write(render(meta, providers))
@@ -352,6 +420,10 @@ def main():
         with open(args.max_input, "w", encoding="utf-8") as handle:
             handle.write(render_max_outputs(limits_meta, keep_previous(previous.get("max_input"), max_inputs),
                                             "tokens: the context window of a generation model"))
+    if args.long_context:
+        with open(args.long_context, "w", encoding="utf-8") as handle:
+            handle.write(render(dict(limits_meta, fields=["above_input_tokens", "input_percent", "output_percent"]),
+                                {gateway: dict(sorted(models.items())) for gateway, models in sorted(tiers.items())}))
 
 
 if __name__ == "__main__":

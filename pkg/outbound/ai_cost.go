@@ -189,7 +189,7 @@ func aiPriceFor(integration Integration, model string) (AIPrice, bool) {
 		entry.Price.AudioMinute, entry.Price.Characters, entry.Price.VideoSecond)
 	resolveToolPrices(&price, entry.Price.WebSearch, entry.Price.FileSearch, entry.Price.CodeSessionGB)
 	resolveAudioPrices(&price, entry.Price.InputAudio, entry.Price.CachedInputAudio, entry.Price.OutputAudio)
-	if tier, ok := aiprices.LongContextTierFor(entry.Model); ok {
+	if tier, ok := aiprices.LongContextTierFor(integration.AIProvider, entry.Model); ok {
 		price.LongContext = &tier
 	}
 	return price, true
