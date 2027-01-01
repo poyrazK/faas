@@ -4906,8 +4906,8 @@ historical analytics route/method cohort. Do not strip a native method prefix
 such as `GET /orders` or rewrite modified labels to manufacture selectors;
 obtain the original safe selector from the user when needed.
 
-The explicit projection excludes native dimensions/consumer identities, all
-compute/deployment cost estimates, deployment observations/comparisons,
+The explicit projection does not list countries or consumers; it echoes only
+the one the request filtered by. It excludes all compute/deployment cost estimates, deployment observations/comparisons,
 dependency payloads, request IDs, spans, SQL, headers and bodies. Retrieval
 fetches no request examples and grants no extra environment/log/write access.
 Native errors are returned without fallback queries. Missing or inconsistent
