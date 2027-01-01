@@ -114,6 +114,9 @@ type VM struct {
 	// month (zero: none). Once its compute this month reaches it, it is
 	// parked and its wakes are refused, as if held.
 	ComputeQuotaUnitSeconds int64
+	// IdleTimeout is how long the database runs with no activity before it is
+	// parked (zero: Config.IdleTimeout).
+	IdleTimeout time.Duration
 	// LastBackupAt is the last successful base backup (zero: none).
 	LastBackupAt time.Time
 	// RestoreWindowSeconds is how far back the database may be restored.
@@ -255,6 +258,9 @@ type Store interface {
 	// ErrConflict.
 	SetHeld(ctx context.Context, id string, held bool) error
 	SetComputeQuota(ctx context.Context, id string, quotaUnitSeconds int64) error
+	// SetIdleTimeout sets the database's own idle timeout (zero clears it).
+	// A deleting database is ErrConflict.
+	SetIdleTimeout(ctx context.Context, id string, timeout time.Duration) error
 	// RecordBackup stamps a successful base backup.
 	RecordBackup(ctx context.Context, id string, at time.Time) error
 	// ClaimRestore takes the lease on a provisioning restore (held zero)
@@ -278,6 +284,9 @@ type Store interface {
 	AddEgress(ctx context.Context, id string, bytes int64, at time.Time) error
 	// Usage totals [from, to); a database with no ledger is ErrNotFound.
 	Usage(ctx context.Context, id string, from, to time.Time) (Usage, error)
+	// ComputeIntervals lists the compute intervals touching [from, to],
+	// oldest first; a database with no ledger is ErrNotFound.
+	ComputeIntervals(ctx context.Context, id string, from, to time.Time) ([]UsageRow, error)
 	// PruneUsage drops ledger rows that ended before before.
 	PruneUsage(ctx context.Context, before time.Time) (int64, error)
 

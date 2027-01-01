@@ -22,7 +22,7 @@ price for each model, and an AI route for each choice:
 
 ```sh
 gregale ai routes list
-gregale ai integrations list
+gregale ai integration list
 ```
 
 ## Compare two models on examples

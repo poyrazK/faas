@@ -82,8 +82,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   `GREGALE_E2E_BROWSER_RUN_INTEGRATION` names an Anthropic or OpenAI
   integration of the account with a real key
   (`GREGALE_E2E_BROWSER_RUN_MODEL`, default `claude-sonnet-5-5`;
-  `GREGALE_E2E_BROWSER_RUN_VIEW`, `text` or `screenshots`). The provider bills
-  up to 30 calls per errand.
+  `GREGALE_E2E_BROWSER_RUN_VIEW`, `text` or `screenshots`;
+  `GREGALE_E2E_BROWSER_RUN_TASKS`, `basic` or `hard`). The provider bills
+  up to 30 calls per errand, 50 per hard one.
 - **Web agent model** (optional): `TestWebAgent/real_model_uses_a_page_tool`
   has a real model answer when `GREGALE_E2E_WEB_AGENT_INTEGRATION` names an
   Anthropic integration of the account with a real key. The provider bills two
@@ -381,8 +382,12 @@ unless all three are set:
 - `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
   the registry user and a read-only token for it.
 
-`TestRunsFreePlan` and `TestSandboxFreePlan` run only on a Free account;
-the `free-plan-journeys` workflow runs them daily on the Free fixture.
+`TestRunsFreePlan`, `TestSandboxFreePlan` and `TestWebAgentFreePlan` run only
+on a Free account; the `free-plan-journeys` workflow runs them daily on the
+Free fixture. `TestWebAgentFreePlan` skips while `ai_gateway_free_agents` is
+off for the account. It uses a stand-in Anthropic key; set
+`GREGALE_E2E_ANTHROPIC_KEY_FILE` to a file holding a real one to also get an
+answer from Claude, which Anthropic bills.
 
 ### Secret sync
 

@@ -185,7 +185,13 @@ func (e *Engine) bootFork(ctx context.Context, ins state.Instance, app state.App
 	if err != nil {
 		return fmt.Errorf("sched: fork base: %w", err)
 	}
+	// The capture knows its volumes' drives too.
+	volumes, err := e.deploymentVolumes(ctx, dep.ID)
+	if err != nil {
+		return err
+	}
 	spec := AppSpec{
+		Volumes: volumes,
 		BaseKey: forkBase, LayerKey: layerKey(dep.RootfsKey, dep.ID),
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), //nolint:gosec // plan-bounded
 		CPUWeight: appCPUWeight(app), CPUUncapped: true,

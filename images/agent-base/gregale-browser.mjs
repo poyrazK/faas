@@ -2158,6 +2158,10 @@ const FRAME_IN_VIEW = `function (page) {
   });
 }`;
 
+// SWAPPED_FRAME_MS is how long an action waits for a frame from another site
+// to load once it is in its own process.
+const SWAPPED_FRAME_MS = 5_000;
+
 // frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
 // frames a page script's contentDocument walk cannot enter. An in-process
 // one is reached through an isolated world in its frame; an out-of-process
@@ -2205,6 +2209,13 @@ export function frameIndex(cdp) {
     }
   };
   return {
+    // loaded says whether an out-of-process frame's document has loaded.
+    async loaded(frameId) {
+      await attach();
+      const r = remotes.get(frameId);
+      return !!r && cdp.send('Runtime.evaluate', { expression: "document.readyState === 'complete'", returnByValue: true }, r.session)
+        .then((v) => v.result.value === true, () => false);
+    },
     // list answers the tab's cross-origin roots, at most CROSS_FRAMES_MAX
     // and FRAME_DEPTH deep: in each session (the tab's, then each
     // out-of-process frame's), its in-process frames whose origin is not
@@ -2781,6 +2792,8 @@ export async function actOn(port, args, dialogs = null) {
     let loading = false;
     let loaded;
     let load = new Promise((r) => (loaded = r));
+    // frameLoads are the ids of the active tab's frames that are loading.
+    let frameLoads;
     // net is the tab's requests in flight since the action began, for a
     // network_idle wait (ADR-20261211201414 §5).
     const net = { inflight: new Set(), last: Date.now() };
@@ -2795,13 +2808,43 @@ export async function actOn(port, args, dialogs = null) {
           net.last = Date.now();
         });
       }
-      c.on('Page.frameStartedLoading', () => {
-        loading = true;
-      });
-      c.on('Page.loadEventFired', () => {
+      const ended = () => {
         loading = false;
         loaded();
         load = new Promise((r) => (loaded = r));
+      };
+      // A view a page changes without a reload (history.pushState) and a
+      // frame it adds start loading too, and fire no load event for the
+      // page: they end when the last loading frame stops or is removed.
+      const mine = new Set();
+      frameLoads = mine;
+      const index = frames;
+      const stopped = (id) => {
+        if (mine.delete(id) && mine.size === 0) {
+          ended();
+        }
+      };
+      c.on('Page.frameStartedLoading', (p) => {
+        mine.add(p.frameId);
+        loading = true;
+      });
+      c.on('Page.frameStoppedLoading', (p) => stopped(p.frameId));
+      c.on('Page.frameDetached', async (p) => {
+        // A frame from another site moves to its own process while it loads,
+        // and this session hears no more of it: its document is asked.
+        if (p.reason === 'swap' && mine.has(p.frameId)) {
+          for (const until = Date.now() + SWAPPED_FRAME_MS; Date.now() < until && mine.has(p.frameId);) {
+            if (await index.loaded(p.frameId)) {
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        }
+        stopped(p.frameId);
+      });
+      c.on('Page.loadEventFired', () => {
+        mine.clear();
+        ended();
       });
       c.on('Network.responseReceived', (p) => {
         if (p.type === 'Document') {
@@ -2849,7 +2892,9 @@ export async function actOn(port, args, dialogs = null) {
     const settle = async (waitStart) => {
       await new Promise((r) => setTimeout(r, Math.min(waitStart, left())));
       if (loading) {
-        await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
+        let timer;
+        await Promise.race([load, new Promise((r) => (timer = setTimeout(r, left())))]);
+        clearTimeout(timer);
       }
     };
     const evaluate = (expression) => evalIn(cdp, frame, expression);
@@ -3031,7 +3076,10 @@ export async function actOn(port, args, dialogs = null) {
           if (nav.errorText) {
             throw new Error(`could not load ${args.value}: ${nav.errorText}`);
           }
-          loading = true;
+          // No loader: the URL differs only in its #fragment, so nothing loads.
+          if (nav.loaderId) {
+            loading = true;
+          }
           await settle(0);
           break;
         }
@@ -3326,6 +3374,10 @@ export async function actOn(port, args, dialogs = null) {
         listen(cdp);
         await enable(cdp);
         if ((await evaluate('document.readyState')) !== 'complete') {
+          // The page began loading before this session listened. Its main
+          // frame has the tab's id; without it a frame of the page that
+          // stops would end the wait.
+          frameLoads.add(target.id);
           loading = true;
           await settle(0);
         }

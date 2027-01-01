@@ -1,7 +1,6 @@
 package gregalemanifest
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1432,9 +1431,9 @@ func TestValidate_BucketDependencyRejectsDuplicate(t *testing.T) {
 	}
 }
 
-// jsonRaw is a tiny helper that returns a json.RawMessage from a
+// jsonRaw is a tiny helper that returns a FilterValue from a
 // literal. Keeps the table-driven fixtures readable.
-func jsonRaw(s string) json.RawMessage { return json.RawMessage(s) }
+func jsonRaw(s string) FilterValue { return FilterValue(s) }
 
 func manifestIntPtr(v int) *int { return &v }
 

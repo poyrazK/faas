@@ -51,9 +51,13 @@ type vectorIgnore struct {
 	Cases    []vectorIgnoreCase `json:"cases"`
 }
 
+// vectorIgnoreFile is one ignore file's patterns as lines: found in Dir below
+// the sync root, or above it by the segments of Below.
 type vectorIgnoreFile struct {
 	Dir   string   `json:"dir"`
 	Data  string   `json:"data"`
+	Below []string `json:"below,omitempty"`
+	Fold  bool     `json:"fold,omitempty"`
 	Lines []string `json:"lines"`
 }
 
@@ -114,6 +118,30 @@ type vectorScan struct {
 	// files and nested .gitignore files; Patterns the matcher's lines after.
 	Entries  []Entry  `json:"entries"`
 	Patterns []string `json:"patterns"`
+}
+
+// vectorLocal is a Git repository, a directory in it, and the files a sync of
+// that directory sends.
+type vectorLocal struct {
+	Name   string            `json:"name"`
+	Dir    string            `json:"dir"`
+	Files  map[string]string `json:"files"`
+	Config map[string]string `json:"config,omitempty"`
+	Synced []string          `json:"synced"`
+}
+
+func buildLocalVectors(t *testing.T) []vectorLocal {
+	t.Helper()
+	var out []vectorLocal
+	for _, c := range localCases {
+		top := gitRepo(t, c.files)
+		for k, v := range c.config {
+			runGit(t, top, "config", k, v)
+		}
+		out = append(out, vectorLocal{Name: c.name, Dir: c.dir, Files: c.files, Config: c.config,
+			Synced: localTree(t, filepath.Join(top, filepath.FromSlash(c.dir)))})
+	}
+	return out
 }
 
 type vectorStreamOp struct {
@@ -207,6 +235,7 @@ type vectors struct {
 	Versions      []vectorVersion    `json:"versions"`
 	Plans         []vectorPlan       `json:"plans"`
 	Scan          vectorScan         `json:"scan"`
+	Local         []vectorLocal      `json:"local"`
 	Fetch         vectorFetch        `json:"fetch"`
 	Chunks        vectorChunks       `json:"chunks"`
 	Merges        []vectorMerge      `json:"merges"`
@@ -250,12 +279,28 @@ func buildVectors(t *testing.T) vectors {
 		{Dir: "src/pkg", Data: "*.o\n/gen\nsub/file\ncache/\n!important.o\r\n\\#x\n"},
 		{Dir: "app/[slug]", Data: "generated/\n/x*\n"},
 		{Dir: "notes[/a*b?\\c", Data: "tmp\n"},
+		{Dir: ".", Data: "\ufeff[!a-c]x\n[]q]y\n[a-]z\n[!-b]w\n[^]]v\ntrail\\ \nplain  \nslash\\\\ \n[\n[]\na[\\]]\nab//c\n"},
+		{Dir: "src", Fold: true, Data: "Secrets/\n*.LOG\n\\Top\\ \n[a-cX]lass\n[^d0-9]not\n**/É\n[a\\-Z]\n[A-z]\n\\\\a\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: ".env\n!.env\n/apps/web/db\n/apps/*/gen/\napps/**/deep\n**/web/x\n**/y\nweb/z\n/README\n!/apps/web/keep\n!/apps/**\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*\nweb\n!web\n/apps\n/apps/web/\napps/**\n**/web\n!**/web\na**\n"},
+		{Dir: ".", Below: []string{"Apps"}, Fold: true, Data: "/apps/Db\nAPPS\n"},
+		{Dir: ".", Below: []string{"apps", "web"}, Data: "*\n!*/\n!*.go\nweb/\n/apps/*\n!/apps/web\n*.tmp\n"},
 	} {
-		lines, err := ParseIgnoreFile(f.Dir, []byte(f.Data))
+		patterns, err := readPatterns([]byte(f.Data), f.Fold)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.Lines = lines
+		if len(f.Below) > 0 {
+			var found []foundPattern
+			for _, p := range patterns {
+				found = append(found, foundPattern{pattern: p, below: f.Below})
+			}
+			f.Lines, _ = linesBeneath(found, len(f.Below))
+		} else {
+			for _, p := range patterns {
+				f.Lines = append(f.Lines, rebase(f.Dir, p))
+			}
+		}
 		if f.Lines == nil {
 			f.Lines = []string{}
 		}
@@ -330,13 +375,14 @@ func buildVectors(t *testing.T) vectors {
 	)
 
 	// A scanned tree.
+	v.Local = buildLocalVectors(t)
 	v.Scan = vectorScan{
 		Files: []vectorTreeFile{
 			{Path: ".gitignore", Content: "*.log\n/dist\n"}, {Path: ".gregaleignore", Content: "secret.txt\n!keep.log\n"},
 			{Path: "a.txt", Content: "alpha"}, {Path: "run.sh", Content: "#!/bin/sh\n", Exec: true},
 			{Path: "x.log", Content: "log"}, {Path: "keep.log", Content: "kept"}, {Path: "secret.txt", Content: "s"},
 			{Path: "dist/out.js", Content: "o"}, {Path: "src/dist/in.js", Content: "i"},
-			{Path: "src/.gitignore", Content: "*.tmp\n/gen/\n"}, {Path: "src/a.tmp", Content: "t"}, {Path: "src/gen/g.go", Content: "g"},
+			{Path: "src/.gitignore", Content: "*.tmp\n/gen/\n"}, {Path: "src/.gregaleignore", Content: "own\n!b.tmp\n"}, {Path: "src/own", Content: "o"}, {Path: "src/b.tmp", Content: "b"}, {Path: "src/a.tmp", Content: "t"}, {Path: "src/gen/g.go", Content: "g"},
 			{Path: "src/lib/gen/h.go", Content: "h"}, {Path: "src/lib/b.tmp", Content: "t"}, {Path: "other/a.tmp", Content: "kept"},
 			{Path: "node_modules/m/index.js", Content: "m"}, {Path: "empty", Content: ""},
 		},

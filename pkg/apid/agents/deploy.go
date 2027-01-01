@@ -43,7 +43,10 @@ func (h *Handler) ResolveDeployment(ctx context.Context, acct state.Account, tar
 			prob = h.runWorkspaceProblem(acct, agent.Spec.KeepWorkspace, agent.Spec.Checkpoints)
 		}
 		if prob == nil {
-			prob = h.memoryProblem(acct, agent.Spec.Memory != nil)
+			prob = h.environmentProblem(acct, agent.Spec.Harness)
+		}
+		if prob == nil {
+			prob = firstProblem(h.memoryProblem(acct, agent.Spec.Memory != nil), h.scoringProblem(acct, agent.Spec.Scoring != nil))
 		}
 		if prob == nil {
 			prob = h.outcomeChecksProblem(acct, agent.Spec)
@@ -119,6 +122,9 @@ func (h *Handler) deployedAgent(a *gregalemanifest.AgentConfig, plan api.Plan) (
 		RecordContent: a.RecordContent, KeepWorkspace: a.KeepWorkspace, LoopLimit: a.LoopLimit, Checkpoints: a.Checkpoints}
 	if m := a.Memory; m != nil {
 		in.Memory = &api.AgentMemory{Provider: m.Provider, Model: m.Model}
+	}
+	if in.Scoring, err = a.AgentScoring(); err != nil {
+		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
 	}
 	if in.Fanout, err = a.AgentFanout(); err != nil {
 		return agentstore.DeployedAgent{}, api.ErrValidation(err.Error())
@@ -200,7 +206,7 @@ func deployProblem(err error) *api.Problem {
 	switch {
 	case errors.As(err, &bound):
 		return api.NewProblem(http.StatusConflict, api.CodeWebhookWorkflowConflict, "Webhook workflow conflict",
-			fmt.Sprintf("agents.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", bound.Agent, bound.Endpoint, bound.Workflow))
+			fmt.Sprintf("%s.%s: inbound endpoint %q already starts workflow %q; unbind it, or name another endpoint", manifestSection(bound.Team), bound.Agent, bound.Endpoint, bound.Workflow))
 	case errors.As(err, &managed):
 		return api.NewProblem(http.StatusConflict, api.CodeAgentManaged, "Agent managed by an app",
 			fmt.Sprintf("agent %q is managed by the gregale.yaml of app %q; change it there and deploy that app", managed.Agent, managed.App))
@@ -222,6 +228,14 @@ func deployProblem(err error) *api.Problem {
 	return nil
 }
 
+// manifestSection is the gregale.yaml section that declares a trigger.
+func manifestSection(team bool) string {
+	if team {
+		return "teams"
+	}
+	return "agents"
+}
+
 func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	detail := fmt.Sprintf("agents.%s: the account has no usable %s named %q", e.Agent, e.Kind, e.Name)
 	if e.Ambiguous {
@@ -229,7 +243,7 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	}
 	if e.Kind == agentstore.ReferenceEndpoint {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEndpointNotFound, "Inbound endpoint not found",
-			fmt.Sprintf("agents.%s: the app has no inbound webhook endpoint named %q", e.Agent, e.Name))
+			fmt.Sprintf("%s.%s: the app has no inbound webhook endpoint named %q", manifestSection(e.Team), e.Agent, e.Name))
 	}
 	if e.Kind == agentstore.ReferenceBucket {
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound, "Bucket not found", detail)

@@ -70,7 +70,7 @@ func WorkflowAgentEventName(runID, stepName string, attempt int) string {
 // agents capability can be enforced where definitions are accepted.
 func WorkflowUsesAgentSteps(spec WorkflowSpec) bool {
 	for _, step := range spec.Steps {
-		if step.Agent != "" || step.Sandbox != nil {
+		if step.Agent != "" || step.Team != nil || step.Sandbox != nil {
 			return true
 		}
 	}

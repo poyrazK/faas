@@ -29151,6 +29151,10 @@ func mapErr(err error) error {
 			case "application_standard_scope_owner":
 				return ErrInvalidArgument
 
+			case "deployment_volume_version_missing", "deployment_volume_version_gone":
+				return &DeploymentVolumeError{Volume: pgErr.Detail, Gone: pgErr.ConstraintName == "deployment_volume_version_gone"}
+			case "job_volume_version_missing", "job_volume_writer_tasks":
+				return &JobVolumeError{Volume: pgErr.Detail, OneTask: pgErr.ConstraintName == "job_volume_writer_tasks"}
 			case "deployment_mcp_readiness_required":
 				return ErrMCPReadinessRequired
 			case "environment_gitops_job_managed":

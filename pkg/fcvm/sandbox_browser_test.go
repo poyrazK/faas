@@ -213,7 +213,9 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	}
 	ops := vmm.ops()
 	last := ops[len(ops)-1]
-	if last.Op != sandboxproto.OpExec || !slices.Equal(last.Argv, argv) || last.TimeoutMillis != time.Minute.Milliseconds() || last.MaxOutputBytes != 1024 {
+	// The connect counts toward the command's time.
+	left := time.Duration(last.TimeoutMillis) * time.Millisecond
+	if last.Op != sandboxproto.OpExec || !slices.Equal(last.Argv, argv) || left > time.Minute || left < 40*time.Second || last.MaxOutputBytes != 1024 {
 		t.Fatalf("ran %+v", last)
 	}
 	vmm.exitCode = 2

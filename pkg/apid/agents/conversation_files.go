@@ -234,17 +234,6 @@ func chatShowsFiles(m agentstore.Message) bool {
 	return m.Role == agentstore.RoleUser || m.State() == api.AgentMessageDone
 }
 
-// filesJSON lists the files whose contents are stored.
-func filesJSON(files []agentstore.OutputFile) []api.AgentConversationFile {
-	var out []api.AgentConversationFile
-	for _, f := range files {
-		if f.Key != "" {
-			out = append(out, api.AgentConversationFile{Name: f.Name, Size: int64(f.Size)})
-		}
-	}
-	return out
-}
-
 // UpdateConversation handles PATCH /v1/agent-conversations/{id}, which sets
 // or, with 0, removes the conversation's model budget.
 func (h *Handler) UpdateConversation(w http.ResponseWriter, r *http.Request, acct state.Account) {

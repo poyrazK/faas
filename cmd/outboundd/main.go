@@ -24,6 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -234,16 +235,24 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.ExecutionAuthorizer = executionAuthorizer
 	agentRunsOn := cfg.AgentRuns(os.Getenv)
 	log.Info("outbound agent runs", "enabled", agentRunsOn)
+	var capabilityMetrics *outbound.CapabilityMetrics
+	if agentRunsOn || sandboxMCPEnabled() {
+		if capabilityMetrics, err = outbound.NewCapabilityMetrics(ops.Registry()); err != nil {
+			return fmt.Errorf("outboundd: register capability metrics: %w", err)
+		}
+	}
+	if sandboxMCPEnabled() {
+		if handler.SandboxMCP, err = outbound.NewSandboxMCPGateway(handler, agentstore.New(pool), capabilityMetrics); err != nil {
+			return fmt.Errorf("outboundd: %w", err)
+		}
+		log.Info("capability gateway: sandbox sessions are on")
+	}
 	if agentRunsOn {
 		agentRuns, err := outbound.NewPostgresAgentRuns(pool)
 		if err != nil {
 			return err
 		}
 		handler.AgentRunAuthorizer, handler.AgentRunSpend = agentRuns, agentRuns
-		capabilityMetrics, err := outbound.NewCapabilityMetrics(ops.Registry())
-		if err != nil {
-			return fmt.Errorf("outboundd: register capability metrics: %w", err)
-		}
 		tools, err := capabilityTools(os.Getenv, pool, log)
 		if err != nil {
 			return err
@@ -387,6 +396,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	}
 	// ADR-20261224201500: facts finished agent runs teach their agent.
 	if err := startAgentMemoryWorker(ctx, ops, backend, handler, log); err != nil {
+		return err
+	}
+	// ADR-20261222121500 amendment 8: a model grades a sample of them.
+	if err := startAgentScoringWorker(ctx, ops, backend, handler, log); err != nil {
 		return err
 	}
 	if sandboxDesktopRunEnabled(os.Getenv) {

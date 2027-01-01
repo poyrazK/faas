@@ -3,6 +3,8 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -89,5 +91,27 @@ func TestAdminsRevokeADepartedCreatorsCompanyAppCredentials(t *testing.T) {
 	}
 	if r := e.Do(t, http.MethodDelete, hookPath, nil, asAdmin); r.Code != http.StatusNoContent {
 		t.Fatalf("admin deleting the inbound webhook = %d %s", r.Code, r.Body)
+	}
+}
+
+// Prod hunt r161: a second consumer's key with a taken name was refused with
+// text that blamed the generated prefix.
+func TestConsumerKeyNameConflictSaysWhereTheNameIsTaken(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	apidserver.MustSeedApp(t, e, "key-names")
+	create := func(ref string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := e.Do(t, http.MethodPost, "/v1/apps/key-names/consumers", api.CreateAPIConsumerRequest{ExternalRef: ref, Name: ref}, nil)
+		var consumer api.APIConsumerResponse
+		if err := json.Unmarshal(r.Body.Bytes(), &consumer); err != nil || r.Code != http.StatusCreated {
+			t.Fatalf("create consumer = %d %s", r.Code, r.Body)
+		}
+		return e.Do(t, http.MethodPost, "/v1/apps/key-names/consumers/"+consumer.ID+"/keys", api.CreateConsumerKeyRequest{Name: "primary", Scopes: []string{"read"}}, nil)
+	}
+	if r := create("one"); r.Code != http.StatusCreated {
+		t.Fatalf("first key = %d %s", r.Code, r.Body)
+	}
+	if r := create("two"); r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "unique across the app's consumers") {
+		t.Fatalf("second key = %d %s", r.Code, r.Body)
 	}
 }

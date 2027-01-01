@@ -95,6 +95,8 @@ const (
 	Schedd_DeleteDatabaseSnapshot_FullMethodName             = "/onebox.faas.schedd.v1.Schedd/DeleteDatabaseSnapshot"
 	Schedd_HoldDatabase_FullMethodName                       = "/onebox.faas.schedd.v1.Schedd/HoldDatabase"
 	Schedd_SetDatabaseComputeQuota_FullMethodName            = "/onebox.faas.schedd.v1.Schedd/SetDatabaseComputeQuota"
+	Schedd_SetDatabaseIdleTimeout_FullMethodName             = "/onebox.faas.schedd.v1.Schedd/SetDatabaseIdleTimeout"
+	Schedd_DatabaseComputeRuns_FullMethodName                = "/onebox.faas.schedd.v1.Schedd/DatabaseComputeRuns"
 	Schedd_InterruptHostedTaskWorker_FullMethodName          = "/onebox.faas.schedd.v1.Schedd/InterruptHostedTaskWorker"
 )
 
@@ -531,6 +533,13 @@ type ScheddClient interface {
 	// "database_compute_quota"). DatabaseUsage reads the month's compute.
 	// apid only.
 	SetDatabaseComputeQuota(ctx context.Context, in *SetDatabaseComputeQuotaRequest, opts ...grpc.CallOption) (*DatabaseRuntime, error)
+	// SetDatabaseIdleTimeout sets how long a scale-to-zero database runs with
+	// no activity before it is parked; zero returns it to the scheduler's
+	// configured timeout. A running database takes it at once. apid only.
+	SetDatabaseIdleTimeout(ctx context.Context, in *SetDatabaseIdleTimeoutRequest, opts ...grpc.CallOption) (*DatabaseRuntime, error)
+	// DatabaseComputeRuns reports when a database's VM started and stopped,
+	// from the usage ledger, also after it was deleted. apid only.
+	DatabaseComputeRuns(ctx context.Context, in *DatabaseUsageRequest, opts ...grpc.CallOption) (*DatabaseComputeRunsResponse, error)
 	// InterruptHostedTaskWorker is available only on the local scheduler socket.
 	// The private acceptance caller must first observe an exact live Task lease.
 	InterruptHostedTaskWorker(ctx context.Context, in *InterruptHostedTaskWorkerRequest, opts ...grpc.CallOption) (*InterruptHostedTaskWorkerResponse, error)
@@ -1243,6 +1252,26 @@ func (c *scheddClient) SetDatabaseComputeQuota(ctx context.Context, in *SetDatab
 	return out, nil
 }
 
+func (c *scheddClient) SetDatabaseIdleTimeout(ctx context.Context, in *SetDatabaseIdleTimeoutRequest, opts ...grpc.CallOption) (*DatabaseRuntime, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DatabaseRuntime)
+	err := c.cc.Invoke(ctx, Schedd_SetDatabaseIdleTimeout_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *scheddClient) DatabaseComputeRuns(ctx context.Context, in *DatabaseUsageRequest, opts ...grpc.CallOption) (*DatabaseComputeRunsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DatabaseComputeRunsResponse)
+	err := c.cc.Invoke(ctx, Schedd_DatabaseComputeRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *scheddClient) InterruptHostedTaskWorker(ctx context.Context, in *InterruptHostedTaskWorkerRequest, opts ...grpc.CallOption) (*InterruptHostedTaskWorkerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(InterruptHostedTaskWorkerResponse)
@@ -1686,6 +1715,13 @@ type ScheddServer interface {
 	// "database_compute_quota"). DatabaseUsage reads the month's compute.
 	// apid only.
 	SetDatabaseComputeQuota(context.Context, *SetDatabaseComputeQuotaRequest) (*DatabaseRuntime, error)
+	// SetDatabaseIdleTimeout sets how long a scale-to-zero database runs with
+	// no activity before it is parked; zero returns it to the scheduler's
+	// configured timeout. A running database takes it at once. apid only.
+	SetDatabaseIdleTimeout(context.Context, *SetDatabaseIdleTimeoutRequest) (*DatabaseRuntime, error)
+	// DatabaseComputeRuns reports when a database's VM started and stopped,
+	// from the usage ledger, also after it was deleted. apid only.
+	DatabaseComputeRuns(context.Context, *DatabaseUsageRequest) (*DatabaseComputeRunsResponse, error)
 	// InterruptHostedTaskWorker is available only on the local scheduler socket.
 	// The private acceptance caller must first observe an exact live Task lease.
 	InterruptHostedTaskWorker(context.Context, *InterruptHostedTaskWorkerRequest) (*InterruptHostedTaskWorkerResponse, error)
@@ -1896,6 +1932,12 @@ func (UnimplementedScheddServer) HoldDatabase(context.Context, *HoldDatabaseRequ
 }
 func (UnimplementedScheddServer) SetDatabaseComputeQuota(context.Context, *SetDatabaseComputeQuotaRequest) (*DatabaseRuntime, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetDatabaseComputeQuota not implemented")
+}
+func (UnimplementedScheddServer) SetDatabaseIdleTimeout(context.Context, *SetDatabaseIdleTimeoutRequest) (*DatabaseRuntime, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetDatabaseIdleTimeout not implemented")
+}
+func (UnimplementedScheddServer) DatabaseComputeRuns(context.Context, *DatabaseUsageRequest) (*DatabaseComputeRunsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DatabaseComputeRuns not implemented")
 }
 func (UnimplementedScheddServer) InterruptHostedTaskWorker(context.Context, *InterruptHostedTaskWorkerRequest) (*InterruptHostedTaskWorkerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method InterruptHostedTaskWorker not implemented")
@@ -3044,6 +3086,42 @@ func _Schedd_SetDatabaseComputeQuota_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Schedd_SetDatabaseIdleTimeout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDatabaseIdleTimeoutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ScheddServer).SetDatabaseIdleTimeout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Schedd_SetDatabaseIdleTimeout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ScheddServer).SetDatabaseIdleTimeout(ctx, req.(*SetDatabaseIdleTimeoutRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Schedd_DatabaseComputeRuns_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DatabaseUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ScheddServer).DatabaseComputeRuns(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Schedd_DatabaseComputeRuns_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ScheddServer).DatabaseComputeRuns(ctx, req.(*DatabaseUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Schedd_InterruptHostedTaskWorker_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(InterruptHostedTaskWorkerRequest)
 	if err := dec(in); err != nil {
@@ -3304,6 +3382,14 @@ var Schedd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetDatabaseComputeQuota",
 			Handler:    _Schedd_SetDatabaseComputeQuota_Handler,
+		},
+		{
+			MethodName: "SetDatabaseIdleTimeout",
+			Handler:    _Schedd_SetDatabaseIdleTimeout_Handler,
+		},
+		{
+			MethodName: "DatabaseComputeRuns",
+			Handler:    _Schedd_DatabaseComputeRuns_Handler,
 		},
 		{
 			MethodName: "InterruptHostedTaskWorker",

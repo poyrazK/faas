@@ -270,6 +270,7 @@ class Sandbox:
         record: bool = False,
         docker: bool = False,
         registry_credentials: Optional[Dict[str, Any]] = None,
+        mcp: Optional[Dict[str, Any]] = None,
         max_actions: Optional[int] = None,
         locale: Optional[str] = None,
         timezone: Optional[str] = None,
@@ -368,6 +369,12 @@ class Sandbox:
         # ADR-20261207161113 §12: {"project": slug, "registries": [hosts]};
         # the session sees placeholders, never the stored password.
         body["registry_credentials"] = registry_credentials or None
+        # ADR-20261231093237: {"servers": [{"name", "integration", "path",
+        # "tools"}], "calls_per_day": n}. The credential stays outside.
+        if mcp and "servers" not in mcp:
+            raise UnsupportedException("mcp", "E2B's ready-made MCP servers are not available; name your own with "
+                                       'mcp={"servers": [{"name", "integration", "path", "tools"}]}')
+        body["mcp"] = mcp or None
         body["max_actions"] = max_actions or None
         # ADR-20261224200000 §1: a name is unique among the open sessions.
         body["name"] = name or None
@@ -908,8 +915,10 @@ class Sandbox:
         a directory with everything under it, and lists the others that differ
         in left_out; SyncSelected(path, version) with the version a dry run
         planned raises if the sandbox changed the file since. Ignores
-        node_modules/ and the like, the root's .gitignore and .gregaleignore
-        and nested .gitignore files; .git is never synced. An edit to a
+        node_modules/ and the like and what Git ignores there (.gitignore
+        files, also those above local_dir in its repository, and the user's
+        own exclude lists), and .gregaleignore files likewise; .git is never
+        synced. An edit to a
         large file sends only the chunks around it; a sync holds up to
         SYNC_MAX_TRANSFER_BYTES in memory, so use `gregale sandbox session
         sync` for bigger ones and the git fast path.
@@ -1090,8 +1099,14 @@ class Sandbox:
             raise
         return _metrics_from(stats, start, end)
 
-    def get_mcp_url(self) -> None:
-        raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")
+    def get_mcp_url(self) -> str:
+        """The address of the sandbox's MCP gateway, for a sandbox created
+        with ``mcp``. Unlike E2B's it answers inside the sandbox only and needs
+        no token: give it to the agent that runs there."""
+        url = (self._conn.read().get("mcp") or {}).get("url")
+        if not url:
+            raise UnsupportedException("get_mcp_url", 'this sandbox has no MCP servers; create it with mcp={"servers": [...]}')
+        return str(url)
 
     # A browser session's network and console capture (ADR-20261206083500), a
     # Gregale extension. Each read is a browser action, so it needs a session
