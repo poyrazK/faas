@@ -60,6 +60,9 @@ type customer struct {
 	store    Store
 	// agent is the agent the request names, if any.
 	agent string
+	// visitor is set when nobody signed in: the tenant is then the one all of
+	// the seller's visitors share.
+	visitor *agentstore.PageSession
 }
 
 func (s *Service) customer(w http.ResponseWriter, r *http.Request, acct state.Account) (customer, bool) {
@@ -69,7 +72,7 @@ func (s *Service) customer(w http.ResponseWriter, r *http.Request, acct state.Ac
 	}
 	store, ok := s.offers(w, acct)
 	w.Header().Set("Cache-Control", "private, no-store")
-	return customer{s: s, w: w, r: r, acct: acct, tenantID: tenantID, store: store, agent: r.PathValue("agent")}, ok
+	return customer{s: s, w: w, r: r, acct: acct, tenantID: tenantID, store: store, agent: r.PathValue("agent"), visitor: visitorOf(r)}, ok
 }
 
 func (c customer) write(status int, v any) { httpkit.WriteJSON(c.w, status, v) }
@@ -522,6 +525,9 @@ func customerApprovalJSON(a agentstore.Approval, now time.Time) api.CustomerAgen
 // problem is what a customer learns of a refusal: its own limits in full,
 // and of the seller's only that the agent is busy or cannot run.
 func (c customer) problem(ctx context.Context, operation string, err error) *api.Problem {
+	if p := c.visitorProblem(err); p != nil {
+		return p
+	}
 	if p := c.startProblem(ctx, err); p != nil {
 		return p
 	}

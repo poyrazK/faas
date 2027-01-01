@@ -269,6 +269,71 @@ signs in through an organization's SSO. The app must have `--autoconfirm off`.
 If it was ever on, anyone may have registered with someone else's address:
 delete those users first.
 
+### Put the agents on your own site
+
+One script tag adds a button to your site that opens your agents: chat, forms,
+files and results. Saving a card, bills, disputes and schedules open the full
+page in a new tab.
+
+```sh
+gregale agent offer widget set --site https://www.example.com
+```
+
+`--site` takes the origin of your site; repeat it for up to 10. The command
+prints the script tag to paste into your pages:
+
+```html
+<script src="https://api.gregale.dev/v1/customer-agents/widget.js" data-widget="wgt_..." defer></script>
+```
+
+Add `data-agent="contract-review"` to show one agent, and `data-label` or
+`data-color` to change the button. If your site sends a content security
+policy, allow the script's origin in `script-src` and `frame-src`.
+
+Your visitors sign in in two ways:
+
+- **Your site says who they are.** On your backend, make a one-time link for
+  the signed-in customer, as in [step 3](#3-open-the-customers-page), and hand
+  it to the widget. The widget asks again on each page load:
+
+  ```html
+  <script>
+    (window.gregaleAgents ||= []).push((agents) => {
+      agents.user(() => fetch("/agents-link").then((r) => r.text()));
+    });
+  </script>
+  ```
+
+  `/agents-link` is a route of your own that answers with the link as text.
+  Check your own session there: whoever gets the link acts as that customer.
+  When the customer signs out of your site, call `agents.user(null)`.
+- **By email.** With a [public page](#let-strangers-sign-up), anyone else can
+  ask for a sign-in link in the widget. It opens the page of your site they
+  were on, and signs them up like the public page does.
+
+To let visitors try an agent before they give an email address, allow each of
+them 1 to 3 messages:
+
+```sh
+gregale agent offer widget set --visitor-messages 2 --visitor-messages-per-day 50
+```
+
+You pay for the models of these messages. The daily limit is for all visitors
+together: 100 unless you change it, at most 1,000. To keep room for customers
+who signed in, visitors must also sign in once visitors and customers together
+have started a quarter of your plan's daily runs.
+
+Visitors can only chat, and only with agents of the sign-up plan that need no
+files, inputs, connections or customer's own model key, and that do not remember
+their customers. A visitor's conversation is deleted a day after its last
+message.
+
+All visitors are one tenant in your tenant list, "Website visitors". Suspend it to
+stop them at once.
+
+To take the widget off every site, run `gregale agent offer widget delete`. The
+script tag works again when you set sites.
+
 ### Ratings
 
 > Ratings are off until Gregale turns them on for your account.

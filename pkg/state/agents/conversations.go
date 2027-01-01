@@ -218,6 +218,9 @@ func (s *Store) StartConversation(ctx context.Context, n NewConversation) (c Con
 			if id, err = s.insertConversation(ctx, tx, n, agent); err != nil {
 				return err
 			}
+			if err := s.giveVisitor(ctx, tx, n, id); err != nil {
+				return err
+			}
 			if n.Message != nil {
 				if _, _, err := s.send(ctx, tx, n.AccountID, id, *n.Message, n.Limits); err != nil {
 					return err
@@ -391,17 +394,21 @@ func (s *Store) send(ctx context.Context, tx pgx.Tx, accountID, conversationID s
 	if c.budgetSpent() {
 		return 0, false, ErrConversationBudget
 	}
+	retentionDays, err := s.checkVisitorMessage(ctx, tx, accountID, c)
+	if err != nil {
+		return 0, false, err
+	}
 	if m.TokenID != "" {
 		if err := s.useToken(ctx, tx, c.ID, m.TokenID); err != nil {
 			return 0, false, err
 		}
 	}
 	if err := s.q.ExtendConversationWorkspaces(ctx, tx, sqlc.ExtendConversationWorkspacesParams{ConversationID: c.ID,
-		RetentionDays: api.AgentConversationRetentionDays}); err != nil {
+		RetentionDays: retentionDays}); err != nil {
 		return 0, false, fmt.Errorf("extend conversation workspaces: %w", err)
 	}
 	if seq, err = s.q.TakeAgentConversationSeq(ctx, tx, sqlc.TakeAgentConversationSeqParams{ConversationID: c.ID,
-		RetentionDays: api.AgentConversationRetentionDays}); err != nil {
+		RetentionDays: retentionDays}); err != nil {
 		return 0, false, fmt.Errorf("number message: %w", err)
 	}
 	params := sqlc.InsertAgentConversationMessageParams{ConversationID: c.ID, Seq: seq, Content: m.Content, DedupeKey: optText(m.DedupeKey),
@@ -952,6 +959,8 @@ func refusalCode(err error) string {
 		return "spend_held"
 	case errors.Is(err, ErrCustomerPaymentRequired):
 		return "payment_required"
+	case errors.Is(err, ErrVisitorSignIn):
+		return "sign_in_required"
 	case errors.Is(err, ErrCustomerStartsPaused):
 		return "starts_paused"
 	case errors.Is(err, ErrCustomerFilesNotFound):
