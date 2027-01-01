@@ -373,6 +373,7 @@ import "embed"
 //go:embed sandbox-docker.md
 //go:embed sandbox-folders.md
 //go:embed sandbox-images-in-code.md
+//go:embed sandbox-job-pull-requests.md
 //go:embed cold-wake.md
 //go:embed scale-to-zero-before-snapshot.md
 //go:embed scale-to-zero-faster-wakes.md
@@ -834,6 +835,7 @@ var Shipped = []ShippedPage{
 	{Slug: "sandbox-docker", File: "sandbox-docker.md"},
 	{Slug: "sandbox-folders", File: "sandbox-folders.md"},
 	{Slug: "sandbox-images-in-code", File: "sandbox-images-in-code.md"},
+	{Slug: "sandbox-job-pull-requests", File: "sandbox-job-pull-requests.md"},
 	{Slug: "scale-to-zero", File: "cold-wake.md"},
 	{Slug: "scale-to-zero-before-snapshot", File: "scale-to-zero-before-snapshot.md"},
 	{Slug: "scale-to-zero-faster-wakes", File: "scale-to-zero-faster-wakes.md"},
