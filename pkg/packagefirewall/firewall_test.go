@@ -434,7 +434,7 @@ func TestBudget(t *testing.T) {
 	f = f.With(Env{Budget: b, Account: "a"})
 	get := func(ctx context.Context, body string) *http.Response {
 		req := httptest.NewRequest(http.MethodGet, npmHost+"/good", nil).WithContext(ctx)
-		check, _ := f.Request(req, "registry.npmjs.org")
+		check, _ := f.Request(req, "registry.npmjs.org") //nolint:contextcheck // the context is the request's
 		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
 		check(resp)
 		return resp

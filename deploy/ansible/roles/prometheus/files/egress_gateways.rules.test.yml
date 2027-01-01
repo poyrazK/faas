@@ -179,19 +179,20 @@ tests:
         exp_alerts: []
 
   # ADR-20270101150000 §4: a list a day old alerts; one refreshed does not,
-  # and neither does a proxy with no list, which has no series.
+  # and neither does a proxy with no list, which has no series. Time starts
+  # at 0 here, so the old list is from a day before that.
   - name: a stale malware list
-    interval: 30m
+    interval: 1m
     input_series:
       - series: agent_egress_malware_list_updated_timestamp_seconds{job="agentproxyd",gateway="bhs-2.faas"}
-        values: 0x60
+        values: -86401+0x45
       - series: agent_egress_malware_list_updated_timestamp_seconds{job="agentproxyd",gateway="bhs-3.faas"}
-        values: 0+1800x60
+        values: 0+0x45
     alert_rule_test:
-      - eval_time: 23h
+      - eval_time: 20m
         alertname: FaasAgentEgressMalwareListStale
         exp_alerts: []
-      - eval_time: 26h
+      - eval_time: 40m
         alertname: FaasAgentEgressMalwareListStale
         exp_alerts:
           - exp_labels:

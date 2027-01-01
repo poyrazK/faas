@@ -96,7 +96,7 @@ func setBody(resp *http.Response, body io.ReadCloser, n int) {
 // replace turns resp into r.
 func replace(resp *http.Response, r *Refusal) {
 	b := r.body()
-	var body io.ReadCloser = io.NopCloser(bytes.NewReader(b))
+	body := io.NopCloser(bytes.NewReader(b))
 	if resp.Request != nil && resp.Request.Method == http.MethodHead {
 		body = http.NoBody
 	}

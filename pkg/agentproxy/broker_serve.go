@@ -157,7 +157,7 @@ func (p *Proxy) serveBrokered(ctx context.Context, conn net.Conn, prefix []byte,
 		}
 		if d.forward == nil {
 			// A forward goes to the customer's own service, not a registry.
-			check, no := packages.Request(r, host)
+			check, no := packages.Request(r, host) //nolint:bodyclose // the reverse proxy closes the response it checks
 			if no != nil {
 				no.Write(w)
 				return
