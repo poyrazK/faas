@@ -37,6 +37,7 @@ import (
 type functionSetClient interface {
 	manifestCronClient
 	manifestQueueBindingClient
+	appVolumesClient
 	PostTriggersBatchCreate(ctx context.Context, req api.CreateTriggerBatchRequest) (map[string]any, error)
 	GetApp(ctx context.Context, slug string) (api.AppResponse, error)
 	UpdateApp(ctx context.Context, slug string, req api.UpdateAppRequest) (api.AppResponse, error)
@@ -77,6 +78,8 @@ type functionSetDeploy struct {
 	// workflows receives each workflow function's code workflow after
 	// planning, for its member deploy (ADR-20261113120824 §1).
 	workflows *functionSetWorkflows
+	// webhookURLs collects the endpoints this deploy created, for the summary.
+	webhookURLs *[]string
 }
 
 type plannedFunction struct {
@@ -193,6 +196,7 @@ func stripDeployFlags(args []string, names ...string) []string {
 
 // run deploys every function and returns the process exit code.
 func (d functionSetDeploy) run(ctx context.Context, client functionSetClient) int {
+	d.webhookURLs = &[]string{}
 	planned, err := d.plan()
 	if err != nil {
 		return printErr("Invalid functions manifest", err)
@@ -222,41 +226,168 @@ func (d functionSetDeploy) run(ctx context.Context, client functionSetClient) in
 			}
 		}
 	}
+	if !d.planOnly && client != nil {
+		d.warnMissingPrerequisites(ctx, client, planned)
+	}
 	done := make([]string, 0, len(planned))
+	var problems functionSetProblems
 	for i, fn := range planned {
 		_, _ = fmt.Fprintf(d.out, "\n[%d/%d] %s → %s (%s, %s)\n", i+1, len(planned), fn.spec.Name, fn.slug, fn.runtime, fn.root)
 		if !d.planOnly && client != nil {
 			if err := d.applySettings(ctx, client, fn); err != nil {
+				// The other functions do not depend on this one's settings.
 				_, _ = fmt.Fprintf(d.out, "function %s: its settings did not apply, so it was not deployed: %v\n", fn.spec.Name, err)
-				d.summarize(done, fn, planned[i+1:])
-				return 1
+				problems.notDeployed = append(problems.notDeployed, functionProblem{fn.slug, err})
+				continue
 			}
 		}
 		if code := d.deployOne(functionDeployArgs(d.args, fn)); code != 0 {
-			d.summarize(done, fn, planned[i+1:])
+			d.summarize(done, fn, planned[i+1:], problems)
 			return code
 		}
+		done = append(done, fn.slug)
 		if !d.planOnly && client != nil {
 			if err := d.reconcile(ctx, client, fn); err != nil {
 				_, _ = fmt.Fprintf(d.out, "function %s deployed, but its configuration did not apply: %v\n", fn.spec.Name, err)
-				d.summarize(done, fn, planned[i+1:])
-				return 1
+				problems.notConfigured = append(problems.notConfigured, functionProblem{fn.slug, err})
 			}
 		}
-		done = append(done, fn.slug)
 	}
-	if !d.planOnly && client != nil {
+	// A route may name a function that did not deploy, so routes wait for a
+	// deploy that reaches every function.
+	if !d.planOnly && client != nil && len(problems.notDeployed) == 0 {
 		if err := d.reconcileRoutes(ctx, client, planned); err != nil {
-			d.summarize(done, plannedFunction{}, nil)
+			d.summarize(done, plannedFunction{}, nil, problems)
 			_, _ = fmt.Fprintf(d.out, "Every function is deployed, but the routes did not apply: %v\n", err)
 			return 1
 		}
 	}
-	d.summarize(done, plannedFunction{}, nil)
+	d.summarize(done, plannedFunction{}, nil, problems)
 	if !d.planOnly && client != nil {
-		d.reportUnlisted(ctx, client, done)
+		deployed := done
+		for _, problem := range problems.notDeployed {
+			deployed = append(deployed, problem.slug) // still listed in gregale.yaml
+		}
+		d.reportUnlisted(ctx, client, deployed)
+	}
+	if problems.any() {
+		return 1
 	}
 	return 0
+}
+
+// functionProblem is one function whose configuration failed.
+type functionProblem struct {
+	slug string
+	err  error
+}
+
+// functionSetProblems are the functions that need another deploy: one
+// function's configuration does not stop the others (prod hunt r167).
+type functionSetProblems struct {
+	notDeployed, notConfigured []functionProblem
+}
+
+func (p functionSetProblems) any() bool { return len(p.notDeployed)+len(p.notConfigured) > 0 }
+
+func (p functionSetProblems) print(out io.Writer) {
+	for _, problem := range p.notDeployed {
+		_, _ = fmt.Fprintf(out, "Not deployed, settings failed: %s: %v\n", problem.slug, problem.err)
+	}
+	for _, problem := range p.notConfigured {
+		_, _ = fmt.Fprintf(out, "Deployed, configuration failed: %s: %v\n", problem.slug, problem.err)
+	}
+	if len(p.notDeployed) > 0 {
+		_, _ = fmt.Fprintln(out, "Routes were not changed. Fix the settings above and deploy again.")
+	}
+}
+
+// functionPrerequisite is something outside gregale.yaml a function's
+// triggers need.
+type functionPrerequisite struct {
+	function, detail string
+}
+
+// webhookSecretPrerequisites lists webhook signing secrets the deployer's
+// environment does not hold. A secret is needed only to create an endpoint.
+func webhookSecretPrerequisites(fn plannedFunction, existing map[string]bool, getenv func(string) string) []functionPrerequisite {
+	var out []functionPrerequisite
+	for _, hook := range fn.spec.Webhooks {
+		if existing[hook.Name] || strings.TrimSpace(getenv(hook.SigningSecretEnv)) != "" {
+			continue
+		}
+		out = append(out, functionPrerequisite{fn.spec.Name, fmt.Sprintf("webhook %q needs its signing secret in the %s environment variable", hook.Name, hook.SigningSecretEnv)})
+	}
+	return out
+}
+
+// warnMissingPrerequisites names missing buckets and signing secrets before
+// the first build. It only warns: a new function's own bucket can be made
+// only once the first deploy has created its app.
+func (d functionSetDeploy) warnMissingPrerequisites(ctx context.Context, client functionSetClient, planned []plannedFunction) {
+	if d.noTriggers {
+		return
+	}
+	var missing []functionPrerequisite
+	for _, fn := range planned {
+		if len(fn.spec.Webhooks) > 0 {
+			endpoints, err := client.ListInboundWebhookEndpoints(ctx, fn.slug)
+			if err == nil || isNotFound(err) {
+				existing := make(map[string]bool, len(endpoints))
+				for _, endpoint := range endpoints {
+					existing[endpoint.Name] = true
+				}
+				missing = append(missing, webhookSecretPrerequisites(fn, existing, d.lookupEnv())...)
+			}
+		}
+		for _, event := range fn.spec.BucketEvents {
+			owner := event.App
+			if owner == "" {
+				owner = fn.slug
+			}
+			list, err := client.ListObjectBuckets(ctx, owner)
+			if err != nil && !isNotFound(err) {
+				continue // the deploy itself reports it
+			}
+			if _, err := resolveFunctionBucket(list.Items, event.Bucket); err != nil {
+				missing = append(missing, functionPrerequisite{fn.spec.Name, fmt.Sprintf("bucket %q does not exist on %s; create it with `gregale add bucket %s --app %s`", event.Bucket, owner, event.Bucket, owner)})
+			}
+		}
+	}
+	printFunctionPrerequisites(d.out, "Missing; these triggers will not be set up by this deploy:", missing)
+}
+
+func printFunctionPrerequisites(out io.Writer, title string, missing []functionPrerequisite) {
+	if len(missing) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(out, "\n%s\n", title)
+	for _, item := range missing {
+		_, _ = fmt.Fprintf(out, "  %-20s %s\n", item.function, item.detail)
+	}
+}
+
+// planPrerequisites is what a local plan can say about triggers: which
+// buckets must exist and which secrets this shell does not hold.
+func (d functionSetDeploy) planPrerequisites(planned []plannedFunction) []functionPrerequisite {
+	if d.noTriggers {
+		return nil
+	}
+	var needs []functionPrerequisite
+	for _, fn := range planned {
+		for _, need := range webhookSecretPrerequisites(fn, nil, d.lookupEnv()) {
+			need.detail += " the first time it is deployed"
+			needs = append(needs, need)
+		}
+		for _, event := range fn.spec.BucketEvents {
+			owner := event.App
+			if owner == "" {
+				owner = fn.slug
+			}
+			needs = append(needs, functionPrerequisite{fn.spec.Name, fmt.Sprintf("bucket %q must exist on %s", event.Bucket, owner)})
+		}
+	}
+	return needs
 }
 
 // functionSetPlan is `deploy --plan` for a functions manifest: what each
@@ -309,6 +440,7 @@ func (d functionSetDeploy) printPlan() int {
 	d.printConfigFromCode()
 	d.printRootAppLeftOut()
 	printSnapshotHooks(d.out, planned)
+	printFunctionPrerequisites(d.out, "Triggers need:", d.planPrerequisites(planned))
 	_, _ = fmt.Fprintf(d.out, "\nDeploy them: %s\nCompare with remote state: gregale deploy --dry-run\n", plan.DeployCommand)
 	return 0
 }
@@ -358,7 +490,7 @@ func (d functionSetDeploy) printConfigFromCode() {
 	}
 }
 
-func (d functionSetDeploy) summarize(done []string, failed plannedFunction, skipped []plannedFunction) {
+func (d functionSetDeploy) summarize(done []string, failed plannedFunction, skipped []plannedFunction, problems functionSetProblems) {
 	verb := "Deployed"
 	if d.planOnly {
 		verb = "Planned"
@@ -377,6 +509,15 @@ func (d functionSetDeploy) summarize(done []string, failed plannedFunction, skip
 			names[i] = fn.slug
 		}
 		_, _ = fmt.Fprintf(d.out, "Not attempted: %s\n", strings.Join(names, ", "))
+	}
+	problems.print(d.out)
+	if d.webhookURLs != nil && len(*d.webhookURLs) > 0 {
+		// Each URL was printed amid its function's build output, and it is
+		// shown only once (prod hunt r175).
+		_, _ = fmt.Fprintln(d.out, "New webhook URLs (save them now; they are shown only once):")
+		for _, line := range *d.webhookURLs {
+			_, _ = fmt.Fprintf(d.out, "  %s\n", line)
+		}
 	}
 }
 
@@ -443,7 +584,7 @@ func (d functionSetDeploy) reconcile(ctx context.Context, client functionSetClie
 	if err := reconcileFunctionBucketEvents(ctx, client, fn.slug, app.ID, acct.ID, fn.spec.BucketEvents); err != nil {
 		return fmt.Errorf("bucket events: %w", err)
 	}
-	if err := reconcileFunctionWebhooks(ctx, client, d.out, fn.slug, fn.spec.Webhooks, d.lookupEnv()); err != nil {
+	if err := reconcileFunctionWebhooks(ctx, client, d.out, fn.slug, fn.spec.Webhooks, d.lookupEnv(), d.noteWebhookURL); err != nil {
 		return fmt.Errorf("webhooks: %w", err)
 	}
 	if fn.spec.QueueBindings != nil {
@@ -490,6 +631,12 @@ func applyFunctionEventTriggers(ctx context.Context, client functionSetClient, s
 		}
 	}
 	return errors.New(strings.Join(messages, "; "))
+}
+
+func (d functionSetDeploy) noteWebhookURL(line string) {
+	if d.webhookURLs != nil {
+		*d.webhookURLs = append(*d.webhookURLs, line)
+	}
 }
 
 func (d functionSetDeploy) lookupEnv() func(string) string {
@@ -546,6 +693,9 @@ func (d functionSetDeploy) applySettings(ctx context.Context, client functionSet
 		if _, err := client.UpdateApp(ctx, fn.slug, update); err != nil {
 			return fmt.Errorf("update app settings: %w", err)
 		}
+	}
+	if err := applyAppVolumes(ctx, client, fn.slug, fn.spec.Volumes); err != nil {
+		return err
 	}
 	for _, key := range slices.Sorted(maps.Keys(fn.spec.Env)) {
 		if err := client.PutAppsSlugEnvKey(ctx, fn.slug, key, fn.spec.Env[key]); err != nil {
@@ -900,7 +1050,7 @@ func applyWebhookSecrets(getenv func(string) string) bool {
 // reconcileFunctionWebhooks creates missing endpoints and updates delivery
 // paths. Endpoints the manifest does not list are reported and kept: deleting
 // one would break the URL configured at the provider.
-func reconcileFunctionWebhooks(ctx context.Context, client functionSetClient, out io.Writer, slug string, hooks []gregalemanifest.FunctionWebhook, getenv func(string) string) error {
+func reconcileFunctionWebhooks(ctx context.Context, client functionSetClient, out io.Writer, slug string, hooks []gregalemanifest.FunctionWebhook, getenv func(string) string, created ...func(line string)) error {
 	existing, err := client.ListInboundWebhookEndpoints(ctx, slug)
 	if err != nil {
 		if len(hooks) == 0 {
@@ -951,13 +1101,16 @@ func reconcileFunctionWebhooks(ctx context.Context, client functionSetClient, ou
 		if secret == "" {
 			return fmt.Errorf("endpoint %q does not exist yet; set %s to its signing secret and deploy again", hook.Name, hook.SigningSecretEnv)
 		}
-		created, err := client.CreateInboundWebhookEndpoint(ctx, slug, api.CreateInboundWebhookEndpointRequest{
+		endpoint, err := client.CreateInboundWebhookEndpoint(ctx, slug, api.CreateInboundWebhookEndpointRequest{
 			Name: hook.Name, Provider: hook.Provider, SigningSecret: secret, DeliveryPath: hook.DeliveryPath,
 		})
 		if err != nil {
 			return fmt.Errorf("create endpoint %q: %w", hook.Name, err)
 		}
-		_, _ = fmt.Fprintf(out, "Webhook %s for %s: %s\n  Save this URL now and register it with %s; it is shown only once.\n", hook.Name, slug, created.EndpointURL, hook.Provider)
+		_, _ = fmt.Fprintf(out, "Webhook %s for %s: %s\n  Save this URL now and register it with %s; it is shown only once.\n", hook.Name, slug, endpoint.EndpointURL, hook.Provider)
+		for _, note := range created {
+			note(fmt.Sprintf("%s (%s, %s): %s", hook.Name, slug, hook.Provider, endpoint.EndpointURL))
+		}
 	}
 	var extra []string
 	for _, endpoint := range existing {

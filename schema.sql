@@ -34256,6 +34256,25 @@ $$;
 
 
 --
+-- Name: release_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ UPDATE sandbox_named_volumes v SET writer_job_run_id=NULL, updated_at=now()
+  FROM job_run_volume_attachments a
+  WHERE a.run_id=OLD.id AND a.mode='rw' AND v.id=a.volume_id AND v.writer_job_run_id=OLD.id;
+ IF TG_OP='DELETE' THEN
+  RETURN OLD;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: app_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -34949,6 +34968,29 @@ $$;
 
 
 --
+-- Name: require_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+BEGIN
+ FOR a IN SELECT x.version_id, x.volume_id FROM deployment_volume_attachments x WHERE x.deployment_id=NEW.id ORDER BY x.version_id LOOP
+  PERFORM 1 FROM sandbox_named_volume_versions r WHERE r.id=a.version_id AND r.state='stored' FOR SHARE;
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'a volume version deployment % reads is gone', NEW.id
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_gone',
+     DETAIL=coalesce((SELECT v.name FROM sandbox_named_volumes v WHERE v.id=a.volume_id), a.volume_id::text);
+  END IF;
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: require_environment_qualification_restore_guest_config(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -35073,6 +35115,70 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: resolve_deployment_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_deployment_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mount_path, x.position, p.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM app_volume_attachments x JOIN apps p ON p.id=x.app_id JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.app_id=NEW.app_id ORDER BY x.position LOOP
+  SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+   WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+  IF resolved IS NULL THEN
+   RAISE EXCEPTION 'volume % has no stored version to deploy with', a.name
+    USING ERRCODE='check_violation', CONSTRAINT='deployment_volume_version_missing', DETAIL=a.name;
+  END IF;
+  INSERT INTO deployment_volume_attachments (deployment_id, volume_id, account_id, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: resolve_job_run_volumes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.resolve_job_run_volumes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+ a record;
+ resolved uuid;
+BEGIN
+ FOR a IN SELECT x.volume_id, x.mode, x.mount_path, x.position, x.account_id, v.name, coalesce(x.version_id, v.latest_version_id) AS version_id
+            FROM job_volume_attachments x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+           WHERE x.job_id=NEW.job_id ORDER BY x.position LOOP
+  resolved := NULL;
+  IF a.mode='rw' THEN
+   IF NEW.tasks > 1 THEN
+    RAISE EXCEPTION 'a run that writes volume % has one task', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_writer_tasks', DETAIL=a.name;
+   END IF;
+  ELSE
+   SELECT r.id INTO resolved FROM sandbox_named_volume_versions r
+    WHERE r.id=a.version_id AND r.volume_id=a.volume_id AND r.account_id=a.account_id AND r.state='stored' FOR SHARE;
+   IF resolved IS NULL THEN
+    RAISE EXCEPTION 'volume % has no stored version to run with', a.name
+     USING ERRCODE='check_violation', CONSTRAINT='job_volume_version_missing', DETAIL=a.name;
+   END IF;
+  END IF;
+  INSERT INTO job_run_volume_attachments (run_id, volume_id, account_id, mode, version_id, mount_path, position)
+   VALUES (NEW.id, a.volume_id, a.account_id, a.mode, resolved, a.mount_path, a.position);
+ END LOOP;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -43618,6 +43724,7 @@ CREATE TABLE public.agent_offer_revisions (
     chat boolean DEFAULT false NOT NULL,
     chat_pricing text DEFAULT 'message'::text NOT NULL,
     chat_messages_max integer,
+    charge_failed_checks boolean,
     CONSTRAINT agent_offer_revisions_ai_markup_basis_points_check CHECK (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))),
     CONSTRAINT agent_offer_revisions_chat_pricing_check CHECK ((((chat_pricing = 'message'::text) AND (chat_messages_max IS NULL)) OR ((chat_pricing = 'conversation'::text) AND chat AND (pricing_model = 'per_run'::text) AND (chat_messages_max IS NOT NULL) AND ((chat_messages_max >= 1) AND (chat_messages_max <= 10000))))),
     CONSTRAINT agent_offer_revisions_compute_millicents_per_gb_hour_check CHECK (((compute_millicents_per_gb_hour >= 0) AND (compute_millicents_per_gb_hour <= 10000000))),
@@ -43627,12 +43734,12 @@ CREATE TABLE public.agent_offer_revisions (
     CONSTRAINT agent_offer_revisions_input_schema_check CHECK (((json_typeof(input_schema) = 'object'::text) AND (octet_length((input_schema)::text) <= 65536))),
     CONSTRAINT agent_offer_revisions_model_key_check CHECK ((model_key = ANY (ARRAY['seller'::text, 'customer'::text]))),
     CONSTRAINT agent_offer_revisions_price_millicents_check CHECK (((price_millicents >= 0) AND (price_millicents <= 1000000000))),
-    CONSTRAINT agent_offer_revisions_pricing_check CHECK (
+    CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
+    CONSTRAINT agent_offer_revisions_pricing_v2_check CHECK (
 CASE pricing_model
     WHEN 'usage'::text THEN (price_millicents = 0)
-    ELSE ((ai_markup_basis_points = 0) AND (compute_millicents_per_gb_hour = 0) AND (NOT charge_failed_runs))
+    ELSE ((NOT charge_failed_runs) AND (COALESCE(charge_failed_checks, false) OR ((ai_markup_basis_points = 0) AND (compute_millicents_per_gb_hour = 0))))
 END),
-    CONSTRAINT agent_offer_revisions_pricing_model_check CHECK ((pricing_model = ANY (ARRAY['per_run'::text, 'usage'::text]))),
     CONSTRAINT agent_offer_revisions_revision_check CHECK ((revision >= 1)),
     CONSTRAINT agent_offer_revisions_start_check CHECK (((NOT customer_start) OR (input_schema IS NOT NULL))),
     CONSTRAINT agent_offer_revisions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 120))),
@@ -43986,14 +44093,17 @@ CREATE TABLE public.agent_rollouts (
     finished_at timestamp with time zone,
     notice_at timestamp with time zone,
     notice_attempts integer DEFAULT 0 NOT NULL,
+    max_score_drop integer,
+    settling_since timestamp with time zone,
     CONSTRAINT agent_rollouts_counts_check CHECK (((runs_new >= 0) AND (runs_admitted >= runs_new) AND (notice_attempts >= 0))),
     CONSTRAINT agent_rollouts_finished_check CHECK (((finished_at IS NULL) = (state = 'running'::text))),
     CONSTRAINT agent_rollouts_from_check CHECK (((from_version IS NOT NULL) OR (state = 'completed'::text))),
-    CONSTRAINT agent_rollouts_reason_check CHECK (((reason IS NULL) OR (reason = ANY (ARRAY['failures'::text, 'spend'::text, 'person'::text])))),
+    CONSTRAINT agent_rollouts_score_check CHECK (((max_score_drop IS NULL) OR ((max_score_drop >= 1) AND (max_score_drop <= 100)))),
     CONSTRAINT agent_rollouts_settings_check CHECK (((state <> 'running'::text) OR ((share_percent IS NOT NULL) AND (runs_wanted > 0)))),
     CONSTRAINT agent_rollouts_share_check CHECK (((share_percent IS NULL) OR ((share_percent >= 1) AND (share_percent <= 99)))),
     CONSTRAINT agent_rollouts_spend_check CHECK (((max_spend_increase IS NULL) OR (max_spend_increase > 0))),
-    CONSTRAINT agent_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'completed'::text, 'reverted'::text, 'superseded'::text])))
+    CONSTRAINT agent_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'completed'::text, 'reverted'::text, 'superseded'::text]))),
+    CONSTRAINT agent_rollouts_why_check CHECK (((reason IS NULL) OR (reason = ANY (ARRAY['failures'::text, 'spend'::text, 'person'::text, 'score'::text]))))
 );
 
 
@@ -44002,6 +44112,20 @@ CREATE TABLE public.agent_rollouts (
 --
 
 COMMENT ON TABLE public.agent_rollouts IS 'ADR-20261223120000 §11: which version of a managed agent takes its runs, and versions on their way there.';
+
+
+--
+-- Name: COLUMN agent_rollouts.max_score_drop; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_rollouts.max_score_drop IS 'ADR-20261223120000 §11: points of 100 that the average of a criterion may be below the old version''s; null compares no scores.';
+
+
+--
+-- Name: COLUMN agent_rollouts.settling_since; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_rollouts.settling_since IS 'ADR-20261222121500 amendment 8: when only grades were left to wait for. Runs graded later do not hold the rollout up.';
 
 
 --
@@ -44301,6 +44425,26 @@ COMMENT ON COLUMN public.agent_run_capability_summaries.acted_at IS 'ADR-2026122
 
 
 --
+-- Name: agent_run_charge_disputes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_charge_disputes (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    reason text NOT NULL,
+    reply text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT agent_run_charge_disputes_decided_check CHECK (((state = 'open'::text) = (decided_at IS NULL))),
+    CONSTRAINT agent_run_charge_disputes_reason_check CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 2000))),
+    CONSTRAINT agent_run_charge_disputes_rejected_check CHECK (((state <> 'rejected'::text) OR (reply <> ''::text))),
+    CONSTRAINT agent_run_charge_disputes_reply_check CHECK ((char_length(reply) <= 500)),
+    CONSTRAINT agent_run_charge_disputes_state_check CHECK ((state = ANY (ARRAY['open'::text, 'accepted'::text, 'rejected'::text])))
+);
+
+
+--
 -- Name: agent_run_charge_queue; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -44576,6 +44720,38 @@ CREATE TABLE public.agent_run_fanouts (
 --
 
 COMMENT ON TABLE public.agent_run_fanouts IS 'ADR-20261224162000: runs that fan out into member runs, and the member that won.';
+
+
+--
+-- Name: agent_run_gradings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_gradings (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    rubric_version integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text,
+    attempts integer DEFAULT 0 NOT NULL,
+    claimed_until timestamp with time zone,
+    claimed_at timestamp with time zone,
+    next_attempt_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_run_gradings_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_run_gradings_finished_check CHECK (((finished_at IS NULL) = (state = 'pending'::text))),
+    CONSTRAINT agent_run_gradings_reason_check CHECK (((reason IS NULL) OR ((char_length(reason) >= 1) AND (char_length(reason) <= 64)))),
+    CONSTRAINT agent_run_gradings_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'done'::text, 'skipped'::text, 'failed'::text]))),
+    CONSTRAINT agent_run_gradings_why_check CHECK (((reason IS NOT NULL) = (state = ANY (ARRAY['skipped'::text, 'failed'::text]))))
+);
+
+
+--
+-- Name: TABLE agent_run_gradings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_gradings IS 'ADR-20261222121500 amendment 8: runs a model grades. The grades are agent_run_scores rows with source auto.';
 
 
 --
@@ -44897,10 +45073,10 @@ CREATE TABLE public.agent_run_scores (
     comment text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_scores_by_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text, 'customer'::text, 'auto'::text]))),
     CONSTRAINT agent_run_scores_comment_check CHECK ((octet_length(comment) <= 4096)),
     CONSTRAINT agent_run_scores_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)),
     CONSTRAINT agent_run_scores_rater_check CHECK ((char_length(rater) <= 128)),
-    CONSTRAINT agent_run_scores_source_v2_check CHECK ((source = ANY (ARRAY['api'::text, 'user'::text, 'customer'::text]))),
     CONSTRAINT agent_run_scores_value_check CHECK (((value >= (0)::double precision) AND (value <= (1)::double precision)))
 );
 
@@ -45231,6 +45407,28 @@ COMMENT ON TABLE public.agent_schedule_health IS 'ADR-20261225110748: whether ea
 
 
 --
+-- Name: agent_scoring_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_scoring_days (
+    agent_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    graded integer DEFAULT 0 NOT NULL,
+    spent_millicents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_scoring_days_graded_check CHECK ((graded >= 0)),
+    CONSTRAINT agent_scoring_days_spent_millicents_check CHECK ((spent_millicents >= 0))
+);
+
+
+--
+-- Name: TABLE agent_scoring_days; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_scoring_days IS 'ADR-20261222121500 amendment 8: runs graded and model spend of an agent''s automatic scoring, per UTC day.';
+
+
+--
 -- Name: agent_seller_pages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -45536,6 +45734,7 @@ CREATE TABLE public.agent_versions (
     fanout jsonb,
     loop_limit integer,
     outcome_checks jsonb,
+    scoring jsonb,
     CONSTRAINT agent_versions_ai_budget_millicents_check CHECK (((ai_budget_millicents IS NULL) OR ((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint)))),
     CONSTRAINT agent_versions_deliveries_check CHECK (((jsonb_typeof(deliveries) = 'array'::text) AND (jsonb_array_length(deliveries) <= 4))),
     CONSTRAINT agent_versions_fanout_check CHECK (((fanout IS NULL) OR (jsonb_typeof(fanout) = 'object'::text))),
@@ -45577,6 +45776,13 @@ COMMENT ON COLUMN public.agent_versions.capability_policy IS 'ADR-20261027090016
 --
 
 COMMENT ON COLUMN public.agent_versions.loop_limit IS 'ADR-20261222121500 amendment 5: repeats after which a looping run''s model calls are refused; null never stops one.';
+
+
+--
+-- Name: COLUMN agent_versions.scoring; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_versions.scoring IS 'ADR-20261222121500 amendment 8: the model, criteria, sample and monthly budget that grade the version''s runs; null grades none.';
 
 
 --
@@ -46140,9 +46346,15 @@ CREATE TABLE public.alert_rules (
     anomaly_episode_channels boolean,
     environment_scope_id uuid,
     agent_name text,
+    agent_score_name text,
     CONSTRAINT alert_rules_action_chk CHECK ((action = ANY (ARRAY['webhook'::text, 'rollback'::text, 'demote'::text, 'promote'::text]))),
     CONSTRAINT alert_rules_agent_metrics_chk CHECK (((metric <> ALL (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text]))))),
-    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
+    CONSTRAINT alert_rules_agent_name_chk CHECK (((agent_name IS NULL) OR ((metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text, 'agent_run_loops'::text, 'agent_run_spend_usd'::text, 'agent_run_score_avg'::text])) AND (agent_name ~ '^[a-z][a-z0-9-]{0,62}$'::text)))),
+    CONSTRAINT alert_rules_agent_score_chk CHECK (
+CASE
+    WHEN (metric = 'agent_run_score_avg'::text) THEN ((action = 'webhook'::text) AND (app_id IS NOT NULL) AND (environment_id IS NULL) AND (comparison = ANY (ARRAY['lt'::text, 'lte'::text])) AND ((threshold >= (0)::double precision) AND (threshold <= (1)::double precision)) AND ((agent_score_name IS NULL) OR (agent_score_name ~ '^[a-z0-9][a-z0-9_-]{0,63}$'::text)))
+    ELSE (agent_score_name IS NULL)
+END),
     CONSTRAINT alert_rules_ai_budget_alerts_chk CHECK (((metric <> 'ai_budget_alerts'::text) OR ((app_id IS NOT NULL) AND (event_subscription_id IS NULL) AND (action = 'webhook'::text) AND (window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_cache_metric_action_chk CHECK (((metric <> ALL (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (action = 'webhook'::text))),
     CONSTRAINT alert_rules_cache_refresh_wakes_chk CHECK (((metric <> 'cache_refresh_wakes'::text) OR ((edge_rule_id IS NOT NULL) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (1)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold)))),
@@ -46174,7 +46386,7 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text) OR (metric = ANY (ARRAY['agent_run_failures'::text, 'agent_missed_runs'::text])) OR (metric = ANY (ARRAY['agent_run_loops'::text, 'agent_run_spend_usd'::text])) OR (metric = 'agent_run_score_avg'::text))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_rules_negative_margin_customers_chk CHECK (((metric <> 'negative_margin_customers'::text) OR ((event_subscription_id IS NULL) AND (edge_rule_id IS NULL) AND (action = 'webhook'::text) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (0)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
@@ -46192,6 +46404,13 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_window_chk CHECK ((window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text, '7d'::text, '15d'::text]))),
     CONSTRAINT alert_rules_workflow_notification_chk CHECK (((metric <> ALL (ARRAY['workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text])) OR (action = 'webhook'::text)))
 );
+
+
+--
+-- Name: COLUMN alert_rules.agent_score_name; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.alert_rules.agent_score_name IS 'ADR-20261222121500 amendment 8: the score an agent_run_score_avg rule averages; null averages every score.';
 
 
 --
@@ -49463,6 +49682,30 @@ COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.ya
 
 
 --
+-- Name: app_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_volume_attachments (
+    app_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT app_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE app_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.app_volume_attachments IS 'ADR-20261228093500 §1: named volumes an app attaches read-only.';
+
+
+--
 -- Name: app_waf_emergency_exclusions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49589,7 +49832,7 @@ CREATE TABLE public.app_webhooks (
     customer_owned boolean DEFAULT false NOT NULL,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'release.notes.ready'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 11) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'release.notes.ready'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'agent_conversation.replied'::text, 'agent_conversation.message_failed'::text, 'agent_run.tool_call_requested'::text, 'agent_schedule.paused'::text, 'agent_customer_limit.reached'::text, 'agent_charge.disputed'::text, 'agent_run.approval_requested'::text, 'tenant_connection.connected'::text, 'tenant_connection.reconnect_required'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.expiring'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.run.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 12) AND ((cardinality(event_filter) < 12) OR (event_filter[12] <> ALL (event_filter[1:11]))) AND ((cardinality(event_filter) < 9) OR (event_filter[9] <> ALL (event_filter[1:8]))) AND ((cardinality(event_filter) < 10) OR (event_filter[10] <> ALL (event_filter[1:9]))) AND ((cardinality(event_filter) < 11) OR (event_filter[11] <> ALL (event_filter[1:10])))) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.agent_run.finished'::text, 'platform_tenant.agent_schedule.paused'::text, 'platform_tenant.agent_limit.reached'::text, 'platform_tenant.agent_charge.dispute_decided'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -54278,7 +54521,9 @@ CREATE TABLE public.database_vms (
     recovery_region text DEFAULT ''::text NOT NULL,
     restore_from_recovery boolean DEFAULT false NOT NULL,
     restore_timeline bigint DEFAULT 0 NOT NULL,
+    idle_timeout_seconds integer,
     CONSTRAINT database_vms_compute_quota_check CHECK (((compute_quota_unit_seconds IS NULL) OR (compute_quota_unit_seconds > 0))),
+    CONSTRAINT database_vms_idle_timeout_check CHECK (((idle_timeout_seconds IS NULL) OR ((idle_timeout_seconds >= 60) AND (idle_timeout_seconds <= 604800)))),
     CONSTRAINT database_vms_last_error_check CHECK (((last_error IS NULL) OR (last_error ~ '^[a-z_]{1,64}$'::text))),
     CONSTRAINT database_vms_major_history CHECK ((jsonb_typeof(major_history) = 'array'::text)),
     CONSTRAINT database_vms_mem_mib_check CHECK (((mem_mib >= 128) AND (mem_mib <= 65536))),
@@ -55595,6 +55840,30 @@ CREATE TABLE public.deployment_verification_queries (
 --
 
 COMMENT ON TABLE public.deployment_verification_queries IS 'Read-only SQL checks imaged hands to apid during candidate verification; result is row count and first value only (ADR-20261122220000).';
+
+
+--
+-- Name: deployment_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_volume_attachments (
+    deployment_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT deployment_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT deployment_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE deployment_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.deployment_volume_attachments IS 'ADR-20261228093500 §2: the volume versions a deployment reads, fixed at its creation.';
 
 
 --
@@ -63528,6 +63797,36 @@ COMMENT ON TABLE public.job_run_objects IS 'Objects selected by a prefix run (AD
 
 
 --
+-- Name: job_run_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_run_volume_attachments (
+    run_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    publishing_instance_id uuid,
+    output_manifest jsonb,
+    published_version_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_run_volume_attachments_check CHECK (((mode = 'rw'::text) OR (version_id IS NOT NULL))),
+    CONSTRAINT job_run_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_run_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_run_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_run_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_run_volume_attachments IS 'ADR-20261228093500 §4: the volume versions a job run reads or writes over.';
+
+
+--
 -- Name: job_runs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63664,6 +63963,33 @@ CREATE TABLE public.job_tasks (
 
 
 --
+-- Name: job_volume_attachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_volume_attachments (
+    job_id uuid NOT NULL,
+    volume_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    mode text NOT NULL,
+    version_id uuid,
+    mount_path text NOT NULL,
+    "position" smallint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
+    CONSTRAINT job_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['ro'::text, 'rw'::text]))),
+    CONSTRAINT job_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
+    CONSTRAINT job_volume_attachments_position_check CHECK ((("position" >= 0) AND ("position" <= 15)))
+);
+
+
+--
+-- Name: TABLE job_volume_attachments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_volume_attachments IS 'ADR-20261228093500 §4: named volumes a job attaches.';
+
+
+--
 -- Name: layer_artifact_retention; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63765,10 +64091,10 @@ PARTITION BY RANGE (occurred_at);
 
 
 --
--- Name: log_events_202612; Type: TABLE; Schema: public; Owner: -
+-- Name: log_events_202701; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.log_events_202612 (
+CREATE TABLE public.log_events_202701 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
     account_id uuid NOT NULL,
@@ -63807,10 +64133,10 @@ CREATE TABLE public.log_events_202612 (
 
 
 --
--- Name: log_events_202701; Type: TABLE; Schema: public; Owner: -
+-- Name: log_events_202702; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.log_events_202701 (
+CREATE TABLE public.log_events_202702 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     occurred_at timestamp with time zone NOT NULL,
     account_id uuid NOT NULL,
@@ -79733,80 +80059,6 @@ COMMENT ON COLUMN public.request_telemetry.subject_digest IS 'HMAC under account
 
 
 --
--- Name: request_telemetry_202612; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.request_telemetry_202612 (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    account_id uuid NOT NULL,
-    app_id uuid NOT NULL,
-    deployment_id uuid NOT NULL,
-    route text NOT NULL,
-    method text NOT NULL,
-    status integer NOT NULL,
-    latency_ms integer NOT NULL,
-    cold_boot boolean DEFAULT false NOT NULL,
-    trace_id text,
-    spans_summary jsonb,
-    received_at timestamp with time zone DEFAULT now() NOT NULL,
-    count integer DEFAULT 1 NOT NULL,
-    ua_family text DEFAULT '__unknown__'::text NOT NULL,
-    referrer_host text DEFAULT '__none__'::text NOT NULL,
-    country text DEFAULT '__unknown__'::text NOT NULL,
-    wake_id text,
-    instance_id text,
-    guest_duration_ms integer DEFAULT 0 NOT NULL,
-    guest_runtime text DEFAULT '__unknown__'::text NOT NULL,
-    guest_outcome text DEFAULT 'missing'::text NOT NULL,
-    guest_error_class text DEFAULT ''::text NOT NULL,
-    consumer_id uuid,
-    node_id text DEFAULT ''::text NOT NULL,
-    region text DEFAULT ''::text NOT NULL,
-    commit_sha text DEFAULT ''::text NOT NULL,
-    deployment_tag text DEFAULT ''::text NOT NULL,
-    deployment_created_at text DEFAULT ''::text NOT NULL,
-    image_digest text DEFAULT ''::text NOT NULL,
-    platform_tenant_id uuid,
-    guest_cpu_time_ms integer DEFAULT 0 NOT NULL,
-    guest_peak_rss_mb integer DEFAULT 0 NOT NULL,
-    guest_resource_usage_available boolean DEFAULT false NOT NULL,
-    flag_evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
-    content_outcome text DEFAULT ''::text NOT NULL,
-    trace_inferred boolean DEFAULT false NOT NULL,
-    platform_refusal boolean DEFAULT false NOT NULL,
-    deployment_pinned boolean DEFAULT false NOT NULL,
-    long_lived boolean DEFAULT false NOT NULL,
-    execution_path text DEFAULT ''::text NOT NULL,
-    execution_wake_id text DEFAULT ''::text NOT NULL,
-    wake_wait_ms integer DEFAULT 0 NOT NULL,
-    latency_sum_ms bigint,
-    admitted_minute timestamp with time zone,
-    subject_digest bytea,
-    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
-    CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
-    CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
-    CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
-    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
-    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
-    CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
-    CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
-    CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
-    CONSTRAINT request_telemetry_guest_error_class_check CHECK ((guest_error_class = ANY (ARRAY[''::text, 'http_5xx'::text, 'handler_exec'::text, 'handler_protocol'::text, 'timeout'::text, 'canceled'::text]))),
-    CONSTRAINT request_telemetry_guest_outcome_check CHECK ((guest_outcome = ANY (ARRAY['ok'::text, 'http_error'::text, 'handler_error'::text, 'timeout'::text, 'canceled'::text, 'missing'::text]))),
-    CONSTRAINT request_telemetry_guest_peak_rss_mb_check CHECK (((guest_peak_rss_mb >= 0) AND (guest_peak_rss_mb <= 65536))),
-    CONSTRAINT request_telemetry_guest_runtime_check CHECK ((guest_runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text, 'go124'::text, 'binary'::text, '__unknown__'::text]))),
-    CONSTRAINT request_telemetry_latency_ms_check CHECK ((latency_ms >= 0)),
-    CONSTRAINT request_telemetry_latency_sum_ms_check CHECK ((latency_sum_ms >= 0)),
-    CONSTRAINT request_telemetry_method_check CHECK ((method = ANY (ARRAY['GET'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'HEAD'::text, 'OPTIONS'::text]))),
-    CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
-    CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
-    CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
-    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
-    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
-);
-
-
---
 -- Name: request_telemetry_202701; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79885,6 +80137,80 @@ CREATE TABLE public.request_telemetry_202701 (
 --
 
 CREATE TABLE public.request_telemetry_202702 (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    route text NOT NULL,
+    method text NOT NULL,
+    status integer NOT NULL,
+    latency_ms integer NOT NULL,
+    cold_boot boolean DEFAULT false NOT NULL,
+    trace_id text,
+    spans_summary jsonb,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    count integer DEFAULT 1 NOT NULL,
+    ua_family text DEFAULT '__unknown__'::text NOT NULL,
+    referrer_host text DEFAULT '__none__'::text NOT NULL,
+    country text DEFAULT '__unknown__'::text NOT NULL,
+    wake_id text,
+    instance_id text,
+    guest_duration_ms integer DEFAULT 0 NOT NULL,
+    guest_runtime text DEFAULT '__unknown__'::text NOT NULL,
+    guest_outcome text DEFAULT 'missing'::text NOT NULL,
+    guest_error_class text DEFAULT ''::text NOT NULL,
+    consumer_id uuid,
+    node_id text DEFAULT ''::text NOT NULL,
+    region text DEFAULT ''::text NOT NULL,
+    commit_sha text DEFAULT ''::text NOT NULL,
+    deployment_tag text DEFAULT ''::text NOT NULL,
+    deployment_created_at text DEFAULT ''::text NOT NULL,
+    image_digest text DEFAULT ''::text NOT NULL,
+    platform_tenant_id uuid,
+    guest_cpu_time_ms integer DEFAULT 0 NOT NULL,
+    guest_peak_rss_mb integer DEFAULT 0 NOT NULL,
+    guest_resource_usage_available boolean DEFAULT false NOT NULL,
+    flag_evidence jsonb DEFAULT '[]'::jsonb NOT NULL,
+    content_outcome text DEFAULT ''::text NOT NULL,
+    trace_inferred boolean DEFAULT false NOT NULL,
+    platform_refusal boolean DEFAULT false NOT NULL,
+    deployment_pinned boolean DEFAULT false NOT NULL,
+    long_lived boolean DEFAULT false NOT NULL,
+    execution_path text DEFAULT ''::text NOT NULL,
+    execution_wake_id text DEFAULT ''::text NOT NULL,
+    wake_wait_ms integer DEFAULT 0 NOT NULL,
+    latency_sum_ms bigint,
+    admitted_minute timestamp with time zone,
+    subject_digest bytea,
+    CONSTRAINT request_telemetry_client_family_check CHECK ((ua_family = ANY (ARRAY['chrome'::text, 'edge'::text, 'firefox'::text, 'safari'::text, 'opera'::text, 'curl'::text, 'wget'::text, 'python'::text, 'go'::text, 'java'::text, 'bot'::text, 'other'::text, '__unknown__'::text, 'gregale-async_invoke'::text, 'gregale-exclusive_operation'::text, 'gregale-inbound_webhook'::text, 'gregale-queue'::text, 'gregale-delayed_task'::text, 'gregale-cron'::text, 'gregale-replay'::text]))),
+    CONSTRAINT request_telemetry_content_outcome_check CHECK ((content_outcome = ANY (ARRAY[''::text, 'uncacheable'::text, 'first'::text, 'same_60'::text, 'same_300'::text, 'same_3600'::text, 'same_long'::text, 'changed_60'::text, 'changed_300'::text, 'changed_3600'::text, 'changed_long'::text, 'stale'::text]))),
+    CONSTRAINT request_telemetry_count_check CHECK ((count >= 1)),
+    CONSTRAINT request_telemetry_country_check CHECK (((country = '__unknown__'::text) OR (country ~ '^[A-Z]{2}$'::text))),
+    CONSTRAINT request_telemetry_execution_path_check CHECK ((execution_path = ANY (ARRAY[''::text, 'warm'::text, 'snapshot_restore'::text, 'fresh_boot'::text]))),
+    CONSTRAINT request_telemetry_execution_wake_id_check CHECK (((execution_wake_id = ''::text) OR (execution_wake_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
+    CONSTRAINT request_telemetry_flag_evidence_check CHECK ((jsonb_typeof(flag_evidence) = 'array'::text)),
+    CONSTRAINT request_telemetry_guest_cpu_time_ms_check CHECK (((guest_cpu_time_ms >= 0) AND (guest_cpu_time_ms <= 86400000))),
+    CONSTRAINT request_telemetry_guest_duration_ms_check CHECK (((guest_duration_ms >= 0) AND (guest_duration_ms <= 86400000))),
+    CONSTRAINT request_telemetry_guest_error_class_check CHECK ((guest_error_class = ANY (ARRAY[''::text, 'http_5xx'::text, 'handler_exec'::text, 'handler_protocol'::text, 'timeout'::text, 'canceled'::text]))),
+    CONSTRAINT request_telemetry_guest_outcome_check CHECK ((guest_outcome = ANY (ARRAY['ok'::text, 'http_error'::text, 'handler_error'::text, 'timeout'::text, 'canceled'::text, 'missing'::text]))),
+    CONSTRAINT request_telemetry_guest_peak_rss_mb_check CHECK (((guest_peak_rss_mb >= 0) AND (guest_peak_rss_mb <= 65536))),
+    CONSTRAINT request_telemetry_guest_runtime_check CHECK ((guest_runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text, 'go124'::text, 'binary'::text, '__unknown__'::text]))),
+    CONSTRAINT request_telemetry_latency_ms_check CHECK ((latency_ms >= 0)),
+    CONSTRAINT request_telemetry_latency_sum_ms_check CHECK ((latency_sum_ms >= 0)),
+    CONSTRAINT request_telemetry_method_check CHECK ((method = ANY (ARRAY['GET'::text, 'POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text, 'HEAD'::text, 'OPTIONS'::text]))),
+    CONSTRAINT request_telemetry_referrer_host_check CHECK ((((length(referrer_host) >= 1) AND (length(referrer_host) <= 253)) AND (referrer_host = lower(referrer_host)) AND (referrer_host !~ '[/?#[:space:]]'::text))),
+    CONSTRAINT request_telemetry_route_check CHECK (((length(route) >= 1) AND (length(route) <= 256))),
+    CONSTRAINT request_telemetry_status_check CHECK (((status >= 100) AND (status <= 599))),
+    CONSTRAINT request_telemetry_trace_id_check CHECK (((trace_id IS NULL) OR (trace_id ~ '^[0-9a-f]{32}$'::text))),
+    CONSTRAINT request_telemetry_wake_wait_ms_check CHECK (((wake_wait_ms >= 0) AND (wake_wait_ms <= 86400000)))
+);
+
+
+--
+-- Name: request_telemetry_202703; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.request_telemetry_202703 (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
     app_id uuid NOT NULL,
@@ -83027,6 +83353,7 @@ CREATE TABLE public.sandbox_named_volume_versions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     stored_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    job_run_id uuid,
     CONSTRAINT sandbox_named_volume_versions_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_check1 CHECK (((state <> 'stored'::text) OR (stored_at IS NOT NULL))),
     CONSTRAINT sandbox_named_volume_versions_data_chunks_check CHECK ((data_chunks >= 0)),
@@ -83066,6 +83393,7 @@ CREATE TABLE public.sandbox_named_volumes (
     private_session_id uuid,
     fork_of_volume_id uuid,
     unsaved_writes boolean DEFAULT false NOT NULL,
+    writer_job_run_id uuid,
     CONSTRAINT sandbox_named_volumes_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
     CONSTRAINT sandbox_named_volumes_node_id_check CHECK (((node_id IS NULL) OR (node_id <> ''::text))),
     CONSTRAINT sandbox_named_volumes_size_gb_check CHECK (((size_gb >= 1) AND (size_gb <= 1024)))
@@ -83091,6 +83419,35 @@ COMMENT ON COLUMN public.sandbox_named_volumes.private_session_id IS 'ADR-202612
 --
 
 COMMENT ON COLUMN public.sandbox_named_volumes.fork_of_volume_id IS 'ADR-20261227150000: the volume the forked session writes, which this one is a copy of.';
+
+
+--
+-- Name: sandbox_network_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_network_policies (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    allow_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    deny_rules text[] DEFAULT '{}'::text[] NOT NULL,
+    enforcement text DEFAULT 'enforce'::text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_network_policies_allow_rules_check CHECK ((cardinality(allow_rules) <= 100)),
+    CONSTRAINT sandbox_network_policies_deny_rules_check CHECK ((cardinality(deny_rules) <= 60)),
+    CONSTRAINT sandbox_network_policies_enforcement_check CHECK ((enforcement = ANY (ARRAY['enforce'::text, 'report'::text]))),
+    CONSTRAINT sandbox_network_policies_name_check CHECK (((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text) AND (name <> 'none'::text))),
+    CONSTRAINT sandbox_network_policies_revision_check CHECK ((revision > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_network_policies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_network_policies IS 'ADR-20261230143000 named egress policies for web sandbox sessions; apid is the only writer.';
 
 
 --
@@ -83831,6 +84188,11 @@ CREATE TABLE public.sandbox_sessions (
     paused_retention_sec bigint,
     egress_report_allow text[],
     egress_report_deny text[],
+    network_policy_id uuid,
+    network_policy_revision bigint DEFAULT 0 NOT NULL,
+    own_egress_allow text[],
+    own_egress_deny text[],
+    own_egress_report boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -84081,6 +84443,20 @@ COMMENT ON COLUMN public.sandbox_sessions.record_key_sealed IS 'ADR-202612010815
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.paused_retention_sec IS 'ADR-20261227171500: seconds a persistent session stays paused before it ends; NULL is the plan''s.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_policy_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_policy_id IS 'ADR-20261230143000 the named network policy the session uses; egress_allow and egress_deny are computed from it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.own_egress_allow; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.own_egress_allow IS 'ADR-20261230143000 the allow rules the session gave itself, kept to compute its policy again when the named one changes.';
 
 
 --
@@ -88572,13 +88948,6 @@ ALTER TABLE ONLY public.data_upstream_probes ATTACH PARTITION public.data_upstre
 
 
 --
--- Name: log_events_202612; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202612 FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
-
-
---
 -- Name: log_events_202701; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
@@ -88586,17 +88955,17 @@ ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202701 FOR
 
 
 --
+-- Name: log_events_202702; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_202702 FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
+
+
+--
 -- Name: log_events_default; Type: TABLE ATTACH; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.log_events ATTACH PARTITION public.log_events_default DEFAULT;
-
-
---
--- Name: request_telemetry_202612; Type: TABLE ATTACH; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202612 FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
 
 
 --
@@ -88611,6 +88980,13 @@ ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_teleme
 --
 
 ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202702 FOR VALUES FROM ('2027-02-01 00:00:00+00') TO ('2027-03-01 00:00:00+00');
+
+
+--
+-- Name: request_telemetry_202703; Type: TABLE ATTACH; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request_telemetry ATTACH PARTITION public.request_telemetry_202703 FOR VALUES FROM ('2027-03-01 00:00:00+00') TO ('2027-04-01 00:00:00+00');
 
 
 --
@@ -90150,6 +90526,14 @@ ALTER TABLE public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_charge_disputes agent_run_charge_disputes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_disputes
+    ADD CONSTRAINT agent_run_charge_disputes_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_charge_queue agent_run_charge_queue_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -90243,6 +90627,14 @@ ALTER TABLE ONLY public.agent_run_fanout_members
 
 ALTER TABLE ONLY public.agent_run_fanouts
     ADD CONSTRAINT agent_run_fanouts_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_run_gradings agent_run_gradings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_gradings
+    ADD CONSTRAINT agent_run_gradings_pkey PRIMARY KEY (run_id);
 
 
 --
@@ -90443,6 +90835,14 @@ ALTER TABLE ONLY public.agent_sandbox_task_calls
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_pkey PRIMARY KEY (agent_id);
+
+
+--
+-- Name: agent_scoring_days agent_scoring_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scoring_days
+    ADD CONSTRAINT agent_scoring_days_pkey PRIMARY KEY (agent_id, day);
 
 
 --
@@ -92379,6 +92779,22 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_app_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_mount_path_key UNIQUE (app_id, mount_path);
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_pkey PRIMARY KEY (app_id, volume_id);
 
 
 --
@@ -95315,6 +95731,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_mount_path_key UNIQUE (deployment_id, mount_path);
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_pkey PRIMARY KEY (deployment_id, volume_id);
 
 
 --
@@ -98982,6 +99414,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_pkey PRIMARY KEY (run_id, volume_id);
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_mount_path_key UNIQUE (run_id, mount_path);
+
+
+--
 -- Name: job_runs job_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99003,6 +99451,22 @@ ALTER TABLE ONLY public.job_task_attempts
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_pkey PRIMARY KEY (run_id, task_index);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_mount_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_mount_path_key UNIQUE (job_id, mount_path);
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_pkey PRIMARY KEY (job_id, volume_id);
 
 
 --
@@ -99054,19 +99518,19 @@ ALTER TABLE ONLY public.log_events
 
 
 --
--- Name: log_events_202612 log_events_202612_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.log_events_202612
-    ADD CONSTRAINT log_events_202612_pkey PRIMARY KEY (id, occurred_at);
-
-
---
 -- Name: log_events_202701 log_events_202701_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.log_events_202701
     ADD CONSTRAINT log_events_202701_pkey PRIMARY KEY (id, occurred_at);
+
+
+--
+-- Name: log_events_202702 log_events_202702_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.log_events_202702
+    ADD CONSTRAINT log_events_202702_pkey PRIMARY KEY (id, occurred_at);
 
 
 --
@@ -106118,14 +106582,6 @@ ALTER TABLE ONLY public.request_telemetry
 
 
 --
--- Name: request_telemetry_202612 request_telemetry_202612_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.request_telemetry_202612
-    ADD CONSTRAINT request_telemetry_202612_pkey PRIMARY KEY (id, received_at);
-
-
---
 -- Name: request_telemetry_202701 request_telemetry_202701_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106139,6 +106595,14 @@ ALTER TABLE ONLY public.request_telemetry_202701
 
 ALTER TABLE ONLY public.request_telemetry_202702
     ADD CONSTRAINT request_telemetry_202702_pkey PRIMARY KEY (id, received_at);
+
+
+--
+-- Name: request_telemetry_202703 request_telemetry_202703_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request_telemetry_202703
+    ADD CONSTRAINT request_telemetry_202703_pkey PRIMARY KEY (id, received_at);
 
 
 --
@@ -107403,6 +107867,22 @@ ALTER TABLE ONLY public.sandbox_named_volume_versions
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_pkey PRIMARY KEY (id);
 
 
 --
@@ -111408,6 +111888,13 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 
 
 --
+-- Name: agent_run_charge_disputes_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_charge_disputes_account_idx ON public.agent_run_charge_disputes USING btree (account_id, state, created_at, run_id);
+
+
+--
 -- Name: agent_run_charges_conversation_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111489,6 +111976,34 @@ CREATE INDEX agent_run_fanouts_open_idx ON public.agent_run_fanouts USING btree 
 --
 
 CREATE INDEX agent_run_fanouts_workflow_idx ON public.agent_run_fanouts USING btree (workflow_event) WHERE (workflow_event IS NOT NULL);
+
+
+--
+-- Name: agent_run_gradings_agent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_agent_idx ON public.agent_run_gradings USING btree (agent_id, rubric_version, created_at DESC);
+
+
+--
+-- Name: agent_run_gradings_leased_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_leased_idx ON public.agent_run_gradings USING btree (account_id) WHERE ((state = 'pending'::text) AND (claimed_until IS NOT NULL));
+
+
+--
+-- Name: agent_run_gradings_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_pending_idx ON public.agent_run_gradings USING btree (created_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_run_gradings_turn_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_gradings_turn_idx ON public.agent_run_gradings USING btree (account_id, claimed_at DESC) WHERE (claimed_at IS NOT NULL);
 
 
 --
@@ -111818,6 +112333,13 @@ CREATE INDEX agent_sandbox_task_calls_undelivered_idx ON public.agent_sandbox_ta
 --
 
 CREATE INDEX agent_schedule_health_account_idx ON public.agent_schedule_health USING btree (account_id);
+
+
+--
+-- Name: agent_scoring_days_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_scoring_days_account_idx ON public.agent_scoring_days USING btree (account_id, day);
 
 
 --
@@ -113491,6 +114013,13 @@ CREATE UNIQUE INDEX app_udp_listeners_public_port_uniq ON public.app_udp_listene
 --
 
 CREATE INDEX app_verification_contracts_account_idx ON public.app_verification_contracts USING btree (account_id);
+
+
+--
+-- Name: app_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_volume_attachments_volume ON public.app_volume_attachments USING btree (volume_id);
 
 
 --
@@ -115987,6 +116516,20 @@ CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_ve
 --
 
 CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: deployment_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_version ON public.deployment_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: deployment_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_volume_attachments_volume ON public.deployment_volume_attachments USING btree (volume_id);
 
 
 --
@@ -118930,6 +119473,27 @@ CREATE INDEX job_run_objects_task_idx ON public.job_run_objects USING btree (run
 
 
 --
+-- Name: job_run_volume_attachments_publishing; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_publishing ON public.job_run_volume_attachments USING btree (run_id) WHERE (publishing_instance_id IS NOT NULL);
+
+
+--
+-- Name: job_run_volume_attachments_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_version ON public.job_run_volume_attachments USING btree (version_id);
+
+
+--
+-- Name: job_run_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_volume_attachments_volume ON public.job_run_volume_attachments USING btree (volume_id);
+
+
+--
 -- Name: job_runs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -119021,6 +119585,20 @@ CREATE UNIQUE INDEX job_tasks_run_input_id_unique ON public.job_tasks USING btre
 
 
 --
+-- Name: job_volume_attachments_volume; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_volume_attachments_volume ON public.job_volume_attachments USING btree (volume_id);
+
+
+--
+-- Name: job_volume_attachments_writer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX job_volume_attachments_writer ON public.job_volume_attachments USING btree (job_id) WHERE (mode = 'rw'::text);
+
+
+--
 -- Name: jobs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -119084,10 +119662,10 @@ CREATE INDEX log_events_app_deployment_time_idx ON ONLY public.log_events USING 
 
 
 --
--- Name: log_events_202612_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202612 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
+CREATE INDEX log_events_202701_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202701 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
 
 
 --
@@ -119098,10 +119676,10 @@ CREATE INDEX log_events_app_time_idx ON ONLY public.log_events USING btree (acco
 
 
 --
--- Name: log_events_202612_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, occurred_at DESC, id DESC);
+CREATE INDEX log_events_202701_account_id_app_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, occurred_at DESC, id DESC);
 
 
 --
@@ -119112,10 +119690,10 @@ CREATE INDEX log_events_app_request_time_idx ON ONLY public.log_events USING btr
 
 
 --
--- Name: log_events_202612_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202612 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
+CREATE INDEX log_events_202701_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202701 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
 
 
 --
@@ -119126,10 +119704,10 @@ CREATE INDEX log_events_app_route_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202612_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
+CREATE INDEX log_events_202701_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
 
 
 --
@@ -119140,10 +119718,10 @@ CREATE INDEX log_events_app_source_time_idx ON ONLY public.log_events USING btre
 
 
 --
--- Name: log_events_202612_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
+CREATE INDEX log_events_202701_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
 
 
 --
@@ -119154,10 +119732,10 @@ CREATE UNIQUE INDEX log_events_source_dedupe_idx ON ONLY public.log_events USING
 
 
 --
--- Name: log_events_202612_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX log_events_202612_account_id_app_id_source_source_event_id__idx ON public.log_events_202612 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
+CREATE UNIQUE INDEX log_events_202701_account_id_app_id_source_source_event_id__idx ON public.log_events_202701 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
 
 
 --
@@ -119168,10 +119746,10 @@ CREATE INDEX log_events_app_status_time_idx ON ONLY public.log_events USING btre
 
 
 --
--- Name: log_events_202612_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
+CREATE INDEX log_events_202701_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
 
 
 --
@@ -119182,10 +119760,10 @@ CREATE INDEX log_events_app_trace_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202612 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
+CREATE INDEX log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
 
 
 --
@@ -119196,73 +119774,73 @@ CREATE INDEX log_events_retention_time_idx ON ONLY public.log_events USING btree
 
 
 --
--- Name: log_events_202612_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202612_occurred_at_id_idx ON public.log_events_202612 USING btree (occurred_at, id);
-
-
---
--- Name: log_events_202701_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202701 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
-
-
---
--- Name: log_events_202701_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, occurred_at DESC, id DESC);
-
-
---
--- Name: log_events_202701_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202701 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
-
-
---
--- Name: log_events_202701_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
-
-
---
--- Name: log_events_202701_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
-
-
---
--- Name: log_events_202701_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX log_events_202701_account_id_app_id_source_source_event_id__idx ON public.log_events_202701 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
-
-
---
--- Name: log_events_202701_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
-
-
---
--- Name: log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX log_events_202701_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202701 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
-
-
---
 -- Name: log_events_202701_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX log_events_202701_occurred_at_id_idx ON public.log_events_202701 USING btree (occurred_at, id);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_deployment_id_occurred__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_deployment_id_occurred__idx ON public.log_events_202702 USING btree (account_id, app_id, deployment_id, occurred_at DESC, id DESC) WHERE (deployment_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_occurred_at_id_idx ON public.log_events_202702 USING btree (account_id, app_id, occurred_at DESC, id DESC);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_request_id_occurred_at__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_request_id_occurred_at__idx ON public.log_events_202702 USING btree (account_id, app_id, request_id, occurred_at DESC, id DESC) WHERE (request_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_route_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_route_occurred_at_id_idx ON public.log_events_202702 USING btree (account_id, app_id, route, occurred_at DESC, id DESC) WHERE (route IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_source_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_source_occurred_at_id_idx ON public.log_events_202702 USING btree (account_id, app_id, source, occurred_at DESC, id DESC);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_source_source_event_id__idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX log_events_202702_account_id_app_id_source_source_event_id__idx ON public.log_events_202702 USING btree (account_id, app_id, source, source_event_id, occurred_at) WHERE (source_event_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_status_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_status_occurred_at_id_idx ON public.log_events_202702 USING btree (account_id, app_id, status, occurred_at DESC, id DESC) WHERE (status IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_account_id_app_id_trace_id_occurred_at_id_idx ON public.log_events_202702 USING btree (account_id, app_id, trace_id, occurred_at DESC, id DESC) WHERE (trace_id IS NOT NULL);
+
+
+--
+-- Name: log_events_202702_occurred_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX log_events_202702_occurred_at_id_idx ON public.log_events_202702 USING btree (occurred_at, id);
 
 
 --
@@ -124537,10 +125115,10 @@ CREATE INDEX request_telemetry_platform_tenant_received_idx ON ONLY public.reque
 
 
 --
--- Name: request_telemetry_202612_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202701_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202612_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202612 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
+CREATE INDEX request_telemetry_202701_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202701 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
 
 
 --
@@ -124551,10 +125129,10 @@ CREATE INDEX request_telemetry_app_consumer_received_idx ON ONLY public.request_
 
 
 --
--- Name: request_telemetry_202612_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202701_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202612_app_id_consumer_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
+CREATE INDEX request_telemetry_202701_app_id_consumer_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
 
 
 --
@@ -124565,10 +125143,10 @@ CREATE INDEX request_telemetry_app_dep_received_idx ON ONLY public.request_telem
 
 
 --
--- Name: request_telemetry_202612_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202701_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202612_app_id_deployment_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, deployment_id, received_at DESC);
+CREATE INDEX request_telemetry_202701_app_id_deployment_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, deployment_id, received_at DESC);
 
 
 --
@@ -124579,10 +125157,10 @@ CREATE INDEX request_telemetry_app_received_idx ON ONLY public.request_telemetry
 
 
 --
--- Name: request_telemetry_202612_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202701_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202612_app_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, received_at DESC);
+CREATE INDEX request_telemetry_202701_app_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, received_at DESC);
 
 
 --
@@ -124593,10 +125171,10 @@ CREATE INDEX request_telemetry_app_wake_received_idx ON ONLY public.request_tele
 
 
 --
--- Name: request_telemetry_202612_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: request_telemetry_202701_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX request_telemetry_202612_app_id_wake_id_received_at_idx ON public.request_telemetry_202612 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
+CREATE INDEX request_telemetry_202701_app_id_wake_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
 
 
 --
@@ -124604,48 +125182,6 @@ CREATE INDEX request_telemetry_202612_app_id_wake_id_received_at_idx ON public.r
 --
 
 CREATE INDEX request_telemetry_trace_idx ON ONLY public.request_telemetry USING btree (trace_id) WHERE (trace_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202612_trace_id_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202612_trace_id_idx ON public.request_telemetry_202612 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202701_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202701_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202701 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202701_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202701_app_id_consumer_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
-
-
---
--- Name: request_telemetry_202701_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202701_app_id_deployment_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, deployment_id, received_at DESC);
-
-
---
--- Name: request_telemetry_202701_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202701_app_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, received_at DESC);
-
-
---
--- Name: request_telemetry_202701_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX request_telemetry_202701_app_id_wake_id_received_at_idx ON public.request_telemetry_202701 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
 
 
 --
@@ -124695,6 +125231,48 @@ CREATE INDEX request_telemetry_202702_app_id_wake_id_received_at_idx ON public.r
 --
 
 CREATE INDEX request_telemetry_202702_trace_id_idx ON public.request_telemetry_202702 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202703_account_id_platform_tenant_id_rece_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_account_id_platform_tenant_id_rece_idx ON public.request_telemetry_202703 USING btree (account_id, platform_tenant_id, received_at DESC, id DESC) WHERE (platform_tenant_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202703_app_id_consumer_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_app_id_consumer_id_received_at_idx ON public.request_telemetry_202703 USING btree (app_id, consumer_id, received_at DESC) WHERE (consumer_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202703_app_id_deployment_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_app_id_deployment_id_received_at_idx ON public.request_telemetry_202703 USING btree (app_id, deployment_id, received_at DESC);
+
+
+--
+-- Name: request_telemetry_202703_app_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_app_id_received_at_idx ON public.request_telemetry_202703 USING btree (app_id, received_at DESC);
+
+
+--
+-- Name: request_telemetry_202703_app_id_wake_id_received_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_app_id_wake_id_received_at_idx ON public.request_telemetry_202703 USING btree (app_id, wake_id, received_at DESC) WHERE (wake_id IS NOT NULL);
+
+
+--
+-- Name: request_telemetry_202703_trace_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX request_telemetry_202703_trace_id_idx ON public.request_telemetry_202703 USING btree (trace_id) WHERE (trace_id IS NOT NULL);
 
 
 --
@@ -127663,76 +128241,6 @@ ALTER INDEX public.data_upstream_probes_sampled_idx ATTACH PARTITION public.data
 
 
 --
--- Name: log_events_202612_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_deployment_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_deployment_id_occurred__idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_request_id_occurred_at__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_request_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_request_id_occurred_at__idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_route_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_route_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_route_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_source_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_source_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_source_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_source_source_event_id__idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_source_dedupe_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_source_source_event_id__idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_status_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_status_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_status_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_app_trace_time_idx ATTACH PARTITION public.log_events_202612_account_id_app_id_trace_id_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_events_202612_occurred_at_id_idx;
-
-
---
--- Name: log_events_202612_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202612_pkey;
-
-
---
 -- Name: log_events_202701_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -127803,6 +128311,76 @@ ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202701_pke
 
 
 --
+-- Name: log_events_202702_account_id_app_id_deployment_id_occurred__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_deployment_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_deployment_id_occurred__idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_request_id_occurred_at__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_request_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_request_id_occurred_at__idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_route_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_route_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_route_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_source_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_source_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_source_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_source_source_event_id__idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_source_dedupe_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_source_source_event_id__idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_status_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_status_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_status_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_account_id_app_id_trace_id_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_app_trace_time_idx ATTACH PARTITION public.log_events_202702_account_id_app_id_trace_id_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_occurred_at_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_events_202702_occurred_at_id_idx;
+
+
+--
+-- Name: log_events_202702_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_202702_pkey;
+
+
+--
 -- Name: log_events_default_account_id_app_id_deployment_id_occurred_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
@@ -127870,55 +128448,6 @@ ALTER INDEX public.log_events_retention_time_idx ATTACH PARTITION public.log_eve
 --
 
 ALTER INDEX public.log_events_pkey ATTACH PARTITION public.log_events_default_pkey;
-
-
---
--- Name: request_telemetry_202612_account_id_platform_tenant_id_rece_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_platform_tenant_received_idx ATTACH PARTITION public.request_telemetry_202612_account_id_platform_tenant_id_rece_idx;
-
-
---
--- Name: request_telemetry_202612_app_id_consumer_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_consumer_received_idx ATTACH PARTITION public.request_telemetry_202612_app_id_consumer_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202612_app_id_deployment_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_dep_received_idx ATTACH PARTITION public.request_telemetry_202612_app_id_deployment_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202612_app_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_received_idx ATTACH PARTITION public.request_telemetry_202612_app_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202612_app_id_wake_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_app_wake_received_idx ATTACH PARTITION public.request_telemetry_202612_app_id_wake_id_received_at_idx;
-
-
---
--- Name: request_telemetry_202612_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_telemetry_202612_pkey;
-
-
---
--- Name: request_telemetry_202612_trace_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
---
-
-ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202612_trace_id_idx;
 
 
 --
@@ -128017,6 +128546,55 @@ ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_teleme
 --
 
 ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202702_trace_id_idx;
+
+
+--
+-- Name: request_telemetry_202703_account_id_platform_tenant_id_rece_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_platform_tenant_received_idx ATTACH PARTITION public.request_telemetry_202703_account_id_platform_tenant_id_rece_idx;
+
+
+--
+-- Name: request_telemetry_202703_app_id_consumer_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_consumer_received_idx ATTACH PARTITION public.request_telemetry_202703_app_id_consumer_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202703_app_id_deployment_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_dep_received_idx ATTACH PARTITION public.request_telemetry_202703_app_id_deployment_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202703_app_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_received_idx ATTACH PARTITION public.request_telemetry_202703_app_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202703_app_id_wake_id_received_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_app_wake_received_idx ATTACH PARTITION public.request_telemetry_202703_app_id_wake_id_received_at_idx;
+
+
+--
+-- Name: request_telemetry_202703_pkey; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_pkey ATTACH PARTITION public.request_telemetry_202703_pkey;
+
+
+--
+-- Name: request_telemetry_202703_trace_id_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+--
+
+ALTER INDEX public.request_telemetry_trace_idx ATTACH PARTITION public.request_telemetry_202703_trace_id_idx;
 
 
 --
@@ -131047,6 +131625,20 @@ CREATE TRIGGER deployment_registry_verification_immutable BEFORE INSERT OR DELET
 
 
 --
+-- Name: deployments deployment_require_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_require_volumes BEFORE UPDATE OF status ON public.deployments FOR EACH ROW WHEN (((old.status = 'superseded'::text) AND (new.status <> ALL (ARRAY['superseded'::text, 'failed'::text, 'cancelled'::text])))) EXECUTE FUNCTION public.require_deployment_volumes();
+
+
+--
+-- Name: deployments deployment_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER deployment_resolve_volumes AFTER INSERT ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.resolve_deployment_volumes();
+
+
+--
 -- Name: project_release_sets deployment_rollout_stage_graph; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -132979,10 +133571,31 @@ CREATE TRIGGER issue_split_rule_guard BEFORE INSERT OR UPDATE ON public.issue_sp
 
 
 --
+-- Name: job_runs job_run_delete_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_delete_volumes BEFORE DELETE ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
 -- Name: jobs job_run_image_snapshot_binding; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER job_run_image_snapshot_binding AFTER UPDATE OF image_storage_key ON public.jobs FOR EACH ROW EXECUTE FUNCTION public.bind_job_run_image_snapshot();
+
+
+--
+-- Name: job_runs job_run_release_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_release_volumes AFTER UPDATE OF aggregate_status ON public.job_runs FOR EACH ROW WHEN (((new.aggregate_status <> ALL (ARRAY['queued'::text, 'running'::text])) AND (old.aggregate_status IS DISTINCT FROM new.aggregate_status))) EXECUTE FUNCTION public.release_job_run_volumes();
+
+
+--
+-- Name: job_runs job_run_resolve_volumes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER job_run_resolve_volumes AFTER INSERT ON public.job_runs FOR EACH ROW EXECUTE FUNCTION public.resolve_job_run_volumes();
 
 
 --
@@ -139052,6 +139665,22 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_charge_disputes agent_run_charge_disputes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_disputes
+    ADD CONSTRAINT agent_run_charge_disputes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_charge_disputes agent_run_charge_disputes_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_charge_disputes
+    ADD CONSTRAINT agent_run_charge_disputes_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_run_charges(run_id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_run_charge_queue agent_run_charge_queue_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139201,6 +139830,14 @@ ALTER TABLE ONLY public.agent_run_fanout_members
 
 ALTER TABLE ONLY public.agent_run_fanouts
     ADD CONSTRAINT agent_run_fanouts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_gradings agent_run_gradings_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_gradings
+    ADD CONSTRAINT agent_run_gradings_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -139521,6 +140158,14 @@ ALTER TABLE ONLY public.agent_schedule_health
 
 ALTER TABLE ONLY public.agent_schedule_health
     ADD CONSTRAINT agent_schedule_health_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_scoring_days agent_scoring_days_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_scoring_days
+    ADD CONSTRAINT agent_scoring_days_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
 
 
 --
@@ -142209,6 +142854,30 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_volume_attachments app_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_volume_attachments
+    ADD CONSTRAINT app_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --
@@ -145713,6 +146382,22 @@ ALTER TABLE ONLY public.deployment_verification_leases
 
 ALTER TABLE ONLY public.deployment_verification_queries
     ADD CONSTRAINT deployment_verification_queries_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_volume_attachments deployment_volume_attachments_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_volume_attachments
+    ADD CONSTRAINT deployment_volume_attachments_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -149652,6 +150337,22 @@ ALTER TABLE ONLY public.job_run_objects
 
 
 --
+-- Name: job_run_volume_attachments job_run_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_run_volume_attachments job_run_volume_attachments_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_volume_attachments
+    ADD CONSTRAINT job_run_volume_attachments_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: job_runs job_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -149713,6 +150414,30 @@ ALTER TABLE ONLY public.job_tasks
 
 ALTER TABLE ONLY public.job_tasks
     ADD CONSTRAINT job_tasks_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_volume_attachments job_volume_attachments_volume_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_volume_attachments
+    ADD CONSTRAINT job_volume_attachments_volume_id_fkey FOREIGN KEY (volume_id) REFERENCES public.sandbox_named_volumes(id) ON DELETE CASCADE;
 
 
 --
@@ -159345,6 +160070,14 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sandbox_network_policies sandbox_network_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_network_policies
+    ADD CONSTRAINT sandbox_network_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

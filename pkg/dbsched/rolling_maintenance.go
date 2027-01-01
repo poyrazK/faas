@@ -295,7 +295,10 @@ func (s *Scheduler) refreshRollingStandby(ctx context.Context, store *PgStore, t
 	if primary.Lifecycle != NodeActive || standby.Lifecycle != NodeActive {
 		return false, false, finishRollingRefresh(ctx, tx, r, "runtime_failed", "database_node_unavailable")
 	}
-	if !vm.StandbyRunning || !vm.StandbySynced {
+	// The primary reports a restarted standby synchronous before its attach
+	// has ended. Handing off then makes that attach fail, and while it cleans
+	// up, the new primary's own attach is refused as busy.
+	if _, attaching := s.attaching.Load(id); attaching || !vm.StandbyRunning || !vm.StandbySynced {
 		return false, false, saveRollingPhase(ctx, tx, r, r.Phase, "awaiting_synchronized_standby")
 	}
 	p, pErr := s.rollingStatus(ctx, primary, id, dbguest.OpStatus)

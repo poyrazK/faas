@@ -37,3 +37,13 @@ database_node_cosign_source: ""
 # binds database-node vmmd certificates to <id>.faas. Empty keeps an
 # installed bundle and issues one only when there is none.
 database_node_pki_source: ""
+
+# database_node_release.yml: the daemons a release restarts, in order, with
+# their readiness ports and how often to poll each.
+database_node_release_daemons:
+  - {name: dbbackupd, port: 9110, retries: 12}
+  - {name: vmmd, port: 9104, retries: 120}
+  - {name: pgproxyd, port: 9109, retries: 12}
+database_node_ready_delay: 5
+# Releases kept on the node besides the active and the previous one.
+database_node_release_keep: 3

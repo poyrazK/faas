@@ -503,6 +503,8 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 	}
 	learned(claim.RunID, "SECRETWORD")
 	c.exec(`INSERT INTO agent_run_memory_jobs (run_id, account_id) VALUES ($1, $2)`, claim.RunID, c.account)
+	c.exec(`INSERT INTO agent_run_gradings (run_id, account_id, agent_id, rubric_version) SELECT id, account_id, agent_id, agent_version FROM agent_runs WHERE id=$1`, claim.RunID)
+	c.exec(`INSERT INTO agent_run_scores (run_id, account_id, name, source, value, comment) VALUES ($1, $2, 'accuracy', 'auto', 1, 'Said SECRETWORD')`, claim.RunID, c.account)
 	if err := c.s.RemoveConversation(c.ctx, ended[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -515,6 +517,8 @@ func TestDeletedConversationLeavesNothingSaid(t *testing.T) {
 		"timelines":  `SELECT count(*) FROM agent_run_timelines`,
 		"memories":   `SELECT count(*) FROM agent_run_memories`,
 		"jobs":       `SELECT count(*) FROM agent_run_memory_jobs`,
+		"gradings":   `SELECT count(*) FROM agent_run_gradings`,
+		"reasons":    `SELECT count(*) FROM agent_run_scores WHERE comment <> ''`,
 		"webhooks":   said,
 		"messages":   `SELECT count(*) FROM agent_conversation_messages`,
 		"workspaces": `SELECT count(*) FROM agent_run_workspaces WHERE expires_at > now()`,

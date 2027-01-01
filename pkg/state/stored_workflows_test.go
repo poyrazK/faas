@@ -311,3 +311,19 @@ func TestStoredWorkflowAcceptedEventSnapshot(t *testing.T) {
 		}
 	})
 }
+
+// Prod hunt r160: publishing a workflow that does not exist told the customer
+// to reload a draft that was never there.
+func TestStoredWorkflowChangeToAMissingWorkflowIsNotFound(t *testing.T) {
+	for _, action := range []string{"publish", "enable", "disable", "delete"} {
+		_, err := mutateStoredWorkflow("app", "nightly", StoredWorkflowMutation{Action: action, ExpectedVersion: 3}, nil, nil, nil, nil, api.PlanPro, true)
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s = %v, want ErrNotFound", action, err)
+		}
+	}
+	// A save that expects a version still conflicts: the draft went away.
+	if _, err := mutateStoredWorkflow("app", "nightly", StoredWorkflowMutation{Action: "save", ExpectedVersion: 3,
+		Draft: storedWorkflowDraft("nightly", "/n", "")}, nil, nil, nil, nil, api.PlanPro, true); !errors.Is(err, ErrStoredWorkflowVersionConflict) {
+		t.Errorf("save = %v, want a version conflict", err)
+	}
+}

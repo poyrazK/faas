@@ -34,6 +34,31 @@ spend on models, the command warns you: raise the price or lower the agent's
 To change an offer, run `set` again with only what changes. Runs already
 started keep their price.
 
+### Charge only for results that pass your checks
+
+> Outcome checks are off until Gregale turns them on for your account.
+
+If the agent has required [outcome checks](agents-as-code.md#check-that-the-work-was-done), a run
+counts as succeeded only when they pass. So a fixed price is charged only for a
+checked result. You choose what a run costs when a check fails:
+
+| When a check fails | Fixed price | Usage pricing |
+| --- | --- | --- |
+| The run is free | The default | `--failed-checks free` |
+| The customer pays what the run used | `--failed-checks charge`, with a usage price | `--failed-checks charge` |
+
+Without `--failed-checks`, usage pricing treats a failed check like any other
+failed run.
+
+```sh
+gregale agent offer set contract-review --price 2.50 --failed-checks charge \
+  --compute-price 0.10 --ai-markup-basis-points 2000
+```
+
+Such a run never costs more than the fixed price. The customer sees the rule
+before starting, and on each run whether the result passed. It does not see your
+checks. If Gregale could not run a check, the run is free.
+
 ## 2. Let customers start runs
 
 Write a JSON Schema of what a customer sends. The page makes a form from it.
@@ -162,7 +187,17 @@ For usage pricing, replace `price_usd`:
 ```
 
 `gregale agent offer set` cannot change such an offer. A release without the
-block withdraws the offer. Plans, limits and the page stay outside the file.
+block withdraws the offer. To charge for failed checks, add
+`charge_failed_checks: true` to `usage`, or next to `price_usd`:
+
+```yaml
+      price_usd: 2.50
+      failed_checks:
+        compute_usd_per_gb_hour: 0.10
+        ai_markup_percent: 20
+```
+
+Plans, limits and the page stay outside the file.
 
 ## 3. Open the customer's page
 
@@ -301,11 +336,13 @@ three starts in a row that were refused, or five failed runs in a row.
 
 [Account webhooks](webhooks.md) tell you when a customer's run finishes
 (`agent_run.finished`), when a schedule pauses by itself
-(`agent_schedule.paused`), and when a customer reaches a daily or monthly
-limit (`agent_customer_limit.reached`, once per period).
+(`agent_schedule.paused`), when a customer reaches a daily or monthly
+limit (`agent_customer_limit.reached`, once per period), and when it disputes a
+charge (`agent_charge.disputed`).
 
-A customer can set one webhook of its own on the page. It gets the same three
-events about itself, with the result of a run but nothing about your costs. You
+A customer can set one webhook of its own on the page. It gets the first three
+events about itself, with the result of a run but nothing about your costs, and
+your answer to a dispute. You
 see it with the tenant's other webhooks and can delete it there. It does not
 count toward your webhook limit.
 
@@ -368,6 +405,21 @@ gregale agent offer charge waive <run-id> --tenant "$TENANT_ID" --reason "Wrong 
 
 If a finalized statement already bills the run, the customer gets the amount
 as prepaid credit.
+
+### Answer disputes
+
+A customer can dispute what a run cost, once, within 30 days, and says why. The
+charge stays on the bill until you answer:
+
+```sh
+gregale agent offer dispute list
+gregale agent offer dispute accept <run-id> --tenant "$TENANT_ID"
+gregale agent offer dispute reject <run-id> --tenant "$TENANT_ID" --reply "The report covers all 12 pages"
+```
+
+Accepting waives the charge. The customer reads your reply on the run's page.
+On a page of your own, open a dispute with the customer's token:
+`POST /v1/platform-tenant-self/agent-runs/{id}/dispute` with `{"reason": "..."}`.
 
 ## 6. Check your margin
 

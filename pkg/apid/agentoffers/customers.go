@@ -129,7 +129,7 @@ func (s *Service) ListSelfAgents(w http.ResponseWriter, r *http.Request, acct st
 }
 
 func customerPricing(a agentstore.CustomerAgent) api.CustomerAgentPricing {
-	out := api.CustomerAgentPricing{Model: a.PricingModel, MaxRunMillicents: a.MaxRunMillicents, ChargeFailedRuns: a.ChargeFailedRuns}
+	out := api.CustomerAgentPricing{Model: a.PricingModel, MaxRunMillicents: a.MaxRunMillicents, ChargeFailedRuns: a.ChargeFailedRuns, ChargeFailedChecks: a.ChargesFailedChecks()}
 	if a.PricingModel == api.AgentPricingPerRun {
 		out.PriceMillicents = &a.PriceMillicents
 	}
@@ -453,9 +453,13 @@ func customerEvents(events agentstore.RunEvents, approvals []agentstore.Approval
 func customerRunJSON(run agentstore.CustomerRun) api.CustomerAgentRun {
 	out := api.CustomerAgentRun{ID: run.ID, Agent: run.AgentName, Title: run.Title, State: agentstore.CustomerRunState(run.State, run.OutcomeCode),
 		StartedByCustomer: run.CustomerStarted, Scheduled: run.Scheduled, Inputs: run.Inputs, Files: filesJSON(run.Files), ConversationID: run.ConversationID, DedupeKey: run.DedupeKey, CancelRequestedAt: run.CancelRequestedAt,
-		QueuedAt: run.QueuedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+		QueuedAt: run.QueuedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, OutcomeCheckStatus: run.CheckStatus}
 	if ch := run.Charge; ch != nil {
-		out.Charge = &api.CustomerAgentRunCharge{AmountMillicents: ch.AmountMillicents, Reason: ch.Reason, Waived: ch.Waived}
+		out.Charge = &api.CustomerAgentRunCharge{AmountMillicents: ch.AmountMillicents, Reason: ch.Reason, Waived: ch.Waived,
+			CanDispute: ch.AmountMillicents > 0 && !ch.Waived && ch.Dispute == nil && run.FinishedAt != nil && state.AgentChargeDisputable(*run.FinishedAt, time.Now())}
+		if d := ch.Dispute; d != nil {
+			out.Charge.Dispute = &api.AgentRunChargeDispute{State: d.State, Reason: d.Reason, Reply: d.Reply, DisputedAt: d.OpenedAt, DecidedAt: d.DecidedAt}
+		}
 	}
 	return out
 }
@@ -553,6 +557,12 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 		return refuse(http.StatusConflict, api.CodeAgentRunFinished, "Run already finished", "a finished run cannot be cancelled")
 	case errors.Is(err, agentstore.ErrNotFound):
 		return refuse(http.StatusNotFound, api.CodeAgentRunNotFound, "Run not found", "you have no such agent run")
+	case errors.Is(err, state.ErrAgentRunChargeFree):
+		return refuse(http.StatusConflict, api.CodeAgentChargeFree, "Nothing to dispute", "the run cost you nothing")
+	case errors.Is(err, state.ErrNotFound):
+		return refuse(http.StatusNotFound, api.CodeAgentChargeNotFound, "Not charged yet", "the run has no charge yet; a run is charged within a few minutes of finishing")
+	case disputeProblem(err) != nil:
+		return disputeProblem(err)
 	}
 	return httpkit.CustomerInternalProblem(c.s.Host.Log(), operation, "the agent request could not be completed", "retry the request", err)
 }

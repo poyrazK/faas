@@ -101,6 +101,9 @@ func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, 
 	if prob != nil {
 		return "", startProblemErr(prob)
 	}
+	if a.Rules, err = h.startRules(ctx, acct.ID, k.SourceID, true); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrSuiteSessionRetry, err)
+	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
 		return "", startProblemErr(h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err))
