@@ -67,6 +67,13 @@ func (s *Store) candidate(ctx context.Context, accountID, name string, version i
 // CreateEvaluation records a replay evaluation of a candidate against the
 // live version; outboundd runs it.
 func (s *Store) CreateEvaluation(ctx context.Context, accountID, name string, req api.AgentContextEvaluationRequest) (api.AgentContextEvaluation, error) {
+	return s.createEvaluation(ctx, accountID, name, req, api.AgentContextEvaluationsPerDay, nil)
+}
+
+// createEvaluation is CreateEvaluation while the account started fewer than
+// limit evaluations in 24 hours; then, if set, runs in its transaction.
+func (s *Store) createEvaluation(ctx context.Context, accountID, name string, req api.AgentContextEvaluationRequest, limit int,
+	then func(pgx.Tx, sqlc.AgentContextEvaluation) error) (api.AgentContextEvaluation, error) {
 	if !req.Valid() {
 		return api.AgentContextEvaluation{}, invalid("", "name version or proposal, judge_integration and judge_model; "+
 			"sample_size 1 to %d, max_loss_rate 0 to 100", api.AgentContextEvaluationSampleMax)
@@ -94,14 +101,20 @@ func (s *Store) CreateEvaluation(ctx context.Context, accountID, name string, re
 		if err != nil {
 			return err
 		}
-		if n >= api.AgentContextEvaluationsPerDay {
+		if int(n) >= limit {
 			return ErrEvaluationsLimit
 		}
 		row, err := s.q.InsertEvaluation(ctx, tx, sqlc.InsertEvaluationParams{AccountID: acct, PackageID: pkg.ID,
 			BaseVersion: pkg.LiveVersion.Int32, CandidateVersion: int32(version), JudgeIntegrationID: judge, JudgeModel: req.JudgeModel,
 			SampleSize: int32(*req.SampleSize), MaxLossRate: int32(*req.MaxLossRate)})
+		if err != nil {
+			return err
+		}
 		out = evaluationView(row, name)
-		return err
+		if then != nil {
+			return then(tx, row)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -170,11 +183,16 @@ func (s *Store) Evaluation(ctx context.Context, accountID, name, evaluationID st
 }
 
 // SweepEvaluations removes finished evaluations older than
-// api.AgentContextEvaluationRetentionDays, at most batch of them.
+// api.AgentContextEvaluationRetentionDays, at most batch of them, and as
+// many requests for fixes.
 func (s *Store) SweepEvaluations(ctx context.Context, now time.Time, batch int) (int64, error) {
-	return s.q.SweepEvaluations(ctx, s.pool, sqlc.SweepEvaluationsParams{
-		Cutoff: pgtype.Timestamptz{Time: now.AddDate(0, 0, -api.AgentContextEvaluationRetentionDays), Valid: true},
-		Batch:  int32(batch)})
+	cutoff := pgtype.Timestamptz{Time: now.AddDate(0, 0, -api.AgentContextEvaluationRetentionDays), Valid: true}
+	n, err := s.q.SweepEvaluations(ctx, s.pool, sqlc.SweepEvaluationsParams{Cutoff: cutoff, Batch: int32(batch)})
+	if err != nil {
+		return n, err
+	}
+	m, err := s.q.SweepSuggestions(ctx, s.pool, sqlc.SweepSuggestionsParams{Cutoff: cutoff, Batch: int32(batch)})
+	return max(n, m), err
 }
 
 // endCanaryIfMoved ends a package's active canary when its live version is

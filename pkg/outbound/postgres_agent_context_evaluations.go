@@ -15,7 +15,8 @@ var _ AgentContextEvaluationStore = (*PostgresBackend)(nil)
 // ClaimAgentContextEvaluation fails evaluations that stopped mid-run, then
 // claims the oldest pending one with the latest captured turns of runs
 // that used the base version (ADR-20261218233807 §7.1): 2xx, request and
-// response captured whole, sent by an app.
+// response captured whole, sent by an app. The runs a suggested fix is about
+// (amendment 15) come first.
 func (b *PostgresBackend) ClaimAgentContextEvaluation(ctx context.Context) (AgentContextEvaluationJob, bool, error) {
 	if _, err := b.pool.Exec(ctx, `
 		UPDATE agent_context_evaluations SET state = 'failed', error_code = 'agent_context_evaluation_interrupted', finished_at = now()
@@ -57,8 +58,10 @@ func (b *PostgresBackend) ClaimAgentContextEvaluation(ctx context.Context) (Agen
 		   AND log.status BETWEEN 200 AND 299
 		   AND log.caller NOT IN ('replay', 'moderation', 'evaluation', 'semantic_cache', 'sandbox_extract', 'agent_memory', 'agent_scoring')
 		   AND NOT content.request_truncated AND NOT content.response_truncated
-		 ORDER BY turn.created_at DESC, run.id, turn.n DESC
-		 LIMIT $4`, accountID, packageID, job.BaseVersion, api.AgentContextEvaluationTurnsScanned)
+		 ORDER BY run.run_key IN (SELECT unnest(fix.run_keys) FROM agent_context_suggestion_fixes fix
+		                             JOIN agent_context_proposals p ON p.id = fix.proposal_id WHERE p.package_id = $2 AND p.version = $5) DESC,
+		          turn.created_at DESC, run.id, turn.n DESC
+		 LIMIT $4`, accountID, packageID, job.BaseVersion, api.AgentContextEvaluationTurnsScanned, job.CandidateVersion)
 	if err != nil {
 		return AgentContextEvaluationJob{}, false, err
 	}
