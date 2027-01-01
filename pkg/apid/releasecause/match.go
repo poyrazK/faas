@@ -105,7 +105,7 @@ func notServed(file string) bool {
 }
 
 // routeWord is the last fixed part of a route, which usually names its code:
-// "orders" in "GET /v1/orders/{id}".
+// "orders" in "GET /orders/{id}".
 func routeWord(route string) string {
 	if _, after, ok := strings.Cut(route, " "); ok {
 		route = after

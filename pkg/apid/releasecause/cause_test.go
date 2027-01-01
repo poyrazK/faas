@@ -26,7 +26,7 @@ func raised(file string, line int) Error {
 func TestFind(t *testing.T) {
 	orders := githubd.CommitFile{Path: "src/orders.js", Patch: ordersPatch}
 	cart := githubd.CommitFile{Path: "src/cart.js", Patch: ordersPatch}
-	slow := []api.ReleaseCauseFailure{{Kind: api.ReleaseCauseSlowRoute, Route: "GET /v1/orders/{id}"}}
+	slow := []api.ReleaseCauseFailure{{Kind: api.ReleaseCauseSlowRoute, Route: "GET /orders/{id}"}}
 	for name, tc := range map[string]struct {
 		in         Inputs
 		status     string
@@ -107,12 +107,12 @@ func TestNamesRoute(t *testing.T) {
 		route, file string
 		want        bool
 	}{
-		{"GET /v1/orders/{id}", "src/orders.js", true},
-		{"GET /v1/orders/{id}", "app/api/orders/[id]/route.ts", true},
-		{"GET /v1/orders/{id}", "src/OrderController.java", true},
-		{"GET /v1/orders/{id}", "src/reorder.js", false},
-		{"GET /v1/orders/{id}", "docs/orders.md", false},
-		{"GET /v1/orders/{id}", "src/orders.test.js", false},
+		{"GET /orders/{id}", "src/orders.js", true},
+		{"GET /orders/{id}", "app/api/orders/[id]/route.ts", true},
+		{"GET /orders/{id}", "src/OrderController.java", true},
+		{"GET /orders/{id}", "src/reorder.js", false},
+		{"GET /orders/{id}", "docs/orders.md", false},
+		{"GET /orders/{id}", "src/orders.test.js", false},
 		{"GET /gift-cards", "src/giftCards.ts", true},
 		{"GET /", "src/index.js", false},
 		{"GET /__route_other__", "src/route.js", false},
