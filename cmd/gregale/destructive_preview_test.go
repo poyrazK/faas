@@ -51,6 +51,8 @@ func TestDestructivePreviewDryRunsOnlyRead(t *testing.T) {
 				switch r.URL.Path {
 				case "/v1/apps/demo":
 					_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-1", Slug: "demo", Status: "active"})
+				case "/v1/apps/demo/buckets":
+					_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: []api.ObjectBucket{{ID: "bucket-1", Name: "uploads"}}})
 				case "/v1/apps/demo/deployments":
 					before := r.URL.Query().Get("before")
 					if before == "" {
@@ -81,7 +83,7 @@ func TestDestructivePreviewDryRunsOnlyRead(t *testing.T) {
 				t.Fatalf("exit=%d preview=%+v reads=%d writes=%d stderr=%s", code, p, reads.Load(), writes.Load(), errOut)
 			}
 			if command[0] == "apps" {
-				if p.Count != 3 || p.Resources[0].Kind != "app" || !strings.Contains(p.Recovery, "gregale --profile staging apps restore demo") {
+				if p.Count != 4 || p.Resources[0].Kind != "app" || !strings.Contains(out, `"uploads"`) || !strings.Contains(p.Recovery, "gregale --profile staging apps restore demo") {
 					t.Fatalf("app preview=%+v", p)
 				}
 			} else if command[1] == "clear-obsolete" {
@@ -119,6 +121,8 @@ func TestDestructivePreviewMissingConfirmationNeverWrites(t *testing.T) {
 					switch r.URL.Path {
 					case "/v1/apps/demo":
 						_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-1", Slug: "demo"})
+					case "/v1/apps/demo/buckets":
+						_ = json.NewEncoder(w).Encode(api.ObjectBucketList{Items: []api.ObjectBucket{{ID: "bucket-1", Name: "uploads"}}})
 					case "/v1/apps/demo/deployments":
 						_ = json.NewEncoder(w).Encode(api.DeploymentListResponse{Items: []api.DeploymentResponse{}})
 					default:

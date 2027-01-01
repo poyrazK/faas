@@ -231,7 +231,7 @@ func (w *watcher) localChanged(ctx context.Context) bool {
 		return true
 	}
 	w.state.hashes.Begin()
-	now, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: w.state.hashes, Dirs: true,
+	now, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: w.state.hashes, Dirs: true, SkipUnreadable: true,
 		Limits: wsync.ScanLimits{MaxEntries: MaxEntries}})
 	return err != nil || !maps.EqualFunc(now.Tree(), w.state.tree, func(a, b wsync.Entry) bool { return a.Version() == b.Version() })
 }

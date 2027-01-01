@@ -112,3 +112,19 @@ though removing it needs no old value. A rollback now deletes every secret
 the target revision did not hold and lists it in `deleted`;
 `secrets_not_restored` keeps only secrets whose value changed. Validation:
 `TestConfigRollbackRestoresVariablesAndReportsSecrets`.
+
+## Amendment 2 (2026-12-31): a change that stops the app from starting
+
+Prod hunt r168: a value crashed the app at start, so the restart that applied
+it failed and no request was ever served with the new config. The guard kept
+waiting for traffic while the old instance served, and the app answered 503
+once that instance was gone. While no request was served with the new config,
+the guard now also fails the change (`fail_boot`) when the live deployment's
+instances failed to boot at least `ConfigGuardMinFailedBoots` (2) times since
+the change and not once in the baseline hour. Boots of another deployment are
+that release's evidence and are not counted. One failed boot can be a node
+fault, so it never restores. Validation:
+`TestConfigGuardRestoresAChangeThatStopsTheAppStarting`.
+
+Failed boots count only for a deployment that was already live when the guard
+opened. A later release has no baseline, and its own code may be what fails.

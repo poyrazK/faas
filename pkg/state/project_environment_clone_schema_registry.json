@@ -22143,10 +22143,15 @@
       "network_live_lease",
       "network_live_update",
       "network_mode",
+      "network_policy_id",
+      "network_policy_revision",
       "network_revision",
       "node_id",
       "outcome_code",
       "outcome_message",
+      "own_egress_allow",
+      "own_egress_deny",
+      "own_egress_report",
       "pause_disk_only",
       "pause_requested_at",
       "paused_at",
@@ -30669,6 +30674,21 @@
       "kind",
       "observed_at",
       "payload"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_network_policies",
+    "columns": [
+      "account_id",
+      "allow_rules",
+      "created_at",
+      "deny_rules",
+      "enforcement",
+      "id",
+      "name",
+      "revision",
+      "updated_at"
     ],
     "kind": "operational"
   },

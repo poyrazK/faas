@@ -46,6 +46,7 @@ from .volume import Volume
 from .wsync import BulkDelete as SyncBulkDelete
 from .wsync import Conflict as SyncConflict
 from .wsync import Selected as SyncSelected
+from .wsync import Skipped as SyncSkipped
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -110,6 +111,7 @@ __all__ = [
     "SyncPlannedOp",
     "SyncResult",
     "SyncSelected",
+    "SyncSkipped",
     "SyncSide",
     "SyncWatch",
     "CheckpointInfo",

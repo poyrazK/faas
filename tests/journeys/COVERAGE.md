@@ -610,6 +610,12 @@ checks the signature as the docs say; a service that does not exist gives a
 502. Both skip while credential rules are off. Not covered: npm tokens and
 model credentials.
 
+`TestSandboxNetworkPolicy` (ADR-20261230143000, full tier) makes a named
+network policy with the CLI, starts a session on it, checks what the session
+reaches, edits the policy and waits for the running session to lose one host
+and gain another. It also checks that a policy in use cannot be deleted. It
+skips while named network policies are off.
+
 `TestSandboxPreviewAllowlist` (ADR-20261224140700, full tier) serves a page in
 a session, limits its port to every address and gets the page, limits it to an
 address nobody has and gets 404 with the right token, exposes the port again
@@ -727,7 +733,10 @@ signature inside a VM.
 finishes ten known errands on public practice sites (search, tables, forms,
 dialogs, sign-in, a checkout up to the order) and logs the steps and tokens of
 each. It runs only with `GREGALE_E2E_BROWSER_RUN_INTEGRATION`, and fails below
-8 of 10. A run that asks for a person counts as a miss.
+8 of 10. `GREGALE_E2E_BROWSER_RUN_TASKS=hard` runs 20 longer errands instead
+(several pages, lists that load as they scroll, frames, windows, shadow DOM,
+dragging, carts) and fails below 16. A run that asks for a person counts as a
+miss.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`

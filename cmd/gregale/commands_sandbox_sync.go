@@ -480,7 +480,13 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		base, baseDirs = remote, listed.dirs.List()
 	}
 	base = resolveSandboxSyncConflicts(o, base, local, remote)
-	if err := checkSandboxSyncReviewed(o.Only, remote); err != nil {
+	unreadable := scanned.Unreadable()
+	heldFiles := unreadable.Hold(base, local, remote)
+	err = unreadable.Reviewed(o.Only)
+	if err == nil {
+		err = checkSandboxSyncReviewed(o.Only, remote)
+	}
+	if err != nil {
 		return printErr("Could not sync the directory", err)
 	}
 	local, remote, leftOut := o.Only.Narrow(base, local, remote)
@@ -505,7 +511,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		plan = plan.HoldDeletes(held)
 	}
 	report := sandboxSyncReport{HeldDeletes: held, SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
-		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, Skipped: scanned.Skipped, scanned: scanned.Tree()}
+		DryRun: dryRun, InSync: plan.InSync - leftOut.Agreed - heldFiles, LeftOut: leftOut.Paths, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote, Merged: merged.paths(), InheritedFrom: inherited, Skipped: scanned.Skipped, scanned: scanned.Tree()}
 	if rel == "." {
 		report.Remote = "/workspace"
 	} else if o.Volume != nil {
@@ -538,6 +544,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		localAfter, remoteAfter := plan.After(local, remote)
 		dirs = wsync.PlanDirs(baseDirs, base, wsync.DirSide{Dirs: scanned.Dirs, Files: local, After: localAfter},
 			wsync.DirSide{Dirs: listed.dirs, Files: remote, After: remoteAfter}, direction)
+		unreadable.HoldDirs(&dirs, baseDirs)
 	}
 	for _, op := range dirs.PullOps() {
 		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPull, Op: op.Kind, Path: op.Path})

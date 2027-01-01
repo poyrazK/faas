@@ -32,7 +32,8 @@ WITH sampled AS (SELECT clock_timestamp()::timestamptz AS captured_at), position
  )::bigint AS revision
 ), gateways AS (
  SELECT n.name, w.boot_id, w.last_change_id, w.observed_at
- FROM compute_nodes n LEFT JOIN gateway_edge_rule_watermarks w ON w.node_name = n.name
+ FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+ LEFT JOIN gateway_traffic_policy_observations w ON w.node_name = n.name AND w.policy_kind = 'edge_rules' AND w.generation = o.generation AND w.boot_id = o.boot_id
  WHERE n.active AND n.role IN ('compute-only', 'compute-node')
    AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
 )
@@ -62,7 +63,8 @@ WITH sampled AS (SELECT clock_timestamp()::timestamptz AS captured_at), position
  )::bigint AS revision
 ), gateways AS (
  SELECT n.name, w.boot_id, w.last_change_id, w.observed_at
- FROM compute_nodes n LEFT JOIN gateway_edge_rule_watermarks w ON w.node_name = n.name
+ FROM compute_nodes n LEFT JOIN gateway_traffic_runtime_observations o ON o.node_name = n.name
+ LEFT JOIN gateway_traffic_policy_observations w ON w.node_name = n.name AND w.policy_kind = 'edge_rules' AND w.generation = o.generation AND w.boot_id = o.boot_id
  WHERE n.active AND n.role IN ('compute-only', 'compute-node')
    AND n.gateway_target_url IS NOT NULL AND btrim(n.gateway_target_url) <> ''
 )

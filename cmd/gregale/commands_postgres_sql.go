@@ -538,6 +538,8 @@ func postgresSQLError(err error, opts postgresSQLOptions) error {
 			return fmt.Errorf("%w; the statement writes, and this command is read-only unless you pass --write", err)
 		case pgErr.Code == "42601" && !opts.write && strings.Contains(pgErr.Message, "multiple commands"):
 			return fmt.Errorf("%w; read-only mode runs one statement: split them, or pass --write to run a script", err)
+		case pgErr.Code == "42501" && opts.write && (strings.HasPrefix(pgErr.Message, "permission denied for schema") || strings.HasPrefix(pgErr.Message, "permission denied for database") || strings.HasPrefix(pgErr.Message, "must be owner of")):
+			return fmt.Errorf("%w; this binding's role reads and writes rows but does not change the schema: run schema changes from the app's release command with a migration binding (`gregale postgres attach DATABASE APP --access migration`)", err)
 		case pgErr.Code == "57014" && !opts.write:
 			return fmt.Errorf("%w; raise --timeout (now %s) if the query is expected to run longer", err, opts.timeout)
 		}
@@ -545,7 +547,18 @@ func postgresSQLError(err error, opts postgresSQLOptions) error {
 	if errors.Is(err, errPostgresSQLTimeout) {
 		return fmt.Errorf("%w; raise --timeout (now %s) if the script is expected to run longer", err, opts.timeout)
 	}
+	if opts.write && pgErr == nil && postgresConnectionLost(err) {
+		// The driver's own text is only "conn closed" (prod hunt r157).
+		return fmt.Errorf("the database connection closed before the script finished, so some of its statements may have run; check the data before running it again: %w", err)
+	}
 	return err
+}
+
+// postgresConnectionLost reports a connection that ended without an answer
+// from Postgres.
+func postgresConnectionLost(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		strings.Contains(err.Error(), "conn closed") || strings.Contains(err.Error(), "connection reset")
 }
 
 // redactPostgresConnectError keeps pgx connect errors from echoing the
