@@ -66,7 +66,10 @@ func TestRefusalsTellSDKsWhetherToRetry(t *testing.T) {
 		{"budget spent, no Retry-After", ReasonDailyCostLimit, "", false},
 		{"budget held by calls in flight", ReasonDailyCostLimit, held, true},
 		{"rate limited", ReasonRequestsPerMinute, "12", true},
+		{"rate limited for the whole minute", ReasonRequestsPerMinute, "60", true},
 		{"provider cooling down", ReasonProviderCooldown, "30", true},
+		{"provider cooling down for long", ReasonProviderCooldown, "600", false},
+		{"customer spent until midnight", ReasonCustomerDailyCostLimit, "55015", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()

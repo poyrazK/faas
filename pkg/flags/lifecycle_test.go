@@ -2,6 +2,7 @@ package flags
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,6 +95,23 @@ func TestValidateOwnerAndExpiry(t *testing.T) {
 	} {
 		if err := Validate(cfg); err == nil {
 			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// Prod hunt r151: a flag could be given an expiry that had already passed.
+func TestEditMetaRefusesAPastExpiry(t *testing.T) {
+	edit := func(day string) error {
+		cfg := Config{Flags: []Flag{{Key: "f", Enabled: true, Default: false, Seed: "s", Rules: []Rule{}}}}
+		_, err := EditMeta(func(*Config) (string, error) { return "", nil }, "f", nil, &day)(&cfg)
+		return err
+	}
+	if err := edit(time.Now().AddDate(0, 0, -3).Format(time.DateOnly)); err == nil || !strings.Contains(err.Error(), "already past") {
+		t.Fatalf("past expiry: %v", err)
+	}
+	for _, day := range []string{time.Now().Format(time.DateOnly), time.Now().AddDate(0, 1, 0).Format(time.DateOnly), "never"} {
+		if err := edit(day); err != nil {
+			t.Errorf("expiry %s: %v", day, err)
 		}
 	}
 }

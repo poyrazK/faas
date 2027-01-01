@@ -191,6 +191,10 @@ Environment=FAAS_SANDBOX_REPAIR=1
 # ADR-20261027090013 step 8: preview URLs under this domain
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
+{% if faas_sandbox_network_policies | default(false) | bool %}
+# ADR-20261230143000 §4: named network policies for web sandbox sessions.
+Environment=FAAS_SANDBOX_NETWORK_POLICIES=1
+{% endif %}
 {% if faas_sandbox_preview_allowlist | default(false) | bool %}
 # ADR-20261224140700 §6: allowed_ips on sandbox ports.
 Environment=FAAS_SANDBOX_PREVIEW_ALLOWLIST=1
@@ -209,6 +213,9 @@ Environment=FAAS_AGENT_PRESET_DEFAULT_TOOLS={{ faas_agent_preset_default_tools |
 # ADR-20261027090017: agent connections, with outboundd's half in
 # 98-faas-outboundd-agent-tools.conf (faas_agent_connections).
 Environment=FAAS_OUTBOUND_AGENT_CONNECTIONS={{ (faas_environment == 'production' and (faas_agent_connections | default(false) | bool)) | ternary('1', '0') }}
+# ADR-20261231093237: MCP servers on sandbox create, with outboundd's half in
+# 98-faas-outboundd-agent-tools.conf (faas_sandbox_mcp).
+Environment=FAAS_SANDBOX_MCP={{ (faas_environment == 'production' and (faas_sandbox_mcp | default(false) | bool)) | ternary('1', '0') }}
 # ADR-20261227160000: longer runs, and tools that the account's own code answers.
 Environment=FAAS_AGENT_LONG_RUNS={{ '1' if (faas_agent_long_runs | default(false) | bool) else '0' }}
 Environment=FAAS_OUTBOUND_AGENT_CALLER_TOOLS={{ (faas_agent_caller_tools | default(false) | bool) | ternary('1', '0') }}

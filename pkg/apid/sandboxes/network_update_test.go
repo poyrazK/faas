@@ -61,6 +61,12 @@ func (f *fakeStore) UpdateSandboxNetwork(_ context.Context, accountID, id string
 		return 0, "", agentstore.ErrSandboxNetworkRefused
 	}
 	sb.EgressAllow, sb.EgressDeny = c.EgressAllow, c.EgressDeny
+	sb.EgressReportAllow, sb.EgressReportDeny = c.EgressReportAllow, c.EgressReportDeny
+	sb.NetworkPolicy, sb.OwnEgress = "", c.OwnEgress
+	if c.NetworkPolicy != nil {
+		sb.NetworkPolicy = c.NetworkPolicy.Name
+	}
+	f.setPolicyRev(id, c.NetworkPolicy)
 	if c.ReplaceCredentials {
 		sb.Credentials = c.Credentials
 	}

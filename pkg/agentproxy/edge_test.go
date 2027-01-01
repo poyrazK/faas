@@ -216,7 +216,7 @@ func TestEdgeRouteReachesTheRegistryAndASuccessor(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{BaseURL: srv.URL, HTTP: srv.Client(), EdgeAddrs: []netip.Addr{testEdge}}
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}, false); err != nil {
 		t.Fatal(err)
 	}
 	next := NewRegistry(slices22, time.Minute, nil)
@@ -228,7 +228,7 @@ func TestEdgeRouteReachesTheRegistryAndASuccessor(t *testing.T) {
 		}
 	}
 	c.EdgeAddrs = nil
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := reg.Lookup(vm); got.Edge.Source.IsValid() {

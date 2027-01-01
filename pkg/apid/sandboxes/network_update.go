@@ -110,6 +110,9 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 	}
 	out := api.UpdateSandboxNetworkResponse{SandboxID: sb.ID, Revision: rev, Applied: applied,
 		Network: networkView(sb.NetworkMode, a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny), Credentials: sb.Credentials}
+	if a.NetworkPolicy != nil {
+		out.Network.Policy = a.NetworkPolicy.Name
+	}
 	if change.ReplaceCredentials {
 		out.Credentials = a.Credentials
 	}
@@ -189,10 +192,22 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return agentstore.SandboxNetworkChange{}, a, api.ErrValidation("network.egress_proxy cannot change on a running session; start a new one")
 		}
 		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = nil, nil, nil, nil
-		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
+		if n.Policy == "" && sb.NetworkPolicy != "" {
+			// An omitted policy is kept, so a change of the session's own
+			// rules never drops the limit by accident.
+			kept := *n
+			kept.Policy = sb.NetworkPolicy
+			n = &kept
+		}
+		if prob := h.applyEgress(ctx, acct, &a, n, egressFrom{policy: sb.NetworkPolicy, proxied: cur.EgressProxied}); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 		if prob := h.addressRules(acct, a.EgressAllow, a.EgressDeny, cur.EgressProxied); prob != nil {
+			return agentstore.SandboxNetworkChange{}, a, prob
+		}
+	}
+	if body.Network == nil && sb.NetworkPolicy != "" {
+		if prob := h.keepPolicy(ctx, acct, sb, cur, &a); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
 	}
@@ -242,14 +257,35 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 			return change, a, prob
 		}
 	}
-	if body.Network == nil && body.Credentials != nil {
+	// A session on a named policy keeps its own rules apart, so it is known
+	// which rules came from a credential.
+	if body.Network == nil && body.Credentials != nil && a.NetworkPolicy == nil {
 		if prob := staleCredentialHostRules(sb.EgressAllow, sb.Credentials, change.Credentials); prob != nil {
 			return change, a, prob
 		}
 	}
 	change.EgressAllow, change.EgressDeny = a.EgressAllow, a.EgressDeny
 	change.EgressReportAllow, change.EgressReportDeny = a.EgressReportAllow, a.EgressReportDeny
+	change.NetworkPolicy, change.OwnEgress = a.NetworkPolicy, a.OwnEgress
 	return change, a, nil
+}
+
+// keepPolicy computes a session's rules from its named policy again for a
+// change of its credentials alone, without the hosts of the old ones.
+func (h *Handler) keepPolicy(ctx context.Context, acct state.Account, sb agentstore.Sandbox, cur agentstore.SandboxNetworkState,
+	a *agentstore.SandboxAdmission) *api.Problem {
+	p, prob := h.namedPolicy(ctx, acct, sb.NetworkPolicy, sb.NetworkPolicy)
+	if prob != nil {
+		return prob
+	}
+	account, prob := h.egressPolicy(ctx, acct)
+	if prob != nil {
+		return prob
+	}
+	e := effectiveEgress(account, *p, sb.OwnEgress, nil, cur.EgressProxied)
+	a.NetworkPolicy, a.OwnEgress = p, sb.OwnEgress
+	a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = e.allow, e.deny, e.reportAllow, e.reportDeny
+	return nil
 }
 
 // staleCredentialHostRules refuses a credentials-only change when the allow
@@ -331,6 +367,9 @@ func (h *Handler) auditNetwork(ctx context.Context, sb agentstore.Sandbox, rev i
 	fields := map[string]any{"sandbox_id": sb.ID, "revision": rev, "allow": len(c.EgressAllow), "deny": len(c.EgressDeny),
 		"report_allow": len(c.EgressReportAllow), "report_deny": len(c.EgressReportDeny),
 		"credentials_replaced": c.ReplaceCredentials, "by": by}
+	if c.NetworkPolicy != nil {
+		fields["network_policy"], fields["network_policy_revision"] = c.NetworkPolicy.Name, c.NetworkPolicy.Revision
+	}
 	if c.ReplaceCredentials {
 		creds := make([]map[string]any, 0, len(c.Credentials))
 		for _, v := range c.Credentials {

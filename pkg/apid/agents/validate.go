@@ -267,13 +267,13 @@ func validIntegrations(in map[string]string, harness agentstore.Harness) (map[st
 func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
 	_, built := agentimage.Digest(in.Image)
 	switch {
-	case in.Image != "" && (!built || in.Preset != ""):
-		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built, without a preset")
-	case built && len(in.Run) == 0:
-		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build")
+	case in.Image != "" && !built:
+		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built")
+	case built && in.Preset == "" && len(in.Run) == 0:
+		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build unless harness.preset is set")
 	case in.Preset == "" && !built:
 		return agentstore.Harness{}, api.ErrValidation("harness.preset is required")
-	case !built && !isPreset(in.Preset):
+	case in.Preset != "" && !isPreset(in.Preset):
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.preset %q is not one of %s", in.Preset, strings.Join(agentpresets.Names(), ", ")))
 	case len(in.Run) > api.AgentHarnessArgsMax:
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.run has %d entries; at most %d are allowed", len(in.Run), api.AgentHarnessArgsMax))

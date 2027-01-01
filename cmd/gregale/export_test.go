@@ -3807,7 +3807,7 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
 func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, reportOnly, clearRules, creds, clearCreds)
+	return sandboxNetworkRequest("", allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3980,6 +3980,14 @@ func EnsureSandboxHandoffConversation(client *api.Client, record SandboxHandoffR
 func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, record SandboxHandoffRecord) (bool, error) {
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
+}
+
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
 }
 
 // ParseSandboxSSH answers id|editor|folder|command.

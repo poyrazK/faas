@@ -295,8 +295,11 @@ func uploadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTrans
 }
 
 func validateBucketUploadCatalog(catalog api.ObjectBucketList, size int64) error {
-	if !catalog.Enabled || catalog.MaxSinglePutBytes <= 0 || catalog.MaxUploadBytes < catalog.MaxSinglePutBytes || size > catalog.MaxUploadBytes {
-		return errors.New("upload exceeds the enabled service's size limit")
+	if !catalog.Enabled || catalog.MaxSinglePutBytes <= 0 || catalog.MaxUploadBytes < catalog.MaxSinglePutBytes {
+		return errors.New("bucket uploads are not enabled for this account")
+	}
+	if size > catalog.MaxUploadBytes {
+		return fmt.Errorf("the file is %d bytes; the largest upload is %d bytes (%d MiB)", size, catalog.MaxUploadBytes, catalog.MaxUploadBytes>>20)
 	}
 	return nil
 }
@@ -409,6 +412,13 @@ func downloadBucketFile(ctx context.Context, c bucketTransferClient, o bucketTra
 	var result bucketTransferResult
 	if o.parallel != 0 {
 		result, err = downloadBucketParts(ctx, c, o, file)
+		if objectStorageUnsupported(err) {
+			// Parts need the storage service's checksums; nothing was written.
+			if !jsonOutput {
+				PrintWarn(osStderr, "This bucket's storage does not support parallel downloads; downloading in one stream.")
+			}
+			result, err = downloadBucketObject(ctx, c, o, file)
+		}
 	} else {
 		result, err = downloadBucketObject(ctx, c, o, file)
 	}
