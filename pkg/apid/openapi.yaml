@@ -166332,7 +166332,7 @@ components:
     SandboxDesktopRun:
       type: object
       required: [id, sandbox_id, state, goal, integration_id, model, max_steps, steps, usage, created_at, result_url]
-      description: A model's work on a goal in a browser or desktop session. Browser runs have a view.
+      description: A model's work on a goal in a sandbox session.
       properties:
         id: { type: string }
         sandbox_id: { type: string }

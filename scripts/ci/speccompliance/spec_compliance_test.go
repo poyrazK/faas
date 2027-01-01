@@ -2335,6 +2335,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "secretsync_host.go"),     // ADR-20261218082208
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "handlers_redis.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "issue_browser.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "release_notes.go"),           // ADR-20261225190000
 		filepath.Join(root, "pkg/apid/apidserver", "visual_check.go"),            // ADR-20261229210000
@@ -3316,16 +3317,92 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		t.Fatalf("scan DTOs: %v", err)
 	}
 	// Problem.sync_conflicts (ADR-20261218140941) carries the sandbox sync
-	// conflict DTO, which lives beside the other sandbox types rather than
-	// in a scanned file. Check just that struct.
-	sandboxDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "sandboxes.go")})
+	// conflict DTO, which lives beside the other sandbox types.
+	// Sandbox sessions, their runs and managed Redis share files with types of
+	// capabilities that stay out of the spec, so only the documented ones count.
+	var sandboxFiles []string
+	for _, name := range []string{
+		"managed_valkey.go",
+		"managed_valkey_session.go",
+		"sandbox_browser_recipes.go",
+		"sandbox_browser_request_rules.go",
+		"sandbox_browser_runs.go",
+		"sandbox_credential_rules.go",
+		"sandbox_credentials.go",
+		"sandbox_desktop_run_files.go",
+		"sandbox_desktop_runs.go",
+		"sandbox_device.go",
+		"sandbox_locale.go",
+		"sandbox_volumes.go",
+		"sandboxes.go",
+	} {
+		sandboxFiles = append(sandboxFiles, filepath.Join(root, "pkg", "api", name))
+	}
+	sandboxDTOs, err := scanDTOs(sandboxFiles)
 	if err != nil {
 		t.Fatalf("scan sandbox DTOs: %v", err)
 	}
-	if sandboxDTOs["SandboxSyncConflict"] == nil {
-		t.Fatalf("missing sandbox DTO SandboxSyncConflict")
+	for _, name := range []string{
+		"SandboxSyncConflict",
+		"BindRedisCacheRequest",
+		"CreateRedisCacheRequest",
+		"CreateRedisSessionRequest",
+		"CreateSandboxRequest",
+		"CreateSandboxesRequest",
+		"CreateSandboxesResponse",
+		"ExposeSandboxPortRequest",
+		"ForkSandboxRequest",
+		"ForkSandboxResponse",
+		"ListRedisCachesResponse",
+		"PauseSandboxRequest",
+		"RedisCache",
+		"RedisCacheBinding",
+		"RedisCacheBindingInfo",
+		"RedisCacheChange",
+		"RedisCacheUnbinding",
+		"RedisCacheUsage",
+		"RedisSessionResponse",
+		"ResumeSandboxRequest",
+		"Sandbox",
+		"SandboxBrowserProfileRef",
+		"SandboxBrowserRequestRule",
+		"SandboxBrowserRunRecipe",
+		"SandboxBrowserRunRequest",
+		"SandboxCredential",
+		"SandboxCredentialRule",
+		"SandboxCredentialSecret",
+		"SandboxCredentialView",
+		"SandboxDesktopOneCallRunRequest",
+		"SandboxDesktopRun",
+		"SandboxDesktopRunAction",
+		"SandboxDesktopRunError",
+		"SandboxDesktopRunFile",
+		"SandboxDesktopRunHelp",
+		"SandboxDesktopRunList",
+		"SandboxDesktopRunRequest",
+		"SandboxDesktopRunStep",
+		"SandboxDesktopRunUsage",
+		"SandboxEgressPolicy",
+		"SandboxGeolocation",
+		"SandboxList",
+		"SandboxNetwork",
+		"SandboxOutcome",
+		"SandboxPort",
+		"SandboxPortList",
+		"SandboxRegistryCredentials",
+		"SandboxRunList",
+		"SandboxUsage",
+		"SandboxUsageCharge",
+		"SandboxUsageEstimate",
+		"SandboxViewport",
+		"UpdateRedisCacheRequest",
+		"UpdateSandboxRequest",
+	} {
+		if sandboxDTOs[name] == nil {
+			t.Fatalf("missing sandbox DTO %s", name)
+		}
+		dtos[name] = sandboxDTOs[name]
 	}
-	dtos["SandboxSyncConflict"] = sandboxDTOs["SandboxSyncConflict"]
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]

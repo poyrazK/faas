@@ -38204,6 +38204,962 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgents
+      summary: List hosted agents by name.
+      parameters:
+        - {name: after, in: query, description: Return agents after this name., schema: {type: string}}
+        - $ref: '#/components/parameters/PageLimit100'
+      responses:
+        '200':
+          description: Agents without their version settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [workflows]
+      operationId: createHostedAgent
+      summary: Create a hosted agent and its first version.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The agent and its first version.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateHostedAgentRequest'}
+      responses:
+        '201':
+          description: The agent that was created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgent'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgent
+      summary: Read a hosted agent and its latest version.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+      responses:
+        '200':
+          description: The agent with its version settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgent'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [workflows]
+      operationId: deleteHostedAgent
+      summary: Delete a hosted agent.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+      responses:
+        '204':
+          description: The agent was deleted.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/versions:
+    post:
+      tags: [workflows]
+      operationId: createHostedAgentVersion
+      summary: Publish a new version of a hosted agent.
+      description: Agents managed by an app change only when the app deploys.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The complete settings of the version.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HostedAgentVersionSpec'}
+      responses:
+        '201':
+          description: The version that was published.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentVersion'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/versions/{version}:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgentVersion
+      summary: Read one version of a hosted agent.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - {name: version, in: path, required: true, description: The hosted agent version to read., schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: The version and its settings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentVersion'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/runs:
+    post:
+      tags: [workflows]
+      operationId: createHostedAgentRun
+      summary: Start a run of a hosted agent.
+      description: A dedupe key that matches an earlier run returns that run.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: What the run works on.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateHostedAgentRunRequest'}
+      responses:
+        '200':
+          description: The earlier run with this dedupe key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentRun'}
+        '202':
+          description: The queued run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/stats:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgentStats
+      summary: Read how finished runs of a hosted agent went.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - {name: days, in: query, description: How many days to cover., schema: {type: integer, minimum: 1, maximum: 90, default: 7}}
+      responses:
+        '200':
+          description: Success, speed and spend by version, and tool failures.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentStats'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/failures:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentFailures
+      summary: Group failed runs of a hosted agent by cause.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - {name: days, in: query, description: How many days of runs to read., schema: {type: integer, minimum: 1, maximum: 30, default: 7}}
+      responses:
+        '200':
+          description: The groups of failed runs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentRunFailures'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/memories:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentMemories
+      summary: List what a hosted agent remembers.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/HostedAgentMemoryTenant'
+        - {name: state, in: query, description: Only facts in this state., schema: {type: string, enum: [active, pending]}}
+        - {name: after, in: query, description: The next_after of the previous page., schema: {type: string}}
+        - $ref: '#/components/parameters/PageLimit100'
+      responses:
+        '200':
+          description: Facts and the position of the next page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentRunMemoryList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [workflows]
+      operationId: deleteHostedAgentMemories
+      summary: Delete what a hosted agent remembers about a tenant.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/HostedAgentMemoryTenant'
+      responses:
+        '200':
+          description: The number of deleted facts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeletedHostedAgentRunMemories'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agents/{agent}/memories/{memory}:
+    patch:
+      tags: [workflows]
+      operationId: updateHostedAgentMemory
+      summary: Edit or accept a remembered fact.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/HostedAgentMemoryId'
+      requestBody:
+        required: true
+        description: The change to the fact.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangeHostedAgentRunMemoryRequest'}
+      responses:
+        '200':
+          description: The fact after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostedAgentRunMemory'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [workflows]
+      operationId: deleteHostedAgentMemory
+      summary: Delete one remembered fact.
+      parameters:
+        - $ref: '#/components/parameters/HostedAgentName'
+        - $ref: '#/components/parameters/HostedAgentMemoryId'
+      responses:
+        '204':
+          description: The fact was deleted.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes:
+    get:
+      tags: [runs]
+      operationId: listSandboxes
+      summary: List sandbox sessions, newest first.
+      parameters:
+        - {name: state, in: query, description: Only sessions in this state., schema: {type: string, enum: [queued, starting, ready, frozen, pausing, paused, resuming, closed, expired, failed]}}
+        - {name: name, in: query, description: Only the open session with this name. Other filters are ignored., schema: {type: string}}
+        - {name: selector, in: query, description: Only sessions whose labels match this label selector., schema: {type: string}}
+        - {name: before, in: query, description: Return sandbox sessions older than this session ID., schema: {type: string, format: uuid}}
+        - $ref: '#/components/parameters/PageLimit100'
+      responses:
+        '200':
+          description: Sessions without their tokens.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [runs]
+      operationId: createSandbox
+      summary: Start a sandbox session.
+      description: The response holds a session token, so store it safely.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: What the session runs and what it can reach.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSandboxRequest'}
+      responses:
+        '201':
+          description: The queued session with its token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes:batch_create:
+    post:
+      tags: [runs]
+      operationId: createSandboxes
+      summary: Start several identical sandbox sessions.
+      description: The plan limits how many sessions one request can start.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The shared settings and the number of sessions.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSandboxesRequest'}
+      responses:
+        '201':
+          description: The queued sessions with their tokens.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreateSandboxesResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}:
+    get:
+      tags: [runs]
+      operationId: getSandbox
+      summary: Read a sandbox session.
+      description: A live session comes with a new session token.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    patch:
+      tags: [runs]
+      operationId: updateSandbox
+      summary: Change the timeouts, disk or retention of a sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      requestBody:
+        required: true
+        description: The settings to change.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSandboxRequest'}
+      responses:
+        '200':
+          description: The session after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [runs]
+      operationId: closeSandbox
+      summary: Close a sandbox session.
+      description: A running session closes shortly after the response.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      responses:
+        '200':
+          description: The session that is closing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/pause:
+    post:
+      tags: [runs]
+      operationId: pauseSandbox
+      summary: Pause a persistent sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      requestBody:
+        required: false
+        description: What to keep.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PauseSandboxRequest'}
+      responses:
+        '202':
+          description: The session that is pausing.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/resume:
+    post:
+      tags: [runs]
+      operationId: resumeSandbox
+      summary: Resume a paused sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      requestBody:
+        required: false
+        description: Resume options.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResumeSandboxRequest'}
+      responses:
+        '202':
+          description: The session that is resuming.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sandbox'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/fork:
+    post:
+      tags: [runs]
+      operationId: forkSandbox
+      summary: Copy a running or paused sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      requestBody:
+        required: true
+        description: The copies to make.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ForkSandboxRequest'}
+      responses:
+        '202':
+          description: The queued copies.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ForkSandboxResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/usage:
+    get:
+      tags: [runs]
+      operationId: getSandboxUsage
+      summary: Read what a sandbox session used.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      responses:
+        '200':
+          description: Measured use and its charge.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxUsage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/ports:
+    get:
+      tags: [runs]
+      operationId: listSandboxPorts
+      summary: List the exposed ports of a sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      responses:
+        '200':
+          description: Ports without preview tokens.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxPortList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [runs]
+      operationId: exposeSandboxPort
+      summary: Expose a sandbox port at a preview URL.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      requestBody:
+        required: true
+        description: The port and its visibility.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExposeSandboxPortRequest'}
+      responses:
+        '201':
+          description: The exposed port.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxPort'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/ports/{port}:
+    get:
+      tags: [runs]
+      operationId: getSandboxPort
+      summary: Read an exposed sandbox port.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+        - $ref: '#/components/parameters/SandboxPortNumber'
+      responses:
+        '200':
+          description: The port, with a preview token if it is private and the session is live.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxPort'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [runs]
+      operationId: unexposeSandboxPort
+      summary: Stop exposing a sandbox port.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+        - $ref: '#/components/parameters/SandboxPortNumber'
+      responses:
+        '204':
+          description: The port is no longer exposed.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/runs:
+    get:
+      tags: [runs]
+      operationId: listSandboxSessionRuns
+      summary: List the model-driven runs of one sandbox session.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+      responses:
+        '200':
+          description: Runs without their steps.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxDesktopRunList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [runs]
+      operationId: createSandboxSessionRun
+      summary: Give an open sandbox session a goal.
+      description: A session works on one goal at a time.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The goal and the model to use.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SandboxDesktopRunRequest'}
+      responses:
+        '202':
+          description: The queued run in this session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxDesktopRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getSandboxSessionRun
+      summary: Read a model-driven run.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+        - $ref: '#/components/parameters/SandboxRunId'
+        - {name: steps, in: query, description: Set to 1 to include the model turns in trace., schema: {type: string, enum: ['1']}}
+        - {name: wait, in: query, description: Wait up to this many seconds for the run to change., schema: {type: integer, minimum: 0}}
+        - {name: state, in: query, description: With wait, the state you last saw.: null, schema: {type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled]}}
+      responses:
+        '200':
+          description: The run with its answer.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxDesktopRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/sandboxes/{id}/runs/{run_id}/cancel:
+    post:
+      tags: [runs]
+      operationId: cancelSandboxSessionRun
+      summary: Cancel a model-driven run.
+      parameters:
+        - $ref: '#/components/parameters/SandboxId'
+        - $ref: '#/components/parameters/SandboxRunId'
+      responses:
+        '200':
+          description: The cancelled run, or a run that had already ended.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxDesktopRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/desktop-runs:
+    get:
+      tags: [runs]
+      operationId: listDesktopRuns
+      summary: List desktop runs from every sandbox session, newest first.
+      description: Requires access to desktop runs.
+      parameters:
+        - {name: state, in: query, description: Only desktop runs in this state., schema: {type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled]}}
+        - {name: before, in: query, description: The next_before of the previous page of desktop runs., schema: {type: string}}
+        - $ref: '#/components/parameters/PageLimit100'
+      responses:
+        '200':
+          description: The desktop runs and the position of the next page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxRunList'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [runs]
+      operationId: createDesktopRun
+      summary: Open a desktop session and give it a goal.
+      description: The desktop session closes when the run ends.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The goal and the desktop session settings.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SandboxDesktopOneCallRunRequest'}
+      responses:
+        '202':
+          description: The queued desktop run.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SandboxDesktopRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis:
+    get:
+      tags: [storage]
+      operationId: listRedisCaches
+      summary: List Redis caches.
+      responses:
+        '200':
+          description: Caches with their app bindings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListRedisCachesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    post:
+      tags: [storage]
+      operationId: createRedisCache
+      summary: Create a Redis cache.
+      description: Requires a verified email address.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The cache to create.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRedisCacheRequest'}
+      responses:
+        '201':
+          description: The cache that was created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCache'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}:
+    get:
+      tags: [storage]
+      operationId: getRedisCache
+      summary: Read a Redis cache.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+      responses:
+        '200':
+          description: The cache, its bindings and its latest usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCache'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    patch:
+      tags: [storage]
+      operationId: updateRedisCache
+      summary: Resize a Redis cache or change its settings.
+      description: Gregale copies the data before the new cache serves.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The cache settings to change.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateRedisCacheRequest'}
+      responses:
+        '200':
+          description: The change needed no new deployment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheChange'}
+        '202':
+          description: The deployment that applies the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheChange'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [storage]
+      operationId: deleteRedisCache
+      summary: Delete a Redis cache and its data.
+      description: Remove its bindings first.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+      responses:
+        '204':
+          description: The cache was deleted.
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/upgrade:
+    post:
+      tags: [storage]
+      operationId: upgradeRedisCache
+      summary: Move a Redis cache to the current engine version.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The cache is already up to date.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheChange'}
+        '202':
+          description: The deployment that upgrades the cache.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheChange'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/restart:
+    post:
+      tags: [storage]
+      operationId: restartRedisCache
+      summary: Restart a Redis cache.
+      description: A restart deletes every key.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: No running instance needed a restart.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRestartNotRunningResponse'}
+        '202':
+          description: The restart that was requested.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRestartResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/bindings:
+    post:
+      tags: [storage]
+      operationId: bindRedisCache
+      summary: Let an app use a Redis cache.
+      description: Requires secrets write scope and a verified email address. Sets the cache URL in the app environment.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+      requestBody:
+        required: true
+        description: The app to connect.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BindRedisCacheRequest'}
+      responses:
+        '200':
+          description: The app connection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheBinding'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/bindings/{app}:
+    delete:
+      tags: [storage]
+      operationId: unbindRedisCache
+      summary: Remove an app from a Redis cache.
+      description: Requires secrets write scope. The environment variable stays unless unset_env is true.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+        - {name: app, in: path, required: true, description: The app slug., schema: {type: string}}
+        - {name: unset_env, in: query, description: Also remove the variable that holds the cache URL., schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: The app connection that was removed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisCacheUnbinding'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/sessions:
+    post:
+      tags: [storage]
+      operationId: createRedisSession
+      summary: Open an interactive connection to a Redis cache.
+      description: Requires deployment read scope. A session that can write also needs deploy write scope.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+      requestBody:
+        required: true
+        description: How to connect.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRedisSessionRequest'}
+      responses:
+        '202':
+          description: The session and its one-time credential.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RedisSessionResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/redis/{name}/sessions/{id}:
+    delete:
+      tags: [storage]
+      operationId: cancelRedisSession
+      summary: End an interactive connection to a Redis cache.
+      description: Requires deployment read scope.
+      parameters:
+        - $ref: '#/components/parameters/RedisCacheName'
+        - {name: id, in: path, required: true, description: The session task ID., schema: {type: string, format: uuid}}
+        - {name: app, in: query, required: true, description: The app that carries the session., schema: {type: string}}
+      responses:
+        '200':
+          description: The task that was ended.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTaskResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/agent-connections:
     get:
       tags: [keys]
@@ -53088,6 +54044,52 @@ components:
         type: string
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
   parameters:
+    PageLimit100:
+      name: limit
+      in: query
+      description: Items to return in one page.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    HostedAgentName:
+      name: agent
+      in: path
+      required: true
+      description: The hosted agent name.
+      schema: {type: string}
+    HostedAgentMemoryTenant:
+      name: tenant
+      in: query
+      description: A platform tenant ID, or account for runs without a tenant.
+      schema: {type: string}
+    HostedAgentMemoryId:
+      name: memory
+      in: path
+      required: true
+      description: The fact ID.
+      schema: {type: string, format: uuid}
+    SandboxId:
+      name: id
+      in: path
+      required: true
+      description: The sandbox session ID.
+      schema: {type: string, format: uuid}
+    SandboxPortNumber:
+      name: port
+      in: path
+      required: true
+      description: The port number.
+      schema: {type: integer, minimum: 1, maximum: 65535}
+    SandboxRunId:
+      name: run_id
+      in: path
+      required: true
+      description: The run ID.
+      schema: {type: string, format: uuid}
+    RedisCacheName:
+      name: name
+      in: path
+      required: true
+      description: The cache name.
+      schema: {type: string}
     PromotionPostgresWriterEvidence:
       name: postgres_writer_evidence
       in: query
@@ -81327,6 +82329,19 @@ components:
       properties:
         input_id: {type: string, minLength: 1, maxLength: 128}
         input_ref: {type: string, minLength: 1, maxLength: 2048}
+    ImageRunRegistryAuth:
+      description: "Credential for a private image's registry. The API stores it sealed on the image's runner job for that registry host, exactly as PUT /v1/jobs/{name}/registry-credentials does, and never returns it. Every run that supplies it refreshes it."
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          description: "Registry account or robot name for the image's registry."
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          description: "Registry password or access token; prefer a short-lived read-only token."
     JobResponse:
       description: "Wire projection of state.Job."
       type: object
@@ -89513,6 +90528,1194 @@ components:
         projects: {type: array, items: {type: string}, description: "Slugs of the projects the agent is limited to; absent when it reaches every project."}
         approvals: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action the agent must have a person approve, including its organization's floor."}
       example: {id: "3f2c9a7e-1b4d-4c8e-9f0a-6d5e4c3b2a19", kind: hosted_mcp, client_name: Claude, client_site: claude.ai, label: mcp-login, prefix: "fp_live_ab12cd34", scopes: ["apps:read"], created_at: "2026-10-30T11:25:00Z", last_used_at: "2026-10-30T12:05:00Z", expires_at: "2026-11-06T12:05:00Z"}
+    HostedAgentOutcome:
+      description: How a finished hosted run ended.
+      type: object
+      required: [code]
+      properties:
+        code: {type: string}
+        message: {type: string}
+    HostedAgentRun:
+      description: A run of a hosted agent.
+      type: object
+      required: [id, agent, agent_id, agent_version, trigger, state, timeout_sec, attempt, queued_at]
+      properties:
+        id: {type: string, format: uuid}
+        agent: {type: string}
+        agent_id: {type: string, format: uuid}
+        agent_version: {type: integer}
+        trigger: {type: string}
+        tenant: {type: string, format: uuid}
+        dedupe_key: {type: string}
+        checkout:
+          type: object
+          required: [repository, commit]
+          properties:
+            repository: {type: string}
+            commit: {type: string}
+            installation_id: {type: integer, format: int64}
+        github:
+          type: object
+          required: [repository, number]
+          properties:
+            repository: {type: string}
+            number: {type: integer, format: int64}
+            installation_id: {type: integer, format: int64}
+        context:
+          type: string
+          description: The agent context whose drives the run's VM gets, as name or name@version.
+        state: {type: string, enum: [queued, starting, running, verifying, delivering, succeeded, failed, cancelled, timed_out, out_of_memory], description: "`verifying`: the agent finished, and Gregale waits for its outcome checks."}
+        ram_mb: {type: integer}
+        timeout_sec: {type: integer}
+        attempt: {type: integer}
+        queued_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        running_at: {type: string, format: date-time}
+        cancel_requested_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        outcome: {$ref: '#/components/schemas/HostedAgentOutcome'}
+        no_result: {type: boolean, description: "The run succeeded but wrote no `result.json` and no output file. Absent otherwise, and for a conversation's runs, which answer with a reply."}
+        usage: {$ref: '#/components/schemas/HostedAgentRunUsage'}
+        caller:
+          type: object
+          description: "The W3C trace context (`traceparent`) of the request that started the run, when it carried one."
+          required: [trace_id, span_id]
+          properties:
+            trace_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+            span_id: {type: string, pattern: '^[a-f0-9]{16}$'}
+        continued_from: {type: string, format: uuid, description: "The finished run this run continues."}
+        workspace: {$ref: '#/components/schemas/HostedAgentRunWorkspace'}
+        outcome_check_status: {type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled], description: "What the run's required outcome checks say together. Absent when its agent version declares none, so its success says only that the agent finished."}
+        outcome_checks:
+          type: array
+          items: {$ref: '#/components/schemas/HostedAgentRunOutcomeCheck'}
+          description: The run's outcome checks. Only reading one run returns them.
+        fanout: {$ref: '#/components/schemas/HostedAgentRunFanout'}
+        fanout_member:
+          type: object
+          description: "Set on a run that another run started as part of its fan-out."
+          required: [run_id, role]
+          properties:
+            run_id: {type: string, format: uuid}
+            role: {type: string, enum: [candidate, test, judge]}
+        continued_from_step: {type: integer, minimum: 0, description: "The step of `continued_from` this run went back to. Absent when it continues from that run's end."}
+        tool_calls_after_step: {type: integer, format: int64, description: "Tool calls the earlier run finished after `continued_from_step`, which going back did not undo. Absent when that run's timeline cannot tell."}
+        checkpoints: {$ref: '#/components/schemas/HostedAgentRunCheckpoints'}
+        input_untrusted: {type: boolean, description: True when the run started with text an outsider may have written. Only reading one run sets it.}
+    HostedAgentList:
+      type: object
+      required: [items]
+      description: A page of hosted agents by name. Pass next_after as after to read the next page.
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HostedAgent'}}
+        next_after: {type: string}
+    CreateHostedAgentRequest:
+      type: object
+      required: [name, harness]
+      description: A hosted agent's name and the settings of its first version.
+      properties:
+        name: {type: string}
+        description: {type: string}
+        harness: {$ref: '#/components/schemas/HostedAgentHarness'}
+        prompt_template: {type: string}
+        ram_mb: {type: integer}
+        timeout_sec: {type: integer}
+        integrations: {type: object, additionalProperties: {type: string}}
+        ai_budget_millicents: {type: integer, format: int64}
+        deliveries: {type: array, items: {$ref: '#/components/schemas/HostedAgentDelivery'}}
+        pause_during_model_calls: {type: boolean}
+        capability_policy: {$ref: '#/components/schemas/HostedAgentCapabilityPolicy'}
+        record_content: {type: boolean}
+        keep_workspace: {type: boolean}
+        loop_limit: {type: integer}
+        fanout: {$ref: '#/components/schemas/HostedAgentFanout'}
+        memory: {$ref: '#/components/schemas/HostedAgentMemory'}
+        scoring: {$ref: '#/components/schemas/HostedAgentScoring'}
+        checkpoints: {type: boolean}
+        result_schema: {}
+    HostedAgentVersionSpec:
+      type: object
+      required: [harness]
+      description: What a version runs, its model integrations, limits, deliveries and tool policy.
+      properties:
+        harness: {$ref: '#/components/schemas/HostedAgentHarness'}
+        prompt_template: {type: string}
+        ram_mb: {type: integer}
+        timeout_sec: {type: integer}
+        integrations: {type: object, additionalProperties: {type: string}}
+        ai_budget_millicents: {type: integer, format: int64}
+        deliveries: {type: array, items: {$ref: '#/components/schemas/HostedAgentDelivery'}}
+        pause_during_model_calls: {type: boolean}
+        capability_policy: {$ref: '#/components/schemas/HostedAgentCapabilityPolicy'}
+        record_content: {type: boolean}
+        keep_workspace: {type: boolean}
+        loop_limit: {type: integer}
+        fanout: {$ref: '#/components/schemas/HostedAgentFanout'}
+        memory: {$ref: '#/components/schemas/HostedAgentMemory'}
+        scoring: {$ref: '#/components/schemas/HostedAgentScoring'}
+        checkpoints: {type: boolean}
+        result_schema: {}
+    HostedAgent:
+      type: object
+      required: [id, name, latest_version, created_at, updated_at]
+      description: A hosted agent. Single reads include its latest version.
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        latest_version: {type: integer}
+        version: {$ref: '#/components/schemas/HostedAgentVersion'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        app_id: {type: string}
+    HostedAgentVersion:
+      type: object
+      required: [version, harness, prompt_template, created_at]
+      description: One immutable version of a hosted agent.
+      properties:
+        version: {type: integer}
+        harness: {$ref: '#/components/schemas/HostedAgentHarness'}
+        prompt_template: {type: string}
+        ram_mb: {type: integer}
+        timeout_sec: {type: integer}
+        integrations: {type: object, additionalProperties: {type: string}}
+        ai_budget_millicents: {type: integer, format: int64}
+        deliveries: {type: array, items: {$ref: '#/components/schemas/HostedAgentDelivery'}}
+        pause_during_model_calls: {type: boolean}
+        capability_policy: {$ref: '#/components/schemas/HostedAgentCapabilityPolicy'}
+        record_content: {type: boolean}
+        keep_workspace: {type: boolean}
+        loop_limit: {type: integer}
+        fanout: {$ref: '#/components/schemas/HostedAgentFanout'}
+        memory: {$ref: '#/components/schemas/HostedAgentMemory'}
+        scoring: {$ref: '#/components/schemas/HostedAgentScoring'}
+        checkpoints: {type: boolean}
+        result_schema: {}
+        created_at: {type: string, format: date-time}
+    CreateHostedAgentRunRequest:
+      type: object
+      description: The input of a run. Without a version, the run uses the latest one.
+      properties:
+        tenant: {type: string}
+        version: {type: integer}
+        prompt: {type: string}
+        inputs: {}
+        dedupe_key: {type: string}
+        checkout: {$ref: '#/components/schemas/HostedAgentCheckout'}
+        context: {type: string}
+        github: {$ref: '#/components/schemas/HostedAgentGitHubTarget'}
+        input_untrusted: {type: boolean}
+        continue_from: {type: string}
+        fanout: {$ref: '#/components/schemas/HostedAgentFanout'}
+        from_step: {type: integer}
+        ai_budget_millicents: {type: integer, format: int64}
+    HostedAgentStats:
+      type: object
+      required: [agent, since, runs, versions, tool_runs, tools]
+      description: How a hosted agent's finished runs went since a time, by version and by tool.
+      properties:
+        agent: {type: string}
+        since: {type: string, format: date-time}
+        runs: {type: integer}
+        versions: {type: array, items: {$ref: '#/components/schemas/HostedAgentVersionStats'}}
+        tool_runs: {type: integer}
+        tools: {type: array, items: {$ref: '#/components/schemas/HostedAgentToolStats'}}
+        scores: {type: array, items: {$ref: '#/components/schemas/HostedAgentScoreStats'}}
+        presets: {type: array, items: {$ref: '#/components/schemas/HostedAgentPresetStats'}}
+    HostedAgentRunFailures:
+      type: object
+      required: [agent, days, finished_runs, failed_runs, grouped_runs, groups]
+      description: A hosted agent's failed runs of recent days, grouped by how they failed.
+      properties:
+        agent: {type: string}
+        days: {type: integer}
+        finished_runs: {type: integer, format: int64}
+        failed_runs: {type: integer, format: int64}
+        grouped_runs: {type: integer, format: int64}
+        groups: {type: array, items: {$ref: '#/components/schemas/HostedAgentRunFailureGroup'}}
+    HostedAgentRunMemoryList:
+      type: object
+      required: [items]
+      description: A page of facts a hosted agent remembers, newest first.
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HostedAgentRunMemory'}}
+        next_after: {type: string}
+    HostedAgentRunMemory:
+      type: object
+      required: [id, text, state, run_id, created_at, confirmed_at, expires_at]
+      description: One fact a hosted agent keeps between runs.
+      properties:
+        id: {type: string}
+        tenant_id: {type: string}
+        text: {type: string}
+        state: {type: string, enum: [active, pending]}
+        run_id: {type: string}
+        replaces: {type: string}
+        decided_by: {type: string}
+        created_at: {type: string, format: date-time}
+        confirmed_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+    ChangeHostedAgentRunMemoryRequest:
+      type: object
+      description: A new text for a remembered fact, a state of active to accept a pending one, or both.
+      properties:
+        text: {type: string}
+        state: {type: string}
+    DeletedHostedAgentRunMemories:
+      type: object
+      required: [deleted]
+      description: How many remembered facts were deleted.
+      properties:
+        deleted: {type: integer, format: int64}
+    CreateSandboxRequest:
+      type: object
+      description: The settings of a new sandbox session. Name one of preset, image or template. Omitted settings use the plan's defaults.
+      properties:
+        preset: {type: string}
+        name: {type: string}
+        get_or_create: {type: boolean}
+        kind: {type: string}
+        ram_mb: {type: integer}
+        tenant: {type: string}
+        cli_app: {type: string}
+        identity: {type: string}
+        network: {$ref: '#/components/schemas/SandboxNetwork'}
+        idle_timeout_s: {type: integer}
+        lifetime_s: {type: integer}
+        paused_retention_s: {type: integer, format: int64}
+        labels: {type: object, additionalProperties: {type: string}}
+        snapshot_id: {type: string}
+        ports: {type: array, items: {$ref: '#/components/schemas/ExposeSandboxPortRequest'}}
+        image: {type: string}
+        template: {type: string}
+        browser: {type: boolean}
+        resolution: {type: string}
+        browser_profile: {$ref: '#/components/schemas/SandboxBrowserProfileRef'}
+        desktop_profile: {$ref: '#/components/schemas/SandboxBrowserProfileRef'}
+        record: {type: boolean}
+        max_actions: {type: integer}
+        locale: {type: string}
+        timezone: {type: string}
+        geolocation: {$ref: '#/components/schemas/SandboxGeolocation'}
+        device: {type: string}
+        viewport: {$ref: '#/components/schemas/SandboxViewport'}
+        user_agent: {type: string}
+        capture_bodies: {type: boolean}
+        allow_payment_frames: {type: boolean}
+        signed_requests: {type: boolean}
+        dialogs: {type: string}
+        request_rules: {type: array, items: {$ref: '#/components/schemas/SandboxBrowserRequestRule'}}
+        block_resource_types: {type: array, items: {type: string}}
+        pull: {type: string}
+        registry_auth: {$ref: '#/components/schemas/ImageRunRegistryAuth'}
+        vcpu: {type: integer}
+        volume_gb: {type: integer}
+        credentials: {type: array, items: {$ref: '#/components/schemas/SandboxCredential'}}
+        docker: {type: boolean}
+        registry_credentials: {$ref: '#/components/schemas/SandboxRegistryCredentials'}
+    CreateSandboxesRequest:
+      type: object
+      required: [count]
+      description: The settings of several identical sandbox sessions, and how many to start.
+      properties:
+        preset: {type: string}
+        name: {type: string}
+        get_or_create: {type: boolean}
+        kind: {type: string}
+        ram_mb: {type: integer}
+        tenant: {type: string}
+        cli_app: {type: string}
+        identity: {type: string}
+        network: {$ref: '#/components/schemas/SandboxNetwork'}
+        idle_timeout_s: {type: integer}
+        lifetime_s: {type: integer}
+        paused_retention_s: {type: integer, format: int64}
+        labels: {type: object, additionalProperties: {type: string}}
+        snapshot_id: {type: string}
+        ports: {type: array, items: {$ref: '#/components/schemas/ExposeSandboxPortRequest'}}
+        image: {type: string}
+        template: {type: string}
+        browser: {type: boolean}
+        resolution: {type: string}
+        browser_profile: {$ref: '#/components/schemas/SandboxBrowserProfileRef'}
+        desktop_profile: {$ref: '#/components/schemas/SandboxBrowserProfileRef'}
+        record: {type: boolean}
+        max_actions: {type: integer}
+        locale: {type: string}
+        timezone: {type: string}
+        geolocation: {$ref: '#/components/schemas/SandboxGeolocation'}
+        device: {type: string}
+        viewport: {$ref: '#/components/schemas/SandboxViewport'}
+        user_agent: {type: string}
+        capture_bodies: {type: boolean}
+        allow_payment_frames: {type: boolean}
+        signed_requests: {type: boolean}
+        dialogs: {type: string}
+        request_rules: {type: array, items: {$ref: '#/components/schemas/SandboxBrowserRequestRule'}}
+        block_resource_types: {type: array, items: {type: string}}
+        pull: {type: string}
+        registry_auth: {$ref: '#/components/schemas/ImageRunRegistryAuth'}
+        vcpu: {type: integer}
+        volume_gb: {type: integer}
+        credentials: {type: array, items: {$ref: '#/components/schemas/SandboxCredential'}}
+        docker: {type: boolean}
+        registry_credentials: {$ref: '#/components/schemas/SandboxRegistryCredentials'}
+        count: {type: integer}
+    CreateSandboxesResponse:
+      type: object
+      required: [sandboxes]
+      description: The queued sandbox sessions in creation order, each with its session token.
+      properties:
+        sandboxes: {type: array, items: {$ref: '#/components/schemas/Sandbox'}}
+    SandboxList:
+      type: object
+      required: [items]
+      description: A page of sandbox sessions, newest first. A page filtered by labels can be short and still have a next_before.
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Sandbox'}}
+        next_before: {type: string}
+    Sandbox:
+      type: object
+      required: [id, state, kind, preset, ram_mb, network, idle_timeout_s, expires_at, labels, created_at, updated_at]
+      description: A sandbox session. Create requests and single reads of a live session include a short-lived session token.
+      properties:
+        id: {type: string}
+        name: {type: string}
+        reused: {type: boolean}
+        state: {type: string, enum: [queued, starting, ready, frozen, pausing, paused, resuming, closed, expired, failed]}
+        kind: {type: string}
+        preset: {type: string}
+        ram_mb: {type: integer}
+        network: {$ref: '#/components/schemas/SandboxNetwork'}
+        tenant: {type: string}
+        idle_timeout_s: {type: integer}
+        expires_at: {type: string, format: date-time}
+        paused_retention_s: {type: integer, format: int64}
+        labels: {type: object, additionalProperties: {type: string}}
+        outcome: {$ref: '#/components/schemas/SandboxOutcome'}
+        ended_in_error: {type: boolean}
+        close_requested_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        closed_at: {type: string, format: date-time}
+        token: {type: string}
+        token_expires_at: {type: string, format: date-time}
+        identity: {type: string}
+        snapshot_id: {type: string}
+        image: {type: string}
+        template: {type: string}
+        browser: {type: boolean}
+        resolution: {type: string}
+        vcpu: {type: integer}
+        volume_gb: {type: integer}
+        pause_requested_at: {type: string, format: date-time}
+        resume_requested_at: {type: string, format: date-time}
+        paused_at: {type: string, format: date-time}
+        durability: {type: string}
+        pause_mode: {type: string}
+        resumed_cold: {type: boolean}
+        forked_from: {type: string}
+        created_by_key_id: {type: string}
+        stored_bytes: {type: integer, format: int64}
+        locale: {type: string}
+        timezone: {type: string}
+        geolocation: {$ref: '#/components/schemas/SandboxGeolocation'}
+        device: {type: string}
+        viewport: {$ref: '#/components/schemas/SandboxViewport'}
+        user_agent: {type: string}
+        capture_bodies: {type: boolean}
+        allow_payment_frames: {type: boolean}
+        signed_requests: {type: boolean}
+        dialogs: {type: string}
+        request_rules: {type: array, items: {$ref: '#/components/schemas/SandboxBrowserRequestRule'}}
+        block_resource_types: {type: array, items: {type: string}}
+        credentials: {type: array, items: {$ref: '#/components/schemas/SandboxCredentialView'}}
+        docker: {type: boolean}
+        record: {type: boolean}
+        max_actions: {type: integer}
+    UpdateSandboxRequest:
+      type: object
+      description: New timeouts for a live sandbox session, or a new disk size or retention for a persistent one.
+      properties:
+        idle_timeout_s: {type: integer}
+        lifetime_s: {type: integer}
+        volume_gb: {type: integer}
+        paused_retention_s: {type: integer, format: int64}
+    PauseSandboxRequest:
+      type: object
+      description: What a pause keeps. Full keeps memory and files, and filesystem keeps only files.
+      properties:
+        mode: {type: string}
+    ResumeSandboxRequest:
+      type: object
+      description: Options for resuming a paused sandbox session. Send an empty object or no body.
+      properties: {}
+    ForkSandboxRequest:
+      type: object
+      description: The name, number, kind and labels of the copies to make.
+      properties:
+        name: {type: string}
+        count: {type: integer}
+        kind: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+    ForkSandboxResponse:
+      type: object
+      required: [forks]
+      description: The queued copies of a sandbox session, each with its session token.
+      properties:
+        forks: {type: array, items: {$ref: '#/components/schemas/Sandbox'}}
+    SandboxUsage:
+      type: object
+      required: [sandbox_id, measured_seconds, running_seconds, paused_seconds, frozen_seconds, gb_hours, peak_memory_mb, final, charge, estimate]
+      description: A sandbox session's measured use so far, across pauses and resumes, and its charge.
+      properties:
+        sandbox_id: {type: string}
+        measured_seconds: {type: number, format: double}
+        running_seconds: {type: number, format: double}
+        paused_seconds: {type: number, format: double}
+        frozen_seconds: {type: number, format: double}
+        gb_hours: {type: number, format: double}
+        peak_memory_mb: {type: integer, format: int64}
+        final: {type: boolean}
+        updated_at: {type: string, format: date-time}
+        charge: {$ref: '#/components/schemas/SandboxUsageCharge'}
+        estimate: {$ref: '#/components/schemas/SandboxUsageEstimate'}
+    SandboxPortList:
+      type: object
+      required: [items]
+      description: The ports a sandbox session exposes.
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SandboxPort'}}
+    ExposeSandboxPortRequest:
+      type: object
+      required: [port]
+      description: The port to expose and who can reach it.
+      properties:
+        port: {type: integer}
+        visibility: {type: string}
+        tcp: {type: boolean}
+        allowed_ips: {type: array, items: {type: string}}
+        hostname: {type: string}
+    SandboxPort:
+      type: object
+      required: [port, visibility, url, created_at]
+      description: An exposed sandbox port and its preview URL. A single read of a private port includes a short-lived preview token.
+      properties:
+        port: {type: integer}
+        visibility: {type: string}
+        url: {type: string}
+        created_at: {type: string, format: date-time}
+        preview_token: {type: string}
+        preview_token_expires_at: {type: string, format: date-time}
+        tcp_public_port: {type: integer}
+        tcp_address: {type: string}
+        allowed_ips: {type: array, items: {type: string}}
+        hostname: {type: string}
+        custom_urls: {type: array, items: {type: string}}
+    SandboxRunList:
+      type: object
+      required: [runs]
+      description: A page of one kind of model-driven run from every sandbox session, newest first. Runs omit answer, data and schema; read them at result_url. Pass next_before as before to read the next page.
+      properties:
+        runs: {type: array, items: {$ref: '#/components/schemas/SandboxDesktopRun'}}
+        next_before: {type: string}
+    SandboxDesktopRunList:
+      type: object
+      required: [runs]
+      description: The runs of one sandbox session, newest first.
+      properties:
+        runs: {type: array, items: {$ref: '#/components/schemas/SandboxDesktopRun'}}
+    SandboxDesktopRunRequest:
+      type: object
+      required: [integration_id, model]
+      description: A goal for a model to work through in an open sandbox session, and the model integration that pays for it.
+      properties:
+        goal: {type: string}
+        integration_id: {type: string}
+        model: {type: string}
+        schema: {}
+        max_steps: {type: integer}
+        view: {type: string}
+        confirm: {type: string}
+        recipe: {type: string}
+        inputs: {type: object, additionalProperties: {type: string}}
+        skip_answer: {type: boolean}
+    SandboxDesktopOneCallRunRequest:
+      type: object
+      required: [goal, integration_id, model]
+      description: A goal and the desktop session to open for the run.
+      properties:
+        goal: {type: string}
+        integration_id: {type: string}
+        model: {type: string}
+        schema: {}
+        max_steps: {type: integer}
+        view: {type: string}
+        confirm: {type: string}
+        recipe: {type: string}
+        inputs: {type: object, additionalProperties: {type: string}}
+        skip_answer: {type: boolean}
+        resolution: {type: string}
+        desktop_profile: {$ref: '#/components/schemas/SandboxBrowserProfileRef'}
+        network: {$ref: '#/components/schemas/SandboxNetwork'}
+        locale: {type: string}
+        timezone: {type: string}
+        ram_mb: {type: integer}
+        record: {type: boolean}
+        lifetime_s: {type: integer}
+        labels: {type: object, additionalProperties: {type: string}}
+        snapshot_id: {type: string}
+        files: {type: array, items: {type: string}}
+        credentials: {type: array, items: {$ref: '#/components/schemas/SandboxCredential'}}
+    ListRedisCachesResponse:
+      type: object
+      required: [caches, limit]
+      description: The account's caches and how many its plan allows.
+      properties:
+        caches: {type: array, items: {$ref: '#/components/schemas/RedisCache'}}
+        limit: {type: integer}
+    RedisCache:
+      type: object
+      required: [name, app_id, memory_mb, eviction_policy, idle_timeout_s, engine, host, port, status, created_at]
+      description: A managed Redis-compatible cache. Single reads include its latest usage sample.
+      properties:
+        name: {type: string}
+        app_id: {type: string}
+        memory_mb: {type: integer}
+        eviction_policy: {type: string}
+        idle_timeout_s: {type: integer}
+        engine: {type: string}
+        host: {type: string}
+        port: {type: integer}
+        status: {type: string}
+        state: {type: string}
+        created_at: {type: string, format: date-time}
+        bound_apps: {type: array, items: {type: string}}
+        bindings: {type: array, items: {$ref: '#/components/schemas/RedisCacheBindingInfo'}}
+        usage: {$ref: '#/components/schemas/RedisCacheUsage'}
+    CreateRedisCacheRequest:
+      type: object
+      required: [name]
+      description: A cache's name, memory, eviction policy and idle timeout.
+      properties:
+        name: {type: string}
+        memory_mb: {type: integer}
+        eviction_policy: {type: string}
+        idle_timeout_s: {type: integer}
+    UpdateRedisCacheRequest:
+      type: object
+      description: New cache settings. Set evict to allow a resize that drops keys.
+      properties:
+        memory_mb: {type: integer}
+        eviction_policy: {type: string}
+        evict: {type: boolean}
+        idle_timeout_s: {type: integer}
+    RedisCacheChange:
+      type: object
+      required: [cache, deployment_id]
+      description: The cache after a change, and the deployment that applies it.
+      properties:
+        cache: {$ref: '#/components/schemas/RedisCache'}
+        deployment_id: {type: string}
+        up_to_date: {type: boolean}
+    BindRedisCacheRequest:
+      type: object
+      required: [app]
+      description: The app that can use the cache, and the environment variable to set.
+      properties:
+        app: {type: string}
+        env_key: {type: string}
+        replace: {type: boolean}
+        source: {type: string}
+        environment: {type: string}
+    RedisCacheBinding:
+      type: object
+      required: [cache, app, env_key]
+      description: An app's access to a cache and the variable that holds its URL.
+      properties:
+        cache: {type: string}
+        app: {type: string}
+        env_key: {type: string}
+        environment: {type: string}
+    RedisCacheUnbinding:
+      type: object
+      required: [cache, app]
+      description: The access that was removed, and the variable that was unset.
+      properties:
+        cache: {type: string}
+        app: {type: string}
+        env_unset: {type: string}
+    CreateRedisSessionRequest:
+      type: object
+      description: The app to connect through, and whether the session is read-only.
+      properties:
+        app: {type: string}
+        environment: {type: string}
+        read_only: {type: boolean}
+    RedisSessionResponse:
+      type: object
+      required: [cache, app, read_only, address, task]
+      description: An interactive connection to a cache and the one-time credential that attaches to it.
+      properties:
+        cache: {type: string}
+        app: {type: string}
+        environment: {type: string}
+        read_only: {type: boolean}
+        address: {type: string}
+        task: {$ref: '#/components/schemas/AppTaskResponse'}
+    HostedAgentHarness:
+      type: object
+      description: A Gregale harness preset, or an image and the command it runs.
+      properties:
+        preset: {type: string}
+        image: {type: string}
+        run: {type: array, items: {type: string}}
+        models: {type: object, additionalProperties: {type: string}}
+    HostedAgentDelivery:
+      type: object
+      required: [type]
+      description: Where a version sends a field of its result.
+      properties:
+        type: {type: string}
+        field: {type: string}
+        bucket: {type: string}
+        prefix: {type: string}
+    HostedAgentCapabilityPolicy:
+      type: object
+      description: Which tools a version's runs may call, and when a person must approve a call.
+      properties:
+        tools: {type: array, items: {$ref: '#/components/schemas/HostedAgentCapabilityTool'}}
+        budgets: {$ref: '#/components/schemas/HostedAgentCapabilityBudgets'}
+        sensitive: {type: array, items: {type: string}}
+        taint_mode: {type: string}
+        web: {}
+        caller_tools: {type: array, items: {$ref: '#/components/schemas/HostedAgentCallerTool'}}
+        rules: {type: array, items: {$ref: '#/components/schemas/HostedAgentToolRule'}}
+        limits: {type: array, items: {$ref: '#/components/schemas/HostedAgentToolLimit'}}
+        unattended: {type: boolean}
+    HostedAgentFanout:
+      type: object
+      description: Runs the task several times and keeps one result.
+      properties:
+        extend: {type: boolean}
+        count: {type: integer}
+        variants: {type: array, items: {type: string}}
+        checks: {type: array, items: {$ref: '#/components/schemas/HostedAgentTestExpect'}}
+        test: {type: string}
+        pick: {type: string}
+        retry: {type: string}
+        ai_budget_millicents: {type: integer, format: int64}
+        judge: {$ref: '#/components/schemas/HostedAgentFanoutJudge'}
+    HostedAgentMemory:
+      type: object
+      required: [model]
+      description: The model that reads finished runs for facts to keep.
+      properties:
+        provider: {type: string}
+        model: {type: string}
+    HostedAgentScoring:
+      type: object
+      required: [model, criteria, monthly_budget_millicents]
+      description: The model that grades a version's runs, its criteria and its monthly budget.
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        criteria: {type: array, items: {$ref: '#/components/schemas/HostedAgentScoringCriterion'}}
+        sample: {type: integer}
+        monthly_budget_millicents: {type: integer, format: int64}
+    HostedAgentCheckout:
+      type: object
+      required: [repository, commit]
+      description: A repository commit to place in the run at /input/repo, without history or credentials.
+      properties:
+        repository: {type: string}
+        commit: {type: string}
+        installation_id: {type: integer, format: int64}
+    HostedAgentGitHubTarget:
+      type: object
+      required: [repository, number]
+      description: The issue or pull request that receives a run's GitHub deliveries.
+      properties:
+        repository: {type: string}
+        number: {type: integer, format: int64}
+        installation_id: {type: integer, format: int64}
+    HostedAgentVersionStats:
+      type: object
+      required: [version, runs, succeeded, failed, model_spend_millicents, model_calls, p50_ms, p95_ms]
+      description: One version's share of a hosted agent's statistics. Times are in milliseconds and spend is in thousandths of a cent.
+      properties:
+        version: {type: integer}
+        runs: {type: integer}
+        succeeded: {type: integer}
+        failed: {type: integer}
+        model_spend_millicents: {type: integer, format: int64}
+        model_calls: {type: integer, format: int64}
+        p50_ms: {type: integer, format: int64}
+        p95_ms: {type: integer, format: int64}
+        looped: {type: integer}
+    HostedAgentToolStats:
+      type: object
+      required: [name, where, calls, failed]
+      description: How often one tool was called and how often the call failed.
+      properties:
+        name: {type: string}
+        where: {type: string}
+        calls: {type: integer}
+        failed: {type: integer}
+    HostedAgentScoreStats:
+      type: object
+      required: [version, name, runs, average]
+      description: The average of one score over a version's scored runs.
+      properties:
+        version: {type: integer}
+        name: {type: string}
+        runs: {type: integer}
+        average: {type: number, format: double}
+    HostedAgentPresetStats:
+      type: object
+      required: [preset, runs, tries, passed, failed, won, model_spend_millicents, p50_ms]
+      description: How the tries of one harness preset went.
+      properties:
+        preset: {type: string}
+        runs: {type: integer}
+        tries: {type: integer}
+        passed: {type: integer}
+        failed: {type: integer}
+        won: {type: integer}
+        model_spend_millicents: {type: integer, format: int64}
+        p50_ms: {type: integer, format: int64}
+    HostedAgentRunFailureGroup:
+      type: object
+      required: [id, status, state, runs, tenants, first_seen_at, last_seen_at, first_version, last_version, run_ids]
+      description: Failed runs that ended the same way, with the newest run IDs.
+      properties:
+        id: {type: string}
+        status: {type: string}
+        state: {type: string}
+        outcome_code: {type: string}
+        message: {type: string}
+        exit_code: {type: integer}
+        tool: {type: string}
+        tool_status: {type: string}
+        runs: {type: integer, format: int64}
+        tenants: {type: integer, format: int64}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        first_version: {type: integer}
+        last_version: {type: integer}
+        run_ids: {type: array, items: {type: string}}
+    SandboxNetwork:
+      type: object
+      required: [mode]
+      description: What a sandbox session can reach on the internet.
+      properties:
+        mode: {type: string}
+        policy: {type: string}
+        allow: {type: array, items: {type: string}}
+        deny: {type: array, items: {type: string}}
+        enforcement: {type: string}
+        reported: {$ref: '#/components/schemas/SandboxEgressPolicy'}
+        egress_proxy: {type: string}
+        static_egress: {type: string}
+    SandboxBrowserProfileRef:
+      type: object
+      required: [name]
+      description: A saved profile and whether the session can change it.
+      properties:
+        name: {type: string}
+        mode: {type: string}
+        org: {type: string}
+    SandboxGeolocation:
+      type: object
+      required: [latitude, longitude]
+      description: The location web pages see. Accuracy is in metres.
+      properties:
+        latitude: {type: number, format: double}
+        longitude: {type: number, format: double}
+        accuracy: {type: integer}
+    SandboxViewport:
+      type: object
+      required: [width, height]
+      description: The page size in CSS pixels, its scale and whether the device is mobile.
+      properties:
+        width: {type: integer}
+        height: {type: integer}
+        scale: {type: number, format: double}
+        mobile: {type: boolean}
+    SandboxBrowserRequestRule:
+      type: object
+      required: [id, action]
+      description: Blocks, redirects, answers or changes the browser requests it matches.
+      properties:
+        id: {type: string}
+        url: {type: string}
+        resource_types: {type: array, items: {type: string}}
+        methods: {type: array, items: {type: string}}
+        action: {type: string}
+        set_headers: {type: object, additionalProperties: {type: string}}
+        remove_headers: {type: array, items: {type: string}}
+        redirect_url: {type: string}
+        status: {type: integer}
+        headers: {type: object, additionalProperties: {type: string}}
+        body: {type: string}
+        body_base64: {type: string}
+        body_path: {type: string}
+    SandboxCredential:
+      type: object
+      description: A secret a sandbox session can use without seeing it. Supply it with a secret reference or a value.
+      properties:
+        use: {type: string}
+        env: {type: string}
+        name: {type: string}
+        totp: {type: boolean}
+        hosts: {type: array, items: {type: string}}
+        secret: {$ref: '#/components/schemas/SandboxCredentialSecret'}
+        value: {type: string}
+        headers: {type: array, items: {type: string}}
+        query: {type: array, items: {type: string}}
+        allow: {type: array, items: {$ref: '#/components/schemas/SandboxCredentialRule'}}
+        integration: {type: string}
+        url: {type: string}
+    SandboxRegistryCredentials:
+      type: object
+      required: [project, registries]
+      description: A project's stored registry credentials for Docker in the session.
+      properties:
+        project: {type: string}
+        registries: {type: array, items: {type: string}}
+    SandboxOutcome:
+      type: object
+      required: [code]
+      description: Why a sandbox session ended, or why its last resume failed.
+      properties:
+        code: {type: string}
+        message: {type: string}
+    SandboxCredentialView:
+      type: object
+      required: [hosts, source]
+      description: A credential of a sandbox session, without its value.
+      properties:
+        use: {type: string}
+        env: {type: string}
+        name: {type: string}
+        totp: {type: boolean}
+        hosts: {type: array, items: {type: string}}
+        headers: {type: array, items: {type: string}}
+        query: {type: array, items: {type: string}}
+        placeholder: {type: string}
+        allow: {type: array, items: {$ref: '#/components/schemas/SandboxCredentialRule'}}
+        integration: {type: string}
+        url: {type: string}
+        registry: {type: string}
+        source: {type: string}
+    SandboxUsageCharge:
+      type: object
+      required: [amount_millicents, rate_millicents_per_gb_hour, basis, billed]
+      description: What a sandbox session's running time costs this month, in thousandths of a cent.
+      properties:
+        amount_millicents: {type: integer, format: int64}
+        rate_millicents_per_gb_hour: {type: integer, format: int64}
+        basis: {type: string}
+        billed: {type: boolean}
+    SandboxUsageEstimate:
+      type: object
+      required: [amount_millicents, rate_millicents_per_gb_hour, basis, billed]
+      description: Deprecated price estimate of a sandbox session. Use charge instead.
+      properties:
+        amount_millicents: {type: integer, format: int64}
+        rate_millicents_per_gb_hour: {type: integer, format: int64}
+        basis: {type: string}
+        billed: {type: boolean}
+    SandboxDesktopRun:
+      type: object
+      required: [id, sandbox_id, state, goal, integration_id, model, max_steps, steps, usage, created_at, result_url]
+      description: A model's work on a goal in a sandbox session.
+      properties:
+        id: {type: string}
+        sandbox_id: {type: string}
+        state: {type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled]}
+        goal: {type: string}
+        integration_id: {type: string}
+        model: {type: string}
+        view: {type: string}
+        confirm: {type: string}
+        start_url: {type: string}
+        schema: {}
+        max_steps: {type: integer}
+        steps: {type: integer}
+        answer: {type: string}
+        data: {}
+        error: {$ref: '#/components/schemas/SandboxDesktopRunError'}
+        help: {$ref: '#/components/schemas/SandboxDesktopRunHelp'}
+        usage: {$ref: '#/components/schemas/SandboxDesktopRunUsage'}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        result_url: {type: string}
+        existing: {type: boolean}
+        trace: {type: array, items: {$ref: '#/components/schemas/SandboxDesktopRunStep'}}
+        files: {type: array, items: {$ref: '#/components/schemas/SandboxDesktopRunFile'}}
+        files_left_out: {type: integer}
+        files_error: {type: string}
+        files_expire_at: {type: string, format: date-time}
+        recipe: {$ref: '#/components/schemas/SandboxBrowserRunRecipe'}
+    RedisCacheBindingInfo:
+      type: object
+      required: [app, source]
+      description: One app that can use a cache.
+      properties:
+        app: {type: string}
+        env_key: {type: string}
+        source: {type: string}
+        environment: {type: string}
+    RedisCacheUsage:
+      type: object
+      required: [sampled_at, used_memory_bytes, max_memory_bytes, used_memory_pct, keys, evicted_keys, expired_keys, keyspace_hits, keyspace_misses, connected_clients, uptime_seconds]
+      description: Memory, keys and hit counts of a cache. Counters start again when the cache restarts.
+      properties:
+        sampled_at: {type: string, format: date-time}
+        used_memory_bytes: {type: integer, format: int64}
+        max_memory_bytes: {type: integer, format: int64}
+        used_memory_pct: {type: number, format: double}
+        keys: {type: integer, format: int64}
+        evicted_keys: {type: integer, format: int64}
+        expired_keys: {type: integer, format: int64}
+        keyspace_hits: {type: integer, format: int64}
+        keyspace_misses: {type: integer, format: int64}
+        connected_clients: {type: integer}
+        uptime_seconds: {type: integer, format: int64}
+    HostedAgentCapabilityTool:
+      type: object
+      required: [name, mode]
+      description: One tool's mode in a policy.
+      properties:
+        name: {type: string}
+        mode: {type: string}
+        approver: {type: string}
+    HostedAgentCapabilityBudgets:
+      type: object
+      description: Limits on a run's tool calls. Without one, the plan's limit applies.
+      properties:
+        tool_calls: {type: integer}
+    HostedAgentCallerTool:
+      type: object
+      required: [name, description]
+      description: A tool your own code runs when the hosted agent calls it.
+      properties:
+        name: {type: string}
+        description: {type: string}
+        input_schema: {}
+        read_only: {type: boolean}
+        trusted: {type: boolean}
+        mode: {type: string}
+        timeout_sec: {type: integer}
+    HostedAgentToolRule:
+      type: object
+      required: [tool, when, mode]
+      description: Changes the mode of a tool's calls whose arguments meet every condition.
+      properties:
+        tool: {type: string}
+        when: {type: array, items: {$ref: '#/components/schemas/HostedAgentToolCondition'}}
+        mode: {type: string}
+        reason: {type: string}
+    HostedAgentToolLimit:
+      type: object
+      required: [tool]
+      description: Bounds the calls of one tool in a run, or the sum of one of its number arguments.
+      properties:
+        tool: {type: string}
+        calls: {type: integer}
+        sum: {$ref: '#/components/schemas/HostedAgentToolSum'}
+        over: {type: string}
+        reason: {type: string}
+    HostedAgentTestExpect:
+      type: object
+      required: [pointer]
+      description: One check of a run's result. Exactly one of equals, contains and exists is set.
+      properties:
+        pointer: {type: string}
+        equals: {}
+        contains: {type: string}
+        exists: {type: boolean}
+    HostedAgentFanoutJudge:
+      type: object
+      description: The run that compares the candidates of a task tried several times.
+      properties:
+        preset: {type: string}
+        instructions: {type: string}
+    HostedAgentScoringCriterion:
+      type: object
+      required: [name, rubric]
+      description: One question a grader answers about a run, from 0 to 1.
+      properties:
+        name: {type: string}
+        rubric: {type: string}
+    SandboxEgressPolicy:
+      type: object
+      required: [allow, deny]
+      description: The domains a sandbox session can and cannot reach.
+      properties:
+        allow: {type: array, items: {type: string}}
+        deny: {type: array, items: {type: string}}
+    SandboxCredentialSecret:
+      type: object
+      required: [group, key]
+      description: A value in a secret group.
+      properties:
+        group: {type: string}
+        key: {type: string}
+    SandboxCredentialRule:
+      type: object
+      description: One kind of request a credential allows. Every part that is set must match.
+      properties:
+        methods: {type: array, items: {type: string}}
+        paths: {type: array, items: {type: string}}
+        query: {type: object, additionalProperties: {type: string}}
+        headers: {type: object, additionalProperties: {type: string}}
+    SandboxDesktopRunError:
+      type: object
+      required: [code, detail]
+      description: Why a model-driven run failed.
+      properties:
+        code: {type: string}
+        detail: {type: string}
+    SandboxDesktopRunHelp:
+      type: object
+      required: [reason, asked_at, watch]
+      description: What a waiting run needs from a person.
+      properties:
+        reason: {type: string}
+        asked_at: {type: string, format: date-time}
+        watch: {type: string}
+    SandboxDesktopRunUsage:
+      type: object
+      required: [calls, input_tokens, output_tokens, cache_read_tokens]
+      description: The model calls and tokens a run used.
+      properties:
+        calls: {type: integer}
+        input_tokens: {type: integer, format: int64}
+        output_tokens: {type: integer, format: int64}
+        cache_read_tokens: {type: integer, format: int64}
+    SandboxDesktopRunStep:
+      type: object
+      required: [n, actions]
+      description: One model turn of a run.
+      properties:
+        n: {type: integer}
+        note: {type: string}
+        actions: {type: array, items: {$ref: '#/components/schemas/SandboxDesktopRunAction'}}
+        ai_request_id: {type: string}
+    SandboxDesktopRunFile:
+      type: object
+      required: [name, size, sha256, url]
+      description: A file a run left behind.
+      properties:
+        name: {type: string}
+        size: {type: integer, format: int64}
+        sha256: {type: string}
+        url: {type: string}
+    SandboxBrowserRunRecipe:
+      type: object
+      required: [name, revision, steps, state]
+      description: How the repeat of a saved browser run went.
+      properties:
+        name: {type: string}
+        revision: {type: integer}
+        steps: {type: integer}
+        state: {type: string}
+        stopped_at_step: {type: integer}
+        reason: {type: string}
+    HostedAgentToolCondition:
+      type: object
+      required: [argument, op, value]
+      description: Compares one argument of a tool call. Use dots to name a nested argument.
+      properties:
+        argument: {type: string}
+        op: {type: string}
+        value: {}
+    HostedAgentToolSum:
+      type: object
+      required: [argument, max]
+      description: The number argument a tool limit adds up, and its maximum.
+      properties:
+        argument: {type: string}
+        max: {type: number}
+    SandboxDesktopRunAction:
+      type: object
+      required: [member]
+      description: One action of a model turn.
+      properties:
+        member: {type: string}
+        input: {}
+        seq: {type: integer}
+        screenshot_url: {type: string}
+        error: {type: string}
+    HostedAgentRunOutcomeCheck:
+      description: One outcome check of a hosted run, declared in the agent's gregale.yaml.
+      type: object
+      required: [name, state, attempts]
+      properties:
+        name: {type: string}
+        state: {type: string, enum: [pending, passed, failed, unavailable, skipped, cancelled]}
+        advisory: {type: boolean, description: "True when the check is only reported and never changes how the run ends. Absent otherwise."}
+        attempts: {type: integer, description: How often the check was tried.}
+        outcome: {$ref: '#/components/schemas/HostedAgentOutcome'}
+        finished_at: {type: string, format: date-time}
+    HostedAgentRunFanout:
+      description: The candidates of a run that tries its task several times, and which one won.
+      type: object
+      required: [pick, candidates]
+      properties:
+        pick: {type: string, enum: [cheapest, first, escalate, judge]}
+        count: {type: integer, minimum: 2, description: "How many candidates it may run. Under `escalate`, `candidates` lists only those that were started."}
+        ai_budget_millicents: {type: integer, format: int64, description: "Model spend cap for all the runs together."}
+        candidates: {type: array, items: {$ref: '#/components/schemas/HostedAgentRunFanoutCandidate'}}
+        judge_run_id: {type: string, format: uuid}
+        winner_run_id: {type: string, format: uuid}
+        automatic_winner_run_id: {type: string, format: uuid, description: "The winner a person replaced. Absent when nobody did, or when no candidate had passed."}
+        picked_by: {type: string, enum: [only, cheapest, first, judge, person], description: "How the winner was found. `only` means one candidate passed; `person` means it was chosen after the run had ended."}
+        reason: {type: string}
+    HostedAgentRunFanoutCandidate:
+      description: One try of a run's task.
+      type: object
+      required: [run_id, state, model_spend_millicents]
+      properties:
+        run_id: {type: string, format: uuid}
+        preset: {type: string}
+        state: {type: string}
+        verdict: {type: string, enum: [passed, failed, stopped], description: "Absent until the candidate is scored. `stopped` means it had already cost more than a candidate that passed, under `cheapest`."}
+        reason: {type: string}
+        test_run_id: {type: string, format: uuid}
+        model_spend_millicents: {type: integer, format: int64}
+    HostedAgentRunCheckpoints:
+      description: The steps a run can be taken back to with `from_step`. Only reading one run returns it, and only when its agent version sets `checkpoints`.
+      type: object
+      required: [steps]
+      properties:
+        steps: {type: array, items: {type: integer, minimum: 0}, description: "Model calls, numbered from 1; 0 is the run's start."}
+        stopped: {type: string, enum: [max_steps, too_large, timeout, failed], description: "Why the run took no more checkpoints before it ended."}
+        expires_at: {type: string, format: date-time, description: "When the steps are deleted."}
+    HostedAgentRunWorkspace:
+      description: Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`.
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [kept, not_kept, expired]}
+        reason: {type: string, description: "Why the files were not kept, such as `too_large`."}
+        bytes: {type: integer, format: int64, description: "Compressed size of the kept files."}
+        session: {type: boolean, description: "The harness's conversation was kept, so a follow-up run resumes it."}
+        expires_at: {type: string, format: date-time, description: "When the kept files are deleted."}
+    HostedAgentRunUsage:
+      description: What a hosted run has used so far. Only reading one run returns it.
+      type: object
+      required: [model_spend_millicents, model_calls, tool_calls, refused_tool_calls]
+      properties:
+        model_spend_millicents: {type: integer, format: int64}
+        model_budget_millicents: {type: integer, format: int64, description: "The run's model spend cap, once it is running."}
+        model_calls: {type: integer, format: int64}
+        tool_calls: {type: integer}
+        refused_tool_calls: {type: integer}
+        boot_ms: {type: integer}
+        peak_memory_mb: {type: integer, format: int64, description: "Set once the run's VM has stopped."}
     AgentConnectionsResponse:
       description: The agents connected to the account, newest first.
       type: object

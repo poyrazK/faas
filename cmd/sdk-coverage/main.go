@@ -1045,9 +1045,12 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
-	// Runs of every sandbox session, and managed Redis.
+	// Sandbox sessions, the runs of every session, and managed Redis.
 	"GET /v1/browser-runs":                   "ListAccountBrowserRuns",
 	"GET /v1/desktop-runs":                   "ListAccountDesktopRuns",
+	"POST /v1/sandboxes/{id}/fork":           "ForkSandbox",
+	"POST /v1/sandboxes/{id}/pause":          "PauseSandbox",
+	"POST /v1/sandboxes/{id}/resume":         "ResumeSandbox",
 	"GET /v1/redis":                          "ListRedisCaches",
 	"POST /v1/redis":                         "CreateRedisCache",
 	"GET /v1/redis/{name}":                   "GetRedisCache",
