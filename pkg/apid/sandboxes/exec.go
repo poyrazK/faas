@@ -34,12 +34,13 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("exec sessions are unavailable on this control-plane host")
 	}
-	a, prob := h.execAdmission(ctx, acct, open)
+	a, image, prob := h.execAdmission(ctx, acct, open)
 	if prob != nil {
 		return sb, false, prob
 	}
-	if finder, ok := h.Store.(ExecSessionFinder); ok && len(open.Credentials) > 0 {
-		// A retry: its first try sealed the credentials already.
+	if finder, ok := h.Store.(ExecSessionFinder); ok && (len(open.Credentials) > 0 || image != "") {
+		// A retry: its first try sealed the credentials and cached the image
+		// already.
 		found, ok, err := finder.ExecSessionForCall(ctx, acct.ID, call)
 		if err != nil {
 			return sb, false, h.problem(acct, "sandbox.exec.find", err)
@@ -49,6 +50,9 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 		}
 	}
 	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
+		return sb, false, prob
+	}
+	if prob := h.execImage(ctx, acct, image, &a); prob != nil {
 		return sb, false, prob
 	}
 	sb, existing, err := store.CreateExecSession(ctx, a, call)
@@ -76,8 +80,11 @@ func (h *Handler) AdmitRunExecSession(ctx context.Context, acct state.Account, o
 	if len(open.Credentials) > 0 {
 		return sb, false, api.ErrValidation("an agent run's sandbox takes no credentials")
 	}
-	a, prob := h.execAdmission(ctx, acct, open)
+	a, image, prob := h.execAdmission(ctx, acct, open)
 	if prob != nil {
+		return sb, false, prob
+	}
+	if prob := h.execImage(ctx, acct, image, &a); prob != nil {
 		return sb, false, prob
 	}
 	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
@@ -94,8 +101,9 @@ func (h *Handler) AdmitRunExecSession(ctx context.Context, acct state.Account, o
 
 // execAdmission checks an exec session's open against the plan and builds
 // its admission: an ephemeral session that closes after
-// SandboxExecIdleCloseSec without an action and exposes no port.
-func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open agentstore.ExecOpen) (a agentstore.SandboxAdmission, prob *api.Problem) {
+// SandboxExecIdleCloseSec without an action and exposes no port. image is
+// the one the session boots, for execImage after the caller's own checks.
+func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open agentstore.ExecOpen) (a agentstore.SandboxAdmission, image string, prob *api.Problem) {
 	idx := acct.Plan.PlanIndex()
 	idle, lifetime := api.SandboxExecIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
 	for _, l := range []struct {
@@ -104,7 +112,7 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 	}{{"SandboxMaxLifetimeSec", lifetime}, {"SandboxExecIdleCloseSec", idle}, {"SandboxExecActionTimeoutSec", api.SandboxExecActionTimeoutSec[idx]}} {
 		if l.value == 0 {
 			// The plan's own zero is the limit that refuses it.
-			return a, api.ErrAgentLimit(acct.Plan, l.name, 0, 1)
+			return a, "", api.ErrAgentLimit(acct.Plan, l.name, 0, 1)
 		}
 	}
 	if open.LifetimeS != 0 {
@@ -119,9 +127,9 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 	}
 	switch {
 	case set > 1:
-		return a, api.ErrValidation("name one of preset, image or template")
+		return a, "", api.ErrValidation("name one of preset, image or template")
 	case open.Preset == api.SandboxPresetDesktop:
-		return a, api.ErrValidation("the desktop preset is gregale_desktop's; open it there")
+		return a, "", api.ErrValidation("the desktop preset is gregale_desktop's; open it there")
 	case set == 0:
 		open.Preset = agentpresets.Names()[0]
 	}
@@ -140,18 +148,27 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 		// (ADR-20261128180407 amendment 8). A tool call has no request, so
 		// a flag rule on the organization does not match here.
 		if prob := h.platformImage(nil, acct, &body); prob != nil {
-			return a, prob
+			return a, "", prob
 		}
 	}
 	a, prob = h.admission(ctx, acct, body)
-	if prob == nil && open.Preset == api.SandboxPresetUbuntu && body.Image != "" {
-		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image}, &a)
+	if prob == nil && body.Template != "" {
+		prob = h.template(ctx, acct, body.Template, &a)
 	}
 	if prob != nil {
-		return a, prob
+		return a, "", prob
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
 	a.WorkspaceFork = open.WorkspaceFork
-	return a, nil
+	return a, body.Image, nil
+}
+
+// execImage caches the image the session boots, if it names one. It comes
+// last, as in createAdmission: caching one may evict another.
+func (h *Handler) execImage(ctx context.Context, acct state.Account, image string, a *agentstore.SandboxAdmission) *api.Problem {
+	if image == "" {
+		return nil
+	}
+	return h.image(ctx, acct, api.SandboxImageSource{Image: image}, a)
 }
