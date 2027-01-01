@@ -47,7 +47,7 @@ func (s *server) listAnalyticsExportDestinations(w http.ResponseWriter, r *http.
 }
 
 func (s *server) createAnalyticsExportDestination(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	sc, ok := s.analyticsSourceScopeFor(w, r, acct)
+	sc, ok := s.analyticsExportScopeFor(w, r, acct)
 	if !ok {
 		return
 	}

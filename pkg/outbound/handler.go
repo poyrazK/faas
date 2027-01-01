@@ -1187,6 +1187,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			settlement.codeGB = aiPlan.facts.tools.codeGB
 			settlement.requestModel = aiPlan.facts.model
 			settlement.outlivesCaller = aiPlan.facts.background || aiPlan.bodyUnread
+			settlement.choices = aiPlan.facts.choiceCount()
 		}
 		return settlement
 	}

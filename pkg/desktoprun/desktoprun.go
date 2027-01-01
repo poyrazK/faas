@@ -180,9 +180,9 @@ func (in Input) goalMessage() string {
 	}
 	goal += inputFilesNote(in.InputFiles)
 	if len(schema) == 0 {
-		return "Goal:\n" + goal + "\n\nWhen you are done, answer in plain text with what you did and what you found."
+		return "Goal:\n" + goal + "\n\n" + goalLinePrompt + " After that line, write in plain text what you did and what you found."
 	}
-	return "Goal:\n" + goal + "\n\nWhen you are done, answer with only a JSON value that matches this JSON Schema, with no other text:\n" +
+	return "Goal:\n" + goal + "\n\n" + goalLinePrompt + " After that line, write only a JSON value that matches this JSON Schema, with no other text:\n" +
 		string(schema)
 }
 
@@ -294,7 +294,7 @@ func Request(in Input) ([]byte, error) {
 	if in.Retry != nil {
 		messages = append(messages, message{Role: "assistant", Content: in.Retry.Content},
 			message{Role: "user", Content: []any{textBlock{Type: "text",
-				Text: "Your answer does not match the schema (" + in.Retry.Problem + "). Answer again with only the JSON value."}}})
+				Text: "Your answer does not match the schema (" + in.Retry.Problem + "). " + retryPrompt}}})
 	}
 	body := map[string]any{
 		"model":         in.Model,

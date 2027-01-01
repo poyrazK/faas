@@ -34,12 +34,12 @@ func (sc analyticsSourceScope) flagScope() state.FeatureFlagScope {
 }
 
 // analyticsSourceScopeFor is insightsScope plus the plan check: event
-// sources and exports need a plan that keeps analytics.
+// sources need a plan that keeps analytics.
 func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
 	// The plan refusal comes before insightsScope's platform flag: after the
 	// beta flip product_analytics is off for Free by its plan rule, and Free
 	// must get 402 plan_feature_gated (ADR-20261210122852 §2).
-	if !analyticsPlanAllows(w, acct) {
+	if !s.analyticsPlanAllows(w, acct) {
 		return analyticsSourceScope{}, false
 	}
 	sc, ok := s.insightsScope(w, r, acct)
@@ -52,6 +52,16 @@ func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request,
 		return analyticsSourceScope{}, false
 	}
 	return analyticsSourceScope{insightsScope: sc, sources: sources}, true
+}
+
+// analyticsExportScopeFor is analyticsSourceScopeFor for exports, which Free
+// does not have (ADR-20261210122852 am. 5); an account that
+// downgraded can still list and delete its destinations.
+func (s *server) analyticsExportScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
+	if !s.advancedAnalyticsAllows(w, acct) {
+		return analyticsSourceScope{}, false
+	}
+	return s.analyticsSourceScopeFor(w, r, acct)
 }
 
 func analyticsIngestKeyResponse(k state.AnalyticsIngestKey) api.AnalyticsIngestKey {
@@ -284,7 +294,7 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if key.Kind == state.AnalyticsIngestKeyBrowser {
 		source = state.AnalyticsSourceBrowser
 	}
-	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
+	quota := s.flagEventQuota(acct)
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{Scope: key.Scope(), Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment,
 		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source,
 		Anonymous: anonymous, AnonymousQuota: api.Plan(acct.Plan).AnonymousEventsPerMonth()})
@@ -408,7 +418,7 @@ func (s *server) analyticsIngestKeyAuth(w http.ResponseWriter, r *http.Request) 
 	if err != nil || acct.Status != state.AccountActive {
 		return unauthorized("the ingest key's account is not active")
 	}
-	if api.Plan(acct.Plan).AnalyticsRetentionDays() <= 0 ||
+	if s.analyticsRetentionDays(acct) <= 0 ||
 		!s.platformFlagFor(platformflags.ProductAnalytics, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Product analytics unavailable",
 			"product analytics are not enabled for this account or plan"))

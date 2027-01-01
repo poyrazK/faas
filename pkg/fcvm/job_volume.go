@@ -61,7 +61,9 @@ type JobVolumePublish struct {
 type jobVolumes struct {
 	volumes *SandboxVolumes
 
-	mu         sync.Mutex
+	mu sync.Mutex
+	// claims gives back each copy's part of the node's volume budget, by path.
+	claims     map[string]func()
 	publishing map[string]*jobVolumePublication
 	orphans    map[string]time.Time
 }
@@ -76,9 +78,34 @@ type jobVolumePublication struct {
 }
 
 // WithJobVolumes keeps the copies jobs write in v, whose volumes load whole.
+// The copies the last vmmd left count against v's budget at once.
 func (m *Manager) WithJobVolumes(v *SandboxVolumes) *Manager {
-	m.jobVolumes = &jobVolumes{volumes: v, publishing: map[string]*jobVolumePublication{}, orphans: map[string]time.Time{}}
+	j := &jobVolumes{volumes: v, claims: map[string]func(){}, publishing: map[string]*jobVolumePublication{}, orphans: map[string]time.Time{}}
+	left, _ := filepath.Glob(filepath.Join(v.Root, "*", "*.ext4"))
+	for _, path := range left {
+		j.claims[path] = v.ClaimRunning([]string{path})
+	}
+	m.jobVolumes = j
 	return m
+}
+
+// remove deletes the instance's copy and gives back its disk.
+func (j *jobVolumes) remove(accountID, instance string) error {
+	if err := j.volumes.Remove(accountID, instance); err != nil {
+		return err
+	}
+	path, err := j.volumes.Path(accountID, instance)
+	if err != nil {
+		return err
+	}
+	j.mu.Lock()
+	release := j.claims[path]
+	delete(j.claims, path)
+	j.mu.Unlock()
+	if release != nil {
+		release()
+	}
+	return nil
 }
 
 func (m *Manager) checkJobVolumes(req JobBootRequest) error {
@@ -109,21 +136,35 @@ func (m *Manager) acquireJobVolumes(ctx context.Context, req JobBootRequest) ([]
 	if err := m.checkJobVolumes(req); err != nil {
 		return nil, err
 	}
-	drives := make([]SandboxNamedVolumeDrive, 0, len(req.Volumes))
-	for _, v := range req.Volumes {
-		var path string
-		var err error
-		if v.VersionID != "" {
-			if path, err = m.volumeReads.Acquire(ctx, m.storage, req.AccountID, v.VolumeID, v.VersionID, req.Instance); err != nil {
-				return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
-			}
+	// The VM opens its copy alone, so the copy's base is read only until it
+	// is made.
+	baseReader := req.Instance + "-base"
+	defer m.volumeReads.Release(baseReader)
+	// Every version has its reader before the copy claims its disk, which may
+	// remove the ones without.
+	paths := make([]string, len(req.Volumes))
+	for i, v := range req.Volumes {
+		if v.VersionID == "" {
+			continue
 		}
+		reader := req.Instance
 		if v.Write {
-			if path, err = m.jobVolumes.place(ctx, m.storage, req, v, path); err != nil {
+			reader = baseReader
+		}
+		var err error
+		if paths[i], err = m.volumeReads.Acquire(ctx, m.storage, req.AccountID, v.VolumeID, v.VersionID, reader); err != nil {
+			return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
+		}
+	}
+	drives := make([]SandboxNamedVolumeDrive, 0, len(req.Volumes))
+	for i, v := range req.Volumes {
+		if v.Write {
+			var err error
+			if paths[i], err = m.jobVolumes.place(ctx, m.storage, req, v, paths[i]); err != nil {
 				return nil, fmt.Errorf("fcvm: volume %s: %w", v.VolumeID, err)
 			}
 		}
-		drives = append(drives, SandboxNamedVolumeDrive{Path: path, ReadOnly: !v.Write, MountPath: v.MountPath})
+		drives = append(drives, SandboxNamedVolumeDrive{Path: paths[i], ReadOnly: !v.Write, MountPath: v.MountPath})
 	}
 	return drives, validNamedVolumeDrives(drives)
 }
@@ -135,13 +176,14 @@ func (m *Manager) releaseJobVolumes(req JobBootRequest) {
 		return
 	}
 	m.volumeReads.Release(req.Instance)
-	if err := m.jobVolumes.volumes.Remove(req.AccountID, req.Instance); err != nil {
+	if err := m.jobVolumes.remove(req.AccountID, req.Instance); err != nil {
 		m.log.Warn("job volume copy not removed", "instance", req.Instance, "err", err)
 	}
 }
 
 // place makes the instance's copy of base, a whole version's file, or an
-// empty volume without one.
+// empty volume without one. It claims the copy's disk at full size first;
+// remove gives it back.
 func (j *jobVolumes) place(ctx context.Context, store storage.StorageBackend, req JobBootRequest, v JobVolume, base string) (string, error) {
 	if v.SizeGB < SandboxVolumeMinGB || v.SizeGB > SandboxVolumeMaxGB {
 		return "", fmt.Errorf("fcvm: volume size %d GB out of range", v.SizeGB)
@@ -150,9 +192,16 @@ func (j *jobVolumes) place(ctx context.Context, store storage.StorageBackend, re
 	if err != nil {
 		return "", err
 	}
-	if err := j.volumes.Remove(req.AccountID, req.Instance); err != nil {
+	if err := j.remove(req.AccountID, req.Instance); err != nil {
 		return "", err
 	}
+	release, err := j.volumes.Claim([]SandboxVolumeClaim{{AccountID: req.AccountID, Key: req.Instance, SizeGB: v.SizeGB}})
+	if err != nil {
+		return "", err
+	}
+	j.mu.Lock()
+	j.claims[path] = release
+	j.mu.Unlock()
 	size := int64(v.SizeGB) << 30
 	if base == "" {
 		return path, j.volumes.create(ctx, path, size)
@@ -230,7 +279,7 @@ func (j *jobVolumes) publish(ctx context.Context, store storage.StorageBackend, 
 	m, err := volbackup.ReadManifest(ctx, store, p.AccountID, p.VolumeID, p.VersionID)
 	if err == nil {
 		// Stored by a call whose answer was lost.
-		return SandboxVolumeBackup{Manifest: m}, j.volumes.Remove(p.AccountID, p.Instance)
+		return SandboxVolumeBackup{Manifest: m}, j.remove(p.AccountID, p.Instance)
 	}
 	if !errors.Is(err, storage.ErrNotFound) {
 		return SandboxVolumeBackup{}, err
@@ -254,7 +303,7 @@ func (j *jobVolumes) publish(ctx context.Context, store storage.StorageBackend, 
 		b.Discard()
 		return SandboxVolumeBackup{}, err
 	}
-	return out, j.volumes.Remove(p.AccountID, p.Instance)
+	return out, j.remove(p.AccountID, p.Instance)
 }
 
 // DropJobVolume deletes the copy of a job whose output is not published.
@@ -268,7 +317,7 @@ func (m *Manager) DropJobVolume(accountID, instance string) error {
 	if m.HasInstanceOwnership(instance) {
 		return ErrJobVolumeInUse
 	}
-	return m.jobVolumes.volumes.Remove(accountID, instance)
+	return m.jobVolumes.remove(accountID, instance)
 }
 
 // SweepJobVolumes deletes copies nobody published or dropped, which a
@@ -301,7 +350,7 @@ func (m *Manager) SweepJobVolumes(now time.Time) (removed int, err error) {
 			seen[path] = since
 			continue
 		}
-		if err := j.volumes.Remove(filepath.Base(filepath.Dir(path)), instance); err != nil {
+		if err := j.remove(filepath.Base(filepath.Dir(path)), instance); err != nil {
 			errs = append(errs, err)
 			continue
 		}
