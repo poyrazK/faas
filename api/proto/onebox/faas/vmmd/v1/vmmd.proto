@@ -3861,6 +3861,10 @@ message RunSandboxPause {
   // (filesystem pause, ADR-20261224185300). A guest that cannot sync is
   // captured with its memory, which holds the unwritten files.
   bool disk_only = 4;
+  // cut_resumable_calls ends the calls in flight when their callers can
+  // continue all of them on the session's next VM (ADR-20270101150000
+  // section 5); any other call still refuses the pause.
+  bool cut_resumable_calls = 5;
 }
 
 // RunSandboxLocale is a browser session's locale, timezone and location
@@ -4925,6 +4929,10 @@ message SandboxCallStart {
   string sandbox_id = 2;
   // request is the sandboxproto request as JSON.
   bytes request = 3;
+  // call_id, a UUID, asks for a call that outlives its connection
+  // (ADR-20270101150000 section 5): the answer's first event is then a mode.
+  // A vmmd from before it ignores the field and sends none.
+  string call_id = 4;
 }
 
 message SandboxFrame {
@@ -4936,7 +4944,14 @@ message SandboxCallEvent {
   // frame is a sandboxproto frame from the guest: stdout, stderr, data,
   // and finally one result or error.
   SandboxFrame frame = 1;
+  // mode answers call_id, before any frame.
+  SandboxCallMode mode = 2;
 }
+
+// SandboxCallMode says whether the guest keeps the call when its connection
+// breaks. The caller then acknowledges frames and continues the call with a
+// call_resume request.
+message SandboxCallMode { bool resumable = 1; }
 
 message AllowResolvedEgressRequest {
   string source_ip = 1;

@@ -38,6 +38,9 @@ type movingVMM struct {
 	*pausingVMM
 	mem       []byte
 	installed map[string][]byte
+	// guest, when set, is the VM's memory: the session's guest, which the
+	// next node's vmm gets with the move.
+	guest *movingGuest
 }
 
 func newMovingVMM(mem []byte) *movingVMM {
@@ -51,6 +54,9 @@ func moveMemKey(capture string) string {
 func (v *movingVMM) CaptureSandboxMove(_ context.Context, r fcvm.SandboxMoveRound) (fcvm.SandboxMoveCaptured, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.guest != nil {
+		v.guest.snapshot()
+	}
 	key := moveMemKey(r.CaptureID)
 	dir, err := r.Moves.Make(r.AccountID, r.SandboxID, key)
 	if err != nil {
@@ -81,7 +87,7 @@ func (v *movingVMM) InstallSandboxMove(_ context.Context, moves *fcvm.SandboxMov
 }
 
 func (v *movingVMM) SettleSandboxMove(context.Context, string) (bool, error) { return true, nil }
-func (v *movingVMM) FirecrackerVersion() string                             { return "1.10.0" }
+func (v *movingVMM) FirecrackerVersion() string                              { return "1.10.0" }
 
 // moveNode is one vmmd, listening as compute nodes' local callers reach it
 // (a unix socket) and as another machine does (bufconn).
@@ -257,4 +263,3 @@ func TestSandboxMoveRefusals(t *testing.T) {
 		t.Fatalf("a vmmd with the switch off = %v, want Unimplemented", err)
 	}
 }
-

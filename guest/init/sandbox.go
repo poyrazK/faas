@@ -227,6 +227,9 @@ type sandboxServer struct {
 	// docker is the session's Docker Engine, which docker_start starts
 	// (ADR-20261207161113 §3).
 	docker *dockerEngine
+	// calls are the calls that outlive their connection
+	// (ADR-20270101150000 §5).
+	calls *sandboxproto.Calls
 	// captureClock answers when the restored capture was taken, for a
 	// fork's record of its workspace.
 	captureClock func() (time.Time, bool)
@@ -241,24 +244,25 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 		now: time.Now, captureClock: captureClock, log: log, startLog: sandboxStartLog,
 		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine(),
 		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries), chunkIndex: wsync.NewChunkIndex(sandboxChunkIndexEntries)}
+	s.calls = &sandboxproto.Calls{Admit: s.admitOperation}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
 
 // serve runs one operation's connection.
 func (s *sandboxServer) serve(ctx context.Context, conn net.Conn) {
+	if err := sandboxproto.ServeCalls(ctx, conn, s.calls, s.handle); err != nil && !errors.Is(err, context.Canceled) {
+		s.log.Debug("sandbox: operation", "err", err)
+	}
+}
+
+// admitOperation takes one of the session's operation slots.
+func (s *sandboxServer) admitOperation() (func(), error) {
 	select {
 	case s.ops <- struct{}{}:
-		defer func() { <-s.ops }()
+		return func() { <-s.ops }, nil
 	default:
-		c := sandboxproto.NewConn(conn)
-		_ = c.WriteJSON(ctx, sandboxproto.FrameError, sandboxproto.ErrorFrame{Code: sandboxproto.CodeLimit,
-			Message: fmt.Sprintf("the session runs at most %d operations at once", sandboxMaxOperations)})
-		_ = c.Close()
-		return
-	}
-	if err := sandboxproto.Serve(ctx, conn, s.handle); err != nil && !errors.Is(err, context.Canceled) {
-		s.log.Debug("sandbox: operation", "err", err)
+		return nil, sandboxError(sandboxproto.CodeLimit, "the session runs at most %d operations at once", sandboxMaxOperations)
 	}
 }
 
@@ -316,6 +320,7 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpSessionEnv:
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
+		s.calls.AbandonAll()
 		return s.forked(req.ForkedFrom), nil //nolint:contextcheck // recording the fork point outlives the request
 	case sandboxproto.OpGrowWorkspace:
 		return growSandboxLayer(ctx, s.log, req.DeviceBytes)

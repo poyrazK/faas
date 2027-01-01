@@ -26023,6 +26023,11 @@ const (
 	SandboxMoveRoundTTLSec          = 1800
 	SandboxMoveDiskFloorBytes int64 = 10 << 30
 	SandboxMoveSettleSec            = 300
+	// SandboxCallLostSec is how long a guest keeps a resumable call whose
+	// connection broke, while its VM runs; SandboxCallReattachSec how long
+	// the gateway tries to continue one, the VM's move included.
+	SandboxCallLostSec     = 60
+	SandboxCallReattachSec = 120
 )
 
 // On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on

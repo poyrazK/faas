@@ -199,6 +199,11 @@ func (s *Server) captureMoveRound(ctx context.Context, mover sandboxMover, req *
 	if err := s.prepareGuest(ctx, req.GetInstance()); err != nil {
 		return out, err
 	}
+	endRound, ok := act.beginRound(ctx, sandboxCutWait)
+	if !ok {
+		return notNow("a call runs that cannot be resumed")
+	}
+	defer endRound()
 	return mover.CaptureSandboxMove(ctx, fcvm.SandboxMoveRound{Instance: req.GetInstance(), SandboxID: act.sandboxID,
 		AccountID: act.accountID, CaptureID: req.GetCaptureId(), Volume: act.volume, Moves: s.moves.files})
 }

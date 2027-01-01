@@ -1457,6 +1457,8 @@ message SandboxRunPause {
   // pause, ADR-20261224185300). A node from before it, or one whose guest
   // could not sync, captures the memory too; the answer's disk_only tells.
   bool disk_only = 4;
+  // cut_resumable_calls: as RunSandboxPause's; set while the session moves.
+  bool cut_resumable_calls = 5;
 }
 
 // SandboxRunResume restores a paused session from its capture

@@ -34,7 +34,9 @@ type moveVMMDs struct {
 	captures             int
 }
 
-func (v *moveVMMDs) log(format string, args ...any) { v.calls = append(v.calls, fmt.Sprintf(format, args...)) }
+func (v *moveVMMDs) log(format string, args ...any) {
+	v.calls = append(v.calls, fmt.Sprintf(format, args...))
+}
 
 type moveVMMD struct {
 	*moveVMMDs

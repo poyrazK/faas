@@ -46,7 +46,7 @@ func TestWriteAfterTheGuestEndedTheCallReportsItsResult(t *testing.T) {
 	call := &endedCall{frames: make(chan *vmmdpb.SandboxCallEvent, 1)}
 	call.frames <- &vmmdpb.SandboxCallEvent{Frame: &vmmdpb.SandboxFrame{Type: sandboxproto.FrameError, Body: body}}
 	close(call.frames)
-	c := &Conn{stream: call, cancel: func() {}, ended: make(chan struct{})}
+	c := &Conn{stream: plainStream{call, func() {}}, ended: make(chan struct{})}
 	read := make(chan error, 1)
 	go func() {
 		_, err := c.Read(make([]byte, 1))
@@ -63,7 +63,7 @@ func TestWriteAfterTheGuestEndedTheCallReportsItsResult(t *testing.T) {
 func TestWriteAfterTheNodeRefusedTheCallReportsNoSession(t *testing.T) {
 	call := &endedCall{frames: make(chan *vmmdpb.SandboxCallEvent), end: status.Error(codes.NotFound, "no such sandbox session")}
 	close(call.frames)
-	c := &Conn{stream: call, cancel: func() {}, ended: make(chan struct{})}
+	c := &Conn{stream: plainStream{call, func() {}}, ended: make(chan struct{})}
 	read := make(chan error, 1)
 	go func() {
 		_, err := c.Read(make([]byte, 1))

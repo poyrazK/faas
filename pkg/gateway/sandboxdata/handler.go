@@ -28,6 +28,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 )
@@ -61,6 +62,9 @@ type Handler struct {
 	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Calls keeps calls through a move of their session; nil opens plain
+	// ones.
+	Calls *sandboxstream.Calls
 	// Sync counts workspace sync calls; nil counts nothing.
 	Sync *SyncMetrics
 
@@ -332,20 +336,11 @@ func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandb
 		return nil, api.NewProblem(http.StatusServiceUnavailable, api.CodeInternal, "Node unreachable", "the node running this session is not reachable"), true, false
 	}
 	defer func() { _ = closer.Close() }()
-	callCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	stream, err := client.SandboxCall(callCtx)
+	stream, err := h.Calls.Open(ctx, client, c.InstanceID, c.SandboxID, req)
 	if err != nil {
 		return nil, callProblem(err), false, false
 	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return nil, api.ErrInternal("encode the sandbox request"), false, false
-	}
-	start := &vmmdpb.SandboxCallStart{Instance: c.InstanceID, SandboxId: c.SandboxID, Request: body}
-	if err := stream.Send(&vmmdpb.SandboxCallRequest{Message: &vmmdpb.SandboxCallRequest_Start{Start: start}}); err != nil {
-		return nil, callProblem(err), false, false
-	}
+	defer stream.Close()
 	// The upload is sent before the answer is read, so the request body is
 	// never read after the handler returns; an early guest refusal ends the
 	// stream, which stops the upload.
@@ -381,7 +376,7 @@ func (h *Handler) callOnce(ctx context.Context, c sandboxtoken.Claims, req sandb
 
 // sendInput streams upload as data frames and a data-end frame, then ends
 // the caller's side of the stream. It reports errors reading the upload.
-func sendInput(stream vmmdpb.Vmmd_SandboxCallClient, upload io.Reader) error {
+func sendInput(stream sandboxstream.Stream, upload io.Reader) error {
 	defer func() { _ = stream.CloseSend() }()
 	if upload == nil {
 		return nil

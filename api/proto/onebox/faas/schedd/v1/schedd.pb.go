@@ -3802,9 +3802,11 @@ type SandboxRunPause struct {
 	// disk_only: capture the session's disk without its memory (filesystem
 	// pause, ADR-20261224185300). A node from before it, or one whose guest
 	// could not sync, captures the memory too; the answer's disk_only tells.
-	DiskOnly      bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DiskOnly bool `protobuf:"varint,4,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	// cut_resumable_calls: as RunSandboxPause's; set while the session moves.
+	CutResumableCalls bool `protobuf:"varint,5,opt,name=cut_resumable_calls,json=cutResumableCalls,proto3" json:"cut_resumable_calls,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SandboxRunPause) Reset() {
@@ -3861,6 +3863,13 @@ func (x *SandboxRunPause) GetCutCalls() bool {
 func (x *SandboxRunPause) GetDiskOnly() bool {
 	if x != nil {
 		return x.DiskOnly
+	}
+	return false
+}
+
+func (x *SandboxRunPause) GetCutResumableCalls() bool {
+	if x != nil {
+		return x.CutResumableCalls
 	}
 	return false
 }
@@ -15055,13 +15064,14 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0eSandboxRunFork\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x123\n" +
-	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\x90\x01\n" +
+	"\x16require_no_session_env\x18\x02 \x01(\bR\x13requireNoSessionEnv\"\xc0\x01\n" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
 	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\x12\x1b\n" +
 	"\tcut_calls\x18\x03 \x01(\bR\bcutCalls\x12\x1b\n" +
-	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\"\xd1\x02\n" +
+	"\tdisk_only\x18\x04 \x01(\bR\bdiskOnly\x12.\n" +
+	"\x13cut_resumable_calls\x18\x05 \x01(\bR\x11cutResumableCalls\"\xd1\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +

@@ -593,6 +593,9 @@ type SandboxControl struct {
 	// CutCalls makes a pause end the calls in flight instead of being
 	// refused while one runs (ADR-20261224160500).
 	CutCalls bool
+	// CutResumableCalls does so for calls their callers continue on the
+	// session's next VM, when no other runs.
+	CutResumableCalls bool
 	// DiskOnly asks a pause for the disk without the memory
 	// (ADR-20261224185300).
 	DiskOnly bool
@@ -1542,7 +1545,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 	case SandboxOpPause:
 		if req.CaptureID != "" {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey,
-				CutCalls: req.CutCalls, DiskOnly: req.DiskOnly}}}
+				CutCalls: req.CutCalls, DiskOnly: req.DiskOnly, CutResumableCalls: req.CutResumableCalls}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {

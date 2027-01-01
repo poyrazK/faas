@@ -316,7 +316,8 @@ type VmmdClient interface {
 	// evacuated through the shared store.
 	//
 	// CaptureSandboxMove captures a running session for target_node to pull.
-	// FailedPrecondition: this session cannot move live, or not now.
+	// FailedPrecondition: this session cannot move live. Aborted: it takes no
+	// round now (it is frozen, say), but its pause capture can still be moved.
 	CaptureSandboxMove(ctx context.Context, in *CaptureSandboxMoveRequest, opts ...grpc.CallOption) (*CaptureSandboxMoveResponse, error)
 	// OfferSandboxMove lets target_node read one pause capture this node holds.
 	OfferSandboxMove(ctx context.Context, in *OfferSandboxMoveRequest, opts ...grpc.CallOption) (*OfferSandboxMoveResponse, error)
@@ -2469,7 +2470,8 @@ type VmmdServer interface {
 	// evacuated through the shared store.
 	//
 	// CaptureSandboxMove captures a running session for target_node to pull.
-	// FailedPrecondition: this session cannot move live, or not now.
+	// FailedPrecondition: this session cannot move live. Aborted: it takes no
+	// round now (it is frozen, say), but its pause capture can still be moved.
 	CaptureSandboxMove(context.Context, *CaptureSandboxMoveRequest) (*CaptureSandboxMoveResponse, error)
 	// OfferSandboxMove lets target_node read one pause capture this node holds.
 	OfferSandboxMove(context.Context, *OfferSandboxMoveRequest) (*OfferSandboxMoveResponse, error)

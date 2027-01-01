@@ -126,7 +126,7 @@ func newSandboxForwarder(deps runDeps) *sandboxtcp.Forwarder {
 	if deps.nodeCache == nil {
 		return nil
 	}
-	return &sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer}
+	return &sandboxtcp.Forwarder{Nodes: deps.nodeCache.cache, MaxConns: api.SandboxPrivateConnsPerPeer, Calls: sandboxCalls(deps)}
 }
 
 // newServiceTCPSandboxes wires the service TCP proxy to sandbox sessions, nil

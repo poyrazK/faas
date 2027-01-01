@@ -248,7 +248,9 @@ type Forwarder struct {
 	Limits Limits
 	// MaxConns is SandboxTCPConnsPerSession unless set.
 	MaxConns int
-	// Dial is sandboxstream.Dial unless set.
+	// Calls, when set, keeps connections through a move of their session.
+	Calls *sandboxstream.Calls
+	// Dial is Calls.Dial unless set.
 	Dial func(ctx context.Context, client vmmdpb.VmmdClient, instance, sandboxID string, port int, onClose func()) (net.Conn, error)
 
 	mu    sync.Mutex
@@ -284,7 +286,7 @@ func (f *Forwarder) dial(ctx context.Context, client vmmdpb.VmmdClient, target g
 	if f.Dial != nil {
 		return f.Dial(ctx, client, target.InstanceID, target.AppID, target.Port, nil)
 	}
-	return sandboxstream.Dial(ctx, client, target.InstanceID, target.AppID, target.Port, nil)
+	return f.Calls.Dial(ctx, client, target.InstanceID, target.AppID, target.Port, nil)
 }
 
 func (f *Forwarder) acquire(sandboxID string) bool {

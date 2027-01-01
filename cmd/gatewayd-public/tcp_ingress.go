@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/overlay"
 	"github.com/onebox-faas/faas/pkg/scheddgrpc"
@@ -263,6 +265,10 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 	cfg sandboxTCPConfig, done chan struct{}) (*tcpd.Supervisor, error) {
 	listeners := &sandboxtcp.Listeners{Store: sandboxes}
 	onError := func(err error) { log.Warn("gatewayd-public: sandbox tcpd", "err", err) }
+	var calls *sandboxstream.Calls
+	if strings.TrimSpace(os.Getenv("FAAS_SANDBOX_RESUMABLE_CALLS")) == "1" {
+		calls = sandboxtcp.NewCalls(nodes, sandboxes)
+	}
 	ready := make(chan struct{})
 	result := make(chan error, 1)
 	supervisor := &tcpd.Supervisor{
@@ -271,7 +277,7 @@ func startSandboxTCP(ctx context.Context, log *slog.Logger, sandboxes sandboxtcp
 		Source:          &startupTolerantSource{source: listeners, onError: onError},
 		Routes:          listeners,
 		Targets:         &sandboxtcp.Targets{Store: sandboxes},
-		Forwarder:       &sandboxtcp.Forwarder{Nodes: nodes, Limits: cfg.limits},
+		Forwarder:       &sandboxtcp.Forwarder{Nodes: nodes, Limits: cfg.limits, Calls: calls},
 		RefreshInterval: cfg.refresh,
 		Capacity:        cfg.capacity,
 		OnReady:         func() { close(ready) },

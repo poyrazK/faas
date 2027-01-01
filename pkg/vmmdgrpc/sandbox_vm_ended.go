@@ -7,6 +7,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -75,7 +76,7 @@ func (a *sandboxActivity) vmLost() bool {
 // callErr is the answer to a call that failed. When it failed because the
 // session's VM ended, it says so, and whether the guest had the request.
 func (a *sandboxActivity) callErr(ctx context.Context, err error, sent bool) error {
-	if status.Code(err) != codes.Unavailable || a.vmEnded == nil {
+	if status.Code(err) != codes.Unavailable || a.vmEnded == nil || errors.Is(err, errSandboxCallMovesStatus) {
 		return err
 	}
 	a.mu.Lock()
