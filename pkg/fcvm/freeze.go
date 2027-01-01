@@ -250,7 +250,7 @@ func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeRe
 	if !ok {
 		return FreezeReport{}, false, fmt.Errorf("compress %s: VMM cannot freeze", instance)
 	}
-	_, inst, flight, err := m.registerLiveInstanceFlight(ctx, instance)
+	operationCtx, inst, flight, err := m.registerLiveInstanceFlight(ctx, instance)
 	if err != nil {
 		return FreezeReport{}, false, fmt.Errorf("compress %s: %w", instance, err)
 	}
@@ -265,7 +265,7 @@ func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeRe
 	if gate != nil {
 		defer m.settleFreeze(inst, gate)
 	}
-	rep, err := m.compressFrozen(ctx, f, inst)
+	rep, err := m.compressFrozen(operationCtx, f, inst)
 	if err != nil {
 		return rep, true, fmt.Errorf("compress %s: %w", instance, err)
 	}

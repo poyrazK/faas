@@ -1135,12 +1135,17 @@ func (s *Server) compressFrozenSandbox(ctx context.Context, instance string) com
 
 // compressPass gives a frozen session one of the compression passes it has
 // left, once the node is full enough to want the memory, and reports whether
-// it should get another soon.
+// it should get another soon. While another session has its pass, this one
+// keeps its own for later.
 func (s *Server) compressPass(ctx context.Context, instance string, act *sandboxActivity) (again bool) {
 	left := act.compressPassesLeft.Load()
 	if left <= 0 || !s.sandboxFinishNow() {
 		return false
 	}
+	if !s.compressing.CompareAndSwap(false, true) {
+		return true
+	}
+	defer s.compressing.Store(false)
 	switch s.compressFrozenSandbox(ctx, instance) {
 	case compressMore:
 		left--

@@ -155,3 +155,31 @@ func TestSandboxFreezeOptionsDropCaches(t *testing.T) {
 		})
 	}
 }
+
+// compressingVMM counts its compression passes.
+type compressingVMM struct {
+	VmmdAPI
+	passes int
+}
+
+func (v *compressingVMM) CompressFrozen(context.Context, string) (fcvm.FreezeReport, bool, error) {
+	v.passes++
+	return fcvm.FreezeReport{Unfinished: true}, true, nil
+}
+
+// TestCompressPassRunsOneAtATime (amendment 7): a session that finds
+// another's pass running keeps its own pass and is told to look again.
+func TestCompressPassRunsOneAtATime(t *testing.T) {
+	vmm := &compressingVMM{}
+	s := (&Server{vmm: vmm}).WithSandboxFreezeReclaim(true)
+	act := &sandboxActivity{}
+	act.compressPassesLeft.Store(2)
+	s.compressing.Store(true)
+	if !s.compressPass(t.Context(), "i", act) || vmm.passes != 0 || act.compressPassesLeft.Load() != 2 {
+		t.Fatalf("while another pass runs: %d passes, %d left; want none run and 2 left", vmm.passes, act.compressPassesLeft.Load())
+	}
+	s.compressing.Store(false)
+	if !s.compressPass(t.Context(), "i", act) || vmm.passes != 1 || act.compressPassesLeft.Load() != 1 || s.compressing.Load() {
+		t.Fatalf("afterwards: %d passes, %d left, running %v; want 1, 1, false", vmm.passes, act.compressPassesLeft.Load(), s.compressing.Load())
+	}
+}

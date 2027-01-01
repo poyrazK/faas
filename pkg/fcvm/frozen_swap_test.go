@@ -303,3 +303,31 @@ func TestReclaimYieldsToAWaitingCall(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261205174347 amendment 7 — destroying a frozen VM ends the
+// compression pass running on it instead of waiting out its budget.
+func TestDestroyEndsACompressionPass(t *testing.T) {
+	m, v := newSwappingManager(t, true)
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	v.reclaimUntil = func(ctx context.Context) {
+		close(started)
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the pass did not end with the instance")
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = m.CompressFrozen(context.Background(), "f")
+	}()
+	<-started
+	if err := m.Destroy(t.Context(), "f"); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}

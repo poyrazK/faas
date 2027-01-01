@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -339,6 +340,10 @@ type Server struct {
 	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
 	// on its freeze (ADR-20261205174347 §5: off by default).
 	sandboxFreezeReclaim bool
+	// compressing is set while a frozen session gets an extra compression
+	// pass: one at a time on a node, so sessions taken over together after a
+	// restart do not take the control plane's CPU (amendment 7).
+	compressing atomic.Bool
 	// sandboxReclaimWatermarkPct gates that reclaim on the tenant slice's
 	// charged memory reaching this share of sandboxReclaimCeilingBytes
 	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
