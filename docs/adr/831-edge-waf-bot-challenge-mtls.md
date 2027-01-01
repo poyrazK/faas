@@ -2062,10 +2062,25 @@ has two sampled-check workers and one queue for all of them.
   though Hobby can list only three.
 - The `edge_waf_detections` alert preset stays on Pro and above.
 
-**Evidence.** @@EVIDENCE@@
+**Evidence.** Four paying apps beside 130 quiet Free apps and 40 flooding ones
+(50 requests a second each) on the 4-vCPU test host, 2026-12-31, 8 s per
+setup. An earlier version of `TestMixedPlanLoad` ran it:
+
+| Budget of the Free apps | Paid in-path checks skipped | Paid sampled checks dropped | Paid in-path p95 |
+|---|---|---|---|
+| Full (500 / 400 ms/s) | 19.8% | 83.3% | 9.0 ms |
+| 50 / 40 ms/s | 3.0% | 0% | 6.5 ms |
+| 25 / 20 ms/s | 0.6% | 0% | 4.3 ms |
+
+The last row comes from a later run that other work on the host disturbed (the
+paid apps alone measured 1.7 and 2.8 ms p95 before and after it, 1.5 and
+1.9 ms in the other). Without a flood nothing was skipped or dropped even with
+full budgets. The Hobby budget is an estimate between Free and Pro and has not
+been load-tested. Production gateways have 16 processors and were not
+measured.
 
 **Rejected.** Holding Free checks to a quarter of the in-path slots: paying
-apps skipped nothing, but quiet Free apps skipped 38-64% of theirs during the
+apps skipped almost nothing, but quiet Free apps skipped 38-64% of theirs during the
 flood. Budgets alone protected both.
 
 **Consequences.** On Free, `block` is best effort: past roughly 25 requests a

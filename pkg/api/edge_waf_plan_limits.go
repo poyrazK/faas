@@ -21,7 +21,8 @@ type EdgeWAFPlanLimits struct {
 // Measured 2026-12-31 on 4 processors with 4 paying apps, 130 quiet Free
 // apps and 40 flooding ones: with the full budget for every app, paying apps
 // skipped 20% of in-path checks and lost 83% of sampled ones; with the Free
-// budget, under 1% and none (TestMixedPlanLoad).
+// budget, under 1% and none (TestMixedPlanLoad). Hobby's is an estimate between
+// the two.
 var (
 	edgeWAFFreeLimits = EdgeWAFPlanLimits{
 		InlineMsPerSecond: 25, InlineMsBurst: 250,
