@@ -66,7 +66,7 @@ func writeSavedInsightError(w http.ResponseWriter, err error) {
 // savedInsightInput validates a create or replace request and returns the
 // row to store. Channels must be the account's own.
 func (s *server) savedInsightInput(ctx context.Context, sc insightsScope, req api.SavedInsightRequest) (state.SavedInsight, error) {
-	query, err := insights.NormalizeSaved(&req, api.Plan(sc.acct.Plan).AnalyticsRetentionDays())
+	query, err := insights.NormalizeSaved(&req, s.analyticsRetentionDays(sc.acct))
 	if err != nil {
 		return state.SavedInsight{}, err
 	}
@@ -114,7 +114,7 @@ func (s *server) createSavedInsight(w http.ResponseWriter, r *http.Request, acct
 	// The plan refusal comes before the platform flag: after the beta flip
 	// saved_insights is off for Free by its plan rule, and Free must get 402
 	// plan_feature_gated, not "an operator releases saved insights".
-	if !analyticsPlanAllows(w, acct) {
+	if !s.analyticsPlanAllows(w, acct) {
 		return
 	}
 	sc, store, ok := s.savedInsightScope(w, r, acct)
@@ -250,7 +250,7 @@ func (s *server) runSavedInsight(w http.ResponseWriter, r *http.Request, acct st
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.SavedInsightRunTimeout)
 	defer cancel()
-	res, err := insights.RunSaved(ctx, sc.store, si, api.Plan(acct.Plan).AnalyticsRetentionDays(), time.Now())
+	res, err := insights.RunSaved(ctx, sc.store, si, s.analyticsRetentionDays(acct), time.Now())
 	if err != nil {
 		writeInsightsError(w, err)
 		return

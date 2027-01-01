@@ -1,0 +1,171 @@
+# Scanner misreads for sandbox-code-interpreter (ADR 20261024132405,
+# decision 3: the scanner is wrong about the shipped version).
+#
+# scan-oci-image.sh applies this file to the publication gate pass and
+# scan-published-images.sh to the nightly CVE monitor (ADR-131); the full
+# image report stays unfiltered.
+#
+# The image ships Deno 2.9.10, pinned by checksum in the Dockerfile. Grype
+# 0.116.0 reads the version from the first "Deno/<version>" string in the
+# binary, which is the telemetry exporter's "OTel-OTLP-Exporter-Deno/0.84.0",
+# and so reports every Deno CVE since 0.84.0. Each CVE below was fixed in a
+# release older than 2.9.10.
+#
+# The pinned 0.84.0 is the exporter's version, so a Deno bump may not lapse
+# these rules. Never move the image to a Deno older than 2.9.10 while they
+# stand. Delete this file once Grype reads the real version.
+#
+# Reviewed 2027-01-01.
+ignore:
+  - vulnerability: CVE-2023-26103
+    reason: >-
+      Fixed in Deno 1.31.0; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2023-28446
+    reason: >-
+      Fixed in Deno 1.31.2; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2024-27931
+    reason: >-
+      Fixed in Deno 1.41.1; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2024-32477
+    reason: >-
+      Fixed in Deno 1.42.2; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2024-34346
+    reason: >-
+      Fixed in Deno 1.43.0; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2025-21620
+    reason: >-
+      Fixed in Deno 2.1.2; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2025-48934
+    reason: >-
+      Fixed in Deno 2.2.13; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-22863
+    reason: >-
+      Fixed in Deno 2.6.0; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-22864
+    reason: >-
+      Fixed in Deno 2.5.6; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-27190
+    reason: >-
+      Fixed in Deno 2.6.8; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49401
+    reason: >-
+      Fixed in Deno 2.7.14; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49402
+    reason: >-
+      Fixed in Deno 2.7.10; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49406
+    reason: >-
+      Fixed in Deno 2.7.12; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49411
+    reason: >-
+      Fixed in Deno 2.8.0; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49440
+    reason: >-
+      Fixed in Deno 2.8.1; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49859
+    reason: >-
+      Fixed in Deno 2.8.1; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49860
+    reason: >-
+      Fixed in Deno 2.8.1; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-49983
+    reason: >-
+      Fixed in Deno 2.8.1; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary
+  - vulnerability: CVE-2026-55517
+    reason: >-
+      Fixed in Deno 2.7.5; the image ships 2.9.10, which Grype misreads
+      as 0.84.0 from the telemetry exporter's user agent.
+    package:
+      name: deno
+      version: 0.84.0
+      type: binary

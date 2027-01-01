@@ -107,10 +107,10 @@ func queryWhere(r *http.Request) (map[string]string, error) {
 
 func (s *server) getInsightEventCatalog(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, ok := s.insightsScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, acct) {
+	if !ok || !s.analyticsPlanAllows(w, acct) {
 		return
 	}
-	rng, err := insights.ResolveRange(nil, nil, time.Now(), api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	rng, err := insights.ResolveRange(nil, nil, time.Now(), s.analyticsRetentionDays(acct), insightsDefaultDays)
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -147,7 +147,7 @@ func (s *server) getInsightEvents(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	now := time.Now()
-	rng, err := insights.ResolveRange(from, until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	rng, err := insights.ResolveRange(from, until, now, s.analyticsRetentionDays(acct), insightsDefaultDays)
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -183,7 +183,7 @@ func (s *server) postInsightTrendComparison(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	now := time.Now()
-	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	rng, err := insights.ResolveRange(req.From, req.Until, now, s.analyticsRetentionDays(acct), insightsDefaultDays)
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a trend cohort comparison")
 	}
@@ -212,7 +212,7 @@ func (s *server) postInsightTrendEventPair(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	now := time.Now()
-	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	rng, err := insights.ResolveRange(req.From, req.Until, now, s.analyticsRetentionDays(acct), insightsDefaultDays)
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a two-event trend")
 	}
@@ -242,7 +242,7 @@ func (s *server) postInsightTrendPeriods(w http.ResponseWriter, r *http.Request,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
-	out, err := insights.CompareTrendPeriods(ctx, scope.store, scope.env.ID, req, api.Plan(acct.Plan).AnalyticsRetentionDays(), time.Now())
+	out, err := insights.CompareTrendPeriods(ctx, scope.store, scope.env.ID, req, s.analyticsRetentionDays(acct), time.Now())
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -281,7 +281,7 @@ func (s *server) postInsightTrendReleaseComparison(w http.ResponseWriter, r *htt
 		}
 		return
 	}
-	out, err := insights.CompareTrendRelease(ctx, scope.store, scope.env.ID, activation, req, api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+	out, err := insights.CompareTrendRelease(ctx, scope.store, scope.env.ID, activation, req, s.analyticsRetentionDays(scope.acct), time.Now())
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -300,7 +300,7 @@ func (s *server) postInsightEventAccounts(w http.ResponseWriter, r *http.Request
 		return
 	}
 	now := time.Now()
-	rng, err := insights.EventAccountsRange(req, now, api.Plan(acct.Plan).AnalyticsRetentionDays())
+	rng, err := insights.EventAccountsRange(req, now, s.analyticsRetentionDays(acct))
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "an event account drill-down")
 	}
@@ -329,7 +329,7 @@ func (s *server) postInsightEventAccounts(w http.ResponseWriter, r *http.Request
 }
 
 func (s *server) insightFunnelRange(req api.InsightFunnelRequest, acct state.Account, now time.Time) (insights.Range, error) {
-	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), insightsDefaultDays)
+	rng, err := insights.ResolveRange(req.From, req.Until, now, s.analyticsRetentionDays(acct), insightsDefaultDays)
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a funnel")
 	}
@@ -372,7 +372,7 @@ func (s *server) postInsightFunnelPeriods(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
 	defer cancel()
-	out, err := insights.CompareFunnelPeriods(ctx, sc.store, sc.env.ID, req, api.Plan(sc.acct.Plan).AnalyticsRetentionDays(), time.Now())
+	out, err := insights.CompareFunnelPeriods(ctx, sc.store, sc.env.ID, req, s.analyticsRetentionDays(sc.acct), time.Now())
 	if err != nil {
 		writeInsightsError(w, err)
 		return
@@ -471,7 +471,7 @@ func (s *server) insightAccountTenant(ctx context.Context, accountID, customerID
 }
 
 func (s *server) insightRetentionRange(req api.InsightRetentionRequest, acct state.Account, now time.Time) (insights.Range, error) {
-	rng, err := insights.ResolveRange(req.From, req.Until, now, api.Plan(acct.Plan).AnalyticsRetentionDays(), 4*insightsDefaultDays)
+	rng, err := insights.ResolveRange(req.From, req.Until, now, s.analyticsRetentionDays(acct), 4*insightsDefaultDays)
 	if err == nil && s.analyticsColdTier() {
 		err = insights.RequireHot(rng, now, "a retention query")
 	}

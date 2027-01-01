@@ -6883,7 +6883,7 @@
       "id": "sandbox-code-interpreter",
       "name": "Sandbox code interpreter",
       "category": "runtime",
-      "description": "Run Python as notebook cells in a sandbox session: the code-interpreter preset, whose Jupyter kernels keep variables between runs and answer charts and tables. Needs apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as well as this flag.",
+      "description": "Run Python, JavaScript, TypeScript or Bash as notebook cells in a sandbox session: the code-interpreter preset, whose Jupyter kernels keep variables between runs and answer charts and tables. Needs apid's FAAS_SANDBOX_CODE_INTERPRETER_IMAGE as well as this flag.",
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/adr/20261027090013-sandbox-sessions",

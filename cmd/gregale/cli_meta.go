@@ -6907,6 +6907,11 @@ var cliCommands = []cliCommand{
 					{Name: "status", Short: "Show how much of the live version is indexed", Positionals: []string{"<name>"}},
 					{Name: "disable", Short: "Search with keywords only", Positionals: []string{"<name>"}},
 				}},
+				// ADR-20261218233807 amendment 14.
+				{Name: "usage", Short: "Show which files of a version its runs used, and what they cost", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "version number, or live (default)", Value: "N"},
+					{Name: "days", Short: "how many days back (default: as long as runs are kept)", Value: "N"},
+				}, Examples: []string{"gregale agent package usage frontend --days 7"}},
 				{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 				{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 				{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},

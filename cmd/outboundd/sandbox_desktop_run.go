@@ -83,7 +83,7 @@ func (s sandboxDesktopRunStore) FinishSandboxDesktopRun(ctx context.Context, job
 	o outbound.SandboxDesktopRunOutcome) (bool, error) {
 	c, _ := job.Claim.(agentstore.ClaimedSandboxDesktopRun)
 	return s.store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: o.Answer, Data: o.Data,
-		ErrorCode: o.ErrorCode, ErrorDetail: o.ErrorDetail, Usage: o.Usage})
+		GoalReached: o.GoalReached, GoalProblem: o.GoalProblem, ErrorCode: o.ErrorCode, ErrorDetail: o.ErrorDetail, Usage: o.Usage})
 }
 
 func (s sandboxDesktopRunStore) StopSandboxDesktopRunReplay(ctx context.Context, job outbound.SandboxDesktopRunJob,
