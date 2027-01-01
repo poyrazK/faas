@@ -6126,9 +6126,70 @@ UPDATE sandbox_mcp_grants SET refused_calls=refused_calls+1 WHERE sandbox_id=sql
 DELETE FROM sandbox_connector_dials WHERE expires_at < now() - interval '1 minute';
 
 -- name: SandboxConnectorDialByTicket :one
-SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, d.sandbox_id::text AS sandbox_id, d.service, d.expires_at
+SELECT d.connector_id::text AS connector_id, c.account_id::text AS account_id, coalesce(d.sandbox_id::text, '')::text AS sandbox_id,
+  coalesce(d.agent_run_id::text, '')::text AS agent_run_id, d.service, d.expires_at
   FROM sandbox_connector_dials d JOIN sandbox_connectors c ON c.id=d.connector_id
  WHERE d.ticket_sha256=sqlc.arg(ticket_sha256)::bytea AND d.expires_at>now();
+
+-- name: AgentRunPrivateAccess :one
+-- ADR-20261230130000 §3: what the live run in the node's instance may reach
+-- privately, and what it has done so far. No row means the instance is not
+-- the run's, or the run may reach nothing: a run for a platform tenant and a
+-- fan-out's judge and test have no private access. An empty app_id means the
+-- account has no such app; the app's own setting is the gateway's to check.
+SELECT ag.name AS agent_name, coalesce(v.capability_policy->'private', '{}'::jsonb)::jsonb AS private,
+  (CASE WHEN r.input_untrusted THEN sqlc.arg(taint_input)::text WHEN r.github_repository IS NOT NULL THEN sqlc.arg(taint_github)::text
+        ELSE coalesce(s.taint_source, '') END)::text AS taint_source,
+  (s.acted_at IS NOT NULL)::boolean AS acted, coalesce(a.id::text, '')::text AS app_id
+ FROM agent_runs r JOIN accounts owner ON owner.id=r.account_id JOIN agents ag ON ag.id=r.agent_id
+  JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+  LEFT JOIN agent_run_capability_summaries s ON s.run_id=r.id
+  LEFT JOIN (apps a LEFT JOIN orgs o ON o.id=a.org_id) ON a.slug=sqlc.arg(app_slug)::text AND a.account_id=r.account_id
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+  AND r.node_id=sqlc.arg(node_id)::text AND r.instance_id=sqlc.arg(instance_id)::text AND r.tenant_id IS NULL
+  AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+  AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agent_run_overrides ov WHERE ov.run_id=r.id AND (ov.models_only OR ov.test_command IS NOT NULL));
+
+-- name: MarkAgentRunPrivateAccess :one
+-- Records, before the call is made, that the run may change something or is
+-- about to read what an outsider may have written. The run's row lock orders
+-- this with a restart, as a tool call's count does (ADR-20261224110000): no
+-- row means the run no longer runs there. first_taint says this call is what
+-- brought the outside content.
+WITH live AS (
+  SELECT r.id, r.account_id FROM agent_runs r
+   WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+    AND r.node_id=sqlc.arg(node_id)::text AND r.instance_id=sqlc.arg(instance_id)::text
+    AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+   FOR UPDATE
+), prior AS (
+  SELECT s.taint_source FROM agent_run_capability_summaries s JOIN live ON live.id=s.run_id
+), marked AS (
+  INSERT INTO agent_run_capability_summaries AS s (run_id, account_id, tainted_at, taint_source, acted_at)
+  SELECT id, account_id, CASE WHEN sqlc.arg(taint_source)::text <> '' THEN now() END, nullif(sqlc.arg(taint_source)::text, ''),
+    CASE WHEN sqlc.arg(acts)::boolean THEN now() END FROM live
+  ON CONFLICT (run_id) DO UPDATE SET acted_at=coalesce(s.acted_at, excluded.acted_at),
+    tainted_at=CASE WHEN s.taint_source IS NULL THEN excluded.tainted_at ELSE s.tainted_at END,
+    taint_source=coalesce(s.taint_source, excluded.taint_source)
+  RETURNING 1
+)
+SELECT (sqlc.arg(taint_source)::text <> '' AND NOT EXISTS (SELECT 1 FROM prior WHERE taint_source IS NOT NULL))::boolean AS first_taint
+  FROM marked;
+
+-- name: AppendAgentRunTaintEvent :exec
+SELECT append_agent_run_event(sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, 'tainted',
+  jsonb_build_object('tool', sqlc.arg(source)::text), sqlc.arg(max_events)::bigint);
+
+-- name: InsertAgentRunConnectorDial :execrows
+-- A gateway's ticket for one connection of a run, after AgentRunPrivateAccess
+-- allowed it.
+INSERT INTO sandbox_connector_dials (ticket_sha256, connector_id, agent_run_id, service, expires_at)
+SELECT sqlc.arg(ticket_sha256)::bytea, c.id, sqlc.arg(run_id)::text::uuid, sqlc.arg(service)::text,
+  now() + make_interval(secs => sqlc.arg(ttl_sec)::integer)
+  FROM sandbox_connectors c WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.name=sqlc.arg(connector)::text;
 
 -- name: SandboxCLIAppGrantsEnabled :one
 SELECT EXISTS (

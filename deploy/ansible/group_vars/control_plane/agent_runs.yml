@@ -79,6 +79,13 @@ faas_agent_long_runs: false
 # accepts them in a version, and outboundd lists them to its runs.
 faas_agent_caller_tools: false
 
+# Private access of hosted agents (ADR-20261230130000): apid accepts a
+# version whose runs call internal apps and connectors' services. Turn on only
+# once agentd, bridged and every node's schedd, vmmd, gatewayd-internal and
+# agent base image run a release that has this setting: an older one drops the
+# names or refuses the calls. Connectors also need faas_sandbox_connectors.
+faas_agent_private_access: false
+
 # Tool rules and limits (ADR-20261228090000): apid accepts them in a version.
 # outboundd always enforces them, so turn this on only once apid, outboundd
 # and agentd all run a release that has this setting: an older outboundd would
