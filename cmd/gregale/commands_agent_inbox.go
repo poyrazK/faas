@@ -18,6 +18,9 @@ import (
 type personFlag []api.AgentInboxPerson
 
 func (p *personFlag) String() string {
+	if *p != nil && len(*p) == 0 {
+		return agentOfferNone // given, and so not missing
+	}
 	out := make([]string, 0, len(*p))
 	for _, person := range *p {
 		out = append(out, person.Email+"="+person.Name)

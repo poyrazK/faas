@@ -72,7 +72,7 @@ func TestPostgresAskPerson(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO accounts (id, plan) VALUES ($1, 'scale')`, account)
-	exec(`INSERT INTO platform_tenants (id, account_id, external_ref, name) VALUES ($1, $2, 'ada', 'Ada')`, tenant, account)
+	exec(`INSERT INTO platform_tenants (id, account_id, status) VALUES ($1, $2, 'active')`, tenant, account)
 	store := agents.New(pool)
 	agent, _, err := store.CreateAgent(ctx, account, "helper", "", agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "go", TimeoutSec: 300}, 10)
 	if err != nil {
