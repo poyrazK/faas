@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Inbox</title>
+<link rel="stylesheet" href="/v1/customer-agents.css">
+<script src="/v1/agent-inbox.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="who">
+    <p id="seller" class="eyebrow">Inbox</p>
+    <h1 id="person">Chats that need a person</h1>
+  </div>
+  <button id="sign-out" type="button" class="quiet" hidden>Sign out</button>
+</header>
+<main>
+  <p id="error" class="error" role="alert" hidden></p>
+
+  <section id="gate" class="card" hidden>
+    <h2 id="gate-title"></h2>
+    <p id="gate-text"></p>
+    <button id="open" type="button" hidden>Open the inbox</button>
+    <form id="ask-link">
+      <label for="email">Your email address</label>
+      <input id="email" type="email" autocomplete="email" required>
+      <button type="submit">Email me a link</button>
+      <p id="asked" class="muted" role="status"></p>
+    </form>
+  </section>
+
+  <section id="list" class="card" hidden>
+    <div class="row">
+      <h2>Chats</h2>
+      <label class="check"><input id="all" type="checkbox"> Show all chats</label>
+    </div>
+    <ul id="chats" class="runs"></ul>
+    <p id="more" class="muted" hidden>Only the first 100 chats are shown.</p>
+  </section>
+
+  <div id="chat" hidden>
+    <p><a href="#">Back to the chats</a></p>
+    <section class="card">
+      <div class="row">
+        <h2 id="chat-title"></h2>
+        <span id="chat-state" class="state" role="status"></span>
+      </div>
+      <p id="chat-about" class="muted"></p>
+      <ol id="messages" class="messages" aria-live="polite"></ol>
+      <form id="composer" hidden>
+        <label for="message">Your answer</label>
+        <textarea id="message" required></textarea>
+        <p class="muted">The customer sees your name. If a message waits for 30 minutes, the agent takes the chat back. Press Ctrl or ⌘ and Enter to send.</p>
+        <button type="submit">Send</button>
+      </form>
+      <p id="chat-problem" class="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button id="join" type="button" hidden>Take this chat over</button>
+        <button id="leave" type="button" class="quiet" hidden>Hand back to the agent</button>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="muted">Hosted by Gregale</footer>
+</body>
+</html>

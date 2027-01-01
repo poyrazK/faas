@@ -49,7 +49,7 @@ const (
 	pageLimiterCap = 10_000
 )
 
-//go:embed page.html page.js page.css widget.js
+//go:embed page.html page.js page.css widget.js inbox.html inbox.js
 var pageFiles embed.FS
 
 // pageRoute is a customer route the page may call, under pageSelfPath.
@@ -88,6 +88,8 @@ var pageRoutes = []pageRoute{
 	{http.MethodGet, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRead, (*Service).ListSelfMessages},
 	{http.MethodPost, "/agent-conversations/{id}/messages", api.ScopePlatformTenantAgentsRun, (*Service).SendSelfMessage},
 	{http.MethodPost, "/agent-conversations/{id}/stop", api.ScopePlatformTenantAgentsRun, (*Service).StopSelfConversation},
+	{http.MethodPost, "/agent-conversations/{id}/person", api.ScopePlatformTenantAgentsRun, (*Service).AskSelfPerson},
+	{http.MethodDelete, "/agent-conversations/{id}/person", api.ScopePlatformTenantAgentsRun, (*Service).EndSelfPerson},
 	{http.MethodGet, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).GetSelfWebhook},
 	{http.MethodPut, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).PutSelfWebhook},
 	{http.MethodDelete, "/agent-webhook", api.ScopePlatformTenantAgentsRun, (*Service).DeleteSelfWebhook},
@@ -120,6 +122,8 @@ type pages struct {
 	widgetOnce              sync.Once
 	widgetCalls             *http.ServeMux
 	visitorCalls            *http.ServeMux
+	// inboxMail counts links to the inbox per address.
+	inboxMail pageLimiter
 	// connects counts sign-ins at providers per tenant.
 	connects pageLimiter
 	// uploads counts uploads per tenant.

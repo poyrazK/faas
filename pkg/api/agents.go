@@ -286,6 +286,11 @@ const AgentCapabilitySearchMemory = "gregale_search_memory"
 // turn asks its user. No policy names it: only turns have it.
 const AgentCapabilityAskUser = "gregale_ask_user"
 
+// AgentCapabilityAskPerson is the gateway's tool with which an agent asks a
+// person of the seller's to take over a customer's conversation
+// (ADR-20270101104445).
+const AgentCapabilityAskPerson = "gregale_ask_person"
+
 // AgentMemory names the model that reads a succeeded run's recorded content
 // for facts to keep. Provider is a key of the version's integrations and may
 // be left out when there is one; the call runs on, and is billed to, that

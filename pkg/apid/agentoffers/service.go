@@ -58,6 +58,7 @@ type Store interface {
 	EndTenantPageSessions(ctx context.Context, accountID, tenantID string) (int64, error)
 	PublicStore
 	WidgetStore
+	InboxStore
 	RatingStore
 	ScheduleStore
 	FileStore

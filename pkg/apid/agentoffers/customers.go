@@ -543,6 +543,10 @@ func (c customer) problem(ctx context.Context, operation string, err error) *api
 	case errors.Is(err, agentstore.ErrConversationBusy):
 		return refuse(http.StatusConflict, api.CodeAgentConversationBusy, "Agent is working",
 			"a message can be replaced once the agent has answered; stop it first if you do not want the answer")
+	case errors.Is(err, agentstore.ErrPersonOff), errors.Is(err, agentstore.ErrInboxEmpty):
+		return refuse(http.StatusConflict, api.CodeAgentChatPersonOff, "Nobody to ask", "no person can join this conversation; go on with the agent, or contact whoever sells it to you")
+	case errors.Is(err, agentstore.ErrPersonHasChat):
+		return refuse(http.StatusConflict, api.CodeAgentChatPersonHas, "A person has this conversation", "a message cannot be changed while a person answers you; write another one")
 	case errors.Is(err, agentstore.ErrMessageNotLast):
 		return refuse(http.StatusConflict, api.CodeAgentMessageNotLast, "Not the last message",
 			"replaces must be the seq of your last message in this conversation")

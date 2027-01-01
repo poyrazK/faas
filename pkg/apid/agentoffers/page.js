@@ -1018,11 +1018,21 @@
   function messageItem(message) {
     const mine = message.role === "user";
     const notes = [when(message.created_at)];
+    if (message.author) notes.unshift(message.author);
     if (mine && messageStates[message.state]) notes.push(messageStates[message.state]);
     if (message.error) notes.push(message.error.message);
     if (message.truncated) notes.push("Shortened");
     return el("li", { className: mine ? "user" : "agent" }, message.content || (mine ? "" : "The agent sent no text."),
       el("span", { className: "muted" }, notes.join(" · "), " ", !mine && message.run_id && !session.visitor ? el("a", { href: "#run=" + message.run_id, textContent: "Details" }) : null));
+  }
+
+  // personText says who answers, as far as a person has to do with it.
+  function personText(person) {
+    if (person.state === "waiting") return "Somebody was asked to join. Until they do, the agent goes on answering.";
+    if (person.state === "joined") return person.name + " has joined and answers you now.";
+    if (person.ended_by === "person" && person.name) return person.name + " has left. The agent answers again.";
+    if (person.ended_by === "timeout") return "No person could answer in time. The agent answers again: send your last message again if you still need to.";
+    return "";
   }
 
   async function showChat(id) {
@@ -1032,7 +1042,7 @@
     say($("chat-problem"), "");
     $("messages").replaceChildren();
     $("chat-approvals").replaceChildren();
-    for (const part of ["composer", "chat-stop", "chat-delete"]) $(part).hidden = true;
+    for (const part of ["composer", "chat-stop", "chat-delete", "chat-ask", "chat-agent", "chat-person"]) $(part).hidden = true;
     const drawn = new Map(); // the messages on the page, by seq
     const draft = el("li", { className: "agent" });
     const send = sender();
@@ -1079,21 +1089,30 @@
       const chat = res.data;
       const working = chat.state === "working";
       $("chat-title").textContent = chat.title;
-      $("chat-state").textContent = working ? "Answering" : "Your turn";
-      const full = chat.messages_left === 0;
-      $("chat-price").textContent = typeof chat.messages_left === "number" ? "" : "Each message is one run. ";
+      const person = chat.person || {};
+      const joined = person.state === "joined";
+      const open = joined || person.state === "waiting";
+      $("chat-state").textContent = working ? "Answering" : joined ? "With " + person.name : "Your turn";
+      // A person's answers are free, also for somebody with no messages left.
+      const full = chat.messages_left === 0 && !joined;
+      $("chat-price").textContent = joined ? "Messages to " + person.name + " are free. " : typeof chat.messages_left === "number" ? "" : "Each message is one run. ";
+      say($("chat-person"), personText(person));
+      $("chat-ask").hidden = !may("run") || !chat.can_ask_person;
+      $("chat-agent").hidden = !may("run") || !open;
+      $("chat-agent").textContent = joined ? "Go on with the agent" : "No person needed";
       $("chat-delete").hidden = !may("run") || Boolean(session.visitor);
       $("composer").hidden = !may("run") || full;
       $("chat-stop").hidden = !may("run") || !working;
       $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + (full ? "." : " unless you write again.") +
-        (typeof chat.messages_left === "number" ? (full ? (session.visitor ? " Sign in below to send more." : " It has no messages left: start another.") : " Messages left: " + chat.messages_left + ".") : "");
+        (typeof chat.messages_left === "number" && !joined ? (full ? (session.visitor ? " Sign in below to send more." : " It has no messages left: start another.") : " Messages left: " + chat.messages_left + ".") : "");
       show("chat");
-      const now = [chat.messages, chat.state, chat.run_id].join();
+      const now = [chat.messages, chat.state, chat.run_id, person.state].join();
       if (now !== seen && (await loadMessages())) seen = now;
       if (view !== shown) return;
       drawDraft(chat.draft);
       if (may("approve")) await drawApprovals(chat.run_id);
       if (view === shown && (working || now !== seen)) timer = setTimeout(refresh, pollMs / 2);
+      else if (view === shown && open) timer = setTimeout(refresh, pollMs);
     }
 
     async function loadMessages() {
@@ -1159,14 +1178,16 @@
     $("message").onkeydown = (event) => {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) $("composer").requestSubmit();
     };
-    const act = async (button, method, path, done) => {
+    const act = async (button, method, path, done, body) => {
       button.disabled = true;
-      const res = await self(method, path);
+      const res = await self(method, path, body);
       button.disabled = false;
       if (view !== shown) return;
       if (res.ok) done();
       else say($("chat-problem"), res.error);
     };
+    $("chat-ask").onclick = () => act($("chat-ask"), "POST", chatPath(id) + "/person", refresh, {});
+    $("chat-agent").onclick = () => act($("chat-agent"), "DELETE", chatPath(id) + "/person", refresh);
     $("chat-stop").onclick = () => act($("chat-stop"), "POST", chatPath(id) + "/stop", refresh);
     $("chat-delete").onclick = () => act($("chat-delete"), "DELETE", chatPath(id), () => (location.hash = ""));
 

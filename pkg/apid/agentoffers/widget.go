@@ -58,7 +58,7 @@ var widgetRoutes = []string{
 	"PUT /agent-runs/{id}/rating", "DELETE /agent-runs/{id}/rating", "GET /agent-runs/{id}/approvals",
 	"POST /agents/{agent}/files", "POST /agents/{agent}/conversations", "GET /agent-conversations", "GET /agent-conversations/{id}",
 	"DELETE /agent-conversations/{id}", "GET /agent-conversations/{id}/messages", "POST /agent-conversations/{id}/messages",
-	"POST /agent-conversations/{id}/stop", "GET /payment", "GET /logo",
+	"POST /agent-conversations/{id}/stop", "POST /agent-conversations/{id}/person", "DELETE /agent-conversations/{id}/person", "GET /payment", "GET /logo",
 }
 
 // visitorRoutes are the ones a visitor may call. Each checks that the
@@ -66,6 +66,7 @@ var widgetRoutes = []string{
 var visitorRoutes = []string{
 	"POST /agents/{agent}/conversations", "GET /agent-conversations/{id}", "GET /agent-conversations/{id}/messages",
 	"POST /agent-conversations/{id}/messages", "POST /agent-conversations/{id}/stop",
+	"POST /agent-conversations/{id}/person", "DELETE /agent-conversations/{id}/person",
 }
 
 // --- the seller ---------------------------------------------------------

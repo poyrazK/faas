@@ -115,6 +115,11 @@ type CustomerAgentConversation struct {
 	// MessagesLeft is how many more messages the conversation's one price
 	// covers; absent when each message is charged.
 	MessagesLeft *int `json:"messages_left,omitempty"`
+	// Person is the newest time a person of the seller's was asked for or
+	// joined, and CanAskPerson whether the customer can ask for one now. While
+	// one has the conversation its messages start no run and cost nothing.
+	Person       *CustomerAgentPerson `json:"person,omitempty"`
+	CanAskPerson bool                 `json:"can_ask_person,omitempty"`
 }
 
 type CustomerAgentConversationList struct {
@@ -125,8 +130,10 @@ type CustomerAgentConversationList struct {
 // CustomerAgentMessage is one message or reply. Error says in the customer's
 // words why a message got no answer; its Code is stable.
 type CustomerAgentMessage struct {
-	Seq       int64  `json:"seq"`
+	Seq int64 `json:"seq"`
+	// Role is user, assistant, or person for what Author of the seller's wrote.
 	Role      string `json:"role"`
+	Author    string `json:"author,omitempty"`
 	State     string `json:"state"`
 	Content   string `json:"content"`
 	Truncated bool   `json:"truncated,omitempty"`

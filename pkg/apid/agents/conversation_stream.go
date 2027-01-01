@@ -215,8 +215,9 @@ var activityKinds = map[string]string{
 	"webfetch": api.AgentActivityBrowsing, "websearch": api.AgentActivityBrowsing, "web_fetch": api.AgentActivityBrowsing,
 	"web_search": api.AgentActivityBrowsing, "gregale_browse": api.AgentActivityBrowsing, "gregale_browser": api.AgentActivityBrowsing,
 	"todowrite": api.AgentActivityPlanning, "update_plan": api.AgentActivityPlanning,
-	api.AgentCapabilityAskUser: "", // its question comes with the reply
-	"":                         "",
+	api.AgentCapabilityAskUser:   "", // its question comes with the reply
+	api.AgentCapabilityAskPerson: "", // the chat shows that somebody was asked
+	"":                           "",
 }
 
 // activityKind is what a tool does, as a page may show it. Harnesses put the

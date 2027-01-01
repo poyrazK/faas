@@ -235,7 +235,7 @@ func (c agentPageConnections) End(ctx context.Context, accountID, tenantID, prov
 const agentCustomerWorkInterval = 30 * time.Second
 
 // runAgentCustomerWork makes released offers current, starts due runs, sends
-// run emails and removes old uploads until ctx ends.
+// the emails about runs and waiting chats, and removes old uploads until ctx ends.
 // Every row it works on is claimed first, so each apid may run it.
 func (s *server) runAgentCustomerWork(ctx context.Context) {
 	t := time.NewTicker(agentCustomerWorkInterval)
@@ -244,6 +244,7 @@ func (s *server) runAgentCustomerWork(ctx context.Context) {
 		s.agentOffers.ApplyReleasedOffers(ctx)
 		s.agentOffers.RunDueSchedules(ctx, time.Now)
 		s.agentOffers.SendRunNotices(ctx)
+		s.agentOffers.SendChatNotices(ctx)
 		s.agentOffers.CleanUp(ctx)
 		select {
 		case <-ctx.Done():
@@ -261,6 +262,11 @@ func (h agentOffersHost) ClientIP(r *http.Request) string { return middleware.Cl
 func (s *server) agentPageCall() http.HandlerFunc {
 	guarded := s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall)))
 	return s.agentOffers.WithPageSession(guarded)
+}
+
+// agentInboxCall serves a person of a seller's inbox, who has no account.
+func (s *server) agentInboxCall(serve func(agentoffers.StaffRequest)) http.HandlerFunc {
+	return s.agentOffers.WithInboxSession(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.InboxCall(serve))))
 }
 
 // agentWidgetCall is agentPageCall for the widget on a seller's site.

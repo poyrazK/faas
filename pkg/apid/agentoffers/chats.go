@@ -142,7 +142,9 @@ func (s *Service) SendSelfMessage(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	conv, ok := c.conversation(r.Context())
-	if !ok || !c.visitorMessage(body.Message) {
+	// What a visitor writes to a person starts no run, so it uses up none of
+	// its messages.
+	if !ok || conv.Person.State != agentstore.TakeoverJoined && !c.visitorMessage(body.Message) {
 		return
 	}
 	msg, existing, err := c.store.SendMessage(r.Context(), acct.ID, conv.ID, agentstore.NewMessage{Content: body.Message, DedupeKey: body.DedupeKey, TenantID: c.tenantID, Replaces: body.Replaces},
@@ -191,7 +193,8 @@ func (c customer) writeConversation(ctx context.Context, status int, conv agents
 
 func conversationJSON(conv agentstore.Conversation) api.CustomerAgentConversation {
 	out := api.CustomerAgentConversation{ID: conv.ID, Agent: conv.AgentName, Title: conv.Title, State: api.AgentConversationIdle, RunID: conv.RunID,
-		Messages: conv.Messages, CreatedAt: conv.CreatedAt, ExpiresAt: conv.ExpiresAt}
+		Messages: conv.Messages, CreatedAt: conv.CreatedAt, ExpiresAt: conv.ExpiresAt,
+		Person: customerPerson(conv.Person), CanAskPerson: conv.PersonOn && conv.InboxStaffed && (conv.Person.State == "" || conv.Person.State == agentstore.TakeoverEnded)}
 	if conv.RunID != "" || conv.Queued > 0 {
 		out.State = api.AgentConversationWorking
 	}
@@ -253,14 +256,7 @@ func (s *Service) ListSelfMessages(w http.ResponseWriter, r *http.Request, acct 
 	if !ok {
 		return
 	}
-	limit, prob := runPage(r)
-	var after int64
-	if raw := r.URL.Query().Get("after"); prob == nil && raw != "" {
-		var err error
-		if after, err = strconv.ParseInt(raw, 10, 64); err != nil || after < 0 {
-			prob = api.ErrValidation("after must be a message seq")
-		}
-	}
+	limit, after, prob := messagePage(r)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -274,6 +270,23 @@ func (s *Service) ListSelfMessages(w http.ResponseWriter, r *http.Request, acct 
 		c.fail(r.Context(), "customer_agent_conversation.messages", err)
 		return
 	}
+	c.write(http.StatusOK, messageList(found, limit))
+}
+
+// messagePage reads the page of messages a request asks for.
+func messagePage(r *http.Request) (limit int, after int64, prob *api.Problem) {
+	limit, prob = runPage(r)
+	if raw := r.URL.Query().Get("after"); prob == nil && raw != "" {
+		var err error
+		if after, err = strconv.ParseInt(raw, 10, 64); err != nil || after < 0 {
+			prob = api.ErrValidation("after must be a message seq")
+		}
+	}
+	return limit, after, prob
+}
+
+// messageList is a page of found, which holds one more when there are others.
+func messageList(found []agentstore.Message, limit int) api.CustomerAgentMessageList {
 	out := api.CustomerAgentMessageList{Items: make([]api.CustomerAgentMessage, 0, min(len(found), limit))}
 	if len(found) > limit {
 		found, out.NextAfter = found[:limit], found[limit-1].Seq
@@ -281,7 +294,7 @@ func (s *Service) ListSelfMessages(w http.ResponseWriter, r *http.Request, acct 
 	for _, m := range found {
 		out.Items = append(out.Items, customerMessageJSON(m))
 	}
-	c.write(http.StatusOK, out)
+	return out
 }
 
 // customerMessageErrors say in the customer's words why a message got no
@@ -302,7 +315,7 @@ var customerMessageErrors = map[string]string{
 }
 
 func customerMessageJSON(m agentstore.Message) api.CustomerAgentMessage {
-	out := api.CustomerAgentMessage{Seq: m.Seq, Role: m.Role, State: m.State(), Content: m.Content, Truncated: m.Truncated, ReplyTo: m.ReplyTo, Replaces: m.Replaces, RunID: m.RunID,
+	out := api.CustomerAgentMessage{Seq: m.Seq, Role: m.Role, Author: m.Author, State: m.State(), Content: m.Content, Truncated: m.Truncated, ReplyTo: m.ReplyTo, Replaces: m.Replaces, RunID: m.RunID,
 		Question: m.Question, CreatedAt: m.CreatedAt}
 	if out.State != api.AgentMessageFailed {
 		return out

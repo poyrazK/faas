@@ -165,6 +165,7 @@
       </div>
       <ol id="messages" class="messages" aria-live="polite"></ol>
       <div id="chat-approvals"></div>
+      <p id="chat-person" class="muted" role="status" hidden></p>
       <form id="composer" hidden>
         <label for="message">Your message</label>
         <textarea id="message" required></textarea>
@@ -174,6 +175,8 @@
       <p id="chat-problem" class="error" role="alert" hidden></p>
       <div class="buttons">
         <button id="chat-stop" type="button" class="quiet" hidden>Stop</button>
+        <button id="chat-ask" type="button" class="quiet" hidden>Talk to a person</button>
+        <button id="chat-agent" type="button" class="quiet" hidden>Go on with the agent</button>
         <button id="chat-delete" type="button" class="quiet" hidden>Delete conversation</button>
       </div>
       <p id="chat-ends" class="muted"></p>

@@ -13603,16 +13603,19 @@ const (
 	// emails. A chat waits AgentTakeoverWaitSec for somebody to join, and the
 	// agent takes it back when a message waited AgentTakeoverIdleSec for the
 	// person who did. AgentTakeoverReasonMaxBytes bounds why it was asked.
-	AgentInboxPeopleMax         = 10
-	AgentInboxesPerEmailMax     = 10
-	AgentInboxLinkTTLSec        = 3600
-	AgentInboxSessionTTLSec     = 8 * 3600
-	AgentInboxNoticesPerDay     = 200
-	AgentInboxNoticeAttemptsMax = 5
-	AgentInboxChatsMax          = 100
-	AgentTakeoverWaitSec        = 24 * 3600
-	AgentTakeoverIdleSec        = 30 * 60
-	AgentTakeoverReasonMaxBytes = 500
+	AgentInboxPeopleMax     = 10
+	AgentInboxesPerEmailMax = 10
+	AgentInboxLinkTTLSec    = 3600
+	AgentInboxSessionTTLSec = 8 * 3600
+	// AgentInboxLinksPerEmailPerHour bounds what anybody can have sent to one
+	// address, per apid.
+	AgentInboxLinksPerEmailPerHour = 5
+	AgentInboxNoticesPerDay        = 200
+	AgentInboxNoticeAttemptsMax    = 5
+	AgentInboxChatsMax             = 100
+	AgentTakeoverWaitSec           = 24 * 3600
+	AgentTakeoverIdleSec           = 30 * 60
+	AgentTakeoverReasonMaxBytes    = 500
 
 	// ADR-20261231165000: the widget on a seller's sites. AgentWidgetSitesMax
 	// bounds the origins of one seller. A visitor who has not signed in may

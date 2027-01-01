@@ -21,7 +21,7 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 	}
 	var policy []byte
 	var plan, taint string
-	var recordContent, memory, conversation bool
+	var recordContent, memory, conversation, person bool
 	err := a.pool.QueryRow(ctx, `
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM agent_run_overrides o WHERE o.run_id = run.id AND (o.models_only OR o.test_command IS NOT NULL))
 		            THEN NULL ELSE version.capability_policy END, account.plan,
@@ -29,7 +29,9 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		            WHEN run.github_repository IS NOT NULL THEN '`+api.AgentRunTaintGitHub+`'
 		            ELSE coalesce(summary.taint_source, '') END,
 		       version.record_content, version.memory IS NOT NULL,
-		       EXISTS (SELECT 1 FROM agent_conversation_messages turn WHERE turn.run_id = run.id AND turn.role = 'user')
+		       EXISTS (SELECT 1 FROM agent_conversation_messages turn WHERE turn.run_id = run.id AND turn.role = 'user'),
+		       EXISTS (SELECT 1 FROM agent_conversation_messages turn JOIN agent_conversations chat ON chat.id = turn.conversation_id AND chat.customer_started
+		                WHERE turn.run_id = run.id AND turn.role = 'user' AND `+personReachable+`)
 		  FROM agent_runs run
 		  JOIN agent_versions version
 		    ON version.agent_id = run.agent_id AND version.version = run.agent_version
@@ -45,7 +47,7 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		   AND run.lease_expires_at > clock_timestamp()
 		   AND run.cancel_requested_at IS NULL`,
 		run.RunID, run.AccountID, run.LeaseToken, run.AgentID, run.AgentVersion, run.TenantID,
-	).Scan(&policy, &plan, &taint, &recordContent, &memory, &conversation)
+	).Scan(&policy, &plan, &taint, &recordContent, &memory, &conversation, &person)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentRunCapabilities{}, false, nil
 	}
@@ -53,7 +55,7 @@ func (a *PostgresAgentRuns) AgentRunCapabilities(ctx context.Context, run AgentR
 		return AgentRunCapabilities{}, false, fmt.Errorf("read agent run capabilities: %w", err)
 	}
 	caps := AgentRunCapabilities{Plan: api.Plan(plan), Taint: taint, RecordContent: recordContent, Memory: memory,
-		Conversation: conversation}
+		Conversation: conversation, Person: person}
 	if len(policy) > 0 {
 		caps.Policy = &api.AgentCapabilityPolicy{}
 		if err := json.Unmarshal(policy, caps.Policy); err != nil {

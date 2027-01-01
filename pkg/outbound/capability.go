@@ -118,6 +118,9 @@ type AgentRunCapabilities struct {
 	// Conversation: the run is a turn of a conversation, so it has a user to
 	// ask (ADR-20261224213000 amendment 5).
 	Conversation bool
+	// Person: a person can take that conversation over, and somebody is
+	// there to ask (ADR-20270101104445).
+	Person bool
 	// tenantID is a sandbox session's tenant. A run's comes with its lease.
 	tenantID string
 }
@@ -200,7 +203,9 @@ type CapabilityGateway struct {
 	Memory AgentMemorySearcher
 	// Questions lets conversations' turns ask their user. Nil is off.
 	Questions AgentConversationQuestions
-	Metrics   *CapabilityMetrics
+	// People, when set, can be asked to take over a customer's conversation.
+	People  AgentPersonRequests
+	Metrics *CapabilityMetrics
 	// ToolTimeout bounds one built-in tool call; zero means a minute. A
 	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
@@ -377,6 +382,10 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	if g.Questions != nil && cr.caps.Conversation {
 		registered[askUserTool.Name] = nil // the gateway's own, in no policy
 		s.AddTool(askUserTool, askUser(g.Questions, cr.run))
+	}
+	if g.People != nil && cr.caps.Person {
+		registered[askPersonTool.Name] = nil // the gateway's own, in no policy
+		s.AddTool(askPersonTool, askPerson(g.People, cr.run))
 	}
 	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
