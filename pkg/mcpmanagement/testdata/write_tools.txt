@@ -179,6 +179,7 @@ gregale_undo_sandbox_workspace_edits
 gregale_update_data
 gregale_update_mission_task
 gregale_update_sandbox
+gregale_update_web_agent
 gregale_validate_repair_patch
 gregale_verify_application_response
 gregale_verify_github_push_release
