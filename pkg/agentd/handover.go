@@ -57,9 +57,14 @@ func (a *Agentd) liveContext(ctx context.Context) (context.Context, context.Canc
 	if !a.handsOver() {
 		return ctx, func() {}
 	}
+	return outlive(ctx, api.AgentRunHandoverDrainSec*time.Second)
+}
+
+// outlive returns a context that ends grace after ctx does.
+func outlive(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
 	live, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	unwatch := context.AfterFunc(ctx, func() {
-		timer := time.NewTimer(api.AgentRunHandoverDrainSec * time.Second)
+		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
@@ -97,6 +102,8 @@ type handoverState struct {
 	// CheckpointsStopped is why no further checkpoint may be stored: one is
 	// missing (ADR-20261224211500).
 	CheckpointsStopped string `json:"checkpoints_stopped,omitempty"`
+	// Checkout is what the run's saved files may start from (amendment 3).
+	Checkout *agentstore.CheckoutArchive `json:"checkout,omitempty"`
 }
 
 func (r *run) state() handoverState {
@@ -107,7 +114,7 @@ func (r *run) state() handoverState {
 		ResultSchema: r.claim.ResultSchema, Log: r.tail.buf, LogDropped: r.tail.dropped, OutputBytes: r.output.bytes,
 		OutputText: r.output.text, OutputCut: r.output.cut, OutputNotedAt: r.output.notedAt, LateUsage: r.lateUsage,
 		ConversationID: r.claim.ConversationID, Reply: r.reply.buf, ReplyDropped: r.reply.dropped,
-		CheckpointsStopped: r.checkpoints.reason()}
+		CheckpointsStopped: r.checkpoints.reason(), Checkout: r.checkout}
 }
 
 func (r *run) restore(s handoverState) {
@@ -123,7 +130,7 @@ func (r *run) restore(s handoverState) {
 	r.lateUsage = s.LateUsage
 	r.claim.ConversationID, r.claim.Attempt = s.ConversationID, s.Attempt
 	r.reply = tailBuffer{max: replyOutputBytes, buf: s.Reply, dropped: s.ReplyDropped}
-	r.checkpoints.stopped = s.CheckpointsStopped
+	r.checkpoints.stopped, r.checkout = s.CheckpointsStopped, s.Checkout
 }
 
 // shutdown starts a run's hand-over because the replica stops. A run schedd

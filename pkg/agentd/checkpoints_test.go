@@ -54,7 +54,7 @@ func newCheckpointFixture(t *testing.T) *checkpointFixture {
 }
 
 func (f *checkpointFixture) agentd(on bool) *agentd.Agentd {
-	return newAgentdWith(f.t, f.store, f.fake, func(c *agentd.Config) { c.Checkpoints = on }).
+	return newAgentdWith(f.t, f.store, f.fake, func(c *agentd.Config) { c.Checkpoints, c.SaveSinceCheckout = on, true }).
 		WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: f.backend, TempDir: f.temp})
 }
 

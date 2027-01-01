@@ -67,8 +67,7 @@ func sealCPState(specPath, recipientsPath, out, primary string) error {
 	if err != nil {
 		return fmt.Errorf("read recipients: %w", err)
 	}
-	//nolint:staticcheck // SA1019: existing recipient files hold X25519 keys; the post-quantum parser refuses them.
-	recipients, err := age.ParseRecipients(bytes.NewReader(recipientsBody))
+	recipients, err := age.ParseRecipients(bytes.NewReader(recipientsBody)) //nolint:staticcheck // SA1019: the deployed backup recipients are X25519 keys; the post-quantum parser refuses them.
 	if err != nil {
 		return fmt.Errorf("parse recipients: %w", err)
 	}
