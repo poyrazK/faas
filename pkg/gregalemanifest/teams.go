@@ -27,6 +27,9 @@ type TeamConfig struct {
 	// Triggers start the released team. They are an agent's triggers, but
 	// each kind may set overlap, and comments start no team.
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
+	// Deliver sends the result when the team finishes, as an agent's deliver
+	// does when a run succeeds.
+	Deliver []AgentDeliveryConfig `yaml:"deliver,omitempty"`
 }
 
 // TeamMemberConfig is a hosted agent of the team. Shared is one this file
@@ -218,8 +221,29 @@ func (t *TeamConfig) Definition(agents []AgentConfig) (api.AgentTeamDefinition, 
 	if out.Result, err = g.result(); err != nil {
 		return out, err
 	}
-	out.Triggers, err = t.triggers()
+	if out.Triggers, err = t.triggers(); err != nil {
+		return out, err
+	}
+	out.Deliver, err = t.deliver()
 	return out, err
+}
+
+func (t *TeamConfig) deliver() ([]api.AgentTeamDelivery, error) {
+	if len(t.Deliver) > api.AgentDeliveriesPerVersionMax {
+		return nil, fmt.Errorf("deliver: %d exceed the limit of %d per team", len(t.Deliver), api.AgentDeliveriesPerVersionMax)
+	}
+	if err := validateDeliver(t.Deliver); err != nil {
+		return nil, err
+	}
+	pullRequests := slices.ContainsFunc(t.Triggers, func(c AgentTriggerConfig) bool { return c.GitHub == "pull_request" })
+	var out []api.AgentTeamDelivery
+	for i, d := range t.Deliver {
+		if api.AgentDeliveryNeedsPullRequest(d.Type) && !pullRequests {
+			return nil, fmt.Errorf("deliver[%d]: %s needs a team that a pull request starts; add a github: pull_request trigger", i, d.Type)
+		}
+		out = append(out, api.AgentTeamDelivery{Type: d.Type, Field: d.Field, Bucket: d.Bucket, Prefix: d.Prefix})
+	}
+	return out, nil
 }
 
 func (t *TeamConfig) budgetCents() (int64, error) {
@@ -543,12 +567,14 @@ func (m *Manifest) AgentTeams() (map[string]api.AgentTeamDefinition, error) {
 	return out, nil
 }
 
-// WithoutTeamTriggers is a copy of the manifest whose teams have no triggers.
+// WithoutTeamTriggers is a copy of the manifest whose teams have no triggers,
+// and none of the deliveries that need a pull request's.
 func (m *Manifest) WithoutTeamTriggers() *Manifest {
 	out := *m
 	out.Teams = slices.Clone(m.Teams)
 	for i := range out.Teams {
 		out.Teams[i].Triggers = nil
+		out.Teams[i].Deliver = slices.DeleteFunc(slices.Clone(out.Teams[i].Deliver), func(d AgentDeliveryConfig) bool { return api.AgentDeliveryNeedsPullRequest(d.Type) })
 	}
 	return &out
 }

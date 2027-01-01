@@ -335,7 +335,7 @@ func (f agentTriggerFixture) teamPins(t *testing.T, budget int64) json.RawMessag
 	add(api.NewAgentScheduleTrigger("notes", 1, "* * * * *", "", "", nil, nil))
 	add(api.NewAgentPullRequestTrigger("notes", 1, "acme/shop", []string{"opened"}, api.AgentPullRequestFilter{}))
 	add(api.NewAgentWebhookTrigger("notes", 1, "crm", []string{"deal.*"}, nil))
-	pins, err := agentstore.New(f.owner).ResolveTeams(t.Context(), f.app.AccountID, f.app.ID, map[string]api.AgentTeamDefinition{"notes": def}, nil, time.Now())
+	pins, err := agentstore.New(f.owner).ResolveTeams(t.Context(), agentstore.TeamDeploy{AccountID: f.app.AccountID, AppID: f.app.ID}, map[string]api.AgentTeamDefinition{"notes": def}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
