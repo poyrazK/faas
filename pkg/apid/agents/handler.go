@@ -85,6 +85,9 @@ type Handler struct {
 	// CallerToolsEnabled accepts capability_policy.caller_tools
 	// (FAAS_OUTBOUND_AGENT_CALLER_TOOLS).
 	CallerToolsEnabled bool
+	// PrivateEnabled accepts capability_policy.private
+	// (ADR-20261230130000).
+	PrivateEnabled bool
 	// ToolRulesEnabled accepts capability_policy.rules and limits
 	// (FAAS_AGENT_TOOL_RULES).
 	ToolRulesEnabled bool

@@ -1,4 +1,4 @@
--- filename: 20270101184750100_agent_setups.sql
+-- filename: 20270101222301100_agent_setups.sql
 -- migration-compat: expand
 -- ADR-20261231150500 step 2: what an agent's setup command made, saved as an
 -- image that the runs of a commit with the same lockfiles mount.

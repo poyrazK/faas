@@ -105,6 +105,13 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			log.Error("agent run: prepare", "err", err)
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
+		if len(req.PrivateHosts) > 0 {
+			// Also after a preset snapshot's restore: the relay is this run's.
+			if err := startPrivateAccess(newPrivateNames(req.PrivateHosts), log); err != nil { //nolint:contextcheck // The relay lives as long as the guest, which serves one run.
+				log.Error("agent run: private access", "err", err)
+				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
+			}
+		}
 		var baseline agentrunproto.CheckoutBaseline
 		if req.Checkout != nil {
 			var code string

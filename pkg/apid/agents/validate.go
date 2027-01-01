@@ -139,7 +139,7 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if p := in.CapabilityPolicy; p != nil && !h.ToolRulesEnabled && len(p.Rules)+len(p.Limits) > 0 {
 		return agentstore.VersionSpec{}, api.ErrValidation("tool rules and limits are not available yet; leave them out of the version")
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled, h.CallerToolsEnabled)
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled, h.ConnectionsEnabled, h.CallerToolsEnabled, h.PrivateEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}

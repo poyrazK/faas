@@ -82970,9 +82970,10 @@ CREATE TABLE public.sandbox_cli_apps (
 CREATE TABLE public.sandbox_connector_dials (
     ticket_sha256 bytea NOT NULL,
     connector_id uuid NOT NULL,
-    sandbox_id uuid NOT NULL,
+    sandbox_id uuid,
     service text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    agent_run_id uuid,
     CONSTRAINT sandbox_connector_dials_ticket_sha256_check CHECK ((octet_length(ticket_sha256) = 32))
 );
 
@@ -107969,6 +107970,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 
 --
+-- Name: sandbox_connector_dials sandbox_connector_dials_caller_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_caller_check CHECK ((num_nonnulls(sandbox_id, agent_run_id) = 1)) NOT VALID;
+
+
+--
 -- Name: sandbox_connector_dials sandbox_connector_dials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -126531,6 +126540,13 @@ CREATE INDEX sandbox_checkpoints_tool_version ON public.sandbox_checkpoints USIN
 --
 
 CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (app_id);
+
+
+--
+-- Name: sandbox_connector_dials_agent_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_connector_dials_agent_run_idx ON public.sandbox_connector_dials USING btree (agent_run_id);
 
 
 --
@@ -160480,6 +160496,14 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_connector_dials sandbox_connector_dials_agent_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_connector_dials
+    ADD CONSTRAINT sandbox_connector_dials_agent_run_id_fkey FOREIGN KEY (agent_run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
 
 
 --

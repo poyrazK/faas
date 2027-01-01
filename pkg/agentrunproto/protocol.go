@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 const (
@@ -198,6 +199,11 @@ type Request struct {
 	// Repair and Changes (ADR-20261224190100) are sent behind a switch too.
 	Repair  *Repair  `json:"repair,omitempty"`
 	Changes *Changes `json:"changes,omitempty"`
+	// PrivateHosts are the names of the internal apps and services the run may
+	// call (ADR-20261230130000 §2), which guest-init resolves and relays. The
+	// host checks every connection itself. Sent only for a version with
+	// private access, which a switch admits.
+	PrivateHosts []string `json:"private_hosts,omitempty"`
 	// PresetBase names the preset the command uses when the VM's root is an
 	// image of the agent's own: guest-init lends it from the shared base
 	// (ADR-20261231150500 §2). An older guest refuses the field, but an older
@@ -241,6 +247,8 @@ func (r Request) Validate() error {
 		return fmt.Errorf("%w: max_output_bytes is outside 0-%d", ErrInvalidRequest, api.AgentRunOutputFilesMaxBytes)
 	case len(r.Env) > MaxEnvEntries:
 		return fmt.Errorf("%w: at most %d environment entries", ErrInvalidRequest, MaxEnvEntries)
+	case len(r.PrivateHosts) > 0 && !sandboxproto.ValidPrivateHosts(r.PrivateHosts):
+		return fmt.Errorf("%w: private_hosts holds a name that is not private", ErrInvalidRequest)
 	case len(r.Files) > api.AgentRunInputFilesMax:
 		return fmt.Errorf("%w: at most %d input files", ErrInvalidRequest, api.AgentRunInputFilesMax)
 	}
