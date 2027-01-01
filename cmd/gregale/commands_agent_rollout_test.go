@@ -68,7 +68,8 @@ func TestAgentRollout(t *testing.T) {
 func TestAgentScoring(t *testing.T) {
 	status := api.AgentScoringStatus{Agent: "triage", Version: 3, SpentMillicents: 123_000, GradedToday: 7, DailyLimit: 500,
 		Settings: &api.AgentScoring{Model: "gpt-5-mini", Sample: 10, MonthlyBudgetMillicents: 500_000, Criteria: []api.AgentScoringCriterion{{Name: "accuracy"}, {Name: "tone"}}},
-		Runs:     []api.AgentGradingCount{{State: "done", Runs: 40}, {State: "skipped", Reason: api.AgentGradingDailyLimit, Runs: 2}}}
+		Runs:     []api.AgentGradingCount{{State: "done", Runs: 40}, {State: "skipped", Reason: api.AgentGradingDailyLimit, Runs: 2}},
+		AgentGradeCheck: api.AgentGradeCheck{Unchecked: []string{"run-2"}, Agreement: []api.AgentGradeAgreement{{Name: "tone", Runs: 5, Near: 4, Furthest: []api.AgentGradePair{{ID: "run-1", Model: 1, People: 0.25}}}}}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path != "/v1/agents/triage/scoring" {
 			http.Error(w, "unexpected "+req.URL.Path, http.StatusNotFound)
@@ -92,7 +93,7 @@ func TestAgentScoring(t *testing.T) {
 		return out.String()
 	}
 	got := run()
-	for _, want := range []string{"gpt-5-mini grades 10% of the succeeded runs of triage on accuracy, tone", "1.23 of", "7 of 500", "skipped: daily limit"} {
+	for _, want := range []string{"gpt-5-mini grades 10% of the succeeded runs of triage on accuracy, tone", "1.23 of", "7 of 500", "skipped: daily limit", "run-1 (model 1.00, people 0.25)", "gregale agent score set run-2"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing from\n%s", want, got)
 		}

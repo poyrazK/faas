@@ -141,10 +141,10 @@ type listAgentTracesArgs struct {
 	Conversation string `json:"conversation,omitempty" jsonschema:"Only traces of this conversation"`
 	Failed       bool   `json:"failed,omitempty" jsonschema:"Only traces that failed"`
 	agentSearchArgs
-	Before       string `json:"before,omitempty" jsonschema:"next_before of the previous page"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"1 to 100"`
-	Stats        bool   `json:"stats,omitempty" jsonschema:"Return totals by agent instead of a list; of the filters only agent applies, and adds totals by day"`
-	Days         int    `json:"days,omitempty" jsonschema:"With stats: days to look back, 1 to 90 (default 7)"`
+	Before string `json:"before,omitempty" jsonschema:"next_before of the previous page"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"1 to 100"`
+	Stats  bool   `json:"stats,omitempty" jsonschema:"Return totals by agent instead of a list; of the filters only agent applies, and adds totals by day"`
+	Days   int    `json:"days,omitempty" jsonschema:"With stats: days to look back, 1 to 90 (default 7)"`
 }
 
 func (m *management) listAgentTraces(ctx context.Context, a listAgentTracesArgs) (any, error) {
