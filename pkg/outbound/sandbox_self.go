@@ -55,7 +55,7 @@ func (s *SandboxSelfService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the first answer was lost.
 	status, reply, err := s.apid.sandboxSelf(r.Context(), principal.assertion, body)
 	if err != nil {
-		writeProblem(w, http.StatusBadGateway, api.CodeCapacityUnavailable, "The platform did not answer; check the sandbox before you try again", "2")
+		writeProblem(w, http.StatusBadGateway, "outbound_sandbox_self_unavailable", "The platform did not answer; check the sandbox before you try again", "")
 		return
 	}
 	contentType := "application/json"
