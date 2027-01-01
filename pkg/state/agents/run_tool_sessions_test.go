@@ -85,6 +85,15 @@ func TestRunToolSessions(t *testing.T) {
 	if err != nil || second.ID == first.ID {
 		t.Fatalf("a second open = %+v, %v", second, err)
 	}
+	room := func(callID string, limit int) error {
+		return s.RunToolSessionRoom(ctx, account, agents.RunToolCall{Run: caller, CallID: callID, Tool: "gregale_browser"}, limit)
+	}
+	if err := room("call-3", 2); !errors.Is(err, agents.ErrRunToolSessionsFull) {
+		t.Fatalf("room for a third session = %v", err)
+	}
+	if err := errors.Join(room("call-3", 3), room("call-2", 2)); err != nil {
+		t.Fatalf("room under the cap, or for a retry = %v", err)
+	}
 	if _, _, err := open(caller, "call-3", 2); !errors.Is(err, agents.ErrRunToolSessionsFull) || count("sandbox_sessions") != 3 {
 		t.Fatalf("an open past the cap = %v, with %d sessions", err, count("sandbox_sessions"))
 	}
