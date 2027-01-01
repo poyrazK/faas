@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -47,6 +48,9 @@ func (s *Store) workspaceCheckpoints(ctx context.Context, db sqlc.DBTX, accountI
 		switch {
 		case r.Template != "":
 			boot.Template = r.Template
+		case strings.HasPrefix(r.Image, api.SandboxTemplateRefPrefix):
+			// The template was deleted; opening it says so.
+			boot.Template = strings.TrimPrefix(r.Image, api.SandboxTemplateRefPrefix)
 		case r.Image != "":
 			boot.Image = r.Image
 		default:
