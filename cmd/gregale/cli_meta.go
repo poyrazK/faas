@@ -3819,6 +3819,20 @@ var cliCommands = []cliCommand{
 				{Name: "app", Value: "SLUG", Short: "report on one app (default: every app of the account)"},
 				{Name: "days", Value: "N", Short: "days to report, 1 to 90 (default 30)"},
 			}},
+			{Name: "visual-check", Short: "Compare pictures of an app's pages in each release with the one before it", Notes: []string{"Each check opens a sandbox browser, which counts as the account's sandbox usage."}, Examples: []string{"gregale release visual-check --app my-api --pages /,/pricing", "gregale release visual-check --app my-api --pages / --hold", "gregale release visual-check --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "pages", Value: "PATHS", Short: "pages to compare, separated by commas"},
+				{Name: "width", Value: "PIXELS", Short: "browser width, 320 to 1920 (default 1280)"},
+				{Name: "allow-difference", Value: "PERCENT", Short: "percent of a page that may differ (default 0.02)"},
+				{Name: "hold", Bool: true, Short: "keep a changed release in its first canary stage until someone accepts it"},
+				{Name: "off", Bool: true, Short: "turn the check off"},
+			}},
+			{Name: "visual", Short: "Show what looks different in a release, or accept it", Examples: []string{"gregale release visual v42 --app my-api", "gregale release visual v42 --app my-api --save pictures", "gregale release visual v42 --app my-api --accept --comment \"new pricing page\""}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
+				{Name: "save", Value: "FOLDER", Short: "save the pictures before, after and of the difference"},
+				{Name: "accept", Bool: true, Short: "accept the changes, so a held release goes on"},
+				{Name: "comment", Value: "TEXT", Short: "with --accept, why"},
+			}},
 			{Name: "timeline", Short: "Show a release's rollout, gates, approvals and history", Examples: []string{"gregale release timeline v42 --app my-api", "gregale release timeline v42 --app my-api --json"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
 				{Name: "routing-incident", Value: "ID", Short: "inspect delivery impact from this routing incident"},

@@ -1,6 +1,6 @@
--- filename: 20270101072900200_agent_widgets_validate.sql
+-- filename: 20270101090500200_agent_widgets_validate.sql
 -- migration-compat: expand
--- Validates the CHECK 20270101072900100 added, in a later transaction, so the
+-- Validates the CHECK 20270101090500100 added, in a later transaction, so the
 -- scan does not hold the ADD's lock.
 
 -- +goose Up

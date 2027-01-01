@@ -6975,6 +6975,7 @@ func (s *server) handler() http.Handler {
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
 	s.registerReleaseNotesRoutes(mux)
+	s.registerVisualCheckRoutes(mux)
 	s.registerReleaseNotesDeliveryRoutes(mux)
 	s.registerMigrationCheckRoutes(mux)
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))

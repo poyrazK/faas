@@ -117,6 +117,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release diff", "deployment diff"},
 	{"release notes", "deployment notes"},
 	{"release report", "deployment report"},
+	{"release visual", "deployment visual"},
+	{"release visual-check", "deployment visual-check"},
 	{"release notes-delivery", "deployment notes-delivery"},
 	{"release migrations", "deployment migrations"},
 	{"release timeline", "deployment timeline"},

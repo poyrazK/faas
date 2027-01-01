@@ -107,7 +107,7 @@ func agentRunsPool(t *testing.T) *pgxpool.Pool {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
-		"20270101072900100_agent_widgets.sql", "20270101072900300_agent_conversation_visitors.sql"} {
+		"20270101090500100_agent_widgets.sql", "20270101090500300_agent_conversation_visitors.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

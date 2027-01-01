@@ -1,4 +1,4 @@
--- filename: 20270101072900100_agent_widgets.sql
+-- filename: 20270101090500100_agent_widgets.sql
 -- migration-compat: expand
 -- ADR-20261231165000: a seller puts the agents it sells on its own sites. apid
 -- writes all of it. Every step is guarded, so a rerun converges.

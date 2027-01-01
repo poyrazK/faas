@@ -521,6 +521,8 @@ touch them. The tables below map each earlier name.
 | `gregale deployment timeline` | `gregale release timeline` |
 | `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
+| `gregale deployment visual-check` | `gregale release visual-check` |
+| `gregale deployment visual` | `gregale release visual` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
 | `gregale deploys cancel` | `gregale release cancel` |
