@@ -177,7 +177,7 @@ func NewOffer(method, rawURL string, body []byte, recipient, network, asset stri
 func (o Offer) Fingerprint() string {
 	h := sha256.New()
 	for _, part := range []string{o.Method, o.URL, o.BodySHA256} {
-		fmt.Fprintf(h, "%d:%s", len(part), part)
+		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

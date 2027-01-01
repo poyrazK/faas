@@ -387,7 +387,8 @@ func TestPaidFetchCrashAtEveryStep(t *testing.T) {
 			f.tool.Purchases = &dyingStore{Store: f.store, at: c.at}
 			func() {
 				defer func() {
-					if got := recover(); got != errCrash {
+					got := recover()
+					if err, _ := got.(error); !errors.Is(err, errCrash) {
 						t.Fatalf("the call did not die: %v", got)
 					}
 				}()

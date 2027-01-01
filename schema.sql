@@ -44175,7 +44175,7 @@ CREATE TABLE public.agent_purchases (
     CONSTRAINT agent_purchases_reason_check CHECK ((char_length(reason) <= 64)),
     CONSTRAINT agent_purchases_recipient_check CHECK (((char_length(recipient) >= 1) AND (char_length(recipient) <= 256))),
     CONSTRAINT agent_purchases_seller_check CHECK (((char_length(seller) >= 1) AND (char_length(seller) <= 253))),
-    CONSTRAINT agent_purchases_signed_payment_check CHECK (((octet_length(signed_payment) >= 1) AND (octet_length(signed_payment) <= 16384))),
+    CONSTRAINT agent_purchases_signed_payment_check CHECK (((octet_length(signed_payment) >= 1) AND (octet_length(signed_payment) <= 19456))),
     CONSTRAINT agent_purchases_state_check CHECK ((state = ANY (ARRAY['awaiting_approval'::text, 'approved'::text, 'reserved'::text, 'signed'::text, 'unknown'::text, 'paid'::text, 'not_paid'::text, 'refused'::text, 'denied'::text, 'expired'::text]))),
     CONSTRAINT agent_purchases_transaction_check CHECK ((char_length(transaction) <= 256)),
     CONSTRAINT agent_purchases_url_check CHECK (((char_length(url) >= 1) AND (char_length(url) <= 8192)))

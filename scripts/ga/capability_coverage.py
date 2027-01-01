@@ -224,7 +224,7 @@ RULES = [
     # Named volumes read by apps and functions, read and written by jobs (ADR-20261228093500).
     (r"^/v1/apps/volumes(/|$)|^/v1/jobs/(runs/)?volumes$|^/?volumes(/refresh)?$|^app-volumes?$|^volume-mount\.|^(app|deployment|job|job-run)-volume-attachments$|^(app|job)volumes?$", "Volumes for apps, functions and jobs"),
     # Agents on any site (ADR-20261223163000).
-    (r"^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
+    (r"payment[-_]connection|purchase[-_]polic|agent[-_]purchase|^purchase$|^add-agent-to-site$|^sitelearn$|^web[-_]?agent|/web-agent", "Gregale Agents"),
     (r"^/logo$|agent-run|agent-score|agent-trace|agent-context|outcome-?checks?|agent-conversation|agent-chat|agent-mission|agent-team|^team(-(member|plan|task))?-config\.|agent-directory|agent-listing|agent-execution|agent-callback|agent-offer|agent-tool|agent-artifacts|sandbox|^actionsimport$|^workspacearchive$|^wsync$|^textmerge$|browser-recording|browser-run|browser-recipe|^browser[-_]signing|browserrecording|desktopscale|desktop-?run|^agent|agents|^volbackup$|^ext4read$|oauth-clients|tenant[-_]?connection|^tenant_?oauth", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),

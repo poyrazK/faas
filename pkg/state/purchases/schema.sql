@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS agent_purchases (
     checked_at         timestamptz,
     reserved_on        date,
     -- Sealed by the caller, and removed once the purchase is settled.
-    signed_payment     bytea CHECK (octet_length(signed_payment) BETWEEN 1 AND 16384),
+    signed_payment     bytea CHECK (octet_length(signed_payment) BETWEEN 1 AND 19456),
     nonce              text CHECK (char_length(nonce) BETWEEN 1 AND 128),
     transaction        text CHECK (char_length(transaction) <= 256),
     delivered          boolean,

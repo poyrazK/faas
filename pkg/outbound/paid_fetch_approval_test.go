@@ -43,9 +43,9 @@ func (s *personStore) ApprovalDecision(_ context.Context, _ AgentRunIdentity, id
 	return decision, nil
 }
 
-func (s *personStore) ReleaseApproval(_ context.Context, _ AgentRunIdentity, id string) error {
-	s.f.exec(`UPDATE agent_run_approvals SET released_at=now() WHERE id=$1`, id)
-	return nil
+func (s *personStore) ReleaseApproval(ctx context.Context, _ AgentRunIdentity, id string) error {
+	_, err := s.f.pool.Exec(ctx, `UPDATE agent_run_approvals SET released_at=now() WHERE id=$1`, id)
+	return err
 }
 
 func says(decision string) func(int, uuid.UUID) string {

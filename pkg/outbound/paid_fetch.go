@@ -192,7 +192,7 @@ const paidFetchRounds = 3
 func (p *PaidFetch) call(ctx context.Context, run AgentRunIdentity, raw json.RawMessage) (string, bool, error) {
 	req, err := parsePaidRequest(raw)
 	if err != nil {
-		return err.Error(), true, nil
+		return err.Error(), true, nil //nolint:nilerr // the refusal is the tool's answer.
 	}
 	for round := 1; ; round++ {
 		again, text, isErr, err := p.round(ctx, run, req, round == paidFetchRounds)
@@ -262,7 +262,7 @@ func (p *PaidFetch) round(ctx context.Context, run AgentRunIdentity, req paidReq
 func (p *PaidFetch) request(ctx context.Context, run AgentRunIdentity, req paidRequest, buyer purchases.Buyer, account uuid.UUID, wallet purchases.Connection, offer x402.Offer) (purchases.Purchase, string, error) {
 	thing, err := purchase.NewOffer(req.method, req.url.String(), []byte(req.body), offer.Recipient, offer.Token.Network, offer.Token.Asset, offer.MicroUSD)
 	if err != nil {
-		return purchases.Purchase{}, err.Error(), nil
+		return purchases.Purchase{}, err.Error(), nil //nolint:nilerr // the refusal is the tool's answer.
 	}
 	asker, _ := ctx.Value(personAskerKey{}).(personAsker)
 	bought, _, err := p.Purchases.Request(ctx, purchases.Request{Account: account, Org: buyer.Org, Agent: buyer.Agent, Connection: wallet.ID,

@@ -328,9 +328,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents purchases policies` | `gregale agent purchase policy list` |
 | `gregale agents purchases policy-clear` | `gregale agent purchase policy clear` |
 | `gregale agents purchases policy-set` | `gregale agent purchase policy set` |
-| `gregale agents purchases wallet-add` | `gregale agent purchase wallet add` |
+| `gregale agents purchases wallet-create` | `gregale agent purchase wallet create` |
+| `gregale agents purchases wallet-delete` | `gregale agent purchase wallet delete` |
 | `gregale agents purchases wallet-pause` | `gregale agent purchase wallet pause` |
-| `gregale agents purchases wallet-remove` | `gregale agent purchase wallet remove` |
 | `gregale agents purchases wallet-resume` | `gregale agent purchase wallet resume` |
 | `gregale agents purchases wallets` | `gregale agent purchase wallet list` |
 | `gregale agents remotes create` | `gregale agent remote create` |
