@@ -37,9 +37,6 @@ const (
 	// loadFreeMin is well under what one free slot serves in a phase, and over
 	// what slips in while every paid lane is between two Runs.
 	loadFreeMin = 5
-	// loadOrderMargin covers the time from claim to a started guest, which
-	// differs between Runs. A Run in the full queue waits longer.
-	loadOrderMargin = 1500 * time.Millisecond
 )
 
 // loadAccount submits Runs, each lane waiting for its own before the next.
@@ -48,41 +45,6 @@ type loadAccount struct {
 	plan   api.Plan
 	lanes  int
 	client *api.Client
-}
-
-type loadRun struct {
-	account string
-	id      string
-	status  api.ExecutionStatus
-	// wait is admission to a running guest.
-	wait time.Duration
-	// created and started are zero where the Run did not get that far.
-	created, started time.Time
-}
-
-// startedWithin counts the Runs whose guest started between from and to.
-func startedWithin(runs []loadRun, from, to time.Time) int {
-	n := 0
-	for _, run := range runs {
-		if run.started.After(from) && run.started.Before(to) {
-			n++
-		}
-	}
-	return n
-}
-
-// overtaken counts the Free Runs that started while a paid Run was waiting:
-// one admitted over loadOrderMargin earlier that started as much later.
-func overtaken(paid, free []loadRun) int {
-	n := 0
-	for _, run := range free {
-		if !run.started.IsZero() && slices.ContainsFunc(paid, func(p loadRun) bool {
-			return !p.started.IsZero() && run.started.Sub(p.created) > loadOrderMargin && p.started.Sub(run.started) > loadOrderMargin
-		}) {
-			n++
-		}
-	}
-	return n
 }
 
 func (f *runFixture) loadAccounts(t *testing.T, plan api.Plan, count, lanes int) []loadAccount {
@@ -152,6 +114,11 @@ func oneLoadRun(ctx context.Context, account loadAccount) (loadRun, error) {
 	run := loadRun{account: account.id, id: row.ID, status: row.Status, wait: runStartDelay(row)}
 	if run.created, err = time.Parse(time.RFC3339Nano, row.CreatedAt); err != nil {
 		return loadRun{}, err
+	}
+	if row.FinishedAt != nil {
+		if run.finished, err = time.Parse(time.RFC3339Nano, *row.FinishedAt); err != nil {
+			return loadRun{}, err
+		}
 	}
 	if row.StartedAt != nil {
 		if run.started, err = time.Parse(time.RFC3339Nano, *row.StartedAt); err != nil {
