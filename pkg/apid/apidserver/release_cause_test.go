@@ -16,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
@@ -25,6 +26,15 @@ type causeIssues struct{ MemStore *state.MemStore }
 func (causeIssues) ReleaseCauseIssues(context.Context, string, string, string, int) ([]state.ReleaseCauseIssue, error) {
 	return []state.ReleaseCauseIssue{{ID: "0f8fad5b-d9cb-469f-a165-70867728950e", Title: "TypeError: secret customer text", Events: 31,
 		Event: api.IssueEvent{Frames: []api.IssueFrame{{File: "/app/src/orders.js", Line: 11, InApp: true}}}}}, nil
+}
+
+// The in-memory store keeps no request telemetry; this release's is clean.
+func (causeIssues) RequestTelemetryErrorsByRoute(context.Context, sqlc.RequestTelemetryErrorsByRouteParams) ([]sqlc.RequestTelemetryErrorsByRouteRow, error) {
+	return nil, nil
+}
+
+func (causeIssues) RequestTelemetryBaselineP95ByRoute(context.Context, sqlc.RequestTelemetryBaselineP95ByRouteParams) ([]sqlc.RequestTelemetryBaselineP95ByRouteRow, error) {
+	return nil, nil
 }
 
 const causeOtherCommit = "3333333333333333333333333333333333333333"
