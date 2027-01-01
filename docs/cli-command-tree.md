@@ -672,6 +672,9 @@ touch them. The tables below map each earlier name.
 | `gregale insights destinations list` | `gregale insight destination list` |
 | `gregale insights events` | `gregale insight event list` |
 | `gregale insights funnel` | `gregale insight funnel get` |
+| `gregale insights imports create` | `gregale insight import create` |
+| `gregale insights imports delete` | `gregale insight import delete` |
+| `gregale insights imports list` | `gregale insight import list` |
 | `gregale insights keys create` | `gregale insight key create` |
 | `gregale insights keys delete` | `gregale insight key delete` |
 | `gregale insights keys list` | `gregale insight key list` |
