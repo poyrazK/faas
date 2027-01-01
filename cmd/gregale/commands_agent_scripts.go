@@ -86,7 +86,7 @@ func cmdAgentScriptSet(args []string) int {
 // readAgentScript reads no more than a script may hold, so a wrong path, like
 // a log or a device, is refused at once.
 func readAgentScript(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openCustomerFile(path)
 	if err != nil {
 		return "", err
 	}
