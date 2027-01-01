@@ -74,6 +74,9 @@ type sandboxSyncBase struct {
 	// SyncedAt is when the record was saved, in Unix milliseconds: a session
 	// forked later holds what the record says.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
+	// Sending is what the last sync was pushing when this was saved; it is
+	// gone once the push is known to have ended well.
+	Sending *wsync.Sending `json:"sending,omitempty"`
 }
 
 // sandboxSyncSide counts one side's changes.
@@ -474,6 +477,7 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		}
 	}
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(listed.entries)
+	kept.Sending.Landed(base, remote)
 	if o.Volume != nil && o.Volume.Delete {
 		// What the volume has counts as agreed on, so a file the folder
 		// lacks is one it deleted.
@@ -615,6 +619,14 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		return o.print(report)
 	}
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
+		// Saved before the push, so that one whose answer is lost is known for
+		// this sync's own.
+		sent := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
+		err := saveBase(sandboxSyncBase{Entries: sortedEntries(sent), Dirs: baseDirs, GitHead: gitHead, Sending: plan.Sending()})
+		if _, statErr := os.Stat(statePath); err != nil && (!firstSync || statErr == nil) {
+			// The record there would be older than the sandbox's files.
+			return printErr("Could not save the sync's record, so nothing was sent to the sandbox", err)
+		}
 		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, push, remote)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {

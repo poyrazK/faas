@@ -119,6 +119,13 @@ Local deletes go through the same engine. Pushes always carry bases, even
 for a conflict resolved as `local` (the base is the sandbox version the plan
 saw), so a sandbox write during the sync is never overwritten unseen.
 
+The record names what a push is about to send (`sending`) before the push
+starts. A push can be applied although the sync never hears so (a dropped
+connection, a killed command, a full disk); the next sync takes each of those
+paths the sandbox now holds as sent for agreed on, instead of reading its own
+push as a change made in the sandbox. Where an existing record cannot be
+replaced, nothing is sent.
+
 ### Chunks (slice 3)
 
 A file of `wsync.ChunkThreshold` (256 KiB) or more travels as FastCDC

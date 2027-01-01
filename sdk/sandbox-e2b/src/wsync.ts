@@ -1605,7 +1605,27 @@ export function userCacheDir(): string {
   }
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number };
+/**
+ * What a sync is about to push, kept in its record before the push starts. A push whose answer is lost may still have
+ * been applied; without this the next sync would take its own files for changes made in the sandbox.
+ */
+export type Sending = { puts?: Entry[]; deletes?: string[] };
+
+/** The plan's push of files, or undefined when it has none. */
+export function sendingOf(plan: SyncPlan): Sending | undefined {
+  if (plan.push.length === 0) return undefined;
+  const puts = plan.push.flatMap((op) => (op.kind === 'put' && op.entry ? [op.entry] : []));
+  const deletes = plan.push.flatMap((op) => (op.kind === 'delete' ? [op.path] : []));
+  return { ...(puts.length ? { puts } : {}), ...(deletes.length ? { deletes } : {}) };
+}
+
+/** Puts into base what the sandbox holds of s; what did not arrive, or changed there afterwards, keeps its old base. */
+export function landed(s: Sending | undefined, base: Index, remote: Index): void {
+  for (const e of s?.puts ?? []) if (remote.has(e.path) && version(remote.get(e.path)) === version(e)) base.set(e.path, e);
+  for (const p of s?.deletes ?? []) if (!remote.has(p)) base.delete(p);
+}
+
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number; sending?: Sending };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1614,14 +1634,14 @@ export function basePath(stateDir: string, sandboxId: string, local: string, rel
 }
 
 /** The record of a sync; syncedAt is when it was saved, in Unix milliseconds. */
-export type Agreed = { base: Index; dirs: string[]; gitHead?: string; syncedAt?: number };
+export type Agreed = { base: Index; dirs: string[]; gitHead?: string; syncedAt?: number; sending?: Sending };
 
 /** The pair's record, or undefined when it was never synced here. */
 export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<Agreed | undefined> {
   try {
     const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
     if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return undefined;
-    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head, syncedAt: b.synced_at_ms };
+    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head, syncedAt: b.synced_at_ms, sending: b.sending };
   } catch {
     return undefined;
   }

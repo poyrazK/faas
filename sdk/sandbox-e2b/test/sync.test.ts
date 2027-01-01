@@ -832,7 +832,41 @@ test('Sandbox.sync reports a conflict the sandbox found while applying', async (
     assert.equal(r.applied, false);
     assert.equal(r.conflicts[0]?.path, 'a.txt');
     assert.equal(await read(remote, 'a.txt'), 'racing');
-    assert.deepEqual((await fsp.readdir(state)).filter((f) => f.endsWith('.json')), [], 'no base is saved after a conflict');
+    const record = await w.loadBase(w.basePath(state, ID, local, '.'), ID, local, '.');
+    assert.equal(record?.base.size, 0, 'nothing is agreed on after a conflict');
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync knows a push whose answer was lost for its own', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) await put(local, name, 'v1');
+    const f = fakeSandbox(remote);
+    const inner = f.opts.fetch;
+    let lose = false;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await inner(input, init);
+      if (!lose || !String(input).includes('/files:sync')) return res;
+      lose = false;
+      throw new TypeError('the connection dropped');
+    }) as typeof globalThis.fetch;
+    const sb = await Sandbox.connect(ID, f.opts);
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    await put(local, 'a.txt', 'v2');
+    await put(local, 'b.txt', 'v2');
+    await fsp.rm(path.join(local, 'c.txt'));
+    lose = true;
+    await assert.rejects(sb.sync(local, { stateDir: state }));
+    assert.equal(await read(remote, 'a.txt'), 'v2');
+    const want = { 'a.txt': 'v3', 'b.txt': 'v1', 'c.txt': 'back' };
+    for (const [name, body] of Object.entries(want)) await put(local, name, body);
+    const r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.conflicts], [true, []]);
+    for (const [name, body] of Object.entries(want)) assert.deepEqual([await read(local, name), await read(remote, name)], [body, body]);
   } finally {
     for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }

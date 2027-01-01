@@ -284,6 +284,8 @@ const sandboxID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
 // fakeSandbox serves a session whose /workspace is a real directory,
 // applying pushes with the guest's engine.
 type fakeSandbox struct {
+	// loseAnswer applies the next push and answers it with a 502.
+	loseAnswer bool
 	t          *testing.T
 	workspace  string
 	mu         sync.Mutex
@@ -517,6 +519,11 @@ func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(409, map[string]any{"code": "sandbox_sync_conflict", "detail": "changed", "sync_conflicts": res.Conflicts})
 			return
 		}
+		if f.loseAnswer {
+			f.loseAnswer = false
+			writeJSON(502, map[string]string{"detail": "the connection dropped"})
+			return
+		}
 		writeJSON(200, map[string]any{"applied": true, "written": res.Written, "deleted": res.Deleted, "bytes": res.Bytes})
 	default:
 		writeJSON(404, map[string]string{"code": "not_found"})
@@ -664,8 +671,40 @@ func TestSyncConflictFoundWhileApplying(t *testing.T) {
 	if readFile(t, f.workspace, "a.txt") != "racing" {
 		t.Error("the conflicting push overwrote the sandbox's file")
 	}
-	if names, _ := os.ReadDir(state); len(names) != 0 {
-		t.Error("no base is saved after a conflict")
+	if b := loadBase(BasePath(state, sandboxID, local, "."), sandboxID, local, "."); len(b.Entries) != 0 {
+		t.Errorf("the record after a conflict says %+v is agreed on", b.Entries)
+	}
+}
+
+// TestSyncLostAnswer: a push that arrived although its answer did not is the
+// sync's own, so later edits of the same files are pushed.
+func TestSyncLostAnswer(t *testing.T) {
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "v1", "b.txt": "v1", "c.txt": "v1"})
+	sync := func() (Result, error) {
+		return c.Sync(context.Background(), sandboxID, local, Options{StateDir: state})
+	}
+	if res, err := sync(); err != nil || !res.Applied {
+		t.Fatalf("%+v %v", res, err)
+	}
+	writeTree(t, local, map[string]string{"a.txt": "v2", "b.txt": "v2"})
+	if err := os.Remove(filepath.Join(local, "c.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.loseAnswer = true
+	if res, err := sync(); err == nil {
+		t.Fatalf("a sync without an answer: %+v", res)
+	}
+	want := map[string]string{"a.txt": "v3", "b.txt": "v1", "c.txt": "back"}
+	writeTree(t, local, want)
+	if res, err := sync(); err != nil || !res.Applied || len(res.Conflicts) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for name, body := range want {
+		if here, there := readFile(t, local, name), readFile(t, f.workspace, name); here != body || there != body {
+			t.Errorf("%s = %q here, %q there, want %q", name, here, there, body)
+		}
 	}
 }
 

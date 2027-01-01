@@ -298,6 +298,7 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	agreed, gitHead := wsync.NewIndex(kept.Entries), kept.GitHead
 	before, remoteIdx := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	kept.Sending.Landed(agreed, remoteIdx)
 	if state != nil {
 		state.tree = scanned.Tree()
 		state.matcher.Store(matcher)
@@ -414,6 +415,13 @@ func (c *Client) sync(ctx context.Context, sandboxID, localDir string, o Options
 	}
 	state.dirs(dirs)
 	if push := append(plan.Push, dirs.PushOps()...); len(push) > 0 {
+		// Saved before the push, so that one whose answer is lost is known for
+		// this sync's own.
+		sent := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, localIdx, remoteIdx)
+		if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, LocalID: localID, Remote: rel,
+			Entries: sortedIndex(sent), Dirs: kept.Dirs, GitHead: gitHead, Sending: plan.Sending()}); err != nil {
+			return res, fmt.Errorf("save the sync's record (nothing was sent to the sandbox): %w", err)
+		}
 		pushed, err := s.push(ctx, rel, root, push, remoteIdx)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == codeMissingChunks {
@@ -802,6 +810,9 @@ type baseFile struct {
 	LocalID string `json:"local_id,omitempty"`
 	// SyncedAt is when the record was saved, in Unix milliseconds.
 	SyncedAt int64 `json:"synced_at_ms,omitempty"`
+	// Sending is what the last sync was pushing when this was saved; it is
+	// gone once the push is known to have ended well.
+	Sending *wsync.Sending `json:"sending,omitempty"`
 }
 
 // BasePath names the base file of one local and sandbox directory pair in

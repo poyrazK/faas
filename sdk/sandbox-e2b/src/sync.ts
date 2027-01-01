@@ -45,7 +45,9 @@ import {
   holdLinks,
   SKIPPED_LINK,
   localMatcher,
+  landed,
   saveBase,
+  sendingOf,
   scan,
   syncableRemoteEntry,
   validPath,
@@ -295,7 +297,8 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const allRemote = newIndex(remote.entries);
   const own = await loadBase(stateFile, conn.sandboxId, local, rel);
   const inherited = !own && allRemote.size > 0 ? await inheritBase(conn, stateDir, local, rel, allRemote, remote.dirs, opts.signal) : undefined;
-  const { base: agreed, dirs: agreedDirs, gitHead }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  const { base: agreed, dirs: agreedDirs, gitHead, sending }: Agreed = own ?? inherited?.agreed ?? { base: new Map(), dirs: [] };
+  landed(sending, agreed, allRemote);
   recallExecFrom(allLocal, agreed, allRemote, await keptExec(stateDir, local));
   const tree = treeOf(allLocal, scanned.dirs);
   if (state) Object.assign(state, { tree, matcher });
@@ -438,6 +441,9 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   for (const d of dirs.pullMake) tree.set(`${d}/`, 'dir');
 
   if (plan.push.length + pushDirs.length > 0) {
+    // Saved before the push, so that one whose answer is lost is known for this sync's own.
+    const sent = sortedEntries(nextBase({ ...plan, push: [] }, base, localIdx, remoteIdx));
+    await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: sent, dirs: agreedDirs, git_head: gitHead, sending: sendingOf(plan) });
     const replaces = (p: string) => remoteIdx.get(p)?.type === 'file';
     const send = async () => {
       const chunks = await pushChunks(conn, rel, local, plan.push, replaces, opts.signal);

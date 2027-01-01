@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SandboxException, SyncConflictException, SyncSelected, kept_syncs, undo_sync
 from gregale_sandbox_e2b import chunks as ch
+from gregale_sandbox_e2b import sync as sync_module
 from gregale_sandbox_e2b import syncdirs as sd
 from gregale_sandbox_e2b import wsync as w
 from gregale_sandbox_e2b.api import clock_offset
@@ -1065,6 +1066,31 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertEqual((r.applied, r.pulled.deleted, r.held_deletes), (True, 20, []))
         self.assertFalse(os.path.exists(os.path.join(self.local, "src")))
 
+    def test_a_push_whose_answer_was_lost_is_known(self) -> None:
+        for name in ("a.txt", "b.txt", "c.txt"):
+            put(self.local, name, "v1")
+        sb = Sandbox.connect(ID, **FakeSandbox(self.remote).opts())
+        self.assertTrue(sb.sync(self.local, state_dir=self.state).applied)
+        put(self.local, "a.txt", "v2")
+        put(self.local, "b.txt", "v2")
+        os.remove(os.path.join(self.local, "c.txt"))
+        push = sync_module._push
+
+        def lose(*args: object) -> None:
+            push(*args)
+            raise SandboxException("the connection dropped")
+
+        with mock.patch.object(sync_module, "_push", lose), self.assertRaises(SandboxException):
+            sb.sync(self.local, state_dir=self.state)
+        self.assertEqual(read(self.remote, "a.txt"), "v2")
+        want = {"a.txt": "v3", "b.txt": "v1", "c.txt": "back"}
+        for name, body in want.items():
+            put(self.local, name, body)
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertEqual((r.applied, r.conflicts), (True, []))
+        for name, body in want.items():
+            self.assertEqual((read(self.local, name), read(self.remote, name)), (body, body))
+
     def test_conflict_found_while_applying(self) -> None:
         put(self.local, "a.txt", "one")
         fake = FakeSandbox(self.remote)
@@ -1074,7 +1100,9 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertFalse(r.applied)
         self.assertEqual(r.conflicts[0].path, "a.txt")
         self.assertEqual(read(self.remote, "a.txt"), "racing")
-        self.assertEqual([f for f in os.listdir(self.state) if f.endswith(".json")], [], "no base is saved after a conflict")
+        record = w.load_base(w.base_path(self.state, ID, self.local, "."), ID, self.local, ".")
+        assert record is not None
+        self.assertEqual(record.base, {}, "nothing is agreed on after a conflict")
         self.assertTrue(issubclass(SyncConflictException, Exception))
 
     def test_merges_edits_on_different_lines_and_undoes_it(self) -> None:

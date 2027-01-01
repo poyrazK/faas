@@ -286,6 +286,7 @@ def sync_workspace(
             record, inherited = found
     record = record or wsync.Agreed()
     agreed, agreed_dirs, git_head = record.base, record.dirs, record.git_head
+    record.sending.landed(agreed, all_remote)
     wsync.recall_exec_from(all_local, agreed, all_remote, kept_exec(state_dir, local))
     tree = tree_of(all_local, local_dirs)
     if state:
@@ -428,6 +429,10 @@ def sync_workspace(
 
     push_dirs = dirs.push_ops()
     if plan.push or push_dirs:
+        # Saved before the push, so that one whose answer is lost is known for
+        # this sync's own.
+        sent = sorted(wsync.next_base(dataclasses.replace(plan, push=[]), base, local_idx, remote_idx).values(), key=lambda e: e.path)
+        wsync.save_base(state_file, conn.sandbox_id, local, rel, sent, agreed_dirs, git_head, wsync.Sending.of(plan))
         try:
             try:
                 result.pushed = _push(conn, rel, local, plan.push, push_dirs, remote_idx)
