@@ -1446,6 +1446,17 @@
       "always_on": true
     },
     {
+      "id": "combined-budgets",
+      "name": "Combined budgets",
+      "category": "billing",
+      "description": "One monthly budget over compute, managed PostgreSQL and AI model spend (the managed_postgres, models and provider_models meters). Turn it on only after every daemon runs a release that knows these meters: an older one refuses every app of an account that has such a budget.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20270101150000-combined-budgets",
+      "acceptance_test": "pkg/apid/apidserver/combined_budgets_test.go::TestCombinedBudgetsNeedTheFlag",
+      "parent": "budgets"
+    },
+    {
       "id": "companions",
       "name": "Application companions",
       "category": "runtime",
@@ -7502,17 +7513,6 @@
         "/dashboard/apps/{}/streaming-cap",
         "/v1/apps/{}/streaming-cap"
       ]
-    },
-    {
-      "id": "combined-budgets",
-      "name": "Combined budgets",
-      "category": "billing",
-      "description": "One monthly budget over compute, managed PostgreSQL and AI model spend (the managed_postgres, models and provider_models meters). Turn it on only after every daemon runs a release that knows these meters: an older one refuses every app of an account that has such a budget.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20270101150000-combined-budgets",
-      "acceptance_test": "pkg/apid/apidserver/combined_budgets_test.go::TestCombinedBudgetsNeedTheFlag",
-      "parent": "budgets"
     },
     {
       "id": "strict-budgets",
