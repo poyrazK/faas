@@ -11199,6 +11199,28 @@
     }
   },
   {
+    "table": "issue_browser_source_map_files",
+    "columns": [
+      "app_id",
+      "content",
+      "map_sha256",
+      "size_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_browser_source_maps",
+    "columns": [
+      "app_id",
+      "bundle_sha256",
+      "created_at",
+      "deployment_id",
+      "map_sha256",
+      "path"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_compound_alert_receipts",
     "columns": [
       "app_id",

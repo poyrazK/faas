@@ -321,6 +321,8 @@ type server struct {
 	flagsWorkloadVerifier *workloadidentity.Verifier
 	// issueBrowserLimit rate-limits POST /v1/issue-events/browser per key.
 	issueBrowserLimit issuebrowser.Limiter
+	// issueBrowserMaps caches the maps that name a browser error's source.
+	issueBrowserMaps issuebrowser.Maps
 
 	// analyticsIngestLimit rate-limits POST /v1/events per ingest key.
 	analyticsIngestLimit analyticsIngestLimiter

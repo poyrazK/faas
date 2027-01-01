@@ -143,7 +143,7 @@ var cliTreeCompoundWords = []string{
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
-	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key",
+	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map", "browser-key", "browser-map",
 	"suspend-timeout", "app-wake", "captcha-channels", "task-canaries",
 	"visual-check",
 	"notes-delivery",

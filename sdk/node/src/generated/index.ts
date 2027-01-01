@@ -1927,6 +1927,8 @@ export type { IssueBrowserEvent } from './models/IssueBrowserEvent.js';
 export type { IssueBrowserEventsDropped } from './models/IssueBrowserEventsDropped.js';
 export type { IssueBrowserEventsResponse } from './models/IssueBrowserEventsResponse.js';
 export type { IssueBrowserKey } from './models/IssueBrowserKey.js';
+export type { IssueBrowserSourceMapInfo } from './models/IssueBrowserSourceMapInfo.js';
+export type { IssueBrowserSourceMapUpload } from './models/IssueBrowserSourceMapUpload.js';
 export type { IssueCause } from './models/IssueCause.js';
 export type { IssueCompoundAlertPolicy } from './models/IssueCompoundAlertPolicy.js';
 export type { IssueCompoundAlertPreview } from './models/IssueCompoundAlertPreview.js';
@@ -2024,6 +2026,7 @@ export type { ListEnvironmentGitReleasesResponse } from './models/ListEnvironmen
 export type { ListInstancesResponse } from './models/ListInstancesResponse.js';
 export type { ListInvocationsResponse } from './models/ListInvocationsResponse.js';
 export type { ListIssueBrowserKeysResponse } from './models/ListIssueBrowserKeysResponse.js';
+export type { ListIssueBrowserSourceMapsResponse } from './models/ListIssueBrowserSourceMapsResponse.js';
 export type { ListIssueIngestTokensResponse } from './models/ListIssueIngestTokensResponse.js';
 export type { ListIssueSavedViewsResponse } from './models/ListIssueSavedViewsResponse.js';
 export type { ListIssuesResponse } from './models/ListIssuesResponse.js';
@@ -3967,6 +3970,7 @@ export type { PublishEventBatchResult } from './models/PublishEventBatchResult.j
 export type { PublishEventRequest } from './models/PublishEventRequest.js';
 export type { PublishEventResponse } from './models/PublishEventResponse.js';
 export type { PublishExecutionTaskRequest } from './models/PublishExecutionTaskRequest.js';
+export type { PublishIssueBrowserSourceMapsRequest } from './models/PublishIssueBrowserSourceMapsRequest.js';
 export type { PublishIssueSourceMapsRequest } from './models/PublishIssueSourceMapsRequest.js';
 export type { PublishProjectReleaseSetRequest } from './models/PublishProjectReleaseSetRequest.js';
 export type { PublishStoredWorkflowRequest } from './models/PublishStoredWorkflowRequest.js';

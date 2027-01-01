@@ -3726,11 +3726,13 @@
       "acceptance_test": "pkg/apid/apidserver/issue_browser_test.go::TestIssueBrowserErrors",
       "parent": "issue-ingest",
       "routes": [
+        "/v1/apps/{}/deployments/{}/issue-browser-source-maps",
         "/v1/apps/{}/issue-browser-keys",
         "/v1/issue-events/browser"
       ],
       "cli": [
-        "issues browser-key"
+        "issues browser-key",
+        "issues browser-map"
       ]
     },
     {
