@@ -3746,7 +3746,7 @@ See [Plans and pricing](plans.md), [Read the wake timeline](wake-timeline.md).
 
 HTTP 402 Payment Required · Preview tester unavailable on this plan
 
-See [Have an agent test your previews](preview-tester.md).
+See [Plans and pricing](plans.md).
 
 ### `plan_private_network_not_allowed`
 
@@ -4133,6 +4133,8 @@ HTTP 409 Conflict · Preview is not ready
 ### `preview_not_serving`
 
 HTTP 409 Conflict · No preview to test
+
+Wait until its preview is ready: `gregale preview list`.
 
 See [Have an agent test your previews](preview-tester.md).
 
