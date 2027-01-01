@@ -3412,6 +3412,22 @@ WITH ended AS (
 gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
+-- name: EndActionsOfEndedSandboxSessions :many
+-- Ends the actions a session left open when it ended without its agentd: a
+-- queued one whose image cannot be had, that expired or was closed, and one
+-- whose VM was lost. Nothing else ends them, and an action still open is
+-- never delivered, so the agent's call would wait for good. It answers the
+-- sessions with an action apid delivers into a thread.
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.state <> 'done' AND sb.id=a.session_id AND sb.state IN ('closed','expired','failed')
+   RETURNING a.id, a.session_id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT DISTINCT session_id::text AS session_id FROM ended WHERE endpoint_id IS NOT NULL;
+
 -- name: SandboxActionThread :one
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its
 -- first action's), its state, and how many actions it has had. A session
@@ -10592,22 +10608,27 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 -- The run a claimed run continues and that run's workspace, whatever its
 -- expiry: a workspace a queued run needs is not deleted.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  coalesce(w.checkout_sha256, '')::text AS checkout_sha256, coalesce(w.checkout_bytes, 0)::bigint AS checkout_bytes,
+  coalesce(w.image_key, '')::text AS image_key, coalesce(w.image_sha256, '')::text AS image_sha256, coalesce(w.image_bytes, 0)::bigint AS image_bytes,
+  (f.state <> 'succeeded')::boolean AS from_unsuccessful
  FROM agent_run_continuations c
+ JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
 
 -- name: ReserveAgentRunWorkspace :execrows
 -- Names a workspace's object before it is written, so an upload cut short
 -- is still found and deleted. Fenced by the run's lease. A lost attempt may
--- have reserved the same object already.
+-- have reserved one already, and not the same when only one of the two saved
+-- just its changes; pruning deletes either.
 INSERT INTO agent_run_workspaces (run_id, account_id, status, storage_key, expires_at, conversation_id)
 SELECT r.id, r.account_id, 'saving', sqlc.arg(storage_key)::text, now() + make_interval(days=>sqlc.arg(retention_days)::integer), m.conversation_id
   FROM agent_runs r LEFT JOIN agent_conversation_messages m ON m.run_id=r.id AND m.role='user'
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
-ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
- WHERE agent_run_workspaces.status='saving' AND agent_run_workspaces.storage_key=excluded.storage_key;
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, storage_key=excluded.storage_key
+ WHERE agent_run_workspaces.status='saving';
 
 -- name: KeepAgentRunWorkspace :one
 -- Session files alone are not a conversation: a harness that failed to start
@@ -10626,9 +10647,20 @@ UPDATE agent_run_workspaces SET status='kept',
       LEFT JOIN agent_run_checkpoints k ON k.run_id=c.from_run_id AND k.step=c.from_step
         AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)
       WHERE c.run_id=sqlc.arg(run_id)::text::uuid AND (f.has_session OR k.has_session))),
-  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text
+  checkpoints_stopped=sqlc.narg(checkpoints_stopped)::text,
+  checkout_sha256=sqlc.narg(checkout_sha256)::text, checkout_bytes=sqlc.narg(checkout_bytes)::bigint
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='saving'
 RETURNING coalesce(conversation_id::text, '')::text AS conversation_id;
+
+-- name: ReserveAgentRunWorkspaceImage :execrows
+-- Names the input image of a workspace that holds only changes before it is
+-- written, so that it is deleted with the workspace.
+UPDATE agent_run_workspaces SET image_key=sqlc.arg(image_key)::text
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND status='kept' AND checkout_sha256 IS NOT NULL;
+
+-- name: KeepAgentRunWorkspaceImage :execrows
+UPDATE agent_run_workspaces SET image_sha256=sqlc.arg(sha256)::text, image_bytes=sqlc.arg(size_bytes)::bigint
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND image_key IS NOT NULL;
 
 -- name: RefuseAgentRunWorkspace :exec
 -- Records why a run left no workspace. A reserved object keeps its key, so
@@ -10685,7 +10717,7 @@ UPDATE agent_run_workspaces w SET expires_at=CASE WHEN m.role='candidate' AND sq
 -- name: ListExpiredAgentRunWorkspaces :many
 -- Expired workspaces no unfinished run continues. The five minutes cover an
 -- admission that read the workspace just before it expired.
-SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key FROM agent_run_workspaces w
+SELECT w.run_id::text AS run_id, w.account_id::text AS account_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.image_key, '')::text AS image_key FROM agent_run_workspaces w
  WHERE w.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))
@@ -10701,7 +10733,7 @@ DELETE FROM agent_run_workspaces WHERE run_id=sqlc.arg(run_id)::text::uuid;
 -- answered: from the second call, or when the run itself resumed one. Each
 -- attempt has its own rows and objects, so a lost one that still writes
 -- cannot touch those of the next.
-INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at)
+INSERT INTO agent_run_checkpoints (run_id, attempt, step, account_id, status, storage_key, sha256, size_bytes, has_session, expires_at, checkout_sha256, checkout_bytes)
 SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.arg(storage_key)::text, sqlc.arg(sha256)::text, sqlc.arg(size_bytes)::bigint,
   sqlc.arg(has_session)::boolean AND (sqlc.arg(step)::integer > 1 OR EXISTS (SELECT 1 FROM agent_run_continuations c
       LEFT JOIN agent_run_workspaces f ON f.run_id=c.from_run_id AND c.from_step IS NULL
@@ -10710,7 +10742,8 @@ SELECT r.id, r.attempt, sqlc.arg(step)::integer, r.account_id, 'saving', sqlc.ar
       WHERE c.run_id=r.id AND (f.has_session OR k.has_session))),
   coalesce((SELECT first.expires_at FROM agent_run_checkpoints first
       WHERE first.run_id=r.id AND first.attempt=r.attempt AND first.step=0 AND sqlc.arg(step)::integer > 0),
-    now() + make_interval(days=>sqlc.arg(retention_days)::integer))
+    now() + make_interval(days=>sqlc.arg(retention_days)::integer)),
+  sqlc.narg(checkout_sha256)::text, sqlc.narg(checkout_bytes)::bigint
   FROM agent_runs r
  WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running'
@@ -10785,7 +10818,8 @@ SELECT ((at.seq IS NOT NULL OR sqlc.arg(step)::integer = 0) AND t.dropped = 0)::
 -- The checkpoints of a run's last attempt up to a step, whatever their
 -- expiry: those a queued run needs are not deleted.
 SELECT step, status, storage_key, sha256, size_bytes, has_session, coalesce(image_key, '')::text AS image_key,
-  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes
+  coalesce(image_sha256, '')::text AS image_sha256, coalesce(image_bytes, 0)::bigint AS image_bytes,
+  coalesce(checkout_sha256, '')::text AS checkout_sha256, coalesce(checkout_bytes, 0)::bigint AS checkout_bytes
   FROM agent_run_checkpoints k
  WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND step <= sqlc.arg(step)::integer
  AND k.attempt=(SELECT max(l.attempt) FROM agent_run_checkpoints l WHERE l.run_id=k.run_id)

@@ -175,6 +175,27 @@ func (s *Store) RunSandboxAction(ctx context.Context, accountID, runID, sandboxI
 	return end, row.State == SandboxActionDone || SandboxTerminal(row.SessionState), nil
 }
 
+// RunToolSessionRoom is ErrRunToolSessionsFull when the run already holds
+// maxSessions open and call opened none of them. CreateRunActionSession
+// decides under the account's lock; this lets its caller skip work, such as
+// caching an image, for an open that would be refused.
+func (s *Store) RunToolSessionRoom(ctx context.Context, accountID string, call RunToolCall, maxSessions int) error {
+	if !call.Run.valid() || call.Run.AccountID != accountID {
+		return ErrNotFound
+	}
+	if _, err := s.RunSandboxSessionOfCall(ctx, accountID, call.Run.RunID, call.CallID); !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	open, err := s.q.CountOpenRunSandboxSessions(ctx, s.pool, call.Run.RunID)
+	if err != nil {
+		return fmt.Errorf("count run sandbox sessions: %w", err)
+	}
+	if int(open) >= maxSessions {
+		return ErrRunToolSessionsFull
+	}
+	return nil
+}
+
 // RunSandboxSessionOfCall is the session a run's opening call admitted;
 // ErrNotFound when it admitted none. The capability gateway reads it to
 // close a session whose open it admitted but whose answer it lost.
