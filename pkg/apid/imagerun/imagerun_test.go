@@ -374,3 +374,26 @@ func TestEnsureSessionImagePullAndRegistryAuth(t *testing.T) {
 		t.Fatal("pull always kept the ready image")
 	}
 }
+
+// An agent's image is public: one the account pulls with a registry
+// credential is refused, and not touched, however it was cached.
+func TestEnsureSessionImagePublicOnly(t *testing.T) {
+	hs := newHarness(t, api.PlanPro)
+	ctx := context.Background()
+	private := map[string]bool{}
+	hs.h.HasRegistryCredential = func(_ context.Context, _ state.Account, job state.Job) (bool, error) { return private[job.ID], nil }
+	src := api.SandboxImageSource{Image: "ghcr.io/acme/box", PublicOnly: true}
+	job, _, prob := hs.h.EnsureSessionImage(ctx, hs.acct, src)
+	if prob != nil {
+		t.Fatalf("a public image = %+v", prob)
+	}
+	private[job.ID] = true
+	told := len(hs.notified)
+	if _, _, prob := hs.h.EnsureSessionImage(ctx, hs.acct, src); prob == nil || prob.Code != api.CodeSandboxUnsupported || len(hs.notified) != told {
+		t.Fatalf("a private image = %+v, imaged told %d times", prob, len(hs.notified)-told)
+	}
+	src.PublicOnly = false
+	if _, _, prob := hs.h.EnsureSessionImage(ctx, hs.acct, src); prob != nil {
+		t.Fatalf("the account's own create = %+v", prob)
+	}
+}
