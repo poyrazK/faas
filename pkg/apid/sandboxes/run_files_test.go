@@ -101,7 +101,7 @@ func TestDesktopRunFiles(t *testing.T) {
 	}{
 		"an unknown file":   {f.runFile(pro(), "run-1", "leads.csv"), api.CodeSandboxDesktopRunFileNotFound},
 		"an unknown run":    {f.runFile(pro(), "run-2", "q4/leads #1.html"), api.CodeSandboxDesktopRunNotFound},
-		"another account's": {f.runFile(other, "run-1", "q4/leads #1.html"), api.CodeSandboxDesktopRunNotFound},
+		"another account's": {f.runFile(other, "run-1", "q4/leads #1.html"), api.CodeSandboxNotFound},
 	} {
 		if tc.w.Code != http.StatusNotFound || !strings.Contains(tc.w.Body.String(), `"`+tc.code+`"`) {
 			t.Errorf("%s = %d %s", name, tc.w.Code, tc.w.Body)
