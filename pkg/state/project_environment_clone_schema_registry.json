@@ -22814,6 +22814,28 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_template_tags",
+    "columns": [
+      "build_id",
+      "created_at",
+      "tag",
+      "template_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_template_commands",
+    "columns": [
+      "created_at",
+      "ready_cmd",
+      "ready_timeout_s",
+      "start_cmd",
+      "template_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_workspace_snapshots",
     "columns": [
       "account_id",
