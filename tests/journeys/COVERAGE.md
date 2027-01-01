@@ -120,7 +120,9 @@ spend), `statement_bills_the_runs`, `customer_disputes_a_charge`
 (ADR-20261231165000: a customer the seller vouches for, on a listed site only), `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
 other customer's run can), `customer_webhook_gets_its_run`,
-`conversation_answers_twice` (skips while hosted conversations are hidden) and
+`conversation_answers_twice` (skips while hosted conversations are hidden),
+`person_takes_over_a_chat` (ADR-20270101104445: joined from the CLI, and a
+message to the person starts no run; skips likewise) and
 `stranger_signs_up_and_buys` (ADR-20261227203000: signs in on the public page
 with an Auth app, uses its free run and rates it while ratings are on, is refused another, is approved, uses the
 plan's included run, and pays; skips while `application-auth` is hidden). Not covered: what a
@@ -130,7 +132,8 @@ what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a
 waiver after a finalized statement, a suspended customer, a customer's account
 at a provider, run emails, the page's logo and own domain, the widget in a
-browser, its email link and visitors who have not signed in.
+browser, its email link and visitors who have not signed in, a person asked for
+by the customer or the agent, the inbox page and its emails.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),

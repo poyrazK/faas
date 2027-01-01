@@ -124,6 +124,7 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("run_reads_a_file", j.runWithFile)
 	s.check("customer_webhook_gets_its_run", j.webhook)
 	s.check("conversation_answers_twice", j.conversation)
+	s.check("person_takes_over_a_chat", j.takeover)
 	s.check("stranger_signs_up_and_buys", j.stranger)
 }
 
@@ -725,6 +726,50 @@ func (j *agentsSoldJourney) webhook(t *testing.T) {
 		r := j.tg.apiCall(http.MethodGet, hooks+"/"+hookID+"/deliveries", nil, j.tg.token)
 		return r.status == http.StatusOK && strings.Contains(string(r.body), "platform_tenant.agent_run.finished"), r.String()
 	})
+}
+
+// takeover: while the seller has a customer's chat, its messages start no run.
+// The inbox and its emails stay out: the list of people is the account's own.
+func (j *agentsSoldJourney) takeover(t *testing.T) {
+	c := j.usage
+	if doc := j.offerCLI(t, "set", c.name, "--chat", "--chat-person"); field(doc, "chat_person") != true {
+		t.Fatalf("offer: %s", compact(doc))
+	}
+	r := c.self(http.MethodPost, "/agents/"+c.name+"/conversations", map[string]any{"message": "hello", "inputs": map[string]any{"note": c.ref, "exit": 0}})
+	if code := problemCode(r.body); code == "agent_chat_off" {
+		t.Skipf("hosted conversations are not released to this account: %s", code)
+	}
+	id := str(jsonBody(t, r), "id")
+	if r.status != http.StatusCreated || id == "" {
+		t.Fatalf("start a conversation: %s", r)
+	}
+	path := "/agent-conversations/" + id
+	t.Cleanup(func() { c.self(http.MethodDelete, path, nil) })
+	j.offerCLI(t, "chat", "join", id, "--name", "E2E Ada")
+	if r := c.self(http.MethodPost, path+"/messages", map[string]any{"message": "for a person"}); r.status != http.StatusAccepted {
+		t.Fatalf("write to the person: %s", r)
+	}
+	j.offerCLI(t, "chat", "answer", id, "--message", "from a person")
+	// The run of the first message ends; nothing else started one.
+	eventually(t, "the turn ended", agentToolsRunWait, 5*time.Second, func() (bool, string) {
+		r := c.self(http.MethodGet, path, nil)
+		doc := jsonBody(t, r)
+		return str(doc, "state") == "idle" && str(doc, "person.name") == "E2E Ada", r.String()
+	})
+	runs, answered := 0, false
+	for _, m := range asList(jsonBody(t, c.self(http.MethodGet, path+"/messages", nil))["items"]) {
+		if str(m, "role") == "user" && str(m, "run_id") != "" {
+			runs++
+		}
+		answered = answered || str(m, "role") == "person" && str(m, "author") == "E2E Ada" && str(m, "content") == "from a person"
+	}
+	if runs != 1 || !answered {
+		t.Fatalf("%d messages started a run, want 1; the customer reads the person: %v", runs, answered)
+	}
+	j.offerCLI(t, "chat", "leave", id)
+	if doc := jsonBody(t, c.self(http.MethodGet, path, nil)); str(doc, "person.state") != "ended" {
+		t.Fatalf("after the chat was handed back: %s", compact(doc))
+	}
 }
 
 // conversation: each message is a run of its own, answered from the ones
