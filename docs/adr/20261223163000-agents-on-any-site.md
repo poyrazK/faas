@@ -358,6 +358,57 @@ picks them up within seconds. `gregale agent settings` and
   visitors get a change. An agent from before this needs one
   `gregale agent update` and a deploy.
 
+### 16. An owner can test a change before visitors get it
+
+An agent keeps up to 20 test questions, each with what a good answer says in
+the owner's words. A run asks all of them with changed settings.
+
+- **The running agent answers, not Gregale.** It has the model key, the files
+  and the tools, so an answer is the one a visitor would get. apid stores the
+  run, then calls the agent's `POST /v1/tests` through an async invocation with
+  only the run's ID. The agent reads the run at
+  `/v1/runtime/web-agent/test-runs/{run}` with its workload token, builds a
+  second agent from the tested settings in memory, and reports each result.
+  Visitors keep the settings they have.
+- **Nobody else can start a run.** The gateway removes the invocation header
+  from outside requests, the first call claims the run, and a run of another
+  app is not found.
+- **Each question is a request of its own,** three at a time, handed on as
+  Slack messages are (decision 11), so no request is open for long. A run that
+  reports nothing for 10 minutes ends. An agent runs one at a time, an account 20 an
+  hour.
+- **The agent's model judges.** It gets the question, the answer and what is
+  expected as data, and says pass or fail with a reason. Without an
+  expectation, the answer must answer the question and not say that the agent
+  does not know. A model can judge wrongly, so the owner sees every answer.
+- **The owner pays for it like for visitors,** within the integration's daily
+  cap, tagged `surface=test`. Each question counts as a visitor of its own.
+- **A model that did not answer is an error, not a failed test.** Neither
+  publishes anything.
+- **`publish` gives visitors the tested settings when all pass,** in the same
+  transaction as the last result, and only if nobody changed the settings since
+  the run began.
+- Tools marked `signedIn` or `approve` are not offered, as in Slack. Other
+  tools of the owner do run. The page's tools, the handover and the note about
+  missed questions are not part of a test.
+- It needs a plan with async invocations, so Free has no tests.
+
+### 17. An assistant can make the agent
+
+The management MCP server has a `web-agents` toolset: create an agent from a
+site's address, read it, change it, test it, and ask for its key. Claude,
+ChatGPT or Cursor can do the whole setup for their user.
+
+- **The key never passes through the assistant.** `POST /v1/web-agents` accepts
+  `key_later`: the agent is deployed with its caps and an integration without a
+  key, and says that it cannot answer. `POST …/web-agent/key-requests` then
+  opens the one-time page of ADR-20261026174727 for its owner. The value goes
+  to the integration, sealed, and not to the app.
+- **Only the integration made for this agent can get a key this way.** One that
+  other apps use keeps its key.
+- **It is a toolset of its own,** found through the tool search, because every
+  tool in `core` costs each connection context.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -427,6 +478,10 @@ picks them up within seconds. `gregale agent settings` and
    starter. Internal capability `web-agents`, released to nobody. The dashboard
    screen belongs to the frontend.
 
+12. **Tests and assistants** (built, decisions 16 and 17): `gregale agent checks`,
+   the runs in the starter, the `web-agents` MCP toolset and the key page.
+   Internal capability `web-agents`.
+
 ## Consequences
 
 - Agents already created do not get later fixes to the starter by themselves;
@@ -455,6 +510,11 @@ picks them up within seconds. `gregale agent settings` and
   places that release separately.
 - **Holding the stream open while the page works.** The result would have to
   reach the same instance, and the app could not park while a visitor thinks.
+
+- **Running the tests in apid.** It would need the customer's key, tools and
+  files there, and its answers would not be the agent's.
+- **Comparing answers word by word.** A model never words an answer the same
+  way twice.
 
 - **A hosted, multi-tenant agent service with an ID in the script tag.** It
   needs a public ingress, a conversation store and tenant isolation that apps
