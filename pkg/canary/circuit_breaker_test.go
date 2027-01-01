@@ -206,6 +206,17 @@ func TestProbeBackedLowTrafficEvidence(t *testing.T) {
 		{name: "failing probes abort before the floor", mutate: probes(6, 6, 20, 0), wantAction: CircuitBreakerAbort},
 		{name: "clean probes advance", mutate: probes(20, 0, 20, 0), wantAction: CircuitBreakerHold, wantAdvance: true},
 		{name: "a rare probe 5xx is no regression", mutate: probes(30, 1, 30, 0), wantAction: CircuitBreakerHold, wantAdvance: true},
+		{name: "clean probes never outvote failing requests", mutate: func(o *CircuitBreakerObservation) {
+			// Prod hunt r178: /checkout answered 500, "/" stayed healthy.
+			probes(20, 0, 20, 0)(o)
+			o.Candidate.Requests, o.Candidate.ServerErrors = 1, 1
+			o.Stable.Requests, o.Stable.ServerErrors = 12, 0
+		}, wantAction: CircuitBreakerHold},
+		{name: "requests failing equally on both sides do not hold", mutate: func(o *CircuitBreakerObservation) {
+			probes(20, 0, 20, 0)(o)
+			o.Candidate.Requests, o.Candidate.ServerErrors = 4, 1
+			o.Stable.Requests, o.Stable.ServerErrors = 4, 1
+		}, wantAction: CircuitBreakerHold, wantAdvance: true},
 		{name: "a shared failure is no regression", mutate: probes(20, 20, 20, 20), wantAction: CircuitBreakerHold, wantAdvance: true},
 		{name: "too few probes keep holding", mutate: probes(10, 0, 10, 0), wantAction: CircuitBreakerHold},
 		{name: "an unprobed predecessor keeps holding", mutate: probes(20, 0, 0, 0), wantAction: CircuitBreakerHold},

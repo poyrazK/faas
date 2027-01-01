@@ -8,10 +8,11 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// reclaimIdle takes over entries other consumers left and returns their IDs.
 // Walk a bounded PEL page, including consumers retired with a deleted trigger.
 // XCLAIM rechecks the idle window atomically. XPENDING + XCLAIM also works on
 // Redis 5; no XAUTOCLAIM or newer server version is required.
-func (r *redisPoller) reclaimIdle(ctx context.Context, limit int64) ([]redis.XMessage, error) {
+func (r *redisPoller) reclaimIdle(ctx context.Context, limit int64) ([]string, error) {
 	r.mu.Lock()
 	start := r.reclaimCursor
 	r.mu.Unlock()
@@ -39,13 +40,15 @@ func (r *redisPoller) reclaimIdle(ctx context.Context, limit int64) ([]redis.XMe
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	entries, err := r.client.XClaim(ctx, &redis.XClaimArgs{
+	// JUSTID: the entries are read by readPending, which tells a trimmed one
+	// apart; Redis 7 leaves it out here and drops it from the pending list.
+	claimed, err := r.client.XClaimJustID(ctx, &redis.XClaimArgs{
 		Stream: r.stream, Group: r.group, Consumer: r.consumer, MinIdle: r.visibility, Messages: ids,
 	}).Result()
 	if err != nil {
 		return nil, fmt.Errorf("redis_poller: reclaim idle entries: %w", err)
 	}
-	return entries, nil
+	return claimed, nil
 }
 
 // Keep active handlers from appearing abandoned. The ownership check and

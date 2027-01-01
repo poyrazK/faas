@@ -540,6 +540,9 @@ type JobColdBootSpec struct {
 	ImageProcess   bool
 	ProcessUser    string
 	ProcessWorkdir string
+	// Volumes are the job's named volumes, files on this node
+	// (ADR-20261228093500 §4).
+	Volumes []SandboxNamedVolumeDrive
 }
 
 // BuildColdBootConfig assembles the Firecracker config for a cold boot. MMDS is

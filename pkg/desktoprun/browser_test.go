@@ -40,7 +40,7 @@ func TestBrowserTextRequest(t *testing.T) {
 		if one := map[string]string{"anthropic": `"disable_parallel_tool_use":true`, "openai": `"parallel_tool_calls":false`}[name]; !strings.Contains(string(body), one) {
 			t.Errorf("%s may call several tools a turn: no %s", name, one)
 		}
-		if len(req.Tools) != 18 {
+		if len(req.Tools) != 19 {
 			t.Fatalf("%s has %d tools", name, len(req.Tools))
 		}
 		for _, tool := range req.Tools {
@@ -101,6 +101,7 @@ func TestBrowserAction(t *testing.T) {
 		{name: "answer_dialog", input: `{"accept":true,"text":"7"}`, check: func(c desktoprun.BrowserCall) bool {
 			return c.Kind == "snapshot" && c.Text == "" && c.Dialog != nil && c.Dialog.Accept && c.Dialog.Text == "7"
 		}},
+		{name: "drag", input: `{"x":1,"y":2,"to_x":3,"to_y":4}`, refusal: "no tool named"},
 		{name: "evaluate", input: `{}`, refusal: "no tool named"},
 		{name: "request_help", input: `{"reason":"captcha"}`, refusal: "no tool named"},
 		{name: "click", input: `{"ref":"three"}`, refusal: "not what the tool takes"},

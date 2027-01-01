@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -142,15 +143,20 @@ func TestGuestVsockListenersPerVMKind(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lease Lease
 		want  []uint32
+		mcp   bool
 	}{
-		"app":            {Lease{}, append(slices.Clone(apps), leaseAddedLater)},
-		"agent run":      {Lease{agentRun: true}, append(slices.Clone(apps), leaseAddedLater, sandboxproto.PrivateHostPort)},
-		"session":        {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}},
-		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort}},
+		"app":       {Lease{}, append(slices.Clone(apps), leaseAddedLater), false},
+		"agent run": {Lease{agentRun: true}, append(slices.Clone(apps), leaseAddedLater, sandboxproto.PrivateHostPort), false},
+		"session":   {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}, false},
+		// ADR-20261231093237: the switch opens the relay to sessions and nothing else.
+		"mcp session":    {Lease{sandboxCLI: newSandboxCLIIdentity("s")}, []uint32{VsockOutboundRelayHostPort, sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort}, true},
+		"mcp app":        {Lease{}, append(slices.Clone(apps), leaseAddedLater), true},
+		"docker session": {Lease{sandboxCLI: newSandboxCLIIdentity("s"), sandboxDocker: true}, []uint32{sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort, sandboxproto.DockerMirrorHostPort}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			v.WithSandboxMCPRelay(tc.mcp)
 			l := tc.lease
-			l.Instance, l.UID, l.GID = "vm"+name[:1]+name[len(name)-3:], os.Getuid(), os.Getgid()
+			l.Instance, l.UID, l.GID = "vm"+name[:1]+strconv.Itoa(len(name))+name[len(name)-3:], os.Getuid(), os.Getgid()
 			if _, err := v.mkChroot(l.Instance); err != nil {
 				t.Fatal(err)
 			}

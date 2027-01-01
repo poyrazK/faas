@@ -100,9 +100,24 @@ func TestAnalyticsIngestKeysAndEvents(t *testing.T) {
 		got.Accepted != 2 || got.Dropped.UnknownCustomer != 1 || got.Dropped.Invalid != 1 {
 		t.Fatalf("server ingest = %d %s; want 2 accepted, 1 unknown, 1 reserved", res.Code, res.Body.String())
 	}
+	if got.Month.Limit != api.PlanPro.FlagEventsPerMonth() || got.Month.Accepted != 2 {
+		t.Fatalf("server ingest month = %+v; want the account's usage", got.Month)
+	}
 	res = e.Do(t, http.MethodPost, "/v1/events", batch, bearer(browser.Key, "Origin", "https://shop.example"))
 	if res.Code != http.StatusOK || res.Header().Get("Access-Control-Allow-Origin") != "https://shop.example" {
 		t.Fatalf("browser ingest = %d %s %v", res.Code, res.Body.String(), res.Header())
+	}
+	if strings.Contains(res.Body.String(), `"month"`) {
+		t.Fatalf("browser ingest = %s; the account's monthly usage is not for a public key", res.Body.String())
+	}
+
+	// A device whose clock is two hours fast keeps its events.
+	fast := now.Add(2 * time.Hour)
+	res = e.Do(t, http.MethodPost, "/v1/events", api.IngestEventsRequest{SentAt: fast, Events: []api.IngestEvent{
+		{FlagEvent: api.FlagEvent{Name: "order_completed", CustomerID: customer, At: fast}},
+	}}, bearer(server.Key))
+	if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil || got.Accepted != 1 {
+		t.Fatalf("ingest from a fast clock = %d %s; want 1 accepted", res.Code, res.Body.String())
 	}
 
 	if res := e.Do(t, http.MethodDelete, analyticsSourcesBase+"/keys/"+server.ID, nil, nil); res.Code != http.StatusNoContent {

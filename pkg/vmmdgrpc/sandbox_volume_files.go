@@ -49,6 +49,16 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *vmmdpb.WriteS
 			Recursive: f.GetRecursive(), Mode: f.GetMode(),
 			Read: func(ctx context.Context) ([]byte, error) { return s.readVolumeUpload(ctx, req.GetAccountId(), f) }})
 	}
+	// The volume is made whole beside the live sessions' ones while its
+	// files are written.
+	release, err := s.sandboxVolumes.Claim([]fcvm.SandboxVolumeClaim{{AccountID: w.AccountID, Key: w.VersionID, SizeGB: w.SizeGB}})
+	if errors.Is(err, fcvm.ErrSandboxVolumeDiskFull) {
+		return nil, status.Error(codes.ResourceExhausted, "this node has no disk left for another volume")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "the volume's files could not be written")
+	}
+	defer release()
 	started := time.Now()
 	b, refused, err := s.sandboxVolumes.WriteFiles(ctx, s.sandboxStorage, w)
 	s.ops.Observe("SandboxVolumeWriteFiles", time.Since(started), err)

@@ -1883,7 +1883,7 @@ func (c *NodeClientCache) client(nodeID string, entry *nodeConn) vmmdpb.VmmdClie
 		cli = restartHoldClient{VmmdClient: cli, conn: entry.conn, node: nodeID, notices: c.restartNotices, log: c.log}
 	}
 	if entry.fwd != nil {
-		cli = forwarddClient{VmmdClient: cli, fwd: forwardpb.NewForwarderClient(entry.fwd), node: nodeID, routes: c.forwardRoutes, log: c.log}
+		cli = forwarddClient{VmmdClient: cli, fwd: forwardpb.NewForwarderClient(entry.fwd), fwdConn: entry.fwd, vmmdConn: entry.conn, node: nodeID, routes: c.forwardRoutes, log: c.log}
 	}
 	return cli
 }

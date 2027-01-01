@@ -80,6 +80,10 @@ const (
 	ServedDeploymentHeader        = "X-Faas-Deployment-Id"
 	// ServedResponseHeader is gateway-authored only after an upstream response.
 	ServedResponseHeader = "X-Faas-Platform-Smoke-Response"
+	// GatewayAnswerHeader is gateway-authored on an answer that one of the
+	// app's own rules gave in the app's place: a redirect, a JWT rule,
+	// maintenance mode (ADR-20261225110748).
+	GatewayAnswerHeader = "X-Faas-Platform-Smoke-Gateway-Answer"
 )
 
 // Verifier performs the post-readiness public HTTP check. BaseURL is the
@@ -428,6 +432,13 @@ func verifyOnce(ctx context.Context, client *http.Client, baseURL, appsDomain, s
 func CandidateResponseProof(deploymentID, token string) string {
 	mac := hmac.New(sha256.New, []byte(token))
 	_, _ = mac.Write([]byte("gregale-candidate-response:" + deploymentID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// GatewayAnswerProof is CandidateResponseProof for GatewayAnswerHeader.
+func GatewayAnswerProof(deploymentID, token string) string {
+	mac := hmac.New(sha256.New, []byte(token))
+	_, _ = mac.Write([]byte("gregale-gateway-answer:" + deploymentID))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

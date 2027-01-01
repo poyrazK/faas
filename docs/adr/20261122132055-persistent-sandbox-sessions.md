@@ -66,7 +66,7 @@ The parts exist. Firecracker captures and restores a VM's memory. Captures are s
 
 ### 4. Workspace volumes
 
-- **A persistent session's `/workspace` is a volume:** an ext4 block device on the node's `/srv/fc` (XFS, reflinks), sized at create within `SandboxVolumeMaxGB` (default 10 GB). Guests get block devices only, never shared host directories.
+- **A persistent session's `/workspace` is a volume:** an ext4 block device on the node's `/srv/fc` (XFS, reflinks), sized at create within `SandboxVolumeMaxGB` (default 5 GB). Guests get block devices only, never shared host directories.
 - **Backed up to object storage.** On every pause, and every `SandboxVolumeBackupSec` while running, vmmd uploads the blocks changed since the last backup, using a changed-block map kept from the volume's reflink snapshot. The backup is sealed and account-bound like captures. A volume is restorable from its newest backup when its node copy is gone.
 - **Point in time.** A pause's capture names the backup that matches it, so a cold resume and a fork get the workspace as it was at the capture.
 - **Fork** clones the volume with a reflink on the source's node, or restores the backup elsewhere.
@@ -95,7 +95,7 @@ Proposed values; the owner confirms them with the prices (§8).
 | `SandboxCaptureUploadSec` (a node uploads a capture this long, then leaves its copy to eviction) | 86,400 |
 | `SandboxResumeRetrySec` (a resume refused for want of its capture's node is claimed again after) | 30 |
 | `SandboxForkMax` (per request) | 0 / 1 / 10 / 100 |
-| `SandboxVolumeMaxGB` | — / 10 / 50 / 200 |
+| `SandboxVolumeMaxGB` | — / 5 / 10 / 20 (ADR-20261230101742; — / 10 / 50 / 200 before) |
 | `SandboxVolumeBackupSec` | 600 |
 | `SandboxPersistentRAMMBMax` | — / 2,048 / 8,192 / 16,384 (32,768 by contract) |
 | `SandboxPersistentVCPUMax` | — / 2 / 4 / 8 (16 by contract) |

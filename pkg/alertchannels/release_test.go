@@ -146,3 +146,43 @@ func TestReleaseNoticeForCanaryCacheHold(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261229180000
+func TestReleaseNotesMessage(t *testing.T) {
+	n := ReleaseNotice{Event: EventReleaseNotes, App: "shop", DeploymentID: "3f9c1e2a", Revision: 42, Changes: "new code", DeployedBy: "ana",
+		ReviewURL: "https://console.gregale.dev/dashboard/apps/shop/releases/3f9c1e2a",
+		Notes: &ReleaseNoticeNotes{Items: []string{"#12 Gift cards <!channel> (ada)"}, More: 3, Removed: 1, Summary: "Buy gift cards.",
+			CompareURL: "https://github.com/acme/shop/compare/a...b"}}
+	raw, err := json.Marshal(SlackPayload(ReleaseMessage(n, time.Now())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject, body := releaseEmailContent(n)
+	if subject != "[Gregale] Released: v42 of shop" {
+		t.Errorf("subject = %q", subject)
+	}
+	for _, want := range []string{"#12 Gift cards", "and 3 more", "1 commit(s) of the earlier release", "Buy gift cards. (written by AI", "What changed: new code", "compare/a...b"} {
+		if !strings.Contains(string(raw), want) || !strings.Contains(body, want) {
+			t.Errorf("a message lacks %q:\n%s\n%s", want, raw, body)
+		}
+	}
+	if strings.Contains(string(raw), "<!channel>") || strings.Contains(string(raw), "Approve") || !strings.Contains(body, "gregale release notes-delivery --app shop") {
+		t.Errorf("unexpected text:\n%s\n%s", raw, body)
+	}
+	n.Notes.Items = []string{strings.Repeat("&", 3000)}
+	block := SlackPayload(ReleaseMessage(n, time.Now()))["blocks"].([]map[string]any)[0]["text"].(map[string]any)["text"].(string)
+	if len(block) > 3000 {
+		t.Errorf("a section of %d bytes is over Slack's limit", len(block))
+	}
+	if !strings.Contains(block, "and 4 more") || !strings.Contains(block, "Buy gift cards.") || !strings.HasSuffix(block, "compare/a...b") {
+		t.Errorf("a long message lost its last lines:\n%s", block)
+	}
+	if len(n.Notes.Items) != 1 || n.Notes.More != 3 {
+		t.Errorf("the notice was changed: %+v", n.Notes)
+	}
+	n.Changes = strings.Repeat("&", 3000)
+	block = SlackPayload(ReleaseMessage(n, time.Now()))["blocks"].([]map[string]any)[0]["text"].(map[string]any)["text"].(string)
+	if len(block) > 3000 || !strings.HasSuffix(block, "&amp;") {
+		t.Errorf("a section of %d bytes ends in %q", len(block), block[len(block)-10:])
+	}
+}

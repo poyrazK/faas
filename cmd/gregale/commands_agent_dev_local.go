@@ -273,6 +273,9 @@ func presetDockerfile(p agentpresets.Preset) string {
 func (r *agentLocalRun) buildImage(ctx context.Context, dir string) error {
 	var cmd *exec.Cmd
 	if build := r.agent.BuildDir(); build != "" {
+		if r.agent.Harness.Preset != "" {
+			return errors.New("--local cannot run a preset in an image of your own yet; run `gregale agent dev` without --local")
+		}
 		r.image = "gregale-agent-local:" + r.agent.Name
 		// The same files a deploy sends, not the folder as it is on disk.
 		archive, _, err := packAgentDevSource(filepath.Join(dir, filepath.FromSlash(build)), "")

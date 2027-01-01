@@ -31,7 +31,7 @@ var layerRuntimeOnlyFields = []string{
 	"ProfilingOnDemand", "StartupDeadlineS", "MaxRetries", "RequestTimeoutS", "FunctionConcurrency",
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",
 	"PreAuthRateLimit", "HealthPath", "HealthPathWakes", "SessionAffinity", "VersionAffinityCookie",
-	"VersionAffinityManagedCookie", "RevisionPinTTLSeconds", "OldTabProtection", "ReleasePolicy", "ReleaseProbePaths",
+	"VersionAffinityManagedCookie", "RevisionPinTTLSeconds", "OldTabProtection", "MigrationCheck", "ReleasePolicy", "ReleaseProbePaths",
 	// guest-init applies Compose hostname/extra_hosts at boot (ADR-20261208090000).
 	"Hostname", "ExtraHosts",
 	// guest-init sets Compose ulimits on the app process (ADR-20261208170000).

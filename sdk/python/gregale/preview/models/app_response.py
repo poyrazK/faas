@@ -18,6 +18,7 @@ from ..models.app_response_deployment_availability import (
 )
 from ..models.app_response_eviction_priority import AppResponseEvictionPriority, check_app_response_eviction_priority
 from ..models.app_response_managed_kind import AppResponseManagedKind, check_app_response_managed_kind
+from ..models.app_response_migration_check import AppResponseMigrationCheck, check_app_response_migration_check
 from ..models.app_response_preview_pr_state import AppResponsePreviewPrState, check_app_response_preview_pr_state
 from ..models.app_response_release_policy import AppResponseReleasePolicy, check_app_response_release_policy
 from ..models.app_response_runtime import AppResponseRuntime, check_app_response_runtime
@@ -216,6 +217,9 @@ class AppResponse:
     old_tab_protection: bool | Unset = False
     """Preview. Whether old tab protection is on: tabs opened before a deploy keep their release for
     revision_pin_ttl_seconds."""
+    migration_check: AppResponseMigrationCheck | Unset = UNSET
+    """Preview. What a deploy does about new SQL migrations that break the serving release or lock its tables:
+    warn, or block to refuse it."""
     release_policy: AppResponseReleasePolicy | Unset = UNSET
     """Default rollout for production releases that name no rollout policy. safe (or unset) uses the adaptive
     health-gated canary (each stage advances on clean evidence after a minute) with first-wake 5xx rollback; fast
@@ -494,6 +498,10 @@ class AppResponse:
 
         old_tab_protection = self.old_tab_protection
 
+        migration_check: str | Unset = UNSET
+        if not isinstance(self.migration_check, Unset):
+            migration_check = self.migration_check
+
         release_policy: str | Unset = UNSET
         if not isinstance(self.release_policy, Unset):
             release_policy = self.release_policy
@@ -722,6 +730,8 @@ class AppResponse:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
         if old_tab_protection is not UNSET:
             field_dict["old_tab_protection"] = old_tab_protection
+        if migration_check is not UNSET:
+            field_dict["migration_check"] = migration_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -1054,6 +1064,13 @@ class AppResponse:
 
         old_tab_protection = d.pop("old_tab_protection", UNSET)
 
+        _migration_check = d.pop("migration_check", UNSET)
+        migration_check: AppResponseMigrationCheck | Unset
+        if isinstance(_migration_check, Unset):
+            migration_check = UNSET
+        else:
+            migration_check = check_app_response_migration_check(_migration_check)
+
         _release_policy = d.pop("release_policy", UNSET)
         release_policy: AppResponseReleasePolicy | Unset
         if isinstance(_release_policy, Unset):
@@ -1317,6 +1334,7 @@ class AppResponse:
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
+            migration_check=migration_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             route_metrics_enabled=route_metrics_enabled,

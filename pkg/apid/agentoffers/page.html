@@ -60,7 +60,7 @@
       <p class="muted">Your agents work on these accounts. You sign in at the provider; neither the seller nor the agent sees your password.</p>
       <div id="connections"></div>
     </section>
-    <section class="card">
+    <section class="card full">
       <h2>This month</h2>
       <dl id="usage" class="facts"></dl>
     </section>
@@ -81,6 +81,12 @@
       <h2>Runs</h2>
       <ul id="runs" class="runs"></ul>
       <button id="more" type="button" class="quiet" hidden>Show older runs</button>
+    </section>
+    <section class="card framed">
+      <h2>Your full page</h2>
+      <p class="muted">Cards, bills, disputes, schedules, approvals and connected accounts are there.</p>
+      <p id="full-problem" class="error" role="alert" hidden></p>
+      <button id="open-full" type="button" class="quiet">Open the full page</button>
     </section>
     <section id="email-section" class="card" hidden>
       <h2>Email me when a run finishes</h2>
@@ -128,6 +134,17 @@
       </form>
       <p id="rating-note" class="muted" role="status"></p>
     </section>
+    <section id="dispute-section" class="card" hidden>
+      <h2>Dispute the charge</h2>
+      <p id="dispute-note" class="muted" role="status"></p>
+      <dl id="dispute-facts" class="facts"></dl>
+      <form id="dispute-form" hidden>
+        <label>What was wrong
+          <textarea id="dispute-reason" maxlength="1000" required></textarea>
+        </label>
+        <button id="dispute-send" class="quiet">Dispute charge</button>
+      </form>
+    </section>
     <section id="inputs-section" class="card" hidden>
       <h2>What you sent</h2>
       <pre id="inputs"></pre>
@@ -140,7 +157,7 @@
   </div>
 
   <div id="chat" hidden>
-    <p><a href="#">Back to your agents</a></p>
+    <p id="chat-back"><a href="#">Back to your agents</a></p>
     <section class="card">
       <div class="row">
         <h2 id="chat-title"></h2>

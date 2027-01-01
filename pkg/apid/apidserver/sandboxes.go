@@ -94,6 +94,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// once every node's vmmd and gatewayd-internal carry them.
 		PrivateApps:   strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_APPS")) == "1",
 		PrivateGroups: strings.TrimSpace(getenv("FAAS_SANDBOX_PRIVATE_GROUPS")) == "1",
+		// ADR-20261231093237: MCP servers, once outboundd and every vmmd carry them.
+		MCP: strings.TrimSpace(getenv("FAAS_SANDBOX_MCP")) == "1",
 		// ADR-20261226073706 §6: connectors to a customer's own network, once
 		// bridged and every node's gatewayd-internal, vmmd and agent base image
 		// carry them.
@@ -143,9 +145,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
 		// ADR-20261209094558: each also has an account flag of its own
 		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
-		CapabilityOn: func(acct state.Account, capability string) bool {
-			return s.capabilityEnabledFor(capability, acct, state.App{})
-		},
+		CapabilityOn: s.sandboxCapabilityOn,
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
@@ -229,6 +229,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
 		PreviewDomains:   sandboxPreviewDomains(getenv),
+		// ADR-20261230143000 §4: named network policies.
+		NetworkPolicies: strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_POLICIES")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -560,4 +562,11 @@ func (s *server) sandboxReadableOrgApp(ctx context.Context, accountID, slug stri
 		return "", err
 	}
 	return app.ID, nil
+}
+
+// sandboxCapabilityOn decides a sandbox capability's flag for the subject
+// GET /v1/capabilities uses, the request's organization included, so a
+// create and the view agree. A nil r decides by account and plan alone.
+func (s *server) sandboxCapabilityOn(r *http.Request, acct state.Account, capability string) bool {
+	return s.capGate == nil || s.capGate.Enabled(capability, flagSubject(r, acct))
 }

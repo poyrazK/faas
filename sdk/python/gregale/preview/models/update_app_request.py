@@ -72,6 +72,18 @@ from ..models.update_app_request_issue_capture import (
     UpdateAppRequestIssueCapture,
     check_update_app_request_issue_capture,
 )
+from ..models.update_app_request_migration_check_type_1 import (
+    UpdateAppRequestMigrationCheckType1,
+    check_update_app_request_migration_check_type_1,
+)
+from ..models.update_app_request_migration_check_type_2_type_1 import (
+    UpdateAppRequestMigrationCheckType2Type1,
+    check_update_app_request_migration_check_type_2_type_1,
+)
+from ..models.update_app_request_migration_check_type_3_type_1 import (
+    UpdateAppRequestMigrationCheckType3Type1,
+    check_update_app_request_migration_check_type_3_type_1,
+)
 from ..models.update_app_request_pause import UpdateAppRequestPause, check_update_app_request_pause
 from ..models.update_app_request_release_policy_type_1 import (
     UpdateAppRequestReleasePolicyType1,
@@ -355,6 +367,14 @@ class UpdateAppRequest:
     """Preview. Keep serving browser tabs opened before a deploy from the release they loaded, for
     revision_pin_ttl_seconds; turning it on sets 24 hours when that is 0. Needs max_concurrency 2 or more. Omit for
     no change."""
+    migration_check: (
+        None
+        | Unset
+        | UpdateAppRequestMigrationCheckType1
+        | UpdateAppRequestMigrationCheckType2Type1
+        | UpdateAppRequestMigrationCheckType3Type1
+    ) = UNSET
+    """Preview. warn shows risky new SQL migrations and deploys; block refuses the deploy. Omit for no change."""
     release_policy: (
         None
         | Unset
@@ -846,6 +866,18 @@ class UpdateAppRequest:
         else:
             old_tab_protection = self.old_tab_protection
 
+        migration_check: None | str | Unset
+        if isinstance(self.migration_check, Unset):
+            migration_check = UNSET
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        elif isinstance(self.migration_check, str):
+            migration_check = self.migration_check
+        else:
+            migration_check = self.migration_check
+
         release_policy: None | str | Unset
         if isinstance(self.release_policy, Unset):
             release_policy = UNSET
@@ -1143,6 +1175,8 @@ class UpdateAppRequest:
             field_dict["revision_pin_ttl_seconds"] = revision_pin_ttl_seconds
         if old_tab_protection is not UNSET:
             field_dict["old_tab_protection"] = old_tab_protection
+        if migration_check is not UNSET:
+            field_dict["migration_check"] = migration_check
         if release_policy is not UNSET:
             field_dict["release_policy"] = release_policy
         if release_probe_paths is not UNSET:
@@ -2084,6 +2118,54 @@ class UpdateAppRequest:
 
         old_tab_protection = _parse_old_tab_protection(d.pop("old_tab_protection", UNSET))
 
+        def _parse_migration_check(
+            data: object,
+        ) -> (
+            None
+            | Unset
+            | UpdateAppRequestMigrationCheckType1
+            | UpdateAppRequestMigrationCheckType2Type1
+            | UpdateAppRequestMigrationCheckType3Type1
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_1 = check_update_app_request_migration_check_type_1(data)
+
+                return migration_check_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_2_type_1 = check_update_app_request_migration_check_type_2_type_1(data)
+
+                return migration_check_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                migration_check_type_3_type_1 = check_update_app_request_migration_check_type_3_type_1(data)
+
+                return migration_check_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | Unset
+                | UpdateAppRequestMigrationCheckType1
+                | UpdateAppRequestMigrationCheckType2Type1
+                | UpdateAppRequestMigrationCheckType3Type1,
+                data,
+            )
+
+        migration_check = _parse_migration_check(d.pop("migration_check", UNSET))
+
         def _parse_release_policy(
             data: object,
         ) -> (
@@ -2510,6 +2592,7 @@ class UpdateAppRequest:
             version_affinity_managed_cookie=version_affinity_managed_cookie,
             revision_pin_ttl_seconds=revision_pin_ttl_seconds,
             old_tab_protection=old_tab_protection,
+            migration_check=migration_check,
             release_policy=release_policy,
             release_probe_paths=release_probe_paths,
             min_instances=min_instances,

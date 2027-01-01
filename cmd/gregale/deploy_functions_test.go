@@ -44,6 +44,23 @@ type fakeFunctionSetClient struct {
 	bindings map[string][]api.QueueBindingResponse
 	batches  []api.CreateTriggerBatchRequest
 	batchErr string
+	volumes  map[string][]api.AppVolumeAttach
+}
+
+func (f *fakeFunctionSetClient) AppVolumes(_ context.Context, slug string) (api.AppVolumeList, error) {
+	var out api.AppVolumeList
+	for _, v := range f.volumes[slug] {
+		out.Volumes = append(out.Volumes, api.AppVolume{Name: v.Volume, MountPath: v.MountPath, Version: v.Version})
+	}
+	return out, nil
+}
+
+func (f *fakeFunctionSetClient) PutAppVolumes(_ context.Context, slug string, req api.PutAppVolumesRequest) (api.AppVolumeList, error) {
+	if f.volumes == nil {
+		f.volumes = map[string][]api.AppVolumeAttach{}
+	}
+	f.volumes[slug] = req.Volumes
+	return api.AppVolumeList{}, nil
 }
 
 func newFakeFunctionSetClient() *fakeFunctionSetClient {
@@ -1013,5 +1030,68 @@ func TestFunctionSetHandsWorkflowsToMemberDeploys(t *testing.T) {
 	}
 	if _, err := d.plan(); err == nil || !strings.Contains(err.Error(), "@gregale/sdk-node") {
 		t.Fatalf("plan without the SDK = %v", err)
+	}
+}
+
+// Prod hunt r167, r175: one function's configuration failure stopped the rest
+// of the set, and a new webhook's URL was lost in the build output above it.
+func TestFunctionSetContinuesPastConfigurationFailures(t *testing.T) {
+	manifest := `functions:
+  - name: hooks
+    root: fa
+    runtime: node24
+    webhooks:
+      - name: github
+        provider: generic
+        signing_secret_env: GH_SECRET
+        delivery_path: /github
+  - name: thumbs
+    root: fb
+    runtime: node24
+    bucket_events:
+      - bucket: uploads
+        events: ["s3:ObjectCreated:*"]
+  - name: keyed
+    root: fc
+    runtime: node24
+    secrets_from_env: [API_TOKEN]
+  - name: last
+    root: fd
+    runtime: node24
+`
+	dir := writeFunctionProject(t, manifest, "fa", "fb", "fc", "fd")
+	m, _, _ := functionSetManifest(dir)
+	client := newFakeFunctionSetClient()
+	for _, slug := range []string{"shop-hooks", "shop-thumbs", "shop-keyed", "shop-last"} {
+		client.apps[slug] = api.AppResponse{ID: testFunctionAppID, Slug: slug, Type: "function"}
+	}
+	var out bytes.Buffer
+	var deployed []string
+	d := functionSetDeploy{
+		cwd: dir, projectDir: dir, projectSlug: "shop", manifest: m, out: &out,
+		getenv: func(k string) string { return map[string]string{"GH_SECRET": "s3cret"}[k] },
+		deployOne: func(args []string) int {
+			deployed = append(deployed, argValue(args, "--name"))
+			return 0
+		},
+	}
+	if code := d.run(context.Background(), client); code != 1 {
+		t.Fatalf("exit = %d, want 1\n%s", code, out.String())
+	}
+	if want := []string{"shop-hooks", "shop-thumbs", "shop-last"}; !reflect.DeepEqual(deployed, want) {
+		t.Fatalf("deployed %v, want %v\n%s", deployed, want, out.String())
+	}
+	text := out.String()
+	warned, built := strings.Index(text, `bucket "uploads" does not exist on shop-thumbs`), strings.Index(text, "[1/4]")
+	if warned < 0 || built < 0 || warned > built {
+		t.Errorf("the missing bucket was not named before the first build:\n%s", text)
+	}
+	for _, line := range []string{"Deployed, configuration failed: shop-thumbs", "Not deployed, settings failed: shop-keyed", "Routes were not changed"} {
+		if !strings.Contains(text, line) {
+			t.Errorf("summary lacks %q:\n%s", line, text)
+		}
+	}
+	if _, summary, ok := strings.Cut(text, "New webhook URLs"); !ok || !strings.Contains(summary, "gwh_github") || strings.Contains(text, "s3cret") {
+		t.Errorf("the summary does not repeat the webhook URL:\n%s", text)
 	}
 }

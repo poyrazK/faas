@@ -251,29 +251,14 @@ func (s *Service) payload(ctx context.Context, store state.CustomerOutreachStore
 	if len(claim.PayloadSealed) > 0 {
 		return s.open(messageNamespace+claim.ID, claim.PayloadSealed)
 	}
-	facts := Facts{Customer: target.CustomerName, Plan: c.planName}
-	if claim.CauseAt != nil {
-		facts.EndsAt = *claim.CauseAt
-	}
-	if claim.Trigger == state.CustomerOutreachTrialEnding || claim.Trigger == state.CustomerOutreachUpgrade {
-		var err error
-		if facts.Link, err = s.Host.PlanLink(ctx, acct, claim.TenantID, api.CustomerOutreachLinkTTL); err != nil {
-			return nil, err
-		}
-	}
-	token, hash := newStopToken()
-	facts.StopURL = s.Host.PublicOrigin() + StopPath + "?t=" + token
-	settings, err := store.CustomerOutreachSettings(ctx, acct.ID)
+	facts, err := s.facts(ctx, acct, claim.CustomerOutreachMessage, target, c)
 	if err != nil {
 		return nil, err
 	}
+	token, hash := newStopToken()
+	facts.StopURL = s.Host.PublicOrigin() + StopPath + "?t=" + token
 	note := notification{IdempotencyKey: claim.ID}
-	for _, setting := range settings {
-		if setting.Trigger == claim.Trigger {
-			note.Title, note.Body = setting.Title, setting.Body
-		}
-	}
-	if note.Title, note.Body, err = Render(claim.Trigger, note.Title, note.Body, facts); err != nil {
+	if note.Title, note.Body, err = text(ctx, store, acct.ID, claim.Trigger, facts); err != nil {
 		return nil, err
 	}
 	plain, err := json.Marshal(note)
@@ -290,6 +275,35 @@ func (s *Service) payload(ctx context.Context, store state.CustomerOutreachStore
 	}
 	return plain, store.SetCustomerOutreachPayload(ctx, claim.ID, claim.LeaseID, state.CustomerOutreachPayload{
 		Sealed: sealed, StopTokenSHA256: hash, AppID: target.AppID, OrgID: target.OrgID})
+}
+
+// facts fill the message's text, all but the stop link.
+func (s *Service) facts(ctx context.Context, acct state.Account, msg state.CustomerOutreachMessage, target state.CustomerOutreachTarget, c *cause) (Facts, error) {
+	out := Facts{Customer: target.CustomerName, Plan: c.planName}
+	if msg.CauseAt != nil {
+		out.EndsAt = *msg.CauseAt
+	}
+	if msg.Trigger != state.CustomerOutreachTrialEnding && msg.Trigger != state.CustomerOutreachUpgrade {
+		return out, nil
+	}
+	var err error
+	out.Link, err = s.Host.PlanLink(ctx, acct, msg.TenantID, api.CustomerOutreachLinkTTL)
+	return out, err
+}
+
+// text is the trigger's title and body: the owner's, or the built-in ones.
+func text(ctx context.Context, store state.CustomerOutreachStore, accountID, trigger string, f Facts) (string, string, error) {
+	settings, err := store.CustomerOutreachSettings(ctx, accountID)
+	if err != nil {
+		return "", "", err
+	}
+	var own state.CustomerOutreachSetting
+	for _, setting := range settings {
+		if setting.Trigger == trigger {
+			own = setting
+		}
+	}
+	return Render(trigger, own.Title, own.Body, f)
 }
 
 // newStopToken is a stop link's token and what is stored of it.

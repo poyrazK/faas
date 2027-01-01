@@ -142,13 +142,17 @@ func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan, first bool
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
+	scoring, prob := validScoring(in.Scoring, integrations)
+	if prob != nil {
+		return agentstore.VersionSpec{}, prob
+	}
 	if first && in.CapabilityPolicy == nil && harness.Preset != "" {
 		policy = PresetDefaultPolicy(h.PresetDefaultTools)
 	}
 	return agentstore.VersionSpec{Harness: harness, PromptTemplate: in.PromptTemplate, RAMMB: in.RAMMB, TimeoutSec: timeout,
 		Integrations: integrations, AIBudgetMillicents: in.AIBudgetMillicents, Deliveries: deliveries,
 		NoModelWaitPause: in.PauseDuringModelCalls != nil && !*in.PauseDuringModelCalls, CapabilityPolicy: policy,
-		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, ResultSchema: schema, Fanout: fanout}, nil
+		RecordContent: in.RecordContent, KeepWorkspace: in.KeepWorkspace, LoopLimit: in.LoopLimit, Checkpoints: in.Checkpoints, Memory: memory, Scoring: scoring, ResultSchema: schema, Fanout: fanout}, nil
 }
 
 // validCheckpoints refuses checkpoints for a version whose runs would take
@@ -263,13 +267,13 @@ func validIntegrations(in map[string]string, harness agentstore.Harness) (map[st
 func validHarness(in api.AgentHarness) (agentstore.Harness, *api.Problem) {
 	_, built := agentimage.Digest(in.Image)
 	switch {
-	case in.Image != "" && (!built || in.Preset != ""):
-		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built, without a preset")
-	case built && len(in.Run) == 0:
-		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build")
+	case in.Image != "" && !built:
+		return agentstore.Harness{}, api.ErrValidation("harness.image must be an image Gregale built")
+	case built && in.Preset == "" && len(in.Run) == 0:
+		return agentstore.Harness{}, api.ErrValidation("harness.run is required with harness.build unless harness.preset is set")
 	case in.Preset == "" && !built:
 		return agentstore.Harness{}, api.ErrValidation("harness.preset is required")
-	case !built && !isPreset(in.Preset):
+	case in.Preset != "" && !isPreset(in.Preset):
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.preset %q is not one of %s", in.Preset, strings.Join(agentpresets.Names(), ", ")))
 	case len(in.Run) > api.AgentHarnessArgsMax:
 		return agentstore.Harness{}, api.ErrValidation(fmt.Sprintf("harness.run has %d entries; at most %d are allowed", len(in.Run), api.AgentHarnessArgsMax))

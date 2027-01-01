@@ -113,6 +113,47 @@ calls in one turn, so a draft can start over. Each stream starts with the curren
 Reconnect with the last `message` event's ID in `Last-Event-ID` and no message is
 missed.
 
+## Get a webhook when a message ends
+
+Your backend can wait for a signed webhook instead of a stream. Add an account webhook
+that names the events, with a key that can manage account webhooks:
+
+```bash
+curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: application/json" \
+  https://api.gregale.dev/v1/account/release-webhooks \
+  -d '{"target_url": "https://app.example.com/gregale", "webhook_secret": "'"$SECRET"'",
+       "event_filter": ["agent_conversation.replied", "agent_conversation.message_failed", "agent_run.approval_requested"]}'
+```
+
+| Event | When |
+|---|---|
+| `agent_conversation.replied` | The agent answered or asked a [question](#when-the-agent-asks-a-question) |
+| `agent_conversation.message_failed` | No answer comes: the turn failed, the message was stopped, or its turn never started |
+| `agent_run.approval_requested` | A call [waits for your approval](#approve-a-call-in-the-conversation). It has the `conversation_id` |
+
+```json
+{"conversation_id": "CONVERSATION_ID", "agent": "support", "agent_id": "AGENT_ID", "message_seq": 1,
+ "message": {"seq": 2, "role": "assistant", "state": "done", "content": "I found two apps.",
+             "reply_to": 1, "run_id": "RUN_ID", "created_at": "2026-12-29T12:00:00Z"}}
+```
+
+`message_seq` is the message the user sent. `message` is the reply as the message list
+shows it, with its `question`, `files` and `error`. When no turn ran, there is no reply,
+and `message` is the user's own, with the reason in `error`. A stopped message has the
+state `cancelled`.
+
+- Every message ends in exactly one of the first two events. The same delivery can arrive
+  twice, so [verify the signature](webhook-receiver-verification.md) and ignore a delivery
+  ID you have seen.
+- Events can arrive out of order. Sort by `message_seq`.
+- An agent whose version has deliveries sends the event once they have ended.
+- The event has the whole reply. Your receiver gets what users and the agent say, so
+  treat its logs like the conversation.
+- A deleted conversation sends no more events. What was said in it is removed from the
+  delivery log and the failed events at once.
+- A message that still waits when its conversation expires fails with
+  `conversation_expired`. An event not sent by then arrives without the text.
+
 ## Approve a call in the conversation
 
 A call to a tool in [approve mode](agent-run-tools.md#approve-a-call) holds the turn
@@ -222,7 +263,8 @@ that wait. The conversation goes on with the next message.
 
 A conversation is kept for 30 days after its last message.
 `DELETE /v1/agent-conversations/{id}` ends it sooner. Both delete its messages and files,
-and its runs' prompts, inputs, outputs, files, logs and timelines. The runs' usage
+and its runs' prompts, inputs, outputs, files, logs and timelines, and take what was said
+out of the webhook delivery log. The runs' usage
 stays for your bill. `DELETE` also removes what an agent with memory first learned in
 the conversation; expiry keeps those facts.
 

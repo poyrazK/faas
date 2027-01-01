@@ -29,6 +29,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -1115,6 +1116,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// The squeeze inflates the free-page-reporting balloon.
 		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithSandboxCoreScheduling(cfg.SandboxCoreScheduling).
+		WithSandboxMCPRelay(strings.TrimSpace(os.Getenv("FAAS_SANDBOX_MCP")) == "1").
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
@@ -1219,6 +1221,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
+	startVolumeReads(mgr, cfg.VolumeReadCacheGB, log)
 	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
 	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
@@ -1409,6 +1412,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 		cfg.Dedicated = dedicated
 		withAgentEdge(&cfg, hostPolicy.AgentEdgeAddrs())
+		if !slices.ContainsFunc(hostPolicy.PublicEntryAddrs, netip.Addr.Is4) {
+			log.Warn("vmmd: no IPv4 public entry address; sandboxes cannot reach apps served by this node's own edge (ADR-20261230090000)",
+				"event", "agent_edge_unreachable")
+		}
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
 		}
@@ -2302,6 +2309,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	)...)
 	sandboxVolumes := fcvm.NewSandboxVolumes(fcvm.DefaultSandboxVolumeRoot)
 	sandboxVolumes.EnableFileWrites(jailer)
+	limitSandboxVolumeDisk(sandboxVolumes, jailer, ops.Registry())
 	impl := vmmdgrpc.NewWithCPUAndNetAndActivity(signalAdapter{mgr}, ops, fcVersion, log, cpuCache, netCache, activityTracker).
 		WithFlowCounter(flowcount.NewReader(wire.ExecRunner{})).
 		// The physical node identity: runtime admission and promotion grants,
@@ -2344,7 +2352,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
-		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
+		startSandboxDiskWatcher(ctx, store, pool, jailer, sandboxVolumes, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
@@ -2396,6 +2404,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left are removed before any session can take one, and after the VMs of
 	// those still loading ended: their load records go with them.
 	impl.RemoveStaleNamedVolumeReads()
+	// After the adoption, which claims the volumes of the VMs it keeps.
+	go impl.RunSandboxVolumeReclaim(ctx)
+	go sweepJobVolumes(ctx, mgr, log)
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.

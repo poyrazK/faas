@@ -463,6 +463,9 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	if agentTarget && (l.triggerAgents == nil || !l.agentsCapabilityAllowed(ctx, t.AppID.String())) {
 		return nil
 	}
+	if l.triggerKindOffPlan(ctx, store, t, planFor) {
+		return nil
+	}
 	var exclusiveBinding *state.ExclusiveTriggerBinding
 	if bindings, ok := store.(state.ExclusiveTriggerBindingStore); ok {
 		binding, bindingErr := bindings.ExclusiveTriggerBinding(ctx, t.AccountID.String(), "broker", t.ID.String())
@@ -574,6 +577,8 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 		defer keeper.keepLeases(ctx, batchItemIDs(res.Records))()
 	}
 
+	res.Records = l.settleMissingTriggerRecords(ctx, store, t, poller, res.Records)
+
 	// 3. Batch close: batch_size_max / payload_max_bytes. A broker record
 	// left out goes back for the next batch; one larger than the payload cap
 	// is dead-lettered as payload_too_large (ADR-20261101093512).
@@ -604,16 +609,10 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 		}
 	}
 
-	// 3.5. Filter evaluation (ADR-118 / commit 6 of the issue
-	// #757 mega-PR). For each polled record, evaluate the
-	// trigger's filter_criteria against (payload, headers). A
-	// record that doesn't match is Ack'd at the broker (so the
-	// offset is committed and the message is NOT redelivered)
-	// and dropped from the batch — no trigger_records row, no
-	// audit row. A record whose filter errors out (parse error
-	// on a malformed path) is also Ack'd but emits a single
-	// trigger.filter_error audit row so operators can see the
-	// author-side misconfig.
+	// 3.5. Filter evaluation (ADR-118, ADR-20261231100000). A record that
+	// does not match is acknowledged at the broker and dropped: no
+	// trigger_records row, no audit row. One the filter cannot decide is
+	// dead-lettered, so a mistake in the filter never loses a record.
 	//
 	// Why before the rate-limit gate: a record that the customer
 	// explicitly excluded via filter should NOT consume a wake
@@ -622,40 +621,18 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	// Stored replays resume work already admitted by the original filter.
 	// Reapplying a changed intake filter would strand the pending replay.
 	if len(t.FilterCriteria) > 0 && !storedReplay {
-		filtered, filterErrCount, filterErr := l.filterBatch(ctx, t, batch)
-		if filterErr != nil {
-			// Catastrophic filter decode error (the JSONB on
-			// the trigger row is malformed). Don't dispatch
-			// any records for this trigger this tick — a
-			// half-wired filter would dispatch some records
-			// and skip others, which is silently confusing.
-			// Emit one audit row + return; the next tick
-			// retries the decode (the customer can fix the
-			// column in apid's updateTrigger path).
-			l.log.Warn("sched trigger tick: filter decode",
-				"trigger_id", t.ID.String(),
-				"err", filterErr)
+		result := l.filterBatch(ctx, t, batch)
+		if result.problem != "" {
 			l.emitAudit(ctx, events.TriggerFilterErrorEvent{
 				TriggerID: t.ID.String(),
 				AppID:     t.AppID.String(),
-				Error:     filterErr.Error(),
-			})
-			_ = poller.Ack(ctx, t, batchItemIDs(batch))
-			return nil
-		}
-		if filterErrCount > 0 {
-			// Per-record filter parse error (one of the paths
-			// in the tree is malformed — not the whole tree).
-			// One audit row summarises the count; the
-			// dispatcher already Ack'd the offending records
-			// in filterBatch.
-			l.emitAudit(ctx, events.TriggerFilterErrorEvent{
-				TriggerID: t.ID.String(),
-				AppID:     t.AppID.String(),
-				Error:     fmt.Sprintf("%d record(s) had a malformed filter clause; see dispatch logs", filterErrCount),
+				Error:     result.problem,
 			})
 		}
-		batch = filtered
+		if len(result.undecided) > 0 {
+			l.deadLetterUndecidedTriggerRecords(ctx, store, t, poller, result.undecided)
+		}
+		batch = result.matched
 		if len(batch) == 0 {
 			return nil
 		}
@@ -751,9 +728,12 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 			if rec.StableIdentifier == "" {
 				// A delivery tag or receipt handle alone cannot identify a
 				// redelivery. Give the malformed record a durable DLQ receipt.
-				_, _, poisonErr := workPoisoner.RejectInvalidTriggerWorkRecord(ctx, t.ID.String(),
-					rec.ItemIdentifier, rec.Payload, marshalJSON(rec.Headers), marshalJSON(rec.Metadata),
-					"work policy requires stable broker message identity")
+				poisonErr := storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+					_, _, err := workPoisoner.RejectInvalidTriggerWorkRecord(ctx, t.ID.String(),
+						rec.ItemIdentifier, payload, headers, metadata,
+						"work policy requires stable broker message identity")
+					return err
+				})
 				if poisonErr != nil {
 					l.log.Warn("sched trigger tick: invalid broker identity", "trigger_id", t.ID.String(), "err", poisonErr)
 					_ = poller.Nack(ctx, t, []string{rec.ItemIdentifier}, triggerReasonBrokerError)
@@ -778,15 +758,16 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 	// to the DLQ. ON CONFLICT makes a re-poll reuse the same record.
 	admitted := make([]SourceRecord, 0, len(batch))
 	for _, rec := range batch {
-		payload := rec.Payload
-		if payload == nil {
-			payload = []byte("{}")
+		if rec.Payload == nil && !externalBrokerPoller(poller) {
+			rec.Payload = []byte("{}")
 		}
-		headers := marshalJSON(rec.Headers)
-		metadata := marshalJSON(rec.Metadata)
+		payload := rec.Payload
 		var insertErr error
 		if workBinding == nil {
-			_, insertErr = store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+			insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+				_, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+				return err
+			})
 		} else {
 			var existingID string
 			existingID, insertErr = store.TriggerRecordIDByItemIdentifier(ctx, t.ID.String(), rec.ItemIdentifier)
@@ -802,8 +783,12 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 				}
 				if keyErr != nil {
 					var priorState string
-					_, priorState, insertErr = workPoisoner.RejectInvalidTriggerWorkRecord(ctx,
-						t.ID.String(), rec.ItemIdentifier, payload, headers, metadata, keyErr.Error())
+					insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+						var err error
+						_, priorState, err = workPoisoner.RejectInvalidTriggerWorkRecord(ctx,
+							t.ID.String(), rec.ItemIdentifier, payload, headers, metadata, keyErr.Error())
+						return err
+					})
 					if insertErr != nil {
 						l.log.Warn("sched trigger tick: reject invalid work key", "trigger_id", t.ID.String(), "err", insertErr)
 						_ = poller.Nack(ctx, t, []string{rec.ItemIdentifier}, triggerReasonBrokerError)
@@ -818,8 +803,11 @@ func (l *Loop) dispatchOneTrigger(ctx context.Context, t sqlc.Trigger, store sto
 					admitted = append(admitted, rec)
 					continue
 				}
-				_, insertErr = keyedRecords.InsertKeyedTriggerRecord(ctx, t.ID.String(),
-					rec.ItemIdentifier, payload, headers, metadata, workPolicy, key, fairness...)
+				insertErr = storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+					_, err := keyedRecords.InsertKeyedTriggerRecord(ctx, t.ID.String(),
+						rec.ItemIdentifier, payload, headers, metadata, workPolicy, key, fairness...)
+					return err
+				})
 			}
 		}
 		if insertErr != nil {
@@ -1443,13 +1431,18 @@ func (l *Loop) nackTerminalItems(ctx context.Context, t sqlc.Trigger, poller tri
 // the gateway expects.
 func buildDispatchEnvelope(t sqlc.Trigger, batch []SourceRecord) triggerDispatchRequest {
 	recs := make([]triggerDispatchRecord, 0, len(batch))
+	alone := t.Delivery != api.TriggerDeliveryBatch && brokerRecordKind(t.Kind)
 	for _, r := range batch {
+		headers := r.Headers
+		if alone {
+			headers = recordDeliveryHeaders(r)
+		}
 		recs = append(recs, triggerDispatchRecord{
 			ItemIdentifier: r.ItemIdentifier,
 			InvocationID:   r.InvocationID, InvocationAttempt: r.InvocationAttempt,
 			InvocationReplayGeneration: r.InvocationReplayGeneration,
 			PayloadB64:                 base64.StdEncoding.EncodeToString(r.Payload),
-			Headers:                    r.Headers,
+			Headers:                    headers,
 			Metadata:                   r.Metadata,
 		})
 	}
@@ -2280,7 +2273,7 @@ func (l *Loop) recordTriggerConsumerHealth(ctx context.Context, store storeLike,
 		if poller, _, err := l.pollerForTrigger(ctx, t); err == nil && poller != nil {
 			if ss, ok := poller.(triggerStatsSource); ok {
 				stats := ss.BrokerStats(ctx, t)
-				if stats.Available {
+				if stats.Available && stats.Lag >= 0 {
 					lag := stats.Lag
 					observation.LagMessages = &lag
 				}
@@ -2530,80 +2523,51 @@ func (l *Loop) emitAuditDual(
 	l.emitAudit(ctx, esmEv)
 }
 
-// filterBatch walks the batch, evaluates FilterCriteria.Match
-// for each SourceRecord, and returns:
-//
-//   - the subset of records that MATCH (so the rest of the
-//     dispatch tick sees only the filtered set),
-//   - the count of per-record filter errors encountered
-//     (the caller emits one audit row summarising this),
-//   - a non-nil error iff the WHOLE filter tree failed to
-//     decode (the caller emits one audit row + drops the
-//     entire tick for this trigger — a half-wired filter would
-//     dispatch some records and skip others, which is silently
-//     confusing).
-//
-// Records that don't match OR hit a per-record parse error are
-// Ack'd at the broker HERE so the offset is committed and the
-// message is NOT redelivered. The dispatch tick never sees
-// them again. This is the "Ack-only-after-row-exists" guarantee
-// extended to "Ack-only-after-filter-evaluated" — a record whose
-// filter rejects it should not pile up in poller.inFlight until
-// the next tick re-polls it from the broker.
-//
-// Returns (filtered, errorCount, nil) on the common path. The
-// only path that returns a non-nil error is when the WHOLE tree
-// decode fails (the column is malformed JSON); per-record parse
-// errors are counted but do NOT propagate (they're per-record
-// and don't poison the rest of the batch).
-func (l *Loop) filterBatch(
-	ctx context.Context,
-	t sqlc.Trigger,
-	batch []SourceRecord,
-) ([]SourceRecord, int, error) {
+// triggerFilterResult divides a batch by the trigger's filter.
+type triggerFilterResult struct {
+	// matched is delivered.
+	matched []SourceRecord
+	// undecided holds the records the filter could not decide; the caller
+	// dead-letters them.
+	undecided []SourceRecord
+	// problem describes what could not be evaluated, for the
+	// trigger.filter_error audit row; empty when everything was.
+	problem string
+}
+
+// filterBatch evaluates the trigger's filter against each record and
+// acknowledges the ones that do not match, so the broker does not replay
+// them. When the stored filter does not decode, every record is undecided.
+func (l *Loop) filterBatch(ctx context.Context, t sqlc.Trigger, batch []SourceRecord) triggerFilterResult {
 	if len(t.FilterCriteria) == 0 {
-		return batch, 0, nil
+		return triggerFilterResult{matched: batch}
 	}
-	// Decode the JSONB column once per tick. The filter tree is
-	// small (< 1 KB even for rich filters); the per-record
-	// evaluation dominates the cost.
 	var fc FilterCriteria
 	if err := json.Unmarshal(t.FilterCriteria, &fc); err != nil {
-		// Catastrophic — the whole tree is malformed. Return
-		// the error so the caller drops the tick. The records
-		// are still Ack'd by the caller so the broker doesn't
-		// replay them on the next poll.
-		return nil, 0, fmt.Errorf("decode filter_criteria: %w", err)
+		l.log.Warn("sched trigger tick: filter decode", "trigger_id", t.ID.String(), "err", err)
+		return triggerFilterResult{undecided: batch, problem: fmt.Sprintf("decode filter_criteria: %v", err)}
 	}
-	if l == nil {
-		return batch, 0, nil
-	}
-	out := make([]SourceRecord, 0, len(batch))
-	errCount := 0
+	result := triggerFilterResult{matched: make([]SourceRecord, 0, len(batch))}
+	failed := 0
 	for _, rec := range batch {
-		matched, ce := fc.MatchCount(rec.Payload, rec.Headers)
-		// CRIT-2 (PR #993 / issue #757 closure): MatchCount
-		// surfaces the per-clause error count so the dispatcher
-		// can audit per-record. A clause error no longer aborts
-		// the match — the record is dropped (Ack'd, no DLQ) and
-		// counted toward the trigger.filter_error audit row
-		// emitted at the call site.
-		if ce > 0 {
-			errCount += ce
-			_ = ackSingle(ctx, t, rec, l)
-			continue
+		matched, clauseErrors := fc.MatchCount(rec.Payload, rec.Headers)
+		if clauseErrors > 0 {
+			failed++
 		}
-		if !matched {
-			// Filter rejected the record. Ack so the
-			// broker doesn't replay it; no audit row
-			// (the skip is silent by design — ADR-118
-			// §"Skip audit policy").
+		switch {
+		case matched:
+			result.matched = append(result.matched, rec)
+		case clauseErrors > 0:
+			result.undecided = append(result.undecided, rec)
+		default:
 			_ = ackSingle(ctx, t, rec, l)
-			continue
 		}
-		out = append(out, rec)
 	}
-	return out, errCount, nil
+	if failed > 0 {
+		result.problem = fmt.Sprintf("%d record(s) met a filter clause that could not be evaluated; %d dead-lettered",
+			failed, len(result.undecided))
+	}
+	return result
 }
 
 // ackSingle is a thin wrapper that finds the poller for `t`

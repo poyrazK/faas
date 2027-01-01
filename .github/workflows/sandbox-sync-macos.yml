@@ -1,0 +1,47 @@
+name: sandbox-sync-macos
+
+# Workspace sync runs on the customer's machine, and the other suites run on
+# Linux only. A Mac's file system treats Foo.txt and foo.txt as one file and
+# may write an accent another way. The SDKs are in sandbox-sync-sdks.yml.
+# Advisory: not a required check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # drafts run nothing
+    paths:
+      - ".github/workflows/sandbox-sync-macos.yml"
+      - "pkg/wsync/**"
+      - "pkg/sandboxtransfer/**"
+      - "pkg/textmerge/**"
+      - "cmd/gregale/commands_sandbox_sync*"
+      - "cmd/gregale/commands_sandbox_handoff*"
+      - "cmd/gregale/commands_sandbox_dev*"
+      - "sdk/go/sandboxsync/**"
+      - "sdk/go/internal/wsync/**"
+  schedule:
+    - cron: "40 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sandbox-sync-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    if: github.event.pull_request.draft != true
+    name: workspace sync on macOS (CLI and Go SDK)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./pkg/wsync ./pkg/sandboxtransfer ./pkg/textmerge
+      - run: go test ./sandboxsync ./internal/wsync
+        if: ${{ !cancelled() }}
+        working-directory: sdk/go
+      - run: go test -timeout 20m -run 'Sandbox.*(Sync|Handoff|Dev)|(Sync|Handoff).*Sandbox' ./cmd/gregale
+        if: ${{ !cancelled() }}

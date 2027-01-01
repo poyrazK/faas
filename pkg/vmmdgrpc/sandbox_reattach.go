@@ -71,7 +71,7 @@ func (s *Server) detachSandbox(wake fcvm.SandboxWakeRequest, act *sandboxActivit
 }
 
 // releaseNamedVolumes drops the read-only named volume versions of a kept
-// VM once it is destroyed.
+// VM, and the node's promise of its volumes' disk, once it is destroyed.
 func (a *sandboxActivity) releaseNamedVolumes() {
 	if a.releaseNamed != nil {
 		a.releaseNamed()

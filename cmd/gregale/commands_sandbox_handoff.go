@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,10 +42,13 @@ const (
 // sent or brought back, which the next return compares with. Conversation is
 // its ID in the sandbox; File is this computer's copy.
 type sandboxHandoffRecord struct {
-	Version      int       `json:"version"`
-	SandboxID    string    `json:"sandbox_id"`
-	Local        string    `json:"local"`
-	Workdir      string    `json:"workdir"`
+	Version   int    `json:"version"`
+	SandboxID string `json:"sandbox_id"`
+	Local     string `json:"local"`
+	Workdir   string `json:"workdir"`
+	// Inside is the way from the synced directory, a repository's top, to the
+	// conversation's: Local and Workdir both end with it.
+	Inside       string    `json:"inside,omitempty"`
 	Conversation string    `json:"conversation"`
 	File         string    `json:"file"`
 	Bytes        int64     `json:"bytes"`
@@ -54,11 +58,14 @@ type sandboxHandoffRecord struct {
 }
 
 type sandboxHandoffOptions struct {
-	local, rel   string
-	conversation string
-	consent      bool
-	ramMB        int
-	git, noOpen  bool
+	local, rel string
+	// top and topRel are what is synced: the same, or the repository local
+	// is in, which local and rel are inside of.
+	top, topRel, inside string
+	conversation        string
+	consent             bool
+	ramMB               int
+	git, noOpen         bool
 	// spendCents lets Claude Code work with nobody connected, up to this cost.
 	spendCents int64
 }
@@ -171,6 +178,12 @@ func parseSandboxHandoff(args []string) (sandboxHandoffOptions, error) {
 	} else if !info.IsDir() {
 		return o, fmt.Errorf("%s is not a directory", local)
 	}
+	o.top, o.topRel = o.local, o.rel
+	if o.git {
+		if top, inside, ok := sandboxHandoffRepo(o.local); ok {
+			o.top, o.inside, o.rel = top, inside, path.Join(o.rel, inside)
+		}
+	}
 	return o, nil
 }
 
@@ -183,9 +196,12 @@ func confirmSandboxHandoff(c claudeConversation, o sandboxHandoffOptions) int {
 		_, _ = fmt.Fprintf(osStderr, "  Last prompt: %s\n", terminalSafeLine(prompt, 100))
 	}
 	if filepath.Base(filepath.Dir(c.Path)) != claudeProjectKey(o.local) {
-		_, _ = fmt.Fprintf(osStderr, "This conversation belongs to another directory. It goes with the files of %s.\n", o.local)
+		_, _ = fmt.Fprintf(osStderr, "This conversation belongs to another directory. It goes with the files of %s.\n", o.top)
 	}
-	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s, the last commit if it is a Git repository, and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\nThe sandbox gets a copy: what you or Claude add to the conversation here afterwards does not reach it.\n", o.local)
+	if o.inside != "" {
+		_, _ = fmt.Fprintf(osStderr, "%s is a part of the repository %s, so the whole repository goes. To send only this folder, without Git, pass --git=false.\n", o.local, o.top)
+	}
+	_, _ = fmt.Fprintf(osStderr, "This sends the files of %s, the last commit if it is a Git repository, and the whole conversation to a Gregale sandbox. A conversation also holds command output, the contents of files Claude read, and your own CLAUDE.md and memory. Your Claude login is not sent.\nThe sandbox gets a copy: what you or Claude add to the conversation here afterwards does not reach it.\n", o.top)
 	if o.spendCents > 0 {
 		_, _ = fmt.Fprintf(osStderr, "Claude goes on working there when you disconnect. %s\n", sandboxKeepAwakePrice(sandboxHandoffRAM(o.ramMB), o.spendCents))
 	}
@@ -197,7 +213,7 @@ func confirmSandboxHandoff(c claudeConversation, o sandboxHandoffOptions) int {
 
 // sendSandboxHandoff starts a session and puts the task in it.
 func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOptions, c claudeConversation) (sandboxHandoffRecord, int) {
-	record := sandboxHandoffRecord{Version: 1, Local: o.local, Workdir: sandboxWorkspaceDir(o.rel), Conversation: c.ID, File: c.Path, CreatedAt: time.Now().UTC()}
+	record := sandboxHandoffRecord{Version: 1, Local: o.local, Workdir: sandboxWorkspaceDir(o.rel), Inside: o.inside, Conversation: c.ID, File: c.Path, CreatedAt: time.Now().UTC()}
 	// Not under ctx: a Ctrl-C now would leave a session whose ID nobody was
 	// told.
 	s, err := createSandboxHandoffSession(context.WithoutCancel(ctx), client, o.ramMB, o.spendCents)
@@ -207,7 +223,7 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 	record.SandboxID = s.ID
 	_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
 	var report sandboxSyncReport
-	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: s.ID, Local: o.local, Rel: o.rel, Direction: wsync.DirectionPush,
+	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: s.ID, Local: o.top, Rel: o.topRel, Direction: wsync.DirectionPush,
 		OnConflict: wsync.OnConflictFail, Git: o.git, GitSnapshot: o.git, Brief: true, Quiet: jsonOutput, Report: &report})
 	if code != 0 || ctx.Err() != nil {
 		// Nothing ran in it yet: it holds nothing to keep.
@@ -217,6 +233,10 @@ func sendSandboxHandoff(ctx context.Context, client *Client, o sandboxHandoffOpt
 	s, err = client.GetSandbox(ctx, s.ID)
 	if err == nil {
 		s, err = sandboxReadyForCommands(ctx, client, s)
+	}
+	if err == nil && o.inside != "" {
+		// Every file of the folder may be an ignored one.
+		_, err = sandboxGitExec(ctx, client, s, `mkdir -p -- "$1"`, record.Workdir)
 	}
 	if err == nil {
 		_, _ = fmt.Fprintln(osStderr, "Sending the conversation...")
@@ -273,7 +293,7 @@ func noPersistentSandboxes(err error) bool {
 // openSandboxHandoff resumes the conversation in a new terminal of the
 // session and attaches this one to it.
 func openSandboxHandoff(ctx context.Context, client *Client, record sandboxHandoffRecord, input *os.File, spendCents int64) int {
-	session, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	session, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -399,7 +419,7 @@ func saySandboxHandoffAtLimit(spendCents int64) {
 // failed starts again without its home directory, so without the
 // conversation and the Claude login.
 func ensureSandboxHandoffConversation(ctx context.Context, client *Client, record sandboxHandoffRecord, ask func() int) int {
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -494,10 +514,53 @@ func loadSandboxHandoff(id string) (sandboxHandoffRecord, error) {
 		}
 		return record, err
 	}
-	if json.Unmarshal(data, &record) != nil || uuid.Validate(record.Conversation) != nil || record.Version != 1 || record.SandboxID != id || !sandboxHandoffWorkdir(record.Workdir) {
+	if json.Unmarshal(data, &record) != nil || uuid.Validate(record.Conversation) != nil || record.Version != 1 || record.SandboxID != id || !sandboxHandoffWorkdir(record.Workdir) || !record.insideBoth() {
 		return record, fmt.Errorf("%s is damaged", path)
 	}
 	return record, nil
+}
+
+// synced answers the two directories a handoff keeps in step.
+func (r sandboxHandoffRecord) synced() (local, workdir string) {
+	if r.Inside == "" {
+		return r.Local, r.Workdir
+	}
+	return strings.TrimSuffix(r.Local, string(filepath.Separator)+filepath.FromSlash(r.Inside)), strings.TrimSuffix(r.Workdir, "/"+r.Inside)
+}
+
+func (r sandboxHandoffRecord) insideBoth() bool {
+	local, workdir := r.synced()
+	return r.Inside == "" || local != r.Local && workdir != r.Workdir && sandboxHandoffWorkdir(workdir)
+}
+
+// sandboxHandoffRepo answers the top of the repository dir is a tracked part
+// of, and the way from there to dir. A folder the repository does not track or
+// ignores goes alone, and so does one whose repository is the home directory:
+// it would take everything else there along.
+func sandboxHandoffRepo(dir string) (top, inside string, ok bool) {
+	top, err := filepath.EvalSymlinks(sandboxSyncRepoTop(dir))
+	if err != nil || top == dir {
+		return "", "", false
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if home, err = filepath.EvalSymlinks(home); err == nil && home == top {
+			return "", "", false
+		}
+	}
+	inside, err = filepath.Rel(top, dir)
+	if err != nil || !filepath.IsLocal(inside) {
+		return "", "", false
+	}
+	inside = filepath.ToSlash(inside)
+	tracked, err := localGitRepo{dir: dir}.git("ls-files", "--", ".")
+	if err != nil || tracked == "" {
+		return "", "", false
+	}
+	matcher, err := wsync.LocalMatcher(context.Background(), top)
+	if err != nil || matcher.Ignored(inside, true) {
+		return "", "", false
+	}
+	return top, inside, true
 }
 
 func sandboxHandoffWorkdir(dir string) bool {

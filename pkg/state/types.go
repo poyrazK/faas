@@ -2413,6 +2413,9 @@ type AppManifest struct {
 	// OldTabProtection serves browser tabs opened before a deploy from the
 	// release they loaded, for the pin window (ADR-20261225160000).
 	OldTabProtection bool `json:"old_tab_protection,omitempty"`
+	// MigrationCheck (ADR-20261227090000): "" / "warn", or "block" to refuse a
+	// deploy whose new SQL migrations are risky.
+	MigrationCheck string `json:"migration_check,omitempty"`
 	// ReleasePolicy (ADR-1446): "" / "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy,omitempty"`
 	// ReleaseProbePaths (ADR-1449): GET paths the default rollout probe checks
@@ -2476,7 +2479,7 @@ func (m AppManifest) IsZero() bool {
 		m.StopGracePeriodS == 0 && m.StopSignal == "" &&
 		m.ServiceReplicas == nil && m.WorkerReplicas == nil && len(m.Favicon) == 0 &&
 		m.RobotsTxt == "" && !m.HeadWakes && m.CrawlerPolicy == "" && m.PreAuthRateLimit == nil &&
-		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection &&
+		m.HealthPath == "" && !m.HealthPathWakes && !m.SessionAffinity && m.VersionAffinityCookie == "" && !m.VersionAffinityManagedCookie && m.RevisionPinTTLSeconds == 0 && !m.OldTabProtection && m.MigrationCheck == "" &&
 		m.ReleasePolicy == "" && len(m.ReleaseProbePaths) == 0 &&
 		// A function app whose only settings are its callables or input
 		// schema must not be stored as {} (ADR-20261111150000).
@@ -4247,6 +4250,9 @@ const (
 	// spent on models, in dollars (ADR-20261222121500 amendment 5).
 	AlertMetricAgentRunLoops AlertMetric = "agent_run_loops"
 	AlertMetricAgentRunSpend AlertMetric = "agent_run_spend_usd"
+	// AlertMetricAgentRunScore is the average score of agents' runs
+	// (ADR-20261222121500 amendment 8).
+	AlertMetricAgentRunScore AlertMetric = "agent_run_score_avg"
 	// Managed cache usage alerts, read from managed_valkey_cache_samples
 	// (ADR-20261116192126 amendment 2).
 	AlertMetricCacheMemoryUsedPct AlertMetric = "cache_memory_used_pct"
@@ -4461,6 +4467,8 @@ type UpdateAlertRuleParams struct {
 	// AgentName changes a hosted agent rule's filter (ADR-20261225110748);
 	// nil leaves it, "" clears it.
 	AgentName *string
+	// AgentScoreName changes an average-score rule's score; "" clears it.
+	AgentScoreName *string
 }
 
 // AlertRule is one customer-configurable rule (issue #396, ADR-045).
@@ -4513,7 +4521,10 @@ type AlertRule struct {
 	JobName, CronID string
 	// AgentName narrows an agent metric's rule (api.IsAgentAlertMetric) to
 	// one hosted agent (ADR-20261225110748). Empty watches every agent.
-	AgentName           string
+	AgentName string
+	// AgentScoreName narrows an agent_run_score_avg rule to one score. Empty
+	// averages every score.
+	AgentScoreName      string
 	SLOID               string      // set only for the ADR-747 SLO metrics
 	SyntheticCheckID    string      // set only for the ADR-748 synthetic check metrics
 	Action              AlertAction // issue #976 / ADR-122 / SAFE-RELEASES-B
@@ -4696,6 +4707,7 @@ const (
 
 	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
 	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventReleaseNotesReady                AppWebhookEvent = api.ReleaseNotesReadyWebhookEvent
 	AppWebhookEventRolloutOutcomeRecorded           AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
 	AppWebhookEventRolloutInvestigationReady        AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
 	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
@@ -4797,6 +4809,7 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventReleaseNotesReady,
 	AppWebhookEventRolloutOutcomeRecorded,
 	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,
@@ -9652,7 +9665,9 @@ type EdgeRuleWAFAction struct {
 	ParanoiaLevel    int    `json:"paranoia_level,omitempty"`
 	AnomalyThreshold int    `json:"anomaly_threshold,omitempty"`
 	ExcludeRuleIDs   []int  `json:"exclude_rule_ids,omitempty"`
-	InspectBodyBytes int    `json:"inspect_body_bytes,omitempty"`
+	// ExcludeFields (ADR-831 amendment 30).
+	ExcludeFields    []api.EdgeWAFFieldExclusion `json:"exclude_fields,omitempty"`
+	InspectBodyBytes int                         `json:"inspect_body_bytes,omitempty"`
 	// GraphQLPaths (ADR-831 amendment 26).
 	GraphQLPaths []string `json:"graphql_paths,omitempty"`
 }

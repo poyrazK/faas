@@ -134,7 +134,19 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 	if open.Network != "" {
 		req.Network = &api.SandboxNetwork{Mode: open.Network}
 	}
-	a, prob = h.admission(ctx, acct, createBody{CreateSandboxRequest: req})
+	body := createBody{CreateSandboxRequest: req}
+	if open.Preset == api.SandboxPresetUbuntu {
+		// The same switches and account flag as POST /v1/sandboxes
+		// (ADR-20261128180407 amendment 8). A tool call has no request, so
+		// a flag rule on the organization does not match here.
+		if prob := h.platformImage(nil, acct, &body); prob != nil {
+			return a, prob
+		}
+	}
+	a, prob = h.admission(ctx, acct, body)
+	if prob == nil && open.Preset == api.SandboxPresetUbuntu && body.Image != "" {
+		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image}, &a)
+	}
 	if prob != nil {
 		return a, prob
 	}

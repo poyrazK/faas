@@ -265,6 +265,26 @@ To change a limit from `limits.js`, name it in `agent.json`:
 "limits": { "messagesPerMinute": 20 }
 ```
 
+**Without a deploy.** `gregale agent settings set` changes the name, greeting,
+color, instructions, model, sites and common answers of the running agent.
+Visitors get them within seconds. They come before `agent.json` and `agent.md`;
+`--clear` goes back to the files, and `gregale agent settings history` and
+`restore` go back in time. Questions sent to the agent while Gregale cannot be
+reached are answered with the settings it has.
+
+**Try a change first.** Save questions your visitors ask, and let the agent
+answer them with new settings before visitors get those:
+
+```sh
+gregale agent checks create "Do you ship abroad?" --expect "Yes, to all of Europe"
+gregale agent checks run --instructions-file agent.md --publish
+```
+
+`--publish` gives visitors the settings if every test passes. The agent's model
+answers and judges, so a run costs a few model calls per question and counts
+toward the daily cap. Your tools without `signedIn` or `approve` do run. Needs a
+paid plan.
+
 **Updates.** `gregale agent update` brings the agent's code up to the newest
 starter. It never touches `agent.json`, `agent.md` or `knowledge/`, and keeps
 `tools.js`, `package.json` and `chat.css` once you have changed them. The other

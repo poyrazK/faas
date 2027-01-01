@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EdgeWAFFieldExclusion } from './EdgeWAFFieldExclusion.js';
 /**
  * Inspects matched requests with the OWASP Core Rule Set.
  * Every mode samples requests (bodies included) off the request path
@@ -32,6 +33,10 @@ export type EdgeRuleWAFAction = {
    * CRS rule IDs left out of scoring on this route, for known false positives.
    */
   exclude_rule_ids?: Array<number>;
+  /**
+   * CRS rules left out of scoring for one request field, on one path. Narrower than exclude_rule_ids.
+   */
+  exclude_fields?: Array<EdgeWAFFieldExclusion>;
   /**
    * Request body prefix inspected. Larger and streaming bodies are inspected up to this size only; larger values use more of the app's inspection budget.
    */

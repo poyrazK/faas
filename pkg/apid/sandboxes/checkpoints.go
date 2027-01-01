@@ -189,7 +189,7 @@ func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, api.ErrValidation("a session from a checkpoint takes the checkpoint's shape: give only checkpoint, name, get_or_create, kind, labels, idle_timeout_s and lifetime_s"))
 		return
 	}
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	if !h.capabilityOn(r, acct, checkpointsCapability) {
 		api.WriteProblem(w, api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet"))
 		return
 	}
@@ -239,7 +239,7 @@ func (h *Handler) CheckpointStartable(r *http.Request, acct state.Account, ref s
 	if !ok || !h.Persistent || !h.Checkpoints {
 		return api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available on this platform yet")
 	}
-	if !h.capabilityOn(acct, checkpointsCapability) {
+	if !h.capabilityOn(r, acct, checkpointsCapability) {
 		return api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet")
 	}
 	k, err := store.SandboxCheckpoint(r.Context(), acct.ID, ref)
@@ -281,12 +281,19 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 	if prob == nil {
 		a.Caps, prob = h.creatorCaps(ctx, acct)
 	}
+	if prob == nil {
+		prob = h.createPace(acct, a.Count)
+	}
 	if prob != nil {
 		return nil, prob
 	}
 	a.CreatedByKeyID = creatorKeyID(ctx)
+	if a.Rules, err = h.startRules(ctx, acct.ID, k.SourceID, true); err != nil {
+		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
+	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
+		h.unpace(acct, a.Count)
 		return nil, h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err)
 	}
 	return sessions, nil

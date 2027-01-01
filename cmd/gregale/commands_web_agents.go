@@ -13,30 +13,25 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
 
-	"golang.org/x/net/idna"
 	"golang.org/x/term"
 
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/webagent"
 )
 
 const (
-	webAgentsUsage      = "usage: gregale agent <create|update|knowledge|connect|questions> [args]"
+	webAgentsUsage      = "usage: gregale agent <create|update|settings|tests|knowledge|connect|questions> [args]"
 	webAgentCreateUsage = "usage: gregale agent create <name> [--path DIR] [--prompt TEXT] [--site ORIGIN]... [--no-learn] [--model NAME] [--daily-cost USD] " +
 		"[--visitor-daily-tokens N] [--key-env NAME|--key-stdin|--key-file PATH|--integration ID]"
 	webAgentTemplate = templates.WebAgentTemplate
 	webAgentProvider = api.OutboundAIProviderAnthropic
-	webAgentSecret   = "AGENT_SECRET"
+	webAgentSecret   = webagent.SecretName
 
 	webAgentDefaultDailyCost     = "5"
 	webAgentDefaultVisitorTokens = "200000"
@@ -103,6 +98,10 @@ func cmdWebAgents(args []string) int {
 		return cmdWebAgentConnect(args[1:])
 	case "questions":
 		return cmdWebAgentQuestions(args[1:])
+	case "settings":
+		return cmdWebAgentSettings(args[1:])
+	case "tests":
+		return cmdWebAgentTests(args[1:])
 	}
 	parent, _ := lookupCliCommand("web-agents")
 	return printUnknownSubcommand(os.Stderr, "web-agents", parent, args[0])
@@ -188,63 +187,13 @@ func (p *webAgentPlan) check(sites []string, dailyCost, visitorTokens string) er
 	return nil
 }
 
-// webAgentSiteOrigin is the origin the chat's frame-ancestors lists. A bare
-// host means https; a page's path is dropped, as an origin has none.
+// webAgentSiteOrigin is the origin the chat's frame-ancestors lists.
 func webAgentSiteOrigin(site string) (string, error) {
-	raw := strings.ToLower(strings.TrimSpace(site))
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" || strings.ContainsAny(u.Host, "*;, '\"") {
-		return "", fmt.Errorf("--site %q is not a site such as https://www.example.com", site)
-	}
-	host, ok := browserHost(u.Hostname())
-	port := u.Port()
-	if n, err := strconv.ParseUint(port, 10, 16); port != "" && err != nil {
-		ok = false
-	} else {
-		port = strconv.FormatUint(n, 10)
-	}
+	origin, ok := webagent.SiteOrigin(site)
 	if !ok {
 		return "", fmt.Errorf("--site %q is not a site such as https://www.example.com", site)
 	}
-	if u.Port() == "" || u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
-		return u.Scheme + "://" + host, nil
-	}
-	return u.Scheme + "://" + host + ":" + port, nil
-}
-
-// browserHost spells a host as a browser does in an origin: names outside
-// ASCII in punycode, addresses in their short form. The agent compares its
-// allowed_origins with that spelling at startup.
-func browserHost(host string) (string, bool) {
-	if strings.Contains(host, ":") {
-		addr, err := netip.ParseAddr(host)
-		return "[" + addr.String() + "]", err == nil && addr.Zone() == "" && !addr.Is4In6()
-	}
-	if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) || strings.Contains(host, "xn--") {
-		ascii, err := idna.Lookup.ToASCII(host)
-		if err != nil {
-			return "", false
-		}
-		host = ascii
-	}
-	if strings.Trim(host, "abcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
-		return "", false
-	}
-	// A browser reads a name that ends in a number as an IPv4 address.
-	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
-	if last := labels[len(labels)-1]; last == "" || last[0] >= '0' && last[0] <= '9' && webAgentNumber(last) {
-		addr, err := netip.ParseAddr(host)
-		return host, err == nil && addr.Is4()
-	}
-	return host, true
-}
-
-func webAgentNumber(label string) bool {
-	_, err := strconv.ParseUint(label, 0, 64)
-	return err == nil || strings.Trim(label, "0123456789") == ""
+	return origin, nil
 }
 
 // preflight refuses what cannot work before anything changes: a directory
@@ -342,7 +291,7 @@ func checkRoomForIntegration(ctx context.Context, client *api.Client, others []a
 
 // webAgentIntegrationName names the integration only this agent uses. Caps
 // belong to an integration, so a shared one would share them.
-func webAgentIntegrationName(slug string) string { return "agent-" + slug }
+func webAgentIntegrationName(slug string) string { return webagent.IntegrationName(slug) }
 
 // checkDir accepts a new directory, or one an earlier run wrote.
 func (p *webAgentPlan) checkDir() error {
@@ -519,18 +468,13 @@ func (p *webAgentPlan) launch(ctx context.Context, client *api.Client) int {
 	return 0
 }
 
-// webAgentColor is what the page's script tag may hold unquoted.
-var webAgentColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
 // scriptTag is the line for the developer's pages, in the agent's color.
 func (p *webAgentPlan) scriptTag(appURL string) string {
 	color := ""
 	if config, err := readWebAgentConfig(filepath.Join(p.dir, "agent.json")); err == nil {
-		if value, _ := config["color"].(string); webAgentColor.MatchString(value) {
-			color = ` data-color="` + value + `"`
-		}
+		color, _ = config["color"].(string)
 	}
-	return fmt.Sprintf(`<script src="%s/agent.js"%s defer></script>`, strings.TrimRight(appURL, "/"), color)
+	return webagent.ScriptTag(appURL, color)
 }
 
 func (p *webAgentPlan) printStopped(title string, err error) int {

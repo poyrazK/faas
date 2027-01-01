@@ -137,7 +137,7 @@ gregale sandbox session create --preset ubuntu --kind persistent --docker
 ```
 
 Images and containers then live on its volume (`volume_gb`; grow it with
-`PATCH /v1/sandboxes/{id}` `{"volume_gb": 50}`). They survive pause, resume
+`PATCH /v1/sandboxes/{id}` `{"volume_gb": 10}`). They survive pause, resume
 and a restart, and a fork copies them, so the next run skips the pull. They
 are kept out of the files API, workspace snapshots and exports.
 

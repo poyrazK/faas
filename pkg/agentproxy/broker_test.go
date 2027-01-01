@@ -525,7 +525,7 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := testBrokerSpec(t)
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}); !errors.Is(err, ErrBrokerIgnored) {
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}, false); !errors.Is(err, ErrBrokerIgnored) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -546,7 +546,7 @@ func TestClientRegistersRequestRules(t *testing.T) {
 	}
 	spec, vm := testBrokerSpec(t), netip.MustParseAddr("10.78.8.2")
 	hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(&spec)
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}, false); err != nil {
 		t.Fatalf("a session with request rules did not register: %v", err)
 	}
 	if got, ok := reg.Lookup(vm); !ok || got.Broker == nil || !got.Broker.Guards("api.example.com") {

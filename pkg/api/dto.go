@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/capgrant"
@@ -1260,6 +1261,9 @@ type UpdateAppRequest struct {
 	// release they loaded. Turning it on sets a 24 h revision pin window when
 	// the app has none.
 	OldTabProtection *bool `json:"old_tab_protection,omitempty"`
+	// MigrationCheck is what a deploy does about risky new SQL migrations:
+	// "warn" or "block".
+	MigrationCheck *string `json:"migration_check,omitempty"`
 	// ReleasePolicy (ADR-1446) replaces the app's default rollout for
 	// production releases: "safe" or "immediate".
 	ReleasePolicy *string `json:"release_policy,omitempty"`
@@ -2433,6 +2437,7 @@ type AppResponse struct {
 	VersionAffinityManagedCookie bool   `json:"version_affinity_managed_cookie"`
 	RevisionPinTTLSeconds        int    `json:"revision_pin_ttl_seconds"`
 	OldTabProtection             bool   `json:"old_tab_protection"`
+	MigrationCheck               string `json:"migration_check"`
 	// ReleasePolicy is the effective default rollout for production
 	// releases (ADR-1446): "safe" or "immediate".
 	ReleasePolicy string `json:"release_policy"`
@@ -8193,16 +8198,19 @@ type SourceRefDeployRequest struct {
 	// defaults to ${{ github.event.pull_request.number }} on the
 	// Action side. All four are optional; the apid handler stamps
 	// them onto the deployment row + the audit data{} payload.
-	Reason                   string                 `json:"reason,omitempty"`
-	Tag                      string                 `json:"tag,omitempty"`
-	DeployedBy               string                 `json:"deployed_by,omitempty"`
-	PRNumber                 int                    `json:"pr_number,omitempty"`
-	TrafficPercent           *int                   `json:"traffic_percent,omitempty"`
-	Canary                   *CanaryPresetSpec      `json:"canary,omitempty"`
-	MCPTaskMigrationOverride bool                   `json:"mcp_task_migration_override,omitempty"`
-	RollbackOn5xx            *bool                  `json:"rollback_on_5xx,omitempty"`
-	DisableStartupCPUBoost   *bool                  `json:"disable_startup_cpu_boost,omitempty"`
-	Healthcheck              *DeploymentHealthcheck `json:"healthcheck,omitempty"`
+	Reason                   string            `json:"reason,omitempty"`
+	Tag                      string            `json:"tag,omitempty"`
+	DeployedBy               string            `json:"deployed_by,omitempty"`
+	PRNumber                 int               `json:"pr_number,omitempty"`
+	TrafficPercent           *int              `json:"traffic_percent,omitempty"`
+	Canary                   *CanaryPresetSpec `json:"canary,omitempty"`
+	MCPTaskMigrationOverride bool              `json:"mcp_task_migration_override,omitempty"`
+	// AcceptMigrationRisks deploys although the app blocks risky migrations
+	// (ADR-20261227090000).
+	AcceptMigrationRisks   bool                   `json:"accept_migration_risks,omitempty"`
+	RollbackOn5xx          *bool                  `json:"rollback_on_5xx,omitempty"`
+	DisableStartupCPUBoost *bool                  `json:"disable_startup_cpu_boost,omitempty"`
+	Healthcheck            *DeploymentHealthcheck `json:"healthcheck,omitempty"`
 	// OverrideFreeze is CreateDeploymentRequest.OverrideFreeze.
 	OverrideFreeze string `json:"override_freeze,omitempty"`
 	// ReleaseAt and ReleaseNotify are CreateDeploymentRequest's.
@@ -8223,6 +8231,8 @@ type SourceTarballDeployRequest struct {
 	// Environment selects a registered project environment for this upload.
 	Environment              string `json:"environment,omitempty"`
 	MCPTaskMigrationOverride bool   `json:"mcp_task_migration_override,omitempty"`
+	// AcceptMigrationRisks is SourceRefDeployRequest.AcceptMigrationRisks.
+	AcceptMigrationRisks bool `json:"accept_migration_risks,omitempty"`
 	// Annotation fields (issue #977 / ADR-116). All four are
 	// optional; the CLI's zero-config path auto-captures
 	// DeployedBy from `git config user.name` when in a repo (see
@@ -9802,6 +9812,23 @@ type EdgeRuleRedirectAction struct {
 	Template bool `json:"template,omitempty"`
 }
 
+// validEdgeRuleRedirectTarget keeps other schemes (javascript:, data:) out of
+// a Location header. A template may open with a request value, so only its
+// literal start is checked.
+func validEdgeRuleRedirectTarget(to string, template bool) bool {
+	if strings.TrimSpace(to) != to || strings.ContainsFunc(to, unicode.IsControl) {
+		return false
+	}
+	scheme, _, found := strings.Cut(to, ":")
+	if !found || strings.ContainsAny(scheme, "/?#") {
+		return true // a path or another relative reference
+	}
+	if template && strings.Contains(scheme, "$") {
+		return true
+	}
+	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+}
+
 func (a *EdgeRuleRedirectAction) Validate() *Problem {
 	if a == nil {
 		return ErrValidation("redirect action is required")
@@ -9813,6 +9840,9 @@ func (a *EdgeRuleRedirectAction) Validate() *Problem {
 	}
 	if a.To == "" {
 		return ErrValidation("redirect action To is required")
+	}
+	if !validEdgeRuleRedirectTarget(a.To, a.Template) {
+		return ErrValidation("redirect action to must be an http or https URL, or a path that starts with /")
 	}
 	for name, value := range a.Headers {
 		if p := validateEdgeRuleHeaderField(name, value); p != nil {
@@ -13413,6 +13443,9 @@ type RequestAnalyticsPreviousPeriod struct {
 	P50MS         int     `json:"p50_ms"`
 	P95MS         int     `json:"p95_ms"`
 	P99MS         int     `json:"p99_ms"`
+	// UnlistedRequests is this window's own count, as in
+	// RequestAnalyticsResponse.
+	UnlistedRequests int64 `json:"unlisted_requests,omitempty"`
 }
 
 // RequestAnalyticsResponse is the bounded historical request analytics
@@ -13437,6 +13470,13 @@ type RequestAnalyticsResponse struct {
 	// Status echoes the ?status filter (a code or a class, 404 or 4xx);
 	// empty when the answer covers every status.
 	Status string `json:"status,omitempty"`
+	// Country and ConsumerID echo the ?country and ?consumer_id filters.
+	// UnlistedRequests, with one of them, counts the window's requests whose
+	// country or consumer was not kept because its minute had more values
+	// than the rollups store: the filtered count can be short by up to that.
+	Country          string `json:"country,omitempty"`
+	ConsumerID       string `json:"consumer_id,omitempty"`
+	UnlistedRequests int64  `json:"unlisted_requests,omitempty"`
 	// Previous is the previous window's totals, with ?compare=previous.
 	// Absent, and previous_period in Omitted, when that window is past the
 	// plan's retention or the rollups do not cover it.
@@ -13550,8 +13590,13 @@ type RequestAnalyticsTimeseriesResponse struct {
 	Route   string `json:"route,omitempty"`
 	Method  string `json:"method,omitempty"`
 	GroupBy string `json:"group_by,omitempty"`
-	// Status echoes the ?status filter; see RequestAnalyticsResponse.
-	Status        string                             `json:"status,omitempty"`
+	// Status, Country, ConsumerID and UnlistedRequests match
+	// RequestAnalyticsResponse.
+	Status           string `json:"status,omitempty"`
+	Country          string `json:"country,omitempty"`
+	ConsumerID       string `json:"consumer_id,omitempty"`
+	UnlistedRequests int64  `json:"unlisted_requests,omitempty"`
+
 	Since         string                             `json:"since"`
 	From          string                             `json:"from"`
 	Until         string                             `json:"until"`

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,6 +163,20 @@ func (c *Client) GetAgentRunInputs(ctx context.Context, id string) (AgentRunInpu
 func (c *Client) GetAgentRunOutputs(ctx context.Context, id string) (AgentRunOutputs, error) {
 	var out AgentRunOutputs
 	return out, c.do(ctx, http.MethodGet, "/v1/agent-runs/"+url.PathEscape(id)+"/outputs", nil, &out)
+}
+
+// GetAgentRunOutputFile reads the contents of one of a run's output files.
+func (c *Client) GetAgentRunOutputFile(ctx context.Context, id, name string) ([]byte, error) {
+	var out bytes.Buffer
+	_, err := c.streamRealtimeRelease(ctx, "/v1/agent-runs/"+url.PathEscape(id)+"/outputs/files/"+url.PathEscape(name), &out, nil)
+	return out.Bytes(), err
+}
+
+// ChooseAgentRunWinner makes a candidate the winner of a run that fanned out
+// and has ended.
+func (c *Client) ChooseAgentRunWinner(ctx context.Context, id string, req ChooseAgentRunWinnerRequest) (AgentRun, error) {
+	var out AgentRun
+	return out, c.do(ctx, http.MethodPost, "/v1/agent-runs/"+url.PathEscape(id)+"/winner", req, &out)
 }
 
 // CancelAgentRun asks a run to stop.

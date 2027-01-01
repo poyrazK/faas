@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.postgres_change_feed import PostgresChangeFeed
+    from ..models.postgres_changes_delivery_issue import PostgresChangesDeliveryIssue
     from ..models.postgres_changes_pending_install import PostgresChangesPendingInstall
 
 
@@ -43,6 +44,9 @@ class PostgresChangesResponse:
     """Marker of the active capture."""
     pending_install: PostgresChangesPendingInstall | Unset = UNSET
     """Self-managed capture staged for installation in the customer database."""
+    delivery_issue: PostgresChangesDeliveryIssue | Unset = UNSET
+    """Why captured changes cannot be delivered now, apart from the relay's own health. Absent when nothing stands
+    in the way."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -89,6 +93,10 @@ class PostgresChangesResponse:
         if not isinstance(self.pending_install, Unset):
             pending_install = self.pending_install.to_dict()
 
+        delivery_issue: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.delivery_issue, Unset):
+            delivery_issue = self.delivery_issue.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -118,12 +126,15 @@ class PostgresChangesResponse:
             field_dict["capture_id"] = capture_id
         if pending_install is not UNSET:
             field_dict["pending_install"] = pending_install
+        if delivery_issue is not UNSET:
+            field_dict["delivery_issue"] = delivery_issue
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.postgres_change_feed import PostgresChangeFeed
+        from ..models.postgres_changes_delivery_issue import PostgresChangesDeliveryIssue
         from ..models.postgres_changes_pending_install import PostgresChangesPendingInstall
 
         d = dict(src_dict)
@@ -184,6 +195,13 @@ class PostgresChangesResponse:
         else:
             pending_install = PostgresChangesPendingInstall.from_dict(_pending_install)
 
+        _delivery_issue = d.pop("delivery_issue", UNSET)
+        delivery_issue: PostgresChangesDeliveryIssue | Unset
+        if isinstance(_delivery_issue, Unset):
+            delivery_issue = UNSET
+        else:
+            delivery_issue = PostgresChangesDeliveryIssue.from_dict(_delivery_issue)
+
         postgres_changes_response = cls(
             source_id=source_id,
             queue_name=queue_name,
@@ -201,6 +219,7 @@ class PostgresChangesResponse:
             oldest_pending_at=oldest_pending_at,
             capture_id=capture_id,
             pending_install=pending_install,
+            delivery_issue=delivery_issue,
         )
 
         postgres_changes_response.additional_properties = d

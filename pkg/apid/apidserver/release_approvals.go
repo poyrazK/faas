@@ -664,15 +664,25 @@ func (s *server) supersededRollbackTargetProblem(ctx context.Context, app state.
 }
 
 func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
-	if p := s.darkReleasePauseProblem(d); p != nil {
-		return p
+	dark, err := s.neverServedDark(ctx, app, d)
+	if err != nil {
+		logCustomerFailure(s.log, "read release serving history", err)
+		return api.ErrInternal("Gregale could not check whether this release served before.").WithHint("Retry in a moment.")
+	}
+	// The pause refuses creating releases, but one built before it could
+	// otherwise ship during it through `traffic`, promote or a rollback to it
+	// (ADR-20261022140000 amendment 1).
+	if dark {
+		if p := s.platformReleasePauseProblem(); p != nil {
+			return p
+		}
 	}
 	// A release staged without traffic in a protected environment reaches
 	// traffic only through an approved plan or promotion (ADR-20261019071733
 	// amendment 9), or, with protected environment approvals on, once its
 	// held change is approved or an owner or admin gives it traffic
 	// (ADR-20261205155648).
-	if neverServedDark(d) {
+	if dark {
 		if p := s.heldTrafficProblem(ctx, app, d); p != nil {
 			return p
 		}
@@ -682,8 +692,10 @@ func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d st
 	if p := s.scheduledTrafficProblem(ctx, d); p != nil {
 		return p
 	}
-	if p := s.darkReleaseFreezeProblem(ctx, app, d); p != nil {
-		return p
+	if dark {
+		if p := s.darkReleaseFreezeProblem(ctx, app, d); p != nil {
+			return p
+		}
 	}
 	policy, status, err := s.releaseApprovalState(ctx, app, d)
 	if err != nil {
@@ -696,7 +708,7 @@ func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d st
 	if approval.ParkedNeedsCanary(policy, app, d) {
 		return api.ErrReleaseApprovalParked(app.Slug, schedule.Ref(d))
 	}
-	return nil
+	return s.visualCheckTrafficProblem(ctx, app, d)
 }
 
 // recoverRolloutApprovalProblem refuses the advance and promote recoveries
@@ -722,12 +734,16 @@ func (s *server) recoverRolloutApprovalProblem(r *http.Request, app state.App, a
 		if action == "promote" && approval.Blocks(status) || action == "advance" && approval.AdvanceBlocked(policy, d, d.CanaryStep, status) {
 			return approval.Problem(status)
 		}
+		if p := s.visualCheckTrafficProblem(r.Context(), app, d); p != nil {
+			return p
+		}
 	}
 	return nil
 }
 
 // releaseApprovalAdvanceProblem refuses a canary step past the waiting stage
-// until the release is approved. On the worker's request it records why the
+// until the release is approved, and any step while its visual check holds
+// it. On the worker's request it records why the
 // release waits, or aborts it once it waited past the timeout.
 func (s *server) releaseApprovalAdvanceProblem(r *http.Request, app state.App, d state.Deployment, expectedStep int, worker bool) *api.Problem {
 	policy, status, err := s.releaseApprovalState(r.Context(), app, d)
@@ -736,7 +752,7 @@ func (s *server) releaseApprovalAdvanceProblem(r *http.Request, app state.App, d
 		return api.ErrInternal("Gregale could not read this release's approvals.").WithHint("Retry in a moment.")
 	}
 	if !approval.AdvanceBlocked(policy, d, expectedStep, status) {
-		return nil
+		return s.visualCheckAdvanceProblem(r.Context(), app, d, worker)
 	}
 	if worker {
 		s.recordApprovalWait(r.Context(), app, d, policy, status)
@@ -785,6 +801,11 @@ func (s *server) recordApprovalWait(ctx context.Context, app state.App, d state.
 // abortForApproval aborts a rejected or timed-out release that is still
 // rolling out, restoring its predecessor through the manual-abort path.
 func (s *server) abortForApproval(ctx context.Context, app state.App, d state.Deployment, rule, summary string) {
+	s.abortRelease(ctx, app, d, rule, "release approval", summary)
+}
+
+// abortRelease aborts d for the guard named by, if it is still rolling out.
+func (s *server) abortRelease(ctx context.Context, app state.App, d state.Deployment, rule, by, summary string) {
 	rollout := state.NormalizeRolloutState(d.RolloutState)
 	if rollout != "pending" && rollout != "rolling_out" {
 		return
@@ -793,7 +814,7 @@ func (s *server) abortForApproval(ctx context.Context, app state.App, d state.De
 	if !ok {
 		return
 	}
-	reason := "release approval: " + summary
+	reason := by + ": " + summary
 	decision := approval.AbortDecision(rule, summary, d, time.Now())
 	// Abort this release, not the app's newest rollout: with another
 	// environment rolling out, an app-level abort is ambiguous and refused,
@@ -807,7 +828,7 @@ func (s *server) abortForApproval(ctx context.Context, app state.App, d state.De
 		_, _, err = decisions.RecoverRolloutWithDecision(ctx, app.ID, "abort", reason, decision)
 	}
 	if err != nil {
-		s.log.Warn("apid: abort release for approval failed", "deployment", d.ID, "rule", rule, "err", err)
+		s.log.Warn("apid: abort held release failed", "deployment", d.ID, "rule", rule, "err", err)
 	}
 }
 

@@ -99,6 +99,7 @@ func (r *Runtime) bootSpare(ctx context.Context, shape SpareShape) (err error) {
 	}
 	defer func() {
 		if err != nil {
+			vm.failWith(err.Error())
 			r.teardown(id, vm)
 		}
 	}()
@@ -131,15 +132,8 @@ func (r *Runtime) bootSpare(ctx context.Context, shape SpareShape) (err error) {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, r.cfg.BootTimeout)
 	defer cancel()
-	alive, stop := context.WithCancel(waitCtx)
+	alive, stop := vm.whileRunning(waitCtx)
 	defer stop()
-	go func() {
-		select {
-		case <-vm.exited:
-			stop()
-		case <-alive.Done():
-		}
-	}()
 	if _, err = WaitState(alive, r.udsPath(vm), dbguest.StateSpare); err != nil {
 		return err
 	}
@@ -186,6 +180,7 @@ func (r *Runtime) startFromSpare(ctx context.Context, req BootRequest) bool {
 	}
 	key, err := r.adopt(ctx, vm, spareID, req)
 	if err != nil {
+		vm.failWith(err.Error())
 		r.teardown(key, vm)
 	}
 	// Refill once this wake is done with the CPU.

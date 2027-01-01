@@ -49,6 +49,15 @@ func FixInput(explained json.RawMessage, answer api.IssueExplanationAnswer) (jso
 	return json.Marshal(in)
 }
 
+// ExplainedBrowserEvidence reports whether an explanation read errors that a
+// page reported. Unreadable evidence counts: FixInput refuses it anyway.
+func ExplainedBrowserEvidence(explained json.RawMessage) bool {
+	var in struct {
+		BrowserReported bool `json:"browser_reported"`
+	}
+	return json.Unmarshal(explained, &in) == nil && in.BrowserReported
+}
+
 // ParseFix reads a fix run's own account of its change, cleaned and bounded
 // as an explanation is. A run may have written none.
 func ParseFix(raw json.RawMessage) (summary string, checks []string) {

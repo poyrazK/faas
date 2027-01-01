@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -90,6 +91,9 @@ type Claim struct {
 	// Override is what a member of a fan-out does differently from its
 	// version (ADR-20261224162000).
 	Override RunOverride
+	// EarlierTries are the candidates of an escalation that did not pass
+	// before this one started (ADR-20261224162000 amendment 5).
+	EarlierTries []agentfanout.EarlierTry
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	// ConversationBudgetMillicents is what the conversation has left for this
@@ -187,6 +191,9 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 					claim.KeepWorkspace, claim.Checkpoints, claim.Memory = false, false, false
 				}
 				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
+				if claim.EarlierTries, err = s.earlierTries(ctx, tx, claim.AccountID, runID); err != nil {
+					return err
+				}
 				if claim.Memory {
 					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
 						return err
@@ -512,7 +519,7 @@ func (s *Store) FinishRun(ctx context.Context, accountID, runID, token string, f
 		if err := s.recordLateUsage(ctx, tx, runID, token, f.Usage); err != nil {
 			return err
 		}
-		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.Workspace); err != nil {
+		if err := s.recordWorkspace(ctx, tx, accountID, runID, f.State == StateSucceeded, f.Workspace); err != nil {
 			return err
 		}
 		// A member of a fan-out delivers nothing: the winner's outputs are
@@ -575,6 +582,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
 		return fmt.Errorf("queue the run's memory: %w", err)
 	}
+	if err := s.q.InsertAgentRunGrading(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's grading: %w", err)
+	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,
 		AgentVersion: run.AgentVersion, Tenant: run.TenantID, Trigger: run.Trigger, State: run.State, ExitCode: run.ExitCode,
@@ -608,6 +618,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	if _, err := s.q.InsertAgentRunFinishedDeliveries(ctx, tx, sqlc.InsertAgentRunFinishedDeliveriesParams{Payload: body, RunID: runID,
 		AccountID: accountID}); err != nil {
 		return fmt.Errorf("queue run webhooks: %w", err)
+	}
+	if err := s.announceReply(ctx, tx, accountID, runID); err != nil {
+		return err
 	}
 	return s.announceCustomerRun(ctx, tx, accountID, run, payload.FinishedAt, out)
 }

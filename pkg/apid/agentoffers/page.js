@@ -17,6 +17,14 @@
   let homeURL = ""; // the seller's page where new links come from
   let seller = new URLSearchParams(location.search).get("seller") || ""; // whose public page this is
   let payment = null; // how a customer who signed up may pay
+  // The widget is this page in a frame on the seller's own site
+  // (ADR-20261231165000). It holds its session itself and leaves out what a
+  // site could draw something over.
+  const widget = document.documentElement.hasAttribute("data-widget");
+  const widgetKey = new URLSearchParams(location.search).get("key") || "";
+  const selfBase = widget ? "/widget/self" : "/self";
+  let token = ""; // the widget's session
+  let site = null; // the page around the widget: its port, origin and what it said
   let timer = 0;
   let shown = 0; // counts views, so a late answer cannot draw over a newer one
 
@@ -36,6 +44,14 @@
 
   function show(id) {
     for (const view of ["gate", "public", "home", "run", "chat"]) $(view).hidden = view !== id;
+    if (id !== "chat") return;
+    const visitor = Boolean(session && session.visitor);
+    $("chat-back").hidden = visitor;
+    if (!visitor) return;
+    // Under a visitor's conversation is the way to go on with it.
+    if ($("chat").nextElementSibling !== $("public")) $("chat").after($("public"));
+    $("public").hidden = false;
+    $("public-list").hidden = true;
   }
 
   // gate shows a message instead of the page, with a button when there is
@@ -89,7 +105,8 @@
     // The browser names a form's own type, with the boundary of its parts.
     const files = body instanceof FormData;
     if (body !== undefined && !files) headers["Content-Type"] = "application/json";
-    if (method !== "GET" && session) headers["X-Gregale-CSRF"] = session.csrf_token;
+    if (widget && token) headers["X-Gregale-Widget"] = token;
+    else if (method !== "GET" && session) headers["X-Gregale-CSRF"] = session.csrf_token;
     let res;
     try {
       res = await fetch(base + path, { method: method, headers: headers, body: body === undefined || files ? body : JSON.stringify(body),
@@ -106,13 +123,16 @@
     if (res.status === 401 && session) {
       const again = session.public;
       session = null;
-      if (again) gate("Your session has ended", "Sign in again with a link to your email.", "Sign in", () => signInAgain(again));
+      if (widget) {
+        remember("");
+        gate("Your session has ended", "Sign in again to go on.", "Go on", startWidget);
+      } else if (again) gate("Your session has ended", "Sign in again with a link to your email.", "Sign in", () => signInAgain(again));
       else gate("Your session has ended", "Ask for a new link where you got the last one.");
     }
     return { ok: res.ok, status: res.status, data: data, error: res.ok ? "" : data.detail || "Something went wrong. Try again." };
   }
 
-  const self = (method, path, body) => call(method, "/self" + path, body);
+  const self = (method, path, body) => call(method, selfBase + path, body);
   const may = (what) => session !== null && session.scopes.includes("platform_tenant:agents:" + what);
   const runPath = (id) => "/agent-runs/" + encodeURIComponent(id);
   const chatPath = (id) => "/agent-conversations/" + encodeURIComponent(id);
@@ -139,6 +159,11 @@
     if (run.charge.waived) return "Waived";
     return run.charge.amount_millicents ? money(run.charge.amount_millicents) : "No charge";
   }
+
+  const checkText = { passed: "The result passed the seller's checks", failed: "The result did not pass the seller's checks",
+    unavailable: "The result could not be checked" };
+  const disputeText = { open: "You disputed this charge. It stays on your bill until the seller answers.",
+    accepted: "The seller accepted your dispute. The run costs you nothing.", rejected: "The seller did not accept your dispute." };
 
   // --- the start form ---------------------------------------------------
 
@@ -257,7 +282,7 @@
     const problem = alertLine();
     const button = el("button", { type: "submit", textContent: "Start run" });
     // A schedule has no files, so an agent that needs some runs only now.
-    const plan = planFields(prefix, agent.files !== "required", (now) => (button.textContent = now ? "Start run" : "Save schedule"));
+    const plan = planFields(prefix, agent.files !== "required" && !widget, (now) => (button.textContent = now ? "Start run" : "Save schedule"));
     const form = el("form", {}, ...inputsOf.nodes, ...files.nodes, plan.node, problem, button);
     const send = sender();
     form.addEventListener("submit", async (event) => {
@@ -300,7 +325,7 @@
       }
       sayRefusal(problem, res);
     });
-    const details = el("details", {}, el("summary", { textContent: agent.files === "required" ? "Start a run" : "Start or schedule a run" }), form);
+    const details = el("details", {}, el("summary", { textContent: agent.files === "required" || widget ? "Start a run" : "Start or schedule a run" }), form);
     return details;
   }
 
@@ -556,7 +581,7 @@
   // --- webhook ----------------------------------------------------------
 
   const webhookEvents = [["platform_tenant.agent_run.finished", "A run finished"], ["platform_tenant.agent_schedule.paused", "A schedule was paused"],
-    ["platform_tenant.agent_limit.reached", "You reached a limit"]];
+    ["platform_tenant.agent_limit.reached", "You reached a limit"], ["platform_tenant.agent_charge.dispute_decided", "The seller answered a dispute"]];
 
   async function loadWebhook() {
     const view = shown;
@@ -606,9 +631,16 @@
   // --- home -------------------------------------------------------------
 
   function priceLines(pricing) {
-    if (pricing.model !== "usage") return [money(pricing.price_millicents || 0) + " per successful run"];
+    if (pricing.model !== "usage") {
+      const price = money(pricing.price_millicents || 0) + " per successful run";
+      return pricing.charge_failed_checks ? [price, "A result that fails the seller's checks costs what the run used, never more than that price"] : [price];
+    }
     const most = typeof pricing.max_run_millicents === "number" ? "Priced by use, at most " + money(pricing.max_run_millicents) + " a run" : "Priced by use";
-    return [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
+    const lines = [most, pricing.charge_failed_runs ? "Runs that fail or are cancelled are charged for what they used" : "Only successful runs are charged"];
+    if (pricing.charge_failed_checks !== pricing.charge_failed_runs) {
+      lines.push(pricing.charge_failed_checks ? "A result that fails the seller's checks is charged too" : "A result that fails the seller's checks is free");
+    }
+    return lines;
   }
 
   // trialEnded: the customer signed up itself, used the agent's free runs and
@@ -629,7 +661,7 @@
     return el("section", { className: "card" }, el("h3", { textContent: agent.title }),
       agent.description ? el("p", { className: "text", textContent: agent.description }) : null,
       el("p", { className: "muted", textContent: lines.join(" · ") }),
-      (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account above to use this agent." })
+      (agent.needs_connections || []).length ? el("p", { textContent: "Connect your " + agent.needs_connections.map((id) => names[id] || id).join(" and ") + " account " + (widget ? "on the full page" : "above") + " to use this agent." })
         : null,
       agent.can_start && trialEnded(agent) ? el("p", { textContent: "You have no free runs left. " + paidWhen() }) : null,
       ready && agent.chat ? chatForm(agent, index) : null, ready ? startForm(agent, index) : null);
@@ -728,20 +760,21 @@
     const view = ++shown;
     clearTimeout(timer);
     fail("");
-    const [agents, usage, paying] = await Promise.all([self("GET", "/agents"), self("GET", "/agent-usage"), session.standing ? self("GET", "/payment") : null]);
+    const [agents, usage, paying] = await Promise.all([self("GET", "/agents"), widget ? null : self("GET", "/agent-usage"), session.standing ? self("GET", "/payment") : null]);
     if (view !== shown) return;
-    if (!agents.ok || !usage.ok || (paying && !paying.ok)) {
-      fail(agents.error || usage.error || paying.error);
+    if (!agents.ok || (usage && !usage.ok) || (paying && !paying.ok)) {
+      fail(agents.error || (usage && usage.error) || paying.error);
       return;
     }
     payment = paying && paying.data;
-    drawUsage(usage.data);
-    drawPayment();
-    const cards = agents.data.items.map(agentCard);
+    if (usage) drawUsage(usage.data);
+    if (!widget) drawPayment();
+    const cards = agents.data.items.filter(wanted).map(agentCard);
     $("agents").replaceChildren(...(cards.length ? cards : [el("p", { className: "card muted", textContent: "Your plan has no agents." })]));
     show("home");
     loadRuns("");
     loadChats("");
+    if (widget) return;
     loadConnections();
     loadSchedules();
     if (may("run")) loadEmail();
@@ -787,6 +820,7 @@
         problem.hidden = false;
       };
     });
+    if (widget) buttons.splice(0, 2, el("button", { type: "button", textContent: "Decide on the full page", onclick: () => openFull(problem) }));
     return el("div", {}, el("h3", { textContent: approval.tool }), el("pre", { textContent: approval.arguments_summary }),
       approval.arguments_incomplete ? el("p", { className: "error", textContent: "This is not everything the call sends. Approve it only if you trust it without seeing the rest." }) : null,
       el("p", { className: "muted", textContent: "Expires " + when(approval.expires_at) }), problem, el("div", { className: "buttons" }, ...buttons));
@@ -803,11 +837,32 @@
     const none = result === undefined || result === null;
     $("result").textContent = none ? (res.data.files.length ? "" : "The run left no result.") : text(result);
     $("files").replaceChildren(...res.data.files.map((file) => el("li", {},
-      el("a", { href: base + "/self" + runPath(id) + "/outputs/files/" + file.name.split("/").map(encodeURIComponent).join("/"),
-        download: file.name.split("/").pop(), textContent: file.name }),
+      fileLink(runPath(id) + "/outputs/files/" + file.name.split("/").map(encodeURIComponent).join("/"), file.name),
       " ", el("span", { className: "muted", textContent: file.size.toLocaleString() + " bytes" }))));
     $("result-section").hidden = false;
     return true;
+  }
+
+  // fileLink downloads a file. A link cannot send the widget's session, so
+  // there the script fetches it.
+  function fileLink(path, name) {
+    const last = name.split("/").pop();
+    if (!widget) return el("a", { href: base + selfBase + path, download: last, textContent: name });
+    const button = el("button", { type: "button", className: "link", textContent: name });
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const res = await fetch(base + selfBase + path, { headers: { "X-Gregale-Widget": token }, credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error(String(res.status));
+        const url = URL.createObjectURL(await res.blob());
+        el("a", { href: url, download: last }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (e) {
+        fail("The file could not be downloaded. Try again.");
+      }
+      button.disabled = false;
+    };
+    return button;
   }
 
   async function showRun(id) {
@@ -815,8 +870,9 @@
     clearTimeout(timer);
     fail("");
     $("events").replaceChildren();
+    $("dispute-reason").value = "";
     $("approvals").replaceChildren();
-    for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "cancel"]) $(part).hidden = true;
+    for (const part of ["result-section", "approvals-section", "inputs-section", "rating-section", "dispute-section", "cancel"]) $(part).hidden = true;
     let after = 0;
     let waiting = "";
     let drawn = false;
@@ -871,7 +927,8 @@
       $("run-title").textContent = run.title || run.agent;
       stateBadge($("run-state"), run);
       facts($("run-facts"), [["Requested", when(run.queued_at)], run.started_at && ["Started", when(run.started_at)],
-        run.finished_at && ["Finished", when(run.finished_at)], cost(run) && ["Charge", cost(run)]]);
+        run.finished_at && ["Finished", when(run.finished_at)], cost(run) && ["Charge", cost(run)],
+        checkText[run.outcome_check_status] && ["Checks", checkText[run.outcome_check_status]]]);
       if (run.conversation_id) $("run-facts").append(el("dt", { textContent: "Conversation" }), el("dd", {}, el("a", { href: "#chat=" + run.conversation_id, textContent: "Open" })));
       $("cancel").hidden = finished(run) || !run.started_by_customer || Boolean(run.cancel_requested_at) || !may("run");
       $("cancel").onclick = async () => {
@@ -886,6 +943,29 @@
       $("sent-files").replaceChildren(...(run.files || []).map((f) => el("li", { textContent: f.name + " (" + f.size.toLocaleString() + " bytes)" })));
       $("inputs-section").hidden = !run.inputs;
       if (run.can_rate && !rated) drawRating(run.rating);
+      drawDispute(run.charge || {});
+    }
+
+    // Redrawing leaves what is being typed alone.
+    function drawDispute(charge) {
+      const dispute = charge.dispute;
+      const open = Boolean(charge.can_dispute) && may("run") && !widget;
+      $("dispute-section").hidden = !dispute && !open;
+      $("dispute-form").hidden = !open;
+      $("dispute-facts").replaceChildren();
+      $("dispute-note").textContent = dispute ? disputeText[dispute.state] : "Tell the seller why this run should cost nothing. You can do this once.";
+      if (dispute) facts($("dispute-facts"), [["You wrote", dispute.reason], dispute.reply && ["The seller replied", dispute.reply]]);
+      $("dispute-form").onsubmit = async (event) => {
+        event.preventDefault();
+        $("dispute-send").disabled = true;
+        const res = await self("POST", runPath(id) + "/dispute", { reason: $("dispute-reason").value.trim() });
+        $("dispute-send").disabled = false;
+        if (view !== shown) return;
+        if (res.ok) {
+          $("dispute-reason").value = "";
+          drawRun(res.data);
+        } else $("dispute-note").textContent = res.error;
+      };
     }
 
     function drawRating(rating) {
@@ -942,7 +1022,7 @@
     if (message.error) notes.push(message.error.message);
     if (message.truncated) notes.push("Shortened");
     return el("li", { className: mine ? "user" : "agent" }, message.content || (mine ? "" : "The agent sent no text."),
-      el("span", { className: "muted" }, notes.join(" · "), " ", !mine && message.run_id ? el("a", { href: "#run=" + message.run_id, textContent: "Details" }) : null));
+      el("span", { className: "muted" }, notes.join(" · "), " ", !mine && message.run_id && !session.visitor ? el("a", { href: "#run=" + message.run_id, textContent: "Details" }) : null));
   }
 
   async function showChat(id) {
@@ -983,6 +1063,14 @@
       const res = await self("GET", chatPath(id));
       if (view !== shown) return;
       if (!res.ok) {
+        if (res.status === 404 && session && session.visitor) {
+          // The day is over and the conversation gone.
+          session = null;
+          remember("");
+          location.hash = "";
+          startWidget();
+          return;
+        }
         fail(res.error);
         if (res.status !== 404) timer = setTimeout(refresh, pollMs * 3);
         return;
@@ -994,11 +1082,11 @@
       $("chat-state").textContent = working ? "Answering" : "Your turn";
       const full = chat.messages_left === 0;
       $("chat-price").textContent = typeof chat.messages_left === "number" ? "" : "Each message is one run. ";
-      $("chat-delete").hidden = !may("run");
+      $("chat-delete").hidden = !may("run") || Boolean(session.visitor);
       $("composer").hidden = !may("run") || full;
       $("chat-stop").hidden = !may("run") || !working;
       $("chat-ends").textContent = "This conversation is deleted on " + when(chat.expires_at) + (full ? "." : " unless you write again.") +
-        (typeof chat.messages_left === "number" ? (full ? " It has no messages left: start another." : " Messages left: " + chat.messages_left + ".") : "");
+        (typeof chat.messages_left === "number" ? (full ? (session.visitor ? " Sign in below to send more." : " It has no messages left: start another.") : " Messages left: " + chat.messages_left + ".") : "");
       show("chat");
       const now = [chat.messages, chat.state, chat.run_id].join();
       if (now !== seen && (await loadMessages())) seen = now;
@@ -1061,6 +1149,7 @@
       if (view !== shown) return;
       if (!res.ok) {
         sayRefusal($("chat-problem"), res);
+        if (res.data.code === "agent_visitor_sign_in") $("signup-email").focus();
         return;
       }
       send.done();
@@ -1093,6 +1182,10 @@
       showAgent();
       return;
     }
+    if (session.visitor) {
+      visit();
+      return;
+    }
     const at = new URLSearchParams(location.hash.slice(1));
     const run = at.get("run");
     const chat = at.get("chat");
@@ -1105,11 +1198,12 @@
   function signedIn(data) {
     session = data;
     homeURL = data.home_url || "";
-    look(data, "/self/logo");
-    $("seller").textContent = data.seller_name ? "Agents from " + data.seller_name : "Agents";
-    $("customer").textContent = data.customer_name;
-    document.title = "Agents for " + data.customer_name;
-    $("sign-out").hidden = false;
+    look(data, widget ? "/widget/logo?key=" + encodeURIComponent(widgetKey) : "/self/logo");
+    $("seller").textContent = data.seller_name && !data.visitor ? "Agents from " + data.seller_name : "Agents";
+    $("customer").textContent = data.visitor ? data.seller_name || "Agents" : data.customer_name;
+    document.title = data.visitor ? "Agents" : "Agents for " + data.customer_name;
+    // The site signs out whom it signed in.
+    $("sign-out").hidden = Boolean(data.visitor) || (widget && site.vouched);
     route();
   }
 
@@ -1176,15 +1270,15 @@
   async function publicPage() {
     const view = ++shown;
     clearTimeout(timer);
-    const res = await call("GET", "/public" + sellerQuery());
+    const res = await call("GET", widget ? "/widget/public?key=" + encodeURIComponent(widgetKey) : "/public" + sellerQuery());
     if (view !== shown) return true;
-    if (res.status === 404 && !seller) return false;
+    if (res.status === 404 && !seller && !widget) return false;
     if (!res.ok) {
       gate(res.status === 404 ? "There is no page here" : "This page could not be loaded", res.error);
       return true;
     }
     const page = res.data;
-    look(page, "/public/logo" + sellerQuery());
+    look(page, widget ? "/widget/logo?key=" + encodeURIComponent(widgetKey) : "/public/logo" + sellerQuery());
     $("seller").textContent = "Agents";
     $("customer").textContent = page.seller_name || "Agents";
     document.title = page.seller_name ? "Agents from " + page.seller_name : "Agents";
@@ -1194,15 +1288,20 @@
     const account = page.auth_url ? outside(page.auth_url, page.seller_name ? "Sign in with your " + page.seller_name + " account" : "Sign in with your account") : null;
     $("signup-auth").replaceChildren(...(account ? ["Or: ", account] : []));
     $("signup-auth").hidden = !account;
+    if (widget) drawSignIn(page);
     $("public-list").hidden = !page.signups_open;
-    $("public-agents").replaceChildren(...(page.agents.length ? page.agents.map(publicCard)
+    const agents = page.agents.filter(wanted);
+    $("public-agents").replaceChildren(...(agents.length ? agents.map((agent) => publicCard(agent, page))
       : [el("p", { className: "card muted", textContent: "There are no agents here yet." })]));
     show("public");
     showAgent();
     return true;
   }
 
-  function publicCard(agent) {
+  // wanted: the site may show one agent only.
+  const wanted = (agent) => !site || !site.agent || agent.agent === site.agent;
+
+  function publicCard(agent, page) {
     const lines = priceLines(agent.pricing);
     if (agent.chat && agent.chat_pricing === "conversation") lines[0] = chatPrice(agent);
     if (agent.trial_runs) lines.unshift(agent.trial_runs === 1 ? "First run free" : "First " + agent.trial_runs + " runs free");
@@ -1210,8 +1309,10 @@
     if ((agent.connections || []).length) lines.push("Works on your " + agent.connections.map((id) => names[id] || id).join(" and ") + " account");
     if (agent.files !== "none") lines.push(agent.files === "required" ? "Needs files from you" : "Takes files");
     if (agent.rating) lines.unshift(agent.rating.positive_percent + "% of " + agent.rating.customers + " charged customers were happy");
-    const card = el("section", { className: "card" }, el("h3", {}, el("a", { href: "#agent=" + encodeURIComponent(agent.agent), textContent: agent.title })),
-      agent.description ? el("p", { className: "text", textContent: agent.description }) : null, el("p", { className: "muted", textContent: lines.join(" · ") }));
+    const title = widget ? el("h3", { textContent: agent.title }) : el("h3", {}, el("a", { href: "#agent=" + encodeURIComponent(agent.agent), textContent: agent.title }));
+    const card = el("section", { className: "card" }, title,
+      agent.description ? el("p", { className: "text", textContent: agent.description }) : null, el("p", { className: "muted", textContent: lines.join(" · ") }),
+      widget && page.visitor_messages && page.visitor_agents.includes(agent.agent) ? visitorForm(agent, page.visitor_messages) : null);
     card.dataset.agent = agent.agent;
     return card;
   }
@@ -1234,7 +1335,7 @@
     button.disabled = true;
     const body = { email: $("signup-email").value.trim() };
     if (seller) body.seller = seller;
-    const res = await call("POST", "/signup", body);
+    const res = widget ? await call("POST", "/widget/signup", { key: widgetKey, email: body.email, page_url: site.page }) : await call("POST", "/signup", body);
     button.disabled = false;
     say(res.ok ? $("signup-sent") : $("signup-problem"), res.ok ? res.data.message : res.error);
   }
@@ -1257,11 +1358,18 @@
   }
 
   // signupLink names who the link signs in before anything is used up.
+  // spent forgets the widget's emailed link once it was used or refused. After
+  // a failure that passes, the same link works.
+  function spent(res) {
+    if (site && (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429))) site.signup = "";
+  }
+
   async function signupLink(secret) {
     gate("Opening your link", "One moment.");
     const res = await call("POST", "/signup/link", { link: secret });
     if (!res.ok) {
-      gate(res.status === 409 ? "This link does not work" : "This page could not be loaded", res.error);
+      spent(res);
+      gate(res.status === 409 ? "This link does not work" : "This page could not be loaded", res.error, widget ? "Go on" : "", widget ? startWidget : null);
       return;
     }
     const from = res.data.seller_name ? " from " + res.data.seller_name : "";
@@ -1315,8 +1423,12 @@
   }
 
   async function open(link) {
-    const res = await call("POST", "/session", link);
+    const turn = site && site.turn;
+    const res = widget ? await openWidget(link) : await call("POST", "/session", link);
+    if (link.signup) spent(res);
+    if (site && turn !== site.turn) return; // the site says somebody else is there now
     if (res.ok) signedIn(res.data);
+    else if (widget) gate("This link does not work", res.error, "Go on", startWidget);
     else if (res.status === 401 || res.status === 409) gate("This link is no longer valid", res.error);
     else fail(res.error);
   }
@@ -1338,7 +1450,186 @@
       : state === "pending" ? "Your account is being connected. Reload the page in a moment." : "Your account was not connected. You can try again below.");
   }
 
+  // --- the widget -------------------------------------------------------
+
+  // One site's pages, or two of its subdomains, may show two sellers' widgets.
+  const tokenKey = "gregale-agents-session:" + widgetKey;
+
+  // remember keeps a session for the next page. Browsers give each site its
+  // own copy of a frame's storage, or none.
+  function remember(secret) {
+    token = secret;
+    try {
+      if (secret) localStorage.setItem(tokenKey, secret);
+      else localStorage.removeItem(tokenKey);
+    } catch (e) {
+      // It lasts as long as the page.
+    }
+  }
+
+  function remembered() {
+    try {
+      return localStorage.getItem(tokenKey) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  // openWidget starts a session for whoever the body names. One the site
+  // vouched for is not kept: the site says again who it is on the next page.
+  async function openWidget(body) {
+    token = "";
+    const turn = site.turn;
+    const res = await call("POST", "/widget/session", { key: widgetKey, site: site.origin, ...body });
+    if (turn !== site.turn) return res;
+    site.vouched = res.ok && Boolean(body.link);
+    if (res.ok && site.vouched) token = res.data.token;
+    else if (res.ok) remember(res.data.token);
+    return res;
+  }
+
+  // openFull opens the full page in a new tab. The tab opens with the click,
+  // because a browser refuses one that comes later.
+  async function openFull(problem) {
+    const tab = window.open("", "_blank");
+    const res = await call("POST", "/widget/page-link", {});
+    if (res.ok && tab) {
+      tab.opener = null;
+      tab.location.replace(res.data.url);
+      return;
+    }
+    if (tab) tab.close();
+    say(problem, res.ok ? "Your browser stopped the new tab. " : res.error);
+    const link = res.ok ? outside(res.data.url, "Open the full page", true) : null;
+    if (link) problem.append(link);
+  }
+
+  let signInDrawn = false;
+
+  function drawSignIn(page) {
+    signInDrawn = true;
+    $("signup").hidden = !page.email_sign_in;
+    $("signup-section").querySelector("h2").textContent = page.email_sign_in ? "Sign up or sign in" : "Sign in";
+    if (!page.email_sign_in) $("signup-text").textContent = "Sign in on this site to use these agents.";
+  }
+
+  // visit shows a visitor its conversation, above the way to sign in.
+  async function visit() {
+    const id = session.conversation_id;
+    if (!id || !signInDrawn) await publicPage();
+    if (id && session && session.conversation_id === id) showChat(id);
+  }
+
+  // visitorForm asks an agent something before signing in.
+  function visitorForm(agent, most) {
+    const message = el("textarea", { id: "visitor-" + agent.agent, required: true, maxLength: 4000 });
+    const problem = alertLine();
+    const button = el("button", { type: "submit", textContent: "Send" });
+    const form = el("form", {}, el("label", { htmlFor: message.id, textContent: "Ask now" }), message,
+      el("p", { className: "muted", textContent: (most === 1 ? "One message" : "Up to " + most + " messages") + " before you sign in. The conversation is deleted a day later." }), problem, button);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      say(problem, "");
+      button.disabled = true;
+      const visit = session && session.visitor ? { ok: true, data: session } : await openWidget({ visitor: true });
+      if (visit.ok) session = visit.data;
+      const res = visit.ok ? await self("POST", agentPath(agent, "conversations"), { inputs: {}, message: message.value }) : visit;
+      button.disabled = false;
+      if (!res.ok) {
+        say(problem, res.error);
+        return;
+      }
+      session.conversation_id = res.data.id;
+      signedIn(session);
+    });
+    return form;
+  }
+
+  // vouch asks the site for a link of whoever is signed in there.
+  function vouch() {
+    return new Promise((resolve) => {
+      const id = crypto.randomUUID();
+      const done = (link) => {
+        clearTimeout(late);
+        site.port.removeEventListener("message", hear);
+        resolve(link);
+      };
+      const hear = ({ data }) => {
+        if (data && data.id === id) done(typeof data.result === "string" ? data.result : "");
+      };
+      const late = setTimeout(() => done(""), 15000);
+      site.port.addEventListener("message", hear);
+      site.port.postMessage({ id: id, type: "user" });
+    });
+  }
+
+  const linkSecret = (link) => new URLSearchParams(link.slice(link.indexOf("#") + 1)).get("link") || "";
+
+  // startWidget finds out who is there: an emailed link, the site's own
+  // customer, somebody from an earlier page, or a stranger.
+  async function startWidget() {
+    const turn = ++site.turn;
+    session = null;
+    token = "";
+    if (site.signup) {
+      await signupLink(site.signup);
+      return;
+    }
+    if (site.hasUser) {
+      gate("Signing you in", "One moment.");
+      const secret = linkSecret(await vouch());
+      if (turn !== site.turn) return;
+      if (secret) {
+        await open({ link: secret });
+        return;
+      }
+    }
+    token = remembered();
+    if (token) {
+      const res = await call("GET", "/widget/session");
+      if (turn !== site.turn) return;
+      if (res.ok) {
+        site.vouched = false;
+        signedIn(res.data);
+        return;
+      }
+      if (res.status === 401) remember("");
+    }
+    $("sign-out").hidden = true;
+    await publicPage();
+  }
+
+  // hearSite takes the channel the site's script sends, once. The browser says
+  // which origin it came from.
+  function hearSite() {
+    gate("Loading", "One moment.");
+    window.addEventListener("message", (event) => {
+      if (site || event.source !== window.parent || !event.data || event.data.type !== "gregale-agents" || !event.ports[0]) return;
+      site = { port: event.ports[0], origin: event.origin, turn: 0, vouched: false };
+      site.port.addEventListener("message", ({ data }) => {
+        if (!data || typeof data.page !== "string") return;
+        Object.assign(site, { page: data.page, agent: data.agent, hasUser: data.hasUser === true });
+        // An emailed link waits for its button, whatever the site says later.
+        if (site.signup && !data.signup) return;
+        site.signup = data.signup || "";
+        startWidget();
+      });
+      site.port.start();
+    });
+  }
+
   async function signOut() {
+    if (widget) {
+      const res = await call("DELETE", "/widget/session");
+      if (!res.ok && res.status !== 401) {
+        fail(res.error);
+        return;
+      }
+      remember("");
+      history.replaceState(null, "", location.pathname + location.search);
+      await startWidget();
+      return;
+    }
     const res = await call("DELETE", "/session");
     if (!res.ok && res.status !== 401) {
       fail(res.error);
@@ -1361,6 +1652,11 @@
     $("signup").addEventListener("submit", askLink);
     $("save-card").addEventListener("click", saveCard);
     window.addEventListener("hashchange", route);
+    $("open-full").addEventListener("click", () => openFull($("full-problem")));
+    if (widget) {
+      hearSite();
+      return;
+    }
     takeConnection();
     if (takeLink()) return;
     const res = await call("GET", "/session");

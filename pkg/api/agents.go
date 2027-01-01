@@ -60,14 +60,20 @@ const (
 	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
 	// CodeAgentMemoryExists: it already has that fact for the tenant.
 	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
-	CodeAgentMemoryNotFound    = "agent_memory_not_found"
-	CodeAgentMemoryExists      = "agent_memory_exists"
+	// CodeAgentScoringUnavailable: a model cannot grade this account's runs
+	// yet.
+	CodeAgentScoringUnavailable = "agent_scoring_unavailable"
+	CodeAgentMemoryNotFound     = "agent_memory_not_found"
+	CodeAgentMemoryExists       = "agent_memory_exists"
 	// CodeAgentRunCheckpointUnavailable: the run in continue_from has no
 	// checkpoint of from_step, or it expired.
 	CodeAgentRunCheckpointUnavailable = "agent_run_checkpoint_unavailable"
 	// CodeAgentRunCheckpointsUnavailable: runs cannot take checkpoints or go
 	// back to a step on this platform yet.
 	CodeAgentRunCheckpointsUnavailable = "agent_run_checkpoints_unavailable"
+	// CodeAgentEnvironmentsUnavailable: a preset cannot run in the agent's own
+	// image yet (ADR-20261231150500).
+	CodeAgentEnvironmentsUnavailable = "agent_environments_unavailable"
 	// CodeAgentRunContentNotFound: the event has no recorded content, or it
 	// has expired.
 	CodeAgentRunContentNotFound = "agent_run_content_not_found"
@@ -257,6 +263,9 @@ type AgentVersionSpec struct {
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
+	// Scoring has a model grade a sample of the version's succeeded runs
+	// (ADR-20261222121500 amendment 8). Off by default.
+	Scoring *AgentScoring `json:"scoring,omitempty"`
 	// Checkpoints also keeps the files and the session as they were before
 	// each model call, so a new run can go back to one of them with from_step
 	// (ADR-20261224211500). It needs KeepWorkspace and a preset harness with
@@ -625,8 +634,10 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string `json:"approval_id"`
-	RunID            string `json:"run_id"`
+	ApprovalID string `json:"approval_id"`
+	RunID      string `json:"run_id"`
+	// ConversationID is set when the run is a conversation's turn.
+	ConversationID   string `json:"conversation_id,omitempty"`
 	AgentID          string `json:"agent_id"`
 	Tenant           string `json:"tenant,omitempty"`
 	Tool             string `json:"tool"`
@@ -1072,7 +1083,8 @@ var agentLimitWords = map[string]struct{ allows, feature, held string }{
 	"SandboxCheckpointsMax":          {allows: "%d checkpoints", feature: "checkpoints"},
 	"SandboxToolsMax":                {allows: "%d sandbox tools", feature: "sandbox tools"},
 	"SandboxNamedVolumesMax":         {allows: "%d volumes", feature: "volumes"},
-	"SandboxVolumeMaxGB":             {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxNamedVolumeMaxGB":        {allows: "a volume of %d GB", feature: "volumes"},
+	"SandboxVolumeMaxGB":             {allows: "a workspace volume of %d GB", feature: "persistent sandboxes"},
 	"SandboxEgressProxiesMax":        {allows: "%d egress proxies", feature: "egress proxies"},
 	"SandboxBrowserProfilesMax":      {allows: "%d browser profiles", feature: "browser profiles"},
 	"SandboxDesktopEnabled":          {feature: "desktop sandboxes"},
@@ -1116,6 +1128,20 @@ func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
 		fmt.Sprintf("%s may hold %d open sandboxes (%s); this request needs %d. Close one first, or a person raises the cap with gregale mcp connection limits.", who, max, limit, observed)).
 		WithLimit(int64(max), int64(observed)).
 		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// ErrSandboxCreateRate refuses new sandbox sessions past the account's pace
+// (SandboxCreatesPerMinute): a 429 that clears by itself.
+func ErrSandboxCreateRate(plan Plan, perMinute int, retryAfter time.Duration) *Problem {
+	secs := int64((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Sandbox limit reached",
+		fmt.Sprintf("The %s plan starts %d new sandbox sessions a minute; retry after %d s (limit SandboxCreatesPerMinute). Open sessions are not affected.", plan, perMinute, secs)).
+		WithLimit(int64(perMinute), int64(perMinute)+1).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(docsBase + "/plans")
 }
 
 // ErrAgentWriteRateLimited refuses an agent connection's write beyond its

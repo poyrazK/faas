@@ -917,9 +917,11 @@ use the same price.
   Prices are base-tier list prices; batch and priority tiers and negotiated
   discounts are not modelled.
 - Long-context tiers and one-hour cache writes are (ADR 20261027132936
-  amendment 3). Claude Sonnet 4.x and Gemini 2.5 Pro cost 2x input and 1.5x
-  output above 200k prompt tokens, Gemini 1.5 Pro 2x both above 128k
-  (`pkg/outbound/aiprices/long_context.go`); Claude's one-hour cache writes
+  amendments 3 and 5). The tiers are per model, in
+  `pkg/outbound/aiprices/long_context.json`. For example, GPT-5.4 and most
+  newer OpenAI models cost 2x input and 1.5x output above 272k prompt tokens,
+  Gemini 2.5 Pro and 3.1 Pro the same above 200k, and Claude Haiku 5.5 costs
+  5x both above 100k. Claude's one-hour cache writes
   cost the higher of the cache-write price and twice the input price. The
   catalog response shows both as `long_context` and
   `cache_write_1h_millicents_per_mtok`.
@@ -934,10 +936,12 @@ use the same price.
   `claude-sonnet-4-5`). Bedrock cross-region prefixes and ARNs are stripped.
 - `gregale ai catalog <provider> [--model NAME]` (or
   `GET /v1/outbound/ai-price-catalog?provider=&model=`) shows the prices.
-- To refresh the catalog, download LiteLLM's
-  `model_prices_and_context_window.json` at a pinned commit into its own
-  directory, run `python3 -I scripts/gen_ai_price_catalog.py` with that
-  commit, and review the diff in a PR.
+- To refresh the catalog, the weekly workflow `ai-prices.yml` regenerates it
+  from LiteLLM. When a price changed, it pushes an `automation/ai-prices-*`
+  branch and lists the changes in the issue "AI model prices changed". Compare
+  the prices the issue puts first with the provider's page, open the PR from
+  the link and merge it. Customers get the prices with the next release of
+  apid and outboundd. By hand: `make ai-prices-refresh`, then review the diff.
 - A model in neither the price list nor the catalog has no price. While a
   cost cap applies to the call (the integration's daily or monthly cost
   limit, the end-user cost limit for a named end user, a tag cost limit on

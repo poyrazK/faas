@@ -5,9 +5,12 @@ the vendor's defaults. The SDK is imported when the adapter is made, so one
 missing SDK does not stop the others.
 """
 import os
+import threading
+import time
+from datetime import timedelta
 from importlib import metadata
 
-# A sandbox the benchmark fails to delete ends on its own after this long.
+# A sandbox the benchmark fails to delete stops on its own after this long.
 LIFETIME_SEC = 900
 CREATE_TIMEOUT_SEC = 120
 COMMAND_TIMEOUT_SEC = 60
@@ -15,6 +18,7 @@ COMMAND_TIMEOUT_SEC = 60
 
 class Gregale:
     name, package, key = "gregale", "gregale-sandbox-e2b", "GREGALE_API_KEY"
+    settings = ()  # what else must be in the environment
 
     def __init__(self, memory_mb=None):
         from gregale_sandbox_e2b import Sandbox
@@ -64,6 +68,7 @@ class E2B(Gregale):
 
 class Daytona:
     name, package, key = "daytona", "daytona", "DAYTONA_API_KEY"
+    settings = ()
 
     def __init__(self, memory_mb=None):
         import daytona
@@ -94,13 +99,86 @@ class Daytona:
         return box.id
 
 
-PROVIDERS = {p.name: p for p in (Gregale, E2B, Daytona)}
+def within(seconds, call):
+    """call()'s result, or TimeoutError. A call that is late goes on by itself."""
+    done = {}
+
+    def work():
+        try:
+            done["result"] = call()
+        except BaseException as error:  # noqa: BLE001 - raised again below
+            done["error"] = error
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if "error" in done:
+        raise done["error"]
+    if "result" not in done:
+        raise TimeoutError(f"no answer within {seconds} s")
+    return done["result"]
+
+
+class Vercel:
+    """A pause here is stop(): it saves the files, not the running processes.
+
+    Its SDK waits for an answer without a limit, so every call gets one here.
+    """
+    name, package, key = "vercel", "vercel", "VERCEL_TOKEN"
+    settings = ("VERCEL_TEAM_ID", "VERCEL_PROJECT_ID")
+
+    def __init__(self, memory_mb=None):
+        from vercel.sandbox import SandboxResources, sync
+        self.sdk = sync
+        self.resources = SandboxResources(memory=memory_mb) if memory_mb else None
+
+    def create(self, persistent=False):
+        # Persistent is its default, but then a sandbox that is not deleted
+        # leaves a snapshot, which costs money for 30 days.
+        opts = {"persistent": persistent}
+        if persistent:
+            opts["snapshot_expiration"] = timedelta(days=1)
+        return within(CREATE_TIMEOUT_SEC, lambda: self.sdk.create_sandbox(
+            execution_time_limit=LIFETIME_SEC, resources=self.resources, **opts))
+
+    def run(self, box, command):
+        done = within(COMMAND_TIMEOUT_SEC + 10, lambda: box.run_command(
+            "sh", ["-c", command], kill_after=COMMAND_TIMEOUT_SEC, capture_output=True))
+        return done.stdout.decode()
+
+    def pause(self, box):
+        """Returns once the files are saved, so that no saving counts as resume."""
+        def stop():
+            end = time.monotonic() + CREATE_TIMEOUT_SEC
+            session = box.stop().current_session
+            while session.status != "stopped":
+                if session.status in ("failed", "aborted"):
+                    raise RuntimeError(f"the pause ended as {session.status}")
+                if time.monotonic() > end:
+                    return  # within() has given up
+                time.sleep(0.2)
+                session.refresh()
+        within(CREATE_TIMEOUT_SEC, stop)
+        return box
+
+    def resume(self, box):
+        return within(CREATE_TIMEOUT_SEC, lambda: self.sdk.resume_sandbox(name=box.name))
+
+    def delete(self, box):
+        within(CREATE_TIMEOUT_SEC, lambda: box.destroy(delete_orphan_snapshots=True))
+
+    def box_id(self, box):
+        return box.name
+
+
+PROVIDERS = {p.name: p for p in (Gregale, E2B, Daytona, Vercel)}
 
 
 def missing(provider):
     """What must be set up before provider can run, or None."""
-    if not os.environ.get(provider.key):
-        return f"set {provider.key}"
+    unset = [k for k in (provider.key, *provider.settings) if not os.environ.get(k)]
+    if unset:
+        return f"set {' and '.join(unset)}"
     try:
         metadata.version(provider.package)
     except metadata.PackageNotFoundError:
