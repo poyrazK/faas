@@ -27080,6 +27080,7 @@
     "table": "agent_page_sessions",
     "columns": [
       "account_id",
+      "conversation_id",
       "created_at",
       "expires_at",
       "id",
@@ -27087,7 +27088,22 @@
       "scopes",
       "seller_name",
       "session_sha256",
-      "tenant_id"
+      "site",
+      "tenant_id",
+      "visitor"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "agent_widgets",
+    "columns": [
+      "account_id",
+      "sites",
+      "updated_at",
+      "visitor_messages",
+      "visitor_messages_per_day",
+      "visitor_tenant_id",
+      "widget_key"
     ],
     "kind": "account_identity"
   },
@@ -28506,7 +28522,8 @@
       "next_seq",
       "offer_revision",
       "tenant_id",
-      "version_fixed"
+      "version_fixed",
+      "visitor"
     ],
     "kind": "operational"
   },

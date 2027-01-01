@@ -51,7 +51,12 @@ func (c customer) chatting() bool {
 // conversation reads the tenant's conversation the path names and notes its
 // agent; on false it has written the problem.
 func (c *customer) conversation(ctx context.Context) (agentstore.Conversation, bool) {
-	conv, err := c.store.CustomerConversation(ctx, c.acct.ID, c.tenantID, c.r.PathValue("id"))
+	id := c.r.PathValue("id")
+	if c.visitor != nil && c.visitor.ConversationID != id {
+		c.fail(ctx, "customer_agent_conversation.get", agentstore.ErrConversationNotFound)
+		return agentstore.Conversation{}, false
+	}
+	conv, err := c.store.CustomerConversation(ctx, c.acct.ID, c.tenantID, id)
 	if err != nil {
 		c.fail(ctx, "customer_agent_conversation.get", err)
 		return conv, false
@@ -82,9 +87,18 @@ func (s *Service) CreateSelfConversation(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, prob)
 		return
 	}
+	chat := &agentstore.CustomerChat{FilesID: body.FilesID, CheckInputs: func(schema string) error { return checkInputs(schema, inputs) }}
+	if c.visitor != nil {
+		if !c.visitorMessage(body.Message) {
+			return
+		}
+		// One conversation a session, whatever key it sends: other visitors'
+		// keys are in the same tenant.
+		chat.FilesID, chat.VisitorSession, body.DedupeKey = "", c.visitor.ID, "visitor:"+c.visitor.ID
+	}
 	conv, existing, err := c.store.StartCustomerConversation(r.Context(), acct.ID, c.tenantID, agentstore.NewConversation{Agent: c.agent, DedupeKey: body.DedupeKey,
 		Inputs: inputs, Message: &agentstore.NewMessage{Content: body.Message}, Limits: agentstore.ConversationPlanLimits(acct.Plan),
-		Customer: &agentstore.CustomerChat{FilesID: body.FilesID, CheckInputs: func(schema string) error { return checkInputs(schema, inputs) }}})
+		Customer: chat})
 	if err != nil {
 		c.limitReached(r.Context(), err)
 		c.fail(r.Context(), "customer_agent_conversation.create", err)
@@ -125,7 +139,7 @@ func (s *Service) SendSelfMessage(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	conv, ok := c.conversation(r.Context())
-	if !ok {
+	if !ok || !c.visitorMessage(body.Message) {
 		return
 	}
 	msg, existing, err := c.store.SendMessage(r.Context(), acct.ID, conv.ID, agentstore.NewMessage{Content: body.Message, DedupeKey: body.DedupeKey, TenantID: c.tenantID},
@@ -155,6 +169,10 @@ func (s *Service) GetSelfConversation(w http.ResponseWriter, r *http.Request, ac
 // writeConversation adds the text of the answer so far.
 func (c customer) writeConversation(ctx context.Context, status int, conv agentstore.Conversation) {
 	out := conversationJSON(conv)
+	if c.visitor != nil {
+		left := max(0, c.visitor.VisitorMessages-conv.MessagesSent)
+		out.MessagesLeft = &left
+	}
 	if conv.RunID != "" {
 		live, err := c.store.FollowConversation(ctx, c.acct.ID, conv.ID)
 		if err != nil && !errors.Is(err, agentstore.ErrConversationNotFound) {
@@ -271,6 +289,7 @@ var customerMessageErrors = map[string]string{
 	"spend_held":             "you reached your spend cap or have an overdue invoice",
 	"payment_required":       "you have no free runs left; paid runs are not open to you yet",
 	"starts_paused":          "new runs are paused",
+	"sign_in_required":       "sign in to go on",
 	"files_missing":          "the conversation's files are gone; start another conversation",
 	"offer_unavailable":      "the agent is no longer offered to you",
 	"tenant_inactive":        "your account is suspended",
