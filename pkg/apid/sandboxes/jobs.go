@@ -69,8 +69,16 @@ func (h *Handler) submitJob(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "sandbox.job.lookup", err))
 		return
 	}
+	// A job submitted over the API is a VM start like a session's, so it
+	// draws on the same pace (ADR-20261226180000 amendment 1). A replay of
+	// a key answered above, and runs a trigger or a pipeline admits, do not.
+	if prob := h.createPace(acct, 1); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	job, err = h.admitJob(r, acct, key, input)
 	if err != nil {
+		h.unpace(acct, 1)
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
 	}
