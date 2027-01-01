@@ -14,12 +14,12 @@ const holdAccountBudget = `
 	INSERT INTO financial_budget_policies (id, account_id, revision, spec)
 	SELECT 'b0000000-0000-4000-8000-000000000001', id, 1, '{"name":"everything","scope":{"kind":"account"},"currency":"USD","meters":["compute"],
 	 "basis":"gross_usage","limit_millicents":500000,"notify_millicents":[],"mode":"monitored","action":"pause_and_ask","drain_seconds":0,
-	 "resume_rule":"manual","enabled":true}' FROM accounts;
+	 "resume_rule":"manual","enabled":true}' FROM accounts WHERE id='` + account + `';
 	INSERT INTO financial_budget_stops (id, account_id, policy_id, revision, period_start, period_end, requested_at, drain_deadline, resume_rule, payload)
 	SELECT 'b0000000-0000-4000-8000-000000000002', id, 'b0000000-0000-4000-8000-000000000001', 1,
 	 date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
 	 (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC',
-	 now(), now(), 'manual', '{"evaluation":{"known_millicents":512000}}' FROM accounts`
+	 now(), now(), 'manual', '{"evaluation":{"known_millicents":512000}}' FROM accounts WHERE id='` + account + `'`
 
 // adr: 20270101150000 slice 2 — a pause_and_ask budget at its limit admits no
 // run, cancels the ones that wait or run, pauses or closes sessions, and ends
