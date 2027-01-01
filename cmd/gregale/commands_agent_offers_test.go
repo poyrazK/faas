@@ -108,6 +108,8 @@ func TestAgentOfferCommands(t *testing.T) {
 			_, _ = w.Write([]byte(`{"key":"wgt_a","sites":["https://acme.example"],"visitor_messages":2,"visitor_messages_per_day":50}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/account/agent-page":
 			_, _ = w.Write([]byte(`{"seller_name":"Acme","home_url":"https://acme.example/agents","accent_color":"#1a73e8"}`))
+		case r.Method == http.MethodGet && r.URL.RequestURI() == "/v1/account/agent-chats/c1/messages?after=0":
+			_, _ = w.Write([]byte(`{"items":[{"seq":1,"role":"user","content":"a"}],"next_after":2}`))
 		case r.Method == http.MethodDelete, strings.HasSuffix(r.URL.Path, "/agent-page/logo"):
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -169,6 +171,19 @@ func TestAgentOfferCommands(t *testing.T) {
 		{"widget-set --site https://a.example --site https://b.example", `PUT /v1/account/agent-widget {"sites":["https://a.example","https://b.example"],"visitor_messages":2,"visitor_messages_per_day":50}`},
 		{"widget-set --visitor-messages 0", `PUT /v1/account/agent-widget {"sites":["https://acme.example"],"visitor_messages_per_day":50}`},
 		{"widget-delete", "DELETE /v1/account/agent-widget"},
+		{"set sold --chat --chat-person", `PUT /v1/agent-offers/sold {"title":"Sold","pricing":{"model":"per_run","price_millicents":100000},"trial_runs":2,"connections":[{"provider":"github","scopes":["repo"]}],"chat":true,"chat_person":true}`},
+		{"inbox", "GET /v1/account/agent-inbox"},
+		{"inbox-set --person ana@a.example=Ana --person ben@a.example=Ben", `PUT /v1/account/agent-inbox {"people":[{"email":"ana@a.example","name":"Ana"},{"email":"ben@a.example","name":"Ben"}]}`},
+		{"inbox-set --person none", `PUT /v1/account/agent-inbox {"people":[]}`},
+		{"inbox-set --person ana@a.example", ""},
+		{"inbox-set", ""},
+		{"chats", "GET /v1/account/agent-chats?all=false"},
+		{"chats --all", "GET /v1/account/agent-chats?all=true"},
+		{"chat-show c1", "GET /v1/account/agent-chats/c1/messages?after=2"},
+		{"chat-join c1 --name Ana", `POST /v1/account/agent-chats/c1/join {"name":"Ana"}`},
+		{"chat-join c1", ""},
+		{"chat-answer c1 --message Hello", `POST /v1/account/agent-chats/c1/messages {"message":"Hello"}`},
+		{"chat-leave c1", "POST /v1/account/agent-chats/c1/leave {}"},
 		{"signup-approve " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"approved"}`},
 		{"signup-hold " + tenant, "PUT /v1/account/platform-tenants/" + tenant + `/agent-standing {"standing":"held"}`},
 		{"schedules --tenant " + tenant, "GET /v1/account/platform-tenants/" + tenant + "/agent-schedules"},

@@ -489,7 +489,7 @@ func (s *Service) MailInboxLink(w http.ResponseWriter, r *http.Request) {
 	if s.pages.inboxMail.allowPer(email, api.AgentInboxLinksPerEmailPerHour, time.Hour) {
 		// Not waited for, so the time it takes says nothing either.
 		ctx := context.WithoutCancel(r.Context())
-		go s.mailInboxLinks(ctx, store, email)
+		s.background(func() { s.mailInboxLinks(ctx, store, email) })
 	}
 	w.WriteHeader(http.StatusAccepted)
 }

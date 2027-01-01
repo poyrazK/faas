@@ -170,6 +170,7 @@ agents:
       chat: true
       chat_pricing: conversation # or message, the default
       chat_messages_max: 20
+      chat_person: true # let a person take over a chat
       input_schema:
         type: object
         additionalProperties: false
@@ -334,6 +335,48 @@ stop them at once.
 To take the widget off every site, run `gregale agent offer widget delete`. The
 script tag works again when you set sites.
 
+### Let a person take over a chat
+
+When the agent is stuck, somebody of yours can answer instead. Turn it on for
+the agent, and name the people who answer:
+
+```sh
+gregale agent offer set contract-review --chat --chat-person
+gregale agent offer inbox set --person ana@example.com=Ana --person ben@example.com=Ben
+```
+
+A customer then sees **Ask for a person** in the chat, and the agent can ask for
+one itself. Everybody in the inbox gets an email with a link to the chat. They
+need no Gregale account: the link signs them in to your inbox page,
+`https://api.gregale.dev/v1/agent-inbox`, which shows your customers' chats and
+nothing else. Customers read the name you gave, not the email address.
+
+- **Until somebody joins**, the agent goes on answering at the normal price. A
+  request ends after 24 hours.
+- **After you join**, the agent is quiet. What you and the customer write costs
+  the customer nothing and does not count toward its messages.
+- **Hand the chat back** when you are done. The agent reads what was said before
+  its next answer. It also takes the chat back when a customer's message has
+  waited 30 minutes for you.
+
+You can join any chat of such an agent, also one that nobody asked about. One
+person has a chat at a time.
+
+To answer from your own tools, use the `agent_chat.person_requested`
+[webhook](webhooks.md) and these commands, or the API routes behind them:
+
+```sh
+gregale agent offer chat list
+gregale agent offer chat show <chat-id>
+gregale agent offer chat join <chat-id> --name Ana
+gregale agent offer chat answer <chat-id> --message "It ships today."
+gregale agent offer chat leave <chat-id>
+```
+
+`inbox set` replaces the list, and someone you leave out is signed out at once.
+Customers who gave an email address get one when you first answer. Website
+visitors read the answer only in the chat.
+
 ### Ratings
 
 > Ratings are off until Gregale turns them on for your account.
@@ -402,8 +445,9 @@ three starts in a row that were refused, or five failed runs in a row.
 [Account webhooks](webhooks.md) tell you when a customer's run finishes
 (`agent_run.finished`), when a schedule pauses by itself
 (`agent_schedule.paused`), when a customer reaches a daily or monthly
-limit (`agent_customer_limit.reached`, once per period), and when it disputes a
-charge (`agent_charge.disputed`).
+limit (`agent_customer_limit.reached`, once per period), when it disputes a
+charge (`agent_charge.disputed`), and when a chat needs a person
+(`agent_chat.person_requested`).
 
 A customer can set one webhook of its own on the page. It gets the first three
 events about itself, with the result of a run but nothing about your costs, and

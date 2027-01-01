@@ -31,6 +31,7 @@ import (
 type extras struct {
 	chatExtras
 	publicExtras
+	inboxExtras
 	offers    []agentstore.Offer
 	agents    []agentstore.CustomerAgent
 	clients   []connectionstore.Client

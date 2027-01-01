@@ -675,6 +675,13 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer widget get", "agents offers widget"}, // ADR-20261231165000
 	{"agent offer widget set", "agents offers widget-set"},
 	{"agent offer widget delete", "agents offers widget-delete"},
+	{"agent offer inbox get", "agents offers inbox"}, // ADR-20270101104445
+	{"agent offer inbox set", "agents offers inbox-set"},
+	{"agent offer chat list", "agents offers chats"},
+	{"agent offer chat show", "agents offers chat-show"},
+	{"agent offer chat join", "agents offers chat-join"},
+	{"agent offer chat answer", "agents offers chat-answer"},
+	{"agent offer chat leave", "agents offers chat-leave"},
 	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},

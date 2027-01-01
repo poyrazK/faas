@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|schedule list|schedule delete> [args]"
+	agentOffersUsage = "usage: gregale agent offer <list|get|set|delete|plan list|plan set|plan delete|limits get|limits set|link create|link revoke|charge list|charge waive|dispute list|dispute accept|dispute reject|key list|key delete|page get|page set|signup list|signup approve|signup hold|inbox get|inbox set|chat list|chat show|chat join|chat answer|chat leave|schedule list|schedule delete> [args]"
 	// agentOfferNone clears an optional limit.
 	agentOfferNone = "none"
 	// agentOfferSchemaMaxBytes stops a wrong file before it is sent; the API
@@ -43,8 +43,8 @@ type agentOfferVerb struct {
 var agentOfferVerbs = map[string]agentOfferVerb{
 	"list": {run: agentOfferList, usage: "list"},
 	"get":  {args: 1, run: agentOfferGet, usage: "get <agent>"},
-	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "failed-checks", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "connect"},
-		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--failed-checks charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
+	"set": {args: 1, run: agentOfferSet, optional: []string{"title", "description", "agent-version", "price", "compute-price", "ai-markup-basis-points", "failed-runs", "failed-checks", "model-key", "input-schema", "customer-start", "trial-runs", "files", "chat", "chat-pricing", "chat-messages-max", "chat-person", "connect"},
+		usage: "set <agent> [--title TEXT] [--description TEXT] [--agent-version N|latest] [--price USD | --compute-price USD --ai-markup-basis-points N --failed-runs charge|free] [--failed-checks charge|free] [--model-key seller|customer] [--input-schema FILE] [--customer-start[=false]] [--trial-runs N] [--files none|optional|required] [--chat[=false]] [--chat-pricing message|conversation] [--chat-messages-max N] [--chat-person[=false]] [--connect PROVIDER:SCOPE,SCOPE|none]..."},
 	"delete":         {args: 1, run: agentOfferDelete, usage: "delete <agent>"},
 	"plans":          {need: []string{"plan"}, run: agentOfferPlans, usage: "plan list --plan NAME"},
 	"plan-set":       {args: 1, need: []string{"plan"}, optional: []string{"included-runs", "max-runs-per-day", "max-concurrent"}, run: agentOfferPlanSet, usage: "plan set <agent> --plan NAME [--included-runs N] [--max-runs-per-day N|none] [--max-concurrent N|none]"},
@@ -67,7 +67,15 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"widget": {run: agentOfferWidget, usage: "widget get"},
 	"widget-set": {optional: []string{"site", "visitor-messages", "visitor-messages-per-day"}, run: agentOfferWidgetSet,
 		usage: "widget set [--site ORIGIN]... [--visitor-messages N] [--visitor-messages-per-day N] (--site replaces the list)"},
-	"widget-delete":   {run: agentOfferWidgetDelete, usage: "widget delete"},
+	"widget-delete": {run: agentOfferWidgetDelete, usage: "widget delete"},
+	// ADR-20270101104445.
+	"inbox":           {run: agentOfferInbox, usage: "inbox get"},
+	"inbox-set":       {need: []string{"person"}, run: agentOfferInboxSet, usage: "inbox set --person EMAIL=NAME... (replaces the list; --person none closes the inbox)"},
+	"chats":           {optional: []string{"all"}, run: agentOfferChats, usage: "chat list [--all]"},
+	"chat-show":       {args: 1, run: agentOfferChatShow, usage: "chat show <chat-id>"},
+	"chat-join":       {args: 1, need: []string{"name"}, run: agentOfferChatJoin, usage: "chat join <chat-id> --name NAME"},
+	"chat-answer":     {args: 1, need: []string{"message"}, run: agentOfferChatAnswer, usage: "chat answer <chat-id> --message TEXT"},
+	"chat-leave":      {args: 1, run: agentOfferChatLeave, usage: "chat leave <chat-id>"},
 	"ratings":         {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
 	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
 	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
@@ -98,6 +106,9 @@ type agentOfferFlags struct {
 	signupsPerDay                                    int
 	sites                                            siteFlag
 	visitorMessages, visitorMessagesPerDay           int
+	chatPerson, all                                  bool
+	people                                           personFlag
+	name, message                                    string
 	set                                              map[string]bool
 }
 
@@ -130,6 +141,7 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.chat, "chat", false, "let customers hold conversations; each message is one run")
 	fs.StringVar(&f.chatPricing, "chat-pricing", "", "what --price buys in a conversation: message (each answer) or conversation (all of it, once)")
 	fs.IntVar(&f.chatMessagesMax, "chat-messages-max", 0, "messages a customer may send in a conversation that is charged once")
+	fs.BoolVar(&f.chatPerson, "chat-person", false, "let your people take over conversations, and customers and the agent ask for one")
 	fs.Var(&f.connect, "connect", "account a customer connects first, as provider:scope,scope; repeatable, or none")
 	fs.StringVar(&f.homeURL, "home-url", "", "your page where customers open their agents, or none")
 	fs.StringVar(&f.accentColor, "accent-color", "", "color of the page's buttons (#rrggbb), or none")
@@ -139,6 +151,10 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.signupPlan, "signup-plan", "", "tenant plan new customers start on; the page lists its agents")
 	fs.BoolVar(&f.showRatings, "show-ratings", false, "show on the public page how many charged customers were happy with each agent")
 	fs.Var(&f.sites, "site", "origin that may show the widget, such as https://www.example.com; repeatable")
+	fs.Var(&f.people, "person", "someone who answers your customers, as EMAIL=NAME; repeatable, or none")
+	fs.BoolVar(&f.all, "all", false, "also list chats that nobody asked about")
+	fs.StringVar(&f.name, "name", "", "your name as the customer reads it")
+	fs.StringVar(&f.message, "message", "", "what you tell the customer")
 	fs.IntVar(&f.visitorMessages, "visitor-messages", 0, "messages a visitor may send before signing in: 0 to 3")
 	fs.IntVar(&f.visitorMessagesPerDay, "visitor-messages-per-day", 0, "messages all such visitors may send in one UTC day")
 	fs.IntVar(&f.signupsPerDay, "signups-per-day", 0, "new customers the page takes in one UTC day")
@@ -882,6 +898,14 @@ func printAgentOffers(w io.Writer, out any) error {
 		printAgentRunCharges(tw, api.BillingCurrency, []api.AgentRunCharge{v})
 	case api.AgentWidget:
 		printAgentWidget(tw, v)
+	case api.AgentInbox:
+		printAgentInbox(tw, v)
+	case api.AgentInboxChatList:
+		printAgentChats(tw, v)
+	case api.CustomerAgentMessageList:
+		printAgentChatMessages(tw, v.Items)
+	case api.CustomerAgentMessage:
+		_, _ = fmt.Fprintln(tw, "Sent.")
 	case api.AgentSellerPage:
 		printAgentPage(tw, v)
 	case api.AgentSignupList:
