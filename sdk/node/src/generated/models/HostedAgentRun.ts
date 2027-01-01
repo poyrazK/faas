@@ -6,6 +6,7 @@ import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
 import type { HostedAgentRunCheckpoints } from './HostedAgentRunCheckpoints.js';
 import type { HostedAgentRunFanout } from './HostedAgentRunFanout.js';
 import type { HostedAgentRunOutcomeCheck } from './HostedAgentRunOutcomeCheck.js';
+import type { HostedAgentRunSetup } from './HostedAgentRunSetup.js';
 import type { HostedAgentRunUsage } from './HostedAgentRunUsage.js';
 import type { HostedAgentRunWorkspace } from './HostedAgentRunWorkspace.js';
 /**
@@ -92,5 +93,6 @@ export type HostedAgentRun = {
    * True when the run started with text an outsider may have written. Only reading one run sets it.
    */
   input_untrusted?: boolean;
+  setup?: HostedAgentRunSetup;
 };
 

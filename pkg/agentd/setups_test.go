@@ -42,7 +42,7 @@ func TestRunWaitsForItsSetup(t *testing.T) {
 	replica := newAgentd(t, store, fake).WithCheckouts(source).WithSetups(&agentd.Setups{Store: setups, Source: commits, BaseImage: "base@sha256:1",
 		Open: func(context.Context) (storage.StorageBackend, error) { return backend, nil }})
 	spec := agentstore.VersionSpec{Harness: agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"ok", "{prompt}"}},
-		RAMMB: 1024, TimeoutSec: 60, Setup: &api.AgentSetup{Run: "npm ci"}}
+		PromptTemplate: "{{prompt}}", RAMMB: 1024, TimeoutSec: 60, Setup: &api.AgentSetup{Run: "npm ci"}}
 	if _, _, err := store.CreateAgent(ctx, account, "fixer", "", spec, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,13 @@ func TestRunWaitsForItsSetup(t *testing.T) {
 		t.Helper()
 		if claimed, err := replica.ClaimOnce(ctx); err != nil || claimed != want {
 			t.Fatalf("claimed %v, %v; want %v", claimed, err, want)
+		}
+	}
+	// A run that went back to the queue rests before its next claim.
+	rested := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE agent_runs SET updated_at=now()-interval '1 hour' WHERE state='queued'`); err != nil {
+			t.Fatal(err)
 		}
 	}
 	state := func(id, wantState, wantCode string) agentstore.Run {
@@ -91,6 +98,7 @@ func TestRunWaitsForItsSetup(t *testing.T) {
 	other := queueRun(t, store, "ok")
 	claimOnce(true)
 	state(other, agentstore.StateSucceeded, "")
+	rested()
 	claimOnce(false)
 	claim := build()
 	if claim.Spec.Command != "npm ci" || claim.Spec.BaseImage != "base@sha256:1" || claim.Spec.InputBytes == 0 || !slices.Equal(claim.Spec.Lockfiles, []string{"package-lock.json", "go.sum"}) {
@@ -134,6 +142,7 @@ func TestRunWaitsForItsSetup(t *testing.T) {
 	if err := setups.FinishBuild(ctx, claim, "builder-a", agentsetups.Built{StorageKey: "agent-setups/" + account + "/main.ext4", Bytes: 4096}); err != nil {
 		t.Fatal(err)
 	}
+	rested()
 	claimOnce(true)
 	commits.trusted = false
 	later := admit()
@@ -152,6 +161,7 @@ func TestRunWaitsForItsSetup(t *testing.T) {
 	first, second := admit(), admit()
 	claimOnce(true)
 	claimOnce(true)
+	rested()
 	claimOnce(false)
 	one := 1
 	if err := setups.FailBuild(ctx, build(), "builder-a", agentsetups.Failure{Code: agentsetups.CodeCommand, ExitCode: &one, LogTail: "npm error E404\n"}); err != nil {

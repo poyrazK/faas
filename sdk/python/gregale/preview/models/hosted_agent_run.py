@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
     from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+    from ..models.hosted_agent_run_setup import HostedAgentRunSetup
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -88,6 +89,9 @@ class HostedAgentRun:
     agent version sets `checkpoints`."""
     input_untrusted: bool | Unset = UNSET
     """True when the run started with text an outsider may have written. Only reading one run sets it."""
+    setup: HostedAgentRunSetup | Unset = UNSET
+    """What the `setup` command of the run's agent prepared for it. A queued run whose setup is `preparing` starts
+    when it is ready. Only reading one run returns it, and only for an agent with a setup."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -175,6 +179,7 @@ class HostedAgentRun:
             for outcome_checks_item_data in self.outcome_checks:
                 outcome_checks_item = outcome_checks_item_data.to_dict()
                 outcome_checks.append(outcome_checks_item)
+
         fanout: dict[str, Any] | Unset = UNSET
         if not isinstance(self.fanout, Unset):
             fanout = self.fanout.to_dict()
@@ -192,6 +197,10 @@ class HostedAgentRun:
             checkpoints = self.checkpoints.to_dict()
 
         input_untrusted = self.input_untrusted
+
+        setup: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.setup, Unset):
+            setup = self.setup.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -256,6 +265,8 @@ class HostedAgentRun:
             field_dict["checkpoints"] = checkpoints
         if input_untrusted is not UNSET:
             field_dict["input_untrusted"] = input_untrusted
+        if setup is not UNSET:
+            field_dict["setup"] = setup
 
         return field_dict
 
@@ -269,6 +280,7 @@ class HostedAgentRun:
         from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
         from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
+        from ..models.hosted_agent_run_setup import HostedAgentRunSetup
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -398,6 +410,7 @@ class HostedAgentRun:
                 outcome_checks_item = HostedAgentRunOutcomeCheck.from_dict(outcome_checks_item_data)
 
                 outcome_checks.append(outcome_checks_item)
+
         _fanout = d.pop("fanout", UNSET)
         fanout: HostedAgentRunFanout | Unset
         if isinstance(_fanout, Unset):
@@ -424,6 +437,13 @@ class HostedAgentRun:
             checkpoints = HostedAgentRunCheckpoints.from_dict(_checkpoints)
 
         input_untrusted = d.pop("input_untrusted", UNSET)
+
+        _setup = d.pop("setup", UNSET)
+        setup: HostedAgentRunSetup | Unset
+        if isinstance(_setup, Unset):
+            setup = UNSET
+        else:
+            setup = HostedAgentRunSetup.from_dict(_setup)
 
         hosted_agent_run = cls(
             id=id,
@@ -459,6 +479,7 @@ class HostedAgentRun:
             tool_calls_after_step=tool_calls_after_step,
             checkpoints=checkpoints,
             input_untrusted=input_untrusted,
+            setup=setup,
         )
 
         hosted_agent_run.additional_properties = d

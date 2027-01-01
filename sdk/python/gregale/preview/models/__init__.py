@@ -3323,6 +3323,8 @@ from .hosted_agent_run_list import HostedAgentRunList
 from .hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
 from .hosted_agent_run_outcome_check_state import HostedAgentRunOutcomeCheckState
 from .hosted_agent_run_outcome_check_status import HostedAgentRunOutcomeCheckStatus
+from .hosted_agent_run_setup import HostedAgentRunSetup
+from .hosted_agent_run_setup_state import HostedAgentRunSetupState
 from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_agent_run_usage import HostedAgentRunUsage
 from .hosted_agent_run_workspace import HostedAgentRunWorkspace
@@ -12852,6 +12854,8 @@ __all__ = (
     "HostedAgentRunOutcomeCheck",
     "HostedAgentRunOutcomeCheckState",
     "HostedAgentRunOutcomeCheckStatus",
+    "HostedAgentRunSetup",
+    "HostedAgentRunSetupState",
     "HostedAgentRunState",
     "HostedAgentRunUsage",
     "HostedAgentRunWorkspace",
