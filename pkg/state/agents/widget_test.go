@@ -193,3 +193,59 @@ func TestVisitorAgentsRememberNothing(t *testing.T) {
 		t.Fatalf("a visitor of an agent with a memory: %v", err)
 	}
 }
+
+// A plan's limits are for one customer, and visitors share a tenant; they take
+// no conversation a customer could open, and leave customers half of their day.
+func TestVisitorsLeaveRoomForCustomers(t *testing.T) {
+	s, _ := widget(t, 3, 100)
+	offerChat(t, s)
+	ctx := context.Background()
+	one := 1
+	if err := s.PutPlanAgent(ctx, account, goldPlan, "triage", agents.PlanAgent{MaxConcurrent: &one, MaxRunsPerDay: &one}); err != nil {
+		t.Fatal(err)
+	}
+	limits := agents.ConversationPlanLimits(api.PlanPro)
+	limits.Open, limits.Runs.RunsPerDay = 2, 8 // customers may have 1 conversation and start 4 runs, visitors 2
+	start := func(tenantID string, chat *agents.CustomerChat) error {
+		chat.CheckInputs = func(string) error { return nil }
+		_, _, err := s.StartCustomerConversation(ctx, account, tenantID, agents.NewConversation{Agent: "triage", DedupeKey: tenantID + chat.VisitorSession,
+			Inputs: json.RawMessage(`{}`), Message: &agents.NewMessage{Content: "hello"}, Limits: limits, Customer: chat})
+		return err
+	}
+	for _, who := range []string{"ada", "bob"} {
+		if err := start(visitorsTenant, &agents.CustomerChat{VisitorSession: visit(t, s, who).ID}); err != nil {
+			t.Fatalf("visitor %s: %v", who, err)
+		}
+	}
+	if err := start(visitorsTenant, &agents.CustomerChat{VisitorSession: visit(t, s, "eve").ID}); !errors.Is(err, agents.ErrVisitorSignIn) {
+		t.Fatalf("visitors past their part of the day: %v", err)
+	}
+	if err := start(tenant, &agents.CustomerChat{}); err != nil {
+		t.Fatalf("a customer after the visitors: %v", err)
+	}
+}
+
+func TestSuspendedVisitorsStop(t *testing.T) {
+	s, pool := widget(t, 2, 100)
+	ctx := context.Background()
+	visit(t, s, "ada")
+	if _, err := pool.Exec(ctx, `UPDATE platform_tenants SET status='suspended' WHERE id=$1`, visitorsTenant); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Widget(ctx, account)
+	if err != nil || !w.VisitorsSuspended {
+		t.Fatalf("widget = %+v, %v", w, err)
+	}
+	// The seller can still change the rest.
+	w.Sites = append(w.Sites, "https://www.shop.example")
+	if w, err = s.PutWidget(ctx, w); err != nil || len(w.Sites) != 2 || !w.VisitorsSuspended {
+		t.Fatalf("saved = %+v, %v", w, err)
+	}
+	if _, err := s.PageSession(ctx, "ada"); !errors.Is(err, agents.ErrPageSession) {
+		t.Fatalf("a suspended visitor's session: %v", err)
+	}
+	if _, err := s.StartVisitorSession(ctx, agents.VisitorSession{AccountID: account, Secret: "bob", Site: shop, TTL: time.Hour,
+		Scopes: []string{api.ScopePlatformTenantAgentsRead}}); !errors.Is(err, agents.ErrPageSession) {
+		t.Fatalf("a new visitor while they are suspended: %v", err)
+	}
+}

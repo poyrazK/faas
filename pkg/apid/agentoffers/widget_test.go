@@ -7,6 +7,7 @@ package agentoffers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,6 +95,35 @@ func TestPutWidget(t *testing.T) {
 	call(publicService(f).PutSellerPage, "/", `{"public":{"slug":"acme","signup_plan_id":"`+signupPlan+`"}}`)
 	if f.created != "Website visitors" || f.widget.VisitorTenantID != "new-tenant" {
 		t.Fatalf("created %q, widget %+v", f.created, f.widget)
+	}
+}
+
+func TestVisitorsTenantRefusals(t *testing.T) {
+	quota := fmt.Errorf("create: %w", &state.PlatformTenantQuotaError{Limit: 250, Observed: 250})
+	page := `{"public":{"slug":"acme","signup_plan_id":"` + signupPlan + `"}}`
+	f := widgetFake()
+	f.createErr = quota
+	for what, rec := range map[string]*httptest.ResponseRecorder{
+		"widget": call(publicService(f).PutWidget, "/", `{"sites":["https://shop.example"],"visitor_messages":2}`),
+		"page":   call(publicService(f).PutSellerPage, "/", page),
+	} {
+		if body := rec.Body.String(); rec.Code != http.StatusForbidden || !strings.Contains(body, "platform_tenant_quota") || !strings.Contains(body, `"limit":250`) {
+			t.Errorf("%s without room for the tenant = %d %s", what, rec.Code, body)
+		}
+	}
+	// Visitors the seller suspended do not keep it from saving its page, and
+	// nobody is told they may write.
+	f = widgetFake()
+	f.widget.VisitorTenantID, f.widget.VisitorsSuspended = "new-tenant", true
+	s := publicService(f)
+	if rec := call(s.PutSellerPage, "/", page); rec.Code != http.StatusOK || !f.widget.VisitorsSuspended {
+		t.Errorf("page = %d %s, widget %+v", rec.Code, rec.Body, f.widget)
+	}
+	if rec := call(s.GetWidget, "/", ""); !strings.Contains(rec.Body.String(), api.AgentWarningVisitorsSuspended) {
+		t.Errorf("widget = %d %s", rec.Code, rec.Body)
+	}
+	if rec := stranger(s.WidgetView, http.MethodGet, widgetURL+"/public?key="+widgetID, ""); !strings.Contains(rec.Body.String(), `"visitor_messages":0`) {
+		t.Errorf("the site shows %d %s", rec.Code, rec.Body)
 	}
 }
 

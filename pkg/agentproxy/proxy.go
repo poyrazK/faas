@@ -175,7 +175,8 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	cut, cutNow := context.WithCancel(context.WithoutCancel(ctx))
 	defer cutNow()
 	context.AfterFunc(cut, func() { _ = conn.Close() })
-	untrack, ok := p.Registry.track(reg.Addr, &vmConn{host: host, broker: reg.Broker, cut: cutNow})
+	rec.conn = &vmConn{host: host, broker: reg.Broker, cut: cutNow}
+	untrack, ok := p.Registry.track(reg.Addr, rec.conn)
 	if !ok {
 		return OutcomeBrokerReplaced
 	}
@@ -220,11 +221,12 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		}
 	} else {
 		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		upstream, err = p.dialDirect(dialCtx, reg, rec.Egress, dst)
+		to, err := p.dialNamed(dialCtx, reg, rec.conn, host, rec.Egress, dst)
 		cancel()
 		if err != nil {
 			return OutcomeUpstream
 		}
+		upstream, dst, rec.Dest, rec.Egress = to.conn, to.dst, to.dst, to.local
 	}
 	defer func() { _ = upstream.Close() }()
 	context.AfterFunc(cut, func() { _ = upstream.Close() })

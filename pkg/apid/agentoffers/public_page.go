@@ -109,11 +109,14 @@ func (s *Service) savePublicPage(ctx context.Context, acct state.Account, page *
 		s.Host.Log().Error("agent offers: save the public page", "account_id", acct.ID, "err", err)
 		return api.ErrInternal("the page was saved, but not opened to new customers; save it again")
 	}
+	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay, "show_ratings": page.ShowRatings})
 	if err := s.moveVisitors(ctx, store, acct, page.SignupPlanID); err != nil {
+		if prob := visitorTenantQuota(err, "the page was saved, but visitors of your widget must sign in until you delete a customer you no longer need or upgrade your plan, and save the page again"); prob != nil {
+			return prob
+		}
 		s.Host.Log().Error("agent offers: move the widget's visitors", "account_id", acct.ID, "err", err)
 		return api.ErrInternal("the page was saved, but visitors of your widget still get the earlier plan's agents; save it again")
 	}
-	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay, "show_ratings": page.ShowRatings})
 	return nil
 }
 

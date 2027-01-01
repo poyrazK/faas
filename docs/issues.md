@@ -164,7 +164,8 @@ or handler usually breaks many routes at once:
 | Your app returned | Issue title |
 |---|---|
 | 500 (or another 5xx) | `HTTP 500 Internal Server Error from the app` |
-| 502, 503 or 504 | `HTTP 502 Bad Gateway from the app (a service it calls failed)` |
+| 502 or 503 | `HTTP 502 Bad Gateway from the app (a service it calls failed)` |
+| 504 | `HTTP 504 Gateway Timeout (the app, or a service it calls, did not answer in time)` |
 
 A 502, 503 or 504 that your app itself sent means your app's proxy or client
 could not reach something it depends on (class `upstream_5xx`); it is not a

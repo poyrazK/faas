@@ -1358,10 +1358,17 @@
   }
 
   // signupLink names who the link signs in before anything is used up.
+  // spent forgets the widget's emailed link once it was used or refused. After
+  // a failure that passes, the same link works.
+  function spent(res) {
+    if (site && (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429))) site.signup = "";
+  }
+
   async function signupLink(secret) {
     gate("Opening your link", "One moment.");
     const res = await call("POST", "/signup/link", { link: secret });
     if (!res.ok) {
+      spent(res);
       gate(res.status === 409 ? "This link does not work" : "This page could not be loaded", res.error, widget ? "Go on" : "", widget ? startWidget : null);
       return;
     }
@@ -1418,6 +1425,7 @@
   async function open(link) {
     const turn = site && site.turn;
     const res = widget ? await openWidget(link) : await call("POST", "/session", link);
+    if (link.signup) spent(res);
     if (site && turn !== site.turn) return; // the site says somebody else is there now
     if (res.ok) signedIn(res.data);
     else if (widget) gate("This link does not work", res.error, "Go on", startWidget);
@@ -1444,7 +1452,8 @@
 
   // --- the widget -------------------------------------------------------
 
-  const tokenKey = "gregale-agents-session";
+  // One site's pages, or two of its subdomains, may show two sellers' widgets.
+  const tokenKey = "gregale-agents-session:" + widgetKey;
 
   // remember keeps a session for the next page. Browsers give each site its
   // own copy of a frame's storage, or none.
@@ -1563,9 +1572,7 @@
     session = null;
     token = "";
     if (site.signup) {
-      const secret = site.signup;
-      site.signup = "";
-      await signupLink(secret);
+      await signupLink(site.signup);
       return;
     }
     if (site.hasUser) {
@@ -1601,7 +1608,10 @@
       site = { port: event.ports[0], origin: event.origin, turn: 0, vouched: false };
       site.port.addEventListener("message", ({ data }) => {
         if (!data || typeof data.page !== "string") return;
-        Object.assign(site, { page: data.page, agent: data.agent, hasUser: data.hasUser === true, signup: data.signup });
+        Object.assign(site, { page: data.page, agent: data.agent, hasUser: data.hasUser === true });
+        // An emailed link waits for its button, whatever the site says later.
+        if (site.signup && !data.signup) return;
+        site.signup = data.signup || "";
         startWidget();
       });
       site.port.start();

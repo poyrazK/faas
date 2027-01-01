@@ -22,6 +22,12 @@ const (
 	AgentWarningWidgetNoSignIn = "agent_widget_no_email_sign_in"
 	// AgentWarningVisitorsNoAgent: no agent answers visitors.
 	AgentWarningVisitorsNoAgent = "agent_widget_visitors_no_agent"
+	// AgentWarningVisitorsSuspended: the seller suspended the tenant visitors
+	// share, so none can send a message.
+	AgentWarningVisitorsSuspended = "agent_widget_visitors_suspended"
+	// AgentWarningVisitorsShare: visitors stop before their limit a day,
+	// because the account's other runs need the rest.
+	AgentWarningVisitorsShare = "agent_widget_visitors_share"
 )
 
 // AgentWidgetRequest is the body of PUT /v1/account/agent-widget. It replaces

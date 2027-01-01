@@ -16,7 +16,12 @@ import (
 )
 
 const (
-	DefaultAppTaskDispatchConcurrency = 1
+	// DefaultAppTaskDispatchConcurrency is how many tasks one schedd runs at
+	// once. Each still passes the node's RAM admission; at 1, a single port
+	// forward held up every customer's tasks and releases on its node (prod
+	// hunt r154).
+	// One of them is kept for release work (releaseWorkers).
+	DefaultAppTaskDispatchConcurrency = 5
 	MaxAppTaskDispatchConcurrency     = 32
 	defaultAppTaskLeaseDuration       = 30 * time.Second
 	defaultAppTaskLeaseRenewInterval  = 10 * time.Second
@@ -202,13 +207,22 @@ func (c *AppTaskCoordinator) Run(ctx context.Context) error {
 	}
 
 	var workers sync.WaitGroup
-	workers.Add(c.config.MaxConcurrent + 2)
-	for i := 0; i < c.config.MaxConcurrent; i++ {
-		go func() {
-			defer workers.Done()
-			c.runWorker(ctx)
-		}()
+	// Idle workers take turns to poll, so more workers do not mean more
+	// claim queries against an empty queue.
+	startWorkers := func(count int, claim appTaskClaim) {
+		turn := make(chan struct{}, 1)
+		workers.Add(count)
+		for range count {
+			go func() {
+				defer workers.Done()
+				c.runWorker(ctx, turn, claim)
+			}()
+		}
 	}
+	reserved := c.releaseWorkers()
+	startWorkers(c.config.MaxConcurrent-reserved, c.claimNext)
+	startWorkers(reserved, c.claimNextRelease)
+	workers.Add(2)
 	go func() {
 		defer workers.Done()
 		c.runSweeper(ctx)
@@ -232,25 +246,58 @@ func (c *AppTaskCoordinator) claimNext(ctx context.Context) (state.AppTask, erro
 	return c.store.ClaimNextAppTask(ctx, c.config.Owner, c.now().UTC(), c.config.LeaseDuration)
 }
 
+// releaseWorkers is how many of the pool's workers take release commands and
+// schema runs only, so other tasks never hold up a deploy. A pool of one
+// shares it.
+func (c *AppTaskCoordinator) releaseWorkers() int {
+	if _, ok := c.store.(state.ReleaseAppTaskClaimer); !ok || c.config.MaxConcurrent < 2 {
+		return 0
+	}
+	return 1
+}
+
+// claimNextRelease claims the next release command or schema run.
+func (c *AppTaskCoordinator) claimNextRelease(ctx context.Context) (state.AppTask, error) {
+	claimer, ok := c.store.(state.ReleaseAppTaskClaimer)
+	if !ok {
+		return state.AppTask{}, state.ErrNotFound
+	}
+	return claimer.ClaimNextReleaseAppTaskForNode(ctx, c.config.Owner, c.config.NodeID, c.now().UTC(), c.config.LeaseDuration)
+}
+
+type appTaskClaim func(context.Context) (state.AppTask, error)
+
 // ProcessNext claims and fully handles at most one task.
 func (c *AppTaskCoordinator) ProcessNext(ctx context.Context) (bool, error) {
 	if c == nil || c.store == nil || c.backend == nil {
 		return false, ErrAppTaskCoordinatorNotWired
 	}
-	task, err := c.claimNext(ctx)
+	task, claimed, err := c.claim(ctx, c.claimNext)
+	if err != nil || !claimed {
+		return false, err
+	}
+	return true, c.handle(ctx, task)
+}
+
+func (c *AppTaskCoordinator) claim(ctx context.Context, next appTaskClaim) (state.AppTask, bool, error) {
+	task, err := next(ctx)
 	c.config.Metrics.operation(ctx, "claim", err)
 	if errors.Is(err, state.ErrNotFound) {
-		return false, nil
+		return state.AppTask{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("sched: claim app task: %w", err)
+		return state.AppTask{}, false, fmt.Errorf("sched: claim app task: %w", err)
 	}
+	return task, true, nil
+}
+
+func (c *AppTaskCoordinator) handle(ctx context.Context, task state.AppTask) error {
 	releaseSlot := c.config.Metrics.slot()
 	defer releaseSlot()
 	if task.LeaseToken == nil || *task.LeaseToken == "" {
-		return true, fmt.Errorf("sched: claimed app task %s without lease token", task.ID)
+		return fmt.Errorf("sched: claimed app task %s without lease token", task.ID)
 	}
-	return true, c.processClaim(ctx, task)
+	return c.processClaim(ctx, task)
 }
 
 // SweepOnce recovers expired restores and terminalizes expired running tasks.
@@ -635,17 +682,36 @@ func tailUTF8(value string, maxBytes int) string {
 	return value[start:]
 }
 
-func (c *AppTaskCoordinator) runWorker(ctx context.Context) {
-	for ctx.Err() == nil {
-		processed, err := c.ProcessNext(ctx)
+// runWorker polls only while it holds turn, and gives turn up once it has a
+// task to run.
+func (c *AppTaskCoordinator) runWorker(ctx context.Context, turn chan struct{}, next appTaskClaim) {
+	report := func(err error) {
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, state.ErrAppTaskLeaseLost) {
 			c.log.Warn("schedd: app task worker failed", "error_class", appTaskErrorClass(err))
 		}
-		if processed && err == nil {
+	}
+	for ctx.Err() == nil {
+		select {
+		case turn <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		task, claimed, err := c.claim(ctx, next)
+		report(err)
+		if !claimed {
+			waited := waitAppTaskInterval(ctx, c.config.PollInterval)
+			<-turn
+			if !waited {
+				return
+			}
 			continue
 		}
-		if !waitAppTaskInterval(ctx, c.config.PollInterval) {
-			return
+		<-turn
+		if err := c.handle(ctx, task); err != nil {
+			report(err)
+			if !waitAppTaskInterval(ctx, c.config.PollInterval) {
+				return
+			}
 		}
 	}
 }

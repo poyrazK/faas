@@ -33,9 +33,11 @@ type Widget struct {
 	// VisitorMessages is what a visitor may send before it signs in, 0 for
 	// nothing, and VisitorMessagesPerDay what all of them may in a UTC day.
 	VisitorMessages, VisitorMessagesPerDay int
-	// VisitorTenantID is the tenant they share.
-	VisitorTenantID string
-	UpdatedAt       time.Time
+	// VisitorTenantID is the tenant they share. VisitorsSuspended: the seller
+	// suspended it, which stops them.
+	VisitorTenantID   string
+	VisitorsSuspended bool
+	UpdatedAt         time.Time
 }
 
 // Widget reads an account's widget.
@@ -57,7 +59,7 @@ func (s *Store) widget(ctx context.Context, by sqlc.GetAgentWidgetParams) (Widge
 		return Widget{}, fmt.Errorf("read the widget: %w", err)
 	}
 	return Widget{AccountID: row.AccountID, Key: row.WidgetKey, Sites: row.Sites, VisitorMessages: int(row.VisitorMessages),
-		VisitorMessagesPerDay: int(row.VisitorMessagesPerDay), VisitorTenantID: row.VisitorTenantID, UpdatedAt: row.UpdatedAt.Time}, nil
+		VisitorMessagesPerDay: int(row.VisitorMessagesPerDay), VisitorTenantID: row.VisitorTenantID, VisitorsSuspended: row.VisitorsSuspended, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 // PutWidget opens the widget or changes it. An account that had one keeps its
@@ -65,7 +67,7 @@ func (s *Store) widget(ctx context.Context, by sqlc.GetAgentWidgetParams) (Widge
 func (s *Store) PutWidget(ctx context.Context, w Widget) (Widget, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if w.VisitorTenantID != "" {
-			if err := s.checkTenant(ctx, tx, w.AccountID, w.VisitorTenantID); err != nil {
+			if err := s.checkTenant(ctx, tx, w.AccountID, w.VisitorTenantID); err != nil && !errors.Is(err, ErrTenantInactive) {
 				return err
 			}
 			if err := s.q.HoldAgentVisitors(ctx, tx, sqlc.HoldAgentVisitorsParams{TenantID: w.VisitorTenantID, AccountID: w.AccountID}); err != nil {
@@ -142,7 +144,8 @@ func (v *visitorLimits) checkStart(a *Admission, version Version) error {
 		return ErrVisitorSignIn
 	}
 	a.Customer.visitor = true
-	a.Limits.CustomerStartsPerDay = min(a.Limits.CustomerStartsPerDay, v.perDay)
+	// The plan's limits on one customer are not for all visitors together.
+	a.Limits.CustomerStartsPerDay = v.perDay
 	return nil
 }
 

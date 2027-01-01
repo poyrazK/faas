@@ -62,7 +62,7 @@ type recordingProxy struct {
 }
 
 func (p *recordingProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
-	_ netip.Addr) error {
+	_ netip.Addr, _ bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))

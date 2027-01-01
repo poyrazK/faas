@@ -54,7 +54,7 @@ func browserViewport(d agentstore.SessionDevice) (int, int) {
 	return api.SandboxBrowserViewportWidth, api.SandboxBrowserViewportHeight
 }
 
-// runBrowserRunMember runs a computer toolset member, or click_dialog, on
+// runBrowserRunMember runs a computer toolset member, click_dialog or drag on
 // the page's viewport (ADR-20261223230500 §2, screenshots) as the desktop
 // action it is on a desktop.
 func (s *Sandboxes) runBrowserRunMember(ctx context.Context, work *desktopRunWork, key string, u desktoprun.ToolUse) agentstore.SandboxDesktopRunResult {
@@ -79,6 +79,12 @@ func (s *Sandboxes) runBrowserRunMember(ctx context.Context, work *desktopRunWor
 		}
 		name = "left_click"
 		input, _ = json.Marshal(map[string]any{"coordinate": []int{in.X, in.Y}})
+	}
+	if name == desktoprun.ToolDrag {
+		var refusal string
+		if name, input, refusal = desktoprun.BrowserDrag(input); refusal != "" {
+			return desktopRunError(u, refusal)
+		}
 	}
 	kind, args, crop, refusal := desktopRunAction(name, input, work.screenW, work.screenH)
 	if refusal != "" {

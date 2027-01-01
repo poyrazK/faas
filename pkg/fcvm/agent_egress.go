@@ -247,7 +247,7 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 		renderErr = m.renderHostSMTPAllowlistRules(ctx, false)
 	}()
 	registerErr := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, agentEgressSession(req.sandboxID, req.Instance), req.sandboxEgressProxy,
-		req.sandboxBroker, req.sandboxDedicatedEgress)
+		req.sandboxBroker, req.sandboxDedicatedEgress, agentEgressOpenWeb(req.sandboxNetwork, req.sandboxEgressAllow, req.sandboxEgressDeny))
 	if registerErr == nil && req.sandboxTrafficLog && req.sandboxNetwork == api.SandboxNetworkWeb {
 		m.startGatewayTraffic(ctx, req.Instance, addr)
 	}

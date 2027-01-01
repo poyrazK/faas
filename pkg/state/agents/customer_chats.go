@@ -62,12 +62,14 @@ func (s *Store) checkCustomerChat(ctx context.Context, tx pgx.Tx, n NewConversat
 	if err := n.Customer.CheckInputs(offer.InputSchema); err != nil {
 		return err
 	}
+	if n.Customer.VisitorSession != "" {
+		return nil // visitors' messages a day bound their conversations, which take no customer's place
+	}
 	open, err := s.q.CountCustomerConversations(ctx, tx, sqlc.CountCustomerConversationsParams{TenantID: n.TenantID, AccountID: n.AccountID})
 	if err != nil {
 		return fmt.Errorf("count customers' conversations: %w", err)
 	}
-	// Visitors share a tenant; their messages a day bound their conversations.
-	if n.Customer.VisitorSession == "" && open.TenantOpen >= api.AgentCustomerConversationsMax {
+	if open.TenantOpen >= api.AgentCustomerConversationsMax {
 		return &CustomerLimitError{Limit: CustomerLimitConversations, Max: api.AgentCustomerConversationsMax, Observed: int64(open.TenantOpen) + 1}
 	}
 	if int(open.AccountOpen) >= api.AgentCustomerShare(n.Limits.Open) {

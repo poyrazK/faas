@@ -153,9 +153,11 @@ func (s *Service) moveVisitors(ctx context.Context, store Store, acct state.Acco
 	if err != nil {
 		return err
 	}
-	if widget.VisitorTenantID, err = s.visitorTenant(ctx, acct, planID); err != nil {
+	tenant, err := s.visitorTenant(ctx, acct, planID)
+	if err != nil || tenant == widget.VisitorTenantID {
 		return err
 	}
+	widget.VisitorTenantID = tenant
 	_, err = store.PutWidget(ctx, widget)
 	return err
 }
@@ -165,7 +167,23 @@ func (s *Service) widgetFailed(w http.ResponseWriter, acct state.Account, operat
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeAgentWidgetNotFound, "No widget", "you have no widget; save the sites that may show it first"))
 		return
 	}
+	if prob := visitorTenantQuota(err, "delete a customer you no longer need or upgrade your plan, then try again"); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	s.fail(w, acct, operation, err)
+}
+
+// visitorTenantQuota is the problem of an account with no room for the tenant
+// visitors share, nil for another error.
+func visitorTenantQuota(err error, fix string) *api.Problem {
+	var quota *state.PlatformTenantQuotaError
+	if !errors.As(err, &quota) {
+		return nil
+	}
+	return api.NewProblem(http.StatusForbidden, "platform_tenant_quota", "Platform tenant quota reached",
+		fmt.Sprintf("visitors need a platform tenant of their own, and your plan's %d are in use: %s", quota.Limit, fix)).
+		WithLimit(int64(quota.Limit), int64(quota.Observed))
 }
 
 func newWidget(accountID string, body api.AgentWidgetRequest) (agentstore.Widget, *api.Problem) {
@@ -248,9 +266,17 @@ func (s *Service) writeWidget(w http.ResponseWriter, r *http.Request, acct state
 }
 
 func visitorWarnings(widget agentstore.Widget, agents []string, plan api.Plan) (out []api.AgentOfferWarning) {
+	if widget.VisitorsSuspended {
+		return []api.AgentOfferWarning{{Code: api.AgentWarningVisitorsSuspended,
+			Message: fmt.Sprintf("visitors cannot send messages: you suspended their platform tenant %s; resume it, or set visitor_messages to 0", widget.VisitorTenantID)}}
+	}
 	if len(agents) == 0 {
 		return []api.AgentOfferWarning{{Code: api.AgentWarningVisitorsNoAgent,
 			Message: "no agent of the sign-up plan answers visitors: one must hold conversations, keep no memory, and need no files, inputs, connections or key of the customer"}}
+	}
+	if share := api.AgentCustomerShare(api.AgentCustomerShare(api.AgentRunsPerDay[plan.PlanIndex()])); widget.VisitorMessagesPerDay > share {
+		out = append(out, api.AgentOfferWarning{Code: api.AgentWarningVisitorsShare,
+			Message: fmt.Sprintf("visitors must sign in once your customers and visitors started %d runs in a day: the rest of your plan's daily runs is kept for you and customers who signed in", share)})
 	}
 	if most := int64(widget.VisitorMessagesPerDay) * api.AgentRunAIBudgetDefaultMillicents[plan.PlanIndex()]; most > freeRunsWarnMillicents {
 		out = append(out, api.AgentOfferWarning{Code: api.AgentWarningFreeRunsCost,
@@ -348,7 +374,7 @@ func (s *Service) WidgetView(w http.ResponseWriter, r *http.Request) {
 	}
 	// Its redirect back is the full page's.
 	out.AuthURL = ""
-	if out.SignupsOpen && widget.VisitorMessages > 0 {
+	if out.SignupsOpen && widget.VisitorMessages > 0 && !widget.VisitorsSuspended {
 		agents, err := store.VisitorAgents(r.Context(), acct.ID, page.SignupPlanID)
 		if err != nil {
 			s.pageFailed(w, "agent_widget.agents", err)

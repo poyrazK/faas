@@ -244,23 +244,31 @@ func (s *Store) checkCustomerLimits(ctx context.Context, tx pgx.Tx, a Admission,
 	if load.SpendHeld {
 		return ErrTenantSpendHeld
 	}
+	day, queue, visitor := api.AgentCustomerShare(a.Limits.RunsPerDay), api.AgentCustomerShare(a.Limits.QueuedMax), a.Customer != nil && a.Customer.visitor
+	if visitor {
+		// The rest of the share stays for customers who signed in.
+		if int(load.AccountToday) >= api.AgentCustomerShare(day) {
+			return ErrVisitorSignIn
+		}
+		queue = api.AgentCustomerShare(queue)
+	}
 	for _, l := range []struct {
 		name       string
 		max, count int
 		applies    bool
 	}{
-		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid},
-		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid},
+		{CustomerLimitAgentConcurrent, int(plan.MaxConcurrent.Int32), int(load.AgentUnfinished), plan.MaxConcurrent.Valid && !visitor},
+		{CustomerLimitAgentPerDay, int(plan.MaxRunsPerDay.Int32), int(load.AgentToday), plan.MaxRunsPerDay.Valid && !visitor},
 		{CustomerLimitStartsPerDay, a.Limits.CustomerStartsPerDay, int(load.TenantToday), true},
 	} {
 		if l.applies && l.count >= l.max {
 			return &CustomerLimitError{Limit: l.name, Max: int64(l.max), Observed: int64(l.count) + 1}
 		}
 	}
-	if int(load.AccountToday) >= api.AgentCustomerShare(a.Limits.RunsPerDay) {
+	if int(load.AccountToday) >= day {
 		return ErrCustomerDayFull
 	}
-	if int(load.AccountQueued) >= api.AgentCustomerShare(a.Limits.QueuedMax) {
+	if int(load.AccountQueued) >= queue {
 		return ErrCustomerShareFull
 	}
 	if maxRun == 0 {

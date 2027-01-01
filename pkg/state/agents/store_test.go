@@ -284,6 +284,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261228030022200_sandbox_connectors.sql",
 		// ADR-20261228185458: the sandbox traffic log.
 		"20261230085523100_sandbox_traffic.sql",
+		"20261231205127100_sandbox_network_policies.sql",
 		// ADR-20261202083459 amendment 2: type_secret (kind CHECK v19).
 		"20261224202511400_sandbox_browser_type_secret.sql", "20261224202511500_sandbox_browser_type_secret_validate.sql",
 		// ADR-20261128180713 §2 amendment 1: warn before deleting an unused profile.
@@ -333,7 +334,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261231120408100_agent_offer_failed_checks.sql", "20261231120408200_agent_charge_disputes.sql", "20261231120408300_agent_charge_disputes_validate.sql",
 		// ADR-20261222121500 amendment 8: automatic scores and score rules.
 		"20261231194239100_agent_run_scoring.sql", "20261231194239200_agent_rollout_scores.sql",
-		"20261231204810100_agent_widgets.sql", "20261231204810200_agent_widgets_validate.sql",
+		"20270101072900100_agent_widgets.sql", "20270101072900200_agent_widgets_validate.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

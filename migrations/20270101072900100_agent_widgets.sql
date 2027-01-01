@@ -1,4 +1,4 @@
--- filename: 20261231204810100_agent_widgets.sql
+-- filename: 20270101072900100_agent_widgets.sql
 -- migration-compat: expand
 -- ADR-20261231165000: a seller puts the agents it sells on its own sites. apid
 -- writes all of it. Every step is guarded, so a rerun converges.
@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS agent_widgets (
 ALTER TABLE agent_page_sessions ADD COLUMN IF NOT EXISTS site text;
 ALTER TABLE agent_page_sessions ADD COLUMN IF NOT EXISTS visitor boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_page_sessions ADD COLUMN IF NOT EXISTS conversation_id uuid;
+-- A visitor's conversation takes none of the places customers have.
+ALTER TABLE agent_conversations ADD COLUMN IF NOT EXISTS visitor boolean NOT NULL DEFAULT false;
 -- +goose StatementBegin
 DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_page_sessions'::regclass AND conname = 'agent_page_sessions_widget_check') THEN
