@@ -48,8 +48,11 @@ type Runner struct {
 	// Released reports whether the saved insight's account still has saved
 	// insights and product analytics; nil releases every account.
 	Released func(ctx context.Context, si state.SavedInsight) bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	// DeployComparisons reports whether the release monitor also checks
+	// ordinary deploys for the insight's project; nil always checks them.
+	DeployComparisons func(ctx context.Context, si state.SavedInsight) bool
+	Log               *slog.Logger
+	Now               func() time.Time
 	// Outcome counts each run by outcome (ok, failed, not_released).
 	Outcome func(outcome string)
 }
