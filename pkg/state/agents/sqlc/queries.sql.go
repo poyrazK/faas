@@ -10930,6 +10930,15 @@ func (q *Queries) CloseAgentRunCallerCalls(ctx context.Context, db DBTX, runID s
 	return err
 }
 
+const closeAgentWidget = `-- name: CloseAgentWidget :exec
+UPDATE agent_widgets SET sites='{}',visitor_messages=0,updated_at=now() WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CloseAgentWidget(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, closeAgentWidget, accountID)
+	return err
+}
+
 const closeDueAgentLocks = `-- name: CloseDueAgentLocks :exec
 WITH due AS (
  SELECT l.id,NOT EXISTS (SELECT 1 FROM agent_live_locks v WHERE v.id=l.id) AS revoked
@@ -11954,7 +11963,7 @@ func (q *Queries) CountBrowserRunSchedules(ctx context.Context, db DBTX, account
 
 const countCustomerConversations = `-- name: CountCustomerConversations :one
 SELECT (count(*) FILTER (WHERE tenant_id=$1::text::uuid))::integer AS tenant_open, count(*)::integer AS account_open
- FROM agent_conversations WHERE account_id=$2::text::uuid AND customer_started AND deleted_at IS NULL AND expires_at>now()
+ FROM agent_conversations WHERE account_id=$2::text::uuid AND customer_started AND deleted_at IS NULL AND expires_at>now() AND NOT visitor
 `
 
 type CountCustomerConversationsParams struct {
@@ -12189,9 +12198,10 @@ func (q *Queries) CountOpenAgentA2AOutbound(ctx context.Context, db DBTX, arg Co
 
 const countOpenAgentConversations = `-- name: CountOpenAgentConversations :one
 SELECT count(*)::integer FROM agent_conversations
- WHERE account_id=$1::text::uuid AND deleted_at IS NULL AND expires_at > now()
+ WHERE account_id=$1::text::uuid AND deleted_at IS NULL AND expires_at > now() AND NOT visitor
 `
 
+// Not the ones of visitors without a sign-in: their messages a day bound them.
 func (q *Queries) CountOpenAgentConversations(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countOpenAgentConversations, accountID)
 	var column_1 int32
@@ -19568,6 +19578,73 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 	return i, err
 }
 
+const getAgentVisitorLimits = `-- name: GetAgentVisitorLimits :one
+SELECT (CASE WHEN p.signup_plan_id IS NULL THEN 0 ELSE w.visitor_messages END)::integer AS messages,w.visitor_messages_per_day
+ FROM agent_widgets w LEFT JOIN agent_public_pages p ON p.account_id=w.account_id
+ WHERE w.account_id=$1::text::uuid AND w.visitor_tenant_id=$2::text::uuid
+`
+
+type GetAgentVisitorLimitsParams struct {
+	AccountID string
+	TenantID  string
+}
+
+type GetAgentVisitorLimitsRow struct {
+	Messages              int32
+	VisitorMessagesPerDay int32
+}
+
+// What visitors without a sign-in may send, if the tenant is theirs. They stop
+// with the page's sign-ups.
+func (q *Queries) GetAgentVisitorLimits(ctx context.Context, db DBTX, arg GetAgentVisitorLimitsParams) (GetAgentVisitorLimitsRow, error) {
+	row := db.QueryRow(ctx, getAgentVisitorLimits, arg.AccountID, arg.TenantID)
+	var i GetAgentVisitorLimitsRow
+	err := row.Scan(&i.Messages, &i.VisitorMessagesPerDay)
+	return i, err
+}
+
+const getAgentWidget = `-- name: GetAgentWidget :one
+
+SELECT w.account_id::text AS account_id,w.widget_key,w.sites,w.visitor_messages,w.visitor_messages_per_day,
+  COALESCE(w.visitor_tenant_id::text,'')::text AS visitor_tenant_id,w.updated_at,COALESCE(t.status<>'active',false)::boolean AS visitors_suspended
+ FROM agent_widgets w LEFT JOIN platform_tenants t ON t.id=w.visitor_tenant_id AND t.account_id=w.account_id
+ WHERE ($1::text IS NOT NULL AND w.account_id=$1::text::uuid)
+ OR ($2::text IS NOT NULL AND w.widget_key=$2::text)
+`
+
+type GetAgentWidgetParams struct {
+	AccountID pgtype.Text
+	WidgetKey pgtype.Text
+}
+
+type GetAgentWidgetRow struct {
+	AccountID             string
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       string
+	UpdatedAt             pgtype.Timestamptz
+	VisitorsSuspended     bool
+}
+
+// ADR-20261231165000: the widget on the seller's sites.
+func (q *Queries) GetAgentWidget(ctx context.Context, db DBTX, arg GetAgentWidgetParams) (GetAgentWidgetRow, error) {
+	row := db.QueryRow(ctx, getAgentWidget, arg.AccountID, arg.WidgetKey)
+	var i GetAgentWidgetRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.WidgetKey,
+		&i.Sites,
+		&i.VisitorMessages,
+		&i.VisitorMessagesPerDay,
+		&i.VisitorTenantID,
+		&i.UpdatedAt,
+		&i.VisitorsSuspended,
+	)
+	return i, err
+}
+
 const getContinuableAgentRun = `-- name: GetContinuableAgentRun :one
 SELECT r.agent_version, r.state, coalesce(r.tenant_id::text, '')::text AS tenant_id, r.inputs,
   r.checkout_repository, r.checkout_commit, r.checkout_installation_id,
@@ -19818,21 +19895,32 @@ func (q *Queries) GetExpiredAgentConversation(ctx context.Context, db DBTX, conv
 }
 
 const getPageSession = `-- name: GetPageSession :one
-SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
+SELECT p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at,
+  COALESCE(p.site,'')::text AS site,p.visitor,COALESCE(p.conversation_id::text,'')::text AS conversation_id,
+  (CASE WHEN p.visitor THEN w.visitor_messages ELSE 0 END)::integer AS visitor_messages
  FROM agent_page_sessions p JOIN platform_tenants t ON t.id=p.tenant_id AND t.account_id=p.account_id
+  LEFT JOIN agent_widgets w ON w.account_id=p.account_id AND p.site=ANY(w.sites)
+   AND (NOT p.visitor OR (w.visitor_messages>0 AND w.visitor_tenant_id=p.tenant_id))
  WHERE p.session_sha256=$1::text AND p.expires_at>now() AND t.status='active'
+ AND (p.site IS NULL OR w.account_id IS NOT NULL)
 `
 
 type GetPageSessionRow struct {
-	ID         string
-	AccountID  string
-	TenantID   string
-	TenantName string
-	SellerName string
-	Scopes     []string
-	ExpiresAt  pgtype.Timestamptz
+	ID              string
+	AccountID       string
+	TenantID        string
+	TenantName      string
+	SellerName      string
+	Scopes          []string
+	ExpiresAt       pgtype.Timestamptz
+	Site            string
+	Visitor         bool
+	ConversationID  string
+	VisitorMessages int32
 }
 
+// A widget session ends with its site's place on the list, and a visitor's
+// also when the seller stops visitors or moves them to another plan.
 func (q *Queries) GetPageSession(ctx context.Context, db DBTX, sessionSha256 string) (GetPageSessionRow, error) {
 	row := db.QueryRow(ctx, getPageSession, sessionSha256)
 	var i GetPageSessionRow
@@ -19844,6 +19932,10 @@ func (q *Queries) GetPageSession(ctx context.Context, db DBTX, sessionSha256 str
 		&i.SellerName,
 		&i.Scopes,
 		&i.ExpiresAt,
+		&i.Site,
+		&i.Visitor,
+		&i.ConversationID,
+		&i.VisitorMessages,
 	)
 	return i, err
 }
@@ -21702,6 +21794,22 @@ type HastenStatementInvoiceSyncParams struct {
 // wait_seconds, so paying it lets the grantee back in soon.
 func (q *Queries) HastenStatementInvoiceSync(ctx context.Context, db DBTX, arg HastenStatementInvoiceSyncParams) error {
 	_, err := db.Exec(ctx, hastenStatementInvoiceSync, arg.WaitSeconds, arg.ExportID)
+	return err
+}
+
+const holdAgentVisitors = `-- name: HoldAgentVisitors :exec
+INSERT INTO agent_customer_standing (tenant_id,account_id,state) VALUES ($1::text::uuid,$2::text::uuid,'held')
+ ON CONFLICT (tenant_id) DO NOTHING
+`
+
+type HoldAgentVisitorsParams struct {
+	TenantID  string
+	AccountID string
+}
+
+// The visitors' tenant gets free runs only, like a customer the seller holds.
+func (q *Queries) HoldAgentVisitors(ctx context.Context, db DBTX, arg HoldAgentVisitorsParams) error {
+	_, err := db.Exec(ctx, holdAgentVisitors, arg.TenantID, arg.AccountID)
 	return err
 }
 
@@ -25248,9 +25356,9 @@ func (q *Queries) InsertPageLink(ctx context.Context, db DBTX, arg InsertPageLin
 }
 
 const insertPageSession = `-- name: InsertPageSession :exec
-INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,expires_at)
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,site,expires_at)
  VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text[],
-  $5::text,now()+make_interval(secs=>$6::integer))
+  $5::text,$6::text,now()+make_interval(secs=>$7::integer))
 `
 
 type InsertPageSessionParams struct {
@@ -25259,6 +25367,7 @@ type InsertPageSessionParams struct {
 	SellerName    string
 	Scopes        []string
 	SessionSha256 string
+	Site          pgtype.Text
 	TtlSec        int32
 }
 
@@ -25269,6 +25378,7 @@ func (q *Queries) InsertPageSession(ctx context.Context, db DBTX, arg InsertPage
 		arg.SellerName,
 		arg.Scopes,
 		arg.SessionSha256,
+		arg.Site,
 		arg.TtlSec,
 	)
 	return err
@@ -27060,6 +27170,34 @@ func (q *Queries) InsertTenantWebhookDeliveries(ctx context.Context, db DBTX, ar
 		arg.TenantID,
 	)
 	return err
+}
+
+const insertVisitorSession = `-- name: InsertVisitorSession :execrows
+INSERT INTO agent_page_sessions (account_id,tenant_id,seller_name,scopes,session_sha256,site,visitor,expires_at)
+ SELECT w.account_id,w.visitor_tenant_id,'',$1::text[],$2::text,$3::text,true,now()+make_interval(secs=>$4::integer)
+ FROM agent_widgets w WHERE w.account_id=$5::text::uuid AND w.visitor_messages>0 AND $3::text=ANY(w.sites)
+`
+
+type InsertVisitorSessionParams struct {
+	Scopes        []string
+	SessionSha256 string
+	Site          string
+	TtlSec        int32
+	AccountID     string
+}
+
+func (q *Queries) InsertVisitorSession(ctx context.Context, db DBTX, arg InsertVisitorSessionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertVisitorSession,
+		arg.Scopes,
+		arg.SessionSha256,
+		arg.Site,
+		arg.TtlSec,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const isCrossAccountHandoff = `-- name: IsCrossAccountHandoff :one
@@ -35150,6 +35288,47 @@ func (q *Queries) ListUploadingSandboxNamedVolumeVersions(ctx context.Context, d
 	return items, nil
 }
 
+const listVisitorAgents = `-- name: ListVisitorAgents :many
+SELECT a.name AS agent_name, coalesce(r.agent_version, 0)::integer AS agent_version
+ FROM platform_tenant_plan_agents p JOIN agents a ON a.id=p.agent_id JOIN agent_offers o ON o.agent_id=a.id
+  JOIN agent_offer_revisions r ON r.agent_id=o.agent_id AND r.revision=o.latest_revision
+ WHERE p.account_id=$1::text::uuid AND p.plan_id=$2::text::uuid
+  AND a.state='active' AND o.state='active' AND r.customer_start AND r.chat AND r.files<>'required' AND r.model_key<>'customer'
+  AND coalesce(r.connections::jsonb, '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb) AND coalesce(r.input_schema::jsonb->'required', '[]'::jsonb) IN ('[]'::jsonb,'null'::jsonb)
+ ORDER BY a.name
+`
+
+type ListVisitorAgentsParams struct {
+	AccountID string
+	PlanID    string
+}
+
+type ListVisitorAgentsRow struct {
+	AgentName    string
+	AgentVersion int32
+}
+
+// The plan's agents that talk and need nothing from a customer.
+func (q *Queries) ListVisitorAgents(ctx context.Context, db DBTX, arg ListVisitorAgentsParams) ([]ListVisitorAgentsRow, error) {
+	rows, err := db.Query(ctx, listVisitorAgents, arg.AccountID, arg.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVisitorAgentsRow{}
+	for rows.Next() {
+		var i ListVisitorAgentsRow
+		if err := rows.Scan(&i.AgentName, &i.AgentVersion); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingAgentCallerCalls = `-- name: ListWaitingAgentCallerCalls :many
 SELECT c.id::text AS id, c.run_id::text AS run_id, r.agent_id::text AS agent_id, coalesce(r.tenant_id::text, '')::text AS tenant_id,
   c.tool, c.arguments, c.tainted, c.created_at, c.expires_at,
@@ -38131,53 +38310,38 @@ func (q *Queries) OpenAgentMissionTeams(ctx context.Context, db DBTX, arg OpenAg
 	return items, nil
 }
 
-const openPageLink = `-- name: OpenPageLink :one
-UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=$1::text,
-  expires_at=now()+make_interval(secs=>$2::integer)
+const openPageLink = `-- name: OpenPageLink :execrows
+UPDATE agent_page_sessions p SET link_sha256=NULL, session_sha256=$1::text, site=$2::text,
+  expires_at=now()+make_interval(secs=>$3::integer)
  FROM platform_tenants t
- WHERE p.link_sha256=$3::text AND p.expires_at>now()
- AND ($4::text IS NULL OR p.account_id=$4::text::uuid)
+ WHERE p.link_sha256=$4::text AND p.expires_at>now()
+ AND ($5::text IS NULL OR p.account_id=$5::text::uuid)
  AND t.id=p.tenant_id AND t.account_id=p.account_id AND t.status='active'
- RETURNING p.id::text AS id,p.account_id::text AS account_id,p.tenant_id::text AS tenant_id,t.name AS tenant_name,p.seller_name,p.scopes,p.expires_at
 `
 
 type OpenPageLinkParams struct {
 	SessionSha256 string
+	Site          pgtype.Text
 	TtlSec        int32
 	LinkSha256    string
 	AccountID     pgtype.Text
 }
 
-type OpenPageLinkRow struct {
-	ID         string
-	AccountID  string
-	TenantID   string
-	TenantName string
-	SellerName string
-	Scopes     []string
-	ExpiresAt  pgtype.Timestamptz
-}
-
 // The link becomes the session in one statement, so it works once. With an
-// account, only its own links open; another's stays as it was.
-func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkParams) (OpenPageLinkRow, error) {
-	row := db.QueryRow(ctx, openPageLink,
+// account, only its own links open; another's stays as it was. With a site, the
+// session is one of the widget on it.
+func (q *Queries) OpenPageLink(ctx context.Context, db DBTX, arg OpenPageLinkParams) (int64, error) {
+	result, err := db.Exec(ctx, openPageLink,
 		arg.SessionSha256,
+		arg.Site,
 		arg.TtlSec,
 		arg.LinkSha256,
 		arg.AccountID,
 	)
-	var i OpenPageLinkRow
-	err := row.Scan(
-		&i.ID,
-		&i.AccountID,
-		&i.TenantID,
-		&i.TenantName,
-		&i.SellerName,
-		&i.Scopes,
-		&i.ExpiresAt,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const openPromptFix = `-- name: OpenPromptFix :exec
@@ -39326,6 +39490,36 @@ func (q *Queries) PutAgentRunScore(ctx context.Context, db DBTX, arg PutAgentRun
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const putAgentWidget = `-- name: PutAgentWidget :exec
+INSERT INTO agent_widgets (account_id,widget_key,sites,visitor_messages,visitor_messages_per_day,visitor_tenant_id)
+ VALUES ($1::text::uuid,$2::text,$3::text[],$4::integer,
+  $5::integer,$6::text::uuid)
+ ON CONFLICT (account_id) DO UPDATE SET sites=EXCLUDED.sites,visitor_messages=EXCLUDED.visitor_messages,visitor_messages_per_day=EXCLUDED.visitor_messages_per_day,
+  visitor_tenant_id=COALESCE(EXCLUDED.visitor_tenant_id,agent_widgets.visitor_tenant_id),updated_at=now()
+`
+
+type PutAgentWidgetParams struct {
+	AccountID             string
+	WidgetKey             string
+	Sites                 []string
+	VisitorMessages       int32
+	VisitorMessagesPerDay int32
+	VisitorTenantID       pgtype.Text
+}
+
+// The key stays when the settings change.
+func (q *Queries) PutAgentWidget(ctx context.Context, db DBTX, arg PutAgentWidgetParams) error {
+	_, err := db.Exec(ctx, putAgentWidget,
+		arg.AccountID,
+		arg.WidgetKey,
+		arg.Sites,
+		arg.VisitorMessages,
+		arg.VisitorMessagesPerDay,
+		arg.VisitorTenantID,
+	)
+	return err
 }
 
 const putCustomerEmail = `-- name: PutCustomerEmail :exec
@@ -48547,6 +48741,29 @@ type SetSandboxToolVersionProgressParams struct {
 // Publish records the version's source checkpoint once both rows exist.
 func (q *Queries) SetSandboxToolVersionProgress(ctx context.Context, db DBTX, arg SetSandboxToolVersionProgressParams) (int64, error) {
 	result, err := db.Exec(ctx, setSandboxToolVersionProgress, arg.Progress, arg.VersionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setVisitorConversation = `-- name: SetVisitorConversation :execrows
+WITH given AS (
+ UPDATE agent_page_sessions SET conversation_id=$1::text::uuid
+  WHERE id=$2::text::uuid AND tenant_id=$3::text::uuid AND visitor AND conversation_id IS NULL
+ RETURNING conversation_id)
+UPDATE agent_conversations c SET visitor=true FROM given WHERE c.id=given.conversation_id
+`
+
+type SetVisitorConversationParams struct {
+	ConversationID string
+	SessionID      string
+	TenantID       string
+}
+
+// A visitor's session gets one conversation, once.
+func (q *Queries) SetVisitorConversation(ctx context.Context, db DBTX, arg SetVisitorConversationParams) (int64, error) {
+	result, err := db.Exec(ctx, setVisitorConversation, arg.ConversationID, arg.SessionID, arg.TenantID)
 	if err != nil {
 		return 0, err
 	}

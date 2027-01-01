@@ -41742,6 +41742,7 @@ CREATE TABLE public.agent_conversations (
     customer_files_id uuid,
     offer_revision integer,
     ai_budget_millicents bigint,
+    visitor boolean DEFAULT false NOT NULL,
     CONSTRAINT agent_conversations_ai_budget_check CHECK (((ai_budget_millicents >= 1) AND (ai_budget_millicents <= '1000000000000'::bigint))),
     CONSTRAINT agent_conversations_checkout_check CHECK (((checkout_repository IS NULL) = (checkout_commit IS NULL))),
     CONSTRAINT agent_conversations_checkout_commit_check CHECK ((checkout_commit ~ '^[0-9a-f]{40}$'::text)),
@@ -43792,11 +43793,15 @@ CREATE TABLE public.agent_page_sessions (
     session_sha256 text,
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    site text,
+    visitor boolean DEFAULT false NOT NULL,
+    conversation_id uuid,
     CONSTRAINT agent_page_sessions_link_or_session CHECK (((link_sha256 IS NULL) <> (session_sha256 IS NULL))),
     CONSTRAINT agent_page_sessions_link_sha256_check CHECK ((link_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_page_sessions_scopes_v2_chk CHECK (((scopes <@ ARRAY['platform_tenant:agents:read'::text, 'platform_tenant:agents:run'::text, 'platform_tenant:agents:approve'::text, 'platform_tenant:agents:keys'::text, 'platform_tenant:agents:connect'::text]) AND ('platform_tenant:agents:read'::text = ANY (scopes)))),
     CONSTRAINT agent_page_sessions_seller_name_check CHECK ((char_length(seller_name) <= 100)),
-    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text))
+    CONSTRAINT agent_page_sessions_session_sha256_check CHECK ((session_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_page_sessions_widget_check CHECK ((((site IS NULL) OR ((octet_length(site) <= 300) AND (session_sha256 IS NOT NULL))) AND ((NOT visitor) OR (site IS NOT NULL)) AND ((conversation_id IS NULL) OR visitor)))
 );
 
 
@@ -45811,6 +45816,26 @@ CREATE TABLE public.agent_webhook_receipts (
     delivered_at timestamp with time zone,
     CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 6144))),
     CONSTRAINT agent_webhook_receipts_event_id_check CHECK (((char_length(event_id) >= 1) AND (char_length(event_id) <= 128)))
+);
+
+
+--
+-- Name: agent_widgets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_widgets (
+    account_id uuid NOT NULL,
+    widget_key text NOT NULL,
+    sites text[] NOT NULL,
+    visitor_messages integer DEFAULT 0 NOT NULL,
+    visitor_messages_per_day integer NOT NULL,
+    visitor_tenant_id uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_widgets_sites_check CHECK (((cardinality(sites) <= 10) AND (array_position(sites, NULL::text) IS NULL))),
+    CONSTRAINT agent_widgets_visitor_messages_check CHECK (((visitor_messages >= 0) AND (visitor_messages <= 3))),
+    CONSTRAINT agent_widgets_visitor_messages_per_day_check CHECK (((visitor_messages_per_day >= 1) AND (visitor_messages_per_day <= 1000))),
+    CONSTRAINT agent_widgets_visitors_check CHECK (((visitor_messages = 0) OR (visitor_tenant_id IS NOT NULL))),
+    CONSTRAINT agent_widgets_widget_key_check CHECK ((widget_key ~ '^wgt_[a-z0-9]{24}$'::text))
 );
 
 
@@ -91138,6 +91163,30 @@ ALTER TABLE public.agent_versions
 
 ALTER TABLE ONLY public.agent_webhook_receipts
     ADD CONSTRAINT agent_webhook_receipts_pkey PRIMARY KEY (webhook_id, event_id);
+
+
+--
+-- Name: agent_widgets agent_widgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_widgets agent_widgets_visitor_tenant_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_visitor_tenant_id_key UNIQUE (visitor_tenant_id);
+
+
+--
+-- Name: agent_widgets agent_widgets_widget_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_widget_key_key UNIQUE (widget_key);
 
 
 --
@@ -140571,6 +140620,22 @@ ALTER TABLE ONLY public.agent_webhook_receipts
 
 ALTER TABLE ONLY public.agent_webhook_receipts
     ADD CONSTRAINT agent_webhook_receipts_webhook_id_fkey FOREIGN KEY (webhook_id) REFERENCES public.agent_event_webhooks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_widgets agent_widgets_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_widgets agent_widgets_visitor_tenant_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_widgets
+    ADD CONSTRAINT agent_widgets_visitor_tenant_fkey FOREIGN KEY (account_id, visitor_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
 
 
 --

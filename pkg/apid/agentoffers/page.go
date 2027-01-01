@@ -44,12 +44,12 @@ const (
 	// host and without Secure.
 	pageCookie     = "__Host-gregale_agents"
 	pageCSRFHeader = "X-Gregale-CSRF"
-	pageCSP        = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; " +
+	pageCSP        = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors %s; " +
 		"base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
 	pageLimiterCap = 10_000
 )
 
-//go:embed page.html page.js page.css
+//go:embed page.html page.js page.css widget.js
 var pageFiles embed.FS
 
 // pageRoute is a customer route the page may call, under pageSelfPath.
@@ -114,6 +114,12 @@ type pages struct {
 	// reads counts views of public pages, signups asks for emails, both per
 	// client address.
 	reads, signups pageLimiter
+	// visits and visitorMessages count what people who have not signed in do
+	// on the widget, per client address.
+	visits, visitorMessages pageLimiter
+	widgetOnce              sync.Once
+	widgetCalls             *http.ServeMux
+	visitorCalls            *http.ServeMux
 	// connects counts sign-ins at providers per tenant.
 	connects pageLimiter
 	// uploads counts uploads per tenant.
@@ -289,14 +295,22 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	secret := pageSecret()
+	to := opening{secret: pageSecret(), owner: owner}
 	if body.Signup != "" {
-		s.openSignup(w, r, store, body.Signup, secret, owner)
+		s.openSignup(w, r, store, body.Signup, to)
 		return
 	}
+	s.openLink(w, r, store, body.Link, to)
+}
+
+// opening is the session a link becomes: its new secret, the only account
+// whose link will do, and the site of the widget that opens it, if one does.
+type opening struct{ secret, owner, site string }
+
+func (s *Service) openLink(w http.ResponseWriter, r *http.Request, store Store, link string, to opening) {
 	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
-	if validPageSecret(body.Link) {
-		session, err = store.OpenPageLink(r.Context(), body.Link, secret, owner, api.AgentCustomerSessionTTLSec*time.Second)
+	if validPageSecret(link) {
+		session, err = store.OpenPageLink(r.Context(), link, to.secret, to.owner, to.site, api.AgentCustomerSessionTTLSec*time.Second)
 	}
 	if errors.Is(err, agentstore.ErrPageSession) {
 		pageEnded(w, "this link was already used, has expired, or belongs to another page; open it as you got it, or ask for a new one")
@@ -306,15 +320,21 @@ func (s *Service) OpenPage(w http.ResponseWriter, r *http.Request) {
 		s.pageFailed(w, "agent_page.open", err)
 		return
 	}
-	s.startPage(w, r, session, secret)
+	s.startPage(w, r, session, to.secret)
 }
 
-// startPage gives the browser its session.
+// startPage gives the browser its session: a cookie, or for the widget its
+// secret.
 func (s *Service) startPage(w http.ResponseWriter, r *http.Request, session agentstore.PageSession, secret string) {
 	s.Host.Audit(r.Context(), "agent_page.opened", session.AccountID, map[string]any{"tenant_id": session.TenantID, "session_id": session.ID,
-		"scopes": session.Scopes, "by": "tenant"})
-	setPageCookie(w, secret, api.AgentCustomerSessionTTLSec)
-	httpkit.WriteJSON(w, http.StatusCreated, s.pageSessionJSON(r.Context(), session, secret))
+		"scopes": session.Scopes, "by": "tenant", "site": session.Site})
+	out := s.pageSessionJSON(r.Context(), session, secret)
+	if session.Site != "" {
+		out.Token = secret
+	} else {
+		setPageCookie(w, secret, api.AgentCustomerSessionTTLSec)
+	}
+	httpkit.WriteJSON(w, http.StatusCreated, out)
 }
 
 func (s *Service) pageFailed(w http.ResponseWriter, operation string, err error) {
@@ -327,6 +347,10 @@ func setPageCookie(w http.ResponseWriter, value string, maxAge int) {
 
 func (s *Service) pageSessionJSON(ctx context.Context, p agentstore.PageSession, secret string) api.AgentPageSession {
 	look := s.look(ctx, p.AccountID)
+	if p.Visitor {
+		return api.AgentPageSession{SellerName: look.SellerName, AccentColor: look.AccentColor, HasLogo: look.HasLogo, Scopes: p.Scopes, ExpiresAt: p.ExpiresAt,
+			Visitor: true, ConversationID: p.ConversationID, VisitorMessages: p.VisitorMessages}
+	}
 	standing, public, slug := s.standing(ctx, p, look)
 	return api.AgentPageSession{Standing: standing, Public: public, Seller: slug, SellerName: cmp.Or(p.SellerName, look.SellerName), AccentColor: look.AccentColor, HomeURL: look.HomeURL, HasLogo: look.HasLogo,
 		CustomerName: p.TenantName, Scopes: p.Scopes, CSRFToken: pageCSRF(secret), ExpiresAt: p.ExpiresAt}
@@ -339,10 +363,9 @@ func (s *Service) pageSession(w http.ResponseWriter, r *http.Request) (agentstor
 	if !ok {
 		return agentstore.PageSession{}, "", false
 	}
-	const ended = "your session has ended; ask for a new link where you got the last one"
 	cookie, err := r.Cookie(pageCookie)
 	if err != nil || !validPageSecret(cookie.Value) {
-		pageEnded(w, ended)
+		pageEnded(w, pageOver)
 		return agentstore.PageSession{}, "", false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead &&
@@ -350,24 +373,38 @@ func (s *Service) pageSession(w http.ResponseWriter, r *http.Request) (agentstor
 		pageForgery(w)
 		return agentstore.PageSession{}, "", false
 	}
+	session, ok := s.readSession(w, r, store, cookie.Value, false)
+	return session, cookie.Value, ok
+}
+
+const pageOver = "your session has ended; ask for a new link where you got the last one"
+
+// readSession finds the session of a secret. One of the widget opens nothing
+// on the full page, nor the other way around. On false it has written the
+// problem.
+func (s *Service) readSession(w http.ResponseWriter, r *http.Request, store Store, secret string, widget bool) (agentstore.PageSession, bool) {
 	owner, ok := s.hostOwner(w, r)
 	if !ok {
-		return agentstore.PageSession{}, "", false
+		return agentstore.PageSession{}, false
 	}
-	session, err := store.PageSession(r.Context(), cookie.Value)
-	if err == nil && owner != "" && owner != session.AccountID {
+	session, err := agentstore.PageSession{}, agentstore.ErrPageSession
+	if validPageSecret(secret) {
+		session, err = store.PageSession(r.Context(), secret)
+	}
+	if err == nil && (owner != "" && owner != session.AccountID || widget != (session.Site != "")) {
 		err = agentstore.ErrPageSession
 	}
 	if errors.Is(err, agentstore.ErrPageSession) {
-		setPageCookie(w, "", -1)
-		pageEnded(w, ended)
-		return session, "", false
+		if !widget {
+			setPageCookie(w, "", -1)
+		}
+		pageEnded(w, pageOver)
+		return session, false
 	}
 	if err != nil {
 		s.pageFailed(w, "agent_page.session", err)
-		return session, "", false
 	}
-	return session, cookie.Value, true
+	return session, err == nil
 }
 
 // GetPageSession handles GET /v1/customer-agents/session.
@@ -396,8 +433,13 @@ func (s *Service) ClosePage(w http.ResponseWriter, r *http.Request) {
 // like a tenant token's, so what guards a token guards the page. Each session
 // has its own request budget: an open page must not use up the seller's.
 func (s *Service) WithPageSession(next func(http.ResponseWriter, *http.Request, state.Account)) http.HandlerFunc {
+	return s.withSession(s.pageSession, next)
+}
+
+func (s *Service) withSession(read func(http.ResponseWriter, *http.Request) (agentstore.PageSession, string, bool),
+	next func(http.ResponseWriter, *http.Request, state.Account)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		session, _, ok := s.pageSession(w, r)
+		session, _, ok := read(w, r)
 		if !ok {
 			return
 		}
@@ -415,7 +457,8 @@ func (s *Service) WithPageSession(next func(http.ResponseWriter, *http.Request, 
 			return
 		}
 		key := &state.APIKey{ID: session.ID, AccountID: acct.ID, PlatformTenantID: session.TenantID, Scopes: session.Scopes, Status: string(state.APIKeyStatusActive)}
-		next(w, r.WithContext(authmw.WithPrincipal(r.Context(), acct, key, nil)), acct)
+		ctx := context.WithValue(r.Context(), sessionKey{}, session)
+		next(w, r.WithContext(authmw.WithPrincipal(ctx, acct, key, nil)), acct)
 	}
 }
 
@@ -423,20 +466,30 @@ func (s *Service) WithPageSession(next func(http.ResponseWriter, *http.Request, 
 // WithPageSession.
 func (s *Service) PageCall(w http.ResponseWriter, r *http.Request, _ state.Account) {
 	s.pages.once.Do(func() {
-		s.pages.calls = http.NewServeMux()
-		for _, route := range pageRoutes {
-			s.pages.calls.HandleFunc(route.method+" "+pageSelfPath+route.path, func(w http.ResponseWriter, r *http.Request) {
-				p, ok := httpkit.PrincipalFrom(r)
-				if !ok || p.Key == nil || !slices.Contains(p.Key.Scopes, route.scope) {
-					api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Not allowed", "the link you opened does not allow this"))
-					return
-				}
-				route.serve(s, w, r, p.Acct)
-			})
-		}
-		s.pages.calls.HandleFunc(pageSelfPath+"/", func(w http.ResponseWriter, _ *http.Request) { httpkit.NoSuchRoute(w) })
+		s.pages.calls = s.pageMux(pageSelfPath, nil)
 	})
 	s.pages.calls.ServeHTTP(w, r)
+}
+
+// pageMux serves the customer's routes under base; only names the ones to
+// serve, nil serves all.
+func (s *Service) pageMux(base string, only []string) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, route := range pageRoutes {
+		if only != nil && !slices.Contains(only, route.method+" "+route.path) {
+			continue
+		}
+		mux.HandleFunc(route.method+" "+base+route.path, func(w http.ResponseWriter, r *http.Request) {
+			p, ok := httpkit.PrincipalFrom(r)
+			if !ok || p.Key == nil || !slices.Contains(p.Key.Scopes, route.scope) {
+				api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Not allowed", "the link you opened does not allow this"))
+				return
+			}
+			route.serve(s, w, r, p.Acct)
+		})
+	}
+	mux.HandleFunc(base+"/", func(w http.ResponseWriter, _ *http.Request) { httpkit.NoSuchRoute(w) })
+	return mux
 }
 
 // Page serves the hosted page.
@@ -460,13 +513,18 @@ func servePageFile(w http.ResponseWriter, name, contentType string) {
 		http.Error(w, "Page unavailable", http.StatusInternalServerError)
 		return
 	}
+	pageHeaders(w, contentType, "'none'")
+	w.Header().Set("X-Frame-Options", "DENY")
+	_, _ = w.Write(content)
+}
+
+// pageHeaders sets a file's policy. framedBy lists who may show it in a frame.
+func pageHeaders(w http.ResponseWriter, contentType, framedBy string) {
 	h := w.Header()
 	h.Set("Content-Type", contentType)
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	h.Set("Content-Security-Policy", pageCSP)
-	_, _ = w.Write(content)
+	h.Set("Content-Security-Policy", fmt.Sprintf(pageCSP, framedBy))
 }
