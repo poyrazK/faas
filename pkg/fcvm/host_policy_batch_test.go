@@ -191,3 +191,64 @@ func TestHostRenderBatchKeepsForce(t *testing.T) {
 		t.Fatalf("loads forced = %v, want the second forced", forced)
 	}
 }
+
+// A failure would reach every caller of a shared load, so it is tried again;
+// a caller alone in its load gets its own failure, as before.
+func TestHostRenderRetriesSharedLoad(t *testing.T) {
+	broken := errors.New("nft failed")
+	for _, tc := range []struct {
+		name             string
+		callers, failing int
+		wantLoads        int
+		wantErr          error
+	}{
+		{"one failure is hidden from all", 5, 1, 2, nil},
+		{"a lasting failure reaches all", 5, 9, 2, broken},
+		{"a caller alone is not retried", 1, 1, 1, broken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b hostRenderBatches
+			began, release := make(chan struct{}), make(chan struct{})
+			go func() {
+				_ = b.run(context.Background(), false, func(context.Context, bool) error {
+					close(began)
+					<-release
+					return nil
+				})
+			}()
+			<-began
+			loads := 0
+			load := func(context.Context, bool) error {
+				loads++
+				if loads <= tc.failing {
+					return broken
+				}
+				return nil
+			}
+			errs := make(chan error, tc.callers)
+			for range tc.callers {
+				go func() { errs <- b.run(context.Background(), true, load) }()
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+				b.mu.Lock()
+				joined := b.next != nil && b.next.callers == tc.callers
+				b.mu.Unlock()
+				if joined {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("callers did not share a load")
+				}
+			}
+			close(release)
+			for range tc.callers {
+				if err := <-errs; !errors.Is(err, tc.wantErr) {
+					t.Errorf("err = %v, want %v", err, tc.wantErr)
+				}
+			}
+			if loads != tc.wantLoads {
+				t.Errorf("%d loads, want %d", loads, tc.wantLoads)
+			}
+		})
+	}
+}

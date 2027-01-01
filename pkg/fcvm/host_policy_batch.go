@@ -3,6 +3,7 @@ package fcvm
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -12,14 +13,16 @@ import (
 // together waited up to 1.2 s for the last one's rules (production-us,
 // 2026-12-30). Updates that arrive while a load runs now share the next one.
 
-// hostRenderTimeout bounds one shared load, which outlives any one caller.
+// hostRenderTimeout bounds one try of a shared load, which outlives any one caller.
 const hostRenderTimeout = 30 * time.Second
 
 type hostRenderBatch struct {
 	force bool
-	load  func(ctx context.Context, force bool) error
-	done  chan struct{}
-	err   error
+	// callers is final once the batch has left hostRenderBatches.next.
+	callers int
+	load    func(ctx context.Context, force bool) error
+	done    chan struct{}
+	err     error
 }
 
 // hostRenderBatches runs one load at a time and gathers the callers that
@@ -42,6 +45,7 @@ func (b *hostRenderBatches) run(ctx context.Context, force bool, load func(ctx c
 		b.next = batch
 	}
 	batch.force = batch.force || force
+	batch.callers++
 	if !b.running {
 		b.running = true
 		// The loads outlive this caller: others may wait for them.
@@ -71,9 +75,20 @@ func (b *hostRenderBatches) drain(ctx context.Context) {
 	}
 }
 
+// run loads the ruleset for every caller of the batch. A failure would reach
+// all of them, where each used to load for itself and only one failed, so a
+// shared load is tried a second time.
 func (b *hostRenderBatch) run(ctx context.Context) {
 	defer close(b.done)
+	b.err = b.loadOnce(ctx)
+	if b.err != nil && b.callers > 1 {
+		slog.Default().Warn("fcvm: shared host ruleset load failed; trying again", "updates", b.callers, "err", b.err)
+		b.err = b.loadOnce(ctx)
+	}
+}
+
+func (b *hostRenderBatch) loadOnce(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, hostRenderTimeout)
 	defer cancel()
-	b.err = b.load(ctx, b.force)
+	return b.load(ctx, b.force)
 }
