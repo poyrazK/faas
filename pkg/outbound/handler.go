@@ -241,8 +241,10 @@ func NewHandler(resolver Resolver, backend Backend, client *http.Client) (*Handl
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w, ended := h.watchAgentRunCall(w, r)
-	defer ended()
+	if call := h.watchAgentRunCall(w, r); call != nil {
+		w = call
+		defer h.recordAgentRunCall(r.Context(), call)
+	}
 	if principal, ok := relayPrincipalFromContext(r.Context()); ok && principal.rehearsalRunID != "" {
 		if h.SimulationHandler == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "rehearsal_simulation_unavailable", "Rehearsal simulation unavailable", "")

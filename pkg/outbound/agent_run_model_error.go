@@ -85,25 +85,29 @@ func noteRunProblem(w http.ResponseWriter, status int, code, title string) {
 	}
 }
 
-// watchAgentRunCall returns the writer to answer an agent run's call with, and
-// the func that records how it ended.
-func (h *Handler) watchAgentRunCall(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, func()) {
-	run, ok := relayAgentRunFromContext(r.Context())
-	ledger, kept := h.AgentRunSpend.(AgentRunModelErrors)
-	if !ok || !kept || agentRunCallOf(w) != nil {
-		return w, func() {}
+// watchAgentRunCall returns the writer to answer an agent run's call with; nil
+// when no agent run made the call, or the outermost writer watches it already.
+func (h *Handler) watchAgentRunCall(w http.ResponseWriter, r *http.Request) *agentRunCallWriter {
+	_, ok := relayAgentRunFromContext(r.Context())
+	if _, kept := h.AgentRunSpend.(AgentRunModelErrors); !ok || !kept || agentRunCallOf(w) != nil {
+		return nil
 	}
-	call := &agentRunCallWriter{ResponseWriter: w}
-	return call, func() {
-		outcome, message := call.failure()
-		if outcome == "" {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), agentRunModelErrorTimeout)
-		defer cancel()
-		if err := ledger.NoteAgentRunModelError(ctx, run, outcome, message); err != nil && h.Log != nil {
-			h.Log.Warn("outbound: a run's failed model call was not recorded", "run_id", run.RunID, "err", err)
-		}
+	return &agentRunCallWriter{ResponseWriter: w}
+}
+
+// recordAgentRunCall keeps how a watched call failed.
+func (h *Handler) recordAgentRunCall(ctx context.Context, call *agentRunCallWriter) {
+	run, _ := relayAgentRunFromContext(ctx)
+	ledger, kept := h.AgentRunSpend.(AgentRunModelErrors)
+	outcome, message := call.failure()
+	if outcome == "" || !kept {
+		return
+	}
+	// The run may have given up on the call already.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentRunModelErrorTimeout)
+	defer cancel()
+	if err := ledger.NoteAgentRunModelError(ctx, run, outcome, message); err != nil && h.Log != nil {
+		h.Log.Warn("outbound: a run's failed model call was not recorded", "run_id", run.RunID, "err", err)
 	}
 }
 
