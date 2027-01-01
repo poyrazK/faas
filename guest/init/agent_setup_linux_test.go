@@ -27,7 +27,10 @@ func TestOverlayAgentSetup(t *testing.T) {
 		t.Skip("needs root to mount")
 	}
 	root := t.TempDir()
-	mustMount(t, "tmpfs", root, "tmpfs", 0)
+	if err := syscall.Mount("tmpfs", root, "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Unmount(root, syscall.MNT_DETACH) })
 	write := func(name, body string) {
 		t.Helper()
 		p := filepath.Join(root, name)

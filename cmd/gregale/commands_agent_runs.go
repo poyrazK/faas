@@ -132,7 +132,11 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 	}
 	row("Run", run.ID)
 	row("Agent", fmt.Sprintf("%s version %d", run.Agent, run.AgentVersion))
-	row("State", run.State)
+	state := run.State
+	if s := run.Setup; s != nil && s.State == api.AgentRunSetupPreparing {
+		state += ", preparing its setup"
+	}
+	row("State", state)
 	if run.Outcome != nil {
 		row("Outcome", strings.TrimSpace(run.Outcome.Code+" "+run.Outcome.Message))
 	}
@@ -160,7 +164,14 @@ func printAgentRun(w io.Writer, run api.AgentRun) {
 			row("Peak memory", fmt.Sprintf("%d MB", *u.PeakMemoryMB))
 		}
 	}
+	if s := run.Setup; s != nil && len(s.FilesNotKept) > 0 {
+		row("Setup", "did not keep its changes to "+strings.Join(s.FilesNotKept, ", "))
+	}
 	_ = tw.Flush()
+	if s := run.Setup; s != nil && s.LogTail != "" {
+		_, _ = fmt.Fprintln(w, "The end of its setup's output:")
+		_ = printTerminalSafeLines(w, "  ", strings.TrimSpace(s.LogTail))
+	}
 	printAgentRunFanout(w, run.Fanout)
 }
 

@@ -342,4 +342,10 @@ func agentFileGrants(t *testing.T, pool *pgxpool.Pool, store *secretpg.Store, ac
 	check("another node's context build", false)(store.NodeBuildsAgentContextOf(ctx, account, other.Name))
 	exec(`update agent_context_versions set build_lease_until = now() where id = $1`, version)
 	check("lapsed context build", false)(store.NodeBuildsAgentContextOf(ctx, account, node.Name))
+
+	exec(`insert into agent_setups (account_id, key, scope, spec, lease_owner, lease_expires_at) values ($1, $2, 'trusted', '{}', $3, now() + interval '1 minute')`, account, digest, node.Name)
+	check("leased setup build", true)(store.NodeBuildsAgentSetupOf(ctx, account, node.Name))
+	check("another node's setup build", false)(store.NodeBuildsAgentSetupOf(ctx, account, other.Name))
+	exec(`update agent_setups set lease_expires_at = now() where account_id = $1`, account)
+	check("lapsed setup build", false)(store.NodeBuildsAgentSetupOf(ctx, account, node.Name))
 }

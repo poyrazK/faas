@@ -104,6 +104,7 @@ func TestResolve(t *testing.T) {
 		agentrunproto.WorkspaceImageKey(acct, job):                            runInput,
 		agentrunproto.RewindImageKey(acct, job, 0):                            runInput,
 		agentcontext.ImageStorageKey(acct, "src", sum):                        {Class: storagegrant.ClassAgentContextImage, ID: acct},
+		agentrunproto.SetupImageKey(acct, sum):                                {Class: storagegrant.ClassAgentSetupImage, ID: acct},
 		agentcontext.ArchiveKey(acct, "acme/shop", "c0ffee"):                  {Class: storagegrant.ClassAgentContextArchive, ID: acct},
 		agents.SandboxSnapshotKey(acct, other):                                archive,
 		agents.SandboxSnapshotReservationKey(acct, other, job):                archive,

@@ -294,6 +294,13 @@ SELECT EXISTS (
        AND build_owner = sqlc.arg(node_name)::text AND build_lease_until > now()
 ) AS builds;
 
+-- name: NodeBuildsAgentSetupOf :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_setups
+     WHERE account_id = sqlc.arg(account_id)::uuid AND state = 'building'
+       AND lease_owner = sqlc.arg(node_name)::text AND lease_expires_at > now()
+) AS builds;
+
 -- name: InsertStorageGrantAudit :exec
 INSERT INTO storage_grant_audit (node_id, subject_class, subject_id, app_id, access, objects)
 VALUES (sqlc.arg(node_id)::uuid, sqlc.arg(subject_class)::text, sqlc.arg(subject_id)::uuid,

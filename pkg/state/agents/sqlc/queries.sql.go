@@ -18748,7 +18748,7 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   -- A team delivers its own result (ADR-20261229103500 §7).
-  v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+  v.setup, v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
     WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
@@ -18802,6 +18802,7 @@ type GetAgentRunClaimRow struct {
 	KeepWorkspace                bool
 	ConversationID               string
 	Checkpoints                  bool
+	Setup                        []byte
 	ResultSchema                 []byte
 	Deliveries                   []byte
 	RequestedAiBudgetMillicents  pgtype.Int8
@@ -18854,6 +18855,7 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 		&i.KeepWorkspace,
 		&i.ConversationID,
 		&i.Checkpoints,
+		&i.Setup,
 		&i.ResultSchema,
 		&i.Deliveries,
 		&i.RequestedAiBudgetMillicents,
@@ -19426,7 +19428,7 @@ func (q *Queries) GetAgentTraceSpanContent(ctx context.Context, db DBTX, arg Get
 
 const getAgentVersion = `-- name: GetAgentVersion :one
 SELECT version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring FROM agent_versions
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring,setup FROM agent_versions
  WHERE agent_id=$1::text::uuid AND account_id=$2::text::uuid AND version=$3::integer
 `
 
@@ -19460,6 +19462,7 @@ type GetAgentVersionRow struct {
 	Fanout                []byte
 	OutcomeChecks         []byte
 	Scoring               []byte
+	Setup                 []byte
 }
 
 func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVersionParams) (GetAgentVersionRow, error) {
@@ -19489,6 +19492,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 		&i.Fanout,
 		&i.OutcomeChecks,
 		&i.Scoring,
+		&i.Setup,
 	)
 	return i, err
 }
@@ -24832,15 +24836,15 @@ func (q *Queries) InsertAgentTraceSpans(ctx context.Context, db DBTX, arg Insert
 
 const insertAgentVersion = `-- name: InsertAgentVersion :one
 INSERT INTO agent_versions (agent_id,version,account_id,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,scoring,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,setup,memory,scoring,spec_digest,triggers,tests,result_schema,rollout,offer,fanout,outcome_checks)
  VALUES ($1::text::uuid,$2::integer,$3::text::uuid,
   $4::text,$5::text,$6::text[],$7::jsonb,
   $8::text,$9::integer,$10::integer,
   $11::jsonb,$12::bigint,$13::jsonb,
-  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,$21::jsonb,
-  $22::text,$23::jsonb,$24::jsonb,$25::jsonb,$26::jsonb,$27::json,$28::jsonb,$29::jsonb)
+  $14::boolean,$15::jsonb,$16::boolean,$17::boolean,$18::boolean,$19::integer,$20::jsonb,$21::jsonb,$22::jsonb,
+  $23::text,$24::jsonb,$25::jsonb,$26::jsonb,$27::jsonb,$28::json,$29::jsonb,$30::jsonb)
  RETURNING version,harness_preset,harness_image,harness_run,harness_models,prompt_template,ram_mb,timeout_sec,created_at,
-  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring
+  model_integrations,ai_budget_millicents,deliveries,pause_during_model_calls,capability_policy,record_content,keep_workspace,checkpoints,loop_limit,memory,result_schema,fanout,outcome_checks,scoring,setup
 `
 
 type InsertAgentVersionParams struct {
@@ -24863,6 +24867,7 @@ type InsertAgentVersionParams struct {
 	KeepWorkspace         bool
 	Checkpoints           bool
 	LoopLimit             pgtype.Int4
+	Setup                 []byte
 	Memory                []byte
 	Scoring               []byte
 	SpecDigest            pgtype.Text
@@ -24899,6 +24904,7 @@ type InsertAgentVersionRow struct {
 	Fanout                []byte
 	OutcomeChecks         []byte
 	Scoring               []byte
+	Setup                 []byte
 }
 
 func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAgentVersionParams) (InsertAgentVersionRow, error) {
@@ -24922,6 +24928,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		arg.KeepWorkspace,
 		arg.Checkpoints,
 		arg.LoopLimit,
+		arg.Setup,
 		arg.Memory,
 		arg.Scoring,
 		arg.SpecDigest,
@@ -24958,6 +24965,7 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.Fanout,
 		&i.OutcomeChecks,
 		&i.Scoring,
+		&i.Setup,
 	)
 	return i, err
 }
@@ -29838,7 +29846,9 @@ const listClaimableAgentRunAccounts = `-- name: ListClaimableAgentRunAccounts :m
 
 WITH heads AS (
  SELECT DISTINCT ON (r.account_id) r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at FROM agent_runs r
-  WHERE r.state='queued' AND NOT EXISTS (SELECT 1 FROM platform_tenants t
+  WHERE r.state='queued'
+   AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agent_run_setups u JOIN agent_setups p ON p.id=u.setup_id WHERE u.run_id=r.id AND p.state='building'))
+   AND NOT EXISTS (SELECT 1 FROM platform_tenants t
     WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND (NOT r.customer_started OR (SELECT count(*) FROM agent_runs l
           WHERE l.account_id=r.account_id AND l.customer_started AND l.state IN ('starting','running','verifying','delivering'))
@@ -29884,6 +29894,7 @@ type ListClaimableAgentRunAccountsParams struct {
 // concurrency (§7).
 // A restarted run that still waits for its machine to come back is left out
 // too (ADR-20261224110000).
+// So is a run whose setup is being built (ADR-20261231150500 §5).
 // The list locks nothing: ClaimRun takes the account's lock and reads its
 // oldest run again with ReadClaimableAgentRunHead.
 func (q *Queries) ListClaimableAgentRunAccounts(ctx context.Context, db DBTX, arg ListClaimableAgentRunAccountsParams) ([]string, error) {
@@ -39991,6 +40002,7 @@ SELECT h.id::text AS id, coalesce(h.ram_mb, 0)::integer AS ram_mb, coalesce(h.ha
  FROM (SELECT r.id, r.account_id, r.queued_at, r.updated_at, r.cancel_requested_at, r.ram_mb, v.harness_preset
    FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
   WHERE r.account_id=$1::text::uuid AND r.state='queued'
+   AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM agent_run_setups u JOIN agent_setups p ON p.id=u.setup_id WHERE u.run_id=r.id AND p.state='building'))
    AND NOT EXISTS (SELECT 1 FROM platform_tenants t WHERE t.id=r.tenant_id AND t.account_id=r.account_id AND t.status<>'active')
    AND ($2::boolean OR NOT r.customer_started)
     AND (r.attempt=1 OR r.cancel_requested_at IS NOT NULL

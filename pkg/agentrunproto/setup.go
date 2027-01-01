@@ -1,7 +1,15 @@
 package agentrunproto
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
 	"strings"
 )
 
@@ -42,4 +50,47 @@ func (r Request) ValidSetupKey(key, accountID string) bool {
 		return key == ""
 	}
 	return ValidSetupImageKey(key, accountID)
+}
+
+// InputFileSums returns the SHA-256 of each of the named files that an input
+// image's archive holds. It reads the archive within the checkout's limits,
+// and writes nothing.
+func InputFileSums(image io.Reader, c Checkout, names []string) (map[string]string, error) {
+	header := make([]byte, InputHeaderBytes)
+	if _, err := io.ReadFull(image, header); err != nil {
+		return nil, fmt.Errorf("agentrunproto: read input header: %w", err)
+	}
+	size, sum, ok, err := ReadInputHeader(bytes.NewReader(header))
+	if err != nil {
+		return nil, err
+	}
+	if !ok || size != c.Bytes || hex.EncodeToString(sum[:]) != c.SHA256 {
+		return nil, ErrInputDrive
+	}
+	gz, err := gzip.NewReader(io.LimitReader(image, size))
+	if err != nil {
+		return nil, fmt.Errorf("agentrunproto: checkout is not gzip: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+	out := map[string]string{}
+	tr := tar.NewReader(io.LimitReader(gz, c.MaxExtractedBytes+int64(c.MaxEntries)*1024))
+	for range c.MaxEntries {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("agentrunproto: read checkout: %w", err)
+		}
+		name, ok := checkoutPath(hdr.Name)
+		if !ok || hdr.Typeflag != tar.TypeReg || !slices.Contains(names, name) {
+			continue
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, tr); err != nil {
+			return nil, fmt.Errorf("agentrunproto: read %s: %w", name, err)
+		}
+		out[name] = hex.EncodeToString(h.Sum(nil))
+	}
+	return out, nil
 }

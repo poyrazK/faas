@@ -116,17 +116,42 @@ func (s *RealService) OpenAgentPullRequest(ctx context.Context, t githubdgrpc.Ag
 // AgentSourceBlobs implements githubdgrpc.AgentSourceService.
 func (s *RealService) AgentSourceBlobs(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, error) {
 	source, ok := s.AgentResults.(githubdgrpc.AgentSourceService)
-	if t.Commit == "" || len(paths) == 0 || len(paths) > api.AgentRepositoryChangesMaxFiles ||
-		slices.ContainsFunc(paths, func(p string) bool { return !fs.ValidPath(p) || p == "." }) {
-		return nil, status.Error(codes.InvalidArgument, "githubd: source objects need a commit and valid paths")
-	}
-	if err := s.authorizeAgentTarget(ctx, t); err != nil {
+	if err := s.authorizeAgentSource(ctx, t, paths, ok); err != nil {
 		return nil, err
 	}
-	if !ok {
-		return nil, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
-	}
 	return source.AgentSourceBlobs(ctx, t, paths)
+}
+
+// AgentSetupSource implements githubdgrpc.AgentSetupSourceService.
+func (s *RealService) AgentSetupSource(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, bool, error) {
+	source, ok := s.AgentResults.(githubdgrpc.AgentSetupSourceService)
+	if err := s.authorizeAgentSource(ctx, t, paths, ok); err != nil {
+		return nil, false, err
+	}
+	return source.AgentSetupSource(ctx, t, paths)
+}
+
+func (s *RealService) authorizeAgentSource(ctx context.Context, t githubdgrpc.AgentTarget, paths []string, configured bool) error {
+	if t.Commit == "" || len(paths) == 0 || len(paths) > api.AgentRepositoryChangesMaxFiles ||
+		slices.ContainsFunc(paths, func(p string) bool { return !fs.ValidPath(p) || p == "." }) {
+		return status.Error(codes.InvalidArgument, "githubd: source objects need a commit and valid paths")
+	}
+	if err := s.authorizeAgentTarget(ctx, t); err != nil {
+		return err
+	}
+	if !configured {
+		return status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
+	}
+	return nil
+}
+
+// AgentSetupSource forwards the optional RPC.
+func (s *RecoveryService) AgentSetupSource(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, bool, error) {
+	service, ok := s.Service.(githubdgrpc.AgentSetupSourceService)
+	if !ok {
+		return nil, false, status.Error(codes.Unimplemented, "githubd: agent sources are not configured")
+	}
+	return service.AgentSetupSource(ctx, t, paths)
 }
 
 // AgentSourceBlobs forwards the optional RPC.

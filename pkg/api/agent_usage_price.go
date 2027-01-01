@@ -52,6 +52,8 @@ var agentRunOutcomes = map[string]bool{
 	"checkout":                       true,
 	"context":                        true,
 	"setup":                          true, // its setup image could not be mounted (ADR-20261231150500)
+	"setup_interrupted":              true, // no builder finished its setup
+	"setup_unavailable":              true, // the setup it goes on from is gone, or this deployment builds none
 	"workspace":                      true,
 	"workspace_unavailable":          true,
 	"files_unavailable":              true, // of a conversation's message (ADR-20261224213000 amendment 6)
@@ -71,6 +73,10 @@ var agentRunOutcomes = map[string]bool{
 	"context_unavailable":       false,
 	"image_unavailable":         false,
 	"agent_image_unsupported":   false, // its own image cannot run the preset (ADR-20261231150500)
+	"setup_failed":              false, // its setup command ended with an error
+	"setup_lockfile_missing":    false,
+	"setup_too_large":           false,
+	"setup_secret_found":        false,
 	"invalid_run":               false,
 	"no_candidate_passed":       false, // every try of a fan-out failed (ADR-20261224162000)
 	"delivery_failed":           false,
@@ -122,7 +128,8 @@ func AgentRunJudgingOutcomes() []string {
 func AgentRunPromptOutcomes() []string {
 	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
 		switch code {
-		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported":
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported",
+			"setup_failed", "setup_lockfile_missing", "setup_too_large", "setup_secret_found":
 			return true
 		}
 		return false

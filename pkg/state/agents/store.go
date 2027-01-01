@@ -197,6 +197,9 @@ type VersionSpec struct {
 	// Fanout has each run try the task several times and keep the best
 	// result (ADR-20261224162000).
 	Fanout *api.AgentFanout `json:",omitempty"`
+	// Setup prepares the checkout of the version's runs
+	// (ADR-20261231150500); nil is none.
+	Setup *api.AgentSetup `json:",omitempty"`
 	// Memory has the version's runs remember (ADR-20261224201500); nil is
 	// off.
 	Memory *api.AgentMemory `json:",omitempty"`
@@ -601,6 +604,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode scoring: %w", err)
 		}
 	}
+	var setup []byte
+	if spec.Setup != nil {
+		if setup, err = json.Marshal(spec.Setup); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode setup: %w", err)
+		}
+	}
 	var rollout []byte
 	if spec.Rollout != nil {
 		if rollout, err = json.Marshal(spec.Rollout); err != nil {
@@ -624,7 +633,7 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Checkpoints: spec.Checkpoints, Memory: memory, Scoring: scoring, LoopLimit: optInt(spec.LoopLimit),
+		Checkpoints: spec.Checkpoints, Memory: memory, Scoring: scoring, LoopLimit: optInt(spec.LoopLimit), Setup: setup,
 		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout, OutcomeChecks: checks,
 	})
 	if err != nil {
@@ -1337,6 +1346,10 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode scoring: %w", err)
 		}
 	}
+	setup, err := setupFrom(row.Setup)
+	if err != nil {
+		return Version{}, err
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1344,10 +1357,21 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, Scoring: scoring, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, Scoring: scoring, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks, Setup: setup,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
+}
+
+func setupFrom(raw []byte) (*api.AgentSetup, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	setup := &api.AgentSetup{}
+	if err := json.Unmarshal(raw, setup); err != nil {
+		return nil, fmt.Errorf("decode setup: %w", err)
+	}
+	return setup, nil
 }
 
 func nilIfEmpty(m map[string]string) map[string]string {

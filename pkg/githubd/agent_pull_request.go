@@ -147,6 +147,10 @@ func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTar
 	if asked != "" {
 		return asked, nil
 	}
+	return g.defaultBranch(ctx)
+}
+
+func (g agentGitHub) defaultBranch(ctx context.Context) (string, error) {
 	var repo struct {
 		DefaultBranch string `json:"default_branch"`
 	}
@@ -162,21 +166,49 @@ func (g agentGitHub) pullRequestBase(ctx context.Context, t githubdgrpc.AgentTar
 // requireInBase refuses a commit that base does not hold: the pull request
 // would also bring the commits between them, which nobody was shown.
 func (g agentGitHub) requireInBase(ctx context.Context, commit, base string) error {
-	var compared struct {
-		MergeBase gitHubObject `json:"merge_base_commit"`
-	}
-	// The changed files, with their patches, are on the first page only.
-	err := g.call(ctx, http.MethodGet, "/compare/"+url.PathEscape(base)+"..."+commit+"?per_page=1&page=2", "comparing the commit with its base", nil, &compared)
+	in, err := g.inBranch(ctx, commit, base)
 	switch {
 	case refusedWith(err, http.StatusNotFound):
 		return status.Errorf(codes.FailedPrecondition, "githubd: the repository has no branch %s that shares history with commit %s", base, commit)
 	case err != nil:
 		return err
-	case !strings.EqualFold(compared.MergeBase.SHA, commit):
+	case !in:
 		return status.Errorf(codes.FailedPrecondition, "githubd: commit %s is not in the branch %s, so the pull request would also bring its other commits; "+
 			"merge that work first, or apply the change by hand", commit, base)
 	}
 	return nil
+}
+
+// inBranch reports whether the branch holds the commit.
+func (g agentGitHub) inBranch(ctx context.Context, commit, branch string) (bool, error) {
+	var compared struct {
+		MergeBase gitHubObject `json:"merge_base_commit"`
+	}
+	// The changed files, with their patches, are on the first page only.
+	err := g.call(ctx, http.MethodGet, "/compare/"+url.PathEscape(branch)+"..."+commit+"?per_page=1&page=2", "comparing the commit with its base", nil, &compared)
+	return err == nil && strings.EqualFold(compared.MergeBase.SHA, commit), err
+}
+
+// AgentSetupSource is AgentSourceBlobs, and compares the commit with the
+// repository's default branch.
+func (c *httpAgentResults) AgentSetupSource(ctx context.Context, t githubdgrpc.AgentTarget, paths []string) (map[string]string, bool, error) {
+	objects, err := c.AgentSourceBlobs(ctx, t, paths)
+	if err != nil {
+		return nil, false, err
+	}
+	g, err := c.open(ctx, t, "Contents read access")
+	if err != nil {
+		return nil, false, err
+	}
+	branch, err := g.defaultBranch(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	in, err := g.inBranch(ctx, t.Commit, branch)
+	if refusedWith(err, http.StatusNotFound) { // no history in common
+		return objects, false, nil
+	}
+	return objects, in, err
 }
 
 // AgentSourceBlobs lists only the directories the paths are in: a listing of

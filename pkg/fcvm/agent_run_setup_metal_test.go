@@ -50,7 +50,7 @@ echo patched > node_modules/left/index.js
 rm -r node_modules/right
 echo changed > README.md
 mkdir src && echo new > src/new.js
-echo ok > /output/result.txt`)
+echo ok > /work/output/result.txt`)
 	req.Checkout, req.Setup = &checkout, true
 	req.Changes = &agentrunproto.Changes{MaxFiles: 20, MaxBytes: 1 << 20}
 	first := r.run(t, "agent-setup-a", req, input, nil, nil)

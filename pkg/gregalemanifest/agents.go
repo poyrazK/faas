@@ -67,6 +67,9 @@ type AgentConfig struct {
 	// LoopLimit stops a run that made the same tool calls this many times in
 	// a row (ADR-20261222121500 amendment 5).
 	LoopLimit int `yaml:"loop_limit,omitempty"`
+	// Setup prepares the checkout before a run, such as with npm ci
+	// (ADR-20261231150500).
+	Setup *AgentSetupConfig `yaml:"setup,omitempty"`
 	// Checkpoints also keeps the run as it was before each model call, so a
 	// new run can start from any of them (ADR-20261224211500).
 	Checkpoints bool `yaml:"checkpoints,omitempty"`
@@ -236,6 +239,14 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	}
 	if err := a.validateModels(); err != nil {
 		return err
+	}
+	if a.Setup != nil {
+		if err := a.AgentSetup().Validate(); err != nil {
+			return err
+		}
+		if a.Harness.Build != "" {
+			return errors.New("setup cannot be used with harness.build yet; run the command in the Dockerfile, or remove one of them")
+		}
 	}
 	if err := a.validateDeliver(); err != nil {
 		return err

@@ -152,6 +152,7 @@ type Agentd struct {
 	// pullRequests is nil on a replica without githubd.
 	pullRequests PullRequests
 	contexts     RunContextStore
+	setups       *Setups
 	deliverer    *Deliverer
 	outputs      *OutputFiles
 	workspaces   *Workspaces
@@ -254,6 +255,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	go a.sweepSetups(ctx)
 	go a.settleVerified(ctx)
 	go a.advanceFanouts(ctx)
 	go a.watchCancels(ctx)
@@ -585,6 +587,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
+	setupKey, ok := a.wireSetup(ctx, claim, inputKey, &req)
+	if !ok {
+		return
+	}
 	a.wireRunResults(claim, repair, &req)
 	if err := req.Validate(); err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
@@ -626,7 +632,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
 			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
-			ImageKey:              claim.ImageKey,
+			ImageKey: claim.ImageKey, SetupKey: setupKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 			Attempt: int32(claim.Attempt), AvoidNodeId: claim.LostNodeID,

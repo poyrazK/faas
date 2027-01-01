@@ -88,6 +88,8 @@ type Claim struct {
 	// starts from, if any (ADR-20261223080000).
 	KeepWorkspace bool
 	Checkpoints   bool
+	// Setup prepares the run's checkout (ADR-20261231150500); nil: none.
+	Setup *api.AgentSetup
 	// Override is what a member of a fan-out does differently from its
 	// version (ADR-20261224162000).
 	Override RunOverride
@@ -831,6 +833,9 @@ func claimFrom(row sqlc.GetAgentRunClaimRow, token string) (Claim, error) {
 		c.Source = &RunSource{SHA256: row.SourceSha256.String, Bytes: row.SourceBytes.Int64}
 	}
 	var err error
+	if c.Setup, err = setupFrom(row.Setup); err != nil {
+		return Claim{}, err
+	}
 	if c.CustomerFiles, err = sentFiles(row.CustomerFiles); err != nil {
 		return Claim{}, err
 	}

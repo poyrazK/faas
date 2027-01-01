@@ -175,6 +175,7 @@ CREATE TABLE agent_versions (
  memory jsonb,
  checkpoints boolean NOT NULL DEFAULT false,
  loop_limit integer,
+ setup jsonb,
  scoring jsonb,
  spec_digest text,
  triggers jsonb NOT NULL DEFAULT '[]',
@@ -3181,6 +3182,14 @@ CREATE TABLE agent_conversation_messages (
  created_at timestamptz NOT NULL DEFAULT now(),
  question jsonb,
  PRIMARY KEY (conversation_id, seq)
+);
+CREATE TABLE agent_setups (
+ id uuid PRIMARY KEY,
+ state text NOT NULL
+);
+CREATE TABLE agent_run_setups (
+ run_id uuid PRIMARY KEY,
+ setup_id uuid
 );
 CREATE TABLE agent_run_continuations (
  run_id uuid PRIMARY KEY,

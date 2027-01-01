@@ -26781,6 +26781,7 @@
       "result_schema",
       "rollout",
       "scoring",
+      "setup",
       "spec_digest",
       "tests",
       "timeout_sec",
@@ -28447,6 +28448,42 @@
       "destination_id",
       "ready_at",
       "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_setups",
+    "columns": [
+      "account_id",
+      "attempts",
+      "bytes",
+      "changed_files",
+      "error_code",
+      "exit_code",
+      "finished_at",
+      "id",
+      "key",
+      "last_used_at",
+      "lease_expires_at",
+      "lease_owner",
+      "log_tail",
+      "requested_at",
+      "scope",
+      "spec",
+      "state",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_run_setups",
+    "columns": [
+      "account_id",
+      "created_at",
+      "run_id",
+      "setup_id",
+      "told_end",
+      "waited"
     ],
     "kind": "operational"
   },

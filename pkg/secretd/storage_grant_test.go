@@ -45,6 +45,7 @@ type fakeStorageStore struct {
 	agentRuns   map[[2]string]bool   // {account, node id}
 	agentImages map[[2]string]bool   // {app, node id}
 	contexts    map[[2]string]bool   // {account, node name}: builds one of its contexts
+	setups      map[[2]string]bool   // {account, node name}: builds one of its agent setups
 	records     []secretd.StorageGrantRecord
 	failRecord  bool
 }
@@ -79,6 +80,9 @@ func (f *fakeStorageStore) NodeRunsAgentImageOf(_ context.Context, app, node str
 }
 func (f *fakeStorageStore) NodeBuildsAgentContextOf(_ context.Context, account, name string) (bool, error) {
 	return f.contexts[[2]string{account, name}], nil
+}
+func (f *fakeStorageStore) NodeBuildsAgentSetupOf(_ context.Context, account, name string) (bool, error) {
+	return f.setups[[2]string{account, name}], nil
 }
 func (f *fakeStorageStore) NodeRunsSandboxTemplateOf(_ context.Context, app, node string) (bool, error) {
 	return f.templates[[2]string{app, node}], nil
@@ -433,6 +437,7 @@ func TestGrantStorageObjects_AgentFiles(t *testing.T) {
 	save := agents.BrowserProfileSaveKey(acctS, profile, id) + crashcrypt.Suffix
 	input := "agents/inputs/images/" + acctS + "/" + sum + ".img"
 	image := "agent-contexts/" + acctS + "/images/src/" + sum + ".ext4"
+	prepared := "agent-setups/" + acctS + "/" + sum + ".ext4"
 	archive := "agent-contexts/" + acctS + "/archives/" + sum + ".tar.gz"
 	replace := func(key string) *secretdpb.StorageObjectRequest {
 		return &secretdpb.StorageObjectRequest{Key: key, Op: "replace", Generation: 2}
@@ -443,12 +448,21 @@ func TestGrantStorageObjects_AgentFiles(t *testing.T) {
 	}
 	runs := func(s *fakeStorageStore) { s.agentRuns = map[[2]string]bool{{acctS, "n-peer"}: true} }
 	builds := func(s *fakeStorageStore) { s.contexts = map[[2]string]bool{{acctS, "peer-node"}: true} }
+	prepares := func(s *fakeStorageStore) { s.setups = map[[2]string]bool{{acctS, "peer-node"}: true} }
 	for name, tc := range map[string]struct {
 		setup  func(*fakeStorageStore)
 		caller string
 		obj    *secretdpb.StorageObjectRequest
 		want   codes.Code
 	}{
+		"run reads its setup":                 {setup: runs, obj: get(prepared), want: codes.OK},
+		"run writes no setup":                 {setup: runs, obj: create(prepared), want: codes.PermissionDenied},
+		"builder reads a setup's input":       {setup: prepares, obj: get(input), want: codes.OK},
+		"builder writes no setup's input":     {setup: prepares, obj: create(input), want: codes.PermissionDenied},
+		"builder publishes a setup":           {setup: prepares, obj: create(prepared), want: codes.OK},
+		"a retried build replaces its setup":  {setup: prepares, obj: replace(prepared), want: codes.OK},
+		"a context builder writes no setup":   {setup: builds, obj: create(prepared), want: codes.PermissionDenied},
+		"another node builds no such setup":   {setup: prepares, caller: "other-node", obj: create(prepared), want: codes.PermissionDenied},
 		"session keeps a workspace":           {setup: session, obj: create(workspace), want: codes.OK},
 		"session restores a workspace":        {setup: session, obj: get(workspace), want: codes.OK},
 		"nobody replaces a workspace":         {setup: session, obj: replace(workspace), want: codes.PermissionDenied},

@@ -41,6 +41,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
+	"github.com/onebox-faas/faas/pkg/state/agentsetups"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/trace"
@@ -389,6 +390,22 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			b.WithoutAgentContextSweep()
 		}
 		log.Info("builderd: agent context images enabled")
+	}
+	// ADR-20261231150500 §4: build the setups of hosted agents.
+	if os.Getenv("FAAS_BUILDER_AGENT_SETUPS") == "1" {
+		setupStorage, err := storage.BackendFromEnvContext(ctx)
+		if err != nil {
+			return fmt.Errorf("builderd: agent setup storage: %w", err)
+		}
+		// agentd sweeps the images, so it is no matter here that a node may
+		// have to defer its deletes.
+		_, closeGrants, err := nodeStoreAccess(ctx, os.Getenv, setupStorage, store, log)
+		if err != nil {
+			return fmt.Errorf("agent setup storage: %w", err)
+		}
+		defer closeGrants()
+		b.WithAgentSetups(agentsetups.New(pool), setupStorage, wire.ExecRunner{}, cfg.BuilderNodeID)
+		log.Info("builderd: agent setups enabled")
 	}
 	log.Info("builderd: reserved builder slots", "reserved", cfg.BuilderReservedSlots, "env", builderslots.ReservedSlotsEnv)
 	publisher, err := loadBuildPublisher()

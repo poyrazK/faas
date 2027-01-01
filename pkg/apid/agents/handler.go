@@ -63,6 +63,12 @@ type Store interface {
 	DeleteRunMemories(ctx context.Context, accountID, agent string, tenant agentstore.MemoryTenant) (int64, error)
 }
 
+// SetupStore reads a run's setup, nil for a run without one;
+// *agentsetups.Store implements it.
+type SetupStore interface {
+	View(ctx context.Context, accountID, runID string) (*api.AgentRunSetup, error)
+}
+
 // Handler serves the agent routes.
 type Handler struct {
 	Store            Store
@@ -82,6 +88,8 @@ type Handler struct {
 	// ToolRulesEnabled accepts capability_policy.rules and limits
 	// (FAAS_AGENT_TOOL_RULES).
 	ToolRulesEnabled bool
+	// Setups reads runs' setups (ADR-20261231150500 §5).
+	Setups SetupStore
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
@@ -370,7 +378,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout), h.environmentProblem(acct, spec))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -445,7 +453,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout), h.environmentProblem(acct, spec))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -593,6 +601,12 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	if store, ok := h.Store.(DevRunStore); ok {
 		if out.InputUntrusted, err = store.RunInputUntrusted(r.Context(), acct.ID, run.ID); err != nil {
+			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+			return
+		}
+	}
+	if h.Setups != nil {
+		if out.Setup, err = h.Setups.View(r.Context(), acct.ID, run.ID); err != nil {
 			api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
 			return
 		}
@@ -770,11 +784,22 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, workspace, checkpoints
 	return nil
 }
 
-// environmentProblem refuses a preset in an image of the agent's own while an
-// agent node may be too old to run it. An image without a preset is older and
-// always allowed.
-func (h *Handler) environmentProblem(acct state.Account, harness agentstore.Harness) *api.Problem {
-	if harness.Preset == "" || harness.Image == "" || h.EnvironmentsEnabled != nil && h.EnvironmentsEnabled(acct) {
+// environmentProblem refuses a preset in an image of the agent's own, and a
+// setup, while an agent node may be too old to run it. An image without a
+// preset is older and always allowed.
+func (h *Handler) environmentProblem(acct state.Account, spec agentstore.VersionSpec) *api.Problem {
+	harness := spec.Harness
+	if spec.Setup != nil && harness.Image != "" {
+		return api.ErrValidation("setup cannot be used with harness.build yet; run the command in the Dockerfile, or remove one of them")
+	}
+	if h.EnvironmentsEnabled != nil && h.EnvironmentsEnabled(acct) {
+		return nil
+	}
+	if spec.Setup != nil {
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEnvironmentsUnavailable, "Agent setups are not available yet",
+			"setup cannot be used yet; remove it")
+	}
+	if harness.Preset == "" || harness.Image == "" {
 		return nil
 	}
 	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEnvironmentsUnavailable, "Presets in your own image are not available yet",

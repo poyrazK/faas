@@ -935,6 +935,9 @@ message GetAgentSourceBlobsRequest {
   // target.commit_sha is the commit to read, and is required.
   AgentGitHubTarget target = 1;
   repeated string paths = 2;
+  // default_branch asks whether the commit is on the repository's default
+  // branch.
+  bool default_branch = 3;
 }
 
 message GetAgentSourceBlobsResponse {
@@ -942,6 +945,8 @@ message GetAgentSourceBlobsResponse {
   // object there. When a directory of the path is a file, it is that file's.
   // A path that is free is left out.
   map<string, string> objects = 1;
+  // on_default_branch is set when it was asked and is so.
+  bool on_default_branch = 2;
 }
 
 message AgentGitHubResultResponse {

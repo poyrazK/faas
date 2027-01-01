@@ -1,0 +1,132 @@
+-- name: LockStartingRun :one
+-- Serializes what a run learns about its setup with its lease.
+SELECT id FROM agent_runs
+ WHERE id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND lease_token=sqlc.arg(lease_token)::text AND state='starting' FOR UPDATE;
+
+-- name: RunSetup :one
+-- FOR SHARE of the setup waits for a sweep that deletes it.
+SELECT l.setup_id, l.waited, l.told_end, l.created_at AS linked_at FROM agent_run_setups l
+ WHERE l.run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: LockSetup :one
+SELECT id::text AS id, key, scope, state, coalesce(storage_key,'')::text AS storage_key, coalesce(bytes,0)::bigint AS bytes,
+  changed_files, coalesce(error_code,'')::text AS error_code, exit_code, log_tail, requested_at, finished_at
+ FROM agent_setups WHERE id=sqlc.arg(id)::uuid FOR SHARE;
+
+-- name: ReadySetup :one
+SELECT id::text AS id FROM agent_setups
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND key=sqlc.arg(key)::text AND state='ready';
+
+-- name: AskSetup :one
+-- Starts the build of a setup nobody asked for, or of one whose failure is
+-- older than keep_failed_seconds or was Gregale's (its code is in faults). A ready or building one stays.
+INSERT INTO agent_setups AS s (account_id, key, scope, spec)
+ VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(key)::text, sqlc.arg(scope)::text, sqlc.arg(spec)::jsonb)
+ ON CONFLICT (account_id, key) DO UPDATE SET last_used_at=now(),
+  state=CASE WHEN s.state='failed' AND (s.error_code=ANY(sqlc.arg(faults)::text[])
+      OR s.finished_at < now()-make_interval(secs=>sqlc.arg(keep_failed_seconds)::double precision)) THEN 'building' ELSE s.state END,
+  spec=CASE WHEN s.state='failed' AND (s.error_code=ANY(sqlc.arg(faults)::text[])
+      OR s.finished_at < now()-make_interval(secs=>sqlc.arg(keep_failed_seconds)::double precision)) THEN excluded.spec ELSE s.spec END,
+  requested_at=CASE WHEN s.state='failed' AND (s.error_code=ANY(sqlc.arg(faults)::text[])
+      OR s.finished_at < now()-make_interval(secs=>sqlc.arg(keep_failed_seconds)::double precision)) THEN now() ELSE s.requested_at END,
+  finished_at=CASE WHEN s.state='failed' AND (s.error_code=ANY(sqlc.arg(faults)::text[])
+      OR s.finished_at < now()-make_interval(secs=>sqlc.arg(keep_failed_seconds)::double precision)) THEN NULL ELSE s.finished_at END,
+  attempts=CASE WHEN s.state='failed' THEN 0 ELSE s.attempts END
+ RETURNING id;
+
+-- name: LinkRunSetup :exec
+INSERT INTO agent_run_setups (run_id, account_id, setup_id, waited)
+ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(setup_id)::uuid, sqlc.arg(waited)::boolean);
+
+-- name: InheritRunSetup :execrows
+-- A continued run has the setup of the run it goes on from, also when that
+-- was deleted: it must not get another one under its old files.
+INSERT INTO agent_run_setups (run_id, account_id, setup_id)
+ SELECT sqlc.arg(run_id)::text::uuid, l.account_id, l.setup_id FROM agent_run_setups l
+  WHERE l.run_id=sqlc.arg(from_run_id)::text::uuid AND l.account_id=sqlc.arg(account_id)::text::uuid
+ ON CONFLICT (run_id) DO NOTHING;
+
+-- name: TouchSetup :exec
+UPDATE agent_setups SET last_used_at=now() WHERE id=sqlc.arg(id)::uuid;
+
+-- name: ToldSetupEnd :exec
+UPDATE agent_run_setups SET told_end=true WHERE run_id=sqlc.arg(run_id)::text::uuid;
+
+-- name: TaintRun :exec
+-- A setup that a commit outside the default branch built holds content an
+-- outsider may have written.
+UPDATE agent_runs SET input_untrusted=true WHERE id=sqlc.arg(run_id)::text::uuid AND NOT input_untrusted;
+
+-- name: AppendRunEvent :exec
+SELECT append_agent_run_event(sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(type)::text, sqlc.arg(data)::jsonb, NULL);
+
+-- name: ClaimSetupBuild :one
+-- The oldest setup to build of an account with fewer builds than its plan
+-- allows. builds_max is by plan, as plans.
+UPDATE agent_setups s SET lease_owner=sqlc.arg(owner)::text, attempts=s.attempts+1,
+  lease_expires_at=now()+make_interval(secs=>sqlc.arg(lease_seconds)::double precision)
+ FROM accounts a WHERE a.id=s.account_id AND s.id=(
+  SELECT q.id FROM agent_setups q JOIN accounts c ON c.id=q.account_id
+   WHERE q.state='building' AND (q.lease_expires_at IS NULL OR q.lease_expires_at < now())
+     AND q.attempts < sqlc.arg(max_attempts)::integer
+     AND (SELECT count(*) FROM agent_setups l WHERE l.account_id=q.account_id AND l.state='building' AND l.lease_expires_at >= now())
+       < coalesce((sqlc.arg(builds_max)::integer[])[array_position(sqlc.arg(plans)::text[], c.plan)], 0)
+   ORDER BY q.requested_at FOR UPDATE OF q SKIP LOCKED LIMIT 1)
+ RETURNING s.id::text AS id, s.account_id::text AS account_id, a.plan, s.key, s.spec;
+
+-- name: ExtendSetupBuild :execrows
+UPDATE agent_setups SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(lease_seconds)::double precision)
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_owner=sqlc.arg(owner)::text AND state='building';
+
+-- name: FinishSetupBuild :execrows
+UPDATE agent_setups SET state='ready', storage_key=sqlc.arg(storage_key)::text, bytes=sqlc.arg(bytes)::bigint,
+  changed_files=sqlc.arg(changed_files)::jsonb, error_code=NULL, exit_code=NULL, log_tail='',
+  finished_at=now(), last_used_at=now(), lease_owner=NULL, lease_expires_at=NULL
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_owner=sqlc.arg(owner)::text AND state='building';
+
+-- name: FailSetupBuild :execrows
+UPDATE agent_setups SET state='failed', error_code=sqlc.arg(error_code)::text, exit_code=sqlc.narg(exit_code)::integer,
+  log_tail=sqlc.arg(log_tail)::text, finished_at=now(), lease_owner=NULL, lease_expires_at=NULL
+ WHERE id=sqlc.arg(id)::text::uuid AND lease_owner=sqlc.arg(owner)::text AND state='building';
+
+-- name: FailLostSetupBuilds :execrows
+-- Builds whose builders kept dying, and those no builder took in time.
+UPDATE agent_setups SET state='failed', error_code=sqlc.arg(error_code)::text, exit_code=NULL, log_tail='',
+  finished_at=now(), lease_owner=NULL, lease_expires_at=NULL
+ WHERE state='building' AND (lease_expires_at IS NULL OR lease_expires_at < now())
+   AND (attempts >= sqlc.arg(max_attempts)::integer
+     OR requested_at < now()-make_interval(secs=>sqlc.arg(max_wait_seconds)::double precision));
+
+-- name: NotifyRunQueued :exec
+-- The runs that waited can be claimed.
+SELECT pg_notify('agent_run_queued', '');
+
+-- name: SweepableSetups :many
+-- Setups past the plan's number, the longest unused first, and old failures. One that an unfinished run, a kept workspace or a checkpoint can
+-- still need stays.
+SELECT x.id::text AS id, x.last_used_at FROM (
+  SELECT s.id, s.state, s.finished_at, s.last_used_at,
+    row_number() OVER newest AS place, a.plan
+   FROM agent_setups s JOIN accounts a ON a.id=s.account_id WHERE s.state<>'building'
+   WINDOW newest AS (PARTITION BY s.account_id, s.state ORDER BY s.last_used_at DESC, s.id)) x
+ WHERE (x.state='failed' AND x.finished_at < now()-interval '1 day'
+    OR x.state='ready' AND x.place > coalesce((sqlc.arg(setups_max)::integer[])[array_position(sqlc.arg(plans)::text[], x.plan)], 0))
+   AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_runs r ON r.id=l.run_id
+     WHERE l.setup_id=x.id AND r.state NOT IN ('succeeded','failed','timed_out','out_of_memory','cancelled'))
+   AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_run_workspaces w ON w.run_id=l.run_id
+     WHERE l.setup_id=x.id AND w.status='kept' AND w.expires_at > now())
+   AND NOT EXISTS (SELECT 1 FROM agent_run_setups l JOIN agent_run_checkpoints c ON c.run_id=l.run_id
+     WHERE l.setup_id=x.id AND c.status='kept' AND c.expires_at > now())
+ ORDER BY x.last_used_at LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSetup :one
+-- Only one still unused since it was listed: a run that takes a setup moves
+-- last_used_at, and this waits for the run's transaction.
+DELETE FROM agent_setups s WHERE s.id=sqlc.arg(id)::text::uuid AND s.state<>'building' AND s.last_used_at=sqlc.arg(last_used_at)
+ RETURNING coalesce(s.storage_key,'')::text AS storage_key;
+
+-- name: RunSetupView :one
+SELECT s.state, s.error_code, s.exit_code, s.log_tail, s.changed_files, s.requested_at, s.finished_at, l.waited, (l.setup_id IS NULL)::boolean AS gone
+ FROM agent_run_setups l LEFT JOIN agent_setups s ON s.id=l.setup_id
+ WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND l.account_id=sqlc.arg(account_id)::text::uuid;
