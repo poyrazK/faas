@@ -1542,8 +1542,9 @@ egress-render: ## (re)generate the host nft ruleset artifact from pkg/netns/poli
 # the source of truth; the Jinja2 template is a per-host
 # verifier. Both must produce byte-identical output for the
 # default values (eth0 + 10.100.0.0/16). A regression in either
-# surface fails the build. CI runs every row on every push
-# (egress-render-matrix, through egress-check).
+# surface fails the build. The nightly deploy-config workflow runs every row
+# (egress-render-matrix, through egress-check); dispatch it on a branch that
+# changes either renderer.
 #
 # Trailing-newline normalization: Go's HostPolicy.Render() ends
 # its output with a final `\n` (the closing brace of the
@@ -1572,7 +1573,7 @@ egress-render-cross-check: ## Cheap Go ↔ Jinja2 byte-equality smoke for the ca
 # keeping the row table in one place avoids the cross-check and
 # matrix diverging over time.
 .PHONY: egress-render-matrix
-egress-render-matrix: ## Render + cross-check every row of scripts/egress-render-cross-check.sh (CI per-push gate)
+egress-render-matrix: ## Render + cross-check every row of scripts/egress-render-cross-check.sh
 	@bash scripts/egress-render-cross-check.sh $(CURDIR)
 
 .PHONY: egress-check
