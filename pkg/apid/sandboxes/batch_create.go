@@ -63,6 +63,9 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body.createBody)
+	if prob == nil {
+		prob = h.createPace(acct, body.Count)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -70,6 +73,7 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 	admission.Name = body.Name
 	created, err := store.CreateSandboxes(r.Context(), admission, body.Count)
 	if err != nil {
+		h.unpace(acct, body.Count)
 		api.WriteProblem(w, h.problem(acct, "sandbox.batch_create", err))
 		return
 	}
