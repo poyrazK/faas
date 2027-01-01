@@ -6,7 +6,7 @@ umask 077
 die() { echo "Run lifecycle acceptance: $*" >&2; exit 1; }
 cohort=${FAAS_RUN_LIFECYCLE_COHORT:-baseline}
 case "$cohort" in
-  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
+  controls|tasks|baseline|warm-oom|template-clones|native-recovery|files-contracts|python-data|network|load|extended-environments|system-environments|report-agent-json|report-agent-files|report-agent-hosted|report-agent-setup|report-agent-recovery|report-agent-background) ;;
   *) die 'unknown qualification cohort' ;;
 esac
 [[ $EUID == 0 && $(uname -sm) == 'Linux x86_64' ]] || die 'root on Linux x86_64 is required'
@@ -218,7 +218,7 @@ stage_source_base() {
   chmod 0444 "$base"
 }
 # All harness daemons are fresh; no previously staged executable is adopted.
-for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-jail-helper vmmd-guestdisk gregale; do
+for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd builderd vmmd-stream-bridge vmmd-raw-bridge vmmd-tcp-bridge vmmd-udp-bridge vmmd-jail-helper vmmd-guestdisk agentd gregale; do
   echo "building $daemon" >>"$output/build.log"
   CGO_ENABLED=0 "$FAAS_RUN_LIFECYCLE_GO" build -tags metal -ldflags=-w -o "$stage/bin/$daemon" "./cmd/$daemon" >>"$output/build.log" 2>&1
 done
@@ -358,12 +358,23 @@ if [[ $cohort == extended-environments || $cohort == system-environments ]]; the
 fi
 if [[ $cohort == network ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
-  echo 'Run acceptance: a Run reaches the hosts it names and nothing else'
+  echo 'Run acceptance: a Run reaches the hosts it names and nothing else, and outlives a planned vmmd restart'
   set +e
-  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=15m -run '^TestSourceNetwork(Allowlist|DefaultShapes)Metal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run '^TestSourceNetwork(Allowlist|DefaultShapes|PlannedRestart)Metal$' ./pkg/e2etest/runlifecycle >"$output/network.jsonl" 2>"$output/network.stderr"
   warm_oom_rc=$?
   set -e
   ((warm_oom_rc == 0)) || die 'network allowlist journey failed; inspect retained logs'
+  exit 0
+fi
+if [[ $cohort == load ]]; then
+  sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  echo 'Run acceptance: many accounts at once; paid Runs go first and the queue empties'
+  set +e
+  # No race detector: it would slow the daemons whose queue this measures.
+  "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -ldflags=-w -count=1 -timeout=15m -run '^TestSourceLoadMetal$' ./pkg/e2etest/runlifecycle >"$output/load.jsonl" 2>"$output/load.stderr"
+  warm_oom_rc=$?
+  set -e
+  ((warm_oom_rc == 0)) || die 'load journey failed; inspect retained logs'
   exit 0
 fi
 if [[ $cohort == python-data ]]; then
