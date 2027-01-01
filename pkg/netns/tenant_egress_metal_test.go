@@ -52,7 +52,7 @@ def sink(ip, port):
         c.close()
 for args in [(sink, ("198.51.100.10", 9443)), (tcp, ("198.51.100.10", 443)), (tcp, ("198.51.100.10", 8080)),
              (tcp, ("10.100.0.1", 53)), (udp, ("198.51.100.10", 9999, b"udp:")),
-             (udp, ("10.100.0.1", 53, b"dns:"))]:
+             (udp, ("10.100.0.1", 53, b"dns:")), (udp, ("10.100.0.1", 5357, b"dns:"))]:
     threading.Thread(target=args[0], args=args[1], daemon=True).start()
 print("ready", flush=True)
 time.sleep(120)

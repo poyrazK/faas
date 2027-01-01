@@ -78,7 +78,7 @@ type trafficKey struct {
 // holds its lease. It drops malformed entries. Groups past a minute's
 // SandboxTrafficHostsPerMinute join one without a host or port. Refusals past the session's
 // SandboxTrafficRefusalsMax are counted in their minute instead of listed.
-func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r SandboxTrafficReport, now time.Time) error {
+func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r SandboxTrafficReport, now time.Time) (err error) {
 	if !plan.Valid() {
 		return nil
 	}
@@ -111,6 +111,15 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		refused[now.UTC().Truncate(time.Minute)] += r.RefusalsDropped
 	}
 
+	if len(refusals.Hosts) > 0 || len(refused) > 0 {
+		// After the rows below are in, so the count holds this report's.
+		defer func() {
+			if err == nil {
+				err = s.alertRefusals(ctx, id, token, now)
+			}
+		}()
+	}
+
 	groups := make(trafficGroups, len(r.Groups))
 	for _, g := range r.Groups {
 		g.Minute = g.Minute.UTC().Truncate(time.Minute)
@@ -124,7 +133,7 @@ func (s *Store) RecordSandboxTraffic(ctx context.Context, id, token string, plan
 		g.Addresses = validAddresses(g.Addresses)
 		groups.add(g)
 	}
-	groups, err := s.capTraffic(ctx, id, groups)
+	groups, err = s.capTraffic(ctx, id, groups)
 	if err != nil {
 		return fmt.Errorf("record session traffic: %w", err)
 	}

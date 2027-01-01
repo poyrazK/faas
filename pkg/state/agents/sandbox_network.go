@@ -40,6 +40,9 @@ type SandboxNetworkChange struct {
 	// own rules (ADR-20261230143000).
 	NetworkPolicy      *NetworkPolicy
 	OwnEgress          SandboxOwnEgress
+	// UploadLimitMB is the upload limit in force; 0 is none
+	// (ADR-20270101090000).
+	UploadLimitMB      int
 	ReplaceCredentials bool
 	CredentialsSealed  []byte
 	CredentialsSet     string
@@ -78,6 +81,7 @@ type SandboxNetworkPolicy struct {
 	EgressDeny        []string
 	CredentialsSealed []byte
 	CredentialsSet    string
+	UploadLimitMB     int
 }
 
 // UpdateSandboxNetwork records c on session id and returns the new revision
@@ -87,7 +91,8 @@ func (s *Store) UpdateSandboxNetwork(ctx context.Context, accountID, id string, 
 		EgressReportAllow: optRules(c.EgressReportAllow), EgressReportDeny: optRules(c.EgressReportDeny),
 		ReplaceCredentials: c.ReplaceCredentials, ExpectedRevision: c.ExpectedRevision, SessionID: id, AccountID: accountID,
 		AddsCredentials: c.ReplaceCredentials && len(c.CredentialsSealed) > 0,
-		OwnEgressAllow:  optRules(c.OwnEgress.Allow), OwnEgressDeny: optRules(c.OwnEgress.Deny), OwnEgressReport: c.OwnEgress.Report}
+		OwnEgressAllow:  optRules(c.OwnEgress.Allow), OwnEgressDeny: optRules(c.OwnEgress.Deny), OwnEgressReport: c.OwnEgress.Report,
+		UploadLimitMb: optInt(c.UploadLimitMB), OwnUploadLimitMb: optInt(c.OwnEgress.UploadLimitMB)}
 	params.NetworkPolicyID, params.NetworkPolicyRevision = c.NetworkPolicy.params()
 	if c.ReplaceCredentials && len(c.CredentialsSealed) > 0 {
 		views, err := json.Marshal(c.Credentials)
@@ -136,7 +141,7 @@ func (s *Store) SandboxNetworkPolicy(ctx context.Context, id, token string) (San
 		return SandboxNetworkPolicy{}, fmt.Errorf("read sandbox network policy: %w", err)
 	}
 	return SandboxNetworkPolicy{Revision: row.NetworkRevision, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny,
-		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet}, nil
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, UploadLimitMB: int(row.UploadLimitMb)}, nil
 }
 
 // MarkSandboxNetworkApplied records that the session's VM runs revision.

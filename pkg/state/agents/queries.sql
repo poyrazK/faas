@@ -1386,7 +1386,7 @@ SELECT image_storage_key::text AS storage_key FROM jobs
 
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,upload_limit_mb,own_upload_limit_mb,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
@@ -1397,7 +1397,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(template_id)::text::uuid,sqlc.arg(browser)::boolean,sqlc.narg(task_kind)::text,sqlc.narg(task_url)::text,
   sqlc.narg(task_max_chars)::integer,sqlc.narg(egress_allow)::text[],sqlc.narg(egress_deny)::text[],
   sqlc.narg(egress_report_allow)::text[],sqlc.narg(egress_report_deny)::text[],
-  sqlc.narg(network_policy_id)::text::uuid,sqlc.arg(network_policy_revision)::bigint,sqlc.narg(own_egress_allow)::text[],sqlc.narg(own_egress_deny)::text[],sqlc.arg(own_egress_report)::boolean,
+  sqlc.narg(network_policy_id)::text::uuid,sqlc.arg(network_policy_revision)::bigint,sqlc.narg(own_egress_allow)::text[],sqlc.narg(own_egress_deny)::text[],sqlc.arg(own_egress_report)::boolean,sqlc.narg(upload_limit_mb)::integer,sqlc.narg(own_upload_limit_mb)::integer,
   sqlc.narg(vcpu)::smallint,sqlc.narg(volume_gb)::integer,sqlc.narg(desktop_resolution)::text,sqlc.narg(egress_proxy_id)::text::uuid,sqlc.narg(static_egress)::text,
   sqlc.narg(max_actions)::integer,sqlc.narg(locale)::text,sqlc.narg(timezone)::text,sqlc.narg(geo_latitude)::double precision,
   sqlc.narg(geo_longitude)::double precision,sqlc.narg(geo_accuracy_m)::integer,sqlc.narg(device)::text,
@@ -1442,6 +1442,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   coalesce((SELECT np.name FROM sandbox_network_policies np WHERE np.id=sandbox_sessions.network_policy_id), '')::text AS network_policy,
   coalesce(own_egress_allow, '{}')::text[] AS own_egress_allow, coalesce(own_egress_deny, '{}')::text[] AS own_egress_deny, own_egress_report,
+  coalesce(upload_limit_mb, 0)::integer AS upload_limit_mb, coalesce(own_upload_limit_mb, 0)::integer AS own_upload_limit_mb, upload_sent_bytes, upload_limit_reached_at,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -1474,6 +1475,7 @@ SELECT id::text AS id,coalesce(name, '')::text AS name,account_id::text AS accou
   coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   coalesce((SELECT np.name FROM sandbox_network_policies np WHERE np.id=sandbox_sessions.network_policy_id), '')::text AS network_policy,
   coalesce(own_egress_allow, '{}')::text[] AS own_egress_allow, coalesce(own_egress_deny, '{}')::text[] AS own_egress_deny, own_egress_report,
+  coalesce(upload_limit_mb, 0)::integer AS upload_limit_mb, coalesce(own_upload_limit_mb, 0)::integer AS own_upload_limit_mb, upload_sent_bytes, upload_limit_reached_at,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -1947,6 +1949,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies, sb.browser_payment_frames, sb.browser_signed_requests,
   coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
   sb.network_revision, sb.network_applied_revision,
+  coalesce(sb.upload_limit_mb, 0)::integer AS upload_limit_mb, sb.upload_sent_bytes,
   coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
@@ -2649,13 +2652,13 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- capture's guest already runs them) and brokered credentials (ADR-20261208174206
 -- §6), queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,upload_limit_mb,own_upload_limit_mb,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,paused_retention_sec,name)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, src.upload_limit_mb, src.own_upload_limit_mb, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -3698,6 +3701,44 @@ SELECT s.id, x.refused_at, x.host, x.port, x.protocol, x.reason, x.refused_at + 
 
 -- name: CountSandboxTrafficRefusals :one
 SELECT count(*)::integer FROM sandbox_traffic_refusals WHERE sandbox_id=sqlc.arg(session_id)::text::uuid;
+
+-- name: AlertSandboxRefusals :execrows
+-- ADR-20270101090000 §5: publishes sandbox.connections_refused, through the
+-- trigger on refusals_alerted_at, once a session was refused the account's
+-- number of connections since window_start, and at most once after
+-- quiet_since. Refusals past the log's cap are in sandbox_traffic.
+WITH recent AS (
+  SELECT r.host, r.port, r.reason, count(*) AS n FROM sandbox_traffic_refusals r
+   WHERE r.sandbox_id=sqlc.arg(session_id)::text::uuid AND r.refused_at > sqlc.arg(window_start)::timestamptz AND r.reason = ANY (sqlc.arg(reasons)::text[])
+   GROUP BY r.host, r.port, r.reason
+), total AS (
+  SELECT (coalesce((SELECT sum(n) FROM recent), 0) + coalesce((SELECT sum(t.connections) FROM sandbox_traffic t
+    WHERE t.sandbox_id=sqlc.arg(session_id)::text::uuid AND t.minute > sqlc.arg(window_start)::timestamptz AND t.result='refused'), 0))::bigint AS refusals,
+    (SELECT coalesce(jsonb_agg(jsonb_build_object('host', h.host, 'port', h.port, 'reason', h.reason, 'refusals', h.n) ORDER BY h.n DESC, h.host, h.port, h.reason), '[]'::jsonb)
+      FROM (SELECT * FROM recent ORDER BY n DESC, host, port, reason LIMIT sqlc.arg(max_hosts)::integer) h) AS hosts
+)
+UPDATE sandbox_sessions s SET refusals_alerted_at=sqlc.arg(now)::timestamptz,
+  refusals_alert=jsonb_build_object('refusals', total.refusals, 'window_s', sqlc.arg(window_s)::integer, 'hosts', total.hosts)
+  FROM total, (SELECT coalesce((SELECT a.refusals FROM sandbox_network_alerts a JOIN sandbox_sessions o ON o.account_id=a.account_id
+    WHERE o.id=sqlc.arg(session_id)::text::uuid), sqlc.arg(default_refusals)::integer) AS refusals) threshold
+ WHERE s.id=sqlc.arg(session_id)::text::uuid AND s.lease_token=sqlc.arg(lease_token)::text
+   AND (s.refusals_alerted_at IS NULL OR s.refusals_alerted_at < sqlc.arg(quiet_since)::timestamptz)
+   AND threshold.refusals > 0 AND total.refusals >= threshold.refusals;
+
+-- name: GetSandboxNetworkAlerts :one
+SELECT refusals FROM sandbox_network_alerts WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxNetworkAlerts :exec
+INSERT INTO sandbox_network_alerts (account_id, refusals) VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(refusals)::integer)
+ON CONFLICT (account_id) DO UPDATE SET refusals=EXCLUDED.refusals, updated_at=now();
+
+-- name: RecordSandboxUpload :execrows
+-- ADR-20270101090000 §3: what the node counted the session sending to the
+-- internet, which only grows, and since when its limit refuses more. Raising
+-- the limit clears that, and reaching the new one publishes again.
+UPDATE sandbox_sessions SET upload_sent_bytes=greatest(upload_sent_bytes, sqlc.arg(sent_bytes)::bigint),
+  upload_limit_reached_at=CASE WHEN sqlc.arg(reached)::boolean THEN coalesce(upload_limit_reached_at, sqlc.arg(now)::timestamptz) END
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: ListSandboxTraffic :many
 -- A page of a session's traffic for its account, newest minute first. The
@@ -6146,6 +6187,7 @@ UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress
   network_policy_id=sqlc.narg(network_policy_id)::text::uuid, network_policy_revision=sqlc.arg(network_policy_revision)::bigint,
   own_egress_allow=sqlc.narg(own_egress_allow)::text[], own_egress_deny=sqlc.narg(own_egress_deny)::text[],
   own_egress_report=sqlc.arg(own_egress_report)::boolean,
+  upload_limit_mb=sqlc.narg(upload_limit_mb)::integer, own_upload_limit_mb=sqlc.narg(own_upload_limit_mb)::integer,
   credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
   credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
   credentials=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials)::jsonb ELSE credentials END,
@@ -6171,7 +6213,8 @@ SELECT state, network_revision, network_applied_revision,
 -- name: GetSandboxSessionNetworkPolicy :one
 -- ADR-20261210094342 §3: the policy agentd sends a running session's VM.
 SELECT network_revision, coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
-  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set
+  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set,
+  coalesce(upload_limit_mb, 0)::integer AS upload_limit_mb
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: MarkSandboxSessionNetworkApplied :execrows
@@ -6389,14 +6432,14 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 -- tool version's checkpoint keeps none (ADR-20261218142233 §1). A session_id
 -- is the id the caller reserved for it.
 INSERT INTO sandbox_sessions (id,account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,egress_report_allow,egress_report_deny,network_policy_id,network_policy_revision,own_egress_allow,own_egress_deny,own_egress_report,upload_limit_mb,own_upload_limit_mb,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_payment_frames,browser_signed_requests,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only,paused_retention_sec,name)
 SELECT coalesce(NULLIF(sqlc.arg(session_id)::text, '')::uuid, gen_random_uuid()), src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
-  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
+  src.egress_allow, src.egress_deny, src.egress_report_allow, src.egress_report_deny, src.network_policy_id, src.network_policy_revision, src.own_egress_allow, src.own_egress_deny, src.own_egress_report, src.upload_limit_mb, src.own_upload_limit_mb, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
   src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_payment_frames,src.browser_signed_requests,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
@@ -13344,10 +13387,13 @@ SELECT r.id::text AS run_id, r.agent_version, t.id::text AS tenant_id, t.name AS
 -- ADR-20261230143000 §1: creates or replaces a named network policy. The
 -- revision rises only when the rules change, so saving the same policy again
 -- touches no session.
-INSERT INTO sandbox_network_policies AS p (account_id, name, allow_rules, deny_rules, enforcement)
-VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(allow_rules)::text[], sqlc.arg(deny_rules)::text[], sqlc.arg(enforcement)::text)
+INSERT INTO sandbox_network_policies AS p (account_id, name, allow_rules, deny_rules, enforcement, upload_limit_mb)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(allow_rules)::text[], sqlc.arg(deny_rules)::text[], sqlc.arg(enforcement)::text,
+  sqlc.narg(upload_limit_mb)::integer)
 ON CONFLICT (account_id, name) DO UPDATE SET allow_rules=EXCLUDED.allow_rules, deny_rules=EXCLUDED.deny_rules, enforcement=EXCLUDED.enforcement,
-  revision=p.revision + CASE WHEN (p.allow_rules, p.deny_rules, p.enforcement) IS DISTINCT FROM (EXCLUDED.allow_rules, EXCLUDED.deny_rules, EXCLUDED.enforcement) THEN 1 ELSE 0 END,
+  upload_limit_mb=EXCLUDED.upload_limit_mb,
+  revision=p.revision + CASE WHEN (p.allow_rules, p.deny_rules, p.enforcement, p.upload_limit_mb) IS DISTINCT FROM
+    (EXCLUDED.allow_rules, EXCLUDED.deny_rules, EXCLUDED.enforcement, EXCLUDED.upload_limit_mb) THEN 1 ELSE 0 END,
   updated_at=now()
 RETURNING p.id::text AS id;
 
@@ -13361,7 +13407,7 @@ SELECT count(*) FILTER (WHERE name <> sqlc.arg(name)::text)::bigint AS others,
 -- An account's named network policies, or the one called name. active counts
 -- the sessions using one that have not ended; pending those of them that do
 -- not run its current rules yet.
-SELECT p.id::text AS id, p.name, p.allow_rules, p.deny_rules, p.enforcement, p.revision, p.created_at, p.updated_at,
+SELECT p.id::text AS id, p.name, p.allow_rules, p.deny_rules, p.enforcement, coalesce(p.upload_limit_mb, 0)::integer AS upload_limit_mb, p.revision, p.created_at, p.updated_at,
   coalesce(u.active, 0)::bigint AS active, coalesce(u.pending, 0)::bigint AS pending
   FROM sandbox_network_policies p
   LEFT JOIN (SELECT s.network_policy_id AS policy_id, count(*) AS active,
@@ -13376,7 +13422,7 @@ SELECT p.id::text AS id, p.name, p.allow_rules, p.deny_rules, p.enforcement, p.r
 
 -- name: GetSandboxNetworkPolicy :one
 -- The rules admission and network updates compute a session's policy from.
-SELECT id::text AS id, name, allow_rules, deny_rules, enforcement, revision
+SELECT id::text AS id, name, allow_rules, deny_rules, enforcement, coalesce(upload_limit_mb, 0)::integer AS upload_limit_mb, revision
   FROM sandbox_network_policies WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
 
 -- name: SandboxNetworkPolicyExists :one
@@ -13399,7 +13445,8 @@ DELETE FROM sandbox_network_policies p
 -- their policy's current rules when those copied from the source are older.
 UPDATE sandbox_sessions SET network_policy_revision=sqlc.arg(policy_revision)::bigint,
   egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
-  egress_report_allow=sqlc.narg(egress_report_allow)::text[], egress_report_deny=sqlc.narg(egress_report_deny)::text[]
+  egress_report_allow=sqlc.narg(egress_report_allow)::text[], egress_report_deny=sqlc.narg(egress_report_deny)::text[],
+  upload_limit_mb=sqlc.narg(upload_limit_mb)::integer
  WHERE id = ANY(sqlc.arg(session_ids)::text[]::uuid[]) AND network_policy_id=sqlc.arg(policy_id)::text::uuid
    AND network_policy_revision < sqlc.arg(policy_revision)::bigint;
 

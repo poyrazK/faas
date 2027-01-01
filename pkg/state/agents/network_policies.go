@@ -35,6 +35,9 @@ type NetworkPolicy struct {
 	Deny     []string
 	Report   bool
 	Revision int64
+	// UploadLimitMB is the most a session on the policy may send to the
+	// internet; 0 is no limit (ADR-20270101090000).
+	UploadLimitMB int
 }
 
 // params are the policy columns of a session that uses p, or no policy.
@@ -51,6 +54,9 @@ type SandboxOwnEgress struct {
 	Allow  []string
 	Deny   []string
 	Report bool
+	// UploadLimitMB is the session's own upload limit, also without a named
+	// policy; 0 is none (ADR-20270101090000).
+	UploadLimitMB int
 }
 
 // SandboxPolicyRules are the rules Policy gives sessions about to start from
@@ -60,6 +66,7 @@ type SandboxPolicyRules struct {
 	Policy                              NetworkPolicy
 	EgressAllow, EgressDeny             []string
 	EgressReportAllow, EgressReportDeny []string
+	UploadLimitMB                       int
 }
 
 // setPolicyRules gives the sessions ids, just inserted in tx, the rules r.
@@ -69,7 +76,7 @@ func (s *Store) setPolicyRules(ctx context.Context, tx pgx.Tx, ids []string, r *
 	}
 	if _, err := s.q.SetNewSandboxPolicyRules(ctx, tx, sqlc.SetNewSandboxPolicyRulesParams{SessionIds: ids, PolicyID: r.Policy.ID,
 		PolicyRevision: r.Policy.Revision, EgressAllow: optRules(r.EgressAllow), EgressDeny: optRules(r.EgressDeny),
-		EgressReportAllow: optRules(r.EgressReportAllow), EgressReportDeny: optRules(r.EgressReportDeny)}); err != nil {
+		EgressReportAllow: optRules(r.EgressReportAllow), EgressReportDeny: optRules(r.EgressReportDeny), UploadLimitMb: optInt(r.UploadLimitMB)}); err != nil {
 		return fmt.Errorf("set the sessions' network policy rules: %w", err)
 	}
 	return nil
@@ -101,7 +108,7 @@ func (s *Store) PutNetworkPolicy(ctx context.Context, accountID string, p Networ
 			return &LimitError{Limit: "SandboxNetworkPoliciesMax", Max: max, Observed: int(n.Others)}
 		}
 		if _, err := s.q.PutSandboxNetworkPolicy(ctx, tx, sqlc.PutSandboxNetworkPolicyParams{AccountID: accountID, Name: p.Name,
-			AllowRules: nonNilRules(p.Allow), DenyRules: nonNilRules(p.Deny), Enforcement: enforcement}); err != nil {
+			AllowRules: nonNilRules(p.Allow), DenyRules: nonNilRules(p.Deny), Enforcement: enforcement, UploadLimitMb: optInt(p.UploadLimitMB)}); err != nil {
 			return fmt.Errorf("put network policy: %w", err)
 		}
 		return nil
@@ -147,7 +154,7 @@ func (s *Store) networkPolicies(ctx context.Context, accountID, name string) ([]
 	out := make([]NetworkPolicyInfo, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, NetworkPolicyInfo{NetworkPolicy: NetworkPolicy{ID: r.ID, Name: r.Name, Allow: r.AllowRules, Deny: r.DenyRules,
-			Report: r.Enforcement == api.SandboxEnforcementReport, Revision: r.Revision},
+			Report: r.Enforcement == api.SandboxEnforcementReport, Revision: r.Revision, UploadLimitMB: int(r.UploadLimitMb)},
 			Active: r.Active, Pending: r.Pending, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC()})
 	}
 	return out, nil
@@ -163,7 +170,7 @@ func (s *Store) NetworkPolicy(ctx context.Context, accountID, name string) (Netw
 		return NetworkPolicy{}, fmt.Errorf("read network policy: %w", err)
 	}
 	return NetworkPolicy{ID: r.ID, Name: r.Name, Allow: r.AllowRules, Deny: r.DenyRules,
-		Report: r.Enforcement == api.SandboxEnforcementReport, Revision: r.Revision}, nil
+		Report: r.Enforcement == api.SandboxEnforcementReport, Revision: r.Revision, UploadLimitMB: int(r.UploadLimitMb)}, nil
 }
 
 // DeleteNetworkPolicy removes a policy no live session or checkpoint uses.
