@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
@@ -160,17 +162,22 @@ func (f fanoutTest) requireOneTry(run api.AgentRun, reason string) {
 	}
 }
 
+// dropDiskFloor lets runs start on a test host, which has less free disk than
+// production keeps for sandbox workspaces (20 GB); vmmd applies the setting hot.
+func dropDiskFloor(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := state.NewPgStore(pool).UpsertRuntimeConfig(context.Background(), state.RuntimeConfigUpdate{
+		Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"),
+		ApplyMode: state.RuntimeConfigApplyHot, Reason: "metal test on a small test host"}); err != nil {
+		t.Fatalf("turn the sandbox disk floor off: %v", err)
+	}
+}
+
 func TestMetalAgentRunFanout(t *testing.T) {
 	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": fanoutHarness, "usr/local/bin/opencode": fanoutHarness},
 		"FAAS_AGENTD_OUTPUT_FILES=1") // the judge reads them
 	releaseFlag(t, context.Background(), c.pool, platformflags.AgentRunFanout)
-	// A test host has less free disk than production keeps for sandbox
-	// workspaces (20 GB); vmmd applies the setting hot.
-	if _, err := state.NewPgStore(c.pool).UpsertRuntimeConfig(context.Background(), state.RuntimeConfigUpdate{
-		Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"),
-		ApplyMode: state.RuntimeConfigApplyHot, Reason: "fan-out metal test on a small test host"}); err != nil {
-		t.Fatalf("turn the sandbox disk floor off: %v", err)
-	}
+	dropDiskFloor(t, c.pool)
 	c.client.do(http.MethodPost, "/v1/agents", api.CreateAgentRequest{Name: "coder", AgentVersionSpec: api.AgentVersionSpec{
 		Harness: api.AgentHarness{Preset: "claude-code"}, PromptTemplate: "{{prompt}}", TimeoutSec: 900,
 		Integrations: map[string]string{"anthropic": c.integration}, AIBudgetMillicents: 200_000, KeepWorkspace: true}}, nil)

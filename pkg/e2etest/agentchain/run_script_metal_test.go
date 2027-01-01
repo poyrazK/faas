@@ -36,6 +36,7 @@ func TestMetalAgentRunScript(t *testing.T) {
 	// A run that started the harness would end with its result.
 	harness := "#!/bin/sh\nmkdir -p /work/output\necho '{\"total\":0,\"seen\":\"the harness ran\"}' >/work/output/result.json\n"
 	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": harness}, "FAAS_OUTBOUND_AGENT_CONNECTIONS=1", "SSL_CERT_FILE="+caFile)
+	dropDiskFloor(t, c.pool)
 	releaseFlag(t, context.Background(), c.pool, platformflags.AgentRunScripts)
 
 	var integration api.OutboundIntegrationOffer
