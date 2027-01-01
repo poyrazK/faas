@@ -1155,6 +1155,20 @@ var cliCommands = []cliCommand{
 			}}},
 	},
 	{
+		// ADR-20261228093500.
+		Name:    "app-volumes",
+		DocSlug: "app-volumes",
+		Short:   "Named volumes an app reads, and deploys that pick up new data",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the volumes an app reads and the versions it has", Positionals: []string{"<app>"},
+				Examples: []string{"gregale app volume list my-app"}},
+			{Name: "refresh", Short: "Deploy the live source again to read the volumes' newest versions", Positionals: []string{"<app>"}, Flags: []cliFlag{
+				{Name: "force", Short: "deploy again even when the app reads the newest versions", Bool: true},
+				{Name: "no-wait", Short: "return before the deployment is live", Bool: true},
+			}, Examples: []string{"gregale app volume refresh my-app"}},
+		},
+	},
+	{
 		Name:        "bindings",
 		DocSlug:     "bindings",
 		Short:       "Inspect an app's resource bindings and credential rotation",
@@ -1825,6 +1839,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "with --metric job_failures: count only this job's runs", Value: "NAME"},
 				{Name: "cron", Short: "with --metric cron_missed_runs or --failure-source cron: watch only this cron (see gregale cron list)", Value: "CRON_ID"},
 				{Name: "agent", Short: "with an agent_* --metric: watch only this agent", Value: "NAME"},
+				{Name: "score", Short: "with --metric agent_run_score_avg: average only this score", Value: "NAME"},
 				{Name: "channel", Short: "notification channel id (repeatable); with one, the webhook is optional", Value: "CHANNEL_ID", Repeatable: true},
 				{Name: "custom-metric", Short: "Pushed custom metric to watch; required with --metric custom_metric", Value: "NAME"},
 				{Name: "metric-label", Short: "with --custom-metric: watch the series with this label (repeatable)", Value: "KEY=VALUE", Repeatable: true},
@@ -1866,6 +1881,7 @@ var cliCommands = []cliCommand{
 				{Name: "job", Short: "job_failures rule: count only this job's runs (--job= clears)", Value: "NAME"},
 				{Name: "cron", Short: "cron_missed_runs or cron failure rule: watch only this cron (--cron= clears)", Value: "CRON_ID"},
 				{Name: "agent", Short: "agent_* rule: watch only this agent (--agent= clears)", Value: "NAME"},
+				{Name: "score", Short: "agent_run_score_avg rule: average only this score (--score= clears)", Value: "NAME"},
 			}, Examples: []string{"gregale alert update --app my-api --interactive"}},
 			{Name: "rm", Short: "Delete one alert rule", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "slug"}, {Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
 			{Name: "rotate-secret", Short: "Rotate the alert's webhook secret", Positionals: []string{"<alert-id>"}, Flags: []cliFlag{
@@ -3344,6 +3360,16 @@ var cliCommands = []cliCommand{
 				{Name: "interactive", Bool: true, Short: "choose a Job, run, and task to inspect"},
 				{Name: "max-bytes", Short: "maximum log payload size (1..1048576)", Value: "N"},
 			}},
+			// ADR-20261228093500 §4.
+			{Name: "volume", Short: "Named volumes a job reads, and the one it writes", Subcommands: []cliSub{
+				{Name: "list", Short: "List the volumes a job attaches, or the versions one run had", Positionals: []string{"<job>"},
+					Flags:    []cliFlag{{Name: "run", Short: "the versions this run read and wrote", Value: "RUN_ID"}},
+					Examples: []string{"gregale job volume list nightly", "gregale job volume list nightly --run RUN_ID"}},
+				{Name: "set", Short: "Replace the volumes a job attaches, from its next run on", Positionals: []string{"<job>", "[NAME:/path[:ro[@VERSION]|:rw]...]"},
+					Flags:    []cliFlag{{Name: "none", Short: "remove every volume from the job", Bool: true}},
+					Examples: []string{"gregale job volume set train data:/data models:/models:rw", "gregale job volume set train --none"},
+					Notes:    []string{"A job writes one volume at most, with one task per run. Only a run that succeeds publishes what it wrote."}},
+			}},
 			{Name: "registry", Short: "Manage private registry credentials for one job", Subcommands: []cliSub{
 				{Name: "list", Short: "List registry credentials for the job", Positionals: []string{"<job>"}},
 				{Name: "set", Short: "Store a registry credential for the job", Positionals: []string{"[<job>]"}, Examples: []string{"gregale job registry set --interactive"}, Flags: []cliFlag{
@@ -3775,6 +3801,12 @@ var cliCommands = []cliCommand{
 				{Name: "regenerate", Bool: true, Short: "with --summary, write a new summary when one exists"},
 				{Name: "integration", Value: "ID", Short: "with --summary, use this AI integration instead of Gregale's models"},
 				{Name: "model", Value: "NAME", Short: "with --summary, the model that writes it"},
+			}},
+			{Name: "notes-delivery", Short: "Send each release's notes to Slack, email or a webhook", Notes: []string{"The notes are sent once, when a release has taken over production.", "A webhook gets them when its events name release.notes.ready."}, Examples: []string{"gregale release notes-delivery --app my-api --notify team-slack,ops-email", "gregale release notes-delivery --app my-api --webhooks", "gregale release notes-delivery --app my-api --off"}, Flags: []cliFlag{
+				{Name: "app", Value: "SLUG", Short: "app slug (defaults to linked project app)"},
+				{Name: "notify", Value: "CHANNEL,...", Short: "Slack or email channels that get the notes"},
+				{Name: "off", Bool: true, Short: "stop sending the notes"},
+				{Name: "webhooks", Bool: true, Short: "send the notes only to webhooks that name release.notes.ready"},
 			}},
 			{Name: "migrations", Short: "Show what a release's new SQL migrations can break or lock", Notes: []string{"Source deploys with a release command are checked. Migrations are the .sql files in migrations, migration, migrate and drizzle directories."}, Examples: []string{"gregale release migrations v42 --app my-api", "gregale release migrations v42 --app my-api --check"}, Positionals: []string{"<id|vN>"}, Flags: []cliFlag{
 				{Name: "app", Value: "SLUG", Short: "app slug, to resolve vN revisions"},
@@ -6310,6 +6342,7 @@ var cliCommands = []cliCommand{
 					{Name: "file", Short: "GitHub Actions workflow file", Value: "PATH", Req: true},
 					{Name: "job", Short: "job to convert (default the only one)", Value: "ID"},
 					{Name: "repo", Short: "GitHub repository for the printed trigger command", Value: "OWNER/REPO"},
+					{Name: "secrets", Short: "keep the steps that use secrets, and read these from the sandbox job secrets of PROJECT/ENVIRONMENT", Value: "PROJECT/ENVIRONMENT"},
 					{Name: "out", Short: "new job file to write (default sandbox-job.json)", Value: "PATH"},
 				}, Examples: []string{"gregale sandbox job definition import ci --file .github/workflows/ci.yml --job test --repo acme/api"}},
 				{Name: "run", Short: "Start a saved definition and follow the job", Positionals: []string{"<name>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
@@ -6702,7 +6735,7 @@ var cliCommands = []cliCommand{
 					{Name: "watch", Short: "keep syncing as either side changes, until interrupted; never keeps the sandbox awake (a local change resumes it)", Bool: true},
 					{Name: "timeout", Short: "with a program: stop it after this long, up to 1h (default: the plan's longest)", Value: "DURATION"},
 				},
-				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and the directory's .gitignore and .gregaleignore patterns are skipped. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
+				Notes:    []string{"Files are compared by content hash with what both sides held after the last sync, so a rerun sends only files changed since, each way. .git, node_modules/, .venv/ and what Git ignores are skipped, with the .gitignore files above the directory in the same repository; .gregaleignore files work the same way. Empty directories are synced too, unless the session started before that was possible. A text file under 256 KiB edited on both sides is merged when the edits are on different lines and not next to each other; your version from before the merge is kept for undo. Any other path changed on both sides stops the sync and changes nothing, unless --on-conflict says which version to keep. Links the sandbox sends that point outside the directory are refused. Files of 256 KiB or more travel as chunks, and only the chunks the other side lacks are sent; an interrupted transfer resumes. A sync that would delete many files on one side stops before changing anything, until you pass --allow-deletes; with --watch the deletes wait and everything else keeps syncing. Renamed files do not count. With --watch the sync runs again on every change; the sandbox still freezes and pauses when idle, and a local change resumes it. With a program after --, the sync sends your edits, runs the program in the synced directory, and syncs again to bring back the files it changed; the exit code is the program's, and nothing runs when the first sync stops. If its files cannot all be brought back, a program that succeeded exits 1; with --json the answer holds the program's output (the last 48 KiB of each stream) and the changed files."},
 				Examples: []string{"gregale sandbox session sync 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 . --to /workspace/app", "gregale sandbox session sync $SANDBOX_ID --direction pull --dry-run", "gregale sandbox session sync $SANDBOX_ID . --diff", "gregale sandbox session sync $SANDBOX_ID . --only src --only README.md", "gregale sandbox session sync $SANDBOX_ID . --timeout 10m -- npm test", "gregale sandbox session sync $SANDBOX_ID . --commits"}},
 			{Name: "undo", Short: "List or bring back local files a workspace sync replaced or deleted", Positionals: []string{"[local-directory]"},
 				Flags: []cliFlag{
@@ -6718,6 +6751,33 @@ var cliCommands = []cliCommand{
 					{Name: "local-port", Short: "local port to listen on (default: the session port, or any free one)", Value: "N"},
 					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
 				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
+			{Name: "ssh", Short: "Open a shell, a command or an editor in a session over SSH", Positionals: []string{"[id]", "[-- command...]"},
+				Flags: []cliFlag{
+					{Name: "editor", Short: "open the sandbox in this editor on your computer", Value: "NAME", ClosedSet: []string{"code", "cursor", "zed"}},
+					{Name: "folder", Short: "the directory --editor opens (default /workspace)", Value: "DIR"},
+					{Name: "setup", Short: "add sandboxes to your SSH configuration, so ssh, scp, rsync and editors reach <id>.gregale", Bool: true},
+					{Name: "proxy", Short: "carry one SSH connection; ssh runs this itself", Value: "HOST"},
+				},
+				Notes: []string{
+					"Connections travel through Gregale with your account's access. No port of the sandbox is opened to the internet. A paused persistent sandbox resumes, and it stays awake, and billed, while you are connected.",
+					"--setup and --editor add one Include line to ~/.ssh/config. VS Code and Cursor need a sandbox made with --preset ubuntu.",
+					"The first connection installs an SSH server if the sandbox's image has none, which needs internet access.",
+				},
+				Examples: []string{"gregale sandbox session ssh $SANDBOX_ID", "gregale sandbox session ssh $SANDBOX_ID -- git status", "gregale sandbox session ssh $SANDBOX_ID --editor code --folder /workspace/app"}},
+			{Name: "remote-control", Short: "Use Claude Code in a session from the Claude app", Subcommands: []cliSub{
+				{Name: "start", Short: "Run Claude Code's Remote Control, or go back to its terminal", Positionals: []string{"<id>"},
+					Flags: []cliFlag{
+						{Name: "spend-limit", Short: "the most the sandbox may cost while Remote Control runs, in dollars (required to start)", Value: "USD", Capability: "sandbox-handoff"},
+						{Name: "folder", Short: "the directory Claude Code works in (default /workspace)", Value: "DIR"},
+					},
+					Notes: []string{
+						"Needs a persistent sandbox with --preset claude-code and --network web, and a Claude subscription: Remote Control does not work with an API key. You sign in to Claude in the sandbox once; Gregale does not store the login.",
+						"The sandbox stays awake, and billed, until you stop it or it reaches the limit, also while nobody uses it.",
+					},
+					Examples: []string{"gregale sandbox session remote-control start $SANDBOX_ID --spend-limit 5"}},
+				{Name: "stop", Short: "Stop Remote Control, so the sandbox can pause again", Positionals: []string{"<id>"},
+					Examples: []string{"gregale sandbox session remote-control stop $SANDBOX_ID"}},
+			}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
 		},
 	},
@@ -7072,10 +7132,13 @@ var cliCommands = []cliCommand{
 				{Name: "version", Short: "a stored version (default: the newest)", Value: "VERSION"},
 			}, Examples: []string{"gregale sandbox volume file download data /models/config.json",
 				"gregale sandbox volume file download data /results.csv - | head"}},
-			{Name: "upload", Short: "Upload a file to a volume no session writes", Positionals: []string{"<name>", "<local-file>", "<path>"}, Flags: []cliFlag{
+			{Name: "upload", Short: "Upload a file or a folder to a volume no session writes", Positionals: []string{"<name>", "<local-file|folder>", "[path]"}, Flags: []cliFlag{
+				{Name: "delete", Short: "with a folder: also delete the files it does not have", Bool: true},
 				{Name: "no-wait", Short: "return before the file is in the volume", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
-			}, Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json"}},
+			}, Notes: []string{"A folder goes through a short sandbox that writes the volume, billed as any other. Files already there are skipped, and the volume gets one new version."},
+				Examples: []string{"gregale sandbox volume file upload data config.json /models/config.json",
+					"gregale sandbox volume file upload data ./models /models --delete"}},
 			{Name: "delete-file", Short: "Delete a file or directory in a volume no session writes", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
 				{Name: "recursive", Short: "delete a directory with everything in it", Bool: true},
 				{Name: "no-wait", Short: "return before it is gone from the volume", Bool: true},
@@ -7901,6 +7964,11 @@ var cliCommands = []cliCommand{
 					{Name: "json", Short: "Print JSON", Bool: true},
 				},
 				Examples: []string{"gregale agent export pr-triage", "gregale agent export pr-triage --case flags-missing-tests --output ./tasks"}},
+			{Name: "scoring", Short: "Show how a model grades an agent's runs", Subcommands: []cliSub{
+				{Name: "get", Short: "Show the settings, this month's spend and the graded runs", Positionals: []string{"<name>"},
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent scoring get support"}},
+			}},
 			{Name: "rollout", Short: "Show or end the gradual rollout of an agent's new version", Subcommands: []cliSub{
 				{Name: "get", Short: "Compare the new version's runs with the old version's", Positionals: []string{"<name>"},
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
@@ -8075,6 +8143,7 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "Offer an agent, or change its offer", Positionals: []string{"<agent>"},
 					Notes: []string{"Flags you leave out keep the offer's current terms. Each change is a new revision; runs already started keep their price.",
 						"Price by run with --price, or by usage with --compute-price, --ai-markup-basis-points and --failed-runs.",
+						"A run whose outcome checks fail is free with --price. --failed-checks charge takes what it used instead, at --compute-price and --ai-markup-basis-points, and never more than --price.",
 						"Customers start runs only with --customer-start, an --input-schema and a plan that lists the agent."},
 					Flags: []cliFlag{
 						{Name: "title", Short: "what the customer sees the agent called", Value: "TEXT"},
@@ -8084,6 +8153,7 @@ var cliCommands = []cliCommand{
 						{Name: "compute-price", Short: "USD per GB-hour of a run's memory", Value: "USD"},
 						{Name: "ai-markup-basis-points", Short: "markup on what a run's model calls cost you; 10000 = 100%", Value: "N"},
 						{Name: "failed-runs", Short: "whether runs that do not succeed are charged for what they used", Value: "MODE", ClosedSet: []string{"charge", "free"}},
+						{Name: "failed-checks", Short: "whether runs whose outcome checks failed are charged for what they used", Value: "MODE", ClosedSet: []string{"charge", "free"}},
 						{Name: "model-key", Short: "whose provider key runs use", Value: "WHO", ClosedSet: []string{"seller", "customer"}},
 						{Name: "input-schema", Short: "JSON Schema file of the inputs a customer sends", Value: "FILE"},
 						{Name: "customer-start", Short: "let customers whose plan lists the agent start runs", Bool: true},
@@ -8129,6 +8199,16 @@ var cliCommands = []cliCommand{
 				{Name: "charge-waive", Short: "Take a run's charge off the customer's bill", Positionals: []string{"<run-id>"},
 					Notes: []string{"If a finalized statement already bills the run, the customer gets prepaid credit for the amount."},
 					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reason", Short: "why the charge is waived", Value: "TEXT", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				// ADR-20261230092924.
+				{Name: "disputes", Short: "List the charges customers dispute", Flags: []cliFlag{{Name: "state", Short: "open (the default), accepted or rejected", Value: "STATE", ClosedSet: []string{"open", "accepted", "rejected"}},
+					{Name: "limit", Short: "disputes per page", Value: "N"},
+					{Name: "before", Short: "continue after this run ID", Value: "RUN_ID"},
+					{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "dispute-accept", Short: "Accept a customer's dispute, which waives the charge", Positionals: []string{"<run-id>"},
+					Notes: []string{"If a finalized statement already bills the run, the customer gets prepaid credit for the amount."},
+					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reply", Short: "what the customer reads", Value: "TEXT"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "dispute-reject", Short: "Keep a disputed charge and tell the customer why", Positionals: []string{"<run-id>"},
+					Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "reply", Short: "what the customer reads", Value: "TEXT", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "keys", Short: "List the providers a customer stored a key for", Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "key-delete", Short: "Delete a customer's model key", Positionals: []string{"<provider>"}, Flags: []cliFlag{{Name: "tenant", Short: "platform tenant UUID", Value: "UUID", Req: true}, {Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "page", Short: "Show how your customers see their agents page", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
@@ -9250,6 +9330,8 @@ var cliCommands = []cliCommand{
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "status_class", "consumer_id"}},
 			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route, status or status_class)", Value: "STATUS"},
+			{Name: "country", Short: "only requests from this two-letter country code, such as US", Value: "COUNTRY"},
+			{Name: "consumer", Short: "only requests of this API consumer", Value: "ID"},
 			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
 			{Name: "series", Short: "show requests, errors and latency over time: 5-minute buckets up to 6h, hourly beyond", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},

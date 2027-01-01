@@ -155,6 +155,11 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	if *network != "" {
 		o.create.Network = &api.SandboxNetwork{Mode: *network}
 	}
+	if *commits {
+		if err := checkSandboxSyncCommits(local); err != nil {
+			return o, err
+		}
+	}
 	o.create.LifetimeS = int((*lifetime + time.Second - 1) / time.Second)
 	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, GitSnapshot: *commits, Commits: *commits, Resume: true, Brief: true, Merge: true}
 	return o, nil
@@ -236,22 +241,9 @@ type sandboxDev struct {
 func (d *sandboxDev) run(ctx context.Context) int {
 	if d.o.sync.ID == "" {
 		_, _ = fmt.Fprintln(osStderr, "Starting a sandbox...")
-		// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
-		// was told.
-		s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
-		if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
-			// A platform may not offer the Ubuntu image: nobody asked for it
-			// by name, so sandbox create's default does. apid has none of
-			// its own and refuses an empty preset.
-			_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
-			d.o.create.Preset = api.AgentPresetCodex
-			s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
-		}
-		if err != nil {
+		if err := d.create(ctx); err != nil {
 			return printErr("Could not start a sandbox", err)
 		}
-		d.o.sync.ID, d.started = s.ID, true
-		_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
 	}
 	if code := runSandboxSync(ctx, d.client, d.o.sync); code != 0 || ctx.Err() != nil {
 		// Nothing ran in the sandbox yet: a new one holds nothing to keep.
@@ -276,6 +268,27 @@ func (d *sandboxDev) run(ctx context.Context) int {
 		return 1
 	}
 	return code
+}
+
+// create starts the session.
+func (d *sandboxDev) create(ctx context.Context) error {
+	// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
+	// was told.
+	s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
+		// A platform may not offer the Ubuntu image: nobody asked for it
+		// by name, so sandbox create's default does. apid has none of
+		// its own and refuses an empty preset.
+		_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
+		d.o.create.Preset = api.AgentPresetCodex
+		s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	}
+	if err != nil {
+		return err
+	}
+	d.o.sync.ID, d.started = s.ID, true
+	_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
+	return nil
 }
 
 // work runs the command, or without one waits, until Ctrl-C or until the

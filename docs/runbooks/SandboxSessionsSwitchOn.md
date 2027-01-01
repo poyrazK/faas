@@ -479,6 +479,19 @@ the query above; the same holds for turning it off. Check that a run whose
 model waits between a click and typing shows one `desktop_steps` action whose
 steps include `desktop_wait`.
 
+#### A shorter wait before the screenshot
+
+`faas_sandbox_desktop_run_quiet_waits: true` (ADR-20261215080439 amendment 11)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS=1` while waits are steps.
+A `wait` that ends a group then ends once the screen has held still, after
+0.8 s at least. It is safe to switch at any time: a turn already
+recorded runs as it was recorded, and an older schedd, vmmd or
+desktop image waits the whole time. It takes effect on a node once schedd,
+the node's vmmd and its desktop image have the release, and only on desktops
+started from that image. Check that a run's last `desktop_wait` step has
+`until_quiet` and that its `desktop_steps` action took less than its waits
+together. Off: `faas_sandbox_desktop_run_quiet_waits: false`.
+
 ### Files from a run
 
 `faas_sandbox_desktop_run_files: true` (ADR-20261215080439 amendment 8)
@@ -792,7 +805,13 @@ to refuse new placements.
   one on, converge the control plane, then create a session with
   `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
-  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  node pulls the image. The code interpreter also needs the account flag
+  `sandbox_code_interpreter` (off for every account by default); release it to
+  the owner account first with `gregalectl flags allow --key
+  sandbox_code_interpreter --account-id <owner-account-id> --reason
+  "code interpreter trial" --yes`, run the `TestSandboxes` journey there
+  (`code_interpreter` logs the time to a ready session and to the first
+  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,

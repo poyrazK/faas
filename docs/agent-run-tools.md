@@ -364,7 +364,7 @@ instead of sending it with each call. Gregale compares the calls in memory and
 stores the tool's name and the counts, never the arguments or results.
 
 To hear about it, use the
-[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ### Send every run to your tracing tool
 
@@ -461,6 +461,54 @@ a token have the source `user`, so you can tell them from your own.
 Credentials and personal data are removed from comments. Comments are deleted
 after your plan's output retention; the values stay with the run. `rater` is
 stored as you send it, so use an ID and not a name or email address.
+
+#### Let a model grade runs
+
+> Automatic scoring is off until Gregale turns it on for your account.
+
+A model you choose can grade a sample of an agent's succeeded runs. Add `scoring`
+to the agent in `gregale.yaml`, or to its version in the API
+(`monthly_budget_millicents` in place of `monthly_budget_usd`):
+
+```yaml
+agents:
+  - name: pr-triage
+    scoring:
+      model: gpt-5-mini
+      provider: openai           # a key of models; left out when there is one
+      sample: 10                 # percent of succeeded runs; 10 when left out
+      monthly_budget_usd: "5.00" # required
+      criteria:                  # 1 to 5
+        - name: accuracy
+          rubric: "Does the label match what the issue asks for?"
+        - name: tone
+          rubric: "Is the reply polite and short?"
+```
+
+Each criterion becomes a score from 0 to 1 with source `auto`, and the model's
+reason as its comment. The scores count in `gregale agent stats` and
+`--score-below` like any other.
+
+- **What the model reads:** the agent's instructions, the run's prompt and
+  inputs, and its result or reply. It reads the steps in between only when the
+  agent has `record_content`. Long texts are shortened. Deleting a conversation
+  deletes the model's reasons for its runs too.
+- **What it costs:** the calls run on your own model integration, so its caps and
+  guardrails apply. Grading stops for the month at the agent's budget; the call
+  that reaches it can go slightly over. The model needs a known price.
+- **How many:** 50 runs a day on Hobby, 500 on Pro and 5,000 on Scale, for the
+  whole account. Free has no automatic scoring.
+- Development, test and unsuccessful runs are not graded. Neither is a run that
+  leaves nothing to read, or that waited over a day.
+
+```bash
+gregale agent scoring get support    # spend, and what became of the runs
+```
+
+A run can contain text from outsiders that tries to talk the model into a good
+grade. The model is told to ignore it, but treat grades as a signal and not as
+proof. To act on them, [send a worse version back](agents-as-code.md#roll-out-a-new-version-gradually)
+or [get an alert when the average falls](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ### Record what a run read and wrote
 
@@ -654,6 +702,8 @@ replaced winner as `automatic_winner_run_id`.
   check is updated in place. An email, review or pull request is a new one, and
   files in a bucket are written again; what the first winner sent stays. The
   deliveries are listed on the try's own run.
+- Over the API, repeat a request that got no answer with the same
+  `Idempotency-Key`, or its result is sent twice.
 - The run's `state` does not change, and neither its webhook nor a workflow step
   that waited for it hears of the new winner. A run where no try passed stays
   `failed`, with the chosen try's result.
@@ -661,6 +711,23 @@ replaced winner as `automatic_winner_run_id`.
   ended. Choosing it in that time keeps its files as long as a winner's.
 - Statistics keep counting the winner that the fan-out picked itself.
 - Choosing the first winner again takes your choice back.
+
+### From another agent
+
+Over MCP, in the opt-in `sandbox` toolset:
+
+| Tool | Does |
+|---|---|
+| `gregale_start_agent_run` | Starts a run, with `tries` or `presets`, `test`, `checks`, `pick` and `budget_usd` for several tries |
+| `gregale_compare_agent_run_tries` | Each try's verdict, time, cost, result, files and changed paths |
+| `gregale_choose_agent_run_winner` | Makes try `try` the winner, and sends its result with `deliver` |
+
+Starting and choosing need write access with `deploy:write`, on a connection to
+your own account that covers every app. `deliver` needs a `dedupe_key`: the same
+call with the same key sends the result once. A result over 8 KiB is cut to its
+start, and earlier when many long tries would not fit one answer.
+
+### Compare presets
 
 To see which preset is worth its cost, compare them over the agent's runs:
 

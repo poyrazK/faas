@@ -73,6 +73,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |
+| `gregale app-volumes` | `gregale app volume` |
 | `gregale approvals` | `gregale release approval` |
 | `gregale apps` | `gregale app list` |
 | `gregale audit-events` | `gregale audit` |
@@ -294,6 +295,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers charge-waive` | `gregale agent offer charge waive` |
 | `gregale agents offers charges` | `gregale agent offer charge list` |
 | `gregale agents offers delete` | `gregale agent offer delete` |
+| `gregale agents offers dispute-accept` | `gregale agent offer dispute accept` |
+| `gregale agents offers dispute-reject` | `gregale agent offer dispute reject` |
+| `gregale agents offers disputes` | `gregale agent offer dispute list` |
 | `gregale agents offers get` | `gregale agent offer get` |
 | `gregale agents offers key-delete` | `gregale agent offer key delete` |
 | `gregale agents offers keys` | `gregale agent offer key list` |
@@ -338,6 +342,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents score delete` | `gregale agent score delete` |
 | `gregale agents score list` | `gregale agent score list` |
 | `gregale agents score set` | `gregale agent score set` |
+| `gregale agents scoring get` | `gregale agent scoring get` |
 | `gregale agents stats` | `gregale agent stats` |
 | `gregale agents team list` | `gregale agent team list` |
 | `gregale agents team run` | `gregale agent team run` |
@@ -501,6 +506,7 @@ touch them. The tables below map each earlier name.
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
 | `gregale deployment migrations` | `gregale release migrations` |
+| `gregale deployment notes-delivery` | `gregale release notes-delivery` |
 | `gregale deployment notes` | `gregale release notes` |
 | `gregale deployment repair` | `gregale release repair` |
 | `gregale deployment report` | `gregale release report` |

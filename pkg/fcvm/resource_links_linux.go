@@ -33,58 +33,99 @@ func resourceNetworkContext() (*resourceMountIdentity, error) {
 	return &id, nil
 }
 
-// resourceLinkDumpAttempts bounds re-reads of a link dump the kernel marked
-// interrupted (NLM_F_DUMP_INTR: the table changed while it was read).
-const resourceLinkDumpAttempts = 5
-
-var errInterruptedLinkInventory = errors.New("interrupted link inventory")
-
 // Query rtnetlink in the actual calling network namespace. sysfs may still
 // expose another namespace's links after setns/unshare and is not authority.
-// An interrupted dump is read again: on a busy host another VM's veth
-// changes the table mid-dump, and failing on the first one left an app task's
-// teardown unconfirmed (Hunt 33 H33-7).
+//
+// Each lookup asks for one link, never for the whole table: the kernel marks a
+// table dump interrupted whenever any link changes while it is read, so a burst
+// of starts, each adding and removing its own veths, kept failing the others.
+// The name comes first; a renamed owned index must retain the slot.
 func resourceNetworkLinkAt(name string, index int) (*resourceLinkIdentity, error) {
-	for attempt := 1; ; attempt++ {
-		link, err := resourceNetworkLinkDump(name, index)
-		if !errors.Is(err, errInterruptedLinkInventory) || attempt == resourceLinkDumpAttempts {
+	if name != "" {
+		link, err := resourceNetworkLinkGet(0, name)
+		if err != nil || link != nil {
 			return link, err
 		}
 	}
+	if index <= 0 {
+		return nil, nil
+	}
+	return resourceNetworkLinkGet(index, "")
 }
 
-func resourceNetworkLinkDump(name string, index int) (*resourceLinkIdentity, error) {
-	data, err := syscall.NetlinkRIB(unix.RTM_GETLINK, unix.AF_UNSPEC)
-	if err != nil {
-		return nil, err
-	}
-	messages, err := syscall.ParseNetlinkMessage(data)
-	if err != nil {
-		return nil, err
-	}
-	var byName, byIndex *resourceLinkIdentity
-	for _, msg := range messages {
-		if msg.Header.Flags&unix.NLM_F_DUMP_INTR != 0 {
-			return nil, errInterruptedLinkInventory
+// resourceNetworkLinkGet reads the link with this index or, when index is 0,
+// this name. It returns nil without an error when there is none.
+func resourceNetworkLinkGet(index int, name string) (*resourceLinkIdentity, error) {
+	var attributes []byte
+	if index == 0 {
+		if len(name) >= unix.IFNAMSIZ {
+			return nil, fmt.Errorf("link name %q is too long", name)
 		}
-		if msg.Header.Type != unix.RTM_NEWLINK {
+		attributes = make([]byte, (unix.SizeofRtAttr+len(name)+1+3)&^3)
+		binary.NativeEndian.PutUint16(attributes[:2], uint16(unix.SizeofRtAttr+len(name)+1))
+		binary.NativeEndian.PutUint16(attributes[2:4], unix.IFLA_IFNAME)
+		copy(attributes[unix.SizeofRtAttr:], name)
+	}
+	messages, err := resourceLinkRequest(unix.RTM_GETLINK, unix.NLM_F_REQUEST, index, attributes)
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range messages {
+		if msg.Header.Seq != 1 {
 			continue
 		}
-		link, err := parseResourceLink(msg.Data)
-		if err != nil {
-			return nil, err
-		}
-		if link.Name == name {
-			byName = link
-		}
-		if index > 0 && link.Index == index {
-			byIndex = link
+		switch msg.Header.Type {
+		case unix.RTM_NEWLINK:
+			return parseResourceLink(msg.Data)
+		case unix.NLMSG_ERROR:
+			if len(msg.Data) < 4 {
+				return nil, errors.New("short rtnetlink error")
+			}
+			code := syscall.Errno(-int32(binary.NativeEndian.Uint32(msg.Data[:4])))
+			if code == unix.ENODEV {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("read link %q index %d: %w", name, index, code)
 		}
 	}
-	if byName != nil {
-		return byName, nil
+	return nil, errors.New("rtnetlink link answer missing")
+}
+
+// resourceLinkRequest sends one link request and returns the kernel's answer.
+func resourceLinkRequest(kind, flags uint16, index int, attributes []byte) ([]syscall.NetlinkMessage, error) {
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	if err != nil {
+		return nil, err
 	}
-	return byIndex, nil // a renamed owned index must retain the slot
+	defer func() { _ = unix.Close(fd) }()
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 5}); err != nil {
+		return nil, err
+	}
+	request := make([]byte, unix.NLMSG_HDRLEN+unix.SizeofIfInfomsg, unix.NLMSG_HDRLEN+unix.SizeofIfInfomsg+len(attributes))
+	request = append(request, attributes...)
+	binary.NativeEndian.PutUint32(request[:4], uint32(len(request)))
+	binary.NativeEndian.PutUint16(request[4:6], kind)
+	binary.NativeEndian.PutUint16(request[6:8], flags)
+	binary.NativeEndian.PutUint32(request[8:12], 1)
+	binary.NativeEndian.PutUint32(request[unix.NLMSG_HDRLEN+4:unix.NLMSG_HDRLEN+8], uint32(index))
+	if err := unix.Sendto(fd, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		return nil, err
+	}
+	response := make([]byte, 32<<10)
+	n, _, recvFlags, from, err := unix.Recvmsg(fd, response, nil, 0)
+	for errors.Is(err, unix.EINTR) { // a receive timeout turns off SA_RESTART
+		n, _, recvFlags, from, err = unix.Recvmsg(fd, response, nil, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sender, ok := from.(*unix.SockaddrNetlink); !ok || sender.Pid != 0 {
+		return nil, errors.New("unexpected rtnetlink sender")
+	}
+	if recvFlags&unix.MSG_TRUNC != 0 {
+		return nil, errors.New("rtnetlink answer is too long")
+	}
+	return syscall.ParseNetlinkMessage(response[:n])
 }
 
 func parseResourceLink(data []byte) (*resourceLinkIdentity, error) {
@@ -141,33 +182,7 @@ func resourceNetworkLinkDelete(index int) error {
 	if index <= 0 || index > 1<<31-1 {
 		return errors.New("invalid veth deletion index")
 	}
-	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = unix.Close(fd) }()
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 5}); err != nil {
-		return err
-	}
-	request := make([]byte, unix.NLMSG_HDRLEN+unix.SizeofIfInfomsg)
-	binary.NativeEndian.PutUint32(request[:4], uint32(len(request)))
-	binary.NativeEndian.PutUint16(request[4:6], unix.RTM_DELLINK)
-	binary.NativeEndian.PutUint16(request[6:8], unix.NLM_F_REQUEST|unix.NLM_F_ACK)
-	binary.NativeEndian.PutUint32(request[8:12], 1)
-	binary.NativeEndian.PutUint32(request[unix.NLMSG_HDRLEN+4:unix.NLMSG_HDRLEN+8], uint32(index))
-	if err := unix.Sendto(fd, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return err
-	}
-	response := make([]byte, 4096)
-	n, from, err := unix.Recvfrom(fd, response, 0)
-	if err != nil {
-		return err
-	}
-	sender, ok := from.(*unix.SockaddrNetlink)
-	if !ok || sender.Pid != 0 {
-		return errors.New("unexpected rtnetlink deletion sender")
-	}
-	messages, err := syscall.ParseNetlinkMessage(response[:n])
+	messages, err := resourceLinkRequest(unix.RTM_DELLINK, unix.NLM_F_REQUEST|unix.NLM_F_ACK, index, nil)
 	if err != nil {
 		return err
 	}

@@ -66,8 +66,16 @@ your directory as it makes them, and yours reach the agent.
 
 ## What is not synced
 
-`.git`, `node_modules/`, `.venv/` and everything your `.gitignore` and
-`.gregaleignore` files match stay on their side. So install dependencies
+`.git`, `node_modules/`, `.venv/` and everything Git ignores stay on their
+side. That includes the `.gitignore` files in the folders above, up to the top
+of the repository, `.git/info/exclude` and your global ignore file. To skip
+files Git keeps, list them in a `.gregaleignore` file, in any folder. If you
+name a folder that is itself ignored, it is synced.
+
+A file Git tracks is synced even when an ignore file names it (you added it with
+`git add -f`), unless `.gregaleignore` names it too.
+
+So install dependencies
 inside the sandbox, as the examples do. Those files are gone when the session
 closes. To keep them between runs, keep the session:
 
@@ -93,6 +101,8 @@ gregale sandbox session sync $SANDBOX_ID . --commits
 
 - Commits on the branch checked out in the sandbox come to a branch here,
   `gregale/SANDBOX_ID`. Your own branch, index and remotes do not change.
+- Git in the sandbox uses your `core.autocrlf` and `core.eol` settings, so files
+  with Windows line endings do not show up as changed there.
 - When the sandbox cannot fetch `origin`, as with a private repository, your
   last commit is sent from this computer, without the older history. Your Git
   login is not sent. If that commit holds a file your ignore files keep out of
@@ -105,7 +115,8 @@ commits over and keeps your files as they are. After that the next sync moves
 the sandbox on with you. If you rebase or cherry-pick the commits instead, the
 sandbox keeps its own.
 
-Sync the top directory of the repository, and pass `--commits` from the first
+`--commits` needs the top directory of the repository: in a folder inside it,
+the command stops and names the directory to sync. Pass `--commits` from the first
 sync on: a sandbox that already has your files without Git does not get it
 later. `sandbox dev` does not close a sandbox that holds commits it could not
 bring, for example on another branch.
@@ -121,6 +132,9 @@ Choose a rule up front with `--on-conflict local`, `remote` or `keep-both`.
 
 If the last sync cannot finish, because of a conflict or a lost connection,
 the session is left running and the command prints how to sync and close it.
+
+A file that cannot be synced does not stop the others: one you may not read, or
+one with a line break in its name. The command names it.
 
 A delete of many files on one side is held until you confirm it, so an emptied
 directory does not empty the other one.

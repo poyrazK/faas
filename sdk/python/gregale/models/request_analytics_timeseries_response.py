@@ -64,6 +64,13 @@ class RequestAnalyticsTimeseriesResponse:
     status: str | Unset = UNSET
     """The `status` filter the series was read with (a code or a class); absent when the series counts every
     status."""
+    country: str | Unset = UNSET
+    """The `country` filter the series was read with, if any."""
+    consumer_id: str | Unset = UNSET
+    """The `consumer_id` filter the series was read with, if any."""
+    unlisted_requests: int | Unset = UNSET
+    """Requests of the series window whose country or consumer was not kept; the filtered series can be short by up
+    to this many. Absent when it is zero."""
     series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
     telemetry_complete: bool | Unset = UNSET
     """Same as on the analytics overview: true when every gateway delivered the series window, judged up to two
@@ -108,6 +115,12 @@ class RequestAnalyticsTimeseriesResponse:
 
         status = self.status
 
+        country = self.country
+
+        consumer_id = self.consumer_id
+
+        unlisted_requests = self.unlisted_requests
+
         series: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.series, Unset):
             series = []
@@ -148,6 +161,12 @@ class RequestAnalyticsTimeseriesResponse:
             field_dict["group_by"] = group_by
         if status is not UNSET:
             field_dict["status"] = status
+        if country is not UNSET:
+            field_dict["country"] = country
+        if consumer_id is not UNSET:
+            field_dict["consumer_id"] = consumer_id
+        if unlisted_requests is not UNSET:
+            field_dict["unlisted_requests"] = unlisted_requests
         if series is not UNSET:
             field_dict["series"] = series
         if telemetry_complete is not UNSET:
@@ -210,6 +229,12 @@ class RequestAnalyticsTimeseriesResponse:
 
         status = d.pop("status", UNSET)
 
+        country = d.pop("country", UNSET)
+
+        consumer_id = d.pop("consumer_id", UNSET)
+
+        unlisted_requests = d.pop("unlisted_requests", UNSET)
+
         _series = d.pop("series", UNSET)
         series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
         if _series is not UNSET:
@@ -244,6 +269,9 @@ class RequestAnalyticsTimeseriesResponse:
             window_totals=window_totals,
             group_by=group_by,
             status=status,
+            country=country,
+            consumer_id=consumer_id,
+            unlisted_requests=unlisted_requests,
             series=series,
             telemetry_complete=telemetry_complete,
             telemetry_gaps=telemetry_gaps,

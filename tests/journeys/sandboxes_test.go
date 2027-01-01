@@ -114,6 +114,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("usage_and_live_stats", j.usageAndStats)
 	s.check("running_time_billing", j.runningTimeBilling)
 	s.check("registries_egress", j.egress)
+	s.check("pip_install", j.pipInstall)
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
 	s.check("folder_save_and_mount", j.folderMount)
@@ -123,10 +124,12 @@ func TestSandboxes(t *testing.T) {
 	s.check("workspace_sync_safety", j.workspaceSyncSafety)
 	s.check("workspace_sync_run", j.workspaceSyncRun)
 	s.check("workspace_sync_review", j.workspaceSyncReview)
+	s.check("workspace_sync_git", j.workspaceSyncGit)
 	s.check("workspace_fork_transfer", j.workspaceForkTransfer)
 	s.check("sandbox_dev", j.keepingMainAlive(j.sandboxDev))
 	s.check("handoff_and_pull", j.keepingMainAlive(j.handoff))
 	s.check("cli_port_forward", j.portForward)
+	s.check("cli_ssh", j.ssh)
 	s.check("public_tcp_port", j.publicTCP)
 	// These run on their own sessions for ~10 minutes; the main session is
 	// kept from idling out (SandboxIdleExpirySec) until close_session.
@@ -137,6 +140,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
 	s.check("docker_private_image", j.keepingMainAlive(j.dockerPrivateImage))
+	s.check("code_interpreter", j.keepingMainAlive(j.codeInterpreter))
 	s.check("private_app_calls", j.keepingMainAlive(j.privateApp))
 	s.check("private_app_connects_to_session", j.keepingMainAlive(j.privateCaller))
 	s.check("private_group", j.keepingMainAlive(j.privateGroup))
@@ -278,6 +282,12 @@ func (j *sandboxJourney) waitReady(t *testing.T, id string) string {
 // data sends one data-plane request with the session token. body is sent
 // as JSON unless it is []byte.
 func (j *sandboxJourney) data(method, id, token, path string, query url.Values, body any) httpResult {
+	return j.dataVia(httpClient, method, id, token, path, query, body)
+}
+
+// dataVia is data through client, for a call that may outlast httpClient's
+// timeout.
+func (j *sandboxJourney) dataVia(client *http.Client, method, id, token, path string, query url.Values, body any) httpResult {
 	var reader io.Reader
 	contentType := ""
 	switch b := body.(type) {
@@ -305,7 +315,7 @@ func (j *sandboxJourney) data(method, id, token, path string, query url.Values, 
 		req.Header.Set("Content-Type", contentType)
 	}
 	start := time.Now()
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return httpResult{err: err, elapsed: time.Since(start)}
 	}
@@ -340,6 +350,13 @@ func (j *sandboxJourney) mustRun(t *testing.T, runAs, cmd string) string {
 		t.Fatalf("exec %q exited %d (timed out %t): %s%s", cmd, out.ExitCode, out.TimedOut, tail(out.Stdout, 500), tail(out.Stderr, 500))
 	}
 	return strings.TrimSpace(out.Stdout)
+}
+
+// pipInstall: `pip install` works in a session as it does on a developer's
+// own machine. The default image answered "externally-managed-environment"
+// (PEP 668) until its marker file was removed (prod probe 2026-12-29).
+func (j *sandboxJourney) pipInstall(t *testing.T) {
+	j.mustRun(t, "", "python3 -m pip install --quiet --no-input --disable-pip-version-check six && python3 -c 'import six'")
 }
 
 // execUserAndRoot: commands run as the unprivileged guest user by default

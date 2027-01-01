@@ -33098,6 +33098,16 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default), status or status_class. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: country
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[A-Za-z]{2}|__unknown__)$' }
+          description: "Keep only requests from this two-letter country code (`US`), or `__unknown__` for requests without one. Totals and the one returned group then count only those requests, and `group_by` defaults to country. Cannot be combined with `consumer_id`, `status` or another `group_by`. Sampled measures are left out. A window the analytics rollups do not cover is rejected."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+          description: "Keep only requests of this API consumer (its UUID), or `__anonymous__` for requests without one. It works as `country` does, with `group_by` defaulting to consumer_id."
         - name: compare
           in: query
           required: false
@@ -33657,6 +33667,16 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route, status or status_class, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: country
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[A-Za-z]{2}|__unknown__)$' }
+          description: "Series of one two-letter country code (`US`), or `__unknown__`. The answer has `points` and `window_totals`. Cannot be combined with `consumer_id`, `route`, `method`, `status` or another `group_by`. A window the analytics rollups do not cover is rejected."
+        - name: consumer_id
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+          description: "Series of one API consumer (its UUID), or `__anonymous__`, with the same limits as `country`."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -46955,6 +46975,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/release-notes-delivery:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: getReleaseNotesDelivery
+      summary: Show where an app's release notes are sent.
+      description: "enabled is false when they are not sent. last is the newest release announced and how its channels took it."
+      responses:
+        '200':
+          description: The app's release notes delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesDelivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [deployments]
+      operationId: setReleaseNotesDelivery
+      summary: Send an app's release notes when a release takes over.
+      description: "Turns delivery on or replaces its channels. Each production release that takes over from then on is announced once. Webhooks get the notes when their event filter names release.notes.ready; without notify_channels at least one such webhook must exist. Needs the admin scope (a signed-in session or an admin key)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetReleaseNotesDeliveryRequest' }
+            example: {"notify_channels": ["team-slack"]}
+      responses:
+        '200':
+          description: The saved delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseNotesDelivery' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [deployments]
+      operationId: deleteReleaseNotesDelivery
+      summary: Stop sending an app's release notes.
+      description: "Succeeds when they were not sent. Needs the admin scope (a signed-in session or an admin key)."
+      responses:
+        '204':
+          description: The notes are no longer sent.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /v1/deployments/{id}/migration-check:
     parameters:
       - $ref: '#/components/parameters/Id32'
@@ -82788,7 +82859,7 @@ paths:
       tags: [flags]
       operationId: postAnalyticsEvents
       summary: Send analytics events with an ingest key.
-      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments. Each key sends at most 20 batches a second."
+      description: "Events from any backend (server key) or a browser (browser key, from its allowed origins). Each event names its customer by customer_id or customer_ref (the platform tenant's external reference); unknown customers are dropped. With a browser key an event that carries a subject may name no customer, where anonymous visitors are enabled; it counts in subject insights only. Names starting gregale. are reserved and counted invalid. A server key sent with an Origin header is refused. Accepted events count against the monthly event quota; browser events never feed experiments or cohorts. Each key sends at most 20 batches a second."
       security:
         - analyticsIngestKey: []
       requestBody:
@@ -82831,7 +82902,7 @@ paths:
       tags: [flags]
       operationId: createProjectInsightCohort
       summary: Save a cohort.
-      description: "Members are computed within a minute, then hourly. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000)."
+      description: "Members are computed within a minute, then hourly. Events sent with a browser key do not count. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000)."
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
@@ -100058,7 +100129,7 @@ paths:
       tags: [flags]
       operationId: orgCreateProjectInsightCohort
       summary: "Save a cohort in a company project."
-      description: "Members are computed within a minute, then hourly. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000) (POST /cohorts in a company project)."
+      description: "Members are computed within a minute, then hourly. Events sent with a browser key do not count. At most 20 cohorts per environment (409 analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale 100,000) (POST /cohorts in a company project)."
       parameters:
         - $ref: '#/components/parameters/OrgProjectOrganization'
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
@@ -119356,6 +119427,14 @@ components:
         oldest_pending_at: { type: string, format: date-time }
         capture_id: { type: string, format: uuid, description: Marker of the active capture. }
         pending_install: { $ref: '#/components/schemas/PostgresChangesPendingInstall' }
+        delivery_issue: { $ref: '#/components/schemas/PostgresChangesDeliveryIssue' }
+    PostgresChangesDeliveryIssue:
+      description: Why captured changes cannot be delivered now, apart from the relay's own health. Absent when nothing stands in the way.
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'Stable code. queue_consumer_missing: the app has no enabled, app-wide consumer of the queue.' }
+        message: { type: string, description: What is wrong and how to fix it. }
     CreateCommitSourceRequest:
       description: Register an immutable database source bound to managed Operations or application-event publication. Event destinations require version 3, no operation policy and no customer selection.
       type: object
@@ -160732,6 +160811,7 @@ components:
             - agent_missed_runs
             - agent_run_loops
             - agent_run_spend_usd
+            - agent_run_score_avg
             - cache_memory_used_pct
             - cache_evicted_keys
             - cache_resets
@@ -160770,7 +160850,11 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'The agent an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule watches; absent when it watches every agent the rule may see.'
+          description: 'The agent an agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd or agent_run_score_avg rule watches; absent when it watches every agent the rule may see.'
+        agent_score_name:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+          description: 'The score an agent_run_score_avg rule averages; absent when it averages every score.'
         slo_id:
           type: string
           format: uuid
@@ -160857,7 +160941,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, agent_run_score_avg, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -160895,7 +160979,11 @@ components:
         agent_name:
           type: string
           pattern: '^[a-z][a-z0-9-]{0,62}$'
-          description: 'agent_run_failures, agent_missed_runs, agent_run_loops and agent_run_spend_usd rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
+          description: 'agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd and agent_run_score_avg rules only. Watch only this hosted agent. Omitted, agent_run_failures counts the runs of the agents the app declares and of the account''s agents that no app declares, and agent_missed_runs reports the app''s worst schedule.'
+        agent_score_name:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+          description: 'agent_run_score_avg rules only. Average only the scores of this name; omitted averages every score. The rule fires on an average, from 0 to 1, of at least 5 scored runs.'
         slo_id:
           type: string
           format: uuid
@@ -160971,13 +161059,17 @@ components:
         agent_name:
           type: string
           maxLength: 63
-          description: 'Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops or agent_run_spend_usd rule. Omission preserves it and an empty string clears it.'
+          description: 'Change the agent filter of an agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd or agent_run_score_avg rule. Omission preserves it and an empty string clears it.'
+        agent_score_name:
+          type: string
+          maxLength: 64
+          description: 'Change which score an agent_run_score_avg rule averages. Omission preserves it and an empty string clears it.'
         name: { type: string }
         enabled: { type: boolean }
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, agent_run_failures, agent_missed_runs, agent_run_loops, agent_run_spend_usd, agent_run_score_avg, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: { type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline] }
         threshold: { type: number, format: double }
         window_spec: { type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d'] }
@@ -167328,6 +167420,43 @@ components:
         integration_id: { type: string, format: uuid }
         model: { type: string, maxLength: 200, description: "Required with integration_id." }
         regenerate: { type: boolean }
+    ReleaseNotesDelivery:
+      description: "Where an app's release notes are sent when a release takes over production."
+      type: object
+      required: [app, enabled, notify_channels, webhooks]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+        notify_channels:
+          type: array
+          description: "Slack and email channels that still exist."
+          items: { type: string }
+        webhooks: { type: integer, minimum: 0, description: "App and account webhooks whose events name release.notes.ready." }
+        enabled_at: { type: string, format: date-time, description: "Releases that took over before this are not announced." }
+        updated_by: { type: string }
+        last: { $ref: '#/components/schemas/ReleaseNotesDeliveryLast' }
+    ReleaseNotesDeliveryLast:
+      description: "The newest release announced."
+      type: object
+      required: [deployment_id, state]
+      properties:
+        deployment_id: { type: string }
+        revision: { type: integer }
+        state: { type: string, enum: [waiting, sent, skipped] }
+        sent_at: { type: string, format: date-time }
+        channel_state: { type: string, enum: [pending, delivered, failed], description: "Absent when no channel was told." }
+        channel_error: { type: string }
+    SetReleaseNotesDeliveryRequest:
+      type: object
+      description: The channels that get an app's release notes.
+      required: [notify_channels]
+      properties:
+        notify_channels:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          description: "Names of Slack or email channels. Empty sends to webhooks only."
+          items: { type: string, minLength: 1 }
     ReleaseReport:
       description: "How often production releases go out, how many failed and how fast they were taken back."
       type: object
@@ -170289,6 +170418,7 @@ components:
         p50_ms: { type: integer, minimum: 0 }
         p95_ms: { type: integer, minimum: 0 }
         p99_ms: { type: integer, minimum: 0 }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "With a country or consumer filter: requests of the previous window whose country or consumer was not kept; its counts can be short by up to this many. Absent when none." }
 
     RouteCustomerObservation:
       type: object
@@ -170925,6 +171055,9 @@ components:
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        country: { type: string, description: "The `country` filter of the request; absent without one." }
+        consumer_id: { type: string, description: "The `consumer_id` filter of the request; absent without one." }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "With a country or consumer filter: requests of the window whose country or consumer was not kept, because each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when it is zero." }
         previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
           type: array
@@ -171325,10 +171458,13 @@ components:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesPoint' }
         window_totals:
-          description: Included for an ungrouped series filtered to an exact route and method.
+          description: Included for an ungrouped series with a filter.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, status_class, consumer_id] }
         status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
+        country: { type: string, description: "The `country` filter the series was read with, if any." }
+        consumer_id: { type: string, description: "The `consumer_id` filter the series was read with, if any." }
+        unlisted_requests: { type: integer, format: int64, minimum: 0, description: "Requests of the series window whose country or consumer was not kept; the filtered series can be short by up to this many. Absent when it is zero." }
         series:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesSeries' }
@@ -177494,6 +177630,42 @@ components:
           description: "The abort evidence when the circuit breaker, a person, or the worker lease expiry aborted the rollout. Aborts by route monitors, alert rollbacks and profile gates carry only reason."
       additionalProperties: true
 
+    ReleaseNotesReadyWebhookPayload:
+      type: object
+      description: "A release took over production; its notes. Sent only to webhooks whose events name release.notes.ready. markdown is ready for a changelog or a GitHub release."
+      required: [app_id, app, deployment_id, commits_known, total_commits, commits, pull_requests, authors, changes, markdown]
+      properties:
+        app_id: { type: string }
+        app: { type: string }
+        deployment_id: { type: string }
+        revision: { type: integer }
+        previous_deployment_id: { type: string }
+        previous_revision: { type: integer }
+        commit: { type: string }
+        commits_known: { type: boolean }
+        commits_note: { type: string, description: "Why the commits are missing." }
+        total_commits: { type: integer }
+        commits:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        removed_commits:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesCommit' }
+        pull_requests:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ReleaseNotesPullRequest' }
+        authors:
+          type: array
+          items: { type: string }
+        changes: { type: string }
+        compare_url: { type: string }
+        summary: { type: string, description: "Written by an AI model, when someone asked for it before the release was announced." }
+        markdown: { type: string }
+      additionalProperties: true
+
     RolloutInvestigationReadyWebhookPayload:
       type: object
       description: A saved-preview canary investigation finished collecting evidence.
@@ -179162,6 +179334,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180284,6 +180457,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180426,7 +180600,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -180493,6 +180667,7 @@ components:
               - deployment.failed
               - rollout.completed
               - rollout.aborted
+              - release.notes.ready
               - rollout.investigation.ready
               - rollout.outcome.recorded
               - job.finished
@@ -180626,7 +180801,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "release.notes.ready", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.expiring", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.run.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }

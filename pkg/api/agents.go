@@ -60,8 +60,11 @@ const (
 	// yet. CodeAgentMemoryNotFound: the agent has no such fact.
 	// CodeAgentMemoryExists: it already has that fact for the tenant.
 	CodeAgentMemoryUnavailable = "agent_memory_unavailable"
-	CodeAgentMemoryNotFound    = "agent_memory_not_found"
-	CodeAgentMemoryExists      = "agent_memory_exists"
+	// CodeAgentScoringUnavailable: a model cannot grade this account's runs
+	// yet.
+	CodeAgentScoringUnavailable = "agent_scoring_unavailable"
+	CodeAgentMemoryNotFound     = "agent_memory_not_found"
+	CodeAgentMemoryExists       = "agent_memory_exists"
 	// CodeAgentRunCheckpointUnavailable: the run in continue_from has no
 	// checkpoint of from_step, or it expired.
 	CodeAgentRunCheckpointUnavailable = "agent_run_checkpoint_unavailable"
@@ -257,6 +260,9 @@ type AgentVersionSpec struct {
 	// Memory has the version's runs remember facts for later runs
 	// (ADR-20261224201500). It needs record_content. Off by default.
 	Memory *AgentMemory `json:"memory,omitempty"`
+	// Scoring has a model grade a sample of the version's succeeded runs
+	// (ADR-20261222121500 amendment 8). Off by default.
+	Scoring *AgentScoring `json:"scoring,omitempty"`
 	// Checkpoints also keeps the files and the session as they were before
 	// each model call, so a new run can go back to one of them with from_step
 	// (ADR-20261224211500). It needs KeepWorkspace and a preset harness with
@@ -622,8 +628,10 @@ type DecideAgentRunApprovalRequest struct {
 
 // AgentRunApprovalRequestedWebhookPayload is agent_run.approval_requested.
 type AgentRunApprovalRequestedWebhookPayload struct {
-	ApprovalID       string `json:"approval_id"`
-	RunID            string `json:"run_id"`
+	ApprovalID string `json:"approval_id"`
+	RunID      string `json:"run_id"`
+	// ConversationID is set when the run is a conversation's turn.
+	ConversationID   string `json:"conversation_id,omitempty"`
 	AgentID          string `json:"agent_id"`
 	Tenant           string `json:"tenant,omitempty"`
 	Tool             string `json:"tool"`

@@ -127,6 +127,43 @@ func (q *Queries) ListReferencedSnapshotCaptureKeys(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const listRetiredLayerArtifactKeys = `-- name: ListRetiredLayerArtifactKeys :many
+SELECT storage_key
+  FROM layer_artifact_retention
+ WHERE storage_key = ANY($1::text[])
+   AND state = 'deleted'
+   AND deleted_at < $2::timestamptz
+ ORDER BY storage_key
+`
+
+type ListRetiredLayerArtifactKeysParams struct {
+	Keys          []string
+	RetiredBefore pgtype.Timestamptz
+}
+
+// Of keys, the layers deleted from shared storage before retired_before. Only
+// 'deleted' counts: the reference fence never lets such a key gain a consumer
+// again, while a 'retained' or 'deleting' one may still be read.
+func (q *Queries) ListRetiredLayerArtifactKeys(ctx context.Context, db DBTX, arg ListRetiredLayerArtifactKeysParams) ([]string, error) {
+	rows, err := db.Query(ctx, listRetiredLayerArtifactKeys, arg.Keys, arg.RetiredBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var storage_key string
+		if err := rows.Scan(&storage_key); err != nil {
+			return nil, err
+		}
+		items = append(items, storage_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeReleaseRetention = `-- name: ListRuntimeReleaseRetention :many
 SELECT r.id, r.runtime, r.architecture, r.created_at,
        (EXISTS (SELECT 1

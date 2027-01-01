@@ -297,3 +297,40 @@ func TestSandboxLastCheckGivesWay(t *testing.T) {
 		}
 	}
 }
+
+// A pause that begins as the last check runs out keeps the VM. When that
+// pause fails, a hung guest is still found dead and its VM ended.
+func TestSandboxLastCheckAfterAFailedPause(t *testing.T) {
+	v := &lateVMM{}
+	v.err = errors.New("no ack")
+	s := &Server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sandboxDeadGuestKill: true}
+	act, st := newSandboxActivity("sbx-1", api.PlanPro), newSandboxStats(1, 512, time.Second)
+	var read chan struct{} // Closed once the reading let go of its hold, which refuses a pause.
+	v.ask = func(context.Context) error {
+		<-read
+		if v.asked == 1 && !act.beginPause() {
+			t.Error("the pause was refused")
+		}
+		return errors.New("no ack")
+	}
+	reads := 0
+	silence := func() {
+		for range api.SandboxGuestProbeMisses {
+			read = make(chan struct{})
+			s.readDisk(v, fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1"}, act, st,
+				time.Unix(1_800_000_000, 0).Add(time.Duration(reads)*api.SandboxGuestDeadSec*time.Second), time.Time{})
+			close(read)
+			act.lastCheck.Wait()
+			reads++
+		}
+	}
+	silence()
+	if v.asked != 1 || len(v.killed) != 0 {
+		t.Fatalf("while pausing: asked %d times, ended %v, want 1 and none", v.asked, v.killed)
+	}
+	act.endPause()
+	silence()
+	if v.asked != 2 || len(v.killed) != 1 {
+		t.Fatalf("after the failed pause: asked %d times, ended %v, want 2 and once", v.asked, v.killed)
+	}
+}

@@ -36,6 +36,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/financial"
 	"github.com/onebox-faas/faas/pkg/jobresult"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
@@ -213,11 +214,16 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		Kind:          KindJob,
 		Flexible:      run.ExecutionClass == "flexible",
 	}
+	volumes, err := e.claimJobRunVolumes(ctx, runID)
+	if err != nil {
+		e.settleRefusedJob(ctx, runID, taskIndex, err)
+		return JobWakeResult{}, err
+	}
 	// Jobs submitted to the control-plane fleet scheduler have no app row
 	// whose owner can drive routing. Select an admitting compute node through
 	// the same capacity-aware chooser as ordinary cold boots. A node-local
 	// schedd still pins the chooser to ownerNodeID in choosePlacementLocked.
-	placement, err := e.choosePlacementLocked(ctx, req)
+	placement, err := e.placeJob(ctx, req, runID, accountID, volumes)
 	if err != nil {
 		return JobWakeResult{}, fmt.Errorf("sched: WakeJob placement: %w", err)
 	}
@@ -517,6 +523,7 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		ImageProcess:     imageProcess,
 		ProcessUser:      run.ProcessUser,
 		ProcessWorkdir:   run.ProcessWorkdir,
+		Volumes:          volumes,
 	})
 	if err != nil {
 		if financialJobBudgetDenied(err) || financialJobAuthorityUnavailable(err) {
@@ -979,6 +986,10 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 		logTruncated = true
 		e.log.Warn("sched: capture terminal job logs", "run", runID, "task", taskIndex, "instance", instanceID, "node", computeNodeID, "err", logErr)
 	}
+	writes, err := e.jobRunWrites(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("sched: HandleJobExit: %w", err) // supervision is re-armed
+	}
 	decision := workpolicy.Evaluate(run.FailureRules, workpolicy.Evidence{
 		Succeeded: status == "succeeded", Cancelled: status == "cancelled",
 		Infra: errorClass == "infra", ExitCode: &exitCode, OutcomeCode: outcomeCode,
@@ -988,6 +999,21 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 		// failed partition (for example, a record rejected by validation).
 		status, errorClass = "failed", "user_error"
 		output = nil
+	}
+	errorMessage := ""
+	if writes && status == "succeeded" {
+		attempt := agentstore.JobAttempt{RunID: runID, InstanceID: instanceID, LeaseToken: leaseTokenStr}
+		err := e.publishJobVolume(ctx, attempt, computeNodeID, output)
+		if errors.Is(err, errJobVolumeAttemptEnded) {
+			e.stopJobInstance(ctx, instanceID, computeNodeID, "stale_job_exit")
+			e.dropJobVolume(ctx, computeNodeID, accountID, instanceID)
+			return nil
+		}
+		if err != nil {
+			e.log.Error("sched: job volume not stored", "run", runID, "task", taskIndex, "instance", instanceID, "node", computeNodeID, "err", err)
+			status, exitCode, errorClass, output, errorMessage = "failed", jobInfraExitCode, "infra", nil, jobVolumeNotStored(err)
+			decision = workpolicy.Evaluate(run.FailureRules, workpolicy.Evidence{Infra: true, ExitCode: &exitCode})
+		}
 	}
 	retryRequested := decision.Action == "retry" && (status == "failed" || status == "timeout" || status == "oom")
 	retryMax, retryMaxKnown := 0, false
@@ -1004,17 +1030,17 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 	}
 	var completionErr error
 	if classified, ok := e.store.(state.JobTaskCompletionStore); ok {
-		completionErr = classified.CompleteJobTaskAttempt(ctx, state.JobTaskCompletion{RunID: runID, TaskIndex: taskIndex, InstanceID: instanceID, LeaseToken: leaseTokenStr, Status: status, ExitCode: exitCode, ErrorClass: errorClass, LogContent: logContent, LogTruncated: logTruncated, FinishedAt: time.Now(), OutputManifest: output, OutcomeCode: outcomeCode, Decision: &decision})
+		completionErr = classified.CompleteJobTaskAttempt(ctx, state.JobTaskCompletion{RunID: runID, TaskIndex: taskIndex, InstanceID: instanceID, LeaseToken: leaseTokenStr, Status: status, ExitCode: exitCode, ErrorClass: errorClass, ErrorMessage: errorMessage, LogContent: logContent, LogTruncated: logTruncated, FinishedAt: time.Now(), OutputManifest: output, OutcomeCode: outcomeCode, Decision: &decision})
 	} else if run.FailureRules != nil {
 		completionErr = errors.New("classified job completion store unavailable")
 	} else {
-		completionErr = e.store.JobTaskCompleteClaimedWithLogs(ctx, runID, taskIndex, instanceID, leaseTokenStr, status, exitCode, errorClass, "", logContent, logTruncated, time.Now(), output)
+		completionErr = e.store.JobTaskCompleteClaimedWithLogs(ctx, runID, taskIndex, instanceID, leaseTokenStr, status, exitCode, errorClass, errorMessage, logContent, logTruncated, time.Now(), output)
 	}
 	if err := completionErr; err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			// A boot failure, cancellation, or newer claim won while logs were
 			// captured. Never settle that newer attempt with this old receipt.
-			e.cleanupJobInstance(ctx, instanceID, computeNodeID, "stale_job_exit")
+			e.stopJobInstance(ctx, instanceID, computeNodeID, "stale_job_exit")
 			return nil
 		}
 		return fmt.Errorf("sched: HandleJobExit mark terminal: %w", err)
@@ -1039,7 +1065,15 @@ func (e *Engine) HandleJobExit(ctx context.Context, accountID, runID string, tas
 	if retryAttempted {
 		retryErr = e.store.JobTaskRetry(ctx, runID, taskIndex, time.Now().Add(jobRetryDelay(task.Attempt)))
 	}
-	e.cleanupJobInstance(ctx, instanceID, computeNodeID, "job_exit")
+	if writes {
+		// A publication stopped the VM already.
+		e.stopJobInstance(ctx, instanceID, computeNodeID, "job_exit")
+		if status != "succeeded" {
+			e.dropJobVolume(ctx, computeNodeID, accountID, instanceID)
+		}
+	} else {
+		e.cleanupJobInstance(ctx, instanceID, computeNodeID, "job_exit")
+	}
 	if retryAttempted && retryErr == nil {
 		return nil
 	}
@@ -1105,6 +1139,9 @@ func jobTaskHasRetryRemaining(attempt, retryMax int) bool {
 func jobRetryDelay(attempt int) time.Duration {
 	return api.JobRetryDelay(attempt)
 }
+
+// jobInfraExitCode is what guest-init reports for a failure of the platform.
+const jobInfraExitCode = 75
 
 const (
 	jobTaskLogRetentionBytes = 1024 * 1024
@@ -1430,6 +1467,15 @@ func (e *Engine) DispatchJobsTick(ctx context.Context) error {
 				}
 				continue
 			}
+			if backoff := jobVolumeDefer(err); backoff > 0 {
+				if errors.Is(err, errJobVolumesNotPlaced) {
+					e.log.Warn("sched: no node for a job's volumes", "run", t.RunID, "task", t.TaskIndex, "err", err)
+				}
+				if err := e.store.JobTaskDeferQueued(ctx, t.RunID, t.TaskIndex, t.Attempt, time.Now().Add(backoff)); err != nil && !errors.Is(err, state.ErrNotFound) {
+					return fmt.Errorf("sched: defer job task for its volumes: %w", err)
+				}
+				continue
+			}
 			e.log.Warn("sched: job dispatch failed", "run", t.RunID, "task", t.TaskIndex, "err", err)
 			// Before-claim errors leave the task queued. WakeJob settles any
 			// claimed boot failure itself, including retry backoff. Requeueing
@@ -1457,7 +1503,8 @@ func jobDispatchResult(err error) string {
 	case errors.Is(err, ErrPermanentWake):
 		return wire.JobDispatchAccountInactive
 	case errors.Is(err, ErrJobTaskAlreadyClaimed), errors.Is(err, ErrJobRetryBackoff),
-		errors.Is(err, ErrJobRunNotEligible), errors.Is(err, ErrJobNotActive), errors.Is(err, ErrJobImageNotReady):
+		errors.Is(err, ErrJobRunNotEligible), errors.Is(err, ErrJobNotActive), errors.Is(err, ErrJobImageNotReady),
+		errors.Is(err, errJobVolumeBusy), errors.Is(err, errJobVolumesPreparing), jobVolumeRefusal(err) != "":
 		return wire.JobDispatchNotReady
 	case isCapacityProblem(err), errors.Is(err, state.ErrNodeCapacity):
 		return wire.JobDispatchNodeCapacity
@@ -1520,6 +1567,9 @@ type JobVmmSpec struct {
 	ImageProcess   bool
 	ProcessUser    string
 	ProcessWorkdir string
+	// Volumes are the named volumes the VM attaches, one of them for writing
+	// at most (ADR-20261228093500 §4).
+	Volumes []JobVmmVolume
 }
 
 // JobVmmResult is the vmmd-side cold-boot outcome.

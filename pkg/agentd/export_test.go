@@ -34,6 +34,17 @@ func DesktopRunGroupPlan(uses []desktoprun.ToolUse, i int, answered map[string]b
 	return kind, args, g.start, g.end, g.shot, g.screenAfter, ok
 }
 
+// DesktopRunGroupQuiet is that group's step list with its last wait ending
+// once the screen is quiet (amendment 11).
+func DesktopRunGroupQuiet(uses []desktoprun.ToolUse, w, h int) []agentstore.SandboxDesktopStep {
+	g, ok := planDesktopRunGroup(uses, 0, nil, w, h, true)
+	if !ok {
+		return nil
+	}
+	g.untilQuiet()
+	return g.steps
+}
+
 // DesktopRunGroupProgress is how far a group of n steps got by its action's
 // result: steps done, the failed step's index (-1 none) and why.
 func DesktopRunGroupProgress(n int, res agentstore.SandboxActionResult) (int, int, string) {

@@ -36,14 +36,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/durableentity/validatorbundle"
 	"github.com/onebox-faas/faas/pkg/events"
-	"github.com/onebox-faas/faas/pkg/objectgc"
 	"github.com/onebox-faas/faas/pkg/role"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sourcespool"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/storage"
-	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -305,16 +303,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// ADR-20261115180000 / ADR-20261117190000: builderd's source deletes
 		// defer to the control plane like imaged's and vmmd's, and with
 		// FAAS_STORAGE_ACCESS=secretd its reads go through secretd grants.
-		if deferred, err := objectgc.DeferFromEnv(os.Getenv, sourceStorage, store, "builderd"); err != nil {
-			return fmt.Errorf("builderd: %w", err)
-		} else if deferred {
-			log.Info("builderd: shared-store deletes deferred to the control plane")
-		}
-		if _, closeGrants, err := secretdgrant.FromEnv(ctx, os.Getenv, sourceStorage, "builderd", log); err != nil {
+		_, closeGrants, err := nodeStoreAccess(ctx, os.Getenv, sourceStorage, store, log)
+		if err != nil {
 			return err
-		} else {
-			defer closeGrants()
 		}
+		defer closeGrants()
 	}
 	notif := dbNotifier{pool: pool}
 	resid := deps.newResidentProbe(ctx, cfg.ScheddMetricsURL)
@@ -384,7 +377,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return fmt.Errorf("builderd: agent context storage: %w", err)
 		}
+		deferred, closeGrants, err := nodeStoreAccess(ctx, os.Getenv, contextStorage, store, log)
+		if err != nil {
+			return fmt.Errorf("agent context storage: %w", err)
+		}
+		defer closeGrants()
 		b.WithAgentContextImages(agentcontexts.New(pool), contextStorage, wire.ExecRunner{}, cfg.BuilderNodeID)
+		if deferred {
+			// The control plane deletes no context image by request; agentd
+			// sweeps them (ADR-20261117190000 amendment 4).
+			b.WithoutAgentContextSweep()
+		}
 		log.Info("builderd: agent context images enabled")
 	}
 	log.Info("builderd: reserved builder slots", "reserved", cfg.BuilderReservedSlots, "env", builderslots.ReservedSlotsEnv)

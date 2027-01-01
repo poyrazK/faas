@@ -618,8 +618,12 @@ Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
 
 1. `allow_secrets` for single jobs: column, API, CLI, checks, audit event, guide.
 2. Secrets in pipeline stages.
-3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. Until
-   then it leaves such steps out.
+3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. The
+   workflow does not say where they are stored, so the person names the place with
+   `--secrets PROJECT/ENVIRONMENT`. Without it the import leaves such steps out. In the job a
+   secret is the variable `JOB_SECRET_NAME`, so one named `PATH` replaces nothing. The printed
+   trigger has `--no-pull-requests --allow-secrets`. A step with GitHub's own `GITHUB_TOKEN` stays
+   out, as only GitHub's runners get that token.
 
 The column has a default, so an older release ignores it. The older one still refuses a
 definition with secrets, so a mixed deployment fails closed.

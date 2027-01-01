@@ -159,6 +159,12 @@ func TestListEventDeliveries_ReturnsOnlyEventInvocations(t *testing.T) {
 	if legacyRec.Code != http.StatusOK {
 		t.Fatalf("legacy raw cursor status = %d, want 200; body=%s", legacyRec.Code, legacyRec.Body.String())
 	}
+	// The cursor leads to the older delivery, not to an empty page.
+	var legacyNext api.EventDeliveryListResponse
+	if err := json.Unmarshal(legacyRec.Body.Bytes(), &legacyNext); err != nil || len(legacyNext.Deliveries) != 1 ||
+		legacyNext.Deliveries[0].InvocationID != legacyPage.Deliveries[1].InvocationID {
+		t.Fatalf("page after the legacy cursor: err=%v deliveries=%+v", err, legacyNext.Deliveries)
+	}
 }
 
 func TestListEventDeliveries_IncludesEventReplaysButExcludesOrdinaryReplays(t *testing.T) {

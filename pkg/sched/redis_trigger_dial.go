@@ -26,6 +26,11 @@ func redisTriggerDialer(tlsConfig *tls.Config) func(context.Context, string, str
 
 // redisTLSDial wraps dial with a TLS handshake when tlsConfig is set.
 func redisTLSDial(dial func(context.Context, string, string) (net.Conn, error), tlsConfig *tls.Config) func(context.Context, string, string) (net.Conn, error) {
+	return brokerTLSDial("redis_poller", dial, tlsConfig)
+}
+
+// brokerTLSDial is redisTLSDial for any broker; errors start with poller.
+func brokerTLSDial(poller string, dial func(context.Context, string, string) (net.Conn, error), tlsConfig *tls.Config) func(context.Context, string, string) (net.Conn, error) {
 	if tlsConfig == nil {
 		return dial
 	}
@@ -49,7 +54,7 @@ func redisTLSDial(dial func(context.Context, string, string) (net.Conn, error), 
 		conn := tls.Client(raw, cfg)
 		if err := conn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
-			return nil, fmt.Errorf("redis_poller: tls handshake with %s: %w", address, err)
+			return nil, fmt.Errorf("%s: tls handshake with %s: %w", poller, address, err)
 		}
 		return conn, nil
 	}
