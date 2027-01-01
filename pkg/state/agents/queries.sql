@@ -3402,6 +3402,22 @@ WITH ended AS (
 gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
+-- name: EndActionsOfEndedSandboxSessions :many
+-- Ends the actions a session left open when it ended without its agentd: a
+-- queued one whose image cannot be had, that expired or was closed, and one
+-- whose VM was lost. Nothing else ends them, and an action still open is
+-- never delivered, so the agent's call would wait for good. It answers the
+-- sessions with an action apid delivers into a thread.
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.state <> 'done' AND sb.id=a.session_id AND sb.state IN ('closed','expired','failed')
+   RETURNING a.id, a.session_id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT DISTINCT session_id::text AS session_id FROM ended WHERE endpoint_id IS NOT NULL;
+
 -- name: SandboxActionThread :one
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its
 -- first action's), its state, and how many actions it has had. A session

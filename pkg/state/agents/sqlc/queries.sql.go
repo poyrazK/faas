@@ -15039,6 +15039,43 @@ func (q *Queries) DueSandboxRunningBillingNotices(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const endActionsOfEndedSandboxSessions = `-- name: EndActionsOfEndedSandboxSessions :many
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.state <> 'done' AND sb.id=a.session_id AND sb.state IN ('closed','expired','failed')
+   RETURNING a.id, a.session_id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT DISTINCT session_id::text AS session_id FROM ended WHERE endpoint_id IS NOT NULL
+`
+
+// Ends the actions a session left open when it ended without its agentd: a
+// queued one whose image cannot be had, that expired or was closed, and one
+// whose VM was lost. Nothing else ends them, and an action still open is
+// never delivered, so the agent's call would wait for good. It answers the
+// sessions with an action apid delivers into a thread.
+func (q *Queries) EndActionsOfEndedSandboxSessions(ctx context.Context, db DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, endActionsOfEndedSandboxSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endAgentDeliveryAttempt = `-- name: EndAgentDeliveryAttempt :one
 UPDATE agent_deliveries SET state=$1::text,
   next_attempt_at=now()+make_interval(secs => $2::float8),

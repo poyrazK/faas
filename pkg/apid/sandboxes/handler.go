@@ -668,12 +668,7 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		prob = bucketAccess(r, acct, body, &admission)
 	}
 	if prob == nil && body.Template != "" {
-		t, templateProblem := h.readyTemplate(ctx, acct, body.Template)
-		prob = templateProblem
-		if prob == nil {
-			admission.ImageRef, admission.TemplateID = api.SandboxTemplateRefPrefix+body.Template, t.ID
-			admission.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
-		}
+		prob = h.template(ctx, acct, body.Template, &admission)
 	}
 	// Credentials after every check but the image cache, which may evict
 	// another image: secretd records each group value it seals, which a
@@ -727,6 +722,17 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 
 func protectedSandboxPullAlways() *api.Problem {
 	return api.ErrSandboxUnsupported("pull", "refresh the registry image separately, then create the protected sandbox with the default pull policy")
+}
+
+// template boots the session from the newest build of the account's template.
+func (h *Handler) template(ctx context.Context, acct state.Account, name string, a *agentstore.SandboxAdmission) *api.Problem {
+	t, prob := h.readyTemplate(ctx, acct, name)
+	if prob != nil {
+		return prob
+	}
+	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
+	a.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
+	return nil
 }
 
 // readyTemplate resolves the account's newest available build.
