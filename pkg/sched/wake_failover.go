@@ -91,6 +91,9 @@ func nodeRefusalReason(err error) (string, bool) {
 	}
 	// vmmd failed before the VM started (wake_stage=pre_start, step 3).
 	if errors.Is(err, ErrVMMWakeNotStarted) {
+		if nodeVolumeDiskFull(err) {
+			return wire.WakeFailoverReasonVolumeDisk, true
+		}
 		return wire.WakeFailoverReasonNodeSetup, true
 	}
 	var problem *api.Problem
@@ -162,11 +165,14 @@ func (e *Engine) admitWithWakeFailover(ctx context.Context, appID, mode string, 
 // proves it. Customer failures and ambiguous errors do neither. A request
 // that never reached vmmd is this schedd's own view of the node, which its
 // process-local boot breaker keeps (ADR-20261029085904); it must not open
-// the durable breaker every schedd reads.
+// the durable breaker every schedd reads. Nor must a node without volume disk,
+// which still boots every app that reads no volume.
 func (e *Engine) noteWakeAttempt(ctx context.Context, failover *wakeFailover, result WakeResult, err error) {
 	switch {
 	case failover.refusal.nodeID != "":
-		if failover.refusal.reason != wire.WakeFailoverReasonVMMDUnreachable {
+		switch failover.refusal.reason {
+		case wire.WakeFailoverReasonVMMDUnreachable, wire.WakeFailoverReasonVolumeDisk:
+		default:
 			e.noteNodeWakeFailure(ctx, failover.refusal.nodeID, failover.refusal.reason)
 		}
 	case err == nil && failover.placedOn != "" && result.InstanceID != "":

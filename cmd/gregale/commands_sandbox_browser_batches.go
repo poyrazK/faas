@@ -231,6 +231,9 @@ func (c runBatchCommands) batchGet(id string) int {
 		case item.Answer != nil:
 			result = *item.Answer
 		}
+		if item.Error == nil && item.GoalReached != nil && !*item.GoalReached {
+			result = goalNotReached(item.GoalProblem)
+		}
 		_, _ = fmt.Fprintf(osStdout, "%4d  %-18s  %s  %s\n", item.N, item.State, oneLine(string(item.Inputs)), oneLine(result))
 	}
 	return 0
@@ -255,6 +258,9 @@ func (c runBatchCommands) batchCancel(id string) int {
 func printSandboxBrowserBatch(b api.SandboxBrowserRunBatch) {
 	_, _ = fmt.Fprintf(osStdout, "%s  %-8s  %d waiting, %d active, %d succeeded, %d failed, %d cancelled", b.ID, b.State,
 		b.Runs.Waiting, b.Runs.Active, b.Runs.Succeeded, b.Runs.Failed, b.Runs.Cancelled)
+	if b.Runs.GoalNotReached > 0 {
+		_, _ = fmt.Fprintf(osStdout, " (%d of the succeeded did not reach the goal)", b.Runs.GoalNotReached)
+	}
 	if b.Schedule != "" {
 		_, _ = fmt.Fprintf(osStdout, "  schedule %s", b.Schedule)
 	}

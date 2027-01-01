@@ -250,6 +250,8 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// paid-only), so MaxQueueAttempts is moot — 0 matches the
 			// "feature not offered" contract.
 			MaxQueueAttempts: 0,
+			// ADR-20261210122852 am. 5, behind free_product_analytics.
+			FlagEventsPerMonth: 10_000, AnalyticsRetentionDays: 7,
 			// ADR-134 PR-B: Free's per-account cap ladder.
 			EventDeliveries:                   EventDeliveryLimits{64, 256, 1024},
 			EventPublish:                      EventPublishLimits{5, 100},
@@ -556,7 +558,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// retention (matches log-archive retention), 1000
 			// req/min ingest, 10 deployments max in the histogram
 			// (small Hobby app), 50 spans per trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 3, FlagEventsPerMonth: 100_000, AnalyticsRetentionDays: 30, AnalyticsCohortMaxMembers: 1_000, AnalyticsProfilesMax: 1_000, DebugTelemetryRequestsPerMinute: 1000, APIRequestsPerMinute: 1200, DebugGuestLogExportsPerMinute: 60, DebugTelemetryDeploymentsPerApp: 10, DebugTelemetrySpansPerTrace: 50, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 3, WorkflowMaxConcurrent: 10, WorkflowMaxParked: 100, WorkflowStepMaxTimeout: 10 * time.Minute, WorkflowMaxWaitDays: 30,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 3, FlagEventsPerMonth: 100_000, AnalyticsRetentionDays: 30, AdvancedAnalyticsAllowed: true, AnalyticsCohortMaxMembers: 1_000, AnalyticsProfilesMax: 1_000, DebugTelemetryRequestsPerMinute: 1000, APIRequestsPerMinute: 1200, DebugGuestLogExportsPerMinute: 60, DebugTelemetryDeploymentsPerApp: 10, DebugTelemetrySpansPerTrace: 50, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 3, WorkflowMaxConcurrent: 10, WorkflowMaxParked: 100, WorkflowStepMaxTimeout: 10 * time.Minute, WorkflowMaxWaitDays: 30,
 			// ADR-124 queue controls — Hobby unlocks the gated surface.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 5, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
 			LogStreamsMax: 5},
@@ -720,7 +722,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// ADR-127: Pro = "this month" debugger surface — 7-day
 			// retention, 10000 req/min ingest, 50 deployments in
 			// the histogram, 200 spans per trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 7, FlagEventsPerMonth: 1_000_000, AnalyticsRetentionDays: 90, AnalyticsCohortMaxMembers: 10_000, AnalyticsProfilesMax: 50_000, DebugTelemetryRequestsPerMinute: 10000, APIRequestsPerMinute: 3000, DebugGuestLogExportsPerMinute: 600, DebugTelemetryDeploymentsPerApp: 50, DebugTelemetrySpansPerTrace: 200, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 10, WorkflowMaxConcurrent: 50, WorkflowMaxParked: 1000, WorkflowStepMaxTimeout: 30 * time.Minute, WorkflowMaxWaitDays: 90,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 7, FlagEventsPerMonth: 1_000_000, AnalyticsRetentionDays: 90, AdvancedAnalyticsAllowed: true, AnalyticsCohortMaxMembers: 10_000, AnalyticsProfilesMax: 50_000, DebugTelemetryRequestsPerMinute: 10000, APIRequestsPerMinute: 3000, DebugGuestLogExportsPerMinute: 600, DebugTelemetryDeploymentsPerApp: 50, DebugTelemetrySpansPerTrace: 200, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 10, WorkflowMaxConcurrent: 50, WorkflowMaxParked: 1000, WorkflowStepMaxTimeout: 30 * time.Minute, WorkflowMaxWaitDays: 90,
 			// ADR-124: Pro mirrors Hobby for queue controls.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 10, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
 			LogStreamsMax: 20},
@@ -893,7 +895,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// cap, a fleet with thousands of historical deployments
 			// would blow up Prometheus cardinality), 1000 spans per
 			// trace.
-			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 5_000_000, AnalyticsRetentionDays: 365, AnalyticsCohortMaxMembers: 100_000, AnalyticsProfilesMax: 500_000, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
+			DebugTelemetryEnabled: true, DebugTelemetryRetentionDays: 14, FlagEventsPerMonth: 5_000_000, AnalyticsRetentionDays: 365, AdvancedAnalyticsAllowed: true, AnalyticsCohortMaxMembers: 100_000, AnalyticsProfilesMax: 500_000, DebugTelemetryRequestsPerMinute: 50000, APIRequestsPerMinute: 6000, DebugGuestLogExportsPerMinute: 3000, DebugTelemetryDeploymentsPerApp: 200, DebugTelemetrySpansPerTrace: 1000, PerAppMetricsAllowed: true, AppUsageSummaryAllowed: true, AppForkMaxActivePerApp: 1, AppForkMaxActivePerAccount: 2, AppErrorsAllowed: true, JobsAllowed: true, WorkflowsAllowed: true, WorkflowMaxPerApp: 50, WorkflowMaxConcurrent: 200, WorkflowMaxParked: 10000, WorkflowStepMaxTimeout: 2 * time.Hour, WorkflowMaxWaitDays: 365,
 			// ADR-124: Scale gets the highest queue depth (25) and
 			// the same 60/h reorder budget as Hobby/Pro.
 			QueueControlsAllowed: true, MaxQueuedDeploysPerApp: 25, MaxCancelOpsPerHour: 120, MaxReorderOpsPerHour: 60,
@@ -3573,7 +3575,7 @@ func TestEffectiveIdleTimeoutSClampsTheConfiguredValue(t *testing.T) {
 // Anonymous visitors' events take half of the monthly event quota
 // (ADR-20261220100138 §3).
 func TestAnonymousEventsPerMonth(t *testing.T) {
-	for plan, want := range map[Plan]int64{PlanFree: 0, PlanHobby: 50_000, PlanPro: 500_000, PlanScale: 2_500_000, Plan("unknown"): 0} {
+	for plan, want := range map[Plan]int64{PlanFree: 5_000, PlanHobby: 50_000, PlanPro: 500_000, PlanScale: 2_500_000, Plan("unknown"): 0} {
 		if got := plan.AnonymousEventsPerMonth(); got != want {
 			t.Errorf("%s = %d; want %d", plan, got, want)
 		}
