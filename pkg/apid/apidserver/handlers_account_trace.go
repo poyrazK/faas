@@ -149,7 +149,7 @@ func (s *server) accountTraceLookup(w http.ResponseWriter, r *http.Request, acct
 
 	s.addAccountTraceAgentRuns(r.Context(), acct.ID, &result)
 	if len(result.Matches) == 0 && len(result.Invocations) == 0 && len(result.Logs) == 0 && len(result.AgentRuns) == 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "trace not found"))
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "trace not found; a request's trace can take about a minute to appear, so retry shortly if the request was just made"))
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

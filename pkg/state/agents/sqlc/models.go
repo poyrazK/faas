@@ -2780,6 +2780,18 @@ type SandboxNamedVolumeVersion struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+type SandboxNetworkPolicy struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	AllowRules  []string
+	DenyRules   []string
+	Enforcement string
+	Revision    int64
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type SandboxPipelineAppPolicy struct {
 	AccountID pgtype.UUID
 	AppID     pgtype.UUID
@@ -3005,6 +3017,11 @@ type SandboxSession struct {
 	EgressDeny                  []string
 	EgressReportAllow           []string
 	EgressReportDeny            []string
+	NetworkPolicyID             pgtype.UUID
+	NetworkPolicyRevision       int64
+	OwnEgressAllow              []string
+	OwnEgressDeny               []string
+	OwnEgressReport             bool
 	Browser                     bool
 	Record                      bool
 	RecordRecipient             pgtype.Text

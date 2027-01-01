@@ -229,6 +229,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// every gateway enforces them; an older one serves anyone.
 		PreviewAllowlist: strings.TrimSpace(getenv("FAAS_SANDBOX_PREVIEW_ALLOWLIST")) == "1",
 		PreviewDomains:   sandboxPreviewDomains(getenv),
+		// ADR-20261230143000 §4: named network policies.
+		NetworkPolicies: strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_POLICIES")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
