@@ -141,9 +141,10 @@ off everywhere, at runtime and without a deploy.
     the cached view hides it and a fresh read agrees; an offline or logged-out
     CLI runs it and apid answers. The refusal names a generally available or
     beta capability, its maturity and its plans, because its docs are public;
-    a preview or internal one is an unknown command (2027-01-01). Hiding is discovery, not enforcement: an
-    older CLI shows everything, and apid still refuses the API calls. The
-    generated CLI reference keeps every released command.
+    a preview or internal one is an unknown command (2027-01-01). Hiding is
+    discovery, not enforcement: an older CLI shows everything, and apid still
+    refuses the API calls. The generated CLI reference keeps every released
+    command.
     `TestEveryCustomerCommandHasACapability` fails when a customer command has
     no capability and no recorded reason to stay visible, or a capability
     owns a path the manifest lacks.

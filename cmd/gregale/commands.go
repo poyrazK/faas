@@ -694,7 +694,6 @@ func submitsDeployments(path string) bool {
 // in human and JSON output. Keeping this client-local avoids pretending the
 // server returned a Problem when the request never reached it.
 func transportProblem(err error) api.Problem {
-	title := "Could not reach Gregale"
 	detail := "The Gregale API could not be reached."
 	hint := "Check your network connection and " + envAPIName() + " endpoint; run gregale config profile check."
 	canceledHint := "Canceling the CLI request does not guarantee the server stopped it; check the result before retrying a change."
@@ -712,8 +711,6 @@ func transportProblem(err error) api.Problem {
 	case errors.Is(err, context.DeadlineExceeded):
 		detail = "The request timed out before the Gregale API responded."
 	case errors.Is(err, context.Canceled):
-		// Ctrl-C is not an outage.
-		title = "Canceled"
 		detail = "The request was canceled before the Gregale API responded."
 		hint = canceledHint
 	case errors.As(err, &network) && network.Timeout():
@@ -740,13 +737,17 @@ func transportProblem(err error) api.Problem {
 			}
 		}
 	}
-	return api.Problem{
+	problem := api.Problem{
 		Status: http.StatusServiceUnavailable,
 		Code:   transportErrorCode,
-		Title:  title,
+		Title:  "Could not reach Gregale",
 		Detail: detail,
 		Hint:   hint,
 	}
+	if errors.Is(err, context.Canceled) {
+		problem.Title = "Canceled" // Ctrl-C is not an outage
+	}
+	return problem
 }
 
 // isTransportError distinguishes an SDK/network failure from a local

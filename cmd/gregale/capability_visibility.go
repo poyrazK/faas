@@ -290,15 +290,21 @@ var localCommands = map[string]bool{
 // refused only when the cached account view hides it and a fresh read
 // agrees, so a capability released a minute ago runs at once.
 func hiddenCommand(args []string, helpRequest bool) (string, bool) {
-	path := commandCapabilityPath(args)
+	path, _, hidden := hiddenCommandCapability(args, helpRequest)
+	return path, hidden
+}
+
+// hiddenCommandCapability is hiddenCommand with the capability that decided.
+func hiddenCommandCapability(args []string, helpRequest bool) (path, capability string, hidden bool) {
+	path = commandCapabilityPath(args)
 	if !helpRequest && localCommands[path] {
-		return path, false
+		return path, "", false
 	}
 	if !helpRequest && path == "debug investigate" {
 		// The selected lead determines which capability, if any, is needed.
-		return path, false
+		return path, "", false
 	}
-	capability := cliPathCapability(path)
+	capability = cliPathCapability(path)
 	if path == "debug bundle" && !helpRequest && len(args) >= 2 {
 		// Exact request export retains its debugger gate. Scoped capture and
 		// the shared help entry use app health.
@@ -307,7 +313,7 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 			capability = "production-debugger"
 		}
 	}
-	return path, capabilityHiddenForRun(capability, helpRequest)
+	return path, capability, capabilityHiddenForRun(capability, helpRequest)
 }
 
 // capabilityHiddenForRun reports whether capability is hidden for the

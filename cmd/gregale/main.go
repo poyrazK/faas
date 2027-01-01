@@ -291,9 +291,9 @@ func run(args []string) (status int) {
 		}
 	}
 	// ADR-20261023115741: a command whose capability is off for the account
-	// answers like an unknown one.
+	// does not run; unavailableCommand says so.
 	if args[0] != "help" {
-		if path, hidden := hiddenCommand(args, hasHelpFlag(args[1:])); hidden {
+		if path, capability, hidden := hiddenCommandCapability(args, hasHelpFlag(args[1:])); hidden {
 			if !slices.Equal(typed, args) {
 				path = strings.Join(leadingTreeWords(typed), " ") // the name the user typed
 			}
@@ -304,7 +304,7 @@ func run(args []string) (status int) {
 					return 1
 				}
 			}
-			return unavailableCommand(path, commandCapabilityPath(args))
+			return unavailableCommand(path, capability)
 		}
 	}
 	// Help is always local and comes from the same manifest as completion and
@@ -1029,12 +1029,12 @@ func run(args []string) (status int) {
 }
 
 // unavailableCommand answers a command whose capability the account lacks.
-// name is what the user typed and path its manifest path. A generally
+// name is what the user typed. A generally
 // available or beta capability is in the public docs, so "unknown command"
 // only sent a new user looking for a typo; it is named instead. Preview and
 // internal capabilities stay unknown commands.
-func unavailableCommand(name, path string) int {
-	capability, ok := publicCapability(cliPathCapability(path))
+func unavailableCommand(name, capabilityID string) int {
+	capability, ok := publicCapability(capabilityID)
 	if !ok {
 		return unknownCommand(name)
 	}

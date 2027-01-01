@@ -50,7 +50,7 @@ func TestFreshSignupIsToldToVerifyItsEmailFirst(t *testing.T) {
 			if code := main.FinalizeLogin(context.Background(), main.NewClient(server.URL, ""), main.TestAPIKey('a'), "", tc.account); code != 0 {
 				t.Fatalf("code = %d", code)
 			}
-			out := stdout()
+			out := stdout.String()
 			verify, start := strings.Index(out, "account email verify"), strings.LastIndex(out, " start\n")
 			if start < 0 || (verify >= 0) != tc.verify || verify > start {
 				t.Fatalf("verify at %d, start at %d, want verify first = %v:\n%s", verify, start, tc.verify, out)
