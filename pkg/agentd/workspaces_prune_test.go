@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -48,14 +49,20 @@ func (b *stuckBackend) Delete(_ context.Context, key string) error {
 // A replica that keeps no workspaces still deletes the expired ones, and one
 // it cannot delete holds up no other.
 func TestPruneWorkspacesWithoutKeepingAny(t *testing.T) {
-	store := &expiredStore{left: []agentstore.ExpiredWorkspace{{RunID: "1", Key: "stuck"}, {RunID: "2", Key: "b"}, {RunID: "3"}, {RunID: "4", Key: "d"}}}
+	store := &expiredStore{left: []agentstore.ExpiredWorkspace{{RunID: "1", Key: "stuck"}, {RunID: "2", Key: "b"}, {RunID: "3"}, {RunID: "4", AccountID: account, Key: agentrunproto.WorkspaceImageKey(account, "4")}}}
 	backend, opened := &stuckBackend{}, 0
 	replica := agentd.New(nil, nil, agentd.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithWorkspaceCleanup(store, func(context.Context) (storage.StorageBackend, error) { opened++; return backend, nil })
 	if err := replica.PruneWorkspacesOnce(context.Background()); !errors.Is(err, errStuck) {
 		t.Errorf("the failure is not reported: %v", err)
 	}
-	if len(store.left) != 1 || store.left[0].Key != "stuck" || !slices.Equal(backend.deleted, []string{"b", "d"}) || opened != 1 {
+	if len(store.left) != 1 || store.left[0].Key != "stuck" || !slices.Contains(backend.deleted, "b") || opened != 1 {
 		t.Errorf("left %+v, deleted %v, opened %d times", store.left, backend.deleted, opened)
+	}
+	// An attempt that was lost may have stored the run's files in the other form.
+	for _, key := range []string{agentrunproto.WorkspaceImageKey(account, "4"), agentrunproto.WorkspaceChangesKey(account, "4")} {
+		if !slices.Contains(backend.deleted, key) {
+			t.Errorf("%s is left behind", key)
+		}
 	}
 }

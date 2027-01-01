@@ -2280,6 +2280,7 @@ func templateFunctionConfig(name string) (runtime, handler string, ok bool) {
 // we force --runtime / --handler so the runner wires up correctly without
 // the customer having to know those flags.
 func cmdDeployTarball(args []string) int {
+	defer pinActiveProfile()()
 	if len(args) > 0 && args[0] == "check" {
 		return cmdDeployCheck(args[1:])
 	}
@@ -4319,6 +4320,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				resolvedShape = shapeApp
 			}
 		}
+	}
+
+	if !projectRequested && resolvedShape == shapeFunction && sourceDir != "" && developerSync == nil && !isFunctionSetMember(ctx) {
+		warnIgnoredFunctionConfig(osStderr, sourceDir, slug, deployRuntime, deployHandler)
 	}
 
 	// gregale.yaml's worker: section (or lifecycle.execution_mode) decides how
