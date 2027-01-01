@@ -24,7 +24,7 @@ func TestPriceCatalogShowsTiers(t *testing.T) {
 		}
 		return out.Entries[0]
 	}
-	sonnet := lookup(api.OutboundAIProviderAnthropic, "claude-sonnet-4-5")
+	sonnet := lookup(api.OutboundAIProviderVertex, "claude-sonnet-4-5")
 	if tier := sonnet.LongContext; tier == nil || *tier != (api.OutboundAILongContextTier{AboveInputTokens: 200_000, InputPercent: 200, OutputPercent: 150}) {
 		t.Fatalf("sonnet tier = %+v", tier)
 	}
