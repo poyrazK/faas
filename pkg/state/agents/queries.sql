@@ -10583,7 +10583,8 @@ VALUES (sqlc.arg(run_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg
 -- expiry: a workspace a queued run needs is not deleted. A session of another
 -- version is not resumed: it holds that version's instructions.
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, (coalesce(w.has_session, false) AND f.agent_version=r.agent_version)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, (coalesce(w.has_session, false) AND f.agent_version=r.agent_version)::boolean AS has_session,
+  (f.state <> 'succeeded')::boolean AS from_unsuccessful
  FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=sqlc.arg(run_id)::text::uuid;
