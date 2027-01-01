@@ -4368,6 +4368,10 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
+	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
+	// whose stream was cut before its usage (ADR-20261231150000). English
+	// prose has about four bytes a token, code and other scripts fewer.
+	OutboundAIAnswerBytesPerToken int64 = 3
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
