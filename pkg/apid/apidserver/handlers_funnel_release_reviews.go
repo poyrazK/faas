@@ -83,7 +83,7 @@ func readAnalyticsReleaseReview(w http.ResponseWriter, r *http.Request, environm
 
 func (s *server) createAnalyticsReleaseReview(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, saved, store, ok := s.analyticsReleaseReviewScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, acct) {
 		return
 	}
 	var req api.AnalyticsReleaseReviewRequest

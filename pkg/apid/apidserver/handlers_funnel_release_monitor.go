@@ -51,7 +51,7 @@ func (s *server) getFunnelReleaseMonitor(w http.ResponseWriter, r *http.Request,
 
 func (s *server) putFunnelReleaseMonitor(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, saved, store, ok := s.funnelReleaseMonitorScope(w, r, acct)
-	if !ok || !analyticsPlanAllows(w, scope.acct) {
+	if !ok || !s.advancedAnalyticsAllows(w, scope.acct) {
 		return
 	}
 	var settings state.FunnelReleaseMonitorSettings
@@ -77,7 +77,7 @@ func (s *server) putFunnelReleaseMonitor(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrValidation("choose a saved funnel in this environment"))
 		return
 	}
-	if err := insights.ValidateFunnelReleaseMonitorWindow(*insights.SavedRequest(report).Funnel, api.Plan(scope.acct.Plan).AnalyticsRetentionDays()); err != nil {
+	if err := insights.ValidateFunnelReleaseMonitorWindow(*insights.SavedRequest(report).Funnel, s.analyticsRetentionDays(scope.acct)); err != nil {
 		writeInsightsError(w, err)
 		return
 	}

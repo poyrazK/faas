@@ -24,6 +24,9 @@ type FunnelQuery struct {
 	entryProperty        string
 }
 
+// FunnelWindow is the conversion window a funnel request asks for.
+func FunnelWindow(s string) (time.Duration, error) { return funnelWindow(s) }
+
 func funnelWindow(s string) (time.Duration, error) {
 	if s == "" {
 		return DefaultFunnelWindow, nil
