@@ -449,3 +449,36 @@ There is no new switch: it follows `FAAS_SANDBOX_FREEZE_RECLAIM`.
 **Rejected (amendment 7).**
 - A longer reclaim budget: the freeze holds the session's control loop, so a close would wait for all of it.
 - Finishing on every node: the numbers above are what it costs a customer's next call, and an empty node has nothing to gain.
+
+## Amendment 8 (2027-01-01): read a finished session back in parallel at its thaw
+
+**Context.** A thawed guest decompresses its memory one page fault at a time, so finishing the compression (amendment 7) makes its next call slower. Several threads can do that work ahead of it.
+
+Measured with `TestMetalSandboxThawBench` on a rented 16-thread machine (c8i.4xlarge, nested KVM, 2 GB sessions, zswap zstd, guest kernel 6.18.69), from the thaw to the end of the call's work, median (min–max):
+
+| | freeze only | finished (am. 7) | finished, read back |
+|---|---|---|---|
+| quiet host, n=5: loaded browser, page snapshot | 632 ms (601–1227) | 1119 ms (1082–1468) | 753 ms (734–775) |
+| Node process reading its whole heap | 781 ms (760–1469) | 1487 ms (1469–1756) | 747 ms (739–1089) |
+| a command that needs almost nothing | 66 ms (60–73) | 72 ms (52–100) | 73 ms (59–169) |
+| 10 busy threads on the host, n=3: loaded browser | 1298 ms (867–1318) | 1544 ms (1371–1602) | 1365 ms (1301–1397) |
+| Node process | 947 ms (946–1575) | 2221 ms (1880–2281) | 1187 ms (1187–1313) |
+| a command that needs almost nothing | 88 ms (72–121) | 92 ms (82–223) | 86 ms (77–100) |
+
+The charge while frozen is the same with and without it: 270 MB for the browser, 248 MB for the process.
+
+**Decision.** `ThawOptions.ReadBackRoom`. After such a thaw vmmd reads the session's swapped pages through `process_vm_readv`, which maps them in the Firecracker process as the guest's own fault would. It is a head start only: whatever it skips or fails to read, the guest faults in as before.
+- **Only after an extra pass of amendment 7** on this freeze. Every other thaw is unchanged.
+- **Only what fits:** the session's swapped bytes must fit between the tenant slice's charge and the 90% stop for new sessions, since the read-back leaves all of it resident. An unreadable charge or an unknown ceiling allows nothing.
+- **One at a time per host**, so that room is not spent twice. A second thaw meanwhile faults its pages as before.
+- **Only idle CPUs:** at most half of the CPUs with nothing to run when it starts, and at most 8. With fewer than two it is skipped: vmmd's slice outranks the guests', and one thread is no faster than the guest.
+- It ends after 2 s. Each thread clears its buffer of guest memory when it ends.
+
+vmmd already holds `CAP_SYS_PTRACE`, which it needs. There is no new switch: it follows `FAAS_SANDBOX_FREEZE_RECLAIM`.
+
+**What it costs.** Even a small call brings the whole session back, and the next freeze compresses all of it again. The owner's goal of 350 ms is not reached.
+
+**Rejected (amendment 8).**
+- Waiting until the guest has taken much back by itself: 1031 ms for the browser against 745 ms.
+- lz4 in place of zstd: 618 ms against 745 ms for the browser, for 382 MB against 265 MB per frozen session, and the compressor is host-wide.
+- Leaving the 250 MB used last uncompressed: 664 ms with the read-back, for 200 MB more per frozen session.
