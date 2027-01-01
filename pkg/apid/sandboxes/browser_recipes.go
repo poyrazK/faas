@@ -113,6 +113,8 @@ func (h *Handler) recipeFromRun(ctx context.Context, runs RunStore, acct state.A
 		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " worked from screenshots, whose points do not repeat; run the goal with view text")
 	case run.State != api.SandboxDesktopRunSucceeded:
 		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " is " + run.State + "; only a succeeded run saves as a recipe")
+	case run.GoalReached != nil && !*run.GoalReached:
+		return agentstore.BrowserRecipe{}, api.ErrBrowserRecipeRun("run " + run.ID + " did not reach its goal; only a run that did saves as a recipe")
 	}
 	stored, err := runs.SandboxDesktopRunSteps(ctx, run.ID)
 	if err != nil {

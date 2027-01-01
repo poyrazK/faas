@@ -42,14 +42,24 @@ var ErrTeamKeyReused = errors.New("this idempotency key already started the team
 
 func noRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
 
+// TeamDeploy is the deployment that declares teams.
+type TeamDeploy struct {
+	AccountID, AppID string
+	// Shared names each team's members that another app, or the API, releases.
+	Shared map[string][]string
+	// Buckets is the app and scope whose buckets the teams name. A preview
+	// uses its production app's, as its agents do.
+	Buckets DeployTarget
+}
+
 // ResolveTeams returns the version of each declared team for a deployment of
-// the app. An unchanged team keeps its version. shared names each team's
-// members that another app, or the API, releases.
-func (s *Store) ResolveTeams(ctx context.Context, accountID, appID string, teams map[string]api.AgentTeamDefinition, shared map[string][]string, now time.Time) (map[string]int, error) {
+// the app. An unchanged team keeps its version.
+func (s *Store) ResolveTeams(ctx context.Context, in TeamDeploy, teams map[string]api.AgentTeamDefinition, now time.Time) (map[string]int, error) {
+	accountID, appID := in.AccountID, in.AppID
 	pins := make(map[string]int, len(teams))
 	err := s.locked(ctx, accountID, func(tx pgx.Tx) error {
 		for _, name := range slices.Sorted(maps.Keys(teams)) {
-			for _, agent := range shared[name] {
+			for _, agent := range in.Shared[name] {
 				if _, err := s.activeAgent(ctx, tx, accountID, agent); errors.Is(err, ErrNotFound) {
 					return &TeamMemberError{Team: name, Agent: agent, Missing: true}
 				} else if err != nil {
@@ -59,6 +69,9 @@ func (s *Store) ResolveTeams(ctx context.Context, accountID, appID string, teams
 			def := teams[name]
 			var err error
 			if def.Triggers, err = s.endpointTriggers(ctx, tx, accountID, appID, name, true, def.Triggers); err != nil {
+				return err
+			}
+			if def.Deliver, err = s.teamBuckets(ctx, tx, in, name, def.Deliver); err != nil {
 				return err
 			}
 			raw, err := json.Marshal(def)

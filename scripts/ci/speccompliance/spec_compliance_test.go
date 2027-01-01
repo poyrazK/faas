@@ -1026,6 +1026,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-packages/{name}/versions/{version}":                 true,
 	"PUT /v1/agent-context-packages/{name}/live":                               true,
 	"POST /v1/agent-context-packages/{name}/rollback":                          true,
+	"GET /v1/agent-context-packages/{name}/usage":                              true,
 	"GET /v1/agent-context-packages/{name}/diff":                               true,
 	"POST /v1/agent-context-packages/{name}/versions/{version}/resolve":        true,
 	"GET /v1/agent-context-packages/{name}/versions/{version}/index":           true,

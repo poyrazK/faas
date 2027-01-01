@@ -541,7 +541,13 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 			t.Fatalf("finish = %v, %v", ok, err)
 		}
 	}
-	good := agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 300}}
+	missed := false
+	good := agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 300},
+		GoalReached: &missed, GoalProblem: "3 leads have no email"}
+	// said is what the model said of the goal (amendment 12).
+	said := func(run agents.SandboxDesktopRun) bool {
+		return run.GoalReached != nil && !*run.GoalReached && run.GoalProblem == good.GoalProblem
+	}
 
 	sess, c := start(req)
 	finish(c, good)
@@ -568,7 +574,7 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	run := get(sess, c.ID)
 	if run.State != api.SandboxDesktopRunSucceeded || run.FinishedAt == nil || run.Answer == nil || *run.Answer != answer || run.ErrorCode != "" ||
 		run.Data != nil || run.Usage.Calls != 1 || run.Files.LeftOut != 2 || len(run.Files.Kept) != 1 ||
-		run.Files.Kept[0] != kept.Kept[0] || run.Files.Deleted {
+		run.Files.Kept[0] != kept.Kept[0] || run.Files.Deleted || !said(run) {
 		t.Fatalf("ended = %+v", run)
 	}
 	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, kept); err != nil || ok {
@@ -611,7 +617,8 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	if ok, err := s.EndHeldSandboxDesktopRun(ctx, c.ID, agents.SandboxDesktopRunFiles{}); err != nil || !ok {
 		t.Fatalf("end held = %v, %v", ok, err)
 	}
-	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer != nil || !strings.Contains(string(run.Data), "42") {
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer != nil || !strings.Contains(string(run.Data), "42") ||
+		run.GoalReached != nil {
 		t.Fatalf("a schema answer = %+v", run)
 	}
 
@@ -632,7 +639,7 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	if n, err := s.FailSandboxDesktopRunsOfEndedSessions(ctx); err != nil || n != 1 {
 		t.Fatalf("sweep = %d, %v", n, err)
 	}
-	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer == nil || run.ErrorCode != "" || run.Files.Error == "" {
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || run.Answer == nil || run.ErrorCode != "" || run.Files.Error == "" || !said(run) {
 		t.Fatalf("after its desktop ended = %+v", run)
 	}
 
@@ -706,7 +713,7 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 	plain.FilesMode = ""
 	sess, c = start(plain)
 	finish(c, good)
-	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded {
+	if run := get(sess, c.ID); run.State != api.SandboxDesktopRunSucceeded || !said(run) {
 		t.Fatalf("without files = %+v", run)
 	}
 	sess, c = start(req)

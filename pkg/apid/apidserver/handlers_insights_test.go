@@ -205,3 +205,42 @@ func TestInsightsFreePlanHasNoRetention(t *testing.T) {
 		t.Fatalf("free catalog = %d %s; want 402", res.Code, res.Body.String())
 	}
 }
+
+// ADR-20261210122852 amendment 5: with free_product_analytics on, Free sends
+// events within its quota and queries them; what needs request telemetry or
+// more storage stays on paid plans.
+func TestFreeProductAnalytics(t *testing.T) {
+	e, token, customer := flagEventsRuntime(t, api.PlanFree)
+	for _, f := range []string{platformflags.ProductAnalytics, platformflags.SavedInsights, platformflags.FreeProductAnalytics} {
+		(*e.S()).EnablePlatformFlagForAll(f)
+	}
+	sent := e.Do(t, http.MethodPost, "/v1/runtime/flags/events", api.FlagEventsRequest{Events: []api.FlagEvent{{Name: "signup", CustomerID: customer}}},
+		map[string]string{"Authorization": "Bearer " + token})
+	var out api.FlagEventsResponse
+	if err := json.Unmarshal(sent.Body.Bytes(), &out); err != nil || sent.Code != http.StatusOK || out.Accepted != 1 || out.Month.Limit != 10_000 {
+		t.Fatalf("free ingest = %d %s; want one event accepted of 10000", sent.Code, sent.Body.String())
+	}
+	base := "/v1/projects/flags-events/environments/production"
+	for _, tc := range []struct {
+		method, path string
+		body         any
+		want         int
+		code         string
+	}{
+		{http.MethodGet, "/insights/events?event=signup", nil, http.StatusOK, ""},
+		{http.MethodGet, "/insights/event-catalog", nil, http.StatusOK, ""},
+		{http.MethodPost, "/insights/keys", api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"}, http.StatusCreated, ""},
+		{http.MethodPost, "/insights/saved", api.SavedInsightRequest{Key: "signups", Kind: "events", Events: &api.InsightEventsQuery{Event: "signup"}}, http.StatusCreated, ""},
+		{http.MethodPost, "/insights/saved", api.SavedInsightRequest{Key: "returns", Kind: "retention", Retention: &api.InsightRetentionRequest{
+			Start: api.InsightStepRequest{Event: "signup"}, Return: api.InsightStepRequest{Event: "signup"}}}, http.StatusCreated, ""},
+		{http.MethodGet, "/insights/saved/returns/run", nil, http.StatusOK, ""},
+		{http.MethodPost, "/experiments", api.FlagExperimentCreateRequest{Key: "exp", Flag: "checkout", RuleID: "r1", Control: "a", MetricEvent: "order"}, http.StatusPaymentRequired, "advanced analytics"},
+		{http.MethodPost, "/cohorts", api.InsightCohortRequest{Key: "active", Kind: "did", Event: "signup", WithinDays: 7}, http.StatusPaymentRequired, "advanced analytics"},
+		{http.MethodGet, "/insights/export", nil, http.StatusPaymentRequired, "advanced analytics"},
+	} {
+		res := e.Do(t, tc.method, base+tc.path, tc.body, nil)
+		if res.Code != tc.want || !strings.Contains(res.Body.String(), tc.code) {
+			t.Errorf("free %s %s = %d %s; want %d %s", tc.method, tc.path, res.Code, res.Body.String(), tc.want, tc.code)
+		}
+	}
+}

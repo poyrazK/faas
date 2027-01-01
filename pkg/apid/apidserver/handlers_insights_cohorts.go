@@ -86,7 +86,7 @@ func (s *server) listInsightCohorts(w http.ResponseWriter, r *http.Request, acct
 
 func (s *server) createInsightCohort(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, store, ok := s.cohortScope(w, r, acct)
-	if !ok {
+	if !ok || !s.advancedAnalyticsAllows(w, acct) {
 		return
 	}
 	var req api.InsightCohortRequest
@@ -97,7 +97,7 @@ func (s *server) createInsightCohort(w http.ResponseWriter, r *http.Request, acc
 	if def.Kind == state.CohortDid && def.MinCount == 0 {
 		def.MinCount = 1
 	}
-	if err := insights.ValidateCohort(req.Key, def, api.Plan(acct.Plan).AnalyticsRetentionDays()); err != nil {
+	if err := insights.ValidateCohort(req.Key, def, s.analyticsRetentionDays(acct)); err != nil {
 		writeCohortError(w, err)
 		return
 	}

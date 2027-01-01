@@ -63,9 +63,15 @@ gregale sandbox job definition import ci --file .github/workflows/ci.yml \
   on with `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH`; the matrix; caches and
   artifact directories inside the repository; and the pull requests, pushes, paths and
   schedule that start the workflow.
-- **What does not:** actions other than checkout, cache and upload-artifact, steps that
-  need a secret or an unsupported expression, service containers, and tool versions.
-  The command lists each one and why. Read that list before you save the job.
+- **What does not:** actions other than checkout, cache and upload-artifact, steps with
+  an unsupported expression, service containers, tool versions, and the approvals of a
+  GitHub environment. The command lists each one and why. Read that list before you save
+  the job.
+- **Secrets:** steps that use `${{ secrets.NAME }}` are left out, unless you say where the
+  job finds them with `--secrets PROJECT/ENVIRONMENT`. The command then prints how to
+  store each one. In the job a secret is the variable `JOB_SECRET_NAME`. See
+  [Deploy with secrets](#deploy-with-secrets). `GITHUB_TOKEN` exists only on GitHub's own
+  runners.
 - **Another machine:** the default sandbox is Alpine Linux with Node.js 22 and
   Python 3, not Ubuntu. Install what is missing with `sudo apk add` in a step, or use a
   template.
@@ -191,6 +197,52 @@ A commit that changes none of these files starts no job, and its Check passes wi
 - The stages of a [pipeline](#run-a-pipeline) have their own `changes`, so a trigger
   with a workflow takes no paths.
 
+## Deploy with secrets
+
+Runs on branches that you name can use secrets, for example to deploy `main` after each
+merge. Pull requests never get them, because anyone who can push a branch could then read
+them. So save two jobs: one that tests pull requests, and one that deploys.
+
+1. Store the secret in an environment of a project, but not in `production`. Create one
+   for this with `gregale environment create shop ci`:
+
+   ```sh
+   printf %s "$DEPLOY_TOKEN" | gregale sandbox job secret set shop/ci/DEPLOY_TOKEN --from-stdin
+   ```
+
+2. Name it in the job file `deploy.json`. The command gets it as a variable:
+
+   ```json
+   {
+     "version": 1,
+     "secrets": [{"env": "DEPLOY_TOKEN", "reference": "shop/ci/DEPLOY_TOKEN"}],
+     "command": ["sh", "deploy.sh"]
+   }
+   ```
+
+3. Save the job, and allow secrets on its trigger:
+
+   ```sh
+   gregale sandbox job definition set deploy --file deploy.json
+   gregale sandbox job trigger set deploy --repo acme/api --no-pull-requests \
+     --push main --allow-secrets
+   ```
+
+- **Protect the branch.** Everyone who can push to a branch that the trigger names can read
+  the secrets. The command warns when GitHub does not protect one of them.
+- The secrets go only to runs of `--push` branches and of the schedule, and only while the
+  commit is the newest one of its branch. An older commit's run is cancelled.
+- Setting such a trigger, and reading the logs of its jobs, needs a key with
+  `secrets:read`.
+- A job with secrets has no cache, JUnit report or output file.
+- To take the secrets back, delete the trigger, or revoke one secret:
+  `gregale sandbox job secret revoke shop/ci/DEPLOY_TOKEN`.
+
+A stage of a [pipeline](#run-a-pipeline) can have secrets too. Add `--allow-secrets` to the
+trigger of the first stage. The stage with secrets checks out the repository itself: it
+cannot start from another stage's files, and no stage can start from its files. Such a
+pipeline runs only from its trigger, not by hand.
+
 ## Split tests, or test several versions
 
 `--matrix` runs the job once per value of an environment variable, each in its own
@@ -309,8 +361,9 @@ How it runs:
 - A pull request's run is never the baseline of a later run's filters or
   regression gate.
 - **Re-run** starts the whole pipeline again.
-- No stage's definition may use secrets. A trigger with `--workflow` takes no
-  `--matrix`.
+- A stage may use secrets when the trigger allows it. See
+  [Deploy with secrets](#deploy-with-secrets).
+- A trigger with `--workflow` takes no `--matrix`.
 - A stage may set `"reuse": {"enabled": true, "ttl": "24h"}` in the workflow. When the
   same revision of the definition already passed on the same commit or files, in this
   run or another one of the app, Gregale takes that result and starts no sandbox. A
@@ -326,7 +379,7 @@ How it runs:
 | Failure | A step or a gate failed, or the job could not start. The Check says which. |
 | Timed out | The job used all of its time. |
 | Cancelled | A newer commit replaced it, the pull request was closed, or someone cancelled the job. |
-| Action required | The commit was not tested: the pull request comes from a fork, or the definition now uses secrets. |
+| Action required | The commit was not tested: the pull request comes from a fork, or the definition uses secrets that its trigger does not allow. |
 
 The Check lists each step with its result, exit code and duration, and the
 test totals when the job has a JUnit report. It never holds logs or output
@@ -379,9 +432,9 @@ least 7 days after the last run.
 - **No drafts.** A draft runs once it is ready for review.
 - **No forks.** Gregale does not run a fork's code in your account. Push the
   commits to a branch of the repository to test them.
-- **No secrets.** A definition with `secrets` or `registry_credentials` cannot
-  run on pull requests, because anyone who can push a branch could read them. The same holds for
-  pushes and schedules.
+- **No secrets on pull requests.** Anyone who can push a branch could read them. Runs on
+  named branches can have them: see [Deploy with secrets](#deploy-with-secrets). A
+  definition with `registry_credentials` runs on no GitHub event.
 
 Each pull request keeps its own dependency cache. Until it has one, it reads
 the cache of its base branch, and it can never change that cache. To fill the
