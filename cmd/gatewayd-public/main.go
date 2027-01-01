@@ -865,9 +865,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// budget middleware writes the 504 problem when the inner chain
 	// (proxy → gatewayd-internal) doesn't return in time, regardless
 	// of where the slowness lives.
-	edgeRoot := http.Handler(traceMux)
+	edgeRoot := normalizeAppPaths(traceMux, domains.Platform)
 	if edgeMode == edgeModeCompute {
-		edgeRoot = appHostsOnly(traceMux, domains, edgeMetricsSet.misdirected)
+		edgeRoot = appHostsOnly(edgeRoot, domains, edgeMetricsSet.misdirected)
 	}
 	publicHandler := budgetCfg.Middleware(otelhttp.NewHandler(
 		trace.WithTraceIDHeader(edgeRoot), "gatewayd-public.handler"))
@@ -1017,6 +1017,33 @@ func run(ctx context.Context, log *slog.Logger) error {
 func installPublicStaticRoutes(mux *http.ServeMux, platformDomain string, tenant func() http.Handler) {
 	mux.Handle("/.well-known/security.txt", platformHostOnly(securitytxt.Handler(), platformDomain, tenant))
 	mux.Handle(oauthmetadata.Path, platformHostOnly(oauthmetadata.Handler(), platformDomain, tenant))
+}
+
+// normalizeAppPaths gives an app host's request the path the gateway routes and
+// forwards (ADR-20261108100000) before next, a http.ServeMux, can answer
+// /a//b with a 307 to /a/b: that redirect ran before edge rules and the app,
+// and broke clients that do not follow one on POST (prod hunt r166). Every
+// check on this edge therefore still sees the cleaned path. Platform hosts
+// keep the redirect.
+//
+// Only the escaped path is cleaned, as the mux's redirect did: an encoded
+// dot segment or slash stays as sent, for the WAF's traversal signatures and
+// for bucket keys that hold "//".
+func normalizeAppPaths(next http.Handler, platformDomain string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL != nil && r.Method != http.MethodConnect && !apid.IsPlatformHost(r.Host, platformDomain) {
+			escaped := r.URL.EscapedPath()
+			if cleaned := api.NormalizeEdgeRequestPath(escaped); cleaned != escaped {
+				if path, err := url.PathUnescape(cleaned); err == nil {
+					clone, target := *r, *r.URL
+					target.Path, target.RawPath = path, cleaned
+					clone.URL = &target
+					r = &clone
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // platformHostOnly serves platform on platform hosts and hands every other

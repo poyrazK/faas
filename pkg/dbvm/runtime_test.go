@@ -9,8 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dbguest"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
@@ -185,6 +187,70 @@ func TestRuntimeFailedStartReleasesEverything(t *testing.T) {
 	}
 	if err := rt.DeleteVolume(context.Background(), testID); err != nil {
 		t.Fatalf("DeleteVolume of a missing volume must converge: %v", err)
+	}
+}
+
+// A VM killed behind vmmd's back is not running, and gives its place up to
+// the next boot; a late second teardown leaves that next VM alone.
+func TestExitedVMIsNotRunningAndMakesRoom(t *testing.T) {
+	leases := &fakeLeaser{}
+	rt := testRuntime(t, leases)
+	dead, err := rt.reserve(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(dead.exited)
+	if _, err := rt.Control(context.Background(), testID, dbguest.Request{Op: dbguest.OpStatus}); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Control of an exited VM = %v, want ErrNotRunning", err)
+	}
+	if _, err := rt.Dial(context.Background(), testID); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Dial of an exited VM = %v, want ErrNotRunning", err)
+	}
+	release, err := rt.hold(testID)
+	if err != nil {
+		t.Fatalf("hold after the VM exited = %v", err)
+	}
+	release()
+	if len(leases.held) != 0 {
+		t.Fatalf("the exited VM kept its lease: %v", leases.held)
+	}
+	next, err := rt.reserve(testID)
+	if err != nil {
+		t.Fatalf("reserve after the VM exited = %v", err)
+	}
+	rt.teardown(testID, dead)
+	if vm, err := rt.running(testID); err != nil || vm != next || len(leases.held) != 1 {
+		t.Fatalf("a late teardown disturbed the next VM: %v, leases %v", err, leases.held)
+	}
+}
+
+// A call that is dialing when the VM dies ends then, not at its caller's
+// deadline: an upgrade's is hours away.
+func TestACallEndsWhenItsVMDies(t *testing.T) {
+	rt := testRuntime(t, &fakeLeaser{})
+	vm, err := rt.reserve(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { close(vm.exited) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := rt.Control(ctx, testID, dbguest.Request{Op: dbguest.OpStatus}); !errors.Is(err, ErrNotRunning) || ctx.Err() != nil {
+		t.Fatalf("Control = %v, context %v; want ErrNotRunning at once", err, ctx.Err())
+	}
+}
+
+// Stop still settles a VM that already exited.
+func TestStopReleasesAnExitedVM(t *testing.T) {
+	leases := &fakeLeaser{}
+	rt := testRuntime(t, leases)
+	vm, err := rt.reserve(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(vm.exited)
+	if err := rt.Stop(context.Background(), testID); err != nil || len(leases.held) != 0 {
+		t.Fatalf("Stop = %v, leases %v", err, leases.held)
 	}
 }
 

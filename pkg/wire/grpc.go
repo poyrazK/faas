@@ -38,8 +38,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -159,11 +161,28 @@ func Dial(ctx context.Context, target string, tlsCfg *tls.Config) (*grpc.ClientC
 	return DialContext(ctx, target, tlsCfg)
 }
 
+// FastReconnect keeps reconnect attempts at most a second apart. gRPC's
+// default backoff grows to two minutes, and calls made meanwhile fail without
+// trying the peer, so an outage outlasts the peer's return by up to that long.
+func FastReconnect() grpc.DialOption {
+	return grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff:           backoff.Config{BaseDelay: 100 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
+		MinConnectTimeout: 5 * time.Second,
+	})
+}
+
 // DialContext is the context-aware counterpart of Dial. It is provided as
 // a separate entrypoint so packages can attach additional DialOptions
 // (e.g. WithBlock, KeepaliveParams) without breaking the legacy Dial
 // signature used by tests.
 func DialContext(ctx context.Context, target string, tlsCfg *tls.Config, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	dialer := &net.Dialer{}
+	return dialWith(ctx, target, tlsCfg, dialer.DialContext, opts...)
+}
+
+// dialWith is DialContext with the function that opens a tcp target's
+// connections.
+func dialWith(ctx context.Context, target string, tlsCfg *tls.Config, dialTCP dialTCPFunc, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("wire: dial cancelled: %w", err)
 	}
@@ -224,9 +243,8 @@ func DialContext(ctx context.Context, target string, tlsCfg *tls.Config, opts ..
 	case SchemeTCP:
 		// grpc-go has no built-in "tcp" resolver. Map it to passthrough
 		// and install a context-aware TCP dialer.
-		dialer := &net.Dialer{}
 		tcpDialer := func(dialCtx context.Context, _ string) (net.Conn, error) {
-			return dialer.DialContext(dialCtx, "tcp", t.Address)
+			return dialTCP(dialCtx, "tcp", t.Address)
 		}
 		dialOpts = append(dialOpts, grpc.WithContextDialer(tcpDialer))
 		conn, err := grpc.NewClient("passthrough:///"+t.Address, dialOpts...) //nolint:forbidigo // ADR-190: wire.DialContext is the one sanctioned constructor

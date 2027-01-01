@@ -179,6 +179,9 @@ func (s *server) sandboxSwitchesHidden() []string {
 	if h == nil || !h.Persistent || !h.NamedVolumes {
 		hidden = append(hidden, sandboxNamedVolumesCapability)
 	}
+	if !s.appVolumesOn() {
+		hidden = append(hidden, appVolumesCapability)
+	}
 	// ADR-20261027090013 step 14: the preset needs its published image.
 	if h == nil || h.CodeInterpreterImage == "" {
 		hidden = append(hidden, sandboxCodeInterpreterCapability)
@@ -360,4 +363,11 @@ func runtimeUnavailableDetail(key string) string {
 			"This is not about traffic between your own apps. Contact support if you need a public port."
 	}
 	return "This feature is not available on this Gregale installation right now. Contact support for availability."
+}
+
+// publicListenerUnavailableProblem refuses a new public TCP or UDP listener on
+// an installation whose edge does not run them. Existing listeners can still
+// be read, disabled and removed.
+func publicListenerUnavailableProblem(capability string) *api.Problem {
+	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Public listeners are not available", runtimeUnavailableDetail(capability))
 }

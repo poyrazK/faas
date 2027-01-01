@@ -8,7 +8,6 @@ import (
 	"net/url"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
@@ -198,21 +197,30 @@ func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.A
 	}
 	var blob []byte
 	var installErr error
-	err := s.managedPostgres.WithPipelineSQL(ctx, acct.ID, database.ID, func(conn *pgx.Conn, owner string) error {
-		tx, err := conn.Begin(ctx)
+	err := s.managedPostgres.WithChangeCapture(ctx, acct.ID, database.ID, func(session managedpostgres.CaptureSession) (outcome error) {
+		providerLogin := !preserveLogin && session.Logins != nil
+		if providerLogin {
+			drop, err := createCaptureLogin(ctx, session.Logins, sourceID, password)
+			if err != nil {
+				return err
+			}
+			defer func() { drop(outcome) }()
+		}
+		tx, err := session.Conn.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		res, err := commitwork.InstallChanges(ctx, tx, commitwork.ChangesInstall{
-			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin, SchemaOwner: owner, RequireBoundSource: restore, CaptureID: captureID,
+			SourceID: sourceID, Feeds: feeds, RelayPassword: password, PreserveRelayPassword: preserveLogin || providerLogin,
+			SchemaOwner: session.SchemaOwner, RequireBoundSource: restore, CaptureID: captureID,
 		})
 		if err != nil {
 			installErr = err
 			return err
 		}
 		if !preserveLogin {
-			cfg := conn.Config()
+			cfg := session.Conn.Config()
 			relayURL, err := commitwork.ChangesRelayURL(cfg.Host, cfg.Port, cfg.Database, res.RelayRole, password)
 			if err != nil {
 				return err
@@ -225,24 +233,51 @@ func (s *server) installManagedPostgresChanges(ctx context.Context, acct state.A
 		}
 		return tx.Commit(ctx)
 	})
+	if problem := postgresChangesInstallProblem(err, installErr); problem != nil {
+		return nil, problem
+	}
+	return blob, nil
+}
+
+// createCaptureLogin creates the relay's login through the provider. The
+// login is outside the customer's transaction, so the caller hands the
+// install's outcome to the returned function, which drops it after a failure.
+func createCaptureLogin(ctx context.Context, logins managedpostgres.CaptureLogins, sourceID, password string) (func(error), error) {
+	role, err := commitwork.ChangesRelayRole(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	drop := func(err error) {
+		if err != nil {
+			_ = logins.DropCaptureLogin(context.WithoutCancel(ctx), role)
+		}
+	}
+	if err := logins.SetCaptureLogin(ctx, role, password); err != nil {
+		drop(err)
+		return nil, err
+	}
+	return drop, nil
+}
+
+func postgresChangesInstallProblem(err, installErr error) *api.Problem {
 	var problem *api.Problem
 	switch {
 	case errors.As(err, &problem):
-		return nil, problem
+		return problem
 	case errors.Is(installErr, commitwork.ErrDatabaseBound):
-		return nil, api.NewProblem(http.StatusConflict, "postgres_changes_database_bound", "Database already bound",
+		return api.NewProblem(http.StatusConflict, "postgres_changes_database_bound", "Database already bound",
 			"this database already feeds another app's Postgres changes or Commit source")
 	case errors.Is(installErr, commitwork.ErrChangesBindingMissing):
-		return nil, api.NewProblem(http.StatusConflict, "postgres_changes_binding_missing", "Original database binding required",
+		return api.NewProblem(http.StatusConflict, "postgres_changes_binding_missing", "Original database binding required",
 			"restore using the managed database that still holds the original Commit source binding")
 	case installErr != nil:
 		// The database's own refusal (a missing table, a primary key that
 		// is not allowlisted) is about the customer's schema.
-		return nil, api.NewProblem(http.StatusUnprocessableEntity, "postgres_changes_install_failed", "Install failed", installErr.Error())
+		return api.NewProblem(http.StatusUnprocessableEntity, "postgres_changes_install_failed", "Install failed", installErr.Error())
 	case err != nil:
-		return nil, managedPostgresManifestProblem(err, "could not install Postgres change capture")
+		return managedPostgresManifestProblem(err, "could not install Postgres change capture")
 	}
-	return blob, nil
+	return nil
 }
 
 func sealPostgresChangesCredential(sourceID, raw string) ([]byte, *api.Problem) {
@@ -311,7 +346,29 @@ func (s *server) writePostgresChanges(w http.ResponseWriter, r *http.Request, ac
 		}
 	}
 	resp.CaptureID = cfg.CaptureID
+	if resp.DeliveryIssue, err = postgresChangesDeliveryIssue(r.Context(), store, src, app.ID, cfg); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("read postgres changes consumer"))
+		return
+	}
 	writeJSON(w, status, resp)
+}
+
+// postgresChangesDeliveryIssue reports a source whose app has no consumer for
+// its queue: its changes are captured, but wait in the customer's database.
+// A paused source delivers nothing anyway.
+func postgresChangesDeliveryIssue(ctx context.Context, store state.CommitChangesStore, src state.CommitSource, appID string, cfg state.CommitChangesConfig) (*api.PostgresChangesDeliveryIssue, error) {
+	if !src.Enabled && cfg.PendingInstall == nil {
+		return nil, nil
+	}
+	bound, err := store.CommitChangesQueueBound(ctx, src.AccountID, appID, cfg.QueueName)
+	if err != nil || bound {
+		return nil, err
+	}
+	return &api.PostgresChangesDeliveryIssue{
+		Code: api.PostgresChangesQueueConsumerMissing,
+		Message: "This app has no enabled consumer for queue " + cfg.QueueName + ", so captured changes wait in your database. " +
+			"Add a consumer for the queue to the app and deploy it, or enable the existing one; waiting changes are then delivered.",
+	}, nil
 }
 
 // putPostgresChangesConnection stores the relay login a BYO install created.
@@ -438,6 +495,35 @@ func postgresChangesStaleDeploymentProblem() *api.Problem {
 		"apply Postgres Changes through the current production deployment")
 }
 
+// removeCapture removes a source's capture and its relay login. An install
+// reservation can exist even if the database rejected it because another
+// source owns capture: that source's capture is left alone.
+func removeCapture(ctx context.Context, session managedpostgres.CaptureSession, source string) error {
+	tx, err := session.Conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	remove := commitwork.RemoveChanges
+	if session.Logins != nil {
+		remove = commitwork.RemoveChangesKeepingLogin
+	}
+	switch _, err = remove(ctx, tx, source, session.SchemaOwner); {
+	case errors.Is(err, commitwork.ErrDatabaseBound):
+		err = tx.Rollback(ctx)
+	case err == nil:
+		err = tx.Commit(ctx)
+	}
+	if err != nil || session.Logins == nil {
+		return err
+	}
+	role, err := commitwork.ChangesRelayRole(source)
+	if err != nil {
+		return err
+	}
+	return session.Logins.DropCaptureLogin(ctx, role)
+}
+
 func (s *server) removePostgresChanges(ctx context.Context, store state.CommitChangesStore, acct state.Account, app state.App, deployment string) *api.Problem {
 	remove := func(ctx context.Context, source, database string) error {
 		if s.managedPostgres == nil {
@@ -448,21 +534,8 @@ func (s *server) removePostgresChanges(ctx context.Context, store state.CommitCh
 				ctx = managedpostgres.WithOwnership(ctx, org.ID, acct.ID)
 			}
 		}
-		err := s.managedPostgres.WithPipelineSQL(ctx, acct.ID, database, func(conn *pgx.Conn, owner string) error {
-			tx, err := conn.Begin(ctx)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = tx.Rollback(ctx) }()
-			if _, err := commitwork.RemoveChanges(ctx, tx, source, owner); err != nil {
-				if errors.Is(err, commitwork.ErrDatabaseBound) {
-					// An install reservation can exist even if the database
-					// rejected it because another source owns capture.
-					return nil
-				}
-				return err
-			}
-			return tx.Commit(ctx)
+		err := s.managedPostgres.WithChangeCapture(ctx, acct.ID, database, func(session managedpostgres.CaptureSession) error {
+			return removeCapture(ctx, session, source)
 		})
 		if err != nil && !errors.Is(err, managedpostgres.ErrNotFound) {
 			return managedPostgresManifestProblem(err, "paused, but could not remove capture from the database; retry")

@@ -284,6 +284,10 @@ type Handler struct {
 	// non-empty allowed_ips on a port (ADR-20261224140700 §6), once every
 	// gateway enforces it. Off, it is sandbox_unsupported.
 	PreviewAllowlist bool
+	// NetworkPolicies is FAAS_SANDBOX_NETWORK_POLICIES: it admits named
+	// network policies (ADR-20261230143000). They need EgressPolicy, and
+	// NetworkUpdate for edits to reach running sessions.
+	NetworkPolicies bool
 	// PreviewDomains wires previews on customers' own domains
 	// (ADR-20261225220552).
 	PreviewDomains PreviewDomainOptions
@@ -1075,6 +1079,7 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	network := networkView(sb.NetworkMode, sb.EgressAllow, sb.EgressDeny, sb.EgressReportAllow, sb.EgressReportDeny)
+	network.Policy = sb.NetworkPolicy
 	network.EgressProxy, network.StaticEgress = sb.EgressProxy, sb.StaticEgress
 	out := api.Sandbox{ID: sb.ID, Name: sb.Name, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
 		Network: network, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
@@ -1173,6 +1178,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
+	case errors.Is(err, agentstore.ErrNetworkPolicyGone):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxNetworkPolicyNotFound, "Network policy not found",
+			"the session's network policy was deleted while the request ran; list them with GET /v1/sandbox-network-policies")
 	case errors.Is(err, agentstore.ErrSnapshotUnavailable):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxSnapshotNotFound, "Snapshot not found",
 			"the account has no such snapshot ready to start from; it may have expired or been deleted")

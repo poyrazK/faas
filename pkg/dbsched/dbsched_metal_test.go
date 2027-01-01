@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/dbvm/dbvmtest"
 	"net"
 	"os"
 	"os/exec"
@@ -159,8 +160,8 @@ func metalScheduler(t *testing.T, workdir, base string) (*Scheduler, *MemStore, 
 	t.Cleanup(func() { _ = os.Remove(filepath.Join("/sys/fs/cgroup", parent)) })
 	rt, err := dbvm.NewRuntime(dbvm.RuntimeConfig{
 		JailBase: filepath.Join(workdir, "sjail"), VolumeRoot: filepath.Join(workdir, "schedvolumes"),
-		KernelPath: "/srv/fc/kernel/1.7.0", Bases: map[int]string{17: base}, ParentCgroup: parent,
-		JailerBin: "/usr/local/bin/jailer", FirecrackerBin: "/usr/local/bin/firecracker", Leases: &topLeaser{},
+		KernelPath: dbvmtest.KernelPath(), Bases: map[int]string{17: base}, ParentCgroup: parent,
+		JailerBin: dbvmtest.JailerPath(), FirecrackerBin: dbvmtest.FirecrackerPath(), Leases: &topLeaser{},
 	})
 	if err != nil {
 		t.Fatal(err)

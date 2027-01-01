@@ -62,6 +62,7 @@ alloy_journal_units:
   - faas-notification-receiver-metrics.service
   - faas-s3-follower-metrics.service
   - faas-cgroup-metrics.service
+  - faas-tetragon-events.service
   - faas-kernel-lockdown.service
   - faas-cpu-energy-performance.service
   - faas-canary-artifact-sweep.service
@@ -158,11 +159,14 @@ alloy_security_unattended_writer_exes: '/usr/lib/systemd/systemd|/usr/bin/system
 # A host without Tetragon has no file to match; the source then idles.
 alloy_security_tetragon_log: /var/log/tetragon/tetragon.log
 # Programs that open /etc/faas/secrets as part of normal operation: systemd
-# (LoadCredential), the platform's binaries, gregalectl, Ansible's python3
-# and the disk-encryption and backup tools. Any other program raises
+# (LoadCredential; its executor runs from /proc/self/fd/<n>), the platform's
+# binaries, gregalectl, Ansible's python3 with the lsattr and file its modules
+# run, and the disk-encryption and backup tools. The tetragon role's reader
+# judges the executor, lsattr and file by how they were started and raises the
+# alert; this list only labels the lines. Any other program raises
 # tetragon_secret_open; a jailer uid raises tetragon_jailed_secret_open
 # whatever the program.
-alloy_security_tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/opt/faas/.*|/usr/local/bin/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'
+alloy_security_tetragon_secret_reader_exes: '/usr/lib/systemd/systemd|/proc/self/fd/[0-9]+|/opt/faas/.*|/usr/local/bin/gregalectl|/var/lib/faas/bootstrap/gregalectl|/usr/bin/python3[0-9.]*|/usr/bin/lsattr|/usr/bin/file|/usr/bin/age|/usr/bin/clevis.*|/usr/bin/cryptsetup|/usr/sbin/cryptsetup|/usr/bin/rclone'
 # Ansible runs its modules with python3, so reads of /etc/faas/secrets by
 # python3 in a login session are deploys; anything else in a login session
 # is a person or a tool reading a secret by hand.

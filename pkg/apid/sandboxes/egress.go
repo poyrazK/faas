@@ -101,10 +101,19 @@ func (h *Handler) egressPolicy(ctx context.Context, acct state.Account) (agentst
 	return p, nil
 }
 
+// egressFrom is what an update keeps of a session: its named policy, and
+// whether it leaves through a customer egress proxy.
+type egressFrom struct {
+	policy  string
+	proxied bool
+}
+
 // applyEgress sets a web-mode session's effective policy: the account's
 // deny plus the session's, and the session's allow, which must fall under
-// the account's, or else the account's (ADR-20261117091026 §2).
-func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork) *api.Problem {
+// the account's, or else the account's (ADR-20261117091026 §2). from is the
+// session being updated, or zero at create.
+func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork,
+	from egressFrom) *api.Problem {
 	var allow, deny []string
 	if n != nil {
 		allow, deny = n.Allow, n.Deny
@@ -112,6 +121,9 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	if a.NetworkMode != api.SandboxNetworkWeb {
 		if len(allow)+len(deny) > 0 {
 			return api.ErrValidation("network.allow and network.deny apply to network.mode web only")
+		}
+		if n != nil && n.Policy != "" {
+			return api.ErrValidation("network.policy applies to network.mode web only")
 		}
 		return h.validEnforcement(n, 0)
 	}
@@ -126,6 +138,11 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 	if prob != nil {
 		return prob
 	}
+	if n != nil {
+		if a.NetworkPolicy, prob = h.namedPolicy(ctx, acct, n.Policy, from.policy); prob != nil {
+			return prob
+		}
+	}
 	if len(allow) > 0 && len(account.Allow) > 0 {
 		for _, r := range allow {
 			if !api.SandboxEgressRuleCovered(r, account.Allow) {
@@ -133,6 +150,9 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 					"can narrow but not widen", r))
 			}
 		}
+	}
+	if prob := withinPolicy(a.NetworkPolicy, allow, deny); prob != nil {
+		return prob
 	}
 	report := n != nil && n.Enforcement == api.SandboxEnforcementReport
 	if prob := h.validEnforcement(n, len(allow)+len(deny)); prob != nil {
@@ -143,9 +163,26 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		if len(allow)+len(deny) > 0 && !h.EgressPolicy {
 			return api.ErrSandboxUnsupported("network.allow", "egress policies are not on for this control plane yet")
 		}
-		if prob := h.addressRules(acct, allow, deny, n.EgressProxy != ""); prob != nil {
+		if prob := h.addressRules(acct, allow, deny, from.proxied || n.EgressProxy != ""); prob != nil {
 			return prob
 		}
+	}
+	a.OwnEgress = agentstore.SandboxOwnEgress{}
+	if a.NetworkPolicy != nil {
+		a.OwnEgress = agentstore.SandboxOwnEgress{Allow: allow, Deny: deny, Report: report}
+		// A proxied session's own port rules are refused; its policy's are
+		// left out, as the sweep leaves them out.
+		if prob := h.addressRules(acct, allow, deny, from.proxied); prob != nil {
+			return prob
+		}
+		e := effectiveEgress(account, *a.NetworkPolicy, a.OwnEgress, nil, from.proxied)
+		if prob := h.addressRules(acct, e.allow, e.deny, n.EgressProxy != ""); prob != nil {
+			return prob
+		}
+		a.EgressAllow, a.EgressDeny, a.EgressReportAllow, a.EgressReportDeny = e.allow, e.deny, e.reportAllow, e.reportDeny
+		return nil
+	}
+	if report {
 		a.EgressReportAllow, a.EgressReportDeny = allow, deny
 		allow, deny = nil, nil
 	}
@@ -290,7 +327,7 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, h.problem(acct, "sandbox.egress", err))
 		return
 	}
-	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode,
+	out := api.SandboxEgress{SandboxID: sb.ID, Mode: sb.NetworkMode, Policy: sb.NetworkPolicy,
 		SandboxEgressPolicy: policyView(agentstore.SandboxEgressPolicy{Allow: sb.EgressAllow, Deny: sb.EgressDeny}),
 		Reported:            reportedView(sb.EgressReportAllow, sb.EgressReportDeny),
 		Domains:             []api.SandboxEgressDomain{}}

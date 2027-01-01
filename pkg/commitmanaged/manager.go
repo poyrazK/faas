@@ -59,6 +59,9 @@ type Store interface {
 	// work is set (ADR-20261112193306).
 	AcceptCommitChange(context.Context, string, string, string, string, json.RawMessage, state.Invocation, *state.CommitChangeWork) (state.CommitReceipt, error)
 	CommitChangesCaptureActivated(context.Context, string, string, string) (bool, error)
+	// CommitChangesQueueBound reports whether a changes source's app has a
+	// consumer for its queue.
+	CommitChangesQueueBound(context.Context, string, string, string) (bool, error)
 	// Changes order each row's changes under the built-in ordered policy.
 	state.AppWorkPolicyStore
 }
@@ -179,7 +182,11 @@ func (m *Manager) pollSource(ctx context.Context, src state.CommitRelaySource, c
 		result.status = "status_write_failed"
 	}
 	if m.Report != nil {
-		m.Report(src.ID, result.status, result.accepted)
+		code := result.status
+		if result.reason != "" && code == "handoff_pending" {
+			code = result.reason
+		}
+		m.Report(src.ID, code, result.accepted)
 	}
 }
 
@@ -240,8 +247,10 @@ func (m *Manager) processReplays(ctx context.Context, relay *commitwork.Relay, s
 }
 
 type relayPollResult struct {
-	accepted             int
-	status               string
+	accepted int
+	status   string
+	// reason refines a status for the report; the store keeps the status.
+	reason               string
 	backlog              *commitwork.Backlog
 	transportUnavailable bool
 	deferToGeneral       bool
@@ -435,7 +444,11 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 		return relayPollResult{accepted: count, status: "realtime_polling_upgrade_required", backlog: snapshot}
 	}
 	if err != nil {
-		return relayPollResult{accepted: count, status: "handoff_pending", backlog: snapshot}
+		result := relayPollResult{accepted: count, status: "handoff_pending", backlog: snapshot}
+		if errors.Is(err, state.ErrCommitQueueUnavailable) {
+			result.reason = relayQueueUnbound
+		}
+		return result
 	}
 	if backlogErr != nil {
 		return relayPollResult{accepted: count, status: "status_unavailable"}
@@ -449,7 +462,26 @@ func (m *Manager) tickSource(ctx context.Context, src state.CommitRelaySource, c
 	if backlog.Blocked > 0 {
 		return relayPollResult{accepted: count, status: "blocked_events", backlog: snapshot}
 	}
+	if m.changesWaitForConsumer(ctx, src, backlog) {
+		return relayPollResult{accepted: count, status: "handoff_pending", reason: relayQueueUnbound, backlog: snapshot}
+	}
 	return relayPollResult{accepted: count, status: "healthy", backlog: snapshot, connectDuration: connectDuration}
+}
+
+// relayQueueUnbound is the reported reason for a changes source whose app has
+// no consumer for its queue. The stored status is handoff_pending.
+const relayQueueUnbound = "queue_consumer_missing"
+
+// changesWaitForConsumer reports whether changes wait for a queue consumer
+// the app does not have. Between their retries nothing is claimed, so
+// without this check those polls would report a source that delivers nothing
+// as healthy.
+func (m *Manager) changesWaitForConsumer(ctx context.Context, src state.CommitRelaySource, backlog commitwork.Backlog) bool {
+	if !src.Changes.IsChanges() || (backlog.Pending == 0 && !backlog.PendingTruncated) {
+		return false
+	}
+	bound, err := m.Store.CommitChangesQueueBound(ctx, src.AccountID, src.AppID, src.Changes.QueueName)
+	return err == nil && !bound
 }
 
 func (m *Manager) permission(ctx context.Context, src state.CommitRelaySource) (func() bool, error) {

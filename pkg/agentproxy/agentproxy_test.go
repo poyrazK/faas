@@ -410,13 +410,13 @@ func TestClientRegistersThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil, netip.Addr{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := reg.Lookup(vm); !ok || got.AccountID != "acct" || got.SandboxID != "sb-1" {
 		t.Fatalf("registration = %+v, %v", got, ok)
 	}
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1", "", nil, netip.Addr{}); err == nil ||
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1", "", nil, netip.Addr{}, false); err == nil ||
 		!strings.Contains(err.Error(), "403") {
 		t.Fatalf("another node's slice: %v", err)
 	}

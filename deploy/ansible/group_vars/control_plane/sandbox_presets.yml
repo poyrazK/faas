@@ -92,6 +92,12 @@ faas_sandbox_desktop_run_steps: true
 # agent-run node's vmmd runs a release with the step: an older one refuses
 # the whole action (docs/runbooks/SandboxSessionsSwitchOn.md §7).
 faas_sandbox_desktop_run_wait_steps: true
+# ADR-20261215080439 amendment 11: the wait right before a group's screenshot
+# ends once the screen has stopped changing
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS). Off until a run with it has
+# been measured on production; older schedd, vmmd and desktop images wait the
+# whole time (docs/runbooks/SandboxSessionsSwitchOn.md §7).
+faas_sandbox_desktop_run_quiet_waits: false
 # ADR-20261215080439 amendment 8: a one-call desktop run keeps the files it
 # saved in /workspace/outputs for 7 days after its desktop is gone
 # (FAAS_SANDBOX_DESKTOP_RUN_FILES). Renders on only while runs are served.

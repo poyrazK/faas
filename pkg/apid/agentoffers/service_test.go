@@ -103,32 +103,38 @@ func TestPutOffer(t *testing.T) {
 		body string
 		want string // part of the problem; empty for success
 	}{
-		"valid":            {`{"title":" Triage ","version":2,"pricing":{"model":"per_run","price_millicents":50000}}`, ""},
-		"free":             {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":0}}`, ""},
-		"no title":         {`{"title":" ","pricing":{"model":"per_run","price_millicents":1}}`, "title"},
-		"no price":         {`{"title":"Triage","pricing":{"model":"per_run"}}`, "price_millicents"},
-		"negative":         {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":-1}}`, "price_millicents"},
-		"too expensive":    {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
-		"other pricing":    {`{"title":"Triage","pricing":{"model":"flat","price_millicents":1}}`, "pricing.model"},
-		"markup per run":   {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"ai_markup_basis_points":0}}`, "ai_markup_basis_points"},
-		"failures per run": {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"charge_failed_runs":true}}`, "charge_failed_runs"},
-		"usage":            {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":5000,"charge_failed_runs":true}}`, ""},
-		"usage, own key":   {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","compute_millicents_per_gb_hour":5000,"charge_failed_runs":false}}`, ""},
-		"usage and price":  {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1,"ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "price_millicents"},
-		"no markup":        {`{"title":"Triage","pricing":{"model":"usage","compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
-		"huge markup":      {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":100001,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
-		"markup, own key":  {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
-		"no compute price": {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
-		"compute too dear": {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":10000001,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
-		"failures unsaid":  {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0}}`, "charge_failed_runs"},
-		"version zero":     {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
-		"customer key":     {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
-		"other key":        {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
-		"schema":           {`{"title":"Triage","customer_start":true,"input_schema":{"type":"object"},"pricing":{"model":"per_run","price_millicents":1}}`, ""},
-		"start, no schema": {`{"title":"Triage","customer_start":true,"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
-		"schema of text":   {`{"title":"Triage","input_schema":{"type":"string"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
-		"remote schema":    {`{"title":"Triage","input_schema":{"type":"object","$ref":"https://example.com/s"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
-		"unknown field":    {`{"title":"Triage","prompt":"x","pricing":{"model":"per_run","price_millicents":1}}`, "prompt"},
+		"valid":                     {`{"title":" Triage ","version":2,"pricing":{"model":"per_run","price_millicents":50000}}`, ""},
+		"free":                      {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":0}}`, ""},
+		"no title":                  {`{"title":" ","pricing":{"model":"per_run","price_millicents":1}}`, "title"},
+		"no price":                  {`{"title":"Triage","pricing":{"model":"per_run"}}`, "price_millicents"},
+		"negative":                  {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":-1}}`, "price_millicents"},
+		"too expensive":             {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1000000001}}`, "price_millicents"},
+		"other pricing":             {`{"title":"Triage","pricing":{"model":"flat","price_millicents":1}}`, "pricing.model"},
+		"markup per run":            {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"ai_markup_basis_points":0}}`, "ai_markup_basis_points"},
+		"failures per run":          {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":1,"charge_failed_runs":true}}`, "charge_failed_runs"},
+		"usage":                     {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":5000,"charge_failed_runs":true}}`, ""},
+		"usage, own key":            {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","compute_millicents_per_gb_hour":5000,"charge_failed_runs":false}}`, ""},
+		"usage and price":           {`{"title":"Triage","pricing":{"model":"usage","price_millicents":1,"ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "price_millicents"},
+		"no markup":                 {`{"title":"Triage","pricing":{"model":"usage","compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"huge markup":               {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":100001,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"markup, own key":           {`{"title":"Triage","model_key":"customer","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_runs":true}}`, "ai_markup_basis_points"},
+		"no compute price":          {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
+		"compute too dear":          {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":10000001,"charge_failed_runs":true}}`, "compute_millicents_per_gb_hour"},
+		"checks per run":            {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":9,"ai_markup_basis_points":2000,"compute_millicents_per_gb_hour":5000,"charge_failed_checks":true}}`, ""},
+		"checks per run, free":      {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":9,"charge_failed_checks":false}}`, ""},
+		"checks per run, unpriced":  {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":9,"charge_failed_checks":true}}`, "compute_millicents_per_gb_hour"},
+		"checks per run, own key":   {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":9,"ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0,"charge_failed_checks":true}}`, "ai_markup_basis_points"},
+		"usage prices, free checks": {`{"title":"Triage","pricing":{"model":"per_run","price_millicents":9,"compute_millicents_per_gb_hour":1,"charge_failed_checks":false}}`, "charge_failed_checks"},
+		"checks, usage":             {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":5000,"charge_failed_runs":false,"charge_failed_checks":true}}`, ""},
+		"failures unsaid":           {`{"title":"Triage","pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":0}}`, "charge_failed_runs"},
+		"version zero":              {`{"title":"Triage","version":0,"pricing":{"model":"per_run","price_millicents":1}}`, "version"},
+		"customer key":              {`{"title":"Triage","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`, ""},
+		"other key":                 {`{"title":"Triage","model_key":"mine","pricing":{"model":"per_run","price_millicents":1}}`, "model_key"},
+		"schema":                    {`{"title":"Triage","customer_start":true,"input_schema":{"type":"object"},"pricing":{"model":"per_run","price_millicents":1}}`, ""},
+		"start, no schema":          {`{"title":"Triage","customer_start":true,"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"schema of text":            {`{"title":"Triage","input_schema":{"type":"string"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"remote schema":             {`{"title":"Triage","input_schema":{"type":"object","$ref":"https://example.com/s"},"pricing":{"model":"per_run","price_millicents":1}}`, "input_schema"},
+		"unknown field":             {`{"title":"Triage","prompt":"x","pricing":{"model":"per_run","price_millicents":1}}`, "prompt"},
 	} {
 		f := &fake{}
 		rec := call((&agentoffers.Service{Host: f}).PutOffer, "/", tc.body)
@@ -164,6 +170,21 @@ func TestUsageOfferResponse(t *testing.T) {
 	}
 }
 
+// adr: 20261230092924 — what the seller said about failed checks is read back
+// even when it equals charge_failed_runs: a client that changes the latter and
+// saves would otherwise change both.
+func TestOfferKeepsTheFailedChecksChoice(t *testing.T) {
+	for _, said := range []string{"", `,"charge_failed_checks":false`, `,"charge_failed_checks":true`} {
+		for _, runs := range []string{"false", "true"} {
+			pricing := `"pricing":{"model":"usage","ai_markup_basis_points":0,"compute_millicents_per_gb_hour":7,"charge_failed_runs":` + runs + said + `}`
+			rec := call((&agentoffers.Service{Host: &fake{}}).PutOffer, "/", `{"title":"T",`+pricing+`}`)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), pricing) {
+				t.Errorf("sent %s, got %d %s", pricing, rec.Code, rec.Body)
+			}
+		}
+	}
+}
+
 func TestCustomerKeyOfferHasNoAIBudgetWarning(t *testing.T) {
 	rec := call((&agentoffers.Service{Host: &fake{budget: 50_000}}).PutOffer, "/", `{"title":"T","model_key":"customer","pricing":{"model":"per_run","price_millicents":1}}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warnings") || !strings.Contains(rec.Body.String(), `"model_key":"customer"`) {
@@ -189,6 +210,8 @@ func TestRefusals(t *testing.T) {
 		{state.ErrNotFound, http.StatusNotFound, api.CodeAgentChargeNotFound},
 		{state.ErrAgentRunChargeFree, http.StatusConflict, api.CodeAgentChargeFree},
 		{state.ErrConflict, http.StatusConflict, api.CodeConflict},
+		{state.ErrAgentChargeDisputed, http.StatusConflict, api.CodeAgentChargeDisputed},
+		{state.ErrAgentChargeNotDisputed, http.StatusNotFound, api.CodeAgentChargeNotDisputed},
 		{errors.New("secret dsn"), http.StatusInternalServerError, ""},
 	} {
 		rec := call((&agentoffers.Service{Host: &fake{err: tc.err}}).WaiveCharge, "/", `{"reason":"bad answer"}`)

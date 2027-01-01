@@ -293,7 +293,7 @@ func noPersistentSandboxes(err error) bool {
 // openSandboxHandoff resumes the conversation in a new terminal of the
 // session and attaches this one to it.
 func openSandboxHandoff(ctx context.Context, client *Client, record sandboxHandoffRecord, input *os.File, spendCents int64) int {
-	session, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	session, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}
@@ -419,7 +419,7 @@ func saySandboxHandoffAtLimit(spendCents int64) {
 // failed starts again without its home directory, so without the
 // conversation and the Claude login.
 func ensureSandboxHandoffConversation(ctx context.Context, client *Client, record sandboxHandoffRecord, ask func() int) int {
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return printErr("Could not reach the sandbox session", err)
 	}

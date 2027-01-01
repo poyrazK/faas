@@ -546,6 +546,8 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/account/platform-tenant-plans/{plan_id}/agents/{agent}":     true,
 	"GET /v1/account/platform-tenants/{id}/agent-charges":                   true,
 	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/waive":   true,
+	"POST /v1/account/platform-tenants/{id}/agent-charges/{run_id}/dispute": true,
+	"GET /v1/account/agent-charge-disputes":                                 true,
 	"GET /v1/account/platform-tenants/{id}/agent-model-keys":                true,
 	"DELETE /v1/account/platform-tenants/{id}/agent-model-keys/{provider}":  true,
 	"GET /v1/platform-tenant-self/agent-model-keys":                         true,
@@ -570,6 +572,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-offers/{agent}/ratings":                                   true,
 	"PUT /v1/platform-tenant-self/agent-runs/{id}/rating":                    true,
 	"DELETE /v1/platform-tenant-self/agent-runs/{id}/rating":                 true,
+	"POST /v1/platform-tenant-self/agent-runs/{id}/dispute":                  true,
 	"POST /v1/account/platform-tenants/{id}/agents-link":                     true,
 	"DELETE /v1/account/platform-tenants/{id}/agents-link":                   true,
 	"GET /v1/platform-tenant-self/agent-schedules":                           true,
@@ -649,13 +652,20 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-checkpoints/{id}":        true,
 	"DELETE /v1/sandbox-checkpoints/{id}":     true,
 	"POST /v1/sandbox-checkpoints/{id}/start": true,
-	"POST /v1/sandbox-volumes":                true,
-	"GET /v1/sandbox-volumes":                 true,
-	"GET /v1/sandbox-volumes/{id}":            true,
-	"GET /v1/sandbox-volumes/{id}/versions":   true,
-	"POST /v1/sandbox-volumes/{id}/versions":  true,
-	"PATCH /v1/sandbox-volumes/{id}":          true,
-	"DELETE /v1/sandbox-volumes/{id}":         true,
+	// ADR-20261228093500: volumes of apps and jobs, off until launch.
+	"GET /v1/apps/{slug}/volumes":            true,
+	"PUT /v1/apps/{slug}/volumes":            true,
+	"POST /v1/apps/{slug}/volumes/refresh":   true,
+	"GET /v1/jobs/{name}/volumes":            true,
+	"PUT /v1/jobs/{name}/volumes":            true,
+	"GET /v1/jobs/{name}/runs/{id}/volumes":  true,
+	"POST /v1/sandbox-volumes":               true,
+	"GET /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes/{id}":           true,
+	"GET /v1/sandbox-volumes/{id}/versions":  true,
+	"POST /v1/sandbox-volumes/{id}/versions": true,
+	"PATCH /v1/sandbox-volumes/{id}":         true,
+	"DELETE /v1/sandbox-volumes/{id}":        true,
 	// ADR-20261228053000, dark behind FAAS_SANDBOX_VOLUME_FILES.
 	"POST /v1/sandbox-volumes/{id}/rollback":           true,
 	"GET /v1/sandbox-volumes/{id}/files:list":          true,
@@ -771,6 +781,10 @@ var routeExclude = map[string]bool{
 	"PUT /v1/sandboxes/{id}/browser/request-rules":                        true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                                       true,
 	"PUT /v1/sandbox-egress-policy":                                       true,
+	"GET /v1/sandbox-network-policies":                                    true, // ADR-20261230143000, dark behind FAAS_SANDBOX_NETWORK_POLICIES
+	"GET /v1/sandbox-network-policies/{name}":                             true,
+	"PUT /v1/sandbox-network-policies/{name}":                             true,
+	"DELETE /v1/sandbox-network-policies/{name}":                          true,
 	"GET /v1/sandbox-preview-policy":                                      true, // ADR-20261224140700, dark behind FAAS_SANDBOX_PREVIEW_ALLOWLIST
 	"PUT /v1/sandbox-preview-policy":                                      true,
 	"GET /v1/sandbox-preview-domains":                                     true,
@@ -959,6 +973,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/agent-telemetry/{name}":                                    true,
 	"DELETE /v1/agent-telemetry/{name}":                                   true,
 	"GET /v1/agents/{agent}/stats":                                        true,
+	"GET /v1/agents/{agent}/scoring":                                      true,
 	"GET /v1/agents/{agent}/rollout":                                      true,
 	"POST /v1/agents/{agent}/rollout":                                     true,
 	"GET /v1/agent-runs/{id}/inputs":                                      true,
@@ -3585,6 +3600,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agents.go"),
 		filepath.Join(root, "pkg", "api", "agent_fanout.go"),
 		filepath.Join(root, "pkg", "api", "agent_outcome_checks.go"),
+		filepath.Join(root, "pkg", "api", "agent_charge_disputes.go"),
 	})
 	if err != nil {
 		t.Fatalf("scan agent DTOs: %v", err)
