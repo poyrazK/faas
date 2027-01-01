@@ -145,6 +145,8 @@ type CustomerOutreachMessage struct {
 	// AppID and OrgID are where it goes, empty before the first attempt.
 	AppID string
 	OrgID string
+	// CustomerName is set when messages are read, not when one changes.
+	CustomerName string
 }
 
 // CustomerOutreachClaim is a message to send now, under a lease.
@@ -461,7 +463,9 @@ func (s *PgStore) CustomerOutreachMessage(ctx context.Context, accountID, id str
 	if err != nil {
 		return CustomerOutreachMessage{}, fmt.Errorf("get customer outreach: %w", err)
 	}
-	return outreachMessage(row), nil
+	out := outreachMessage(row.CustomerOutreachMessage)
+	out.CustomerName = row.TenantName
+	return out, nil
 }
 
 func (s *PgStore) ListCustomerOutreachMessages(ctx context.Context, accountID string, f CustomerOutreachFilter) ([]CustomerOutreachMessage, error) {
@@ -476,7 +480,9 @@ func (s *PgStore) ListCustomerOutreachMessages(ctx context.Context, accountID st
 	}
 	out := make([]CustomerOutreachMessage, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, outreachMessage(r))
+		m := outreachMessage(r.CustomerOutreachMessage)
+		m.CustomerName = r.TenantName
+		out = append(out, m)
 	}
 	return out, nil
 }
