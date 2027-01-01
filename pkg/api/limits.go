@@ -8300,16 +8300,20 @@ type Limits struct {
 	// (off), Hobby=3, Pro=7, Scale=14.
 	DebugTelemetryRetentionDays int
 	// FlagEventsPerMonth is the monthly quota of flag conversion events
-	// (ADR 20261115163113 §4): Free 0 (request telemetry is off), Hobby
-	// 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
+	// (ADR 20261115163113 §4): Free 10,000 (only while the platform flag
+	// free_product_analytics is on, ADR-20261210122852 am. 5), Hobby 100,000, Pro 1,000,000, Scale 5,000,000 (ADR 20261117084505 am. 1).
 	// Events over quota are dropped and counted, never billed. Provisional
 	// until the financial model carries it.
 	FlagEventsPerMonth int64
 	// AnalyticsRetentionDays is how long raw product analytics events are
-	// kept (ADR 20261117084505 §2): Free 0 (off), Hobby 30, Pro 90, Scale
-	// 365. Analytics events share FlagEventsPerMonth. Provisional until the
+	// kept (ADR 20261117084505 §2): Free 7, Hobby 30, Pro 90, Scale 365. Analytics events share FlagEventsPerMonth. Provisional until the
 	// financial model carries analytics storage.
 	AnalyticsRetentionDays int
+	// AdvancedAnalyticsAllowed gates experiments, cohorts, user profiles,
+	// analytics exports and release reviews, monitors and recovery
+	// (ADR-20261210122852 am. 5): Free false. Experiments and reviews count
+	// who saw a flag from request telemetry, which Free does not have.
+	AdvancedAnalyticsAllowed bool
 	// AnalyticsCohortMaxMembers bounds one cohort's members (ADR
 	// 20261119102741 §3): Free 0, Hobby 1,000, Pro 10,000, Scale 100,000.
 	AnalyticsCohortMaxMembers int
@@ -8952,8 +8956,8 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryEnabled:           false,
 		Profiling:                       ProfilingLimits{},
 		DebugTelemetryRetentionDays:     0,
-		FlagEventsPerMonth:              0,
-		AnalyticsRetentionDays:          0,
+		FlagEventsPerMonth:              10_000,
+		AnalyticsRetentionDays:          7,
 		AnalyticsCohortMaxMembers:       0,
 		AnalyticsProfilesMax:            0,
 		DebugTelemetryRequestsPerMinute: 0,
@@ -9419,6 +9423,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     3,
 		FlagEventsPerMonth:              100_000,
 		AnalyticsRetentionDays:          30,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       1_000,
 		AnalyticsProfilesMax:            1_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 3, UploadsPerMinute: 60, CaptureStorageBytes: 256 << 20},
@@ -9853,6 +9858,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     7,
 		FlagEventsPerMonth:              1_000_000,
 		AnalyticsRetentionDays:          90,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       10_000,
 		AnalyticsProfilesMax:            50_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 7, UploadsPerMinute: 180, CaptureStorageBytes: 1 << 30},
@@ -10316,6 +10322,7 @@ var planLimits = map[Plan]Limits{
 		DebugTelemetryRetentionDays:     14,
 		FlagEventsPerMonth:              5_000_000,
 		AnalyticsRetentionDays:          365,
+		AdvancedAnalyticsAllowed:        true,
 		AnalyticsCohortMaxMembers:       100_000,
 		AnalyticsProfilesMax:            500_000,
 		Profiling:                       ProfilingLimits{Enabled: true, RetentionDays: 14, UploadsPerMinute: 600, CaptureStorageBytes: 4 << 30},
@@ -17586,13 +17593,21 @@ func (p Plan) DebugTelemetryRetentionDays() int {
 }
 
 // AnalyticsRetentionDays returns how long the plan keeps raw product
-// analytics events (ADR 20261117084505 §2); 0 on unknown plans and Free.
+// analytics events (ADR 20261117084505 §2); 0 on unknown plans.
 func (p Plan) AnalyticsRetentionDays() int {
 	l, ok := LimitsFor(p)
 	if !ok {
 		return 0
 	}
 	return l.AnalyticsRetentionDays
+}
+
+// AdvancedAnalyticsAllowed reports whether the plan has experiments,
+// cohorts, user profiles, analytics exports and release reviews; false on
+// unknown plans and Free.
+func (p Plan) AdvancedAnalyticsAllowed() bool {
+	l, ok := LimitsFor(p)
+	return ok && l.AdvancedAnalyticsAllowed
 }
 
 // AnalyticsProfilesMax returns the user profiles one environment keeps on

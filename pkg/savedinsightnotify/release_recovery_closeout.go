@@ -87,7 +87,7 @@ func (r *Runner) closeReleaseRecovery(ctx context.Context, store state.ReleaseRe
 	}
 	report := state.SavedInsight{AccountID: claim.AccountID, EnvironmentID: claim.Cohort.EnvironmentID,
 		ProjectID: claim.ProjectID, EnvironmentSlug: claim.EnvironmentSlug}
-	retention := api.Plan(claim.Plan).AnalyticsRetentionDays()
+	retention := advancedRetentionDays(claim.Plan)
 	if !insights.ReleaseRecoveryWindowRetained(recovery.Fix.RecordedAt, now, retention) {
 		return store.CompleteReleaseRecoveryCloseout(ctx, claim, state.ReleaseRecoveryCloseout{ClosedAt: now})
 	}

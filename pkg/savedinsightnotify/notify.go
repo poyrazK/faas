@@ -324,6 +324,16 @@ func (r *Runner) savedValue(ctx context.Context, si state.SavedInsight, now time
 	return res.Value, err
 }
 
+// advancedRetentionDays is the plan's analytics retention for work only paid
+// plans have (release monitors, recovery and follow-ups); 0 stops it after a
+// downgrade to Free (ADR-20261210122852 am. 5).
+func advancedRetentionDays(plan string) int {
+	if p := api.Plan(plan); p.AdvancedAnalyticsAllowed() {
+		return p.AnalyticsRetentionDays()
+	}
+	return 0
+}
+
 // earliest returns the earlier of two optional times.
 func earliest(a, b *time.Time) *time.Time {
 	if a == nil || (b != nil && b.Before(*a)) {

@@ -207,6 +207,9 @@ const (
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
 
+	// FreeProductAnalytics gives Free its event quota and analytics retention
+	// (ADR-20261210122852 am. 5).
+	FreeProductAnalytics = "free_product_analytics"
 	// AnalyticsAnonymousVisitors accepts browser events that name no customer
 	// (ADR-20261220100138 §3). Turn it on only once every apid and meterd
 	// runs a release that reads events without one.
@@ -1021,6 +1024,18 @@ var catalog = []Spec{
 		// operator writes it. Free keeps no events, so its handlers refuse it
 		// with 402 plan_feature_gated or 422, not the route gate's 404.
 		Default: Definition{Enabled: true, Default: true},
+	},
+	{
+		Key:   FreeProductAnalytics,
+		Label: "Product analytics on Free",
+		Description: "Give Free accounts their event quota and analytics retention: events, trends, funnels, retention, dashboards and saved insights. " +
+			"Experiments, cohorts, profiles, exports and release reviews stay on paid plans. " +
+			"Off, Free has no event quota, its analytics routes refuse and its saved insights stop running; events it already sent age out.",
+		ADR:        "ADR-20261210122852",
+		Consumers:  []string{"apid", "meterd"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
+		Parent:     ProductAnalytics,
 	},
 	{
 		Key:   AnalyticsAnonymousVisitors,
