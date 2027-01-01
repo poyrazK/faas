@@ -1500,6 +1500,7 @@ from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformT
 from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
 from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
 from .create_preview_request import CreatePreviewRequest
+from .create_preview_test_request import CreatePreviewTestRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
 from .create_private_network_request import CreatePrivateNetworkRequest
 from .create_profile_capture_request import CreateProfileCaptureRequest
@@ -6544,7 +6545,20 @@ from .preview_route_production import PreviewRouteProduction
 from .preview_route_publication import PreviewRoutePublication
 from .preview_route_publication_status import PreviewRoutePublicationStatus
 from .preview_route_verification import PreviewRouteVerification
+from .preview_server_error import PreviewServerError
 from .preview_service_calls_policy import PreviewServiceCallsPolicy
+from .preview_task_result import PreviewTaskResult
+from .preview_task_result_result import PreviewTaskResultResult
+from .preview_test import PreviewTest
+from .preview_test_list import PreviewTestList
+from .preview_test_problem import PreviewTestProblem
+from .preview_test_problem_severity import PreviewTestProblemSeverity
+from .preview_test_report import PreviewTestReport
+from .preview_test_state import PreviewTestState
+from .preview_tester import PreviewTester
+from .preview_tester_automatic import PreviewTesterAutomatic
+from .preview_tester_login import PreviewTesterLogin
+from .preview_tester_login_secret import PreviewTesterLoginSecret
 from .preview_url_inspection import PreviewURLInspection
 from .preview_url_inspection_method import PreviewURLInspectionMethod
 from .preview_url_inspection_result import PreviewURLInspectionResult
@@ -8722,6 +8736,8 @@ from .set_platform_tenant_status_request import SetPlatformTenantStatusRequest
 from .set_platform_tenant_status_request_status import SetPlatformTenantStatusRequestStatus
 from .set_postgres_promotion_query_alert_request import SetPostgresPromotionQueryAlertRequest
 from .set_postgres_promotion_query_capture_policy_request import SetPostgresPromotionQueryCapturePolicyRequest
+from .set_preview_tester_request import SetPreviewTesterRequest
+from .set_preview_tester_request_automatic import SetPreviewTesterRequestAutomatic
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
 from .set_queue_binding_release_policy_request import SetQueueBindingReleasePolicyRequest
 from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
@@ -11095,6 +11111,7 @@ __all__ = (
     "CreatePostgresDatabaseTaskRequest",
     "CreatePostgresDatabaseTaskRequestMode",
     "CreatePreviewRequest",
+    "CreatePreviewTestRequest",
     "CreatePrivateNetworkPeeringRequest",
     "CreatePrivateNetworkRequest",
     "CreateProfileCaptureRequest",
@@ -15854,7 +15871,20 @@ __all__ = (
     "PreviewRoutePublication",
     "PreviewRoutePublicationStatus",
     "PreviewRouteVerification",
+    "PreviewServerError",
     "PreviewServiceCallsPolicy",
+    "PreviewTaskResult",
+    "PreviewTaskResultResult",
+    "PreviewTest",
+    "PreviewTester",
+    "PreviewTesterAutomatic",
+    "PreviewTesterLogin",
+    "PreviewTesterLoginSecret",
+    "PreviewTestList",
+    "PreviewTestProblem",
+    "PreviewTestProblemSeverity",
+    "PreviewTestReport",
+    "PreviewTestState",
     "PreviewURLInspection",
     "PreviewURLInspectionMethod",
     "PreviewURLInspectionResult",
@@ -17930,6 +17960,8 @@ __all__ = (
     "SetPlatformTenantStatusRequestStatus",
     "SetPostgresPromotionQueryAlertRequest",
     "SetPostgresPromotionQueryCapturePolicyRequest",
+    "SetPreviewTesterRequest",
+    "SetPreviewTesterRequestAutomatic",
     "SetProjectEnvironmentSharedSecretRequest",
     "SetQueueBindingReleasePolicyRequest",
     "SetReleaseApprovalPolicyRequest",

@@ -53,6 +53,7 @@ import type { CancelDeploymentRequest } from '../models/CancelDeploymentRequest.
 import type { ClearObsoleteReport } from '../models/ClearObsoleteReport.js';
 import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitchRequest.js';
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
+import type { CreatePreviewTestRequest } from '../models/CreatePreviewTestRequest.js';
 import type { CreateReleaseFreezeRequest } from '../models/CreateReleaseFreezeRequest.js';
 import type { CreateReleaseGateRequest } from '../models/CreateReleaseGateRequest.js';
 import type { CreateReleaseNotesSummaryRequest } from '../models/CreateReleaseNotesSummaryRequest.js';
@@ -100,6 +101,9 @@ import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitc
 import type { PostgresRestoreSwitchVerification } from '../models/PostgresRestoreSwitchVerification.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
 import type { PreviewReleaseLookup } from '../models/PreviewReleaseLookup.js';
+import type { PreviewTest } from '../models/PreviewTest.js';
+import type { PreviewTester } from '../models/PreviewTester.js';
+import type { PreviewTestList } from '../models/PreviewTestList.js';
 import type { Problem } from '../models/Problem.js';
 import type { ProductionReplay } from '../models/ProductionReplay.js';
 import type { ProductionReplayComparison } from '../models/ProductionReplayComparison.js';
@@ -175,6 +179,7 @@ import type { SecretScanResult } from '../models/SecretScanResult.js';
 import type { ServiceAbortReceipt } from '../models/ServiceAbortReceipt.js';
 import type { SetDeploymentAliasRequest } from '../models/SetDeploymentAliasRequest.js';
 import type { SetDeploymentCheckPolicyRequest } from '../models/SetDeploymentCheckPolicyRequest.js';
+import type { SetPreviewTesterRequest } from '../models/SetPreviewTesterRequest.js';
 import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprovalPolicyRequest.js';
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
 import type { SetReleaseNotesDeliveryRequest } from '../models/SetReleaseNotesDeliveryRequest.js';
@@ -5391,6 +5396,334 @@ export class DeploymentsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Show how an agent tests an app's previews.
+   * `enabled` is false when the app has no tester.
+   * @returns PreviewTester The tester's settings.
+   * @throws ApiError
+   */
+  public static getPreviewTester({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<PreviewTester> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/preview-tester',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Have an agent test an app's pull request previews.
+   * Turns the tester on or replaces its settings. Needs the admin scope and a plan with browser runs. The agent uses the account's own AI integration, and its browser time counts as sandbox usage.
+   * @returns PreviewTester The saved settings.
+   * @throws ApiError
+   */
+  public static setPreviewTester({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: SetPreviewTesterRequest,
+  }): CancelablePromise<PreviewTester> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/preview-tester',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Stop testing an app's previews.
+   * Needs the admin scope. A test that runs goes on; one that waits fails.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deletePreviewTester({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/preview-tester',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List the tests of an app's previews.
+   * The newest 50, newest first.
+   * @returns PreviewTestList The tests.
+   * @throws ApiError
+   */
+  public static listPreviewTests({
+    slug,
+    pullRequest,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Only tests of this pull request.
+     */
+    pullRequest?: number,
+  }): CancelablePromise<PreviewTestList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/preview-tests',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'pull_request': pullRequest,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Have an agent test a pull request's preview.
+   * Tests the newest release the preview serves. 409 `preview_tester_off` without settings, `preview_not_serving` without a ready preview, and `preview_test_active` while another test of the pull request goes on.
+   * @returns PreviewTest The queued test.
+   * @throws ApiError
+   */
+  public static createPreviewTest({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreatePreviewTestRequest,
+  }): CancelablePromise<PreviewTest> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/preview-tests',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Show what the agent found.
+   * The report's text is a model's, about pages it read.
+   * @returns PreviewTest The test.
+   * @throws ApiError
+   */
+  public static getPreviewTest({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The test's ID.
+     */
+    id: string,
+  }): CancelablePromise<PreviewTest> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/preview-tests/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop a test.
+   * Ends its browser run too. A test that ended answers as it is.
+   * @returns PreviewTest The test.
+   * @throws ApiError
+   */
+  public static cancelPreviewTest({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The test's ID.
+     */
+    id: string,
+  }): CancelablePromise<PreviewTest> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/preview-tests/{id}/cancel',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Get a problem's screenshot.
+   * Screenshots are kept for 24 hours after the test.
+   * @returns binary The screenshot.
+   * @throws ApiError
+   */
+  public static getPreviewTestPicture({
+    slug,
+    id,
+    picture,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The test's ID.
+     */
+    id: string,
+    /**
+     * The picture number of a problem in the report.
+     */
+    picture: number,
+  }): CancelablePromise<Blob> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      responseType: 'blob',
+      method: 'GET',
+      url: '/v1/apps/{slug}/preview-tests/{id}/pictures/{picture}',
+      path: {
+        'slug': slug,
+        'id': id,
+        'picture': picture,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });
