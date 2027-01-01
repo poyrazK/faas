@@ -21,12 +21,12 @@ import (
 const analyticsExportDefaultDays = 7
 
 func (s *server) exportAnalyticsEvents(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	sc, ok := s.analyticsSourceScopeFor(w, r, acct)
+	sc, ok := s.analyticsExportScopeFor(w, r, acct)
 	if !ok {
 		return
 	}
 	now := time.Now().UTC()
-	q, cur, problem := analyticsExportQuery(r, sc.env.ID, api.Plan(acct.Plan).AnalyticsRetentionDays(), now)
+	q, cur, problem := analyticsExportQuery(r, sc.env.ID, s.analyticsRetentionDays(acct), now)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return

@@ -931,6 +931,7 @@ from .create_project_environment_branch_request_private_networks import (
     CreateProjectEnvironmentBranchRequestPrivateNetworks,
 )
 from .create_project_environment_request import CreateProjectEnvironmentRequest
+from .create_project_request import CreateProjectRequest
 from .create_queue_binding_canary_request import CreateQueueBindingCanaryRequest
 from .create_queue_binding_request import CreateQueueBindingRequest
 from .create_queue_binding_request_mode import CreateQueueBindingRequestMode
@@ -2225,6 +2226,7 @@ from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
 from .insight_event_accounts_request import InsightEventAccountsRequest
 from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_names_registered import InsightEventNamesRegistered
 from .insight_event_path_account import InsightEventPathAccount
 from .insight_event_path_accounts_page import InsightEventPathAccountsPage
 from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
@@ -4460,6 +4462,7 @@ from .redis_cache_usage import RedisCacheUsage
 from .redis_session_response import RedisSessionResponse
 from .register_event_schema_request import RegisterEventSchemaRequest
 from .register_event_schema_response import RegisterEventSchemaResponse
+from .register_insight_event_names_request import RegisterInsightEventNamesRequest
 from .regression_impact_response import RegressionImpactResponse
 from .regression_impact_route import RegressionImpactRoute
 from .regression_impact_route_method import RegressionImpactRouteMethod
@@ -6843,6 +6846,7 @@ __all__ = (
     "CreateProjectEnvironmentBranchRequestEgress",
     "CreateProjectEnvironmentBranchRequestPrivateNetworks",
     "CreateProjectEnvironmentRequest",
+    "CreateProjectRequest",
     "CreateQueueBindingCanaryRequest",
     "CreateQueueBindingRequest",
     "CreateQueueBindingRequestMode",
@@ -8102,6 +8106,7 @@ __all__ = (
     "InsightEventAccountsPage",
     "InsightEventAccountsRequest",
     "InsightEventAccountsRequestWhere",
+    "InsightEventNamesRegistered",
     "InsightEventPathAccount",
     "InsightEventPathAccountsPage",
     "InsightEventPathAccountsRequest",
@@ -10147,6 +10152,7 @@ __all__ = (
     "RedisSessionResponse",
     "RegisterEventSchemaRequest",
     "RegisterEventSchemaResponse",
+    "RegisterInsightEventNamesRequest",
     "RegressionImpactResponse",
     "RegressionImpactRoute",
     "RegressionImpactRouteMethod",

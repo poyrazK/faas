@@ -846,6 +846,7 @@ export type { CreateProjectEnvironmentBranchRequest } from './CreateProjectEnvir
 export type { CreateProjectEnvironmentQualificationRequest } from './CreateProjectEnvironmentQualificationRequest.js';
 export type { CreateProjectEnvironmentRequest } from './CreateProjectEnvironmentRequest.js';
 export type { CreateProjectMigrationRequest } from './CreateProjectMigrationRequest.js';
+export type { CreateProjectRequest } from './CreateProjectRequest.js';
 export type { CreateQueueBindingCanaryRequest } from './CreateQueueBindingCanaryRequest.js';
 export type { CreateQueueBindingRequest } from './CreateQueueBindingRequest.js';
 export type { CreateRedisCacheRequest } from './CreateRedisCacheRequest.js';
@@ -1873,6 +1874,7 @@ export type { InsightDropOffCohortSource } from './InsightDropOffCohortSource.js
 export type { InsightEventAccount } from './InsightEventAccount.js';
 export type { InsightEventAccountsPage } from './InsightEventAccountsPage.js';
 export type { InsightEventAccountsRequest } from './InsightEventAccountsRequest.js';
+export type { InsightEventNamesRegistered } from './InsightEventNamesRegistered.js';
 export type { InsightEventPathAccount } from './InsightEventPathAccount.js';
 export type { InsightEventPathAccountsPage } from './InsightEventPathAccountsPage.js';
 export type { InsightEventPathAccountsRequest } from './InsightEventPathAccountsRequest.js';
@@ -4167,6 +4169,7 @@ export type { RedisCacheUsage } from './RedisCacheUsage.js';
 export type { RedisSessionResponse } from './RedisSessionResponse.js';
 export type { RegisterEventSchemaRequest } from './RegisterEventSchemaRequest.js';
 export type { RegisterEventSchemaResponse } from './RegisterEventSchemaResponse.js';
+export type { RegisterInsightEventNamesRequest } from './RegisterInsightEventNamesRequest.js';
 export type { RegisterScenarioTestRequest } from './RegisterScenarioTestRequest.js';
 export type { RegisterScenarioTestResponse } from './RegisterScenarioTestResponse.js';
 export type { RegressionImpactResponse } from './RegressionImpactResponse.js';

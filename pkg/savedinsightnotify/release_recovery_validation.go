@@ -84,7 +84,7 @@ func (r *Runner) validateRecoveryFix(ctx context.Context, jobs state.ReleaseReco
 		return retry(err, Interval, failed)
 	}
 	env := state.ProjectEnvironment{ID: claim.Cohort.EnvironmentID, AccountID: claim.AccountID, ProjectID: claim.ProjectID, Slug: claim.EnvironmentSlug}
-	_, err = insights.SaveRecoveryFixValidation(queryCtx, store, env, review, recovery, api.Plan(claim.Plan).AnalyticsRetentionDays(), now)
+	_, err = insights.SaveRecoveryFixValidation(queryCtx, store, env, review, recovery, advancedRetentionDays(claim.Plan), now)
 	switch {
 	case err == nil || errors.Is(err, state.ErrNotFound):
 		return nil

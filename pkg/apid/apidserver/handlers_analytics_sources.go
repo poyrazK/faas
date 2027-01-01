@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/net/idna"
 	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,12 +34,12 @@ func (sc analyticsSourceScope) flagScope() state.FeatureFlagScope {
 }
 
 // analyticsSourceScopeFor is insightsScope plus the plan check: event
-// sources and exports need a plan that keeps analytics.
+// sources need a plan that keeps analytics.
 func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
 	// The plan refusal comes before insightsScope's platform flag: after the
 	// beta flip product_analytics is off for Free by its plan rule, and Free
 	// must get 402 plan_feature_gated (ADR-20261210122852 §2).
-	if !analyticsPlanAllows(w, acct) {
+	if !s.analyticsPlanAllows(w, acct) {
 		return analyticsSourceScope{}, false
 	}
 	sc, ok := s.insightsScope(w, r, acct)
@@ -54,6 +52,16 @@ func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request,
 		return analyticsSourceScope{}, false
 	}
 	return analyticsSourceScope{insightsScope: sc, sources: sources}, true
+}
+
+// analyticsExportScopeFor is analyticsSourceScopeFor for exports, which Free
+// does not have (ADR-20261210122852 am. 5); an account that
+// downgraded can still list and delete its destinations.
+func (s *server) analyticsExportScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
+	if !s.advancedAnalyticsAllows(w, acct) {
+		return analyticsSourceScope{}, false
+	}
+	return s.analyticsSourceScopeFor(w, r, acct)
 }
 
 func analyticsIngestKeyResponse(k state.AnalyticsIngestKey) api.AnalyticsIngestKey {
@@ -150,38 +158,13 @@ func validateAnalyticsIngestKey(req api.CreateAnalyticsIngestKeyRequest) ([]stri
 	}
 	out := make([]string, 0, len(req.AllowedOrigins))
 	for _, raw := range req.AllowedOrigins {
-		origin, err := normalizeOrigin(raw)
+		origin, err := api.NormalizeWebOrigin(raw)
 		if err != nil {
 			return nil, api.ErrValidation(err.Error())
 		}
 		out = append(out, origin)
 	}
 	return out, nil
-}
-
-// normalizeOrigin accepts scheme://host[:port] with an optional trailing
-// slash; plain http is allowed only for localhost.
-func normalizeOrigin(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(raw), "/"))
-	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return "", fmt.Errorf("%q is not an origin: use https://host or https://host:port", raw)
-	}
-	// Browsers send an origin without its default port and with an ASCII host.
-	host := strings.ToLower(u.Hostname())
-	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
-		host = ascii
-	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	if port := u.Port(); port != "" && (u.Scheme != "https" || port != "443") && (u.Scheme != "http" || port != "80") {
-		host += ":" + port
-	}
-	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
-	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
-		return "", fmt.Errorf("%q: origins use https (http only for localhost)", raw)
-	}
-	return u.Scheme + "://" + host, nil
 }
 
 // newAnalyticsIngestKey returns the key, its SHA-256 and the prefix shown
@@ -311,7 +294,7 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if key.Kind == state.AnalyticsIngestKeyBrowser {
 		source = state.AnalyticsSourceBrowser
 	}
-	quota := api.Plan(acct.Plan).FlagEventsPerMonth()
+	quota := s.flagEventQuota(acct)
 	res, err := store.IngestFlagEvents(r.Context(), state.FlagEventIngest{Scope: key.Scope(), Quota: quota, MaxNames: api.FlagEventNamesMaxPerEnvironment,
 		Events: events, Now: now, Analytics: true, MaxPropertyKeys: api.AnalyticsPropertyKeysMaxPerEnvironment, Source: source,
 		Anonymous: anonymous, AnonymousQuota: api.Plan(acct.Plan).AnonymousEventsPerMonth()})
@@ -435,7 +418,7 @@ func (s *server) analyticsIngestKeyAuth(w http.ResponseWriter, r *http.Request) 
 	if err != nil || acct.Status != state.AccountActive {
 		return unauthorized("the ingest key's account is not active")
 	}
-	if api.Plan(acct.Plan).AnalyticsRetentionDays() <= 0 ||
+	if s.analyticsRetentionDays(acct) <= 0 ||
 		!s.platformFlagFor(platformflags.ProductAnalytics, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}) {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Product analytics unavailable",
 			"product analytics are not enabled for this account or plan"))

@@ -141,7 +141,7 @@ func (r *Runner) checkFunnelReleaseMonitor(ctx context.Context, store state.Funn
 	report := claim.Report
 	now := r.now().UTC().Truncate(time.Microsecond)
 	next := now.Add(Interval)
-	retention := api.Plan(report.Plan).AnalyticsRetentionDays()
+	retention := advancedRetentionDays(report.Plan)
 	if retention <= 0 || (r.Released != nil && !r.Released(ctx, report)) {
 		return store.DeferFunnelReleaseMonitor(ctx, claim, now.Add(api.SavedInsightNotReleasedRetry))
 	}

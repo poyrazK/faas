@@ -852,6 +852,7 @@ export type { CreateProjectEnvironmentBranchRequest } from './models/CreateProje
 export type { CreateProjectEnvironmentQualificationRequest } from './models/CreateProjectEnvironmentQualificationRequest.js';
 export type { CreateProjectEnvironmentRequest } from './models/CreateProjectEnvironmentRequest.js';
 export type { CreateProjectMigrationRequest } from './models/CreateProjectMigrationRequest.js';
+export type { CreateProjectRequest } from './models/CreateProjectRequest.js';
 export type { CreateQueueBindingCanaryRequest } from './models/CreateQueueBindingCanaryRequest.js';
 export type { CreateQueueBindingRequest } from './models/CreateQueueBindingRequest.js';
 export type { CreateRedisCacheRequest } from './models/CreateRedisCacheRequest.js';
@@ -1879,6 +1880,7 @@ export type { InsightDropOffCohortSource } from './models/InsightDropOffCohortSo
 export type { InsightEventAccount } from './models/InsightEventAccount.js';
 export type { InsightEventAccountsPage } from './models/InsightEventAccountsPage.js';
 export type { InsightEventAccountsRequest } from './models/InsightEventAccountsRequest.js';
+export type { InsightEventNamesRegistered } from './models/InsightEventNamesRegistered.js';
 export type { InsightEventPathAccount } from './models/InsightEventPathAccount.js';
 export type { InsightEventPathAccountsPage } from './models/InsightEventPathAccountsPage.js';
 export type { InsightEventPathAccountsRequest } from './models/InsightEventPathAccountsRequest.js';
@@ -4173,6 +4175,7 @@ export type { RedisCacheUsage } from './models/RedisCacheUsage.js';
 export type { RedisSessionResponse } from './models/RedisSessionResponse.js';
 export type { RegisterEventSchemaRequest } from './models/RegisterEventSchemaRequest.js';
 export type { RegisterEventSchemaResponse } from './models/RegisterEventSchemaResponse.js';
+export type { RegisterInsightEventNamesRequest } from './models/RegisterInsightEventNamesRequest.js';
 export type { RegisterScenarioTestRequest } from './models/RegisterScenarioTestRequest.js';
 export type { RegisterScenarioTestResponse } from './models/RegisterScenarioTestResponse.js';
 export type { RegressionImpactResponse } from './models/RegressionImpactResponse.js';
