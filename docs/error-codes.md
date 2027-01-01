@@ -1580,13 +1580,15 @@ See [Account and organization management](account.md#export-and-deletion).
 
 ### `financial_budget_activation_unavailable`
 
-HTTP 422 Unprocessable Entity · Budget activation unavailable; Organization budgets unavailable; Strict budgets not available for organizations
+HTTP 422 Unprocessable Entity · Budget activation unavailable; Combined budgets not released; Organization budgets unavailable
 
 See [Billing](billing.md).
 
 ### `financial_budget_held`
 
-HTTP 402 Payment Required · Compute budget held; Preview compute budget reached
+HTTP 402 Payment Required · Compute budget held; Preview compute budget reached; A budget that covers this call reached its limit; raise or change the budget to let paid model calls continue
+
+See [Billing](billing.md).
 
 ### `financial_compute_budget_too_low`
 

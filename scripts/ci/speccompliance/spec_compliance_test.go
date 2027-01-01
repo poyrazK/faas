@@ -3435,7 +3435,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"Price": "FinancialPrice", "Attribution": "FinancialAttribution", "Allocation": "FinancialAllocation",
 		"MeterCost": "FinancialMeterCost", "ContractCosts": "FinancialContractCosts", "Forecast": "FinancialForecast",
 		"BudgetSpec": "FinancialBudgetSpec", "BudgetScope": "FinancialBudgetScope",
-		"BudgetEvaluation": "FinancialBudgetEvaluation", "BudgetAlert": "FinancialBudgetAlert", "BudgetRuntime": "FinancialBudgetRuntime",
+		"BudgetEvaluation": "FinancialBudgetEvaluation", "BudgetMeterAmount": "FinancialBudgetMeterAmount", "BudgetAlert": "FinancialBudgetAlert", "BudgetRuntime": "FinancialBudgetRuntime",
 		"BudgetStop": "FinancialBudgetStop", "BudgetStopTarget": "FinancialBudgetStopTarget", "ComputeBalance": "FinancialComputeBalance", "EgressBalance": "FinancialEgressBalance",
 	} {
 		dtos[schema] = financialDTOs[name]

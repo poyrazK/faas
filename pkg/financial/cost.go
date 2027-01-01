@@ -60,9 +60,10 @@ type Allocation struct {
 	AllowanceMillicents int64       `json:"allowance_millicents"`
 	NetMillicents       int64       `json:"net_millicents"`
 	// Shared marks a resource several workloads can use, such as a database
-	// (ADR-20270101150000). Users are those workloads; Attribution is empty.
-	Shared bool          `json:"shared,omitempty"`
-	Users  []Attribution `json:"users,omitempty"`
+	// (ADR-20270101150000). Users are those workloads; Attribution is empty. Only
+	// budgets read them; no cost report carries one.
+	Shared bool          `json:"-"`
+	Users  []Attribution `json:"-"`
 }
 
 type MeterCost struct {
