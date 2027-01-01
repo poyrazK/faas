@@ -67,7 +67,10 @@ func sealCPState(specPath, recipientsPath, out, primary string) error {
 	if err != nil {
 		return fmt.Errorf("read recipients: %w", err)
 	}
-	recipients, err := age.ParseRecipients(bytes.NewReader(recipientsBody))
+	// Either kind of recipient: the post-quantum parser refuses the operator's
+	// X25519 key, and the backup with it, until that key is rotated
+	// (ADR-20261203090749).
+	recipients, err := age.ParseRecipients(bytes.NewReader(recipientsBody)) //nolint:staticcheck // SA1019: see above.
 	if err != nil {
 		return fmt.Errorf("parse recipients: %w", err)
 	}
