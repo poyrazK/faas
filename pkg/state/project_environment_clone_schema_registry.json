@@ -28536,6 +28536,8 @@
       "dedupe_key",
       "error_code",
       "question",
+      "replaced_by",
+      "replaces",
       "role",
       "run_id",
       "seq",

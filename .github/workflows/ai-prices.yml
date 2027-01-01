@@ -1,10 +1,15 @@
 name: ai-prices
 
-# ADR-994: the AI gateway prices calls from a catalog generated from
-# LiteLLM. A model released after the catalog has no price, and the gateway
-# refuses its calls under any cost cap until the catalog is regenerated
-# (prod hunt 2026-11-28: claude-fable-5-2 was refused for five weeks). A
-# weekly check says when a regeneration would add or reprice models.
+# ADR-994: the AI gateway prices calls from files generated from LiteLLM. A
+# model released after them has no price, or its older sibling's, until they
+# are regenerated (prod hunt 2026-11-28: claude-fable-5-2 was refused for five
+# weeks). This job regenerates them every week. When a price changed, it
+# pushes an automation/ai-prices-* branch and opens or comments on one "AI
+# model prices changed" issue with a link that opens the pull request.
+#
+# The repository's Actions token may not open pull requests, and a pull
+# request opened by that token would not start CI, so a person opens it from
+# the issue, after comparing the listed prices with the providers' pages.
 on:
   schedule:
     - cron: "41 5 * * 1"
@@ -12,16 +17,23 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write  # push the automation/ai-prices-* branch
+  issues: write    # open or comment on the tracking issue
 
 jobs:
-  check:
+  refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Compare the catalog with LiteLLM's newest prices
-        run: make ai-prices-check
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Regenerate the price files from LiteLLM's newest prices
+        run: make ai-prices-refresh
+      - name: Push the refresh branch and file the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ai_price_refresh.py --repo-root .
