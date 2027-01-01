@@ -53,11 +53,14 @@ const (
 	workJobCancel            workKind = "job_cancel"
 	workJobDispatch          workKind = "job_dispatch"
 	workPrimeRecovery        workKind = "prime_recovery"
-	workWorkflowDispatch     workKind = "workflow_dispatch"
-	workWorkflowSchedules    workKind = "workflow_schedules"
-	workWorkflowAgentRuns    workKind = "workflow_agent_runs"
-	workTriggerDispatch      workKind = "trigger_dispatch"
-	workQueuePushDispatch    workKind = "queue_push_dispatch"
+	// workPrimeVolumes waits for a node to copy a deployment's volumes before
+	// its prime takes a slot (ADR-20261228093500 §3).
+	workPrimeVolumes      workKind = "prime_volumes"
+	workWorkflowDispatch  workKind = "workflow_dispatch"
+	workWorkflowSchedules workKind = "workflow_schedules"
+	workWorkflowAgentRuns workKind = "workflow_agent_runs"
+	workTriggerDispatch   workKind = "trigger_dispatch"
+	workQueuePushDispatch workKind = "queue_push_dispatch"
 	// workBrokerTriggerDispatch runs one external broker trigger's batch;
 	// its key is the trigger, so a trigger has one batch in flight.
 	workBrokerTriggerDispatch workKind = "broker_trigger_dispatch"
@@ -137,7 +140,7 @@ const (
 // workKinds is the iteration order for metric pre-instantiation.
 var workKinds = []workKind{
 	workServiceRecovery, workServiceRecoverySweep,
-	workPrime, workRestart, workAppReconcile, workDeploymentReconcile, workJobCancel, workJobDispatch, workPrimeRecovery,
+	workPrime, workRestart, workAppReconcile, workDeploymentReconcile, workJobCancel, workJobDispatch, workPrimeRecovery, workPrimeVolumes,
 	workWorkflowDispatch, workWorkflowSchedules, workWorkflowAgentRuns, workTriggerDispatch, workQueuePushDispatch, workBrokerTriggerDispatch, workEventFanout,
 	workReaper, workAdoptionReport, workRehearsalFault, workRehearsalSuspend, workRehearsalSweep, workWorkerRecovery, workWorkerRecoverySweep,
 	workAppWake, workRuntimeConfigRestart, workWatchdog, workInvocationsRetention,
@@ -202,6 +205,7 @@ var workSpecs = map[workKind]workSpec{
 	workJobCancel:            {slots: 8, overflow: overflowDrop},
 	workJobDispatch:          {slots: 1, overflow: overflowDrop},
 	workPrimeRecovery:        {slots: 1, overflow: overflowDrop},
+	workPrimeVolumes:         {slots: 32, overflow: overflowDrop},
 	workWorkflowDispatch:     {slots: api.WorkflowDispatchSlots, overflow: overflowDrop},
 	workWorkflowSchedules:    {slots: 1, overflow: overflowDrop},
 	workWorkflowAgentRuns:    {slots: 1, overflow: overflowDrop},

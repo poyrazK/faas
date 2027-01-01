@@ -108,6 +108,9 @@ func (a *deadLetterAccess) visible(ctx context.Context, appID string) (bool, err
 func (a *deadLetterAccess) visibleEvent(ctx context.Context, eventID string) (state.DeadLetterEvent, error) {
 	ev, err := a.s.store.DeadLetterEventByAccountID(ctx, a.acct.ID, eventID)
 	if err != nil {
+		if deadLetterMissing(err) {
+			err = state.ErrNotFound
+		}
 		return state.DeadLetterEvent{}, err
 	}
 	if ok, err := a.visible(ctx, ev.AppID); err != nil || !ok {
@@ -188,9 +191,21 @@ func (s *server) listAccountDeadLetterEvents(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	events, err := s.store.ListDeadLetterEventsForAccount(r.Context(), acct.ID, limit, r.URL.Query().Get("before"))
+	before, problem := deadLetterCursor(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	events, err := s.store.ListDeadLetterEventsForAccount(r.Context(), acct.ID, limit, before)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("account dead-letter events"))
+		return
+	}
+	if problem := deadLetterCursorGone(r.Context(), before, len(events), func(ctx context.Context) error {
+		_, err := s.store.DeadLetterEventByAccountID(ctx, acct.ID, before)
+		return err
+	}); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	appSlugs, err := s.accountDeadLetterAppSlugs(r, acct)

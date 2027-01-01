@@ -2,45 +2,76 @@ package docsindex
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/docs"
 	"github.com/onebox-faas/faas/pkg/productcap"
 )
 
-func build(t *testing.T) []byte {
-	t.Helper()
+// TestShippedListIsCurrent keeps docs/shipped.go in step with
+// docs/customer-pages.json and the product catalog. Run
+// UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex to rewrite it.
+func TestShippedListIsCurrent(t *testing.T) {
 	catalog, err := productcap.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	gz, err := Build(filepath.Join("..", "..", "docs"), catalog)
+	list, err := ShippedList(filepath.Join("..", "..", "docs"), catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gz
-}
-
-// TestIndexIsCurrent keeps the shipped index in step with docs/. Run
-// UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex to rewrite it.
-func TestIndexIsCurrent(t *testing.T) {
-	gz := build(t)
+	want, err := Source(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("..", "..", "docs", "shipped.go")
 	if os.Getenv("UPDATE_DOCS_INDEX") == "1" {
-		if err := os.WriteFile("index.json.gz", gz, 0o644); err != nil {
+		if err := os.WriteFile(path, want, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if !bytes.Equal(gz, indexGz) {
-		t.Fatal("pkg/docsindex/index.json.gz is stale; run UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex")
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("docs/shipped.go is stale; run UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex")
+	}
+}
+
+// The binaries hold the listed pages and nothing else from docs/.
+func TestOnlyShippedPagesAreEmbedded(t *testing.T) {
+	listed := map[string]bool{}
+	for _, p := range docs.Shipped {
+		listed[p.File] = true
+	}
+	embedded := 0
+	err := fs.WalkDir(docs.Files, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		embedded++
+		if !listed[path] {
+			t.Errorf("%s is embedded but not a shipped page", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if embedded != len(listed) || embedded == 0 {
+		t.Errorf("embedded %d files, shipped list names %d", embedded, len(listed))
 	}
 }
 
 func TestIndexHoldsPublishedAndUnlockablePreviewPagesOnly(t *testing.T) {
-	pages, err := decode(build(t))
+	pages, err := Pages()
 	if err != nil {
 		t.Fatal(err)
 	}

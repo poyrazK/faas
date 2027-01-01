@@ -72,6 +72,8 @@ func cmdPostgres(args []string) int {
 		return postgresConditions.wait(args[1:])
 	case subLabel:
 		return cmdPostgresLabel(args[1:])
+	case "detach":
+		return printErr("There is no postgres detach", errors.New("an app is detached by deleting its binding: find the ID with `gregale postgres bindings list DATABASE`, then run `gregale postgres bindings delete ID`"))
 	case "delete":
 		return cmdPostgresDelete(args[1:])
 	case "recover", "undelete":

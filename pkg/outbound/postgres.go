@@ -93,6 +93,9 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
+	// The lease runs from the transaction's start on the database's clock; a
+	// deadline from here, on this host's, ends no later.
+	started := time.Now()
 	tx, err := b.pool.Begin(ctx)
 	if err != nil {
 		return Decision{}, err
@@ -292,7 +295,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if onAllowance {
 		write.lease.allowanceAccount = policy.accountID
 	}
-	var deadline time.Time
+	deadline := started.Add(ttl)
 	if spec.RequireDailyLimit {
 		// Start the search lease after lock waits. Starting the local timer
 		// before the INSERT keeps it conservative even with DB clock skew.

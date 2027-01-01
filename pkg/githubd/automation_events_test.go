@@ -22,7 +22,7 @@ func gitHubPullRequestDelivery(t *testing.T, action string, edit func(map[string
 		"action": action,
 		"number": 42,
 		"pull_request": map[string]any{
-			"number": 42, "title": "Fix the thing", "state": "open", "draft": false, "merged": false,
+			"number": 42, "title": "Fix the thing", "state": "open", "draft": false, "merged": false, "updated_at": "2026-12-31T08:00:05Z",
 			"html_url": "https://github.com/octo/api/pull/42", "body": "a long description",
 			"user":   map[string]any{"login": "octocat"},
 			"labels": []any{map[string]any{"name": "bug"}, map[string]any{"name": ""}},
@@ -59,7 +59,8 @@ func TestPullRequestAutomationEvent(t *testing.T) {
 		t.Fatalf("event = %+v", event)
 	}
 	if pr.Number != 42 || pr.Head.SHA != strings.Repeat("a", 40) || pr.Base.SHA != strings.Repeat("b", 40) ||
-		pr.Fork || pr.Author != "octocat" || len(pr.Labels) != 1 || pr.Labels[0] != "bug" || pr.URL == "" {
+		pr.Fork || pr.Author != "octocat" || len(pr.Labels) != 1 || pr.Labels[0] != "bug" || pr.URL == "" ||
+		pr.UpdatedAt == nil || pr.UpdatedAt.Format("15:04:05") != "08:00:05" {
 		t.Fatalf("pull request = %+v", pr)
 	}
 	data, _ := json.Marshal(event)

@@ -8,7 +8,8 @@
 // notices, logs what the host sees and, with WithSandboxDeadGuestKill, ends
 // the VM and the session. Either way nothing is left on the host. Without
 // the switch the VM stays until the session is closed. A guest that is only
-// busy must keep its VM.
+// busy must keep its VM, even one stalled for so long that it is asked a last
+// time.
 package fcvm_test
 
 import (
@@ -40,9 +41,12 @@ import (
 const (
 	deadGuestLine     = "sandbox: the guest stopped answering"
 	deadGuestHostLine = "sandbox: silent guest, host view"
+	guestIsDeadLine   = "sandbox: the guest is dead"
+	guestIsAliveLine  = "sandbox: the guest is alive"
 	// deadGuestWithin bounds the detection: the dead time, one disk interval
-	// before the first miss and one after, the evidence, and a slow host.
-	deadGuestWithin = (api.SandboxGuestDeadSec + 3*api.SandboxStatsDiskSec) * time.Second
+	// before the first miss and one after, the evidence, the last check, and a
+	// slow host.
+	deadGuestWithin = (api.SandboxGuestDeadSec + 3*api.SandboxStatsDiskSec + api.SandboxGuestLastCheckSec) * time.Second
 )
 
 // silentPanic panics a guest that does not reboot, so its Firecracker runs on.
@@ -182,6 +186,18 @@ func (s *deadGuestSession) call(script string, timeout time.Duration) error {
 	}
 }
 
+// awaitLines waits until n logged msg lines about the session.
+func (s *deadGuestSession) awaitLines(t *testing.T, msg string, n int, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for len(s.node.log.lines(t, msg, s.instance)) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("not logged within %s: %q %d times", within, msg, n)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // vmProcesses returns the host processes whose command line names instance.
 func vmProcesses(t *testing.T, instance string) []string {
 	t.Helper()
@@ -239,6 +255,9 @@ func (s *deadGuestSession) wantEvidence(t *testing.T, endsVM bool) {
 	dead := s.node.log.lines(t, deadGuestLine, s.instance)
 	if len(dead) != 1 || dead[0]["ends_vm"] != endsVM {
 		t.Fatalf("dead guest lines = %v, want one with ends_vm %v", dead, endsVM)
+	}
+	if n := len(s.node.log.lines(t, guestIsDeadLine, s.instance)); n != 1 {
+		t.Fatalf("%d last checks found the guest dead, want 1", n)
 	}
 	views := s.node.log.lines(t, deadGuestHostLine, s.instance)
 	if len(views) != 4 {
@@ -327,13 +346,7 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 			t.Parallel()
 			s := off.open(t, "dg-off", base, false)
 			go func() { _ = s.call(silentPanic, 10*time.Second) }()
-			deadline := time.Now().Add(deadGuestWithin)
-			for len(off.log.lines(t, deadGuestHostLine, s.instance)) < 4 {
-				if time.Now().After(deadline) {
-					t.Fatal("the dead guest was not noticed")
-				}
-				time.Sleep(time.Second)
-			}
+			s.awaitLines(t, guestIsDeadLine, 1, deadGuestWithin)
 			s.wantEvidence(t, false)
 			// Past another disk reading: still there, still logged once.
 			time.Sleep((api.SandboxStatsDiskSec + 10) * time.Second)
@@ -350,6 +363,41 @@ func TestMetalSandboxDeadGuest(t *testing.T) {
 				t.Fatal("closing a session with a dead guest did not end")
 			}
 			wantNothingLeft(t, s.instance)
+		})
+		t.Run("switch on, stalled guest", func(t *testing.T) {
+			t.Parallel()
+			s := on.open(t, "dg-stalled", base, false)
+			if err := s.call("true", 30*time.Second); err != nil {
+				t.Fatalf("a call before the stall: %v", err)
+			}
+			// Frozen behind vmmd's back, until vmmd took the guest for dead
+			// and logged its evidence: then the last check begins.
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "1")
+			s.awaitLines(t, deadGuestHostLine, 4, deadGuestWithin)
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "0")
+			s.awaitLines(t, guestIsAliveLine, 1, 2*api.SandboxGuestLastCheckSec*time.Second)
+			t.Logf("the last check: %v", on.log.lines(t, guestIsAliveLine, s.instance)[0])
+			if n := len(on.log.lines(t, guestIsDeadLine, s.instance)); n != 0 {
+				t.Fatal("a live guest was found dead")
+			}
+			if err := s.call("true", 30*time.Second); err != nil {
+				t.Fatalf("a call after the stall: %v", err)
+			}
+			// A call made during a short stall waits for the guest, and its
+			// command runs once.
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "1")
+			called := make(chan error, 1)
+			begun := time.Now()
+			go func() { called <- s.call("echo x >> /workspace/once", 30*time.Second) }()
+			time.Sleep(3 * time.Second)
+			fcvm.SetVMCgroupForTest(t, api.PlanPro, s.instance, "cgroup.freeze", "0")
+			if err := <-called; err != nil {
+				t.Fatalf("a call during a 3 s stall: %v", err)
+			}
+			t.Logf("a call during a 3 s stall took %s", time.Since(begun).Round(10*time.Millisecond))
+			if err := s.call(`[ "$(wc -l < /workspace/once)" -eq 1 ]`, 30*time.Second); err != nil {
+				t.Fatalf("that call's command did not run exactly once: %v", err)
+			}
 		})
 		t.Run("switch on, busy guest", func(t *testing.T) {
 			t.Parallel()
@@ -390,9 +438,10 @@ kill $pids; exit 0`
 			}
 			t.Logf("under load the disk reading was at most %s old (asked every %d s, dead after %d s)", longest.Round(time.Second),
 				api.SandboxStatsDiskSec, api.SandboxGuestDeadSec)
-			if got := on.log.lines(t, deadGuestLine, s.instance); len(got) != 0 {
+			if got := on.log.lines(t, guestIsDeadLine, s.instance); len(got) != 0 {
 				t.Fatalf("a busy guest was taken for dead: %v", got)
 			}
+			t.Logf("last checks the busy guest needed: %v", on.log.lines(t, guestIsAliveLine, s.instance))
 			// The guest still writes out what it buffered: a call may have to
 			// be retried, but the session comes back.
 			begun := time.Now()

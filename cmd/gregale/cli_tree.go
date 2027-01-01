@@ -115,6 +115,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release resume", "deploy resume"},
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
+	{"release notes", "deployment notes"},
+	{"release report", "deployment report"},
+	{"release visual", "deployment visual"},
+	{"release visual-check", "deployment visual-check"},
+	{"release notes-delivery", "deployment notes-delivery"},
+	{"release migrations", "deployment migrations"},
 	{"release timeline", "deployment timeline"},
 	{"release diagnose", "deployment diagnose"},
 	{"release repair", "deployment repair"},
@@ -186,6 +192,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"app wake-ahead", "wake-ahead"},
 	{"app wake-timeline", "wake-timeline"},
 	{"app binding", "bindings"},
+	// ADR-20261228093500: the named volumes an app reads.
+	{"app volume", "app-volumes"},
 	{"app deploy-token", "deploy-tokens"},
 	{"app streaming-cap", "apps streaming-cap"},
 	// Gregale Run preview commands (#7747) under tree names.
@@ -261,6 +269,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261230143000: named network policies for web sessions.
+	{"sandbox network policy", "sandbox-network-policy"},
 	// ADR-20261226073706: connectors to the account's own network.
 	{"sandbox connector", "sandbox-connector"},
 	// ADR-20261224140700 §2: the account's IP allowlist of sandbox ports.
@@ -556,6 +566,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent connect", "web-agents connect"},
 	{"agent questions", "web-agents questions"},
 	{"agent settings", "web-agents settings"},
+	{"agent checks", "web-agents tests"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
 	// Package commands sit under `agent package`, so every path keeps to
@@ -653,10 +664,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent offer link revoke", "agents offers link-revoke"},
 	{"agent offer charge list", "agents offers charges"},
 	{"agent offer charge waive", "agents offers charge-waive"},
+	{"agent offer dispute list", "agents offers disputes"}, // ADR-20261230092924
+	{"agent offer dispute accept", "agents offers dispute-accept"},
+	{"agent offer dispute reject", "agents offers dispute-reject"},
 	{"agent offer key list", "agents offers keys"},
 	{"agent offer key delete", "agents offers key-delete"},
 	{"agent offer page get", "agents offers page"},
 	{"agent offer page set", "agents offers page-set"},
+	{"agent offer widget get", "agents offers widget"}, // ADR-20261231165000
+	{"agent offer widget set", "agents offers widget-set"},
+	{"agent offer widget delete", "agents offers widget-delete"},
 	{"agent offer rating list", "agents offers ratings"}, // ADR-20261228160000
 	{"agent offer signup list", "agents offers signups"}, // ADR-20261227203000
 	{"agent offer signup approve", "agents offers signup-approve"},
@@ -695,6 +712,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent trace stats", "agents trace stats"},
 	{"agent trace settings", "agents trace settings"},
 	{"agent export", "agents export"},
+	{"agent scoring get", "agents scoring get"}, // ADR-20261222121500 amendment 8
 	{"agent rollout get", "agents rollout get"},
 	{"agent rollout promote", "agents rollout promote"},
 	{"agent rollout rollback", "agents rollout rollback"},
@@ -1020,8 +1038,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai model list", "ai models"},
 	{"ai credit get", "ai credit"},
 	{"ai credit buy", "ai credit"},
-	{"ai integration list", "ai integrations"},
-	{"ai integration delete", "ai integrations"},
+	{"ai integration", "ai integrations"},
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},

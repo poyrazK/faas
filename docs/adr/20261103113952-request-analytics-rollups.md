@@ -476,3 +476,23 @@ window). Release cohorts already treat a recorded clean drain
    uncompleted late marker reads incomplete and retention keeps it. Markers
    from an older apid have no value: readers treat them as before and
    retention leaves them to expire.
+
+## Amendment 8 (2026-12-29): one country or one API consumer
+
+`GET /v1/apps/{slug}/analytics` and `/analytics/timeseries` accept `country`
+or `consumer_id`. The answer comes from that value's own rows, with no new
+rollup data:
+
+1. **No crossing.** A row describes one dimension, so a country or a consumer
+   cannot be combined with a route, a status, each other or another
+   `group_by`. Such a request is refused. Answering "which routes does this
+   country call" needs rows for the pair, which would multiply the stored
+   rows, and is left for when customers ask for it.
+2. **The folded rest is reported.** A minute keeps its 50 busiest values and
+   folds the others (`__other__`), so a filtered count can be short.
+   `unlisted_requests` is the window's folded count for that dimension: the
+   answer is short by at most that many. `compare=previous` reports the
+   previous window's own count beside its totals (`previous`), because either
+   side of the change can be short.
+3. **Rollups only**, as for the status filter: a window they do not cover is
+   refused, because raw rows are capped per plan.

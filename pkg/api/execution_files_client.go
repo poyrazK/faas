@@ -8,9 +8,37 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/runfile"
 )
+
+// executionFileClientTimeout bounds one Run file transfer on the client. It
+// outlasts the server's transfer budget, so a slow transfer ends with the
+// server's error instead of a bare client timeout.
+const executionFileClientTimeout = ExecutionFileUploadTimeout + 15*time.Second
+
+var executionFileTransport = sync.OnceValue(func() http.RoundTripper {
+	return newClientTransportWithHeaderTimeout(executionFileClientTimeout)
+})
+
+// executionFileHTTP returns the client for Run file bytes. The default client
+// stops after DefaultClientTimeout, body included, which cuts files the server
+// still accepts on a slow or shared link. A timeout or transport the caller
+// chose is kept.
+func (c *Client) executionFileHTTP() *http.Client {
+	client := c.uploadHTTP()
+	if c.deployHTTP != nil || c.requestTimeoutExplicit || client.Timeout != DefaultClientTimeout {
+		return client
+	}
+	transfer := *client
+	transfer.Timeout = executionFileClientTimeout
+	if _, ok := transfer.Transport.(agentReasonTransport); ok {
+		transfer.Transport = executionFileTransport()
+	}
+	return &transfer
+}
 
 func (c *Client) PrepareExecutionFile(ctx context.Context, r CreateExecutionFileRequest) (ExecutionFileResponse, error) {
 	var out ExecutionFileResponse
@@ -45,7 +73,7 @@ func (c *Client) UploadExecutionFile(ctx context.Context, id string, body io.Rea
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	err = c.doReq(c.uploadHTTP(), req, &out)
+	err = c.doReq(c.executionFileHTTP(), req, &out)
 	return out, err
 }
 
@@ -66,7 +94,7 @@ func (c *Client) DownloadExecutionFile(ctx context.Context, id string, dst io.Wr
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	response, err := c.uploadHTTP().Do(req)
+	response, err := c.executionFileHTTP().Do(req)
 	if err != nil {
 		return meta, err
 	}

@@ -36,7 +36,7 @@ func TestBridgeCountsRequestsNotH2CConnections(t *testing.T) {
 	t.Cleanup(func() { _ = guest.Close() })
 
 	counters := &instancebridge.Counters{}
-	srv, _ := buildCountingServer("127.0.0.1", guestAddr(t, guestLn), time.Now().Add(time.Minute), counters)
+	srv, _ := buildCountingServer("127.0.0.1", guestAddr(t, guestLn), time.Minute, counters)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

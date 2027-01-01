@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	faas "github.com/gregale-dev/gregale-go"
 	preview "github.com/gregale-dev/gregale-go/preview"
 )
 
@@ -95,5 +97,62 @@ func TestExecutionFilesEmptyUploadHasFixedLength(t *testing.T) {
 	}
 	if _, err = client.UploadExecutionFile(context.Background(), id, bytes.NewReader(nil), 0, digest); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type transferBudgetTransport struct {
+	next    http.RoundTripper
+	budgets map[string]time.Duration
+}
+
+func (b transferBudgetTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if deadline, ok := r.Context().Deadline(); ok && strings.HasSuffix(r.URL.Path, "/content") {
+		b.budgets[r.Method] = time.Until(deadline)
+	}
+	return b.next.RoundTrip(r)
+}
+
+// The default 30-second client must not cut a file the server still accepts;
+// the server allows two minutes. A caller's own timeout is kept.
+func TestExecutionFileTransfersOutlastTheServerBudget(t *testing.T) {
+	const id = "12345678-1234-4234-8234-123456789abc"
+	data := []byte("run file")
+	hash := sha256.Sum256(data)
+	digest := "sha256:" + hex.EncodeToString(hash[:])
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/content") {
+			_, _ = w.Write(data)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = json.NewEncoder(w).Encode(preview.ExecutionFileResponse{ID: id, Status: "ready", SizeBytes: int64(len(data)), SHA256: digest})
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		name     string
+		timeout  time.Duration
+		min, max time.Duration
+	}{
+		{"default", 0, 2 * time.Minute, 3 * time.Minute},
+		{"caller's timeout", 10 * time.Second, 0, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := transferBudgetTransport{next: http.DefaultTransport, budgets: map[string]time.Duration{}}
+			client, err := preview.NewClient(srv.URL, "fixture-token", faas.WithHTTPClient(&http.Client{Transport: wire, Timeout: tc.timeout}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = client.UploadExecutionFile(context.Background(), id, bytes.NewReader(data), int64(len(data)), digest); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = client.DownloadExecutionFile(context.Background(), id, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range []string{http.MethodPut, http.MethodGet} {
+				if got := wire.budgets[method]; got <= tc.min || got > tc.max {
+					t.Errorf("%s content budget = %s, want over %s and at most %s", method, got, tc.min, tc.max)
+				}
+			}
+		})
 	}
 }

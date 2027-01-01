@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
 type fakePostgresChangesClient struct {
@@ -132,5 +133,25 @@ func TestRedactPostgresError(t *testing.T) {
 	err := redactPostgresError(errors.New(`failed to connect to user=postgres password=s3cr3t host=db`), "postgres://postgres:s3cr3t@db/shop")
 	if strings.Contains(err.Error(), "s3cr3t") {
 		t.Fatalf("password leaked: %v", err)
+	}
+}
+
+// A captured change with nobody to read it waits without an error, so apply
+// names the missing consumer; a deploy may still be about to create it.
+func TestApplyPostgresChangesWarnsAboutAMissingConsumer(t *testing.T) {
+	spec := &gregalemanifest.PostgresChangesSpec{Database: "shop", QueueName: "order-changes",
+		Feeds: []api.PostgresChangeFeed{{Name: "orders", Table: "public.orders", Columns: []string{"id"}}}}
+	client := &fakePostgresChangesClient{response: api.PostgresChangesResponse{Managed: true, Database: "shop", QueueName: "order-changes",
+		DeliveryIssue: &api.PostgresChangesDeliveryIssue{Code: api.PostgresChangesQueueConsumerMissing, Message: "no enabled consumer for queue order-changes"}}}
+	for _, explicit := range []bool{true, false} {
+		stderr, restore := captureStderr(t)
+		err := applyPostgresChanges(t.Context(), client, "orders-worker", spec, "", explicit)
+		restore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(stderr.String(), "no enabled consumer"); got != explicit {
+			t.Fatalf("explicit=%v warned=%v: %q", explicit, got, stderr.String())
+		}
 	}
 }

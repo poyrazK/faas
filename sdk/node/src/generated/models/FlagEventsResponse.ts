@@ -5,7 +5,7 @@
 import type { AnalyticsIdentitiesResult } from './AnalyticsIdentitiesResult.js';
 import type { AnalyticsProfilesResult } from './AnalyticsProfilesResult.js';
 /**
- * Accepted and dropped events of a batch, with the month's event usage.
+ * Accepted and dropped events of a batch, and the month's event usage except to a browser key.
  */
 export type FlagEventsResponse = {
   accepted: number;
@@ -33,7 +33,7 @@ export type FlagEventsResponse = {
      */
     invalid: number;
   };
-  month: {
+  month?: {
     limit: number;
     accepted: number;
     dropped: number;

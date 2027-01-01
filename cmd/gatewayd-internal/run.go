@@ -86,6 +86,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/muxroute"
 	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -1162,13 +1163,13 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
-	marketJob := false
+	marketJob, marketTool := false, ""
 	if inv.Source == state.InvocationAsyncInvoke && a.marketJobs != nil && gateway.MayBeMarketJob(req) {
-		switch callID, err := a.marketJobs.JobCall(ctx, inv.ID); {
+		switch call, err := a.marketJobs.JobCall(ctx, inv.ID); {
 		case err == nil:
-			marketJob = true
+			marketJob, marketTool = true, call.Tool
 			//nolint:contextcheck // gateway.WithMarketJob inherits req.Context.
-			req = gateway.WithMarketJob(req, callID)
+			req = gateway.WithMarketJob(req, call.ID)
 		case !errors.Is(err, marketstore.ErrNotFound):
 			return inv, 0, nil, fmt.Errorf("gateway synth: find marketplace call: %w", err)
 		}
@@ -1202,8 +1203,20 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		rec.Code = http.StatusOK
 	}
 	endInvocationSpan(span, rec.Code, nil)
-	if publish && rec.Code < http.StatusMultipleChoices {
-		a.reportMarketJob(ctx, req, inv.ID)
+	code, body := rec.Code, rec.Body.Bytes()
+	switch {
+	case marketJob && code >= http.StatusMultipleChoices && code < http.StatusBadRequest:
+		// Only a 2xx answer is sold. Left as it is, a redirect would complete the job.
+		code, body = http.StatusUnprocessableEntity, fmt.Appendf(nil, `{"message":"the service answered with a redirect (HTTP %d)"}`, rec.Code)
+	case marketTool != "" && code < http.StatusMultipleChoices && !rec.truncated():
+		// An MCP server answers 200 to a tool call that failed too.
+		var ok bool
+		if body, ok = gateway.MarketToolAnswer(inv.Payload, body); !ok {
+			code = http.StatusUnprocessableEntity
+		}
+	}
+	if publish && code < http.StatusMultipleChoices {
+		a.reportMarketJob(ctx, req, inv.ID, marketTool != "" && !rec.truncated())
 	}
 	if publish {
 		// A debug mirror replay (publish=false) is a copy, not a delivery.
@@ -1220,7 +1233,6 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.ResponseRetryAfter = rounded.Format(http.TimeFormat)
 	}
-	body := rec.Body.Bytes()
 	if len(body) > 0 {
 		// Function handlers conventionally return JSON. Preserve valid JSON
 		// as raw result bytes; wrap plain-text responses so the API remains
@@ -1246,32 +1258,39 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		}
 		inv.Result = truncatedInvocationResult(observed, resultLimit)
 	}
-	if (rec.Code >= http.StatusBadRequest && rec.Code < http.StatusInternalServerError) ||
-		(rec.Code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
+	if publish && marketJob && code >= http.StatusBadRequest && len(inv.Result) > 0 {
+		if err := a.marketJobs.RefuseJob(ctx, inv.ID, inv.Result); err != nil {
+			a.log.Warn("gateway: the answer of a failed marketplace job is not kept", "err", err, "invocation_id", inv.ID)
+		}
+	}
+	if (code >= http.StatusBadRequest && code < http.StatusInternalServerError) ||
+		(code == http.StatusInternalServerError && isHandlerErrorResult(body)) {
 		// A 4xx or the runner's explicit handler_error means the invocation
 		// reached customer code and cannot recover by moving to another VM.
 		inv.State = state.InvocationFailed
 	} else {
 		inv.State = state.InvocationDispatching
 	}
-	return inv, rec.Code, append([]byte(nil), body...), nil
+	return inv, code, append([]byte(nil), body...), nil
 }
 
 // marketJobReporter finds the marketplace call a job serves and records what
 // the app reported for it.
 type marketJobReporter interface {
-	JobCall(ctx context.Context, invocationID string) (string, error)
-	ReportJob(ctx context.Context, invocationID string, meters map[string]int64) error
+	JobCall(ctx context.Context, invocationID string) (marketstore.ServedCall, error)
+	ReportJob(ctx context.Context, invocationID string, meters map[string]int64, toolResult bool) error
+	RefuseJob(ctx context.Context, invocationID string, refusal []byte) error
 }
 
 // reportMarketJob stores the units of a marketplace call before its job is
-// marked complete. Without them a call priced per unit is free.
-func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string) {
+// marked complete. Without them a call priced per unit is free, and so is a
+// tool call whose result the gateway did not report.
+func (a *synthAdapter) reportMarketJob(ctx context.Context, req *http.Request, invocationID string, toolResult bool) {
 	meters, ok := gateway.MarketJobMeters(req)
-	if !ok || len(meters) == 0 || a.marketJobs == nil {
+	if !ok || len(meters) == 0 && !toolResult || a.marketJobs == nil {
 		return
 	}
-	if err := a.marketJobs.ReportJob(ctx, invocationID, meters); err != nil {
+	if err := a.marketJobs.ReportJob(ctx, invocationID, meters, toolResult); err != nil {
 		a.log.Error("gateway: marketplace job usage not recorded", "err", err, "invocation_id", invocationID)
 	}
 }
@@ -4971,15 +4990,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// H2C is negotiated natively on the listener. No wrapper
 		// needed — the deprecated golang.org/x/net/http2/h2c package
 		// is gone.
-		deps.synth.SetHandler(unifiedMux)
-		publicListenerHandler = unifiedMux
+		keepPath := muxroute.KeepPath(unifiedMux, publicHandler)
+		deps.synth.SetHandler(keepPath)
+		publicListenerHandler = keepPath
 	} else if realtimeControlProxy != nil {
 		// Legacy/test wiring without SynthServer still needs the private
 		// control hop; keep ordinary customer routing as the catch-all.
 		mux := http.NewServeMux()
 		mux.Handle("/", publicHandler)
 		mux.Handle("/v1/internal/realtime/", realtimeControlProxy)
-		publicListenerHandler = mux
+		publicListenerHandler = muxroute.KeepPath(mux, publicHandler)
 	}
 	if deps.runtimeIngressIdentity != nil {
 		publicListenerHandler = ingress.Wrap(publicListenerHandler, deps.runtimeIngressIdentity)

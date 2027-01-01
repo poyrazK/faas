@@ -294,6 +294,8 @@ Each step is its own PR, in this order:
 - A per-database cap, or per-database priority within an account's pool.
 - Native (non-Neon) providers. A provider without a compute quota is skipped
   and counted as `unsupported`; its databases are capped only by admission.
+  The storage pool and the restore history limit do reach the other databases
+  of a subject that has a native one: see the amendment of 2026-12-24.
 
 ## Amendment 2026-11-03: an inactive subject's databases are suspended
 
@@ -546,3 +548,20 @@ excess email and its reminder (ADR-20261102125208, ADR-20261110184700).
   and `FAAS_MANAGED_POSTGRES_PLAN_EXCESS_DELETE=on` still needs the plan excess
   outbox. A hot flag cannot back a startup check. Letting this path satisfy
   them, which would let the waiver above be removed, is a separate decision.
+
+## Amendment 2026-12-24: a native database beside limited ones
+
+The storage pass (decision 9) and the restore history pass
+(ADR-20261123062111 D2) skipped a whole subject when one of its databases
+ran on a provider that cannot hold the limit. One native database (ADR-1027)
+would have lifted both limits from every Neon database of its subject. No
+subject has a native database yet, so nothing was missed.
+
+- Both passes now leave out only the native database. A subject counts as
+  `unsupported` only when it has no database that can be limited.
+- A native database's allocated volume counts against the storage pool. It is
+  what the database is metered on and what auto-grow already reserves. Its
+  own growth needs no limit from the sweep: the volume ends at its spec.
+- So a native volume as large as the pool leaves the subject's Neon databases
+  no room to grow. Reads, deletes and `VACUUM` keep working there, as at any
+  full pool.

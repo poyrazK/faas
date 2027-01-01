@@ -873,6 +873,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionHealthWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresPromotionCaptureWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMailOutbox(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runVisualChecks(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretRotationDigest(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runHostingReconciler(ctx) })
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
@@ -945,6 +946,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseNotesDeliveryWorker(ctx) })
 		// ADR-20261205155648: announce held changes that expired undecided.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
@@ -2703,6 +2705,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go srv.sandboxAPI.RunJobs(ctx)
 		go srv.sandboxAPI.RunBrowserBatches(ctx)
 		go srv.sandboxAPI.RunPreviewDomainChecks(ctx)
+		go srv.sandboxAPI.RunNetworkPolicySweep(ctx)
 		srv.startSandboxToolWorkers(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
@@ -3035,6 +3038,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// every request telemetry listener and flushes them together.
 	// A store without rollups (the in-memory dev store) leaves them off.
 	var rollups *receivers.RequestAnalyticsRollups
+	stopRollups, stopAPIStatus := func() {}, func() {}
+	// For early returns; a shutdown stops them once the side servers have.
+	defer func() { stopRollups(); stopAPIStatus() }()
 	if rollupStore, ok := srv.store.(state.RequestAnalyticsRollupStore); ok {
 		// Amendment 4: a marker in apid's StateDirectory tells the next start that
 		// this apid stopped without writing its pending rollups. apid runs
@@ -3042,7 +3048,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// on prod every start logged "crash marker unavailable" there.
 		marker := envOr("FAAS_ANALYTICS_ROLLUP_CRASH_MARKER", "/var/lib/faas-apid/analytics-rollups.running")
 		rollups = receivers.NewRequestAnalyticsRollups(rollupStore, srv.ops.Registry(), log).WithCrashMarker(marker)
-		go rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval)
+		stopRollups = startFinalFlusher(ctx, func(ctx context.Context) { rollups.Run(ctx, api.RequestAnalyticsRollupFlushInterval) })
 	}
 	// ADR-20261209184217: apps' hourly call status from consumer usage
 	// events, on every plan. Off with a store that does not keep it.
@@ -3050,7 +3056,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if statusStore, ok := srv.store.(state.APIStatusStore); ok {
 		agg := apistatus.NewAggregator(api.APIStatusMaxPendingRows)
 		flusher := &apistatus.Flusher{Agg: agg, Store: statusStore, Log: log, Interval: api.APIStatusFlushInterval}
-		go flusher.Run(ctx)
+		stopAPIStatus = startFinalFlusher(ctx, flusher.Run)
 		apiStatus = receivers.NewAPIStatus(agg)
 	}
 	// ADR-20261209184217 §5: breaking tool changes emailed to the consumers
@@ -3292,6 +3298,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go func() {
 			defer close(sideStopped)
 			stopAPIDSideServers(stopping, sideDrain, metricsSrv, advisorySrv, bridgeSrv, appErrSrv, spansWriterSrv)
+			// No more telemetry arrives: write what it left buffered.
+			stopRollups()
+			stopAPIStatus()
 		}()
 		//nolint:contextcheck // shutdown context must outlive request ctx; detached from caller per net/http contract.
 		_ = httpDrain.Shutdown(shutdownCtx, httpSrv)

@@ -470,6 +470,7 @@ func s3WriteConflict(err error) error {
 }
 
 func contentMD5(p []byte) *string {
+	// codeql[go/weak-sensitive-data-hashing] -- Content-MD5 is required S3 upload-integrity metadata, not a secret hash.
 	sum := md5.Sum(p) // #nosec G401 -- S3 Content-MD5 protocol checksum.
 	return aws.String(base64.StdEncoding.EncodeToString(sum[:]))
 }

@@ -123,13 +123,24 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 	if strings.Contains(status.Body.String(), "pw@") {
 		t.Fatal("status returned credential material")
 	}
+	// The app has no consumer for the queue yet, whatever the relay says.
+	if issue := connected.DeliveryIssue; issue == nil || issue.Code != api.PostgresChangesQueueConsumerMissing || !strings.Contains(issue.Message, "order-changes") {
+		t.Fatalf("missing consumer not reported: %s", status.Body.String())
+	}
+	if _, err := store.CreateQueueBinding(ctx, state.QueueBinding{AccountID: app.AccountID, AppID: app.ID, Name: "order-changes",
+		QueueName: "order-changes", Mode: "pull", WorkloadClass: state.WorkloadClassWorker, Enabled: true, MaxConcurrency: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if bound := e.Do(t, http.MethodGet, path, nil, nil); bound.Code != http.StatusOK || strings.Contains(bound.Body.String(), "delivery_issue") {
+		t.Fatalf("consumer present: %d %s", bound.Code, bound.Body.String())
+	}
 
 	if res := e.Do(t, http.MethodDelete, path, nil, nil); res.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", res.Code, res.Body.String())
 	}
 	paused := e.Do(t, http.MethodGet, path, nil, nil)
 	var after api.PostgresChangesResponse
-	if err := json.Unmarshal(paused.Body.Bytes(), &after); err != nil || after.Enabled {
+	if err := json.Unmarshal(paused.Body.Bytes(), &after); err != nil || after.Enabled || after.DeliveryIssue != nil {
 		t.Fatalf("delete did not pause: %s (%v)", paused.Body.String(), err)
 	}
 	// Neither a stale activation nor a new pending declaration resumes delivery.

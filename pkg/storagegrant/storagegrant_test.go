@@ -20,6 +20,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"google.golang.org/api/option"
 
+	"github.com/onebox-faas/faas/pkg/agentartifacts"
+	"github.com/onebox-faas/faas/pkg/agentcontext"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
+	"github.com/onebox-faas/faas/pkg/crashcrypt"
+	"github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storagegrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/volbackup"
@@ -41,6 +46,8 @@ func TestResolve(t *testing.T) {
 	unknown := storagegrant.Subject{Class: storagegrant.ClassUnknown}
 	volume := storagegrant.Subject{Class: storagegrant.ClassSandboxVolume, ID: acct}
 	volumeInput := storagegrant.Subject{Class: storagegrant.ClassSandboxVolumeInput, ID: acct}
+	archive := storagegrant.Subject{Class: storagegrant.ClassSandboxArchive, ID: acct}
+	runInput := storagegrant.Subject{Class: storagegrant.ClassAgentRunInput, ID: acct}
 	sum := strings.Repeat("ab", 32)
 	for key, want := range map[string]storagegrant.Subject{
 		// Every key builder in storagekey resolves.
@@ -89,6 +96,41 @@ func TestResolve(t *testing.T) {
 		"sandbox-volumes/" + acct + "/" + other + "/" + job:                  unknown,
 		"sandbox-volume-uploads/" + acct:                                     unknown,
 		"sandbox-volume-uploads/" + acct + "/" + job + "/x":                  unknown,
+		// Agent files, from their own key builders.
+		agentartifacts.Key(acct, job):                                         archive,
+		agents.BrowserRecordingSegmentKey(acct, other, 7):                     sandbox,
+		agents.BrowserProfileSaveKey(acct, other, job):                        {Class: storagegrant.ClassBrowserProfile, ID: acct, Object: other},
+		agentrunproto.InputImageKey(acct, sum):                                runInput,
+		agentrunproto.WorkspaceImageKey(acct, job):                            runInput,
+		agentrunproto.RewindImageKey(acct, job, 0):                            runInput,
+		agentcontext.ImageStorageKey(acct, "src", sum):                        {Class: storagegrant.ClassAgentContextImage, ID: acct},
+		agentcontext.ArchiveKey(acct, "acme/shop", "c0ffee"):                  {Class: storagegrant.ClassAgentContextArchive, ID: acct},
+		agents.SandboxSnapshotKey(acct, other):                                archive,
+		agents.SandboxSnapshotReservationKey(acct, other, job):                archive,
+		agents.BrowserProfileSaveKey(acct, other, job) + crashcrypt.Suffix:    {Class: storagegrant.ClassBrowserProfile, ID: acct, Object: other},
+		agents.BrowserRecordingSegmentKey(acct, other, 7) + crashcrypt.Suffix: sandbox,
+		agents.SandboxSnapshotKey(acct, other) + crashcrypt.Suffix:            unknown,
+		"agents/workspaces/" + acct + "/x/" + job + ".tar.gz":                 unknown,
+		"agents/workspaces/" + acct + "/" + job:                               unknown,
+		"agents/workspaces/" + acct:                                           unknown,
+		"agents/workspaces/x/" + job:                                          unknown,
+		"agents/workspaces/" + acct + "/" + job + "/x":                        unknown,
+		"agents/browser-profiles/" + acct + "/" + other + "/x.tar.gz":         unknown,
+		"agents/browser-profiles/" + acct + "/" + other:                       unknown,
+		"agents/browser-recordings/" + acct + "/" + other + "/7.seg":          unknown,
+		"agents/inputs/rewinds/" + acct + "/" + job + "/01.img":               unknown,
+		"agents/inputs/images/" + acct + "/" + job + ".img":                   unknown,
+		"agents/inputs/refs/" + acct + "/1/" + sum + ".json":                  unknown,
+		"agents/inputs": unknown,
+		"agents/x":      unknown,
+		agentrunproto.CheckpointKey(acct, job, 1, 1):                   unknown,
+		"agents/outputs/" + acct + "/" + job + "/" + sum:               unknown,
+		"agents/conversation-files/" + acct + "/" + job:                unknown,
+		"agent-artifacts/" + acct:                                      unknown,
+		"agent-artifacts/" + acct + "/x":                               unknown,
+		"agent-contexts/" + acct + "/archives/x.tar.gz":                unknown,
+		"agent-contexts/" + acct + "/images/src/x.ext4":                unknown,
+		"agent-contexts/" + acct + "/images/src/deps/" + sum + ".ext4": unknown,
 		// Sidecars belong to what they describe.
 		"sigs/" + storagekey.AppLayer("shop", dep) + ".sig":          deployment,
 		"sigs/" + storagekey.BaseForArch("node22", "amd64") + ".sig": platform,

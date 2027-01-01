@@ -125,7 +125,11 @@ class BenchmarkTest(unittest.TestCase):
 
         gone = subprocess.Popen(["true"])
         gone.wait()
-        for pid, alive in ((os.getpid(), True), (gone.pid, False)):
+        kept = subprocess.Popen(["sleep", "86400"])
+        self.addCleanup(kept.wait)
+        self.addCleanup(kept.kill)
+        # This test's own process stands for one that got the number later.
+        for pid, alive in ((kept.pid, True), (gone.pid, False), (os.getpid(), False)):
             with tempfile.TemporaryDirectory() as d:
                 r = bench(f := Shell())
                 r.resume(f, 1)
@@ -171,7 +175,7 @@ class BenchmarkTest(unittest.TestCase):
     def command(self, *args, fake=None):
         """main() with one fake service in place of gregale."""
         fake = fake or Fake("gregale")
-        adapter = mock.Mock(return_value=fake, package="pip", key="GREGALE_API_KEY")
+        adapter = mock.Mock(return_value=fake, package="pip", key="GREGALE_API_KEY", settings=())
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(providers.PROVIDERS, {"gregale": adapter}), mock.patch.dict(os.environ, {"GREGALE_API_KEY": "k"}), \
                 mock.patch.object(benchmark.metadata, "version", return_value="1.0"), \
@@ -205,6 +209,47 @@ class BenchmarkTest(unittest.TestCase):
     def test_missing_setup_is_named(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(providers.missing(providers.E2B), "set E2B_API_KEY")
+            self.assertEqual(providers.missing(providers.Vercel), "set VERCEL_TOKEN and VERCEL_TEAM_ID and VERCEL_PROJECT_ID")
+
+    def vercel(self, *states):
+        """The Vercel adapter on a fake SDK whose session goes through states."""
+        states = list(states)
+        session = mock.Mock(status=states.pop(0) if states else "stopped")
+        session.refresh.side_effect = lambda: setattr(session, "status", states.pop(0))
+        box = mock.Mock(current_session=session)
+        box.stop.return_value = box
+        adapter = providers.Vercel.__new__(providers.Vercel)
+        adapter.sdk, adapter.resources = mock.Mock(), None
+        adapter.sdk.create_sandbox.return_value = box
+        return adapter, box
+
+    def test_vercel_keeps_files_only_for_resume(self):
+        adapter, _ = self.vercel()
+        adapter.create()
+        self.assertEqual(adapter.sdk.create_sandbox.call_args.kwargs["persistent"], False)
+        adapter.create(persistent=True)
+        kwargs = adapter.sdk.create_sandbox.call_args.kwargs
+        self.assertTrue(kwargs["persistent"])
+        self.assertEqual(kwargs["snapshot_expiration"].days, 1)
+
+    def test_vercel_pause_waits_until_the_files_are_saved(self):
+        adapter, box = self.vercel("stopping", "snapshotting", "stopped")
+        with mock.patch.object(providers.time, "sleep"):
+            self.assertIs(adapter.pause(box), box)
+        self.assertEqual(box.current_session.refresh.call_count, 2)
+        adapter, box = self.vercel("stopping", "failed")
+        with mock.patch.object(providers.time, "sleep"), self.assertRaisesRegex(RuntimeError, "failed"):
+            adapter.pause(box)
+
+    def test_a_call_without_an_answer_ends(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        adapter, box = self.vercel()
+        adapter.sdk.create_sandbox.side_effect = lambda **_: release.wait(30)
+        with mock.patch.object(providers, "CREATE_TIMEOUT_SEC", 0.05), self.assertRaises(TimeoutError):
+            adapter.create()
+        with self.assertRaisesRegex(ValueError, "refused"):
+            providers.within(5, mock.Mock(side_effect=ValueError("refused")))
 
 
 if __name__ == "__main__":

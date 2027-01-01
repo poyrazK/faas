@@ -14,7 +14,7 @@ import (
 
 // PlatformTenantAgentRuns are a tenant's charged runs of one offer revision
 // that no finalized statement bills (ADR-20261222164500 §4). PriceMillicents
-// is 0 for usage-priced runs, whose amounts differ. WindowStart and
+// is 0 for runs charged for what they used, whose amounts differ. WindowStart and
 // WindowEnd are the UTC minutes around the runs' finish times.
 type PlatformTenantAgentRuns struct {
 	AgentID         string
@@ -31,8 +31,8 @@ type PlatformTenantAgentRuns struct {
 func (l PlatformTenantStatementLine) AgentLine() bool { return l.AgentID != "" }
 
 // splitPlatformTenantAgentStatement checks a revision's agent lines, each
-// units × price of one offer revision, or the total of its usage-priced runs
-// at price 0, and returns the revision without
+// units × price of one offer revision, or at price 0 the total of its runs
+// charged for what they used, and returns the revision without
 // them for the other rules, and whether it had any.
 func splitPlatformTenantAgentStatement(in PlatformTenantStatementInput) (PlatformTenantStatementInput, bool, error) {
 	rest := in

@@ -131,6 +131,53 @@ func TestSandboxPrivateSharedAccessAdmission(t *testing.T) {
 	}
 }
 
+// adr: 20261225075804 amendment 2 — with every switch on, an account still
+// needs its flag, decided for the request so an organization's rule counts.
+// Connectors have only their own switch, and other creates are unaffected.
+func TestSandboxPrivateNetworkingNeedsTheAccountsFlag(t *testing.T) {
+	key := &state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: []string{api.ScopeAppsRead, api.ScopeDeployWrite}}
+	for name, tc := range map[string]struct {
+		body   string
+		needed bool
+	}{
+		"apps":             {`{"preset":"codex","private":{"apps":[{"app":"billing"}]}}`, true},
+		"callers":          {`{"preset":"codex","private":{"callers":[{"app":"billing"}]}}`, true},
+		"group":            {`{"preset":"codex","private":{"group":"eval-7","name":"db"}}`, true},
+		"with a connector": {`{"preset":"codex","private":{"apps":[{"app":"billing"}],"connectors":[{"connector":"office","services":["db"]}]}}`, true},
+		"only a connector": {`{"preset":"codex","private":{"connectors":[{"connector":"office","services":["db"]}]}}`, false},
+		"no private":       {`{"preset":"codex"}`, false},
+		"empty":            {`{"preset":"codex","private":{}}`, false},
+	} {
+		for _, on := range []bool{false, true} {
+			f := newFixture(t)
+			f.h.PrivateApps, f.h.PrivateCallers, f.h.PrivateGroups, f.h.Connectors = true, true, true, true
+			asked := false
+			f.h.CapabilityOn = func(r *http.Request, _ state.Account, capability string) bool {
+				if capability != "sandbox-private-networking" {
+					return true
+				}
+				asked = true
+				if r == nil {
+					t.Errorf("%s: the flag was decided without the request, which names the organization", name)
+				}
+				return on
+			}
+			status, problem, _ := f.createAs(key, tc.body)
+			if asked != tc.needed {
+				t.Errorf("%s: asked for the flag = %t, want %t", name, asked, tc.needed)
+			}
+			if tc.needed && !on {
+				if status != http.StatusUnprocessableEntity || problem.Code != api.CodeSandboxPrivateDisabled ||
+					!strings.Contains(problem.Detail, "this account") || len(f.store.sessions) != 0 {
+					t.Errorf("%s, flag off = %d %+v, %d sessions", name, status, problem, len(f.store.sessions))
+				}
+			} else if status != http.StatusCreated {
+				t.Errorf("%s, flag on = %t: %d %+v", name, on, status, problem)
+			}
+		}
+	}
+}
+
 func TestSandboxPrivateStoreRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		err    error

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -50,5 +51,24 @@ func TestPostgresAdmitsAgentRunCallsWithoutABinding(t *testing.T) {
 	}
 	if len(ledger.reserves) != 1 || len(ledger.settled) != 1 {
 		t.Fatalf("run spend reserves=%v settled=%v, want one call held and settled", ledger.reserves, ledger.settled)
+	}
+}
+
+// adr: 20261027090017 — a connection's session ends with its lease, so every
+// Postgres grant says when the lease ends. Without it the session's context
+// was already over and no call reached the customer's MCP server.
+func TestPostgresAdmissionSaysWhenItsLeaseEnds(t *testing.T) {
+	f := newAIPreviewFixture(t, okChatCompletion, state.OutboundAIPolicy{})
+	backend, err := NewPostgresBackend(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now()
+	d, err := backend.Admit(context.Background(), f.spec())
+	if err != nil || !d.Granted || d.RequestTimeout <= 0 {
+		t.Fatalf("admit = %+v, %v", d, err)
+	}
+	if d.LeaseDeadline.Before(before.Add(d.RequestTimeout)) || d.LeaseDeadline.After(time.Now().Add(d.RequestTimeout)) {
+		t.Fatalf("lease deadline = %v, want %v after the admission started", d.LeaseDeadline, d.RequestTimeout)
 	}
 }
