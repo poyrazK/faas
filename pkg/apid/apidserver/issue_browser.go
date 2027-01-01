@@ -140,7 +140,7 @@ func validateIssueBrowserKey(in *api.CreateIssueBrowserKeyRequest) *api.Problem 
 		return api.ErrValidation(fmt.Sprintf("a browser key needs 1 to %d allowed_origins", api.IssueBrowserOriginsMax))
 	}
 	for i, raw := range in.AllowedOrigins {
-		origin, err := normalizeOrigin(raw)
+		origin, err := api.NormalizeWebOrigin(raw)
 		if err != nil {
 			return api.ErrValidation(err.Error())
 		}

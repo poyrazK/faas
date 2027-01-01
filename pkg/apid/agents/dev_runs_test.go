@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -196,5 +198,38 @@ func TestUploadDevSource(t *testing.T) {
 	f = &fakeDevStore{reserve: []error{full, full}}
 	if w := upload(f, files, digest); w.Code < 400 || !strings.Contains(w.Body.String(), "AgentDevSourceBytesPerAccount") {
 		t.Fatalf("still at the limit: %d %s", w.Code, w.Body)
+	}
+}
+
+// adr: 20261224211500 amendment 3 — uploaded files with the same bytes as a
+// commit's archive share its image, which runs on the commit still need.
+func TestRemovingAnUploadKeepsACommitsArchive(t *testing.T) {
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, ctx := &agents.Handler{Files: files}, context.Background()
+	for _, commit := range []bool{false, true} {
+		body := fmt.Sprintf("archive of a commit: %v", commit)
+		sum := sha256.Sum256([]byte(body))
+		source := agentstore.RunSource{SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(body))}
+		if err := h.StoreInputArchive(ctx, "acct", source, strings.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err := files.Put(ctx, agentrunproto.CommitMarkKey("acct", source.SHA256), strings.NewReader("1")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := h.RemoveInputArchive(ctx, "acct", source.SHA256); err != nil {
+			t.Fatal(err)
+		}
+		object, err := files.Get(ctx, agentrunproto.InputImageKey("acct", source.SHA256))
+		if err == nil {
+			_ = object.Close()
+		}
+		if commit != (err == nil) || err != nil && !storage.IsNotFound(err) {
+			t.Errorf("commit %v: after the removal %v", commit, err)
+		}
 	}
 }

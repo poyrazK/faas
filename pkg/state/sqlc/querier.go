@@ -2733,7 +2733,9 @@ type Querier interface {
 	ExecutionClaimNextForClass(ctx context.Context, db DBTX, arg ExecutionClaimNextForClassParams) (Execution, error)
 	ExecutionCountActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	ExecutionCountExtendedActive(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
-	// ADR-20261224120000 amendment 1: the Runs an account admitted after since.
+	// ADR-20261224120000 amendments 1 and 2: the Runs an account admitted after
+	// since, without the first unstarted_allowance of those that ended before
+	// their code started.
 	ExecutionCountSince(ctx context.Context, db DBTX, arg ExecutionCountSinceParams) (int64, error)
 	ExecutionEnvironmentAdmission(ctx context.Context, db DBTX, arg ExecutionEnvironmentAdmissionParams) (ExecutionEnvironment, error)
 	ExecutionEnvironmentAppendDiagnostic(ctx context.Context, db DBTX, arg ExecutionEnvironmentAppendDiagnosticParams) (int64, error)
@@ -3521,9 +3523,10 @@ type Querier interface {
 	// one of the same trigger since trigger_since. Of a message being sent it is
 	// not yet known whether it arrives, so it counts. message_id is left out.
 	// failed_recent is one of the same trigger that failed since failed_since,
-	// unless its app has a newer key.
+	// unless its app has a newer key. One that failed before its app was known
+	// (no_key) waits for a newer key of any of the account's apps.
 	GetCustomerOutreachBlocks(ctx context.Context, db DBTX, arg GetCustomerOutreachBlocksParams) (GetCustomerOutreachBlocksRow, error)
-	GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (CustomerOutreachMessage, error)
+	GetCustomerOutreachMessage(ctx context.Context, db DBTX, arg GetCustomerOutreachMessageParams) (GetCustomerOutreachMessageRow, error)
 	// Holds the trigger's mode until commit, so turning it off waits for the
 	// message being created or claimed and then sees it.
 	GetCustomerOutreachModeForShare(ctx context.Context, db DBTX, arg GetCustomerOutreachModeForShareParams) (string, error)
@@ -5521,7 +5524,7 @@ type Querier interface {
 	// Never the key itself.
 	ListCustomerOutreachKeys(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListCustomerOutreachKeysRow, error)
 	// Newest first, of one tenant or status when given, after the cursor.
-	ListCustomerOutreachMessages(ctx context.Context, db DBTX, arg ListCustomerOutreachMessagesParams) ([]CustomerOutreachMessage, error)
+	ListCustomerOutreachMessages(ctx context.Context, db DBTX, arg ListCustomerOutreachMessagesParams) ([]ListCustomerOutreachMessagesRow, error)
 	ListCustomerOutreachOptOuts(ctx context.Context, db DBTX, arg ListCustomerOutreachOptOutsParams) ([]ListCustomerOutreachOptOutsRow, error)
 	// Customer outreach emails (ADR-20261224150000). Locks are always taken in
 	// the order tenant, trigger setting, messages by ID, so the hourly pass, the
@@ -10478,6 +10481,11 @@ type Querier interface {
 	RescheduleProjectBackupScheduleFirstRunOverdueWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleFirstRunOverdueWebhookParams) error
 	RescheduleProjectBackupScheduleFirstRunWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleFirstRunWebhookParams) error
 	RescheduleProjectBackupScheduleRecoveryWebhook(ctx context.Context, db DBTX, arg RescheduleProjectBackupScheduleRecoveryWebhookParams) error
+	// Unfinished records the broker should have handed over again by
+	// overdue_before and has not (ADR-20261231200000): they go on from storage.
+	// One it hands over later is settled without running again. A record of a work
+	// policy may wait for its lane, so it is left alone.
+	RescueOverdueTriggerRecords(ctx context.Context, db DBTX, arg RescueOverdueTriggerRecordsParams) (int64, error)
 	ReserveAccountCreditConsumption(ctx context.Context, db DBTX, arg ReserveAccountCreditConsumptionParams) (pgtype.UUID, error)
 	// Cost-control review 2026-11-19 (N9): adds millicents only while the total
 	// stays within limit, in one statement, so two concurrent requests cannot

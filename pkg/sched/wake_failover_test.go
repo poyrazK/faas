@@ -235,6 +235,7 @@ func TestWakeFailover_ReplacesOnlyNodeRefusals(t *testing.T) {
 			wantNodeIdx: 1, wantCalls: 2, wantReason: wire.WakeFailoverReasonBaseGeneration},
 		{name: "scan sidecar names another generation", refusal: refusal(api.CodeScanCritical, api.ScanCriticalTitleGenerationMismatch), wantNodeIdx: 1, wantCalls: 2, wantReason: wire.WakeFailoverReasonBaseGeneration},
 		{name: "scan sidecar missing on the node", refusal: refusal(api.CodeScanCritical, api.ScanCriticalTitleSidecarMissing), wantNodeIdx: 1, wantCalls: 2, wantReason: wire.WakeFailoverReasonScanSidecarMissing},
+		{name: "no volume disk on the node", refusal: sched.NewVMMWakeNotStarted(api.NewProblem(503, "internal", api.NodeVolumeDiskFullTitle, "full")), wantNodeIdx: 1, wantCalls: 2, wantReason: wire.WakeFailoverReasonVolumeDisk},
 		{name: "fixable critical finding refuses everywhere", refusal: refusal(api.CodeScanCritical, "Fixable CRITICAL vulnerability in base ext4"), wantNodeIdx: -1, wantCalls: 1},
 		{name: "customer startup crash ran customer code", refusal: api.NewProblem(422, api.CodeAppStartupCrash, "App crashed during startup", "exit 1"), wantNodeIdx: -1, wantCalls: 1},
 		{name: "customer readiness timeout", refusal: api.NewProblem(422, api.CodeAppStartupTimeout, "App did not become ready", "30 s"), wantNodeIdx: -1, wantCalls: 1},

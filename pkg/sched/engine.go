@@ -549,6 +549,9 @@ type Engine struct {
 	// jobVolumes holds the volumes of job runs; nil: none.
 	jobVolumes    JobVolumeStore
 	jobVolumePins jobVolumePins
+	// jobVolumeFullNodes is the node that refused a run's last boot for volume
+	// disk.
+	jobVolumeFullNodes jobVolumePins
 	// deploymentVolumePins is the node a deployment's volumes are copied to
 	// after the nodes that had them were full.
 	deploymentVolumePins jobVolumePins
@@ -5536,7 +5539,7 @@ type placementSnapshot struct {
 // room is chosen and the refusal is only counted.
 func (s placementSnapshot) choose(r Request) (Placement, error) {
 	p, err := s.chooseOnce(r)
-	if err == nil || !refusedForCPU(err) {
+	if err == nil || !refusedForCPU(err) || r.captureNodeID != "" {
 		return p, err
 	}
 	r.ignoreCPUBudgets = true
@@ -5632,6 +5635,9 @@ func (e *Engine) loadPlacementSnapshotFresh(ctx context.Context, r Request) (pla
 	// ADR-20261029085904: a node this scheduler's boots keep failing on is
 	// placed like a degraded one.
 	nodes = e.markUnprovenNodes(nodes)
+	if r.captureNodeID != "" {
+		nodes = e.healthyCaptureNode(ctx, nodes, r.captureNodeID)
+	}
 	if isServiceReplicaPlacementSpread(ctx) {
 		capacity, err := e.store.ServiceCapacityPlacement(ctx)
 		if err != nil {

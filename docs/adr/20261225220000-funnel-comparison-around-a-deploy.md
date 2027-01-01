@@ -1,6 +1,6 @@
 # ADR-20261225220000 · Compare a saved funnel around an ordinary deploy
 
-- **Status:** accepted (owner 2026-12-25), dark behind `funnel_deployment_comparison`
+- **Status:** accepted (owner 2026-12-25), on for every account since 2026-12-31 (switch `funnel_deployment_comparison`)
 - **Date:** 2026-12-25
 - **Extends:** ADR-20261122190000 (saved insights), ADR-20261210122852 (analytics beta)
 
@@ -52,6 +52,34 @@ The switch is off by default and must stay off until every apid runs a release w
 this change: an older apid cannot list a review that has no `release_id`. For the
 same reason, do not roll apid back past it after a deploy comparison was saved.
 
-## Later
+## Amendment 1 (2026-12-31): the release monitor checks ordinary deploys
 
-The funnel release monitor also watching ordinary deploys.
+The production funnel release monitor only checked project releases, so it was
+silent for almost every project. It now takes the oldest unchecked release or
+deploy, by when it took all traffic, and runs the same comparison a person
+would. There is no new setting, route or table.
+
+1. **Its own switch.** The monitor checks deploys while the platform flag
+   `funnel_deployment_monitor` is on for the project's organization, account and
+   plan (default off), on top of `funnel_deployment_comparison`. An older meterd
+   crashes on a queued deploy alert, so turn it on only after the release that
+   added it has settled and a rollback past it is no longer expected.
+2. **Only recent deploys.** A deploy is checked until 24 hours after its
+   comparison becomes ready. Turning the switch on, or a long meterd outage,
+   does not send alerts about old deploys.
+3. **One drop gets one alert.** All apps in a project share its events, so a
+   drop shows around each deploy near it. A deploy does not alert when the same
+   monitor settings already alerted about a change that took over within the
+   time this deploy's comparison observed, and that change was itself still
+   being observed when this deploy took over. An alert that reached nobody does
+   not count. The message counts the overlapping deploys. A release always
+   alerts, as before.
+4. **Only an alert saves a deploy's review.** The review list shows the newest
+   50, and projects deploy often; a row for every quiet deploy would push saved
+   comparisons out. Anyone can still compare any recent deploy by hand. A
+   release's review is always saved, as before.
+5. **A deploy's check is stored under its change ID** in
+   `funnel_release_monitor_checks.activation_id`. Both IDs are random UUIDs.
+
+Before rolling meterd back past this change, turn the switch off and let queued
+alerts go out.
