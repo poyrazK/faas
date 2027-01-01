@@ -77,11 +77,15 @@ func TestAgentRunStartOptions(t *testing.T) {
 			t.Errorf("%v was accepted", args)
 		}
 	}
-	for _, args := range [][]string{{"a", "--test", "x"}, {"a", "--fanout", "2", "--fanout-budget", "0"}, {"a", "--checkout", "x"}, {"a", "--input", "[1]"}} {
+	for _, args := range [][]string{{"a", "--test", "x"}, {"a", "--retry", "fresh"}, {"a", "--fanout", "2", "--fanout-budget", "0"}, {"a", "--checkout", "x"}, {"a", "--input", "[1]"}} {
 		o, ok := parseAgentRunStart(args)
 		if _, err := o.request(); !ok || err == nil {
 			t.Errorf("%v: %v %v", args, ok, err)
 		}
+	}
+	retry, _ := parseAgentRunStart([]string{"a", "--fanout", "2", "--pick", "escalate", "--retry", "fresh"})
+	if req, err := retry.request(); err != nil || !reflect.DeepEqual(req.Fanout, &api.AgentFanout{Extend: true, Count: 2, Pick: "escalate", Retry: "fresh"}) {
+		t.Errorf("--retry fresh: %+v %v", req.Fanout, err)
 	}
 	o, _ := parseAgentRunStart([]string{"a", "--fanout", "1"})
 	if req, err := o.request(); err != nil || req.Fanout == nil || !reflect.DeepEqual(*req.Fanout, api.AgentFanout{Count: 1}) {

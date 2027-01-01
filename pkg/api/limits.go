@@ -13762,6 +13762,9 @@ var (
 	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
 	AgentFanoutTestMaxBytes              = 4 << 10
 	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+	// AgentFanoutFeedbackFileMaxBytes caps each file a later candidate of an
+	// escalation gets about an earlier one (amendment 5).
+	AgentFanoutFeedbackFileMaxBytes = 32 << 10
 	// AgentFanoutLoserWorkspaceHours is how long the files of candidates that
 	// did not win are kept, so that a person can choose another winner and
 	// continue from it (amendment 3). They count toward no plan limit.

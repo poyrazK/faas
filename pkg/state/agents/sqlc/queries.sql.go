@@ -28583,7 +28583,8 @@ func (q *Queries) ListAgentRunEvents(ctx context.Context, db DBTX, arg ListAgent
 
 const listAgentRunFanoutMembers = `-- name: ListAgentRunFanoutMembers :many
 SELECT m.run_id::text AS run_id, m.role, m.ordinal, coalesce(m.verdict, '')::text AS verdict, coalesce(m.reason, '')::text AS reason,
-  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, r.exit_code, r.running_at, r.finished_at,
+  coalesce(v.harness_preset, '')::text AS harness_preset, r.state, r.outcome_code, coalesce(r.outcome_message, '')::text AS outcome_message,
+  r.exit_code, r.running_at, r.finished_at,
   (CASE WHEN $1::boolean AND m.role <> 'test' AND m.verdict IS NULL THEN o.result END)::jsonb AS result,
   coalesce(s.spent_millicents, 0)::bigint AS spent_millicents, coalesce(r.ai_budget_millicents, 0)::bigint AS budget_millicents,
   -- Lapsed ones too: the call of a gateway that died settles later.
@@ -28611,6 +28612,7 @@ type ListAgentRunFanoutMembersRow struct {
 	HarnessPreset    string
 	State            string
 	OutcomeCode      pgtype.Text
+	OutcomeMessage   string
 	ExitCode         pgtype.Int4
 	RunningAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
@@ -28642,6 +28644,7 @@ func (q *Queries) ListAgentRunFanoutMembers(ctx context.Context, db DBTX, arg Li
 			&i.HarnessPreset,
 			&i.State,
 			&i.OutcomeCode,
+			&i.OutcomeMessage,
 			&i.ExitCode,
 			&i.RunningAt,
 			&i.FinishedAt,
