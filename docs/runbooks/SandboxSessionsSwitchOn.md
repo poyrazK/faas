@@ -804,6 +804,46 @@ A restart of faas-bridged or apid drops every open connection; connectors
 reconnect within seconds. To turn it off, set the variable to false and
 converge: new sessions cannot name connectors, and running ones lose them.
 
+## 16. Private networking
+
+ADR-20261223130000, ADR-20261225075804. Before turning it on:
+
+- Every node's vmmd, schedd, agentd and gatewayd-internal run a release that
+  carries it, and the agent base image of that release is staged: an older
+  guest refuses to start private access and the session fails with
+  `sandbox_private_unavailable`.
+- apid runs a release with the account flag `sandbox_private_networking`: an
+  older apid opens private networking to every account as soon as a switch is
+  on.
+- For `faas_sandbox_private_callers` only: every compute node has private TCP
+  service addresses on, `gatewayd_service_tcp_dns: true` included
+  ([private-service-tcp](../ops/private-service-tcp.md)). Without it a create
+  with `private.callers` succeeds, but the app cannot resolve
+  `<session id>.sandbox.internal`. App instances that started before then must
+  restart to resolve it.
+
+The flag is off for every account by default. Release it to the owner account
+first:
+
+```sh
+gregalectl flags allow --key sandbox_private_networking \
+  --account-id <owner-account-id> --reason "private networking trial" --yes
+```
+
+Then set `faas_sandbox_private_apps`, `faas_sandbox_private_groups`,
+`faas_sandbox_private_callers`, `faas_sandbox_private_org_apps` and
+`faas_sandbox_private_tenants` to true in
+`group_vars/control_plane/sandbox_sessions.yml` and converge the control plane.
+Leave `faas_sandbox_private_callers` false until private TCP is on.
+
+Verify: create a session with `private.group` from an account without the
+flag; it answers 422 `sandbox_private_disabled`, "not on for this account".
+Then run the private steps of `TestSandboxes` on the owner account, and widen
+the rule after they pass.
+
+Taking the flag or a switch away refuses new sessions only. Sessions that
+already have private access keep it until they end.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -832,7 +872,8 @@ to refuse new placements.
   sandbox_code_interpreter --account-id <owner-account-id> --reason
   "code interpreter trial" --yes`, run the `TestSandboxes` journey there
   (`code_interpreter` logs the time to a ready session and to the first
-  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
+  result), and widen the rule after it passes. Ubuntu needs the account flag
+  `sandbox_ubuntu` in the same way; hosted repair does not. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,
@@ -1015,3 +1056,30 @@ Verify, on a session nobody else uses:
 Off: set `faas_sandbox_keep_awake: false` and converge. New commands are refused
 once the tokens already handed out expire. Running ones go on to their limits;
 pause or delete the session to stop one.
+
+## 16. MCP servers in sandboxes
+
+`faas_sandbox_mcp` in `group_vars/control_plane/sandbox_sessions.yml` renders
+`FAAS_SANDBOX_MCP` for apid and outboundd (ADR-20261231093237). A session created with `mcp`
+calls the listed tools of the account's own MCP servers at
+`http://127.0.0.1:2774/mcp`; the credentials stay in outboundd.
+
+Before turning it on: outboundd and every compute node's vmmd run a release
+that carries it, and the outbound relay is configured on those nodes. Then set
+`vmmd_sandbox_mcp: true` for the compute nodes and converge them: it opens the
+relay's host port to sessions started after vmmd restarts. Without it, or with
+an older vmmd, a session's connections are closed. The guest image needs no
+change.
+
+Verify, on an account with an outbound integration for a test MCP server:
+
+1. Create a session with `"mcp": {"servers": [{"name": "test", "integration":
+   ID, "path": "/mcp", "tools": ["one-tool"]}]}`. The answer shows `mcp.url`.
+2. In it, POST `tools/list` to that address: it lists `test__one-tool` alone.
+3. A session created without `mcp` gets 403 there, and any other path of the
+   address answers 404 in both.
+4. `outbound_capability_calls_total{source="connection"}` counts the calls.
+
+Off: set `faas_sandbox_mcp: false` and converge, then `vmmd_sandbox_mcp: false`. New sessions cannot name
+servers, and running ones get 404 at once. To cut off one session, revoke the
+API key that created it or delete it.

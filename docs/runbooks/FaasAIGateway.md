@@ -27,11 +27,34 @@ daemons applied the current version.
    for a week.
 3. **All entitled accounts.** `gregalectl flags default --key ai_gateway
    --value true` (or a `rollout` first). Free accounts stay closed by plan
-   (`402` from apid, `403` from outboundd).
+   (`402` from apid, `403` from outboundd), except for one agent once
+   `ai_gateway_free_agents` allows them.
 
 Until an operator writes the flag, it falls back to `ai_gateway_enabled` /
 `FAAS_AI_GATEWAY_ENABLED` and `ai_gateway_accounts` /
 `FAAS_AI_GATEWAY_ACCOUNTS` as each daemon read them at boot.
+
+### Agents on Free
+
+`ai_gateway_free_agents` gives a Free account one Claude integration on its
+own key, 1,000 calls a day and 2 at once
+([ADR-20261223163000](../adr/20261223163000-agents-on-any-site.md) slice 3).
+
+Every write below also needs `--reason <why> --yes`.
+
+1. `gregalectl flags enable --key ai_gateway_free_agents`, then `gregalectl
+   flags allow --key ai_gateway_free_agents --account-id <Free fixture>`.
+   `allow` alone does nothing: the flag ships disabled.
+2. Run the `free-plan-journeys` workflow. `TestWebAgentFreePlan` must pass in
+   its report, not skip.
+3. `gregalectl flags rollout --key ai_gateway_free_agents --percent 10 --plans
+   free`. Watch outboundd's memory and the settlement panel for a day. Before
+   going higher, repeat [Many open streams](#many-open-streams) on a quiet
+   Linux host.
+4. `--percent 100`.
+
+To undo: `gregalectl flags disable --key ai_gateway_free_agents`. Agents on Free then answer that they are unavailable; paid
+plans are not affected.
 
 ## Rollback
 
