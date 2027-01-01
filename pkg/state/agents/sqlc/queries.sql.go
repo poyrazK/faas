@@ -19092,20 +19092,23 @@ func (q *Queries) GetAgentRunClaim(ctx context.Context, db DBTX, runID string) (
 
 const getAgentRunContinuation = `-- name: GetAgentRunContinuation :one
 SELECT c.from_run_id::text AS from_run_id, c.account_id::text AS account_id, c.from_step, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.sha256, '')::text AS sha256,
-  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session
+  coalesce(w.size_bytes, 0)::bigint AS size_bytes, coalesce(w.has_session, false)::boolean AS has_session,
+  (f.state <> 'succeeded')::boolean AS from_unsuccessful
  FROM agent_run_continuations c
+ JOIN agent_runs f ON f.id=c.from_run_id
  LEFT JOIN agent_run_workspaces w ON w.run_id=c.from_run_id AND w.account_id=c.account_id AND w.status='kept'
  WHERE c.run_id=$1::text::uuid
 `
 
 type GetAgentRunContinuationRow struct {
-	FromRunID  string
-	AccountID  string
-	FromStep   pgtype.Int4
-	StorageKey string
-	Sha256     string
-	SizeBytes  int64
-	HasSession bool
+	FromRunID        string
+	AccountID        string
+	FromStep         pgtype.Int4
+	StorageKey       string
+	Sha256           string
+	SizeBytes        int64
+	HasSession       bool
+	FromUnsuccessful bool
 }
 
 // The run a claimed run continues and that run's workspace, whatever its
@@ -19121,6 +19124,7 @@ func (q *Queries) GetAgentRunContinuation(ctx context.Context, db DBTX, runID st
 		&i.Sha256,
 		&i.SizeBytes,
 		&i.HasSession,
+		&i.FromUnsuccessful,
 	)
 	return i, err
 }
