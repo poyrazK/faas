@@ -41375,6 +41375,76 @@ CREATE TABLE public.agent_context_semantic_search (
 
 
 --
+-- Name: agent_context_suggestion_fixes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suggestion_fixes (
+    suggestion_id uuid NOT NULL,
+    n integer NOT NULL,
+    proposal_id uuid NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    run_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    topics text[] DEFAULT '{}'::text[] NOT NULL,
+    evaluation_id uuid,
+    test_state text DEFAULT 'waiting'::text NOT NULL,
+    test_error text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_context_suggestion_fixes_n_check CHECK ((n >= 1)),
+    CONSTRAINT agent_context_suggestion_fixes_reason_check CHECK ((octet_length(reason) <= 1024)),
+    CONSTRAINT agent_context_suggestion_fixes_test_error_check CHECK ((octet_length(test_error) <= 64)),
+    CONSTRAINT agent_context_suggestion_fixes_test_state_check CHECK ((test_state = ANY (ARRAY['waiting'::text, 'started'::text, 'skipped'::text])))
+);
+
+
+--
+-- Name: TABLE agent_context_suggestion_fixes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suggestion_fixes IS 'ADR-20261218233807 amendment 15: the proposals a request led to, the runs and need topics each is about, and its test; apid only.';
+
+
+--
+-- Name: agent_context_suggestions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suggestions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    fixes_max integer NOT NULL,
+    test_samples integer NOT NULL,
+    failures integer NOT NULL,
+    questions integer NOT NULL,
+    evidence jsonb NOT NULL,
+    drafts jsonb DEFAULT '[]'::jsonb NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_suggestions_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_suggestions_drafts_check CHECK (((jsonb_typeof(drafts) = 'array'::text) AND (octet_length((drafts)::text) <= 131072))),
+    CONSTRAINT agent_context_suggestions_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_suggestions_evidence_check CHECK ((octet_length((evidence)::text) <= 262144)),
+    CONSTRAINT agent_context_suggestions_failures_check CHECK ((failures >= 0)),
+    CONSTRAINT agent_context_suggestions_fixes_max_check CHECK (((fixes_max >= 1) AND (fixes_max <= 5))),
+    CONSTRAINT agent_context_suggestions_model_check CHECK (((octet_length(model) >= 1) AND (octet_length(model) <= 256))),
+    CONSTRAINT agent_context_suggestions_questions_check CHECK ((questions >= 0)),
+    CONSTRAINT agent_context_suggestions_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'answered'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT agent_context_suggestions_test_samples_check CHECK (((test_samples >= 0) AND (test_samples <= 20)))
+);
+
+
+--
+-- Name: TABLE agent_context_suggestions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suggestions IS 'ADR-20261218233807 amendment 15: requests for suggested fixes. evidence holds outcome notes and questions until the request ends; apid writes, outboundd stores drafts.';
+
+
+--
 -- Name: agent_context_suite_trials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -89766,6 +89836,22 @@ ALTER TABLE ONLY public.agent_context_semantic_search
 
 
 --
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_pkey PRIMARY KEY (suggestion_id, n);
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_suite_trials agent_context_suite_trials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -110976,6 +111062,48 @@ CREATE INDEX agent_context_semantic_search_account_idx ON public.agent_context_s
 --
 
 CREATE INDEX agent_context_semantic_search_integration_idx ON public.agent_context_semantic_search USING btree (integration_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_evaluation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestion_fixes_evaluation_idx ON public.agent_context_suggestion_fixes USING btree (evaluation_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_proposal_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_suggestion_fixes_proposal_idx ON public.agent_context_suggestion_fixes USING btree (proposal_id);
+
+
+--
+-- Name: agent_context_suggestion_fixes_waiting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestion_fixes_waiting_idx ON public.agent_context_suggestion_fixes USING btree (suggestion_id) WHERE (test_state = 'waiting'::text);
+
+
+--
+-- Name: agent_context_suggestions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestions_account_idx ON public.agent_context_suggestions USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_context_suggestions_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suggestions_open_idx ON public.agent_context_suggestions USING btree (created_at) WHERE (state = ANY (ARRAY['pending'::text, 'answered'::text]));
+
+
+--
+-- Name: agent_context_suggestions_package_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_suggestions_package_open_idx ON public.agent_context_suggestions USING btree (package_id) WHERE (state = ANY (ARRAY['pending'::text, 'answered'::text]));
 
 
 --
@@ -138781,6 +138909,46 @@ ALTER TABLE ONLY public.agent_context_semantic_search
 
 ALTER TABLE ONLY public.agent_context_semantic_search
     ADD CONSTRAINT agent_context_semantic_search_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_evaluation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_evaluation_id_fkey FOREIGN KEY (evaluation_id) REFERENCES public.agent_context_evaluations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_proposal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_proposal_id_fkey FOREIGN KEY (proposal_id) REFERENCES public.agent_context_proposals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestion_fixes agent_context_suggestion_fixes_suggestion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestion_fixes
+    ADD CONSTRAINT agent_context_suggestion_fixes_suggestion_id_fkey FOREIGN KEY (suggestion_id) REFERENCES public.agent_context_suggestions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suggestions agent_context_suggestions_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suggestions
+    ADD CONSTRAINT agent_context_suggestions_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --
