@@ -310,6 +310,31 @@ gregale agent package proposals create shop --run task-42 --correction 'Never us
 gregale agent package proposals submit shop <proposal id>
 ```
 
+### Let a model suggest corrections
+
+```sh
+gregale agent package suggest shop --integration <integration-id> --model <model>
+```
+
+The model reads the package's files, the notes of failed runs of the live
+version and the questions nobody answered. It suggests up to three
+corrections. You see what it reads and the highest cost first, and it starts
+only when you say yes. The calls run on your own
+[AI integration](ai-gateway.md) and count in its spending and limits.
+
+Each suggestion is a proposal like one you write yourself, and it is tested on
+past calls when it changes a file that is sent with calls. Nothing goes live
+until you promote it.
+
+- Give failed runs a reason, or the model has nothing to learn from:
+  `gregale agent context outcome set ticket-142 failure --note 'used alert()'`.
+- The test needs captured calls. Turn on content capture for the integration
+  your agents call.
+- After you accept one suggestion, the others are based on an old version. Draft
+  one again with `gregale agent package proposals redraft shop <proposal id>`.
+
+### Send a proposal to your repository
+
 If the package follows a branch, `submit` puts the change into your
 repository's own files and opens a pull request to that branch. Review and
 merge it as any other; the merge stores the version. Asking again returns
