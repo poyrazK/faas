@@ -181,10 +181,10 @@ func (w *Worker) advance(ctx context.Context, t *state.PreviewTest) (time.Durati
 	if err != nil {
 		return 0, fmt.Errorf("read app owner: %w", err)
 	}
-	switch {
-	case t.State == api.PreviewTestQueued:
+	switch t.State {
+	case api.PreviewTestQueued:
 		return w.start(ctx, t, acct, app)
-	case t.State == api.PreviewTestRunning:
+	case api.PreviewTestRunning:
 		return w.poll(ctx, t, acct)
 	}
 	return w.comment(ctx, t, acct, app)

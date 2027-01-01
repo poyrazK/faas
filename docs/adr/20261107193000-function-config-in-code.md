@@ -72,3 +72,11 @@ Cloudflare let a function declare at least part of this next to its code.
 - **Discover every `functions/*` directory.** Would change how existing
   projects with a `functions/` folder deploy. Rejected; a config is the
   opt-in.
+
+## Amendment 1 (2027-01-01): a single function's config is named, not applied
+
+`gregale deploy` of one function (`--function`, or a lone handler file) never
+read its config and said nothing, so `concurrency` stayed 1 and `batched`
+grouped no requests. The deploy now warns and lists the settings it left out.
+It does not apply them: apps already deployed this way would change on their
+next deploy.

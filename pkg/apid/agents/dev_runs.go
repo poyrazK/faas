@@ -324,6 +324,13 @@ func validDigest(digest string) bool {
 
 func devSourceRemover(files storage.StorageBackend) agentstore.DevSourceRemover {
 	return func(ctx context.Context, accountID, digest string) error {
+		mark, err := files.Get(ctx, agentrunproto.CommitMarkKey(accountID, digest))
+		if err == nil {
+			return mark.Close() // also a commit's archive, which runs on it need
+		}
+		if !storage.IsNotFound(err) {
+			return fmt.Errorf("read whether a commit shares the archive: %w", err)
+		}
 		if err := files.Delete(ctx, agentrunproto.InputImageKey(accountID, digest)); err != nil && !storage.IsNotFound(err) {
 			return err
 		}
