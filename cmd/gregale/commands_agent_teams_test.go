@@ -23,7 +23,8 @@ func TestAgentTeamCommands(t *testing.T) {
 		case "GET /v1/apps/docs/agent-teams":
 			_ = json.NewEncoder(w).Encode(api.AgentTeamList{Items: []api.AgentTeam{{Name: "notes", Version: 3, Definition: api.AgentTeamDefinition{BudgetCents: 500,
 				Members: []api.AgentTeamMember{{Agent: "lead"}, {Agent: "writer"}}, Tasks: make([]api.AgentTeamTask, 2),
-				Triggers: []api.AgentTrigger{{Kind: api.AgentTriggerSchedule}, {Kind: api.AgentTriggerGitHub}}}}}})
+				Triggers: []api.AgentTrigger{{Kind: api.AgentTriggerSchedule}, {Kind: api.AgentTriggerGitHub}},
+				Deliver:  []api.AgentTeamDelivery{{Type: api.AgentDeliveryBucket}, {Type: api.AgentDeliveryEmail}}}}}})
 		case "POST /v1/apps/docs/agent-teams/notes/missions":
 			keys = append(keys, r.Header.Get("Idempotency-Key"))
 			raw, _ := io.ReadAll(r.Body)
@@ -33,7 +34,9 @@ func TestAgentTeamCommands(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(api.AgentMission{ID: runMission, Title: "v2", State: "open", BudgetCents: 250,
 				Team: &api.AgentMissionTeam{App: "docs", Name: "notes", Version: 3, ResultTask: 2, Inputs: body.Inputs,
-					Trigger: api.AgentTriggerGitHub, PullRequest: &api.AgentTeamPullRequest{Repository: "acme/app", Number: 7, Commit: "0123abc"}}})
+					Trigger: api.AgentTriggerGitHub, PullRequest: &api.AgentTeamPullRequest{Repository: "acme/app", Number: 7, Commit: "0123abc"},
+					Deliveries: []api.AgentRunDelivery{{Type: api.AgentDeliveryGitHubCheck, State: api.AgentDeliveryDelivered, URL: "https://github.com/acme/app/runs/1"},
+						{Type: api.AgentDeliveryEmail, State: api.AgentDeliverySkipped, Outcome: &api.AgentRunOutcome{Code: "no_agent_run", Message: "a person did it"}}}}})
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -53,9 +56,10 @@ func TestAgentTeamCommands(t *testing.T) {
 		code int
 		want []string
 	}{
-		{[]string{"list", "--app", "docs"}, 0, []string{"notes", "v3", "lead, writer", "schedule, github", "$5.00"}},
+		{[]string{"list", "--app", "docs"}, 0, []string{"notes", "v3", "lead, writer", "schedule, github", "DELIVERS", "bucket, email", "$5.00"}},
 		{[]string{"run", "notes", "--app", "docs", "--input", "@" + inputs, "--budget", "2.50", "--title", "v2"}, 0,
-			[]string{runMission, "Team notes v3 of docs, result from #2", "pull request acme/app#7 at 0123abc", `{"tag":"v2"}`, "mission watch " + runMission}},
+			[]string{runMission, "Team notes v3 of docs, result from #2", "pull request acme/app#7 at 0123abc", `{"tag":"v2"}`, "mission watch " + runMission,
+				"github_check: delivered https://github.com/acme/app/runs/1", "email: skipped (no_agent_run) a person did it"}},
 		{[]string{"run", "notes", "--app", "docs", "--budget", "0"}, 1, nil},
 		{[]string{"run", "--app", "docs"}, 1, nil},
 		{[]string{"list"}, 1, nil},
@@ -84,7 +88,7 @@ func TestValidateAgentTeams(t *testing.T) {
 	dir := t.TempDir()
 	for name, text := range map[string]string{
 		"gregale.yaml": "agents:\n  - {name: writer, prompt: agents/writer.md, harness: {preset: codex}}\n" +
-			"teams:\n  - name: notes\n    budget_usd: 5\n    triggers: [{schedule: \"0 6 * * 1\"}]\n    members: [{agent: writer}, {agent: editor, shared: true}]\n    tasks:\n" +
+			"teams:\n  - name: notes\n    budget_usd: 5\n    triggers: [{schedule: \"0 6 * * 1\"}]\n    deliver: [{type: email}]\n    members: [{agent: writer}, {agent: editor, shared: true}]\n    tasks:\n" +
 			"      - {key: write, agent: writer, brief: teams/write.md}\n" +
 			"      - {key: check, agent: editor, brief: teams/check.md, reviews: write, approve: {pointer: /ok, equals: true}}\n",
 		"agents/writer.md": "Write", "teams/write.md": "Write it", "teams/check.md": "Check it",
@@ -99,7 +103,7 @@ func TestValidateAgentTeams(t *testing.T) {
 	}
 	report, err := validateAgentSource(t.Context(), dir, api.PlanPro, "")
 	if err != nil || len(report.Teams) != 1 || report.Teams[0].Name != "notes" || report.Teams[0].Tasks != 2 || report.Teams[0].Result != "write" ||
-		strings.Join(report.Teams[0].Triggers, " ") != "schedule" ||
+		strings.Join(report.Teams[0].Triggers, " ") != "schedule" || strings.Join(report.Teams[0].Deliver, " ") != "email" ||
 		strings.Join(report.Teams[0].Members, " ") != "writer editor" {
 		t.Fatalf("report %+v, %v", report, err)
 	}

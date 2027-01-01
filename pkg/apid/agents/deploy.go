@@ -245,7 +245,7 @@ func referenceProblem(e *agentstore.ReferenceError) *api.Problem {
 	if e.Name == "" {
 		return unnamedIntegrationProblem(e)
 	}
-	detail := fmt.Sprintf("agents.%s: the account has no usable %s named %q", e.Agent, e.Kind, e.Name)
+	detail := fmt.Sprintf("%s.%s: the account has no usable %s named %q", manifestSection(e.Team), e.Agent, e.Kind, e.Name)
 	if e.Ambiguous {
 		detail = fmt.Sprintf("agents.%s: more than one %s is named %q; rename one", e.Agent, e.Kind, e.Name)
 	}

@@ -1,6 +1,6 @@
 # ADR-20261229103500 · Agent teams in gregale.yaml
 
-- **Status:** accepted; slices 1 to 3 built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
+- **Status:** accepted; slices 1 to 3 and team `deliver` built, off behind `agent_teams` (owner decisions D1–D4 below, 2026-12-29)
 - **Related:** [ADR-20261225073835](20261225073835-mission-tasks-for-any-agent.md)
   (mission tasks), [ADR-20261223120000](20261223120000-agents-as-code.md)
   (agents as code), [ADR-20261224190100](20261224190100-agent-run-results.md)
@@ -211,8 +211,8 @@ it admits agent runs today. New tables are left out of environment clones.
 
 ### As built in slices 1 and 2
 
-- `outside` and `deliver` are still unknown keys, so a file that
-  uses them is refused instead of half understood.
+- `outside` is still an unknown key, so a file that uses it is refused instead
+  of half understood.
 - A team with several last tasks needs `result`. When the one last task is a
   check, the team's result is the work it checks.
 - A task that plans can't be reviewed, because its tasks start before a check
@@ -277,6 +277,35 @@ it admits agent runs today. New tables are left out of environment clones.
 - The mission's actor is the app's account. What the trigger read stays
   untrusted, which `agent_mission_teams.untrusted` records.
 - A missed schedule of a team doesn't raise the alert that an agent's does.
+
+### As built: `deliver`
+
+- **The deliveries belong to the run that did the result task.** The mission's
+  finish inserts them in the same transaction, as choosing a winner does for a
+  fan-out, and the existing workers send them. There is no new table. That run
+  has already ended, so its state doesn't change.
+- That run is told what will be sent, and its repository changes are kept for
+  the pull request. They are also a file of the task, so a check can read them.
+- A comment belongs to the team and pull request, not to the agent that wrote
+  it. A later mission updates it, also when another member does the result task.
+- Comments, reviews, checks and pull requests need a `github: pull_request`
+  trigger in the file, and are skipped when the team starts another way.
+  Previews leave them out. They look up bucket names in the production app, as
+  agents do.
+- A mission lists every delivery. `skipped` is worked out when it is read:
+  `no_pull_request`, `no_agent_run` (a person or an invited agent did the result
+  task), `result_redacted` or `finished_early`.
+- Redacting the result before the team finishes stops every delivery, because
+  the run still has the original.
+- A run that goes on in a kept workspace lists only the files it changed. A
+  bucket therefore also gets the unchanged files of the runs it went on from.
+- **Limits:** taking a file off the result task doesn't take it out of the
+  deliveries, which read the run's files. A failed delivery is shown but raises no notice, which would need
+  a migration. A task's result has 10,000 bytes at most, so a review has too.
+  Work that is sent back starts from a new checkout unless the agent keeps its
+  workspace.
+- agentd and apid must be released together. An older agentd doesn't keep the
+  repository changes, so the pull request fails with `changes_unavailable`.
 
 ## Consequences
 

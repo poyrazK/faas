@@ -189,6 +189,9 @@ const (
 	AgentDeliveryOutcomeUnknown = "outcome_unknown"
 	AgentDeliverySuperseded     = "superseded"
 	AgentDeliveryCancelled      = "cancelled"
+	// AgentDeliverySkipped is a team's delivery that had nothing to send or
+	// nowhere to send it. No run has one.
+	AgentDeliverySkipped = "skipped"
 )
 
 // AgentRunDelivery reports one delivery of a run. URL is the destination
