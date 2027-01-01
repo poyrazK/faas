@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -110,6 +111,17 @@ func addUsage(total *state.OutboundAIUsageItem, item state.OutboundAIUsageItem) 
 	total.EvaluatedRequests += item.EvaluatedRequests
 	total.EvaluationScoreSum += item.EvaluationScoreSum
 	total.EvaluationErrors += item.EvaluationErrors
+	total.Estimates = append(total.Estimates, item.Estimates...)
+}
+
+// estimateRows lists a day's estimated calls by reason.
+func estimateRows(item state.OutboundAIUsageItem) []dashboard.AIEstimateRow {
+	var rows []dashboard.AIEstimateRow
+	for _, estimate := range api.SumOutboundAIEstimates(item.Estimates) {
+		rows = append(rows, dashboard.AIEstimateRow{Why: api.OutboundAIEstimateText(estimate.Reason), Requests: count(estimate.Requests),
+			Cost: money(estimate.CostMillicents)})
+	}
+	return rows
 }
 
 func flagTotal(item state.OutboundAIUsageItem) int64 {

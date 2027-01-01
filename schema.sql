@@ -72408,18 +72408,47 @@ CREATE TABLE public.outbound_ai_usage_daily (
     evaluation_score_sum bigint DEFAULT 0 NOT NULL,
     evaluation_errors bigint DEFAULT 0 NOT NULL,
     cost_fraction bigint DEFAULT 0 NOT NULL,
+    free_requests bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_usage_daily_audio_chk CHECK ((((input_audio_tokens >= 0) AND (input_audio_tokens <= input_tokens)) AND ((output_audio_tokens >= 0) AND (output_audio_tokens <= output_tokens)))),
     CONSTRAINT outbound_ai_usage_daily_cache_chk CHECK ((((cached_requests >= 0) AND (cached_requests <= requests)) AND (cache_saved_millicents >= 0))),
     CONSTRAINT outbound_ai_usage_daily_caller_chk CHECK (((caller = ANY (ARRAY['runs'::text, 'replay'::text, 'moderation'::text, 'evaluation'::text, 'semantic_cache'::text, 'sandbox_extract'::text, 'sandbox_desktop_run'::text])) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT outbound_ai_usage_daily_cost_chk CHECK ((cost_millicents >= 0)),
     CONSTRAINT outbound_ai_usage_daily_cost_fraction_check CHECK (((cost_fraction >= 0) AND (cost_fraction < 60000000))),
     CONSTRAINT outbound_ai_usage_daily_counts_chk CHECK (((requests >= 0) AND (error_requests >= 0) AND (usage_unknown_requests >= 0) AND ((error_requests + usage_unknown_requests) <= requests) AND (input_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (output_tokens >= 0))),
+    CONSTRAINT outbound_ai_usage_daily_free_chk CHECK (((free_requests >= 0) AND (free_requests <= requests))),
     CONSTRAINT outbound_ai_usage_daily_media_chk CHECK (((images >= 0) AND (audio_seconds >= 0) AND (characters >= 0))),
     CONSTRAINT outbound_ai_usage_daily_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
     CONSTRAINT outbound_ai_usage_daily_quality_chk CHECK (((truncated_requests >= 0) AND (refused_requests >= 0) AND (empty_requests >= 0) AND (invalid_json_requests >= 0) AND (tool_error_requests >= 0) AND (good_feedback >= 0) AND (bad_feedback >= 0) AND (evaluated_requests >= 0) AND ((evaluation_score_sum >= evaluated_requests) AND (evaluation_score_sum <= (5 * evaluated_requests))) AND (evaluation_errors >= 0))),
     CONSTRAINT outbound_ai_usage_daily_tools_chk CHECK (((web_searches >= 0) AND (file_searches >= 0) AND (code_session_gb >= 0))),
     CONSTRAINT outbound_ai_usage_daily_video_chk CHECK ((video_seconds >= 0))
 );
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_usage_estimates_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    caller text NOT NULL,
+    model text NOT NULL,
+    reason text NOT NULL,
+    requests bigint NOT NULL,
+    cost_millicents bigint NOT NULL,
+    CONSTRAINT outbound_ai_usage_estimates_daily_caller_check CHECK (((length(caller) >= 1) AND (length(caller) <= 64))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_usage_estimates_daily_model_check CHECK (((length(model) >= 1) AND (length(model) <= 128))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_reason_check CHECK ((reason = ANY (ARRAY['received_text'::text, 'run_time'::text, 'no_answer'::text, 'reserved_maximum'::text]))),
+    CONSTRAINT outbound_ai_usage_estimates_daily_requests_check CHECK ((requests >= 1))
+);
+
+
+--
+-- Name: TABLE outbound_ai_usage_estimates_daily; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_usage_estimates_daily IS 'ADR-20261231150000 amendment 3: the part of outbound_ai_usage_daily whose usage the provider did not report, by how it was estimated; outboundd only.';
 
 
 --
@@ -103320,6 +103349,14 @@ ALTER TABLE ONLY public.outbound_ai_usage_daily
 
 
 --
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_pkey PRIMARY KEY (integration_id, usage_date, caller, model, reason);
+
+
+--
 -- Name: outbound_ai_user_usage_daily outbound_ai_user_usage_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -122899,6 +122936,13 @@ CREATE INDEX outbound_ai_traces_recent_idx ON public.outbound_ai_traces USING bt
 --
 
 CREATE INDEX outbound_ai_usage_daily_usage_date_idx ON public.outbound_ai_usage_daily USING btree (usage_date);
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily_usage_date_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_usage_estimates_daily_usage_date_idx ON public.outbound_ai_usage_estimates_daily USING btree (usage_date);
 
 
 --
@@ -154457,6 +154501,14 @@ ALTER TABLE ONLY public.outbound_ai_traces
 
 ALTER TABLE ONLY public.outbound_ai_usage_daily
     ADD CONSTRAINT outbound_ai_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_usage_estimates_daily outbound_ai_usage_estimates_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_usage_estimates_daily
+    ADD CONSTRAINT outbound_ai_usage_estimates_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --

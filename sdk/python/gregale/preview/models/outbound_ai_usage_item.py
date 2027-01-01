@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.outbound_ai_usage_estimate import OutboundAIUsageEstimate
+
 
 T = TypeVar("T", bound="OutboundAIUsageItem")
 
@@ -26,8 +30,8 @@ class OutboundAIUsageItem:
     requests: int
     error_requests: int
     usage_unknown_requests: int
-    """Successful calls whose response reported no usage, such as an OpenAI stream without
-    stream_options.include_usage."""
+    """Calls whose usage the provider did not report, such as an answer cut before its end. Those in estimates
+    count at an estimate; the rest count zero tokens and cost."""
     input_tokens: int
     cached_input_tokens: int
     cache_write_tokens: int
@@ -79,6 +83,11 @@ class OutboundAIUsageItem:
     cost_millicents: int | Unset = UNSET
     """Priced from the list in effect at each call, else the built-in catalog, and rounded up per call; zero for an
     unpriced model."""
+    free_requests: int | Unset = UNSET
+    """Calls the provider does not charge for, such as counting tokens or a moderation check. Left out when zero."""
+    estimates: list[OutboundAIUsageEstimate] | Unset = UNSET
+    """The part of usage_unknown_requests counted at an estimate, by reason. Its cost is already in
+    cost_millicents. Left out when nothing was estimated."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +155,15 @@ class OutboundAIUsageItem:
 
         cost_millicents = self.cost_millicents
 
+        free_requests = self.free_requests
+
+        estimates: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.estimates, Unset):
+            estimates = []
+            for estimates_item_data in self.estimates:
+                estimates_item = estimates_item_data.to_dict()
+                estimates.append(estimates_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -185,11 +203,17 @@ class OutboundAIUsageItem:
         )
         if cost_millicents is not UNSET:
             field_dict["cost_millicents"] = cost_millicents
+        if free_requests is not UNSET:
+            field_dict["free_requests"] = free_requests
+        if estimates is not UNSET:
+            field_dict["estimates"] = estimates
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.outbound_ai_usage_estimate import OutboundAIUsageEstimate
+
         d = dict(src_dict)
         caller = d.pop("caller")
 
@@ -255,6 +279,17 @@ class OutboundAIUsageItem:
 
         cost_millicents = d.pop("cost_millicents", UNSET)
 
+        free_requests = d.pop("free_requests", UNSET)
+
+        _estimates = d.pop("estimates", UNSET)
+        estimates: list[OutboundAIUsageEstimate] | Unset = UNSET
+        if _estimates is not UNSET:
+            estimates = []
+            for estimates_item_data in _estimates:
+                estimates_item = OutboundAIUsageEstimate.from_dict(estimates_item_data)
+
+                estimates.append(estimates_item)
+
         outbound_ai_usage_item = cls(
             caller=caller,
             model=model,
@@ -288,6 +323,8 @@ class OutboundAIUsageItem:
             evaluation_score_sum=evaluation_score_sum,
             evaluation_errors=evaluation_errors,
             cost_millicents=cost_millicents,
+            free_requests=free_requests,
+            estimates=estimates,
         )
 
         outbound_ai_usage_item.additional_properties = d

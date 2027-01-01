@@ -166,7 +166,7 @@ func (b *PostgresBackend) AIQualityWindows(ctx context.Context) ([]AIQualityWind
 	rows, err := b.pool.Query(ctx, `
 		WITH day AS (SELECT (now() AT TIME ZONE 'UTC')::date AS today)
 		SELECT usage.integration_id, integration.account_id, integration.name, usage.model, day.today,
-		       sum(usage.requests - usage.error_requests - usage.usage_unknown_requests - usage.cached_requests)
+		       sum(usage.requests - usage.error_requests - usage.usage_unknown_requests - usage.cached_requests - usage.free_requests)
 		           FILTER (WHERE usage.usage_date = day.today),
 		       sum(usage.truncated_requests) FILTER (WHERE usage.usage_date = day.today),
 		       sum(usage.refused_requests) FILTER (WHERE usage.usage_date = day.today),
@@ -177,7 +177,7 @@ func (b *PostgresBackend) AIQualityWindows(ctx context.Context) ([]AIQualityWind
 		       sum(usage.bad_feedback) FILTER (WHERE usage.usage_date = day.today),
 		       sum(usage.evaluated_requests) FILTER (WHERE usage.usage_date = day.today),
 		       sum(usage.evaluation_score_sum) FILTER (WHERE usage.usage_date = day.today),
-		       sum(usage.requests - usage.error_requests - usage.usage_unknown_requests - usage.cached_requests)
+		       sum(usage.requests - usage.error_requests - usage.usage_unknown_requests - usage.cached_requests - usage.free_requests)
 		           FILTER (WHERE usage.usage_date < day.today),
 		       sum(usage.truncated_requests) FILTER (WHERE usage.usage_date < day.today),
 		       sum(usage.refused_requests) FILTER (WHERE usage.usage_date < day.today),

@@ -6041,6 +6041,8 @@ from .outbound_ai_trace_call import OutboundAITraceCall
 from .outbound_ai_trace_call_outcome import OutboundAITraceCallOutcome
 from .outbound_ai_trace_list import OutboundAITraceList
 from .outbound_ai_trace_response import OutboundAITraceResponse
+from .outbound_ai_usage_estimate import OutboundAIUsageEstimate
+from .outbound_ai_usage_estimate_reason import OutboundAIUsageEstimateReason
 from .outbound_ai_usage_item import OutboundAIUsageItem
 from .outbound_ai_usage_response import OutboundAIUsageResponse
 from .outbound_ai_user_usage_export_row import OutboundAIUserUsageExportRow
@@ -15384,6 +15386,8 @@ __all__ = (
     "OutboundAITraceCallOutcome",
     "OutboundAITraceList",
     "OutboundAITraceResponse",
+    "OutboundAIUsageEstimate",
+    "OutboundAIUsageEstimateReason",
     "OutboundAIUsageItem",
     "OutboundAIUsageResponse",
     "OutboundAIUserUsageExportRow",
