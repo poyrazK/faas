@@ -121,10 +121,14 @@ saw), so a sandbox write during the sync is never overwritten unseen.
 
 The record names what a push is about to send (`sending`) before the push
 starts. A push can be applied although the sync never hears so (a dropped
-connection, a killed command, a full disk); the next sync takes each of those
-paths the sandbox now holds as sent for agreed on, instead of reading its own
-push as a change made in the sandbox. Where an existing record cannot be
-replaced, nothing is sent.
+connection, a killed command, a full disk), or only after the next sync began.
+So `sending` keeps every version and every empty directory sent since the last
+sync known to have ended well, and the next sync takes each of them the
+sandbox now holds as sent for agreed on, instead of reading its own push as a
+change made in the sandbox. Where an existing record cannot be replaced,
+nothing is sent. A fork's or a moved directory's record names the one it
+started from (`bases_from`) until a sync ends well, since until then the
+contents to merge from are kept there.
 
 ### Chunks (slice 3)
 

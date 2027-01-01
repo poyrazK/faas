@@ -1305,6 +1305,69 @@ func TestSandboxSessionSyncLostAnswer(t *testing.T) {
 	}
 }
 
+// TestSandboxSessionSyncMovedAfterFailedPush: a directory that was moved, and
+// whose first push from there failed, still merges the edits of both sides.
+func TestSandboxSessionSyncMovedAfterFailedPush(t *testing.T) {
+	local, remote, sb, sync, stdout, stderr := syncFixture(t, map[string]string{"a.txt": "one\ntwo\nthree\nfour\n", "b.txt": "b\n"}, nil)
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync exited %d: %s", code, stderr)
+	}
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(local, moved); err != nil {
+		t.Fatal(err)
+	}
+	syncMoved := func() int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run([]string{"sandbox", "session", "sync", commandSandboxID, moved, "--to", "/workspace/app"})
+	}
+	writeFiles(t, moved, map[string]string{"b.txt": "mine\n"})
+	sb.failSyncs = 1
+	if code := syncMoved(); code == 0 {
+		t.Fatalf("a failed push exited 0: %s", stdout)
+	}
+	writeFiles(t, moved, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\n"})
+	writeFiles(t, remote, map[string]string{"app/a.txt": "one\ntwo\nthree\nFOUR\n"})
+	if code := syncMoved(); code != 0 {
+		t.Fatalf("exit %d: %s %s", code, stdout, stderr)
+	}
+	for _, p := range []string{filepath.Join(moved, "a.txt"), filepath.Join(remote, "app", "a.txt")} {
+		if got, _ := os.ReadFile(p); string(got) != "ONE\ntwo\nthree\nFOUR\n" {
+			t.Errorf("%s = %q", p, got)
+		}
+	}
+}
+
+// TestSandboxSessionSyncLostAnswerDirs: an empty directory a lost push removed
+// and that was made again here stays, and one it made stays removed.
+func TestSandboxSessionSyncLostAnswerDirs(t *testing.T) {
+	local, remote, sb, sync, stdout, stderr := syncFixture(t, map[string]string{"a.txt": "a"}, nil)
+	here, there := func(d string) string { return filepath.Join(local, d) }, func(d string) string { return filepath.Join(remote, "app", d) }
+	step := func(want int, do ...error) {
+		t.Helper()
+		if err := errors.Join(do...); err != nil {
+			t.Fatal(err)
+		}
+		if code := sync(); (code != 0) != (want != 0) {
+			t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+		}
+	}
+	step(0, os.Mkdir(here("again"), 0o755))
+	sb.loseAnswers = 1
+	step(1, os.Remove(here("again")), os.Mkdir(here("brief"), 0o755))
+	step(0, os.Mkdir(here("again"), 0o755), os.Remove(here("brief")))
+	for _, p := range []string{here("again"), there("again")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, p := range []string{here("brief"), there("brief")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s came back", p)
+		}
+	}
+}
+
 // TestSandboxSessionSyncUnsavableRecord: with a record that cannot be
 // replaced, a sync sends nothing.
 func TestSandboxSessionSyncUnsavableRecord(t *testing.T) {

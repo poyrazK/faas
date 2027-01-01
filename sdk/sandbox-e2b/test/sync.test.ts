@@ -872,6 +872,44 @@ test('Sandbox.sync knows a push whose answer was lost for its own', async () => 
   }
 });
 
+test('Sandbox.sync knows a push that lands late, and the directories of a lost one', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  try {
+    await put(local, 'a.txt', 'v1');
+    await fsp.mkdir(path.join(local, 'again'));
+    const f = fakeSandbox(remote);
+    const inner = f.opts.fetch;
+    let onPush: ((send: () => Promise<Response>) => Promise<Response>) | undefined;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const send = () => inner(input, init);
+      return onPush && String(input).includes('/files:sync') ? onPush(send) : send();
+    }) as typeof globalThis.fetch;
+    const sb = await Sandbox.connect(ID, f.opts);
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    await put(local, 'a.txt', 'v2');
+    await fsp.rmdir(path.join(local, 'again'));
+    onPush = async (send) => {
+      await send();
+      throw new TypeError('the connection dropped');
+    };
+    await assert.rejects(sb.sync(local, { stateDir: state }));
+    await put(remote, 'a.txt', 'v1'); // as if it had not landed yet
+    await put(local, 'a.txt', 'v3');
+    await fsp.mkdir(path.join(local, 'again'));
+    onPush = async (send) => {
+      await put(remote, 'a.txt', 'v2');
+      return send();
+    };
+    assert.deepEqual((await sb.sync(local, { stateDir: state })).conflicts.map((c) => c.path), ['a.txt']);
+    onPush = undefined;
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    assert.equal(await read(remote, 'a.txt'), 'v3');
+    assert.ok(existsSync(path.join(local, 'again')) && existsSync(path.join(remote, 'again')));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
 test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();
@@ -1364,7 +1402,8 @@ test('making and removing directories passes through no link', async () => {
 
 for (const via of ['fork', 'checkpoint'] as const) {
   test(`the first sync of a session started from a ${via} compares with its source's last sync`, async () => {
-    const [local, source, forked, stale, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir(), tmpdir(), tmpdir()]);
+    const [local, source, forked, stale, failed, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir(), tmpdir(), tmpdir(), tmpdir()]);
+    let failPush = false;
     try {
       for (const [p, text] of Object.entries({ 'a.txt': 'one\ntwo\nthree\n', 'b.txt': 'b', 'c.txt': 'c', 'gone.txt': 'g' })) await put(local, p, text);
       const from = fakeSandbox(source);
@@ -1376,6 +1415,7 @@ for (const via of ['fork', 'checkpoint'] as const) {
         const f = fakeSandbox(dir);
         const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
           const url = String(input);
+          if (failPush && url.includes('/files:sync')) throw new TypeError('the connection dropped');
           if (url.endsWith('/v1/sandbox-checkpoints/cp-1')) return Response.json({ source_sandbox_id: ID, created_at: taken });
           const res = await f.opts.fetch(url.replace(id, ID), init);
           if (!url.endsWith(`/v1/sandboxes/${id}`)) return res;
@@ -1386,6 +1426,15 @@ for (const via of ['fork', 'checkpoint'] as const) {
       };
       const fork = await start('1b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', forked);
       const old = await start('2b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', stale);
+      // After a push that failed, the source's contents still merge the edits of both sides.
+      failPush = true;
+      const again = await start('3b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10', failed);
+      await put(local, 'c.txt', 'mine');
+      await assert.rejects(again.sync(local, { stateDir: state }));
+      failPush = false;
+      await put(local, 'a.txt', 'ONE\ntwo\nthree\n');
+      await put(failed, 'a.txt', 'one\ntwo\nTHREE\n');
+      assert.deepEqual((await again.sync(local, { stateDir: state })).merged, ['a.txt']);
 
       await put(local, 'a.txt', 'ONE\ntwo\nthree\n');
       await put(local, 'c.txt', 'mine');
@@ -1407,7 +1456,7 @@ for (const via of ['fork', 'checkpoint'] as const) {
       assert.deepEqual(later.conflicts.map((c) => c.path), ['a.txt', 'b.txt', 'c.txt']);
       assert.equal(await read(local, 'b.txt'), 'fork');
     } finally {
-      for (const d of [local, source, forked, stale, state]) await fsp.rm(d, { recursive: true, force: true });
+      for (const d of [local, source, forked, stale, failed, state]) await fsp.rm(d, { recursive: true, force: true });
     }
   });
 }

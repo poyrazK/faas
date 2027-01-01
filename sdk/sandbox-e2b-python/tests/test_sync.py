@@ -711,6 +711,15 @@ class SandboxSyncTest(unittest.TestCase):
 
                 fork, forked = start("1b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10")
                 stale, _ = start("2b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10")
+                # After a push that failed, the source's contents still merge
+                # the edits of both sides.
+                failed, there = start("3b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10")
+                put(self.local, "c.txt", "mine")
+                with mock.patch.object(sync_module, "_push", side_effect=SandboxException("down")), self.assertRaises(SandboxException):
+                    failed.sync(self.local, state_dir=self.state)
+                put(self.local, "a.txt", "ONE\ntwo\nthree\n")
+                put(there, "a.txt", "one\ntwo\nTHREE\n")
+                self.assertEqual(failed.sync(self.local, state_dir=self.state).merged, ["a.txt"])
                 put(self.local, "a.txt", "ONE\ntwo\nthree\n")
                 put(self.local, "c.txt", "mine")
                 put(forked, "a.txt", "one\ntwo\nTHREE\n")
@@ -1090,6 +1099,33 @@ class SandboxSyncTest(unittest.TestCase):
         self.assertEqual((r.applied, r.conflicts), (True, []))
         for name, body in want.items():
             self.assertEqual((read(self.local, name), read(self.remote, name)), (body, body))
+
+    def test_a_push_that_lands_late_and_lost_directories(self) -> None:
+        again = os.path.join(self.local, "again")
+        put(self.local, "a.txt", "v1")
+        os.mkdir(again)
+        fake = FakeSandbox(self.remote)
+        sb = Sandbox.connect(ID, **fake.opts())
+        self.assertTrue(sb.sync(self.local, state_dir=self.state).applied)
+        put(self.local, "a.txt", "v2")
+        os.rmdir(again)
+        push = sync_module._push
+
+        def lose(*args: object) -> None:
+            push(*args)
+            raise SandboxException("the connection dropped")
+
+        with mock.patch.object(sync_module, "_push", lose), self.assertRaises(SandboxException):
+            sb.sync(self.local, state_dir=self.state)
+        put(self.remote, "a.txt", "v1")  # as if it had not landed yet
+        put(self.local, "a.txt", "v3")
+        os.mkdir(again)
+        fake.before_sync = lambda: put(self.remote, "a.txt", "v2")
+        self.assertEqual([c.path for c in sb.sync(self.local, state_dir=self.state).conflicts], ["a.txt"])
+        fake.before_sync = None
+        self.assertTrue(sb.sync(self.local, state_dir=self.state).applied)
+        self.assertEqual(read(self.remote, "a.txt"), "v3")
+        self.assertTrue(os.path.isdir(again) and os.path.isdir(os.path.join(self.remote, "again")))
 
     def test_conflict_found_while_applying(self) -> None:
         put(self.local, "a.txt", "one")

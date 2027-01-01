@@ -708,6 +708,48 @@ func TestSyncLostAnswer(t *testing.T) {
 	}
 }
 
+// TestSyncLateAndLostPushes: a push that failed here and lands only during
+// the next sync is still the sync's own, as are the directories of a lost one.
+func TestSyncLateAndLostPushes(t *testing.T) {
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	sync := func() (Result, error) {
+		return c.Sync(context.Background(), sandboxID, local, Options{StateDir: state})
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTree(t, local, map[string]string{"a.txt": "v1"})
+	must(os.Mkdir(filepath.Join(local, "again"), 0o755))
+	if res, err := sync(); err != nil || !res.Applied {
+		t.Fatalf("%+v %v", res, err)
+	}
+	writeTree(t, local, map[string]string{"a.txt": "v2"})
+	must(os.Remove(filepath.Join(local, "again")))
+	f.loseAnswer = true
+	if res, err := sync(); err == nil {
+		t.Fatalf("a sync without an answer: %+v", res)
+	}
+	// As if it had not landed yet, and does during the next push.
+	writeTree(t, f.workspace, map[string]string{"a.txt": "v1"})
+	writeTree(t, local, map[string]string{"a.txt": "v3"})
+	must(os.Mkdir(filepath.Join(local, "again"), 0o755))
+	f.beforeSync = func() { writeTree(t, f.workspace, map[string]string{"a.txt": "v2"}) }
+	if res, err := sync(); err != nil || len(res.Conflicts) != 1 {
+		t.Fatalf("a push met by the one before: %+v %v", res, err)
+	}
+	f.beforeSync = nil
+	if res, err := sync(); err != nil || !res.Applied {
+		t.Fatalf("the next sync: %+v %v", res, err)
+	}
+	if got := readFile(t, f.workspace, "a.txt"); got != "v3" || !exists(f.workspace, "again") || !exists(local, "again") {
+		t.Errorf("a.txt = %q, again: %t there, %t here", got, exists(f.workspace, "again"), exists(local, "again"))
+	}
+}
+
 func TestSyncSubdirectoryAndBadOptions(t *testing.T) {
 	f, c := newFake(t)
 	local, state := t.TempDir(), t.TempDir()

@@ -1606,26 +1606,43 @@ export function userCacheDir(): string {
 }
 
 /**
- * What a sync is about to push, kept in its record before the push starts. A push whose answer is lost may still have
- * been applied; without this the next sync would take its own files for changes made in the sandbox.
+ * What syncs pushed since the last one known to have ended well, kept in the record from before each push starts. A push
+ * whose answer is lost may still have been applied, or be applied later; without this the next sync would take its own
+ * files for changes made in the sandbox. puts may name a path more than once, with each version sent; dirs are the empty
+ * directories made or removed.
  */
-export type Sending = { puts?: Entry[]; deletes?: string[] };
+export type Sending = { puts?: Entry[]; deletes?: string[]; dirs?: string[] };
 
-/** The plan's push of files, or undefined when it has none. */
-export function sendingOf(plan: SyncPlan): Sending | undefined {
-  if (plan.push.length === 0) return undefined;
-  const puts = plan.push.flatMap((op) => (op.kind === 'put' && op.entry ? [op.entry] : []));
-  const deletes = plan.push.flatMap((op) => (op.kind === 'delete' ? [op.path] : []));
-  return { ...(puts.length ? { puts } : {}), ...(deletes.length ? { deletes } : {}) };
+/** s and what a sync is about to push. */
+export function withSending(s: Sending | undefined, plan: SyncPlan, dirs: string[]): Sending {
+  const key = (e: Entry) => `${e.path}\0${version(e)}`;
+  const puts = new Map((s?.puts ?? []).map((e) => [key(e), e]));
+  for (const { kind, entry } of plan.push) if (kind === 'put' && entry && !puts.has(key(entry))) puts.set(key(entry), entry);
+  const deletes = plan.push.filter((op) => op.kind === 'delete').map((op) => op.path);
+  return {
+    puts: [...puts.values()],
+    deletes: [...new Set([...(s?.deletes ?? []), ...deletes])],
+    dirs: [...new Set([...(s?.dirs ?? []), ...dirs])],
+  };
 }
 
-/** Puts into base what the sandbox holds of s; what did not arrive, or changed there afterwards, keeps its old base. */
-export function landed(s: Sending | undefined, base: Index, remote: Index): void {
+/**
+ * Puts into base what the sandbox holds of s; what did not arrive, or changed there afterwards, keeps its old base. It
+ * answers baseDirs with the directories of s as the sandbox has them now; remoteDirs is undefined when it lists none.
+ */
+export function landed(s: Sending | undefined, base: Index, baseDirs: string[], remote: Index, remoteDirs: Dirs | undefined): string[] {
   for (const e of s?.puts ?? []) if (remote.has(e.path) && version(remote.get(e.path)) === version(e)) base.set(e.path, e);
   for (const p of s?.deletes ?? []) if (!remote.has(p)) base.delete(p);
+  if (!remoteDirs || !s?.dirs?.length) return baseDirs;
+  const dirs = new Set(baseDirs);
+  for (const d of s.dirs) {
+    if (remoteDirs.has(d)) dirs.add(d);
+    else dirs.delete(d);
+  }
+  return [...dirs].sort(compareBytes);
 }
 
-type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number; sending?: Sending };
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; dirs?: string[]; git_head?: string; local_id?: string; synced_at_ms?: number; sending?: Sending; bases_from?: string };
 
 /** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
 export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
@@ -1633,15 +1650,23 @@ export function basePath(stateDir: string, sandboxId: string, local: string, rel
   return path.join(stateDir, sum.slice(0, 32) + '.json');
 }
 
-/** The record of a sync; syncedAt is when it was saved, in Unix milliseconds. */
-export type Agreed = { base: Index; dirs: string[]; gitHead?: string; syncedAt?: number; sending?: Sending };
+/**
+ * The record of a sync; syncedAt is when it was saved, in Unix milliseconds. basesFrom names the record whose kept contents
+ * (Bases) this one's entries still need: the session's source, until a sync ended well and kept its own.
+ */
+export type Agreed = { base: Index; dirs: string[]; gitHead?: string; syncedAt?: number; sending?: Sending; basesFrom?: string };
+
+/** The name of the record at file, for another to say it needs the contents beside it; undefined for none. */
+export function recordName(file: string | undefined): string | undefined {
+  return file ? path.basename(file, '.json') : undefined;
+}
 
 /** The pair's record, or undefined when it was never synced here. */
 export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<Agreed | undefined> {
   try {
     const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
     if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return undefined;
-    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head, syncedAt: b.synced_at_ms, sending: b.sending };
+    return { base: newIndex(b.entries ?? []), dirs: b.dirs ?? [], gitHead: b.git_head, syncedAt: b.synced_at_ms, sending: b.sending, basesFrom: recordName(b.bases_from) };
   } catch {
     return undefined;
   }
@@ -1655,6 +1680,7 @@ export async function saveBase(file: string, b: Omit<BaseFile, 'version' | 'loca
   const body: BaseFile = { version: 1, ...b, ...(typeof localId === 'string' ? { local_id: localId } : {}), synced_at_ms: Date.now() };
   if (!body.git_head) delete body.git_head;
   if (!body.dirs?.length) delete body.dirs;
+  if (!body.bases_from) delete body.bases_from;
   await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });
   await fsp.rename(tmp, file);
 }
