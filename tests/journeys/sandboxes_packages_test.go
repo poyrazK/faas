@@ -28,8 +28,23 @@ npm install --no-audit --no-fund --prefix ~/pm pnpm@9 yarn@1 bun@1 >/dev/null
 python3 -m venv ~/pm/py
 ~/pm/py/bin/pip install -q uv poetry`
 
+// skipPackageRulesOff skips while the control plane has the switch off; a
+// session without a network is refused either way, so nothing starts.
+func (j *sandboxJourney) skipPackageRulesOff(t *testing.T) {
+	t.Helper()
+	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes", map[string]any{"preset": "codex", "network": map[string]any{"mode": "none"},
+		"packages": map[string]any{"malware": "block"}}, j.key)
+	if problemCode(res.body) == "sandbox_unsupported" {
+		t.Skip("package rules are not on for this control plane yet")
+	}
+}
+
 func (j *sandboxJourney) packageRules(t *testing.T) {
-	// A control plane from before package rules refuses the field.
+	get := j.tg.run(t, time.Minute, "sandbox", "package", "policy", "get", "--json")
+	if get.exit != 0 || object(t, get.stdout)["effective"] == nil {
+		t.Fatalf("package policy get: exit %d: %s", get.exit, j.tg.redact(tail(string(get.stderr), 500)))
+	}
+	j.skipPackageRulesOff(t)
 	id := j.createSession(t, map[string]any{"network": map[string]any{"mode": "web"},
 		"packages": map[string]any{"malware": "block", "min_age_days": 30, "deny": []string{"npm:left-pad", "pypi:six"}}})
 	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key) })
@@ -41,7 +56,9 @@ func (j *sandboxJourney) packageRules(t *testing.T) {
 	node := func(install string) string {
 		return bin + `d=$(mktemp -d) && cd "$d" && echo '{"name":"t","version":"1.0.0","private":true}' > package.json && ` + install
 	}
-	python := func(install string) string { return bin + `d=$(mktemp -d) && cd "$d" && python3 -m venv v && ` + install }
+	python := func(install string) string {
+		return bin + `d=$(mktemp -d) && cd "$d" && python3 -m venv v && ` + install
+	}
 	for name, c := range map[string]struct{ cmd, allowed, denied string }{
 		"npm":    {node("npm install --no-audit --no-fund PKG"), "is-number", "left-pad"},
 		"pnpm":   {node("pnpm add PKG"), "is-number", "left-pad"},
