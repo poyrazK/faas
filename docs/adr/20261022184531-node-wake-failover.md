@@ -229,7 +229,9 @@ As built (step 3):
   where "did the VM start" is not yet provable. They stay out until the VMM
   reports its own boundary.
   - The same marker makes those failures re-placeable by step 1, under
-    `reason="node_setup"`.
+    `reason="node_setup"` (`volume_disk` when the node had no
+    disk for the app's volumes, ADR-20270101200000, which the breaker does not
+    count).
   - schedd never forwards the marker: the gateway sees the same Problem as
     before.
 - **Limits** (`pkg/api/limits.go`): `NodeWakeBreakerFailures` 3,
