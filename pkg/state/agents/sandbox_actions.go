@@ -698,6 +698,19 @@ func (s *Store) EndOpenSandboxActions(ctx context.Context, sessionID, token stri
 	return nil
 }
 
+// endActionsOfEndedSessions ends the actions left open by sessions that
+// ended without their agentd, and has apid answer their calls.
+func (s *Store) endActionsOfEndedSessions(ctx context.Context) error {
+	sessions, err := s.q.EndActionsOfEndedSandboxSessions(ctx, s.pool)
+	if err != nil {
+		return fmt.Errorf("end actions of ended sandbox sessions: %w", err)
+	}
+	for _, id := range sessions {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, id)
+	}
+	return nil
+}
+
 // nudgeSandboxAction sends channel, db.NotifySandboxActionCreated or
 // db.NotifySandboxActionEnded, for session id (ADR-20261124075005
 // amendment 20). Best effort: the row is recorded, and the receiver's poll
