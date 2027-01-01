@@ -996,6 +996,8 @@ CREATE TABLE sandbox_desktop_runs (
  files_error text,
  files_deleted_at timestamptz,
  input_files jsonb,
+ goal_reached boolean,
+ goal_problem text,
  CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
 );
 CREATE TABLE sandbox_browser_recipes (

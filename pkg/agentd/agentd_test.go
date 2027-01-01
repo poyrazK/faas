@@ -109,7 +109,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	for _, name := range []string{"20261029093503390_agent_runs.sql", "20261029093510563_agent_run_execution.sql",
 		"20261029093517736_agent_run_model_access.sql", "20261029093524909_agent_run_checkout.sql",
 		// ADR-20261231160000: a checkout may name a branch.
-		"20270101132251100_agent_checkout_branch.sql", "20270101132251200_agent_checkout_branch_validate.sql", "20270101132251300_agent_checkout_branch_swap.sql",
+		"20270101205023100_agent_checkout_branch.sql", "20270101205023200_agent_checkout_branch_validate.sql", "20270101205023300_agent_checkout_branch_swap.sql",
 		"20261029093538256_agent_deliveries.sql", "20261029093545429_agent_delivery_destinations.sql", "20261029093606948_agent_run_workflow_steps.sql",
 		"20261030205907043_agent_version_pause_during_model_calls.sql",
 		"20261119124526531_agent_capability_policy.sql",
@@ -296,6 +296,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261222121500 amendment 5: claims, versions and grants read the loops.
 		"20261229130249100_agent_run_loops.sql", "20261229130249200_agent_run_loops_validate.sql", "20261229130249400_agent_run_callers.sql", "20261229130249500_agent_run_scores.sql", "20261229130249600_agent_external_traces.sql",
 		"20261229164000100_sandbox_desktop_run_input_files_batches.sql", "20261229164000200_sandbox_desktop_run_input_files_batches_validate.sql",
+		"20270101184203123_sandbox_desktop_run_goal_reached.sql", "20270101184204123_sandbox_desktop_run_goal_reached_validate.sql",
 		// ADR-20261225110748: outcome checks.
 		"20261230081624100_agent_outcome_checks.sql", "20261230081624200_agent_runs_live_v2_idx.sql",
 		// ADR-20261229103500 §4: a checkout and files on one run.

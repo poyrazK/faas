@@ -38,7 +38,7 @@ func TestSyncFork(t *testing.T) {
 				}
 				return fork
 			}
-			fork, stale := start(), start()
+			fork, stale, failed := start(), start(), start()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				id, sub, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/")
 				switch {
@@ -48,11 +48,24 @@ func TestSyncFork(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(view)
 				default:
 					r.URL.Path = strings.Replace(r.URL.Path, id, sandboxID, 1)
-					map[string]*fakeSandbox{sandboxID: source, forkID: fork, "stale": stale}[id].ServeHTTP(w, r)
+					map[string]*fakeSandbox{sandboxID: source, forkID: fork, "stale": stale, "failed": failed}[id].ServeHTTP(w, r)
 				}
 			}))
 			defer srv.Close()
 			c = New(srv.URL, "key-1")
+
+			// After a push that got no answer, the source's contents still
+			// merge the edits of both sides.
+			failed.loseAnswer = true
+			writeTree(t, local, map[string]string{"c.txt": "mine"})
+			if res, err := c.Sync(ctx, "failed", local, opts); err == nil {
+				t.Fatalf("a push without an answer: %+v", res)
+			}
+			writeTree(t, local, map[string]string{"a.txt": "ONE\ntwo\nthree\n"})
+			writeTree(t, failed.workspace, map[string]string{"a.txt": "one\ntwo\nTHREE\n"})
+			if res, err := c.Sync(ctx, "failed", local, opts); err != nil || !res.Applied || readFile(t, failed.workspace, "a.txt") != "ONE\ntwo\nTHREE\n" {
+				t.Fatalf("after a push without an answer: %+v %v", res, err)
+			}
 
 			writeTree(t, local, map[string]string{"a.txt": "ONE\ntwo\nthree\n", "c.txt": "mine"})
 			writeTree(t, fork.workspace, map[string]string{"a.txt": "one\ntwo\nTHREE\n", "b.txt": "fork"})

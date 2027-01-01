@@ -1,4 +1,4 @@
--- filename: 20270101132251300_agent_checkout_branch_swap.sql
+-- filename: 20270101205023300_agent_checkout_branch_swap.sql
 -- migration-compat: expand
 -- ADR-20261231160000 §1: a run that names a branch has no commit until it
 -- starts. agent_runs_checkout_revision_chk replaces the check dropped here.

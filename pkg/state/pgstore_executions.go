@@ -255,6 +255,7 @@ func createExecutionInTx(ctx context.Context, tx pgx.Tx, params CreateExecutionP
 	if planLimits.MaxRunsPerDay > 0 {
 		recent, err := q.ExecutionCountSince(ctx, tx, sqlc.ExecutionCountSinceParams{
 			AccountID: accountID, Since: executionTime(params.AdmittedAt.Add(-api.ExecutionRunsWindow)),
+			UnstartedAllowance: api.ExecutionUnstartedRunsPerDay,
 		})
 		if err != nil {
 			return Execution{}, fmt.Errorf("create execution: count recent: %w", err)

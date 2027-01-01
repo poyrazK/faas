@@ -11704,8 +11704,8 @@ groups:
           component: vmmd
           family: sandboxes
         annotations:
-          summary: "{{ $labels.instance }} has refused sandbox sessions for volume disk for 30 minutes"
-          description: "The node has no disk left to promise the sessions' volumes: vmmd_sandbox_volume_claimed_bytes is near vmmd_sandbox_volume_budget_bytes, or the free disk is near sandbox_node_min_free_disk_gb. The sessions wait in the queue and are tried again."
+          summary: "{{ $labels.instance }} has refused volumes for lack of disk for 30 minutes"
+          description: "The node has no disk left for the volumes of sandbox sessions, jobs or apps: vmmd_sandbox_volume_claimed_bytes plus vmmd_volume_read_cache_used_bytes is near vmmd_sandbox_volume_budget_bytes, or the free disk is near sandbox_node_min_free_disk_gb. Sessions and jobs wait in the queue and are tried again."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxVolumeDiskRefused.md"
       # ADR-20261218142233: only failures that are ours count. tool_error,
       # example_failed and source_checkpoint_failed are usually the tool's
