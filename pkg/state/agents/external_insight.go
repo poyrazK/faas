@@ -143,6 +143,7 @@ type ExternalScoring struct {
 	UpdatedAt                         time.Time
 	SpentMillicents                   int64
 	Traces                            []api.AgentGradingCount
+	Check                             api.AgentGradeCheck
 }
 
 // PutExternalScoring sets how an outside agent's traces are graded.
@@ -209,6 +210,9 @@ func (s *Store) ExternalScorings(ctx context.Context, accountID string) (list []
 			SpentMillicents: r.SpentMillicents, Traces: byAgent[r.Agent]}
 		if err := json.Unmarshal(r.Scoring, &v.Settings); err != nil {
 			return nil, 0, fmt.Errorf("decode trace scoring: %w", err)
+		}
+		if v.Check, err = s.externalGradeCheck(ctx, accountID, r.Agent, r.RubricAt.Time); err != nil {
+			return nil, 0, err
 		}
 		list = append(list, v)
 	}

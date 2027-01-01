@@ -45641,6 +45641,7 @@ CREATE TABLE public.agent_trace_scoring (
     integration_id uuid NOT NULL,
     scoring jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    rubric_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_trace_scoring_agent_check CHECK (((octet_length(agent) >= 1) AND (octet_length(agent) <= 256)))
 );
 

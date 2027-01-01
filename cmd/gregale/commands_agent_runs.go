@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--state STATE] [--tenant TENANT_ID] [--score-below N] [--score NAME] [--limit N] [--before RUN_ID] [--json]"
+	agentRunListUsage  = "usage: gregale agent run list [--agent NAME] [--agent-version N] [--state STATE] [--tenant TENANT_ID] " + agentSearchUsage + " [--limit N] [--before RUN_ID] [--json]"
 	agentRunGetUsage   = "usage: gregale agent run get <run-id> [--json]"
 	agentRunTraceUsage = "usage: gregale agent run trace <run-id> [--follow] [--content] [--otlp] [--json]"
 )
@@ -38,20 +38,13 @@ func cmdAgentRunList(args []string) int {
 	fs.StringVar(&q.State, "state", "", "only runs in this state")
 	fs.StringVar(&q.Tenant, "tenant", "", "only runs for this platform tenant")
 	fs.StringVar(&q.Before, "before", "", "continue a list after this run")
-	fs.StringVar(&q.Score, "score", "", "the name of the score --score-below looks at")
-	fs.Func("score-below", "only runs with a score under this", func(raw string) error {
-		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || !(v >= 0 && v <= 1) {
-			return errors.New("give a number from 0 to 1")
-		}
-		q.ScoreBelow = &v
-		return nil
-	})
+	fs.IntVar(&q.Version, "agent-version", 0, "only runs of this version of the agent")
+	addAgentSearchFlags(fs, &q.AgentSearch)
 	fs.IntVar(&q.Limit, "limit", 0, "how many runs to list")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 || q.Score != "" && q.ScoreBelow == nil || q.Limit < 0 || q.Limit > api.AgentListPageMax {
+	if fs.NArg() != 0 || q.Score != "" && q.ScoreBelow == nil || q.Version < 0 || q.Limit < 0 || q.Limit > api.AgentListPageMax {
 		PrintUsage(os.Stderr, agentRunListUsage, "agents")
 		return 1
 	}

@@ -1807,6 +1807,7 @@ type AgentTraceScoring struct {
 	IntegrationID pgtype.UUID
 	Scoring       []byte
 	UpdatedAt     pgtype.Timestamptz
+	RubricAt      pgtype.Timestamptz
 }
 
 type AgentTraceScoringDay struct {

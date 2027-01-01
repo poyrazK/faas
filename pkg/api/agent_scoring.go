@@ -105,6 +105,41 @@ type AgentScoringStatus struct {
 	DailyLimit  int `json:"daily_limit"`
 	// Runs are those queued in the last AgentScoringStatusDays, by outcome.
 	Runs []AgentGradingCount `json:"runs"`
+	AgentGradeCheck
+}
+
+// AgentGradeCheck compares a model's grades with what people gave the same
+// runs, or traces, under the same name in the last AgentGradeAgreementDays
+// (ADR-20261222121500 amendment 10). Only the grades of the model and criteria
+// in use now count.
+type AgentGradeCheck struct {
+	Agreement []AgentGradeAgreement `json:"agreement,omitempty"`
+	// Unchecked are the IDs of the latest graded ones that nobody scored on
+	// what the model graded: scoring them makes the comparison better.
+	Unchecked []string `json:"unchecked,omitempty"`
+}
+
+// AgentGradeAgreement is how near the model and people are on one criterion.
+type AgentGradeAgreement struct {
+	Name string `json:"name"`
+	// Runs have both grades. In Near of them the two are at most
+	// AgentGradeNear apart.
+	Runs          int     `json:"runs"`
+	Near          int     `json:"near"`
+	ModelAverage  float64 `json:"model_average"`
+	PeopleAverage float64 `json:"people_average"`
+	// Difference is how far apart the two are on average, whichever is higher.
+	Difference float64 `json:"difference"`
+	// Furthest are those with the largest differences, the largest first.
+	Furthest []AgentGradePair `json:"furthest"`
+}
+
+// AgentGradePair is a run, or trace, that both graded. With several people,
+// People is their average.
+type AgentGradePair struct {
+	ID     string  `json:"id"`
+	Model  float64 `json:"model"`
+	People float64 `json:"people"`
 }
 
 // AgentGradingCount counts the runs with one outcome.

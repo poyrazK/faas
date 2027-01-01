@@ -3641,6 +3641,7 @@ CREATE TABLE agent_trace_scoring (
     integration_id uuid NOT NULL,
     scoring        jsonb NOT NULL,
     updated_at     timestamptz NOT NULL DEFAULT now(),
+    rubric_at      timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, agent)
 );
 CREATE TABLE agent_trace_gradings (

@@ -128,7 +128,8 @@ func (h *Handler) scorings(w http.ResponseWriter, r *http.Request, acct state.Ac
 	out := api.AgentTraceScoringList{Items: make([]api.AgentTraceScoring, 0, len(list)), GradedToday: graded, DailyLimit: api.AgentScoringRunsPerDay[acct.Plan.PlanIndex()]}
 	for _, s := range list {
 		out.Items = append(out.Items, api.AgentTraceScoring{Agent: s.Agent, IntegrationID: s.IntegrationID, Integration: s.Integration, Scoring: s.Settings,
-			UpdatedAt: s.UpdatedAt, SpentMillicents: s.SpentMillicents, Traces: slices.Concat([]api.AgentGradingCount{}, s.Traces)})
+			UpdatedAt: s.UpdatedAt, SpentMillicents: s.SpentMillicents, Traces: slices.Concat([]api.AgentGradingCount{}, s.Traces),
+			AgentGradeCheck: s.Check})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }

@@ -13488,7 +13488,9 @@ SELECT count(*)::integer AS n FROM agent_trace_scoring WHERE account_id=sqlc.arg
 -- name: PutAgentTraceScoring :exec
 INSERT INTO agent_trace_scoring (account_id, agent, integration_id, scoring)
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(agent), sqlc.arg(integration_id)::text::uuid, sqlc.arg(scoring)::jsonb)
-ON CONFLICT (account_id, agent) DO UPDATE SET integration_id=excluded.integration_id, scoring=excluded.scoring, updated_at=now();
+ON CONFLICT (account_id, agent) DO UPDATE SET integration_id=excluded.integration_id, scoring=excluded.scoring, updated_at=now(),
+  rubric_at=CASE WHEN agent_trace_scoring.scoring->'model'=excluded.scoring->'model' AND agent_trace_scoring.scoring->'criteria'=excluded.scoring->'criteria'
+    THEN agent_trace_scoring.rubric_at ELSE now() END;
 
 -- name: DeleteAgentTraceScoring :execrows
 DELETE FROM agent_trace_scoring WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent=sqlc.arg(agent)::text;
@@ -13498,7 +13500,7 @@ DELETE FROM agent_trace_scoring WHERE account_id=sqlc.arg(account_id)::text::uui
 DELETE FROM agent_trace_gradings WHERE account_id=sqlc.arg(account_id)::text::uuid AND agent=sqlc.arg(agent)::text AND state='pending';
 
 -- name: ListAgentTraceScoring :many
-SELECT g.agent, g.integration_id::text AS integration_id, coalesce(i.name,'')::text AS integration, g.scoring, g.updated_at,
+SELECT g.agent, g.integration_id::text AS integration_id, coalesce(i.name,'')::text AS integration, g.scoring, g.updated_at, g.rubric_at,
   coalesce((SELECT sum(d.spent_millicents) FROM agent_trace_scoring_days d WHERE d.account_id=g.account_id AND d.agent=g.agent
     AND d.day>=date_trunc('month', now() AT TIME ZONE 'utc')::date),0)::bigint AS spent_millicents
  FROM agent_trace_scoring g LEFT JOIN outbound_integrations i ON i.id=g.integration_id AND i.account_id=g.account_id
@@ -13581,3 +13583,111 @@ SELECT day, name, count(*)::integer AS traces, avg(value)::double precision AS a
 SELECT id::text AS id FROM outbound_integrations
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND enabled AND owner_kind='customer' AND coalesce(ai_provider,'')<>''
    AND (id::text=lower(sqlc.arg(name_or_id)::text) OR name=sqlc.arg(name_or_id)::text) LIMIT 2;
+
+-- name: AgentGradeAgreement :many
+-- How near the model's grades are to what people gave the same runs under the
+-- same name (ADR-20261222121500 amendment 10). Only the grades of the model
+-- and criteria of rubric_version count. The pairs furthest apart come with
+-- their criterion's totals.
+WITH graded AS (
+  SELECT g.run_id FROM agent_run_gradings g
+    JOIN agent_versions v ON v.agent_id=g.agent_id AND v.version=g.rubric_version
+    JOIN agent_versions n ON n.agent_id=g.agent_id AND n.version=sqlc.arg(rubric_version)::integer
+   WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.agent_id=sqlc.arg(agent_id)::text::uuid AND g.state='done' AND g.created_at>=sqlc.arg(since)::timestamptz
+     AND v.scoring->'model'=n.scoring->'model' AND v.scoring->'criteria'=n.scoring->'criteria'
+   ORDER BY g.created_at DESC LIMIT sqlc.arg(max_runs)::integer
+), pairs AS (
+  SELECT s.run_id, s.name, avg(s.value) FILTER (WHERE s.source='auto') AS model, avg(s.value) FILTER (WHERE s.source<>'auto') AS people
+    FROM agent_run_scores s JOIN graded g ON g.run_id=s.run_id
+   GROUP BY s.run_id, s.name HAVING bool_or(s.source='auto') AND bool_or(s.source<>'auto')
+), ranked AS (
+  SELECT run_id, name, model, people, row_number() OVER (PARTITION BY name ORDER BY abs(model-people) DESC, run_id) AS place,
+    count(*) OVER w AS both_count, count(*) FILTER (WHERE abs(model-people)<=sqlc.arg(near)::double precision+1e-9) OVER w AS near_count,
+    avg(model) OVER w AS model_average, avg(people) OVER w AS people_average, avg(abs(model-people)) OVER w AS difference
+    FROM pairs WINDOW w AS (PARTITION BY name)
+)
+SELECT name, both_count::integer AS both_count, near_count::integer AS near_count, model_average::double precision AS model_average,
+  people_average::double precision AS people_average, difference::double precision AS difference,
+  run_id::text AS id, model::double precision AS model, people::double precision AS people
+ FROM ranked WHERE place<=sqlc.arg(max_furthest)::integer ORDER BY name, place;
+
+-- name: AgentGradesUnchecked :many
+-- The latest graded runs that nobody scored on what the model graded.
+SELECT g.run_id::text AS id FROM agent_run_gradings g
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.agent_id=sqlc.arg(agent_id)::text::uuid AND g.state='done' AND g.created_at>=sqlc.arg(since)::timestamptz
+   AND NOT EXISTS (SELECT 1 FROM agent_run_scores m JOIN agent_run_scores p ON p.run_id=m.run_id AND p.name=m.name AND p.source<>'auto'
+     WHERE m.run_id=g.run_id AND m.source='auto')
+ ORDER BY g.created_at DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: AgentTraceGradeAgreement :many
+-- AgentGradeAgreement for the traces of an outside agent, whose criteria are
+-- those of today since rubric_at.
+WITH graded AS (
+  SELECT g.trace_id FROM agent_trace_gradings g
+   WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.agent=sqlc.arg(agent)::text AND g.state='done'
+     AND g.claimed_at>=sqlc.arg(rubric_at)::timestamptz AND g.created_at>=sqlc.arg(since)::timestamptz
+   ORDER BY g.created_at DESC LIMIT sqlc.arg(max_traces)::integer
+), pairs AS (
+  SELECT s.trace_id, s.name, avg(s.value) FILTER (WHERE s.source='auto') AS model, avg(s.value) FILTER (WHERE s.source<>'auto') AS people
+    FROM agent_trace_scores s JOIN graded g ON g.trace_id=s.trace_id
+   WHERE s.account_id=sqlc.arg(account_id)::text::uuid
+   GROUP BY s.trace_id, s.name HAVING bool_or(s.source='auto') AND bool_or(s.source<>'auto')
+), ranked AS (
+  SELECT trace_id, name, model, people, row_number() OVER (PARTITION BY name ORDER BY abs(model-people) DESC, trace_id) AS place,
+    count(*) OVER w AS both_count, count(*) FILTER (WHERE abs(model-people)<=sqlc.arg(near)::double precision+1e-9) OVER w AS near_count,
+    avg(model) OVER w AS model_average, avg(people) OVER w AS people_average, avg(abs(model-people)) OVER w AS difference
+    FROM pairs WINDOW w AS (PARTITION BY name)
+)
+SELECT name, both_count::integer AS both_count, near_count::integer AS near_count, model_average::double precision AS model_average,
+  people_average::double precision AS people_average, difference::double precision AS difference,
+  replace(trace_id::text,'-','')::text AS id, model::double precision AS model, people::double precision AS people
+ FROM ranked WHERE place<=sqlc.arg(max_furthest)::integer ORDER BY name, place;
+
+-- name: AgentTraceGradesUnchecked :many
+SELECT replace(g.trace_id::text,'-','')::text AS id FROM agent_trace_gradings g
+ WHERE g.account_id=sqlc.arg(account_id)::text::uuid AND g.agent=sqlc.arg(agent)::text AND g.state='done' AND g.created_at>=sqlc.arg(since)::timestamptz
+   AND NOT EXISTS (SELECT 1 FROM agent_trace_scores m JOIN agent_trace_scores p ON p.account_id=m.account_id AND p.trace_id=m.trace_id AND p.name=m.name AND p.source<>'auto'
+     WHERE m.account_id=g.account_id AND m.trace_id=g.trace_id AND m.source='auto')
+ ORDER BY g.created_at DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: AgentTestSuggestions :many
+-- Runs that went badly and could each be a test case (ADR-20261223120000
+-- amendment): one that failed by its own doing, got a low score or kept
+-- repeating itself. Runs that started from the same inputs are one. Those a
+-- test case cannot start, because they had more than inputs and a checkout,
+-- are one row that only counts them. Inputs that a test already ran with are
+-- left out.
+WITH latest AS (
+  SELECT v.* FROM agent_runs v
+   WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.finished_at>=sqlc.arg(since)::timestamptz
+     AND v.trigger NOT IN ('dev','test') AND NOT EXISTS (SELECT 1 FROM agent_run_fanout_members m WHERE m.run_id=v.id)
+   ORDER BY v.finished_at DESC LIMIT sqlc.arg(max_runs)::integer
+), judged AS (
+  SELECT r.id, r.agent_version, r.state, coalesce(r.outcome_code,'')::text AS outcome_code, r.finished_at, r.inputs,
+    (r.state IN ('timed_out','out_of_memory') OR r.state='failed' AND r.exit_code IS NOT NULL AND coalesce(r.outcome_code,'')=ANY(sqlc.arg(judging_outcomes)::text[])) AS failed,
+    l.tool AS loop_tool, low.name AS score_name, low.value AS score_value,
+    (coalesce(r.prompt,'')='' AND (r.github_number IS NULL OR lower(r.checkout_repository)=lower(r.github_repository))
+      AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c WHERE c.run_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM agent_run_contexts c WHERE c.run_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM agent_run_issues i WHERE i.run_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM agent_conversation_messages c WHERE c.run_id=r.id)) AS testable,
+    md5(r.inputs::text||'|'||lower(coalesce(r.checkout_repository,''))||'|'||coalesce(r.github_number,0)::text) AS same
+   FROM latest r
+   LEFT JOIN LATERAL (SELECT o.tool FROM agent_run_loops o WHERE o.run_id=r.id ORDER BY o.repeats DESC, o.tool LIMIT 1) l ON true
+   LEFT JOIN LATERAL (SELECT s.name, avg(s.value) AS value FROM agent_run_scores s WHERE s.run_id=r.id GROUP BY s.name
+     HAVING avg(s.value)<sqlc.arg(score_below)::double precision ORDER BY avg(s.value), s.name LIMIT 1) low ON true
+), tested AS (
+  SELECT DISTINCT md5(t.inputs::text||'|'||lower(coalesce(t.checkout_repository,''))||'|'||coalesce(t.github_number,0)::text) AS same
+   FROM (SELECT v.inputs, v.checkout_repository, v.github_number FROM agent_runs v
+          WHERE v.account_id=sqlc.arg(account_id)::text::uuid AND v.agent_id=sqlc.arg(agent_id)::text::uuid AND v.trigger='test'
+          ORDER BY v.queued_at DESC LIMIT sqlc.arg(max_runs)::integer) t
+), ranked AS (
+  SELECT j.*, count(*) OVER w AS similar_runs, row_number() OVER (PARTITION BY CASE WHEN j.testable THEN j.same ELSE '' END ORDER BY j.finished_at DESC, j.id) AS place
+   FROM judged j
+  WHERE (j.failed OR j.loop_tool IS NOT NULL OR j.score_name IS NOT NULL) AND NOT (j.testable AND EXISTS (SELECT 1 FROM tested t WHERE t.same=j.same))
+  WINDOW w AS (PARTITION BY CASE WHEN j.testable THEN j.same ELSE '' END)
+)
+SELECT id::text AS id, agent_version, state, outcome_code, finished_at, failed::boolean AS failed, coalesce(loop_tool,'')::text AS loop_tool,
+  coalesce(score_name,'')::text AS score_name, coalesce(score_value,0)::double precision AS score_value, testable::boolean AS testable,
+  similar_runs::integer AS similar_runs, left(inputs::text, sqlc.arg(preview_chars)::integer)::text AS inputs_preview
+ FROM ranked WHERE place=1 ORDER BY testable, similar_runs DESC, finished_at DESC, id LIMIT sqlc.arg(max_rows)::integer;

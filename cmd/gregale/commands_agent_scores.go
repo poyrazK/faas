@@ -1,13 +1,14 @@
 package main
 
 // `gregale agent score` (ADR-20261222121500 amendment 7): scores of a run,
-// from 0 to 1.
+// or of a trace of an agent that runs elsewhere, from 0 to 1.
 
 import (
 	"context"
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"text/tabwriter"
 	"time"
@@ -16,11 +17,14 @@ import (
 )
 
 const (
-	agentScoreUsage       = "usage: gregale agent score <list|set|delete> <run-id> [args]"
-	agentScoreListUsage   = "usage: gregale agent score list <run-id> [--json]"
-	agentScoreSetUsage    = "usage: gregale agent score set <run-id> --value 0..1 [--name NAME] [--comment TEXT] [--rater ID] [--json]"
-	agentScoreDeleteUsage = "usage: gregale agent score delete <run-id> --name NAME [--rater ID]"
+	agentScoreUsage       = "usage: gregale agent score <list|set|delete> <run-or-trace-id> [args]"
+	agentScoreListUsage   = "usage: gregale agent score list <run-or-trace-id> [--json]"
+	agentScoreSetUsage    = "usage: gregale agent score set <run-or-trace-id> --value 0..1 [--name NAME] [--comment TEXT] [--rater ID] [--json]"
+	agentScoreDeleteUsage = "usage: gregale agent score delete <run-or-trace-id> --name NAME [--rater ID]"
 )
+
+// A trace ID is 32 hex digits; a run ID is a UUID, with dashes.
+var agentTraceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 func cmdAgentScore(args []string) int {
 	if len(args) > 0 {
@@ -50,9 +54,13 @@ func cmdAgentScoreList(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	scores, err := client.ListAgentRunScores(context.Background(), fs.Arg(0))
+	list, what := client.ListAgentRunScores, "run"
+	if agentTraceIDPattern.MatchString(fs.Arg(0)) {
+		list, what = client.ListAgentTraceScores, "trace"
+	}
+	scores, err := list(context.Background(), fs.Arg(0))
 	if err != nil {
-		return printErr("Could not read the run's scores", err)
+		return printErr("Could not read the "+what+"'s scores", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(scores))
@@ -90,14 +98,18 @@ func cmdAgentScoreSet(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	score, err := client.PutAgentRunScore(context.Background(), fs.Arg(0), *name, api.PutAgentRunScoreRequest{Value: value, Comment: *comment, Rater: *rater})
+	put, what := client.PutAgentRunScore, "run"
+	if agentTraceIDPattern.MatchString(fs.Arg(0)) {
+		put, what = client.PutAgentTraceScore, "trace"
+	}
+	score, err := put(context.Background(), fs.Arg(0), *name, api.PutAgentRunScoreRequest{Value: value, Comment: *comment, Rater: *rater})
 	if err != nil {
-		return printErr("Could not score the run", err)
+		return printErr("Could not score the "+what, err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(score))
 	}
-	PrintOK(osStdout, "%s of the run is %s", terminalSafe(score.Name), scoreText(score.Value))
+	PrintOK(osStdout, "%s of the %s is %s", terminalSafe(score.Name), what, scoreText(score.Value))
 	return 0
 }
 
@@ -122,7 +134,11 @@ func cmdAgentScoreDelete(args []string) int {
 			only = rater
 		}
 	})
-	if err := client.DeleteAgentRunScore(context.Background(), fs.Arg(0), *name, only); err != nil {
+	remove := client.DeleteAgentRunScore
+	if agentTraceIDPattern.MatchString(fs.Arg(0)) {
+		remove = client.DeleteAgentTraceScore
+	}
+	if err := remove(context.Background(), fs.Arg(0), *name, only); err != nil {
 		return printErr("Could not delete the score", err)
 	}
 	if !jsonOutput {

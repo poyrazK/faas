@@ -15247,6 +15247,23 @@ const (
 	AgentScoringSettleSec     = 3600
 	// AgentScoringStatusDays is how far back the status counts runs.
 	AgentScoringStatusDays = 7
+	// The status compares the model's grades with what people gave the same
+	// runs in the last AgentGradeAgreementDays, over at most
+	// AgentGradeAgreementRunsMax graded runs. Two grades at most
+	// AgentGradeNear apart agree. AgentGradeFurthestMax pairs of each
+	// criterion are listed, and AgentGradesUncheckedMax runs nobody scored.
+	AgentGradeAgreementDays    = 30
+	AgentGradeAgreementRunsMax = 1_000
+	AgentGradeNear             = 0.2
+	AgentGradeFurthestMax      = 3
+	AgentGradesUncheckedMax    = 5
+	// AgentTestSuggestionsMax bounds the runs suggested as test cases, whose
+	// inputs are shown up to AgentTestSuggestionPreviewChars.
+	// AgentTestSuggestionScoreBelow is the score under which a run went badly
+	// when a request names none.
+	AgentTestSuggestionsMax         = 20
+	AgentTestSuggestionPreviewChars = 300
+	AgentTestSuggestionScoreBelow   = 0.5
 	// AgentRunScoreAlertRunsMin is how many scored runs a window needs before
 	// an agent_run_score_avg rule can fire.
 	AgentRunScoreAlertRunsMin = 5

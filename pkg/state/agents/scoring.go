@@ -20,6 +20,7 @@ type ScoringStatus struct {
 	SpentMillicents int64
 	GradedToday     int
 	Runs            []api.AgentGradingCount
+	Check           api.AgentGradeCheck
 }
 
 // Scoring reads an agent's scoring: the settings of its latest version, this
@@ -42,6 +43,12 @@ func (s *Store) Scoring(ctx context.Context, accountID, name string) (ScoringSta
 	}
 	for _, row := range rows {
 		out.Runs = append(out.Runs, api.AgentGradingCount{State: row.State, Reason: row.Reason, Runs: int(row.Runs), LastAt: row.LastAt.Time})
+	}
+	if version.Scoring == nil {
+		return out, nil
+	}
+	if out.Check, err = s.gradeCheck(ctx, accountID, agent.ID, version.Version); err != nil {
+		return ScoringStatus{}, err
 	}
 	return out, nil
 }

@@ -6,18 +6,20 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentStatsUsage = "usage: gregale agent stats <name> [--days N] [--json]"
+const agentStatsUsage = "usage: gregale agent stats <name> [--days N] [--daily] [--json]"
 
 // cmdAgentStats compares an agent's versions (ADR-20261222121500 amendment 3).
 func cmdAgentStats(args []string) int {
 	fs := newFlagSet("agents stats", flag.ContinueOnError)
 	days := fs.Int("days", api.AgentStatsDaysDefault, "how many days to look back")
+	daily := fs.Bool("daily", false, "also show each day")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -29,7 +31,11 @@ func cmdAgentStats(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	stats, err := client.GetAgentStats(context.Background(), fs.Arg(0), *days)
+	read := client.GetAgentStats
+	if *daily {
+		read = client.GetAgentDailyStats
+	}
+	stats, err := read(context.Background(), fs.Arg(0), *days)
 	if err != nil {
 		return printErr("Could not read the agent's statistics", err)
 	}
@@ -41,6 +47,7 @@ func cmdAgentStats(args []string) int {
 		return 0
 	}
 	printAgentStats(stats)
+	printAgentDays(stats.Daily)
 	return 0
 }
 
@@ -108,4 +115,28 @@ func printAgentScoreStats(scores []api.AgentScoreStats) {
 
 func agentStatsTime(ms int64) string {
 	return (time.Duration(ms) * time.Millisecond).Round(100 * time.Millisecond).String()
+}
+
+// printAgentDays shows how an agent did each day, oldest first. A day's scores
+// are of the runs that someone or a model scored.
+func printAgentDays(days []api.AgentDayStats) {
+	if len(days) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "\nBy day, UTC")
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "DAY\tRUNS\tSUCCESS\tFAILED\tLOOPED\tCOST\tMEDIAN\tP95\tSCORES")
+	for _, d := range days {
+		success := "-"
+		if percent, ok := (api.AgentVersionStats{Succeeded: d.Succeeded, Failed: d.Failed}).SuccessPercent(); ok {
+			success = fmt.Sprintf("%d%%", percent)
+		}
+		var scores []string
+		for _, s := range d.Scores {
+			scores = append(scores, terminalSafe(s.Name)+" "+scoreText(s.Average))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", terminalSafe(d.Day), d.Runs, success, d.Failed, d.Looped, financialMoney(d.CostMillicents),
+			agentStatsTime(d.P50MS), agentStatsTime(d.P95MS), orDash(strings.Join(scores, ", ")))
+	}
+	_ = tw.Flush()
 }

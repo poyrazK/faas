@@ -72,6 +72,8 @@ func cmdAgents(args []string) int {
 		return cmdAgentTest(args[1:])
 	case "tests":
 		return cmdAgentTests(args[1:])
+	case "test-suggestions":
+		return cmdAgentTestSuggestions(args[1:])
 	case "replay":
 		return cmdAgentReplay(args[1:])
 	case "capture":

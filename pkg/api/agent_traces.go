@@ -261,6 +261,7 @@ type AgentTraceScoring struct {
 	// Traces those queued in the last AgentScoringStatusDays, by outcome.
 	SpentMillicents int64               `json:"spent_millicents"`
 	Traces          []AgentGradingCount `json:"traces"`
+	AgentGradeCheck
 }
 
 // AgentTraceScoringList is GET /v1/agent-trace-scoring. GradedToday counts the

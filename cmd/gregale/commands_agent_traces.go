@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	agentTraceUsage         = "usage: gregale agent trace <list|get|delete|stats|settings> [args]"
-	agentTraceListUsage     = "usage: gregale agent trace list [--agent NAME] [--conversation ID] [--failed] [--limit N] [--before TRACE_ID] [--json]"
+	agentTraceUsage         = "usage: gregale agent trace <list|get|delete|stats|scoring|settings> [args]"
+	agentTraceListUsage     = "usage: gregale agent trace list [--agent NAME] [--conversation ID] [--failed] " + agentSearchUsage + " [--limit N] [--before TRACE_ID] [--json]"
 	agentTraceGetUsage      = "usage: gregale agent trace get <trace-id> [--content] [--json]"
 	agentTraceDeleteUsage   = "usage: gregale agent trace delete <trace-id>"
-	agentTraceStatsUsage    = "usage: gregale agent trace stats [--days N] [--json]"
+	agentTraceStatsUsage    = "usage: gregale agent trace stats [--agent NAME] [--days N] [--json]"
 	agentTraceSettingsUsage = "usage: gregale agent trace settings [--record-content on|off] [--json]"
 )
 
@@ -36,6 +36,8 @@ func cmdAgentTrace(args []string) int {
 			return cmdAgentTraceDelete(args[1:])
 		case "stats":
 			return cmdAgentTraceStats(args[1:])
+		case "scoring":
+			return cmdAgentTraceScoring(args[1:])
 		case "settings":
 			return cmdAgentTraceSettings(args[1:])
 		}
@@ -50,12 +52,13 @@ func cmdAgentTraceList(args []string) int {
 	fs.StringVar(&q.Agent, "agent", "", "only traces of this agent")
 	fs.StringVar(&q.Conversation, "conversation", "", "only traces of this conversation")
 	failed := fs.Bool("failed", false, "only failed traces")
+	addAgentSearchFlags(fs, &q.AgentSearch)
 	fs.IntVar(&q.Limit, "limit", 20, "how many traces to list")
 	fs.StringVar(&q.Before, "before", "", "list traces older than this one")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 || q.Limit < 1 || q.Limit > api.AgentListPageMax {
+	if fs.NArg() != 0 || q.Score != "" && q.ScoreBelow == nil || q.Limit < 1 || q.Limit > api.AgentListPageMax {
 		PrintUsage(os.Stderr, agentTraceListUsage, "agents")
 		return 1
 	}
@@ -73,21 +76,45 @@ func cmdAgentTraceList(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(list))
 	}
+	if len(list.Items) == 0 && (q.Agent != "" || q.Conversation != "" || q.Failed != nil || q.Before != "" || !q.AgentSearch.IsZero()) {
+		_, _ = fmt.Fprintln(osStdout, "No trace matches.")
+		return 0
+	}
 	if len(list.Items) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "No traces. Point your agent's OpenTelemetry exporter at "+agentTraceEndpoint(client.BaseURL()))
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "TRACE\tAGENT\tSTATUS\tSTARTED\tTOOK\tMODEL CALLS\tTOOL CALLS\tERRORS\tTOKENS")
+	_, _ = fmt.Fprintln(tw, "TRACE\tAGENT\tSTATUS\tSTARTED\tTOOK\tMODEL CALLS\tTOOL CALLS\tERRORS\tTOKENS\tEST. COST\tLOOP")
 	for _, t := range list.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\n", terminalSafe(t.ID), terminalSafe(orDash(t.Agent)), agentTraceStatus(t.Failed),
-			t.StartedAt.UTC().Format(time.RFC3339), spanTime(t.StartedAt, t.EndedAt), t.ModelCalls, t.ToolCalls, t.Errors, t.InputTokens+t.OutputTokens)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n", terminalSafe(t.ID), terminalSafe(orDash(t.Agent)), agentTraceStatus(t.Failed),
+			t.StartedAt.UTC().Format(time.RFC3339), spanTime(t.StartedAt, t.EndedAt), t.ModelCalls, t.ToolCalls, t.Errors, t.InputTokens+t.OutputTokens,
+			estimatedCost(t.EstimatedCostMillicents, int64(t.UnpricedModelCalls), int64(t.ModelCalls)), agentTraceLoop(t.Loop))
 	}
 	_ = tw.Flush()
 	if list.NextBefore != "" {
 		_, _ = fmt.Fprintf(osStdout, "\nOlder traces: --before %s\n", terminalSafe(list.NextBefore))
 	}
 	return 0
+}
+
+// estimatedCost is the price of model calls: a dash when none has one, and a
+// plus when some have none.
+func estimatedCost(millicents, unpriced, calls int64) string {
+	switch {
+	case unpriced >= calls:
+		return "-"
+	case unpriced > 0:
+		return financialMoney(millicents) + "+"
+	}
+	return financialMoney(millicents)
+}
+
+func agentTraceLoop(l *api.AgentTraceLoop) string {
+	if l == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%s x%d", terminalSafe(terminalSafeLine(l.Tool, 40)), l.Repeats)
 }
 
 func agentTraceEndpoint(base string) string {
@@ -148,14 +175,28 @@ func cmdAgentTraceGet(args []string) int {
 }
 
 func printAgentTrace(w io.Writer, trace api.AgentTraceDetail, contents map[string]api.AgentTraceSpanContent) {
-	_, _ = fmt.Fprintf(w, "%s  %s  %s  %s  %d input + %d output tokens\n\n", terminalSafe(orDash(trace.Agent)), agentTraceStatus(trace.Failed),
+	_, _ = fmt.Fprintf(w, "%s  %s  %s  %s  %d input + %d output tokens\n", terminalSafe(orDash(trace.Agent)), agentTraceStatus(trace.Failed),
 		trace.StartedAt.UTC().Format(time.RFC3339), spanTime(trace.StartedAt, trace.EndedAt), trace.InputTokens, trace.OutputTokens)
+	if trace.ModelCalls > 0 {
+		_, _ = fmt.Fprintf(w, "Estimated cost: %s, by public list prices", estimatedCost(trace.EstimatedCostMillicents, int64(trace.UnpricedModelCalls), int64(trace.ModelCalls)))
+		if trace.UnpricedModelCalls > 0 {
+			_, _ = fmt.Fprintf(w, "; %d of %d model calls have no known price", trace.UnpricedModelCalls, trace.ModelCalls)
+		}
+		_, _ = fmt.Fprintln(w)
+	}
+	if l := trace.Loop; l != nil {
+		_, _ = fmt.Fprintf(w, "Loop: the same %d tool call(s), ending with %s, %d times in a row with the same results\n", l.Calls, terminalSafe(l.Tool), l.Repeats)
+	}
+	_, _ = fmt.Fprintln(w)
 	depth := agentTraceDepths(trace.Spans)
 	for _, s := range trace.Spans {
 		indent := strings.Repeat("  ", depth[s.ID])
 		line := fmt.Sprintf("%8s  %s%-5s %s  %s", "+"+spanTime(trace.StartedAt, s.StartedAt), indent, terminalSafe(s.Kind), terminalSafe(s.Name), spanTime(s.StartedAt, s.EndedAt))
 		if s.InputTokens+s.OutputTokens > 0 {
 			line += fmt.Sprintf("  %d+%d tokens", s.InputTokens, s.OutputTokens)
+		}
+		if s.EstimatedCostMillicents != nil {
+			line += "  ~" + financialMoney(*s.EstimatedCostMillicents)
 		}
 		if s.Failed {
 			line += "  FAILED"
@@ -213,6 +254,7 @@ func cmdAgentTraceDelete(args []string) int {
 func cmdAgentTraceStats(args []string) int {
 	fs := newFlagSet("agents trace stats", flag.ContinueOnError)
 	days := fs.Int("days", api.AgentStatsDaysDefault, "how many days to look back")
+	agent := fs.String("agent", "", "only this agent, also by day")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -224,7 +266,12 @@ func cmdAgentTraceStats(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	stats, err := client.GetAgentTraceStats(context.Background(), *days)
+	var stats api.AgentTraceStatsList
+	if *agent == "" {
+		stats, err = client.GetAgentTraceStats(context.Background(), *days)
+	} else {
+		stats, err = client.GetAgentTraceDailyStats(context.Background(), *agent, *days)
+	}
 	if err != nil {
 		return printErr("Could not read the statistics", err)
 	}
@@ -235,14 +282,24 @@ func cmdAgentTraceStats(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "No traces in the last %d day(s).\n", *days)
 		return 0
 	}
+	printAgentTraceStats(stats)
+	return 0
+}
+
+func printAgentTraceStats(stats api.AgentTraceStatsList) {
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "AGENT\tTRACES\tFAILED\tMODEL CALLS\tTOOL CALLS\tFAILED STEPS\tINPUT TOKENS\tOUTPUT TOKENS\tMEDIAN\tP95")
+	_, _ = fmt.Fprintln(tw, "AGENT\tTRACES\tFAILED\tLOOPED\tMODEL CALLS\tTOOL CALLS\tFAILED STEPS\tINPUT TOKENS\tOUTPUT TOKENS\tEST. COST\tMEDIAN\tP95\tSCORES")
 	for _, a := range stats.Items {
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n", terminalSafe(orDash(a.Agent)), a.Traces, a.Failed, a.ModelCalls, a.ToolCalls, a.Errors,
-			a.InputTokens, a.OutputTokens, agentStatsTime(a.P50MS), agentStatsTime(a.P95MS))
+		var scores []string
+		for _, s := range a.Scores {
+			scores = append(scores, fmt.Sprintf("%s %s (%d)", terminalSafe(s.Name), scoreText(s.Average), s.Traces))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n", terminalSafe(orDash(a.Agent)), a.Traces, a.Failed, a.Loops, a.ModelCalls, a.ToolCalls, a.Errors,
+			a.InputTokens, a.OutputTokens, estimatedCost(a.EstimatedCostMillicents, a.UnpricedModelCalls, a.ModelCalls), agentStatsTime(a.P50MS), agentStatsTime(a.P95MS),
+			orDash(strings.Join(scores, ", ")))
 	}
 	_ = tw.Flush()
-	return 0
+	printAgentDays(stats.Daily)
 }
 
 func cmdAgentTraceSettings(args []string) int {
