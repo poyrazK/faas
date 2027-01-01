@@ -29,6 +29,7 @@ type contractTestStore interface {
 	state.SecretSyncFailureNoticeStore
 	state.ReleaseNotesStore
 	state.VisualCheckStore
+	state.PreviewTesterStore
 	state.ReleaseNotesDeliveryStore
 	state.MigrationCheckStore
 	state.OldTabReleaseStore

@@ -26659,6 +26659,47 @@ const (
 // uses sandbox browser time, which Free does not have.
 var VisualChecksEnabled = [4]bool{false, true, true, true}
 
+// Agent tests of pull request previews (ADR-20270101160000). A test is one
+// browser run: it counts against SandboxBrowserRunsActiveMax, the plan's
+// sandbox usage and the account's own AI integration.
+const (
+	PreviewTestTasksMax     = 10
+	PreviewTestTaskMaxChars = 500
+	PreviewTesterLoginsMax  = 5
+	PreviewTestStepsDefault = 60
+	// PreviewTestLifetimeSecs bounds the browser session of one test.
+	PreviewTestLifetimeSecs = 1800
+
+	// A report keeps at most this much of the agent's answer.
+	PreviewTestProblemsMax     = 10
+	PreviewTestStepsListedMax  = 10
+	PreviewTestTextMaxBytes    = 400
+	PreviewTestCommentMaxBytes = 60_000
+	// PreviewTestPullRequestMaxChars is how much of a pull request's
+	// description, and PreviewTestFilesMax how many of its files, the agent is
+	// told.
+	PreviewTestPullRequestMaxChars = 2000
+	PreviewTestFilesMax            = 40
+
+	PreviewTestListMax       = 50
+	PreviewTestKeepDays      = 90
+	PreviewTestIntervalSecs  = 5
+	PreviewTestLookbackHours = 24
+	PreviewTestBatch         = 16
+	PreviewTestWorkers       = 4
+	PreviewTestStepSecs      = 45
+	PreviewTestLeaseSecs     = 90
+	// PreviewTestRetrySecs is how long a test that found no place among the
+	// account's active runs waits, and PreviewTestQueueHours how long in all.
+	PreviewTestRetrySecs    = 30
+	PreviewTestQueueHours   = 6
+	PreviewTestCommentHours = 1
+)
+
+// PreviewTesterEnabled are the plans that may test previews with an agent: a
+// test is a browser run, which Free does not have.
+var PreviewTesterEnabled = [4]bool{false, true, true, true}
+
 // AppVolumeRollbackDeploymentsKept is how many of an app's newest
 // superseded deployments, per scope, keep the volume versions they read,
 // so a rollback to one still has its data (ADR-20261228093500 §2).

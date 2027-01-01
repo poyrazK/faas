@@ -1216,6 +1216,16 @@ const (
 	CodeVisualCheckNotReady = "visual_check_not_ready"
 	// CodePlanVisualChecksNotAllowed means the plan has no sandbox browsers.
 	CodePlanVisualChecksNotAllowed = "plan_visual_checks_not_allowed"
+	// CodePlanPreviewTesterNotAllowed means the plan has no browser runs
+	// (ADR-20270101160000).
+	CodePlanPreviewTesterNotAllowed = "plan_preview_tester_not_allowed"
+	// CodePreviewTesterOff means the app's preview tester has no settings.
+	CodePreviewTesterOff = "preview_tester_off"
+	// CodePreviewNotServing means the pull request has no serving preview of
+	// the app.
+	CodePreviewNotServing = "preview_not_serving"
+	// CodePreviewTestActive means the pull request's preview is being tested.
+	CodePreviewTestActive = "preview_test_active"
 	// CodeMigrationRisks means the app blocks risky SQL migrations and the
 	// source brings one (ADR-20261227090000).
 	CodeMigrationRisks = "migration_risks_found"
