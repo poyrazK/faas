@@ -15,7 +15,8 @@ opened by that token would not start CI, so a person opens it from the link
 
 A wrong price lets a customer pass a cost cap or stops them early, so the
 issue puts first what a reviewer should compare with the provider's own page:
-prices that fell, or that moved by half or more.
+prices that appeared on a known model, fell, or moved by half or more, and any
+change to a known model's long-prompt price.
 
 Usage:
   ./scripts/ci/ai_price_refresh.py [--repo-root PATH] [--dry-run]
@@ -70,14 +71,22 @@ def changes_between(old: dict[str, dict], new: dict[str, dict]) -> list[Change]:
     return changes
 
 
-def needs_a_look(change: Change) -> bool:
-    """A surcharge that went, or a price that fell or moved by half or more."""
-    name, _, _, old, new = change
-    if name not in ("catalog", "long_context") or old is None:
+def needs_a_look(change: Change, priced: dict[str, dict]) -> bool:
+    """A price that appeared, fell or moved by half or more, or a changed surcharge.
+
+    priced is the old catalog's rows by provider: a new model's tier is part
+    of its new price, but a tier on a model that had none is a price rise.
+    """
+    name, provider, model, old, new = change
+    if name == "long_context":
+        return old is not None or model in priced.get(provider, {})
+    if name != "catalog" or old is None:
         return False
     if new is None:
         return True
     for before, after in zip(old, new):
+        if not before and after:
+            return True
         if before and (after is None or after < before or after * 2 >= before * 3):
             return True
     return False
@@ -108,17 +117,19 @@ def table(changes: list[Change], fields: dict[str, list[str]]) -> str:
     return "| File | Provider | Model | Change |\n|---|---|---|---|\n" + "\n".join(rows) + "\n"
 
 
-def issue_body(repo: str, branch: str, changes: list[Change], fields: dict[str, list[str]]) -> str:
+def issue_body(repo: str, branch: str, changes: list[Change], fields: dict[str, list[str]],
+               priced: dict[str, dict]) -> str:
     query = urllib.parse.urlencode({"expand": "1", "title": PR_TITLE})
-    look = [change for change in changes if needs_a_look(change)]
-    rest = [change for change in changes if not needs_a_look(change)]
+    look = [change for change in changes if needs_a_look(change, priced)]
+    rest = [change for change in changes if not needs_a_look(change, priced)]
     body = (f"LiteLLM's newest list changes {len(changes)} row(s) of the AI gateway's price files. "
             f"Branch {code(branch)} carries them.\n\n"
             f"**[Open the pull request](https://github.com/{repo}/compare/main...{branch}?{query})**. "
             "Customers get the prices with the next release of apid and outboundd.\n\n"
             "Prices are US-dollar millicents (100,000 = $1), per million tokens unless the field says otherwise.\n")
     if look:
-        body += ("\n**Compare these with the provider's own price page.** They fell, or moved by half or more.\n\n"
+        body += ("\n**Compare these with the provider's own price page.** They are new on a known model, fell, or moved by "
+                 "half or more, or the long-prompt price changed.\n\n"
                  + table(look, fields))
     if rest:
         body += "\n**Other changes**\n\n" + table(rest, fields)
@@ -180,7 +191,7 @@ def main() -> int:
     stamp = os.environ.get("AI_PRICE_REFRESH_DATE") or dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
     branch = f"automation/ai-prices-{stamp}-{os.environ.get('GITHUB_RUN_ID', 'local')}"
     fields = {name: new[name]["fields"] for name in ("catalog", "long_context")}
-    body = issue_body(repo, branch, changes, fields)
+    body = issue_body(repo, branch, changes, fields, old["catalog"]["providers"])
     if args.dry_run:
         print(f"ai-prices: dry run, would push {branch}\n\n{body}")
         return 0

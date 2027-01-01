@@ -242,6 +242,16 @@ func (c aiExactCost) roundedUp() int64 {
 	return c.Millicents
 }
 
+// plus adds two costs exactly, up to the most one settlement records.
+func (c aiExactCost) plus(other aiExactCost) aiExactCost {
+	fraction := c.Fraction + other.Fraction
+	millicents := c.Millicents + other.Millicents + fraction/aiCostFractionScale
+	if millicents >= api.MaxOutboundAICostMillicents {
+		return aiExactCost{Millicents: api.MaxOutboundAICostMillicents}
+	}
+	return aiExactCost{Millicents: millicents, Fraction: fraction % aiCostFractionScale}
+}
+
 // priceCostMillicents prices one call, rounding up to a whole millicent so
 // a reservation never under-counts. Settlement keeps the exact cost instead
 // (priceExactCost) and carries the remainder (ADR-20261207081550).

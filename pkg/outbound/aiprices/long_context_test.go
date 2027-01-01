@@ -80,3 +80,23 @@ func TestProviderListPrices(t *testing.T) {
 		}
 	}
 }
+
+// AWS charges 10% more than the global price inside one geography and 20%
+// more in GovCloud; a profile without a catalog row gets the fee added.
+func TestBedrockRegionalFee(t *testing.T) {
+	catalog := Default()
+	base, ok := catalog.Lookup(api.OutboundAIProviderBedrock, "anthropic.claude-opus-5-6")
+	if !ok {
+		t.Fatal("no base price")
+	}
+	for prefix, percent := range map[string]int64{"in.": 110, "jp.": 110, "us.": 110, "us-gov.": 120, "global.": 100} {
+		got, ok := catalog.Lookup(api.OutboundAIProviderBedrock, prefix+"anthropic.claude-opus-5-6")
+		if !ok || got.Price.Input != base.Price.Input*percent/100 || got.Price.Output != base.Price.Output*percent/100 ||
+			got.Price.CachedInput != base.Price.CachedInput*percent/100 {
+			t.Errorf("%s = %+v, %v; want %d%% of %+v", prefix, got, ok, percent, base.Price)
+		}
+	}
+	if _, ok := catalog.providers[api.OutboundAIProviderBedrock]["jp.anthropic.claude-opus-5-6"]; ok {
+		t.Error("jp. has its own row now: pick another profile for the fee case")
+	}
+}

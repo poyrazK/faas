@@ -143,6 +143,24 @@ class RefreshTest(unittest.TestCase):
         # A model name from outside cannot end its code span or add a link.
         self.assertIn("`gpt-new?@octocat??x??y?`", rest)
 
+    def test_new_surcharges_and_fees_of_a_known_model_come_first(self) -> None:
+        tier = {"input_cost_per_token_above_200k_tokens": 2e-6, "output_cost_per_token_above_200k_tokens": 3e-6}
+        for name, prices, want in (
+            ("tier on a flat model", {"gpt-steady": model("openai", 1e-6, 2e-6, **tier)}, True),
+            ("raised threshold", {"gpt-tiered": {key.replace("272k", "300k"): value
+                                                 for key, value in BASE["gpt-tiered"].items()}}, True),
+            ("new fee", {"gpt-steady": model("openai", 1e-6, 2e-6,
+                                             search_context_cost_per_query={"search_context_size_low": 0.01})}, True),
+            ("small rise", {"gpt-steady": model("openai", 1.1e-6, 2e-6)}, False),
+            ("new model with a tier", {"gpt-new": model("openai", 1e-6, 2e-6, **tier)}, False),
+        ):
+            with self.subTest(name):
+                self.generate({**BASE, **prices}, "--write")
+                body = self.refresh("--dry-run").stdout
+                self.assertIn("would push", body)
+                self.assertEqual("Compare these with the provider" in body, want)
+                git(self.repo, "checkout", "--", DIR)
+
     def test_change_comments_on_the_open_issue(self) -> None:
         self.issues.write_text(json.dumps([{"number": 7, "title": "AI model prices changed again"},
                                            {"number": 9, "title": "AI model prices changed"}]))
