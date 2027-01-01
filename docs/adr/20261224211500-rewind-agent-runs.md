@@ -284,6 +284,12 @@ in the workspace it leaves. The size of the repository no longer counts toward
   and still records the run's end, within 15 seconds.
 - **Runs on uploaded files** (a dev run's or a customer's) save everything as before:
   those files expire on their own terms, or are deleted when their owner asks.
+- **Switch.** `FAAS_AGENTD_SAVE_SINCE_CHECKOUT=1` (`faas_agentd_save_since_checkout`), off by
+  default. The run that goes on from such files has `checkout_bytes` in its request, which an
+  older guest refuses, so it goes on only after every node's schedd, vmmd and guest know that
+  field. Turning it off has new runs save everything again; files saved before stay usable on
+  nodes that know the field. Going back to a release without it makes them unusable until they
+  expire.
 - **Old and new components.** agentd asks through the environment variable
   `GREGALE_SAVE_SINCE_CHECKOUT`, not a request field, so an older guest is not broken by it:
   it saves everything and does not say `from_checkout`. An older vmmd or schedd would refuse

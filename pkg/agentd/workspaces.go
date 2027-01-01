@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
@@ -83,9 +84,18 @@ type workspaceCleanup struct {
 }
 
 // remove deletes one workspace: the objects first, then its record, so a
-// failure is retried and never leaves an unnamed object.
+// failure is retried and never leaves an unnamed object. A lost attempt of the
+// run may have stored the one the record does not name.
 func (c *workspaceCleanup) remove(ctx context.Context, w agentstore.ExpiredWorkspace) error {
-	for _, key := range []string{w.ImageKey, w.Key} {
+	keys := []string{w.ImageKey, w.Key}
+	if w.Key != "" {
+		for _, key := range []string{agentrunproto.WorkspaceImageKey(w.AccountID, w.RunID), agentrunproto.WorkspaceChangesKey(w.AccountID, w.RunID)} {
+			if !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	for _, key := range keys {
 		if err := c.deleteObject(ctx, key); err != nil {
 			return fmt.Errorf("delete workspace of run %s: %w", w.RunID, err)
 		}

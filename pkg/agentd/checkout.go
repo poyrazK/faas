@@ -181,18 +181,16 @@ func (c *Checkouts) markCommit(ctx context.Context, accountID, digest string) er
 	return nil
 }
 
-// stillStored marks an archive stored before there were marks, and reports
-// whether it is still there: until then an upload could take it along.
+// stillStored reports whether a commit's archive is still there, and marks one
+// stored before there were marks: until then an upload could take it along.
+// The mark alone does not say so: fetch writes it before the archive.
 func (c *Checkouts) stillStored(ctx context.Context, accountID, digest string) (bool, error) {
 	mark, err := c.Storage.Get(ctx, agentrunproto.CommitMarkKey(accountID, digest))
 	if err == nil {
 		_ = mark.Close()
-		return true, nil
-	}
-	if !storage.IsNotFound(err) {
+	} else if !storage.IsNotFound(err) {
 		return false, fmt.Errorf("agentd: checkout: read the mark: %w", err)
-	}
-	if err := c.markCommit(ctx, accountID, digest); err != nil {
+	} else if err := c.markCommit(ctx, accountID, digest); err != nil {
 		return false, err
 	}
 	image, err := storage.GetRange(ctx, c.Storage, inputImageKey(accountID, digest), 0, 1)

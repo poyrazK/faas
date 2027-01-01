@@ -30435,7 +30435,7 @@ func (q *Queries) ListExpiredAgentRunCheckpoints(ctx context.Context, db DBTX, m
 }
 
 const listExpiredAgentRunWorkspaces = `-- name: ListExpiredAgentRunWorkspaces :many
-SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.image_key, '')::text AS image_key FROM agent_run_workspaces w
+SELECT w.run_id::text AS run_id, w.account_id::text AS account_id, coalesce(w.storage_key, '')::text AS storage_key, coalesce(w.image_key, '')::text AS image_key FROM agent_run_workspaces w
  WHERE w.expires_at < now() - interval '5 minutes'
  AND NOT EXISTS (SELECT 1 FROM agent_run_continuations c JOIN agent_runs r ON r.id=c.run_id
    WHERE c.from_run_id=w.run_id AND r.state IN ('queued','starting','running'))
@@ -30444,6 +30444,7 @@ SELECT w.run_id::text AS run_id, coalesce(w.storage_key, '')::text AS storage_ke
 
 type ListExpiredAgentRunWorkspacesRow struct {
 	RunID      string
+	AccountID  string
 	StorageKey string
 	ImageKey   string
 }
@@ -30459,7 +30460,12 @@ func (q *Queries) ListExpiredAgentRunWorkspaces(ctx context.Context, db DBTX, ma
 	items := []ListExpiredAgentRunWorkspacesRow{}
 	for rows.Next() {
 		var i ListExpiredAgentRunWorkspacesRow
-		if err := rows.Scan(&i.RunID, &i.StorageKey, &i.ImageKey); err != nil {
+		if err := rows.Scan(
+			&i.RunID,
+			&i.AccountID,
+			&i.StorageKey,
+			&i.ImageKey,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -42947,8 +42953,8 @@ SELECT r.id, r.account_id, 'saving', $1::text, now() + make_interval(days=>$2::i
   FROM agent_runs r LEFT JOIN agent_conversation_messages m ON m.run_id=r.id AND m.role='user'
  WHERE r.id=$3::text::uuid AND r.account_id=$4::text::uuid
  AND r.lease_token=$5::text AND r.state='running'
-ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at
- WHERE agent_run_workspaces.status='saving' AND agent_run_workspaces.storage_key=excluded.storage_key
+ON CONFLICT (run_id) DO UPDATE SET expires_at=excluded.expires_at, storage_key=excluded.storage_key
+ WHERE agent_run_workspaces.status='saving'
 `
 
 type ReserveAgentRunWorkspaceParams struct {
@@ -42961,7 +42967,8 @@ type ReserveAgentRunWorkspaceParams struct {
 
 // Names a workspace's object before it is written, so an upload cut short
 // is still found and deleted. Fenced by the run's lease. A lost attempt may
-// have reserved the same object already.
+// have reserved one already, and not the same when only one of the two saved
+// just its changes; pruning deletes either.
 func (q *Queries) ReserveAgentRunWorkspace(ctx context.Context, db DBTX, arg ReserveAgentRunWorkspaceParams) (int64, error) {
 	result, err := db.Exec(ctx, reserveAgentRunWorkspace,
 		arg.StorageKey,

@@ -14,6 +14,7 @@ Environment=FAAS_AGENTD_OUTCOME_CHECKS={{ '1' if faas_agentd_outcome_checks | bo
 Environment=FAAS_AGENTD_RUN_HANDOVER={{ '1' if faas_agentd_run_handover | bool else '0' }}
 Environment=FAAS_AGENTD_RUN_RESTARTS={{ '1' if faas_agentd_run_restarts | bool else '0' }}
 Environment=FAAS_AGENTD_RUN_WORKSPACES={{ '1' if faas_agentd_run_workspaces | bool else '0' }}
+Environment=FAAS_AGENTD_SAVE_SINCE_CHECKOUT={{ '1' if faas_agentd_save_since_checkout | bool else '0' }}
 {% if faas_agentd_s3_endpoint %}
 Environment=FAAS_AGENTD_S3_ENDPOINT={{ faas_agentd_s3_endpoint }}
 {% endif %}

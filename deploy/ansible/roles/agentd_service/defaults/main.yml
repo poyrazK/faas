@@ -55,6 +55,11 @@ faas_agentd_run_restarts: false
 # node's schedd, vmmd and agent guest run a release that saves workspaces, and
 # before the agent_run_workspaces platform flag.
 faas_agentd_run_workspaces: false
+# ADR-20261224211500 amendment 3: a run that started from a commit keeps only
+# what changed since. Needs run_workspaces. Turn on only after every agent
+# node's schedd, vmmd and agent guest run a release with it. What was kept while
+# it was on needs such a node for as long as it is kept.
+faas_agentd_save_since_checkout: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

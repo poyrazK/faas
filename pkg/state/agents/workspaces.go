@@ -295,7 +295,7 @@ func planWorkspacesKept(plan string) int32 {
 // ExpiredWorkspace is a workspace to delete; Key and ImageKey are empty when
 // it has no such object.
 type ExpiredWorkspace struct {
-	RunID, Key, ImageKey string
+	RunID, AccountID, Key, ImageKey string
 }
 
 // ExpiredWorkspaces lists up to api.AgentRunWorkspacePruneBatch expired
@@ -307,7 +307,7 @@ func (s *Store) ExpiredWorkspaces(ctx context.Context) ([]ExpiredWorkspace, erro
 	}
 	out := make([]ExpiredWorkspace, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, ExpiredWorkspace{RunID: r.RunID, Key: r.StorageKey, ImageKey: r.ImageKey})
+		out = append(out, ExpiredWorkspace{RunID: r.RunID, AccountID: r.AccountID, Key: r.StorageKey, ImageKey: r.ImageKey})
 	}
 	return out, nil
 }

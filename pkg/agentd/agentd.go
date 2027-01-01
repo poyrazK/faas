@@ -85,6 +85,11 @@ type Config struct {
 	// (ADR-20261224211500). It needs kept workspaces, and stays off until
 	// every node's schedd, vmmd and guest know the request field.
 	Checkpoints bool
+	// SaveSinceCheckout has a run that started from a commit save only what
+	// changed since (ADR-20261224211500 amendment 3). It stays off until every
+	// node's schedd, vmmd and guest know the request field of a run that goes
+	// on from such files.
+	SaveSinceCheckout bool
 	// RunResults lets a preset's agent fix a result its schema refuses, and
 	// collects a checkout's changes for a pull request (ADR-20261224190100).
 	// It stays off for the same reason.
@@ -588,7 +593,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
-	savedFrom := saveSinceCheckout(claim, &req)
+	var savedFrom *agentstore.CheckoutArchive
+	if a.cfg.SaveSinceCheckout {
+		savedFrom = saveSinceCheckout(claim, &req)
+	}
 	a.wireRunResults(claim, repair, &req)
 	if err := req.Validate(); err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})

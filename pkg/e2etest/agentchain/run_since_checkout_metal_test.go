@@ -86,7 +86,7 @@ func TestMetalAgentRunRewindsALargeCheckout(t *testing.T) {
 		`{resumed,status,`, `{resumed,status,edited:fs.readFileSync("/input/repo/edited","utf8"),old:fs.existsSync("/input/repo/old"),unchanged:unchanged(),`,
 		`const session=`, `const unchanged=()=>{const h=require("crypto").createHash("sha256");let n=0;for(let i=0;i<2000;i++){const f="/input/repo/src/"+i%50+"/"+i;h.update(fs.readFileSync(f));n+=fs.statSync(f).mtimeMs===Date.UTC(2026,0,2,3,4,5)?1:0}return n+" "+h.digest("hex")};const session=`,
 	).Replace(steppingClaude)
-	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": claude}, "FAAS_AGENTD_RUN_CHECKPOINTS=1", "FAAS_AGENTD_CHECKOUTS=1")
+	c := startWorkspaceChain(t, map[string]string{"usr/local/bin/claude": claude}, "FAAS_AGENTD_RUN_CHECKPOINTS=1", "FAAS_AGENTD_SAVE_SINCE_CHECKOUT=1", "FAAS_AGENTD_CHECKOUTS=1")
 	releaseFlag(t, ctx, c.pool, platformflags.AgentRunCheckpoints)
 	var accountID string
 	if err := c.pool.QueryRow(ctx, `SELECT account_id::text FROM outbound_integrations WHERE id=$1`, c.integration).Scan(&accountID); err != nil {

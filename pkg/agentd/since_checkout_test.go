@@ -115,6 +115,16 @@ func TestRunSavesOnlyWhatChangedSinceItsCheckout(t *testing.T) {
 		t.Errorf("after an older guest: %+v, %+v", next, f.fake.run.Restore)
 	}
 
+	// With the switch off a run is not asked to, and one that goes on from
+	// changes still gets their commit.
+	f.fake.sinceCheckout = true
+	off := newAgentdWith(t, f.store, f.fake, func(c *agentd.Config) { c.Checkpoints = true }).
+		WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: f.backend, TempDir: f.temp})
+	if next := f.run(off, first.ID, nil); next.State != agentstore.StateSucceeded || f.drive(commitArchive) != "the end" ||
+		f.fake.run.Env[agentrunproto.SinceCheckoutEnv] != "" {
+		t.Errorf("with the switch off: %+v, env %v", next, f.fake.run.Env)
+	}
+
 	// Without the commit's archive the run cannot go back, and says so before
 	// it boots.
 	if err := f.backend.Delete(ctx, agentrunproto.InputImageKey(account, digestOf(commitArchive))); err != nil {
@@ -156,7 +166,7 @@ func TestStoppingWhileAWorkspaceIsStoredKeepsTheResult(t *testing.T) {
 	slow := &slowStore{StorageBackend: f.backend, began: make(chan struct{})}
 	f.fake.sinceCheckout = true
 	f.fake.files = []agentrunproto.OutputFile{agentrunproto.NewOutputFile("report.txt", []byte("all good"))}
-	replica := newAgentd(t, f.store, f.fake).WithOutputFiles(&agentd.OutputFiles{Storage: f.backend}).
+	replica := newAgentdWith(t, f.store, f.fake, func(c *agentd.Config) { c.SaveSinceCheckout = true }).WithOutputFiles(&agentd.OutputFiles{Storage: f.backend}).
 		WithCheckouts(&agentd.Checkouts{Source: &fakeSource{archive: repoArchive(t)}, Storage: f.backend, TempDir: f.temp}).
 		WithWorkspaces(&agentd.Workspaces{Store: f.store, Storage: slow, TempDir: f.temp})
 	prompt := "fix it"

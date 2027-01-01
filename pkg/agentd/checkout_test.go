@@ -149,6 +149,18 @@ func TestCheckoutIsMarkedAgainstTheUploadSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepare(2) // gone: fetched again
+
+	// Gone again, and GitHub does not answer: the mark written meanwhile must
+	// not pass for the archive, or no run on the commit ever starts again.
+	if err := errors.Join(backend.Delete(ctx, mark), backend.Delete(ctx, key)); err != nil {
+		t.Fatal(err)
+	}
+	source.err = status.Error(codes.Unavailable, "GitHub is down")
+	if _, _, err := c.Prepare(ctx, checkoutClaim()); err == nil {
+		t.Fatal("prepared a checkout that is not stored")
+	}
+	source.err = nil
+	prepare(4)
 }
 
 func TestCheckoutFailures(t *testing.T) {
