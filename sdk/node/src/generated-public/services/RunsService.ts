@@ -1407,22 +1407,27 @@ export class RunsService {
     });
   }
   /**
-   * List desktop runs from every sandbox session, newest first.
-   * Requires access to desktop runs.
-   * @returns SandboxRunList The desktop runs and the position of the next page.
+   * List desktop and browser runs from every sandbox session, newest first.
+   * Requires access to desktop runs. A browser run has a view.
+   * @returns SandboxRunList The runs and the position of the next page.
    * @throws ApiError
    */
   public static listDesktopRuns({
+    kind,
     state,
     before,
     limit = 50,
   }: {
     /**
-     * Only desktop runs in this state.
+     * Only runs of this kind. Leave it out for both.
+     */
+    kind?: 'browser' | 'desktop',
+    /**
+     * Only runs in this state.
      */
     state?: 'queued' | 'thinking' | 'acting' | 'waiting_for_person' | 'succeeded' | 'failed' | 'cancelled',
     /**
-     * The next_before of the previous page of desktop runs.
+     * The next_before of the previous page of runs.
      */
     before?: string,
     /**
@@ -1434,6 +1439,7 @@ export class RunsService {
       method: 'GET',
       url: '/v1/desktop-runs',
       query: {
+        'kind': kind,
         'state': state,
         'before': before,
         'limit': limit,

@@ -63,12 +63,17 @@ func (c *Client) ListSandboxDesktopRuns(ctx context.Context, sandboxID string) (
 
 // SandboxRunQuery selects a page of an account's runs.
 type SandboxRunQuery struct {
+	// Kind is browser or desktop; empty lists both.
+	Kind          string
 	State, Before string
 	Limit         int
 }
 
 func (q SandboxRunQuery) encode() string {
 	v := url.Values{}
+	if q.Kind != "" {
+		v.Set("kind", q.Kind)
+	}
 	if q.State != "" {
 		v.Set("state", q.State)
 	}
@@ -84,16 +89,11 @@ func (q SandboxRunQuery) encode() string {
 	return "?" + v.Encode()
 }
 
-// ListAccountDesktopRuns lists the account's desktop runs in every session.
-func (c *Client) ListAccountDesktopRuns(ctx context.Context, q SandboxRunQuery) (SandboxRunList, error) {
+// ListAccountSandboxRuns lists the account's desktop and browser runs in every
+// session.
+func (c *Client) ListAccountSandboxRuns(ctx context.Context, q SandboxRunQuery) (SandboxRunList, error) {
 	var out SandboxRunList
 	return out, c.do(ctx, "GET", "/v1/desktop-runs"+q.encode(), nil, &out)
-}
-
-// ListAccountBrowserRuns lists the account's browser runs in every session.
-func (c *Client) ListAccountBrowserRuns(ctx context.Context, q SandboxRunQuery) (SandboxRunList, error) {
-	var out SandboxRunList
-	return out, c.do(ctx, "GET", "/v1/browser-runs"+q.encode(), nil, &out)
 }
 
 // CancelSandboxDesktopRun ends an active run.

@@ -174,8 +174,8 @@ type SandboxDesktopRunList struct {
 // SandboxRunListPageMax bounds a page of an account's runs.
 const SandboxRunListPageMax = 100
 
-// SandboxRunList is GET /v1/browser-runs and GET /v1/desktop-runs: the
-// account's runs of that kind in every session, newest first. Runs come
+// SandboxRunList is GET /v1/desktop-runs: the account's desktop and browser
+// runs in every session, newest first. A browser run has a view. Runs come
 // without their answer, data and schema; read a run at its result_url for
 // those. NextBefore, when set, is the next page's before.
 type SandboxRunList struct {

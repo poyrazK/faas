@@ -27545,7 +27545,7 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE account_id = $1::text::uuid
- AND (view IS NOT NULL) = $2::boolean
+ AND ($2::text = '' OR (view IS NOT NULL) = ($2::text = 'browser'))
  AND ($3::text = '' OR state = $3::text)
  AND ($4::timestamptz IS NULL
   OR (created_at, id) < ($4::timestamptz, $5::text::uuid))
@@ -27558,7 +27558,7 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
 
 type ListAccountSandboxRunsParams struct {
 	AccountID string
-	Browser   bool
+	Kind      string
 	State     string
 	BeforeAt  pgtype.Timestamptz
 	BeforeID  pgtype.Text
@@ -27603,14 +27603,14 @@ type ListAccountSandboxRunsRow struct {
 	FilesDeletedAt   pgtype.Timestamptz
 }
 
-// The account's browser runs, or its desktop runs, in every session, newest
-// first. Only a browser's run has a view. Repair sessions stay hidden, and
+// The account's runs in every session, newest first; kind browser or desktop
+// keeps one kind. Only a browser's run has a view. Repair sessions stay hidden, and
 // app_read says whether the caller may see sessions linked to an app. A page leaves out the answer, data and schema,
 // which can take 200 KB a run.
 func (q *Queries) ListAccountSandboxRuns(ctx context.Context, db DBTX, arg ListAccountSandboxRunsParams) ([]ListAccountSandboxRunsRow, error) {
 	rows, err := db.Query(ctx, listAccountSandboxRuns,
 		arg.AccountID,
-		arg.Browser,
+		arg.Kind,
 		arg.State,
 		arg.BeforeAt,
 		arg.BeforeID,

@@ -2516,6 +2516,7 @@ from .list_cron_runs_response import ListCronRunsResponse
 from .list_delayed_tasks_response import ListDelayedTasksResponse
 from .list_deploy_tokens_response import ListDeployTokensResponse
 from .list_deployment_audit_response import ListDeploymentAuditResponse
+from .list_desktop_runs_kind import ListDesktopRunsKind
 from .list_desktop_runs_state import ListDesktopRunsState
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
@@ -8384,6 +8385,7 @@ __all__ = (
     "ListDelayedTasksResponse",
     "ListDeploymentAuditResponse",
     "ListDeployTokensResponse",
+    "ListDesktopRunsKind",
     "ListDesktopRunsState",
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",

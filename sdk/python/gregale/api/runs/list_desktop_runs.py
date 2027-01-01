@@ -5,6 +5,7 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.list_desktop_runs_kind import ListDesktopRunsKind
 from ...models.list_desktop_runs_state import ListDesktopRunsState
 from ...models.problem import Problem
 from ...models.sandbox_run_list import SandboxRunList
@@ -13,12 +14,19 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     *,
+    kind: ListDesktopRunsKind | Unset = UNSET,
     state: ListDesktopRunsState | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    json_kind: str | Unset = UNSET
+    if not isinstance(kind, Unset):
+        json_kind = kind
+
+    params["kind"] = json_kind
 
     json_state: str | Unset = UNSET
     if not isinstance(state, Unset):
@@ -94,15 +102,17 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
+    kind: ListDesktopRunsKind | Unset = UNSET,
     state: ListDesktopRunsState | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[Problem | SandboxRunList]:
-    """List desktop runs from every sandbox session, newest first.
+    """List desktop and browser runs from every sandbox session, newest first.
 
-     Requires access to desktop runs.
+     Requires access to desktop runs. A browser run has a view.
 
     Args:
+        kind (ListDesktopRunsKind | Unset):
         state (ListDesktopRunsState | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -116,6 +126,7 @@ def sync_detailed(
     """
 
     kwargs = _get_kwargs(
+        kind=kind,
         state=state,
         before=before,
         limit=limit,
@@ -131,15 +142,17 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
+    kind: ListDesktopRunsKind | Unset = UNSET,
     state: ListDesktopRunsState | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Problem | SandboxRunList | None:
-    """List desktop runs from every sandbox session, newest first.
+    """List desktop and browser runs from every sandbox session, newest first.
 
-     Requires access to desktop runs.
+     Requires access to desktop runs. A browser run has a view.
 
     Args:
+        kind (ListDesktopRunsKind | Unset):
         state (ListDesktopRunsState | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -154,6 +167,7 @@ def sync(
 
     return sync_detailed(
         client=client,
+        kind=kind,
         state=state,
         before=before,
         limit=limit,
@@ -163,15 +177,17 @@ def sync(
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
+    kind: ListDesktopRunsKind | Unset = UNSET,
     state: ListDesktopRunsState | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[Problem | SandboxRunList]:
-    """List desktop runs from every sandbox session, newest first.
+    """List desktop and browser runs from every sandbox session, newest first.
 
-     Requires access to desktop runs.
+     Requires access to desktop runs. A browser run has a view.
 
     Args:
+        kind (ListDesktopRunsKind | Unset):
         state (ListDesktopRunsState | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -185,6 +201,7 @@ async def asyncio_detailed(
     """
 
     kwargs = _get_kwargs(
+        kind=kind,
         state=state,
         before=before,
         limit=limit,
@@ -198,15 +215,17 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
+    kind: ListDesktopRunsKind | Unset = UNSET,
     state: ListDesktopRunsState | Unset = UNSET,
     before: str | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Problem | SandboxRunList | None:
-    """List desktop runs from every sandbox session, newest first.
+    """List desktop and browser runs from every sandbox session, newest first.
 
-     Requires access to desktop runs.
+     Requires access to desktop runs. A browser run has a view.
 
     Args:
+        kind (ListDesktopRunsKind | Unset):
         state (ListDesktopRunsState | Unset):
         before (str | Unset):
         limit (int | Unset):  Default: 50.
@@ -222,6 +241,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             client=client,
+            kind=kind,
             state=state,
             before=before,
             limit=limit,

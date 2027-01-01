@@ -372,10 +372,11 @@ func (s *Store) ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID
 	return out, nil
 }
 
-// SandboxRunFilter selects runs of one kind across an account's sessions.
+// SandboxRunFilter selects runs across an account's sessions.
 type SandboxRunFilter struct {
-	Browser bool
-	State   string
+	// Kind is RunKindBrowser, RunKindDesktop, or empty for both.
+	Kind  string
+	State string
 	// Before is the Cursor of the last run already seen.
 	Before string
 	// AppRead is whether the caller may see sessions linked to an app.
@@ -389,14 +390,14 @@ func (r SandboxDesktopRun) Cursor() string {
 	return RunMemory{ID: r.ID, CreatedAt: r.CreatedAt}.Cursor()
 }
 
-// ListAccountSandboxRuns is the account's runs of a kind, newest first,
+// ListAccountSandboxRuns is the account's runs, newest first,
 // without their answers, data and schemas.
 func (s *Store) ListAccountSandboxRuns(ctx context.Context, accountID string, f SandboxRunFilter) ([]SandboxDesktopRun, error) {
 	at, id, ok := memoryCursor(f.Before)
 	if !ok {
 		return nil, ErrSandboxRunCursor
 	}
-	rows, err := s.q.ListAccountSandboxRuns(ctx, s.pool, sqlc.ListAccountSandboxRunsParams{AccountID: accountID, Browser: f.Browser,
+	rows, err := s.q.ListAccountSandboxRuns(ctx, s.pool, sqlc.ListAccountSandboxRunsParams{AccountID: accountID, Kind: f.Kind,
 		State: f.State, BeforeAt: at, BeforeID: id, AppRead: f.AppRead, RowLimit: int32(f.Limit)}) //nolint:gosec // a page size
 	if err != nil {
 		return nil, fmt.Errorf("list account sandbox runs: %w", err)

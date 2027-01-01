@@ -3794,7 +3794,6 @@ from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
 from .list_billing_run_items_outcome import ListBillingRunItemsOutcome
 from .list_binding_verification_runs_status import ListBindingVerificationRunsStatus
-from .list_browser_runs_state import ListBrowserRunsState
 from .list_bucket_objects_response_200 import ListBucketObjectsResponse200
 from .list_bucket_objects_response_200_items_item import ListBucketObjectsResponse200ItemsItem
 from .list_config_revisions_response import ListConfigRevisionsResponse
@@ -3802,6 +3801,7 @@ from .list_cron_runs_response import ListCronRunsResponse
 from .list_delayed_tasks_response import ListDelayedTasksResponse
 from .list_deploy_tokens_response import ListDeployTokensResponse
 from .list_deployment_audit_response import ListDeploymentAuditResponse
+from .list_desktop_runs_kind import ListDesktopRunsKind
 from .list_desktop_runs_state import ListDesktopRunsState
 from .list_dev_bridges_response import ListDevBridgesResponse
 from .list_durable_entity_registry_response_200 import ListDurableEntityRegistryResponse200
@@ -13430,7 +13430,6 @@ __all__ = (
     "ListAuditLogResponse",
     "ListBillingRunItemsOutcome",
     "ListBindingVerificationRunsStatus",
-    "ListBrowserRunsState",
     "ListBucketObjectsResponse200",
     "ListBucketObjectsResponse200ItemsItem",
     "ListConfigRevisionsResponse",
@@ -13438,6 +13437,7 @@ __all__ = (
     "ListDelayedTasksResponse",
     "ListDeploymentAuditResponse",
     "ListDeployTokensResponse",
+    "ListDesktopRunsKind",
     "ListDesktopRunsState",
     "ListDevBridgesResponse",
     "ListDurableEntityRegistryResponse200",

@@ -38905,15 +38905,16 @@ paths:
     get:
       tags: [runs]
       operationId: listDesktopRuns
-      summary: List desktop runs from every sandbox session, newest first.
-      description: Requires access to desktop runs.
+      summary: List desktop and browser runs from every sandbox session, newest first.
+      description: Requires access to desktop runs. A browser run has a view.
       parameters:
-        - {name: state, in: query, description: Only desktop runs in this state., schema: {type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled]}}
-        - {name: before, in: query, description: The next_before of the previous page of desktop runs., schema: {type: string}}
+        - {name: kind, in: query, description: Only runs of this kind. Leave it out for both., schema: {type: string, enum: [browser, desktop]}}
+        - {name: state, in: query, description: Only runs in this state., schema: {type: string, enum: [queued, thinking, acting, waiting_for_person, succeeded, failed, cancelled]}}
+        - {name: before, in: query, description: The next_before of the previous page of runs., schema: {type: string}}
         - $ref: '#/components/parameters/PageLimit100'
       responses:
         '200':
-          description: The desktop runs and the position of the next page.
+          description: The runs and the position of the next page.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SandboxRunList'}

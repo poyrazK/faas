@@ -1,4 +1,4 @@
-// adr: 20261215080439 — the account's runs of a kind, in every session.
+// adr: 20261215080439 — the account's runs, in every session.
 package sandboxes_test
 
 import (
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -36,13 +35,13 @@ func TestListAccountRuns(t *testing.T) {
 			Goal: "find the price", View: "text", CreatedAt: time.UnixMicro(7)})
 	}
 	f.h.Store = store
-	list := func(k sandboxes.RunKind, query string) *httptest.ResponseRecorder {
+	list := func(query string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		k.ListAll(f.h, w, httptest.NewRequest(http.MethodGet, "/v1/browser-runs"+query, nil), pro())
+		f.h.ListAccountRuns(w, httptest.NewRequest(http.MethodGet, "/v1/desktop-runs"+query, nil), pro())
 		return w
 	}
 
-	w := list(sandboxes.BrowserRunKind, "?limit=2&state=succeeded&before=9_x")
+	w := list("?kind=browser&limit=2&state=succeeded&before=9_x")
 	var out api.SandboxRunList
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("list = %d %s (%v)", w.Code, w.Body, err)
@@ -52,23 +51,23 @@ func TestListAccountRuns(t *testing.T) {
 		t.Fatalf("page = %+v", out)
 	}
 	// A request without a principal may not see sessions linked to an app.
-	if want := (agentstore.SandboxRunFilter{Browser: true, State: "succeeded", Before: "9_x", Limit: 3}); store.filter != want || store.account != pro().ID {
+	if want := (agentstore.SandboxRunFilter{Kind: "browser", State: "succeeded", Before: "9_x", Limit: 3}); store.filter != want || store.account != pro().ID {
 		t.Errorf("read %+v for %q, want %+v", store.filter, store.account, want)
 	}
 
-	// Runs already made stay readable with the kind switched off.
+	// Runs already made stay readable with runs switched off.
 	f.h.DesktopRuns, f.h.BrowserRuns = false, false
-	w = list(sandboxes.DesktopRunKind, "")
-	if w.Code != http.StatusOK || store.filter.Browser || store.filter.Limit != 51 || strings.Contains(w.Body.String(), "next_before") {
-		t.Errorf("desktop list = %d %s with %+v", w.Code, w.Body, store.filter)
+	w = list("")
+	if w.Code != http.StatusOK || store.filter.Kind != "" || store.filter.Limit != 51 || strings.Contains(w.Body.String(), "next_before") {
+		t.Errorf("list of both kinds = %d %s with %+v", w.Code, w.Body, store.filter)
 	}
-	for _, query := range []string{"?limit=0", "?limit=101", "?limit=x", "?state=done"} {
-		if w := list(sandboxes.BrowserRunKind, query); w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
+	for _, query := range []string{"?limit=0", "?limit=101", "?limit=x", "?state=done", "?kind=phone"} {
+		if w := list(query); w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d", query, w.Code)
 		}
 	}
 	store.err = agentstore.ErrSandboxRunCursor
-	if w := list(sandboxes.BrowserRunKind, "?before=nope"); !strings.Contains(w.Body.String(), api.CodeValidation) {
+	if w := list("?before=nope"); !strings.Contains(w.Body.String(), api.CodeValidation) {
 		t.Errorf("a bad cursor = %d %s", w.Code, w.Body)
 	}
 }

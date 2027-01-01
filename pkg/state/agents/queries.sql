@@ -7941,8 +7941,8 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
  LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: ListAccountSandboxRuns :many
--- The account's browser runs, or its desktop runs, in every session, newest
--- first. Only a browser's run has a view. Repair sessions stay hidden, and
+-- The account's runs in every session, newest first; kind browser or desktop
+-- keeps one kind. Only a browser's run has a view. Repair sessions stay hidden, and
 -- app_read says whether the caller may see sessions linked to an app. A page leaves out the answer, data and schema,
 -- which can take 200 KB a run.
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
@@ -7957,7 +7957,7 @@ SELECT id::text AS id, session_id::text AS session_id, account_id::text AS accou
   files, files_left_out, coalesce(files_error, '')::text AS files_error, files_deleted_at
  FROM sandbox_desktop_runs
  WHERE account_id = sqlc.arg(account_id)::text::uuid
- AND (view IS NOT NULL) = sqlc.arg(browser)::boolean
+ AND (sqlc.arg(kind)::text = '' OR (view IS NOT NULL) = (sqlc.arg(kind)::text = 'browser'))
  AND (sqlc.arg(state)::text = '' OR state = sqlc.arg(state)::text)
  AND (sqlc.narg(before_at)::timestamptz IS NULL
   OR (created_at, id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::text::uuid))

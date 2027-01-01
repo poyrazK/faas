@@ -2606,53 +2606,6 @@ export class RunsService {
     });
   }
   /**
-   * List browser runs from every sandbox session, newest first.
-   * Requires access to browser runs.
-   * @returns SandboxRunList The browser runs and the position of the next page.
-   * @throws ApiError
-   */
-  public static listBrowserRuns({
-    state,
-    before,
-    limit = 50,
-  }: {
-    /**
-     * Only browser runs in this state.
-     */
-    state?: 'queued' | 'thinking' | 'acting' | 'waiting_for_person' | 'succeeded' | 'failed' | 'cancelled',
-    /**
-     * The next_before of the previous page of browser runs.
-     */
-    before?: string,
-    /**
-     * Items to return in one page.
-     */
-    limit?: number,
-  }): CancelablePromise<SandboxRunList> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'GET',
-      url: '/v1/browser-runs',
-      query: {
-        'state': state,
-        'before': before,
-        'limit': limit,
-      },
-      errors: {
-        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
-        401: `code: unauthorized`,
-        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
-        404: `code: not_found`,
-        429: `429 application/problem+json response. Authentication throttling uses
-        \`auth_rate_limited\`; plan and usage limits use their specific stable
-        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`. A full queue or backlog answers
-        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
-        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
-        `,
-      },
-    });
-  }
-  /**
    * Open a browser session and give it a goal.
    * The browser session closes when the run ends.
    * @returns SandboxDesktopRun The queued browser run.
@@ -2704,22 +2657,27 @@ export class RunsService {
     });
   }
   /**
-   * List desktop runs from every sandbox session, newest first.
-   * Requires access to desktop runs.
-   * @returns SandboxRunList The desktop runs and the position of the next page.
+   * List desktop and browser runs from every sandbox session, newest first.
+   * Requires access to desktop runs. A browser run has a view.
+   * @returns SandboxRunList The runs and the position of the next page.
    * @throws ApiError
    */
   public static listDesktopRuns({
+    kind,
     state,
     before,
     limit = 50,
   }: {
     /**
-     * Only desktop runs in this state.
+     * Only runs of this kind. Leave it out for both.
+     */
+    kind?: 'browser' | 'desktop',
+    /**
+     * Only runs in this state.
      */
     state?: 'queued' | 'thinking' | 'acting' | 'waiting_for_person' | 'succeeded' | 'failed' | 'cancelled',
     /**
-     * The next_before of the previous page of desktop runs.
+     * The next_before of the previous page of runs.
      */
     before?: string,
     /**
@@ -2731,6 +2689,7 @@ export class RunsService {
       method: 'GET',
       url: '/v1/desktop-runs',
       query: {
+        'kind': kind,
         'state': state,
         'before': before,
         'limit': limit,

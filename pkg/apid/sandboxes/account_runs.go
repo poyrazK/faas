@@ -23,17 +23,18 @@ var runStates = map[string]bool{api.SandboxDesktopRunQueued: true, api.SandboxDe
 	api.SandboxDesktopRunWaitingForPerson: true, api.SandboxDesktopRunSucceeded: true, api.SandboxDesktopRunFailed: true,
 	api.SandboxDesktopRunCancelled: true}
 
-// ListAll handles GET /v1/browser-runs and GET /v1/desktop-runs: the
-// account's runs of the kind in every session, including runs started on a
-// session that was already open. Like a batch's reads, it works while the
-// kind is switched off.
-func (k RunKind) ListAll(h *Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+// ListAccountRuns handles GET /v1/desktop-runs: the account's desktop and
+// browser runs in every session, including runs started on a session that was
+// already open. Both kinds are in one list because an account that may start a
+// run on its browser session need not have one-call browser runs. Like a
+// batch's reads, it works while runs are switched off.
+func (h *Handler) ListAccountRuns(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
 	}
 	store, ok := h.Store.(AccountRunStore)
 	if !ok {
-		api.WriteProblem(w, api.ErrCapacity(k.noun+" are unavailable on this control-plane host"))
+		api.WriteProblem(w, api.ErrCapacity("runs are unavailable on this control-plane host"))
 		return
 	}
 	q := r.URL.Query()
@@ -46,10 +47,14 @@ func (k RunKind) ListAll(h *Handler, w http.ResponseWriter, r *http.Request, acc
 		}
 		limit = n
 	}
-	f := agentstore.SandboxRunFilter{Browser: k.id == agentstore.RunKindBrowser, State: q.Get("state"), Before: q.Get("before"),
+	f := agentstore.SandboxRunFilter{Kind: q.Get("kind"), State: q.Get("state"), Before: q.Get("before"),
 		AppRead: CanAccessLinkedApp(r, acct), Limit: limit + 1}
 	if f.State != "" && !runStates[f.State] {
 		api.WriteProblem(w, api.ErrValidation("state is not a run state"))
+		return
+	}
+	if f.Kind != "" && f.Kind != agentstore.RunKindBrowser && f.Kind != agentstore.RunKindDesktop {
+		api.WriteProblem(w, api.ErrValidation("kind must be browser or desktop"))
 		return
 	}
 	runs, err := store.ListAccountSandboxRuns(r.Context(), acct.ID, f)

@@ -823,8 +823,9 @@ func TestListAccountSandboxRuns(t *testing.T) {
 		f       agents.SandboxRunFilter
 		want    []string
 	}{
-		"browser":         {account, agents.SandboxRunFilter{Browser: true, Limit: 9}, ids[1:2]},
-		"desktop":         {account, agents.SandboxRunFilter{Limit: 9}, []string{ids[0], ids[2]}},
+		"browser":         {account, agents.SandboxRunFilter{Kind: agents.RunKindBrowser, Limit: 9}, ids[1:2]},
+		"desktop":         {account, agents.SandboxRunFilter{Kind: agents.RunKindDesktop, Limit: 9}, []string{ids[0], ids[2]}},
+		"both":            {account, agents.SandboxRunFilter{Limit: 9}, ids},
 		"state":           {account, agents.SandboxRunFilter{State: api.SandboxDesktopRunSucceeded, Limit: 9}, nil},
 		"another account": {other, agents.SandboxRunFilter{Limit: 9}, nil},
 	} {
@@ -836,7 +837,7 @@ func TestListAccountSandboxRuns(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_desktop_runs SET answer='long', schema='{}'::jsonb WHERE id=$1::uuid`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if runs, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Browser: true, Limit: 9}); err != nil || len(runs) != 1 ||
+	if runs, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Kind: agents.RunKindBrowser, Limit: 9}); err != nil || len(runs) != 1 ||
 		runs[0].Answer != nil || runs[0].Data != nil || runs[0].Schema != nil || runs[0].Goal != "g" {
 		t.Errorf("a listed run = %+v, %v", runs, err)
 	}
@@ -847,7 +848,7 @@ func TestListAccountSandboxRuns(t *testing.T) {
 	if got := list(account, agents.SandboxRunFilter{Limit: 9}); got != nil {
 		t.Errorf("app sessions without app read = %v", got)
 	}
-	if got := list(account, agents.SandboxRunFilter{Limit: 9, AppRead: true}); len(got) != 2 {
+	if got := list(account, agents.SandboxRunFilter{Limit: 9, AppRead: true}); len(got) != 3 {
 		t.Errorf("app sessions with app read = %v", got)
 	}
 	if _, err := s.ListAccountSandboxRuns(ctx, account, agents.SandboxRunFilter{Limit: 9, Before: "x"}); !errors.Is(err, agents.ErrSandboxRunCursor) {
