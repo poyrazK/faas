@@ -872,7 +872,8 @@ to refuse new placements.
   sandbox_code_interpreter --account-id <owner-account-id> --reason
   "code interpreter trial" --yes`, run the `TestSandboxes` journey there
   (`code_interpreter` logs the time to a ready session and to the first
-  result), and widen the rule after it passes. To move a pin, take the linux/amd64 child digest of
+  result), and widen the rule after it passes. Ubuntu needs the account flag
+  `sandbox_ubuntu` in the same way; hosted repair does not. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
   Hosted repair (GitHub repair proposals and promotion repair patches on
   paid accounts, in Ubuntu repair sandboxes) has its own switch,

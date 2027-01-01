@@ -6927,6 +6927,17 @@
       ]
     },
     {
+      "id": "sandbox-ubuntu",
+      "name": "Ubuntu sandbox",
+      "category": "runtime",
+      "description": "Start a sandbox session on Ubuntu 24.04 (glibc) with the ubuntu preset, for tools that do not support Alpine Linux, such as VS Code and Cursor over SSH. Needs apid's FAAS_SANDBOX_UBUNTU_IMAGE or FAAS_SANDBOX_UBUNTU_BASE as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261128180407-sandbox-ubuntu-computer-and-ephemeral-shapes",
+      "acceptance_test": "pkg/apid/sandboxes/ubuntu_flag_test.go::TestUbuntuNeedsTheAccountsFlag",
+      "parent": "agents"
+    },
+    {
       "id": "saved-insights",
       "name": "Saved insights",
       "category": "observability",
