@@ -358,7 +358,7 @@ func (s *Store) Sweep(ctx context.Context, limit int, deleteObject func(ctx cont
 	}
 	for _, row := range rows {
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			key, err := s.q.DeleteSetup(ctx, tx, sqlc.DeleteSetupParams{ID: row.ID, LastUsedAt: row.LastUsedAt})
+			key, err := s.q.DeleteSetup(ctx, tx, sqlc.DeleteSetupParams(row))
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil // a run took it since the listing
 			}

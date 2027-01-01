@@ -87,7 +87,7 @@ func InputFileSums(image io.Reader, c Checkout, names []string) (map[string]stri
 			continue
 		}
 		h := sha256.New()
-		if _, err := io.Copy(h, tr); err != nil {
+		if _, err := io.CopyN(h, tr, hdr.Size); err != nil {
 			return nil, fmt.Errorf("agentrunproto: read %s: %w", name, err)
 		}
 		out[name] = hex.EncodeToString(h.Sum(nil))
