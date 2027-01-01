@@ -195,6 +195,25 @@ func TestSandboxCheckpoint(t *testing.T) {
 	if err != nil || len(again) != 1 || tool[0].ID != reserved || again[0].ID != reserved {
 		t.Fatalf("reserved session started as %v, then %v: %v", tool, again, err)
 	}
+	// adr: 20270101150000 — a set that holds package rules and no credential
+	// is passed on; with a credential beside them it is not.
+	for id, tc := range map[string]struct {
+		credentials string
+		want        bool
+	}{"55555555-5555-4555-8555-555555555555": {`[]`, true}, "66666666-6666-4666-8666-666666666666": {`[{"env":"T"}]`, false}} {
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET packages='{"malware":"block"}', credentials=$2::jsonb WHERE id=$1`, src, tc.credentials); err != nil {
+			t.Fatal(err)
+		}
+		start := toolStart
+		start.SessionID = id
+		got, err := store.StartSandboxCheckpoint(ctx, start)
+		if err != nil || len(got) != 1 || hasCredentials(id) != tc.want || (got[0].Packages != nil) != tc.want {
+			t.Fatalf("credentials %s: a tool version's session = %+v, %v", tc.credentials, got, err)
+		}
+		if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// schedd is asked to boot it disk only (ADR-20261218142233 §5).
 	toolDone := holdSandbox(t, sbx)
 	waitFor(t, "the disk-only start", func() bool { return sandboxState(t, store, reserved).State != agentstore.SandboxQueued })
