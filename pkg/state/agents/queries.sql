@@ -11584,8 +11584,23 @@ SELECT coalesce((SELECT v.definition->'deliver' FROM agent_team_versions v WHERE
  coalesce((SELECT c.run_id::text FROM agent_mission_tasks t JOIN agent_mission_task_claims c
    ON c.mission_id = t.mission_id AND c.number = t.number AND c.claim_number = t.claim_number AND c.outcome = 'done'
    WHERE t.mission_id = g.mission_id AND t.number = g.result_task AND t.state = 'done'), '')::text AS run_id,
- (g.github_repository IS NOT NULL)::boolean AS pull_request, (m.state = 'finished')::boolean AS finished
+ (g.github_repository IS NOT NULL)::boolean AS pull_request, (m.state = 'finished')::boolean AS finished,
+ -- The run still has the result that a person took off the task.
+ coalesce((SELECT x.redacted_at IS NOT NULL FROM agent_mission_task_messages x WHERE x.mission_id = g.mission_id AND x.number = g.result_task
+   AND x.state = 'done' ORDER BY x.seq DESC LIMIT 1), false)::boolean AS redacted
  FROM agent_mission_teams g JOIN agent_missions m ON m.id = g.mission_id WHERE g.mission_id = sqlc.arg(mission_id);
+
+-- name: AgentTeamRunFiles :many
+-- The files of a team's run, then of the runs of the same task whose kept
+-- workspace it went on in, newest first. A run lists no file it left as it was.
+WITH RECURSIVE chain AS (
+ SELECT sqlc.arg(run_id)::text::uuid AS run_id, 0 AS depth
+ UNION ALL
+ SELECT k.from_run_id, chain.depth + 1 FROM chain JOIN agent_run_continuations k ON k.run_id = chain.run_id
+  JOIN agent_mission_task_claims c ON c.run_id = k.run_id
+  JOIN agent_mission_task_claims f ON f.run_id = k.from_run_id AND f.mission_id = c.mission_id AND f.number = c.number
+)
+SELECT o.files FROM chain JOIN agent_run_outputs o ON o.run_id = chain.run_id ORDER BY chain.depth;
 
 -- name: AgentMissionTeamFinished :one
 -- Whether a team has nothing left to do: every task is done or was called

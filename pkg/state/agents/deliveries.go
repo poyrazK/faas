@@ -327,6 +327,11 @@ func (s *Store) ClaimDeliveries(ctx context.Context, token string, ttl time.Dura
 			if err := json.Unmarshal(row.Files, &c.Files); err != nil {
 				return fmt.Errorf("decode output files: %w", err)
 			}
+			if c.Team != "" && c.Destination == api.AgentDeliveryBucket {
+				if c.Files, err = s.teamFiles(ctx, tx, c.RunID); err != nil {
+					return err
+				}
+			}
 			claims = append(claims, c)
 		}
 		return nil

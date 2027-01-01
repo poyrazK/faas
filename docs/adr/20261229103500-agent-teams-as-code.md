@@ -294,8 +294,13 @@ it admits agent runs today. New tables are left out of environment clones.
   agents do.
 - A mission lists every delivery. `skipped` is worked out when it is read:
   `no_pull_request`, `no_agent_run` (a person or an invited agent did the result
-  task) or `finished_early`.
-- **Limits:** a failed delivery is shown but raises no notice, which would need
+  task), `result_redacted` or `finished_early`.
+- Redacting the result before the team finishes stops every delivery, because
+  the run still has the original.
+- A run that goes on in a kept workspace lists only the files it changed. A
+  bucket therefore also gets the unchanged files of the runs it went on from.
+- **Limits:** taking a file off the result task doesn't take it out of the
+  deliveries, which read the run's files. A failed delivery is shown but raises no notice, which would need
   a migration. A task's result has 10,000 bytes at most, so a review has too.
   Work that is sent back starts from a new checkout unless the agent keeps its
   workspace.

@@ -41,8 +41,9 @@ func (s *Store) teamBuckets(ctx context.Context, tx pgx.Tx, in TeamDeploy, team 
 type teamDelivery struct {
 	declared []Delivery
 	// run did the result task; empty when no hosted agent did, or not yet.
-	run                   string
-	pullRequest, finished bool
+	run string
+	// redacted is a result that a person took off the task.
+	pullRequest, finished, redacted bool
 }
 
 func (s *Store) teamDelivery(ctx context.Context, db sqlc.DBTX, mission pgtype.UUID) (teamDelivery, error) {
@@ -50,7 +51,7 @@ func (s *Store) teamDelivery(ctx context.Context, db sqlc.DBTX, mission pgtype.U
 	if err != nil {
 		return teamDelivery{}, fmt.Errorf("read the team's deliveries: %w", err)
 	}
-	out := teamDelivery{run: r.RunID, pullRequest: r.PullRequest, finished: r.Finished}
+	out := teamDelivery{run: r.RunID, pullRequest: r.PullRequest, finished: r.Finished, redacted: r.Redacted}
 	if err := json.Unmarshal(r.Deliver, &out.declared); err != nil {
 		return out, fmt.Errorf("decode the team's deliveries: %w", err)
 	}
@@ -66,6 +67,8 @@ func (d teamDelivery) skips(x Delivery) *api.AgentRunOutcome {
 	switch {
 	case d.run == "":
 		return &api.AgentRunOutcome{Code: "no_agent_run", Message: "no hosted agent's run did the result task"}
+	case d.redacted:
+		return &api.AgentRunOutcome{Code: "result_redacted", Message: "the result was redacted before the team finished"}
 	case d.needsMissingPullRequest(x):
 		return &api.AgentRunOutcome{Code: "no_pull_request", Message: "no pull request started this team"}
 	}
@@ -94,6 +97,9 @@ func (s *Store) deliverTeam(ctx context.Context, tx pgx.Tx, mission pgtype.UUID)
 	if err != nil && !errors.Is(err, ErrNotFound) { // kept for a limited time
 		return err
 	}
+	if out.Files, err = s.teamFiles(ctx, tx, d.run); err != nil {
+		return err
+	}
 	// The work was approved, so a late request to stop its run is moot.
 	if err := s.q.ClearAgentRunCancel(ctx, tx, d.run); err != nil {
 		return fmt.Errorf("clear the cancel request: %w", err)
@@ -107,6 +113,32 @@ func (s *Store) deliverTeam(ctx context.Context, tx pgx.Tx, mission pgtype.UUID)
 		}
 	}
 	return nil
+}
+
+// teamFiles lists the output files of a team's run, with those of the runs it
+// went on from that it did not write again. Repository changes are always
+// compared with the checkout, so only the run's own count.
+func (s *Store) teamFiles(ctx context.Context, tx pgx.Tx, run string) ([]OutputFile, error) {
+	rows, err := s.q.AgentTeamRunFiles(ctx, tx, run)
+	if err != nil {
+		return nil, fmt.Errorf("read the team's output files: %w", err)
+	}
+	var out []OutputFile
+	seen := map[string]bool{}
+	for _, raw := range rows {
+		var files []OutputFile
+		if err := json.Unmarshal(raw, &files); err != nil {
+			return nil, fmt.Errorf("decode output files: %w", err)
+		}
+		for _, f := range files {
+			if !seen[f.Name] {
+				out = append(out, f)
+			}
+			seen[f.Name] = true
+		}
+		seen[api.AgentRepositoryChangesFile] = true
+	}
+	return out, nil
 }
 
 // teamDeliveries reports what became of each of a finished team's deliveries.

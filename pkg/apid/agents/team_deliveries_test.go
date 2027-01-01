@@ -4,6 +4,7 @@ package agents_test
 // delivered once, when its mission finishes.
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,5 +222,95 @@ func TestTeamDeployOfAnUnknownBucket(t *testing.T) {
 	staging := agentstore.DeployTarget{AppID: eventApp, Scope: "staging"}
 	if _, prob := f.h.ResolveTeams(t.Context(), acct, eventApp, staging, manifestWithPrompt(t, yaml)); prob == nil || prob.Status != 422 {
 		t.Fatalf("used another scope's bucket: %+v", prob)
+	}
+}
+
+// Redacting the result while it is checked keeps it from being sent.
+func TestTeamDoesNotDeliverARedactedResult(t *testing.T) {
+	f := newDeliveringFixture(t)
+	f.deploy(t, delivering("", "{type: email, field: text}", "{type: bucket, bucket: reports}"))
+	f.begin(t, owner)
+	redact := func() {
+		t.Helper()
+		var page api.AgentMissionTaskMessageList
+		f.do(t, owner, "GET", "./tasks/2/messages", nil, 200, &page)
+		for _, m := range page.Messages {
+			if m.Kind == agentstore.TaskResult && !m.Redacted {
+				f.do(t, owner, "DELETE", fmt.Sprintf("./tasks/2/messages/%d", m.Seq), nil, 200, nil)
+				return
+			}
+		}
+		t.Fatal("no result to redact")
+	}
+	check := f.toCheck(t)
+	redact()
+	f.end(t, check, `{"approved":true}`)
+	f.next(t)
+	if got := f.shown(t); got != "email skipped result_redacted, bucket skipped result_redacted" || f.current(t).State != "finished" {
+		t.Fatalf("shown %q", got)
+	}
+	var n int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM agent_deliveries`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d deliveries, %v", n, err)
+	}
+
+	// Work done again after the redaction has a new result to send.
+	f.begin(t, owner)
+	check = f.toCheck(t)
+	redact()
+	f.end(t, check, `{"approved":false}`)
+	f.end(t, f.next(t, "writer")[0], `{"text":"clean"}`)
+	f.end(t, f.next(t, "reviewer")[0], `{"approved":true}`)
+	f.next(t)
+	if got := f.shown(t); got != "email pending, bucket delivered no_output_files" {
+		t.Fatalf("shown %q", got)
+	}
+}
+
+// A run that goes on in a kept workspace lists only what it changed, so the
+// bucket also gets the other files of the run it went on from.
+func TestTeamBucketGetsTheFilesOfContinuedRuns(t *testing.T) {
+	f := newDeliveringFixture(t)
+	f.deploy(t, delivering("", "{type: bucket, bucket: reports}"))
+	for name, tc := range map[string]struct {
+		continued bool
+		second    map[string]string
+		want      string
+	}{
+		"went on and changed one": {true, map[string]string{"a.md": "two"}, "a.md:3:new b.md:3:old"},
+		"went on, changed none":   {true, nil, "a.md:3:old b.md:3:old"},
+		"started over":            {false, map[string]string{"a.md": "two"}, "a.md:3:new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.begin(t, owner)
+			f.end(t, f.next(t, "lead")[0], `{"tasks":[]}`)
+			first := f.next(t, "writer")[0]
+			f.outputs(t, first.id, `{"text":"1"}`, map[string]string{"a.md": "one", "b.md": "one", api.AgentRepositoryChangesFile: "{}"})
+			f.end(t, f.next(t, "reviewer")[0], `{"approved":false}`)
+			second := f.next(t, "writer")[0]
+			f.sql(t, `DELETE FROM agent_run_continuations WHERE run_id=$1`, second.id)
+			if tc.continued {
+				f.sql(t, `INSERT INTO agent_run_continuations (run_id, account_id, from_run_id) VALUES ($1,$2,$3)`, second.id, callbackAccount, first.id)
+			}
+			f.outputs(t, second.id, `{"text":"2"}`, tc.second)
+			f.end(t, f.next(t, "reviewer")[0], `{"approved":true}`)
+			f.next(t)
+			claims, _, err := f.store.ClaimDeliveries(t.Context(), "token", time.Minute, 10)
+			if err != nil || len(claims) != 1 || claims[0].RunID != second.id {
+				t.Fatalf("claims %+v %v, shown %s", claims, err, f.shown(t))
+			}
+			var got []string
+			for _, file := range claims[0].Files {
+				from := "new"
+				if strings.Contains(file.Key, first.id) {
+					from = "old"
+				}
+				got = append(got, fmt.Sprintf("%s:%d:%s", file.Name, file.Size, from))
+			}
+			slices.Sort(got)
+			if strings.Join(got, " ") != tc.want {
+				t.Fatalf("bucket gets %v, want %s", got, tc.want)
+			}
+		})
 	}
 }

@@ -335,8 +335,8 @@ gregale agent team run release-notes --app docs --input '{"tag":"v2"}'
   trigger. A later mission of the same pull request updates the team's comment.
   `gregale agent mission get <mission-id>` lists what became of each delivery.
   `skipped` means there was nothing to send, for example because you started
-  the team without a pull request, finished the mission early, or a person did
-  the last task. A failed delivery doesn't reopen the mission, and nobody is
+  the team without a pull request, finished the mission early, redacted the
+  result, or a person did the last task. A failed delivery doesn't reopen the mission, and nobody is
   notified of it.
 - **Notices:** the organization's owners and admins, and its alert channels,
   are told when the team waits for a person.
