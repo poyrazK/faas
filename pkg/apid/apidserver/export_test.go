@@ -3376,3 +3376,7 @@ func (e pgHandlerEnv) WithWebAgentsForTest() pgHandlerEnv {
 	e.h = e.s.handler()
 	return e
 }
+
+// BindFirstDeployRepositoryForTest: what a deploy into an existing project does
+// with the repository it names.
+var BindFirstDeployRepositoryForTest = (*server).bindFirstDeployRepository

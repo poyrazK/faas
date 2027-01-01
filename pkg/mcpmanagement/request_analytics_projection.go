@@ -69,6 +69,9 @@ type requestAnalyticsView struct {
 	AsOf                   string                 `json:"as_of"`
 	WindowClamped          bool                   `json:"window_clamped"`
 	StatusFilter           string                 `json:"status_filter,omitempty"`
+	Country                string                 `json:"country,omitempty"`
+	ConsumerID             string                 `json:"consumer_id,omitempty"`
+	UnlistedRequests       int64                  `json:"unlisted_requests,omitempty"`
 	Summary                analyticsTrafficView   `json:"summary"`
 	PreviousStatus         string                 `json:"previous_status,omitempty"`
 	Previous               *analyticsPreviousView `json:"previous,omitempty"`
@@ -116,11 +119,16 @@ func projectAnalyticsMeasurements(n api.RequestAnalyticsRoute) (analyticsMeasure
 }
 
 func (m *management) projectRequestAnalytics(slug, appID string, n api.RequestAnalyticsResponse, limit int) (requestAnalyticsView, error) {
-	v := requestAnalyticsView{App: slug, AppID: appID, Scope: "app_wide", Status: "observed", Since: n.Since, From: n.From, Until: n.Until, AsOf: n.AsOf, WindowClamped: n.WindowClamped, StatusFilter: n.Status,
+	v := requestAnalyticsView{App: slug, AppID: appID, Scope: "app_wide", Status: "observed", Since: n.Since, From: n.From, Until: n.Until, AsOf: n.AsOf, WindowClamped: n.WindowClamped, StatusFilter: n.Status, Country: n.Country, ConsumerID: n.ConsumerID, UnlistedRequests: n.UnlistedRequests,
 		Routes: []analyticsRouteView{}, NativeRoutesLimit: n.RoutesLimit, NativeRouteCount: len(n.Routes), NativeRoutesTruncated: n.RoutesTruncated, NativeGroupsTruncated: n.GroupsTruncated, RoutesTruncated: len(n.Routes) > limit,
 		SourceCompleteness: analyticsSourceCompleteness(n.TelemetryComplete), TelemetryGaps: n.TelemetryGaps, Omitted: n.Omitted, Freshness: "unknown", Basis: "retained_requests_weighted_by_collapse_count", ErrorBasis: "http_status_gte_400",
 		MeasurementLimitations: "Optional fields are native measurements: absent differs from observed zero. Route-level measurement counts/coverage are not reported. Retained values may be rounded/bucketed. Guest execution is runner wall time. CPU measures supported one-shot child processes including runtime startup, not all runtime modes; peak RSS is their rounded/bucketed high-water mark, not allocated VM/app memory. Cold request p95 includes handling; wake boot p95 measures the scheduler boot-start to RUNNING interval. These populations can differ; do not sum/subtract percentiles or infer resource/cost changes.",
-		Limitations:            "App-wide retained route/method aggregates in native order, not all traffic or proof of health. Native plan/retention limits apply. Error requests include HTTP 4xx and 5xx, unlike 5xx-only debugger regression signals. Summary and route queries are sequential, not an atomic snapshot; counts need not reconcile. Native and projection limits are separate; omitted routes are not zero traffic. Route/method labels may be modified and collide. A status filter counts only matching requests. No cost/billing data, deployment provenance/comparisons, dimensions/consumer identities, dependency payloads, raw requests, spans, SQL, headers or bodies are exposed. App identity is checked before/after the native slug-scoped read. No request examples are fetched. Request discovery has independent windows, no method filter or historical until; do not manufacture selectors or claim cohort equivalence. Diagnostic consent grants no other environment/log or write access."}
+		Limitations:            "App-wide retained route/method aggregates in native order, not all traffic or proof of health. Native plan/retention limits apply. Error requests include HTTP 4xx and 5xx, unlike 5xx-only debugger regression signals. Summary and route queries are sequential, not an atomic snapshot; counts need not reconcile. Native and projection limits are separate; omitted routes are not zero traffic. Route/method labels may be modified and collide. A status filter counts only matching requests. A country or consumer filter returns that value's totals and no routes; countries and consumers are not listed. No cost/billing data, deployment provenance/comparisons, dependency payloads, raw requests, spans, SQL, headers or bodies are exposed. App identity is checked before/after the native slug-scoped read. No request examples are fetched. Request discovery has independent windows, no method filter or historical until; do not manufacture selectors or claim cohort equivalence. Diagnostic consent grants no other environment/log or write access."}
+	if n.Country != "" {
+		v.Scope = "country"
+	} else if n.ConsumerID != "" {
+		v.Scope = "consumer"
+	}
 	var err error
 	v.Summary, err = projectAnalyticsTraffic(n.Requests, n.ErrorRequests, n.ColdBoots, n.ErrorRatePct, n.P50MS, n.P95MS, n.P99MS)
 	if err != nil {

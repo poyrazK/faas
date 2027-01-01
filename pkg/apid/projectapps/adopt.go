@@ -97,7 +97,7 @@ func AdoptionRequiredProblem(project string, services []string) *api.Problem {
 	p := api.NewProblem(http.StatusConflict, CodeAdoptionRequired, "Service names are held by standalone apps",
 		fmt.Sprintf("your standalone apps %s have the names of services in this deploy; deploy with --adopt to move them into project %s (they keep their URLs, domains, secrets and history), or rename the services",
 			strings.Join(services, ", "), project))
-	p.FixCommands = []string{"gregale deploy --project --adopt"}
+	p.FixCommands = []string{"gregale deploy --project --project-slug " + project + " --adopt"}
 	return p
 }
 
@@ -106,6 +106,27 @@ func AdoptionRequiredProblem(project string, services []string) *api.Problem {
 func AdoptionUnsupportedProblem(services []string, reason string) *api.Problem {
 	return api.NewProblem(http.StatusConflict, CodeAdoptionUnsupported, "Apps cannot be adopted in this deploy",
 		fmt.Sprintf("this deploy would adopt your standalone apps %s; %s", strings.Join(services, ", "), reason))
+}
+
+// UnmatchedAdoptionProblem refuses --adopt into a new project that has the
+// name of the caller's standalone app when no service takes that app over:
+// the deploy would create other apps and leave it outside. It returns nil
+// when there is no such app.
+func UnmatchedAdoptionProblem(project string, workloads []reposcan.Workload, apps []state.App, accountID, orgID string, adoptions []Adoption) *api.Problem {
+	held := slices.ContainsFunc(apps, func(app state.App) bool {
+		return app.Slug == project && Adoptable(app, accountID, orgID)
+	})
+	if !held || slices.ContainsFunc(adoptions, func(a Adoption) bool { return a.App.Slug == project }) {
+		return nil
+	}
+	services := make([]string, 0, len(workloads))
+	for _, w := range workloads {
+		services = append(services, w.Name)
+	}
+	slices.Sort(services)
+	return api.NewProblem(http.StatusConflict, CodeAdoptionUnsupported, "Apps cannot be adopted in this deploy",
+		fmt.Sprintf("--adopt moves an app into the service of the same name, and no selected service is named %s (services: %s); rename the service that %s runs, or deploy under another --project-slug and then run `gregale project add-app PROJECT %s`",
+			project, strings.Join(services, ", "), project, project))
 }
 
 // AdoptedApps returns the adoptions' apps.
