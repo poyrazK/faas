@@ -739,7 +739,7 @@ func (s *session) readManifest(ctx context.Context, rel string, ignore []string,
 	}
 	defer func() { _ = body.Close() }()
 	var entries []wsync.Entry
-	dirs := wsync.Dirs{}
+	dirs, kept := wsync.Dirs{}, matcher.Walk()
 	var end *struct {
 		Dirs bool `json:"dirs"`
 	}
@@ -767,10 +767,10 @@ func (s *session) readManifest(ctx context.Context, rel string, ignore []string,
 			return nil, nil, fmt.Errorf("the sandbox directory holds more than %d files", MaxEntries)
 		}
 		if l.Type == wsync.TypeDir {
-			if wsync.SyncableRemoteDir(l.Path, matcher) {
+			if wsync.SyncableRemoteDir(l.Path, kept) {
 				dirs[l.Path] = l.Size > 0
 			}
-		} else if wsync.SyncableRemoteEntry(l.Entry, matcher) {
+		} else if wsync.SyncableRemoteEntry(l.Entry, kept) {
 			entries = append(entries, l.Entry)
 		}
 	}

@@ -838,6 +838,23 @@ test('Sandbox.sync reports a conflict the sandbox found while applying', async (
   }
 });
 
+test('WalkMatcher answers what Matcher does, in any order of paths', () => {
+  const names = ['a', 'b', 'build', 'keep', 'x.log', '.git', 'src', 'a.go'];
+  const lines = ['build/', '*.log', '!keep/*.log', '/a/b', 'src/**/x.log', '!/a/build/', '/b/*', '!/b/keep', 'a.go/'];
+  let seed = 1;
+  const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 100; i++) {
+    const picked = lines.filter(() => rnd(2) === 0);
+    const m = new w.Matcher(picked);
+    const walk = new w.WalkMatcher(m);
+    for (let j = 0; j < 200; j++) {
+      const p = Array.from({ length: 1 + rnd(5) }, () => names[rnd(names.length)]).join('/');
+      const dir = rnd(2) === 0;
+      assert.equal(walk.ignored(p, dir), m.ignored(p, dir), `${JSON.stringify(picked)} ${p} ${dir}`);
+    }
+  }
+});
+
 test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options', async () => {
   const local = await tmpdir();
   const remote = await tmpdir();

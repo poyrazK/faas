@@ -14,6 +14,7 @@ import io
 import json
 import os
 import queue
+import random
 import shutil
 import stat
 import subprocess
@@ -1064,6 +1065,18 @@ class SandboxSyncTest(unittest.TestCase):
         r = sb.sync(self.local, state_dir=self.state, allow_deletes=True)
         self.assertEqual((r.applied, r.pulled.deleted, r.held_deletes), (True, 20, []))
         self.assertFalse(os.path.exists(os.path.join(self.local, "src")))
+
+    def test_walk_matcher_answers_what_matcher_does(self) -> None:
+        names = ["a", "b", "build", "keep", "x.log", ".git", "src", "a.go"]
+        lines = ["build/", "*.log", "!keep/*.log", "/a/b", "src/**/x.log", "!/a/build/", "/b/*", "!/b/keep", "a.go/"]
+        rng = random.Random(1)
+        for _ in range(100):
+            picked = [line for line in lines if rng.random() < 0.5]
+            m = w.Matcher(picked)
+            walk = w.WalkMatcher(m)
+            for _ in range(200):
+                p, is_dir = "/".join(rng.choices(names, k=rng.randint(1, 5))), rng.random() < 0.5
+                self.assertEqual(walk.ignored(p, is_dir), m.ignored(p, is_dir), (picked, p, is_dir))
 
     def test_conflict_found_while_applying(self) -> None:
         put(self.local, "a.txt", "one")

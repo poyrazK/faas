@@ -124,6 +124,7 @@ def _read_manifest(conn: Connection, ask: Dict[str, Any], matcher: wsync.Matcher
         res.close()
     entries: List[wsync.Entry] = []
     dirs: wsync.Dirs = {}
+    kept = wsync.WalkMatcher(matcher)
     end: Optional[Dict[str, Any]] = None
     for line in text.split("\n"):
         if not line.strip():
@@ -132,11 +133,11 @@ def _read_manifest(conn: Connection, ask: Dict[str, Any], matcher: wsync.Matcher
         if "end" in d:
             end = d["end"]
         elif d.get("type") == "dir":
-            if syncable_remote_dir(d.get("path"), matcher):
+            if syncable_remote_dir(d.get("path"), kept):
                 dirs[d["path"]] = d.get("size", 0) > 0
         else:
             e = wsync.Entry.from_json(d)
-            if wsync.syncable_remote_entry(e, matcher):
+            if wsync.syncable_remote_entry(e, kept):
                 entries.append(e)
     if end is None:
         raise ValueError("the sandbox manifest was cut short; sync again")

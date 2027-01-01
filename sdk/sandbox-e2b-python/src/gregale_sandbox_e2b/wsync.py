@@ -503,6 +503,37 @@ class Matcher:
         return ignored
 
 
+class WalkMatcher:
+    """Answers Matcher.ignored for many paths that come in a tree's order, as
+    a manifest lists them: a directory's own name is tested once and not again
+    for each path beneath it. Any order gives the right answers. The matcher
+    must not change meanwhile."""
+
+    def __init__(self, matcher: Matcher) -> None:
+        self._matcher = matcher
+        #: The last path's directories tested so far, from the top;
+        #: _skipped says the last of them is ignored.
+        self._dirs: List[str] = []
+        self._skipped = False
+
+    def ignored(self, rel: str, is_dir: bool) -> bool:
+        parents = rel.split("/")[:-1]
+        same = 0
+        while same < len(self._dirs) and same < len(parents) and self._dirs[same] == parents[same]:
+            same += 1
+        if self._skipped and same == len(self._dirs):
+            return True
+        self._skipped = False
+        while same < len(parents):
+            same += 1
+            self._dirs = parents[:same]
+            if self._matcher.ignored_entry("/".join(self._dirs), True):
+                self._skipped = True
+                return True
+        self._dirs = parents
+        return self._matcher.ignored_entry(rel, is_dir)
+
+
 def _escape_glob(p: str) -> str:
     """Escapes a literal path's glob characters (app/[slug], notes[), so a rebased pattern matches it as named."""
     return re.sub(r"([\\*?\[])", r"\\\1", p)
@@ -658,7 +689,7 @@ def _hash_file(path: str) -> str:
     return h.hexdigest()
 
 
-def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
+def syncable_remote_entry(e: "Entry", matcher: Union[Matcher, WalkMatcher]) -> bool:
     """Whether an entry the sandbox's manifest lists may be planned on: a valid
     path the matcher keeps (never .git or a staging name), naming a file or
     link with a valid hash. The sandbox is not trusted to have applied the

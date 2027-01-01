@@ -801,7 +801,7 @@ func readSandboxManifest(ctx context.Context, client *Client, session api.Sandbo
 
 func readSandboxManifestOnce(ctx context.Context, client *Client, session api.Sandbox, req api.SandboxManifestRequest, matcher *wsync.Matcher) (sandboxManifest, error) {
 	m := sandboxManifest{dirs: wsync.Dirs{}}
-	lines := 0
+	lines, kept := 0, matcher.Walk()
 	end, err := client.ManifestSandboxFiles(ctx, session.ID, session.Token, req, func(l api.SandboxManifestLine) error {
 		// The sandbox's own scan stops at this many entries; one that
 		// sends more is not kept in memory.
@@ -809,13 +809,13 @@ func readSandboxManifestOnce(ctx context.Context, client *Client, session api.Sa
 			return fmt.Errorf("the sandbox listed more than %d entries", sandboxSyncManifestMax)
 		}
 		if l.Type == wsync.TypeDir {
-			if wsync.SyncableRemoteDir(l.Path, matcher) {
+			if wsync.SyncableRemoteDir(l.Path, kept) {
 				m.dirs[l.Path] = l.Size > 0
 			}
 			return nil
 		}
 		e := wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash}
-		if wsync.SyncableRemoteEntry(e, matcher) {
+		if wsync.SyncableRemoteEntry(e, kept) {
 			m.entries = append(m.entries, e)
 		}
 		return nil

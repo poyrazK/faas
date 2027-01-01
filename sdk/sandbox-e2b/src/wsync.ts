@@ -384,6 +384,35 @@ export class Matcher {
   }
 }
 
+/** Tells whether a path is skipped: a Matcher, or a WalkMatcher. */
+export type Ignorer = Pick<Matcher, 'ignored'>;
+
+/**
+ * Answers Matcher.ignored for many paths that come in a tree's order, as a manifest lists them: a directory's own name is
+ * tested once and not again for each path beneath it. Any order gives the right answers. The matcher must not change meanwhile.
+ */
+export class WalkMatcher {
+  /** The last path's directories tested so far, from the top; skipped says the last of them is ignored. */
+  #dirs: string[] = [];
+  #skipped = false;
+
+  constructor(readonly matcher: Matcher) {}
+
+  ignored(rel: string, isDir: boolean): boolean {
+    const parents = rel.split('/').slice(0, -1);
+    let same = 0;
+    while (same < this.#dirs.length && same < parents.length && this.#dirs[same] === parents[same]) same++;
+    if (this.#skipped && same === this.#dirs.length) return true;
+    this.#skipped = false;
+    while (same < parents.length) {
+      this.#dirs = parents.slice(0, ++same);
+      if (this.matcher.ignoredEntry(this.#dirs.join('/'), true)) return (this.#skipped = true);
+    }
+    this.#dirs = parents;
+    return this.matcher.ignoredEntry(rel, isDir);
+  }
+}
+
 /** Escapes a literal path's glob characters (app/[slug], notes[), so a rebased pattern matches it as named. */
 function escapeGlob(p: string): string {
   return p.replace(/[\\*?[]/g, (c) => '\\' + c);
@@ -743,7 +772,7 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
  * (never .git or a staging name), naming a file or link with a valid hash. The sandbox is not
  * trusted to have applied the patterns, so a pull never writes a path a local scan would skip.
  */
-export function syncableRemoteEntry(e: Entry, matcher: Matcher): boolean {
+export function syncableRemoteEntry(e: Entry, matcher: Ignorer): boolean {
   if (typeof e.path !== 'string' || typeof e.hash !== 'string') return false;
   if (!validPath(e.path) || !validHash(e.hash) || (e.type !== 'file' && e.type !== 'symlink')) return false;
   return !matcher.ignored(e.path, false);
