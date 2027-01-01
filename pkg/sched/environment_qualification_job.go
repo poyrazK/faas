@@ -32,7 +32,7 @@ func (e *Engine) runEnvironmentQualificationJob(ctx context.Context, claimed sta
 	leaseToken := uuid.NewString()
 	spec := JobVmmSpec{QualificationExecution: &frame, AccountID: accountID, RunID: frame.RequestID, TaskIndex: int(frame.Attempt),
 		InstanceID: frame.InstanceID, ImageRef: policy.ImageKey, Command: append([]string(nil), policy.Command...), RAMMB: frame.RAMMB,
-		Env: env, SealedEnvEntries: append([]fcvm.SealedEnvEntry(nil), sealedEnv...), StartHeld: true,
+		Env: env, SealedEnvEntries: append([]fcvm.SealedEnvEntry(nil), sealedEnv...), SecretsAppID: frame.AppID, StartHeld: true,
 		TaskTimeoutSec: policy.TimeoutSeconds, LeaseToken: leaseToken, NodeID: frame.NodeID, Plan: plan,
 		KernelKey: KernelKey(e.fcVer), BaseKey: BaseKey(""), VcpuCount: 1}
 	boot, err := e.jobVmmClient.JobColdBoot(ctx, spec)

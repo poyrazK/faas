@@ -83,6 +83,12 @@ If the repository has only agents, and no app to serve, add
     loop_limit: 20                    # stop a run stuck on the same tool calls
     checkpoints: true                 # and go back to any step; preset agents only
     memory: { model: gpt-5-mini }     # remember facts between runs; needs record_content
+    scoring:                          # a model grades some of the finished runs
+      model: gpt-5-mini
+      sample: 10                      # percent of succeeded runs
+      monthly_budget_usd: "5.00"
+      criteria:
+        - { name: accuracy, rubric: "Does the label match what the issue asks for?" }
 ```
 
 A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
@@ -194,7 +200,7 @@ For an organization's app the email goes to the member who created the app, and
 to the organization's owners and admins once that member has left it.
 
 To be told about runs that something else started, or on Slack or PagerDuty,
-create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+create an [alert rule](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ## Test a new version before it goes live
 
@@ -296,6 +302,7 @@ the past run. Dev runs and runs that continued another cannot be replayed.
       share: 20                 # percent of runs the new version takes
       runs: 10                  # finished runs before it takes all, 5 to 100
       max_spend_increase: 50    # optional: percent more model spend per run
+      max_score_drop: 10        # optional: points of 100 the grades may fall
 ```
 
 Without `rollout`, a new version takes all runs when the app's release has all
@@ -307,6 +314,15 @@ failed, and a larger part of them than of the old version's last 50. With
 `max_spend_increase`, it also goes back when a run of the new version costs
 that much more on average, once both versions have 5 finished runs. You get an
 email. The app's release stays live.
+
+`max_score_drop` needs [`scoring`](agent-run-tools.md#let-a-model-grade-runs). While
+the version rolls out, the model grades every run of both versions with the new
+version's criteria, whatever `sample` says. The agent goes back when the average
+of any criterion falls by more than that: with 10, from 0.80 to below 0.70. Both
+versions need 5 graded runs since the rollout started. If the old version gets
+too few of them, for example with a large `share`, or grading stops at its
+budget or daily limit, scores do not decide. The model reads the steps between
+only when both versions have `record_content`, so that it compares like with like.
 
 ```sh
 gregale agent rollout get pr-triage        # compare both versions
@@ -347,6 +363,75 @@ The agent gets this JSON Schema as `/input/result_schema.json`. If its
 `result.json` does not match, a preset agent is told why and gets one chance to
 fix it, in the time and budget the run has left. A result that still does not
 match fails the run with `result_schema_mismatch`.
+
+## Check that the work was done
+
+A run normally succeeds when the agent finishes. With `outcome_checks`, it
+succeeds only when what it should have done is there. Outcome checks must be
+enabled for your account.
+
+```yaml
+    outcome_checks:
+      - name: invoices-written
+        sql:
+          database: main                # a managed Postgres database bound to the app
+          query: SELECT 1 FROM invoices WHERE created_at >= $1 LIMIT 1
+          params: ["{{run.started_at}}"]
+          expect: { rows: 1 }           # or value: "42", or null: true
+        within: 2m                      # how long the row may take; 1m by default
+      - name: report-uploaded
+        object: { bucket: reports, key: "daily/{{inputs.date}}.csv", min_bytes: 1 }
+      - name: report-published
+        http:
+          path: "/api/reports/{{inputs.date}}"
+          expect: { status: 200, json: { /state: published } }
+```
+
+| Check | Holds when |
+|---|---|
+| `sql` | A read-only query of a database bound to the app returns what `expect` says. |
+| `object` | One of the app's production buckets holds the object, with at least `min_bytes`, written after the run started. `any_age: true` accepts an older one. |
+| `http` | The app's live production deployment answers a GET, or a HEAD with `method: HEAD`, as `expect` says. Without `status`, any 2xx is right. `headers`, `body_contains` and `json` work as in [`gregale.verify.yaml`](verification-contracts.md). |
+
+When the agent has finished, the run is `verifying`: Gregale tries each check
+until it holds or `within` ends. Only then does it send the `deliver` entries.
+
+- If a check does not hold, the run fails with `outcome_check_failed` and nothing
+  is delivered. The agent is not started again. In a [gradual
+  rollout](#roll-out-a-new-version-gradually) it counts as a failed run.
+- If Gregale cannot reach the database, the bucket or the app, it tries for 15
+  more minutes. The run then fails with `outcome_check_unavailable`.
+- With `advisory: true` a check is reported but changes nothing. Start with that
+  to try a new check.
+- Checks can use values of the run: `{{run.id}}`, `{{run.started_at}}`,
+  `{{inputs.KEY}}` and `{{result.KEY}}`. Put them in the `params` of a query, never
+  in the query itself, in the `key` of an object or in the `path` of a request. In
+  a key or path a value cannot contain `/`.
+- Use `run.started_at` or `run.id` in `sql` and `http` checks, or what yesterday's
+  run wrote passes them. The agent can read its ID from `GREGALE_RUN_ID`.
+  `gregale agent validate` warns about checks that use neither.
+- A query may take 5 seconds, and a request 35 seconds, with the time the app
+  needs to wake. The request has no headers or secrets of yours and follows no
+  redirect. It counts as a request.
+- A request passes the app's cache, logins and IP or country rules. JWT, redirect,
+  throttle and firewall rules, maintenance mode and undeclared routes still apply,
+  and Gregale answers `/favicon.ico` and `/robots.txt` itself. A check that gets
+  such an answer does not hold and says so, with the code `answered_by_rule`. Give
+  it a path that these rules leave open.
+- A check cannot look at a file that the run's own `bucket` delivery writes,
+  because that happens after the checks. The delivery has its own receipt.
+
+With `fanout`, only the winning candidate is checked, and `run.id` and
+`run.started_at` are its own. If a check does not hold, no other candidate takes
+its place. Use `run.id` in the query, not only `run.started_at`: candidates can
+run at the same time, so a losing one's row could pass the check or break
+`rows: 1`.
+
+`agent dev`, tests, conversations, requests in pull request comments and versions
+that are not live in production skip the checks. The run then shows `skipped`.
+
+An app with `agents_only` has no database and no URL, so it can use only `object`
+checks. An app with `visibility: internal` has no URL for an `http` check.
 
 ## Send the result to GitHub
 
@@ -406,10 +491,11 @@ the run then does as untrusted: see `sensitive` tools in
 
 ## Time and spend limits
 
-Every run can read its limits from the environment:
+Every run can read its ID and its limits from the environment:
 
 | Variable | Value |
 |---|---|
+| `GREGALE_RUN_ID` | The run's ID |
 | `GREGALE_RUN_TIMEOUT_SEC` | How long the run may take |
 | `GREGALE_RUN_DEADLINE` | When it is stopped, in Unix seconds |
 | `GREGALE_RUN_BUDGET_USD` | What its model calls may cost, when it can call a model |
@@ -444,6 +530,35 @@ writes its answer to `/work/output/result.json`.
 
 `models` names the variable your program reads the provider's address from.
 
+### Use a preset with your own tools
+
+Set `preset` and `build` together to run Codex, Claude Code or OpenCode in your
+image. Use it when the agent needs a compiler, a package manager or another
+version of a language:
+
+```yaml
+    harness:
+      preset: claude-code
+      build: ./agents/env
+```
+
+```dockerfile
+FROM golang:1.26
+RUN apt-get update && apt-get install -y --no-install-recommends git make
+```
+
+Do not install the harness: Gregale adds it, and keeps it up to date. Your
+image's programs come first on `PATH`. The image must be x86-64 Linux with
+`/bin/sh`, and Claude Code also needs `bash` or `zsh`. An Alpine image must be a
+recent one: Claude Code and OpenCode do not start in Alpine 3.12. A run in an image without
+them fails with `agent_image_unsupported` and says what is missing. Commands
+that the agent runs do not see an `LD_PRELOAD` you set in the image with Claude
+Code or OpenCode, nor an `LD_LIBRARY_PATH` with OpenCode.
+
+This is off until it is released for your account: a deploy then answers
+`agent_environments_unavailable`. `gregale agent dev --local` does not support
+it yet; leave out `--local`.
+
 An image is removed after 24 hours without use when no recent release needs
 it. If you see `image_unavailable`, or a build failed, deploy again. Retrying
 the old deployment does not build the image.
@@ -477,6 +592,7 @@ A release runs the test cases of each agent it changes, once per version.
 | Agents in one `gregale.yaml` | 5 | 20 | 50 |
 | Images kept per account | 10 | 50 | 200 |
 | Files kept for `agent dev` | 1 GiB | 5 GiB | 10 GiB |
+| Outcome checks of one agent | 3 | 10 | 20 |
 
 Each agent can have 5 triggers and 10 test cases. A change to any part of the
 agent's section, including a trigger or a test case, makes a new version.

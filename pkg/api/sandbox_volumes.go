@@ -129,6 +129,8 @@ type SandboxVolume struct {
 	SizeGB int    `json:"size_gb"`
 	// WriterSandboxID is the session attaching it read-write, if any.
 	WriterSandboxID string `json:"writer_sandbox_id,omitempty"`
+	// WriterJobRunID is the job run writing it, if any.
+	WriterJobRunID string `json:"writer_job_run_id,omitempty"`
 	// VersionRequestedAt is when a version was asked of the writer
 	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
 	// version that answers it is the first newer than it.
@@ -137,7 +139,8 @@ type SandboxVolume struct {
 	// being rolled back to, while that is not stored yet; no session
 	// attaches it until then.
 	CopyFromVersion string `json:"copy_from_version,omitempty"`
-	// PendingUploads counts the uploaded files not yet in a version; no
+	// PendingUploads counts the uploads and other changes to its files not yet
+	// in a version; no
 	// session attaches it read-write until they are.
 	PendingUploads int                   `json:"pending_uploads,omitempty"`
 	LatestVersion  *SandboxVolumeVersion `json:"latest_version,omitempty"`
@@ -150,10 +153,12 @@ type SandboxVolume struct {
 
 // SandboxVolumeVersion is one stored backup of a named volume.
 type SandboxVolumeVersion struct {
-	ID        string     `json:"id"`
-	State     string     `json:"state"`
-	Reason    string     `json:"reason,omitempty"`
-	SandboxID string     `json:"sandbox_id,omitempty"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	SandboxID string `json:"sandbox_id,omitempty"`
+	// JobRunID is the job run that wrote it, if one did.
+	JobRunID  string     `json:"job_run_id,omitempty"`
 	SizeBytes int64      `json:"size_bytes"`
 	CreatedAt time.Time  `json:"created_at"`
 	StoredAt  *time.Time `json:"stored_at,omitempty"`
@@ -189,6 +194,60 @@ type SandboxVolumeFileList struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// How two versions of a volume differ at a path.
+const (
+	SandboxVolumeChangeAdded    = "added"
+	SandboxVolumeChangeRemoved  = "removed"
+	SandboxVolumeChangeModified = "modified"
+)
+
+// SandboxVolumeChange is one path that two versions hold differently. A
+// directory that was added or removed stands for all that is in it.
+type SandboxVolumeChange struct {
+	Path string `json:"path"`
+	// Change is added, removed or modified: other contents, or another type,
+	// mode or owner.
+	Change string `json:"change"`
+	// From is what the from version has there, To what the to version has.
+	From *SandboxVolumeFile `json:"from,omitempty"`
+	To   *SandboxVolumeFile `json:"to,omitempty"`
+}
+
+// SandboxVolumeDiff is GET /v1/sandbox-volumes/{id}/files:diff: what changed
+// from one stored version to another, by path.
+type SandboxVolumeDiff struct {
+	From  string                `json:"from"`
+	To    string                `json:"to"`
+	Path  string                `json:"path"`
+	Items []SandboxVolumeChange `json:"items"`
+	// Truncated: there may be more changes; compare a directory with path.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// What a change to a volume's files does.
+const (
+	SandboxVolumeUploadFile    = "upload"
+	SandboxVolumeDeleteFile    = "delete"
+	SandboxVolumeMoveFile      = "move"
+	SandboxVolumeMakeDirectory = "mkdir"
+)
+
+// SandboxVolumeOperations are all of them.
+var SandboxVolumeOperations = []string{SandboxVolumeUploadFile, SandboxVolumeDeleteFile, SandboxVolumeMoveFile, SandboxVolumeMakeDirectory}
+
+// MoveSandboxVolumeFileRequest is POST /v1/sandbox-volumes/{id}/files:move.
+type MoveSandboxVolumeFileRequest struct {
+	From string `json:"from"`
+	// To is the new path; nothing may be there.
+	To string `json:"to"`
+}
+
+// MakeSandboxVolumeDirectoryRequest is
+// POST /v1/sandbox-volumes/{id}/files:mkdir.
+type MakeSandboxVolumeDirectoryRequest struct {
+	Path string `json:"path"`
+}
+
 // Upload states.
 const (
 	SandboxVolumeUploadPending = "pending"
@@ -196,16 +255,24 @@ const (
 	SandboxVolumeUploadFailed  = "failed"
 )
 
-// SandboxVolumeUpload is a file on its way into a volume.
+// SandboxVolumeUpload is a file on its way into a volume, or another change
+// to its files.
 type SandboxVolumeUpload struct {
-	ID        string `json:"id"`
-	VolumeID  string `json:"volume_id"`
+	ID       string `json:"id"`
+	VolumeID string `json:"volume_id"`
+	// Operation is one of SandboxVolumeOperations.
+	Operation string `json:"operation"`
 	Path      string `json:"path"`
+	// ToPath is where a move takes Path.
+	ToPath string `json:"to_path,omitempty"`
+	// Recursive: a delete that takes a directory with what is in it.
+	Recursive bool `json:"recursive,omitempty"`
+	// SizeBytes and SHA256 describe an upload's bytes.
 	SizeBytes int64  `json:"size_bytes"`
-	SHA256    string `json:"sha256"`
+	SHA256    string `json:"sha256,omitempty"`
 	// State is SandboxVolumeUploadPending, Applied or Failed.
 	State string `json:"state"`
-	// Version holds the file, once applied.
+	// Version has the change, once applied.
 	Version string `json:"version,omitempty"`
 	// Error says why it failed.
 	Error     string    `json:"error,omitempty"`
@@ -232,7 +299,7 @@ func SandboxVolumeUploadPathProblem(p string) string {
 	}
 	for _, r := range p {
 		if ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._@+-", r); !ok {
-			return "an uploaded path holds letters, digits, . _ @ + - and / only; write other names from a session"
+			return "a path written without a session holds letters, digits, . _ @ + - and / only; use a session for other names"
 		}
 	}
 	return ""
@@ -316,6 +383,26 @@ func ErrSandboxVolumeInUse(volume, writer string) *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use", detail)
 }
 
+// ErrSandboxVolumeWrittenByJob is a volume a job run is writing.
+func ErrSandboxVolumeWrittenByJob(volume, runID string) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is written by job run %s; a volume has one writer at a time. Attach a version read-only, or wait for that run to end", volume, runID))
+}
+
+// ErrSandboxVolumeUsedByJobs is a delete of a volume that jobs attach.
+func ErrSandboxVolumeUsedByJobs(volume string, jobs int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is attached by %d job(s); remove it from them, or delete them, and let their runs end", volume, jobs))
+}
+
+// ErrSandboxVolumeReadByApps is a delete of a volume that apps attach, or
+// that a deployment they can still roll back to reads.
+func ErrSandboxVolumeReadByApps(volume string, apps int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is read by %d app(s); remove it from them and deploy, or delete them. An app's last %d replaced deployments also keep the volumes they read, and so does a deleted app until it can no longer be restored",
+			volume, apps, AppVolumeRollbackDeploymentsKept))
+}
+
 // ErrSandboxVolumeCheckpointed is a delete of a volume that live
 // checkpoints' sessions attach.
 func ErrSandboxVolumeCheckpointed(volume string, checkpoints int) *Problem {
@@ -337,7 +424,7 @@ func ErrSandboxVolumeCopying() *Problem {
 // volume whose uploaded files are not in a version yet.
 func ErrSandboxVolumeUploading() *Problem {
 	p := NewProblem(http.StatusConflict, CodeSandboxVolumeUploading, "Sandbox volume upload in progress",
-		"files uploaded to the volume are not stored in a version yet; retry in a few seconds")
+		"files uploaded, moved or deleted without a session are not stored in a version yet; retry in a few seconds")
 	retry := true
 	p.Retryable = &retry
 	return p
@@ -348,8 +435,8 @@ func ErrSandboxVolumeUploading() *Problem {
 // does not have them, and would replace the copy that does.
 func ErrSandboxVolumeUnsaved() *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeVersionBehind, "Sandbox volume has unsaved writes",
-		"the session that wrote the volume last ended before all its writes were stored, and a file uploaded now would replace them. "+
-			"Start a session that attaches the volume read-write and close it, then upload; or roll the volume back to a version to give them up")
+		"the session that wrote the volume last ended before all its writes were stored, and a change made now would replace them. "+
+			"Start a session that attaches the volume read-write and close it, then try again; or roll the volume back to a version to give them up")
 }
 
 // ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding

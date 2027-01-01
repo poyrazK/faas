@@ -83,7 +83,7 @@ personal data in an agent, tool, step or conversation name.
 
 Traces do not add to your bill. When the month's steps are used, new traces are
 refused with `agent_trace_quota` until the first day of the next month (UTC),
-and traces that already began are still completed. When the recorded text is
+and traces that already began can still add up to 10% of the month's steps. When the recorded text is
 used, steps are kept without it. `gregale agent trace settings` shows both.
 
 A trace holds up to 5,000 steps. One export has at most 5,000 steps and 4 MB.

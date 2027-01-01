@@ -50,10 +50,9 @@ func TestSandboxDesktopIsCapturedOnlyWhenListed(t *testing.T) {
 			if err := runner.RunSandbox(t.Context(), a, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl)); err != nil {
 				t.Fatal(err)
 			}
-			// The session's reservation goes back only after its capture, if
-			// it has one.
+			// The session starts its capture, if it has one, before it ends.
 			deadline := time.Now().Add(5 * time.Second)
-			for ledger.ResidentFor(router.lastSpec().Instance) && time.Now().Before(deadline) {
+			for len(router.captures()) < tc.want && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
 			}
 			if got := len(router.captures()); got != tc.want {

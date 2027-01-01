@@ -121,6 +121,7 @@ func TestEditedExplainerIsNotReused(t *testing.T) {
 	}{
 		"unchanged": {func(*agentstore.VersionSpec) {}, true},
 		"memory":    {func(s *agentstore.VersionSpec) { s.Memory = &api.AgentMemory{Model: "m"} }, false},
+		"scoring":   {func(s *agentstore.VersionSpec) { s.Scoring = &api.AgentScoring{Model: "m"} }, false},
 		"content":   {func(s *agentstore.VersionSpec) { s.RecordContent = true }, false},
 		"workspace": {func(s *agentstore.VersionSpec) { s.KeepWorkspace = true }, false},
 		"schema":    {func(s *agentstore.VersionSpec) { s.ResultSchema = json.RawMessage(`{}`) }, false},
@@ -176,6 +177,31 @@ func TestFailureExplanationAnswer(t *testing.T) {
 		}
 		if got.Answer != nil && (got.Answer.SuggestedPrompt != tc.prompt || got.Answer.Summary != "s") {
 			t.Errorf("%s: %+v", name, got.Answer)
+		}
+	}
+}
+
+// A key that the provider refuses ends the run with no outcome code: the
+// answer names the integration, unless the run ended for a known reason.
+func TestExplanationFailureNamesTheModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code        string
+		modelFailed bool
+		want        string
+	}{
+		"every model call failed": {"", true, "model_unavailable"},
+		"known reason":            {"timed_out", true, "timed_out"},
+		"no reason":               {"", false, agentstore.StateFailed},
+	} {
+		store := newFailureStore()
+		store.answer.State, store.answer.OutcomeCode, store.answer.ModelFailed = agentstore.StateFailed, tc.code, tc.modelFailed
+		var got api.AgentFailureExplanation
+		if err := json.Unmarshal(explainFailure(store, "g1", "").Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != api.IssueExplanationFailed || got.Failure == nil || got.Failure.Code != tc.want ||
+			strings.Contains(got.Failure.Message, "key is valid") != (tc.want == "model_unavailable") {
+			t.Errorf("%s: %+v", name, got.Failure)
 		}
 	}
 }

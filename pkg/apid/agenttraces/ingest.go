@@ -32,16 +32,34 @@ func (h *Handler) Ingest(w http.ResponseWriter, r *http.Request, acct state.Acco
 		api.WriteProblem(w, api.ErrAgentTraceQuota(acct.Plan, 0, 0, time.Time{}))
 		return
 	}
-	// An export may be 4 MB of text to redact, so few are read at once.
-	select {
-	case h.slots() <- struct{}{}:
-		defer func() { <-h.slots() }()
-	default:
-		w.Header().Set("Retry-After", "1")
-		api.WriteProblem(w, api.ErrCapacity("too many trace exports at once; the exporter sends this one again"))
+	uploads, leave := h.exports.enter(acct.ID)
+	if leave == nil {
+		busy(w)
 		return
 	}
-	req, jsonBody, prob := decode(w, r)
+	defer leave()
+	body, jsonBody, prob := readExport(w, r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	done := h.exports.start(r.Context(), uploads)
+	if done == nil {
+		busy(w)
+		return
+	}
+	defer done()
+	h.keep(w, r, acct, limits, body, jsonBody)
+}
+
+func busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	api.WriteProblem(w, api.ErrCapacity("too many trace exports at once; the exporter sends this one again"))
+}
+
+// keep stores an uploaded export and answers.
+func (h *Handler) keep(w http.ResponseWriter, r *http.Request, acct state.Account, limits agentstore.ExternalTraceLimits, body []byte, jsonBody bool) {
+	req, prob := decode(body, jsonBody)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -110,7 +128,7 @@ func respond(w http.ResponseWriter, partial *coltracepb.ExportTracePartialSucces
 	_, _ = w.Write(body)
 }
 
-func decode(w http.ResponseWriter, r *http.Request) (*coltracepb.ExportTraceServiceRequest, bool, *api.Problem) {
+func readExport(w http.ResponseWriter, r *http.Request) ([]byte, bool, *api.Problem) {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	jsonBody := mediaType == "application/json"
 	if !jsonBody && mediaType != "application/x-protobuf" {
@@ -118,19 +136,21 @@ func decode(w http.ResponseWriter, r *http.Request) (*coltracepb.ExportTraceServ
 			"send OTLP traces over HTTP as application/x-protobuf or application/json")
 	}
 	body, prob := readBody(w, r)
-	if prob != nil {
-		return nil, false, prob
-	}
+	return body, jsonBody, prob
+}
+
+func decode(body []byte, jsonBody bool) (*coltracepb.ExportTraceServiceRequest, *api.Problem) {
 	if jsonBody {
+		var prob *api.Problem
 		if body, prob = jsonToProto(body); prob != nil {
-			return nil, false, prob
+			return nil, prob
 		}
 	}
 	req := &coltracepb.ExportTraceServiceRequest{}
 	if err := proto.Unmarshal(body, req); err != nil {
-		return nil, false, notAnExport()
+		return nil, notAnExport()
 	}
-	return req, jsonBody, nil
+	return req, nil
 }
 
 func notAnExport() *api.Problem {

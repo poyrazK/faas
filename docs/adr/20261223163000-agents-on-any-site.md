@@ -1,6 +1,6 @@
 # ADR-20261223163000: Put an agent on any site or app
 
-- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4, learning from a site, Gregale-supplied models and React support built
+- **Status:** accepted (owner decisions 2026-12-23); slices 1 to 4, learning from a site, Gregale-supplied models and React support built; slice 11 (create without a CLI, live settings) built, internal
 - **Date:** 2026-12-23
 - **Amends:** ADR-20261030125501 and ADR-20261027090010 on one point: owner
   decision D2 ("Gregale supplies the platform around the loop, not the loop")
@@ -186,6 +186,8 @@ import` refreshes it. The pages become text files in `knowledge/site/`.
   developer's own sites.
 - A site that cannot be read is a warning: the agent works without it.
 
+Decision 14 adds a second way, for people without a CLI.
+
 ### 9. An agent can run on a model Gregale supplies
 
 `gregale agent create --model <name>` accepts a Claude model, or a chat model of
@@ -293,6 +295,120 @@ pauses, the chat shows the card, and a second request brings the decision.
   over in Slack only and questions are not saved. Both work in the website's
   chat only.
 
+### 14. An agent can be made without a CLI
+
+`POST /v1/web-agents` takes a website's address and an Anthropic key, and
+answers with the script tag. It is what a dashboard screen calls.
+
+- **It is still an ordinary app from the starter** (decision 1), so its owner
+  can later add tools or take the code over. apid packs the starter that its
+  release ships with.
+- **apid calls its own API as the caller.** Creating the app, the integration,
+  the key, the caps, the secrets and the deploy are the calls the CLI makes, so
+  every permission, plan limit and audit record applies and there is no second
+  copy of them. The key goes only to the endpoint that seals it.
+- **Repeating the call continues or returns the agent.** Each step looks first
+  whether it was done. The caps are set before the key is stored and before the
+  deploy. An app that this account made for something else is refused.
+- **Claude with the owner's own key or integration only.** Models that Gregale
+  supplies can follow.
+- **Gregale reads the site, once, when its owner asks.** Without a CLI there is
+  no developer's machine to do it. This changes decision 8 and part of a
+  rejected alternative for these agents only. The reasons against a crawler are
+  met in this way:
+  - no schedule: each read is one request by a signed-in, verified account;
+  - at most 20 reads an hour for an account, 4 at once in a control plane,
+    100 pages, 2 MB of text and 25 seconds each;
+  - it connects only to public addresses, checked at each connection and after
+    each redirect, on ports 80 and 443 only;
+  - `robots.txt`, `noindex`, one site, four requests at a time and the reader's
+    own name, as in the CLI.
+- A page that does not answer this time keeps the text it had.
+- **`POST …/web-agent/update` deploys the newest starter,** only while the
+  newest deployment is one Gregale made. An owner's own files are never
+  replaced.
+
+### 15. Settings change without a deploy
+
+The name, greeting, color, instructions, model, allowed sites, answers to
+common questions, and the site's pages live in Postgres. The running agent
+picks them up within seconds. `gregale agent settings` and
+`/v1/apps/{slug}/web-agent` change them, also for an agent the CLI made.
+
+- **The agent asks; nothing is pushed.** When a visitor uses it and its last
+  look is over 5 seconds old, it asks `GET /v1/runtime/web-agent` with its
+  workload token (audience `gregale:web-agents`) and an ETag. A parked agent
+  asks when it wakes. The token names the app, so an agent reads only its own.
+- **A setting there comes before the files; an empty one leaves it to them.**
+  So a deploy never undoes a change made in the dashboard, and removing the
+  setting gives it back to `agent.json` or `agent.md`.
+- **A visitor never depends on it.** The look has 2 seconds. When it fails, or
+  the settings do not work, the agent goes on with what it has and logs why.
+- **The endpoint for the running agent does not belong to the capability** but to
+  the core `apps` one, which is always on.
+  Turning the capability off stops changes; it does not change an agent that
+  visitors use.
+- **Code stays in the files.** Tools, limits and Slack or Discord are not live
+  settings.
+- **Every change keeps the state before it,** up to 50, and restoring one is a
+  new revision. Changes to one agent are made one after another.
+- A changed prompt ends an answer that waits for a visitor's approval, as a
+  deploy does. The visitor is asked to send the message again.
+- The agent records which revision it last read, so its owner can see whether
+  visitors get a change. An agent from before this needs one
+  `gregale agent update` and a deploy.
+
+### 16. An owner can test a change before visitors get it
+
+An agent keeps up to 20 test questions, each with what a good answer says in
+the owner's words. A run asks all of them with changed settings.
+
+- **The running agent answers, not Gregale.** It has the model key, the files
+  and the tools, so an answer is the one a visitor would get. apid stores the
+  run, then calls the agent's `POST /v1/tests` through an async invocation with
+  only the run's ID. The agent reads the run at
+  `/v1/runtime/web-agent/test-runs/{run}` with its workload token, builds a
+  second agent from the tested settings in memory, and reports each result.
+  Visitors keep the settings they have.
+- **Nobody else can start a run.** The gateway removes the invocation header
+  from outside requests, the first call claims the run, and a run of another
+  app is not found.
+- **Each question is a request of its own,** three at a time, handed on as
+  Slack messages are (decision 11), so no request is open for long. A run that
+  reports nothing for 10 minutes ends. An agent runs one at a time, an account 20 an
+  hour.
+- **The agent's model judges.** It gets the question, the answer and what is
+  expected as data, and says pass or fail with a reason. Without an
+  expectation, the answer must answer the question and not say that the agent
+  does not know. A model can judge wrongly, so the owner sees every answer.
+- **The owner pays for it like for visitors,** within the integration's daily
+  cap, tagged `surface=test`. Each question counts as a visitor of its own.
+- **A model that did not answer is an error, not a failed test.** Neither
+  publishes anything.
+- **`publish` gives visitors the tested settings when all pass,** in the same
+  transaction as the last result, and only if nobody changed the settings since
+  the run began.
+- Tools marked `signedIn` or `approve` are not offered, as in Slack. Other
+  tools of the owner do run. The page's tools, the handover and the note about
+  missed questions are not part of a test.
+- It needs a plan with async invocations, so Free has no tests.
+
+### 17. An assistant can make the agent
+
+The management MCP server has a `web-agents` toolset: create an agent from a
+site's address, read it, change it, test it, and ask for its key. Claude,
+ChatGPT or Cursor can do the whole setup for their user.
+
+- **The key never passes through the assistant.** `POST /v1/web-agents` accepts
+  `key_later`: the agent is deployed with its caps and an integration without a
+  key, and says that it cannot answer. `POST …/web-agent/key-requests` then
+  opens the one-time page of ADR-20261026174727 for its owner. The value goes
+  to the integration, sealed, and not to the app.
+- **Only the integration made for this agent can get a key this way.** One that
+  other apps use keeps its key.
+- **It is a toolset of its own,** found through the tool search, because every
+  tool in `core` costs each connection context.
+
 ## Slices
 
 1. **The starter** (built): loop, chat page, script tag, limits, gateway
@@ -331,9 +447,20 @@ pauses, the chat shows the card, and a second request brings the decision.
      on Free for policies without moderation, so the developer can turn it off.
    - Turning AI on for an ordinary integration counts as creating an AI one,
      under the same account lock.
-   - The daily count belongs to the integration, so deleting and creating it
-     again starts a new one. The provider bills the developer's own key, so
-     this costs Gregale only the proxying.
+   - The daily count belongs to the account (owner, 2026-12-30), in
+     `outbound_ai_agent_allowance_usage`, so deleting and creating the
+     integration does not start a new one. The 2 calls at the same time are
+     counted per account too, in `outbound_ai_agent_allowance_leases`, because
+     streams outlive a deleted integration. A call that never reaches Claude
+     (a cooldown, an open breaker, no credential, a cached answer) is given
+     back. A lower daily limit the developer sets on the integration still
+     counts per integration, and the usage API reports whichever limit is
+     closer.
+   - Postgres admission applies both limits itself. It decides from the stored
+     policy, so until 2026-12-30 it ignored the caps the resolver set and held
+     a Free account only to the plan's ordinary outbound ceilings (100,000
+     requests a day, 10 at the same time). The switch was still off, so no
+     customer was affected.
 4. **In-page tools and signed-in users** (built, decisions 5 and 6). Server
    tools that the visitor approves came later (decision 12).
 5. **Gateway in previews,** so an agent in a pull request is capped too.
@@ -346,6 +473,14 @@ pauses, the chat shows the card, and a second request brings the decision.
 10. **Actions, people and gaps** (built, decisions 12 and 13): approved server
    tools, `agent connect handoff`, `agent connect questions` and
    `agent questions`.
+11. **No CLI needed** (built, decisions 14 and 15): the API to create, change
+   and update an agent, `gregale agent settings`, and live settings in the
+   starter. Internal capability `web-agents`, released to nobody. The dashboard
+   screen belongs to the frontend.
+
+12. **Tests and assistants** (built, decisions 16 and 17): `gregale agent checks`,
+   the runs in the starter, the `web-agents` MCP toolset and the key page.
+   Internal capability `web-agents`.
 
 ## Consequences
 
@@ -360,7 +495,10 @@ pauses, the chat shows the card, and a second request brings the decision.
 - **The agent's code as an npm package,** updated with `npm update`. It hides
   the loop and the chat page that developers are meant to read and change.
 - **Reading the site on Gregale, on a schedule.** It would keep pages fresh by
-  itself, but needs a crawler that anyone can point at anyone's site.
+  itself, but needs a crawler that anyone can point at anyone's site. Decision
+  14 reads a site when its owner asks, within limits, and not on a schedule.
+- **Live settings in a file of the app's bucket,** or as env vars. Free apps
+  have no bucket, and a changed env var needs a restart.
 - **Embeddings for the search.** They need another model, a key and a store. A
   model can search again with other words, which covers most of the difference.
 - **Merging the developer's edits with new code.** It needs every old version in
@@ -372,6 +510,11 @@ pauses, the chat shows the card, and a second request brings the decision.
   places that release separately.
 - **Holding the stream open while the page works.** The result would have to
   reach the same instance, and the app could not park while a visitor thinks.
+
+- **Running the tests in apid.** It would need the customer's key, tools and
+  files there, and its answers would not be the agent's.
+- **Comparing answers word by word.** A model never words an answer the same
+  way twice.
 
 - **A hosted, multi-tenant agent service with an ID in the script tag.** It
   needs a public ingress, a conversation store and tenant isolation that apps

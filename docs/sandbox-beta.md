@@ -3,8 +3,8 @@
 Sandboxes are in open beta on every plan, Free included. This guide shows
 how to get going, what the beta includes, the limits per plan, and what is
 still rough.
-For the full reference, see [Move to Gregale sandboxes](sandbox-migration.md)
-and the [sandbox API](api-sandboxes.md).
+For the full reference, see [Move to Gregale sandboxes](sandbox-migration.md).
+To call the API without a client, see [Plain HTTP](#plain-http).
 
 A sandbox session is a Firecracker microVM with its own kernel, root inside
 the guest, a `/workspace` disk and a network mode you choose. Your agent
@@ -56,7 +56,7 @@ create or close. Code runs need the Hobby, Pro or Scale plan.
 | An Agent Client Protocol client (Python) | `acp-gregale` | `AsyncACPAgent(sandbox, "opencode acp", client)` |
 | Harbor (Terminal-Bench) | `harbor-gregale` | `harbor run … --env harbor_gregale:GregaleEnvironment` |
 | verifiers (RL environments) | `verifiers-gregale` | `import_path = "verifiers_gregale.GregaleBackend"` in the agent's runtime |
-| Plain HTTP | none | [Sandbox API](api-sandboxes.md) |
+| Plain HTTP | none | [Plain HTTP](#plain-http) |
 
 For the Claude Agent SDK, Vercel AI SDK, Pydantic AI, CrewAI or Google ADK, see
 [Use a sandbox from your agent framework](sandbox-agent-frameworks.md).
@@ -87,6 +87,37 @@ pip install ./gregale_sandbox_e2b-0.1.0b2-py3-none-any.whl ./openai_agents_grega
 `@gregale/agents-sandbox` stands alone and needs no E2B client file.
 npm and pip fetch the framework itself (Mastra, Deep Agents, the Agents
 SDK) from their public registries.
+
+## Plain HTTP
+
+Every client above calls the same API, and you can call it yourself. Create
+and delete a session with your API key. Calls into the session (commands,
+files) use the session's own `token`, which the create and the read return.
+
+```sh
+API=https://api.gregale.dev
+
+# Create a session. The answer holds its id, its state and its token.
+curl -s -X POST "$API/v1/sandboxes" \
+  -H "Authorization: Bearer $GREGALE_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"preset":"codex","kind":"ephemeral"}'
+
+# Read it until "state" is "ready" (a few seconds).
+curl -s "$API/v1/sandboxes/$ID" -H "Authorization: Bearer $GREGALE_API_KEY"
+
+# Run a command with the session token. It answers stdout, stderr and exit_code.
+curl -s -X POST "$API/v1/sandboxes/$ID/exec" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cmd":["uname","-a"]}'
+
+# End the session.
+curl -s -X DELETE "$API/v1/sandboxes/$ID" -H "Authorization: Bearer $GREGALE_API_KEY"
+```
+
+Errors are JSON problems with a stable `code`. A body with a field the API
+does not know is refused, so check a field's spelling against
+[Move to Gregale sandboxes](sandbox-migration.md), which names the other
+calls (ports, pause and resume, forks, batch create).
 
 ## What the beta includes
 
@@ -211,7 +242,8 @@ apply to it.
 
 | | Free | Hobby | Pro | Scale |
 |---|---:|---:|---:|---:|
-| Sessions running at once (shared with agent runs) | 1 | 2 | 5 | 20 |
+| Sessions running at once (shared with agent runs) | 1 | 5 | 20 | 50 |
+| RAM of the running sessions together | 1 GB | 5 GB | 20 GB | 80 GB |
 | Sessions waiting to start | 2 | 20 | 100 | 1000 |
 | Session RAM | 1 GB | 1 GB | 2 GB | 4 GB |
 | Longest session lifetime | 30 min | 1 h | 4 h | 24 h |
@@ -226,6 +258,19 @@ apply to it.
 | Browser actions per session | — | 200 | 500 | 500 |
 | Saved browser profiles | — | 5 | 50 | 200 |
 | Free sandbox storage (paused sessions) | — | 10 GiB | 50 GiB | 250 GiB |
+
+A session past either running limit waits to start; with nothing running,
+one session always starts, whatever its size.
+
+`gregale sandbox session exec` waits for a command for 30 seconds unless you
+pass `--timeout`, and for at most 60 seconds. Start anything longer with
+`--background` and read its output with `gregale sandbox session logs`; the
+"longest command" row is the limit for those. On a paused session `exec`
+resumes it first and says so; `--no-resume` makes it fail instead.
+
+A preview URL answers 503 with the code `sandbox_preview_timeout` when the
+program behind the port takes longer than 60 seconds to start its response. Streams (server-sent events, WebSocket) are
+not cut once they have started.
 
 A session's lifetime counts from when it starts. One that waits to start is
 given up after waiting that long, and ends with the outcome `lifetime`.
@@ -288,6 +333,12 @@ These are built but switched off. Write to us if you need one.
 - Public TCP ports (a raw TCP address on the edge, for Postgres or SSH).
   `gregale sandbox session port-forward` works.
 - Checkpoints and named volumes.
+- Named network policies. Save egress rules once with
+  `gregale sandbox network policy set ci --allow github.com` and start web
+  sessions on them with `--policy ci` (`network.policy` in the API). An edit
+  reaches the running sessions within seconds, and a session's own rules can
+  only narrow its policy. A policy cannot be deleted while a running session or
+  a saved checkpoint uses it. Free has 1, Hobby 5, Pro 20 and Scale 100.
 - Static egress addresses. A session created with
   `network.static_egress: "shared"` (Hobby and up) leaves from a short,
   published list of addresses you can allowlist. `GET

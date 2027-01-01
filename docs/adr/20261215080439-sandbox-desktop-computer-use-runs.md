@@ -590,3 +590,101 @@ and every file on it, is deleted when the run ends.
 Agent artifacts (ADR-20261214153100) were not reused: they belong to an agent
 thread and are at most 8 MiB each. A workspace snapshot was not either: it is
 one archive for starting a session, not files to download.
+
+## Amendment 9 (2026-12-29): files a one-call run starts with
+
+A one-call run (amendment 7) could not be about a file: its desktop starts
+empty, and a caller can only add files to a session they opened themselves.
+
+1. **A workspace snapshot.** `POST /v1/desktop-runs` takes `snapshot_id`, a
+   snapshot the desktop starts with in `/workspace`. A client uploads the
+   files as one archive with the existing `POST /v1/sandbox-snapshots/source`,
+   which already checks the archive, counts it toward the account's quota and
+   answers the same snapshot for the same files. There is no new storage.
+2. **Which files.** `files` names at most `SandboxDesktopRunInputFilesMax`
+   files or folders of it. They are kept on the run (`input_files`) and named
+   in the goal's message with their full path, as a file dialog wants it.
+   Without `files` the message says only that the files are in `/workspace`.
+   A name in `outputs/` is refused: that folder is what the run leaves. A
+   snapshot that has the folder loses it on the desktop before the run starts,
+   so an earlier run's files are not taken for this one's.
+3. **Kept while used.** A snapshot expires `SandboxSnapshotRetentionDays`
+   after its upload. Each run, batch or schedule that takes one moves that to
+   the same time from now. A schedule moves it to that long after its next
+   time, whenever it is saved or due, so a monthly or yearly one keeps its
+   files between runs.
+4. **Clients.** `gregale sandbox desktop run --file PATH` takes files and
+   directories; links inside a directory are left out, as they can point
+   anywhere on the caller's computer. The MCP tool takes `files` with their
+   contents, at most `SandboxDesktopRunInlineFilesMaxBytes` together, or a
+   `snapshot_id`. The agents SDK takes `files` or `snapshot`.
+5. **Rollout.** `FAAS_SANDBOX_DESKTOP_RUN_FILES` (amendment 8) governs both
+   directions. Off, a request with `snapshot_id` is refused; it is not run
+   without its files.
+
+The upload needs an account-wide key, as it does today. A narrower key can
+start runs from a snapshot it is given.
+
+## Amendment 10 (2026-12-29): batches and schedules of desktop runs
+
+ADR-20261226110000 starts browser runs for a list of inputs and at set times.
+The same work comes up on a desktop: enter each of these invoices, export this
+report every morning.
+
+1. **The same machinery.** `/v1/desktop-run-batches` and
+   `/v1/desktop-run-schedules` take a one-call desktop run in `run` and answer
+   as the browser routes do. Their rows are in the same tables with
+   `kind = 'desktop'`, and one worker starts both. A row's own route is the
+   only one that reads, cancels or deletes it.
+2. **Inputs.** `{{name}}` is filled in the goal. Every run of a batch starts
+   with the same files, so an input names the one a run is about:
+   `Enter invoices/{{file}}`.
+3. **Shared limits.** Browser and desktop share
+   `SandboxBrowserRunSchedulesMax`, `SandboxBrowserRunItemsWaitingMax` and an
+   account's schedule names. A schedule whose name the other kind has is
+   refused with `run_schedule_name_taken`. The active-run limits stay apart.
+4. **Files left.** Each run keeps its own (amendment 8).
+   `gregale sandbox desktop batches download` saves them under the run's
+   number.
+5. **Rollout.** `FAAS_SANDBOX_DESKTOP_BATCHES` on apid, off by default, needs
+   `FAAS_SANDBOX_DESKTOP_RUNS`. It goes on only when every apid has the
+   release: an older one does not know `kind` and would start a desktop row as
+   a browser run, which fails. Switched off again, apid starts nothing more,
+   but stored batches and schedules can still be read, cancelled and deleted.
+   Waiting desktop runs then take none of the places browser runs share, and
+   end after a day.
+
+## Amendment 11 (2026-12-31): a wait before the screenshot ends when the screen is quiet
+
+On production (rc.425), 20 real tasks with `claude-sonnet-5-6` spent 491 s of
+their 1,397 s in the waits the model asks for. The recorded actions of the 19
+that passed were replayed without a model and the screen was sampled
+through each wait: of 207 waits, 169 changed nothing on the screen, and 154
+(379 s of 481 s) were the last step before a screenshot.
+
+1. **The rule.** With the switch on, a `desktop_wait` that is the last step
+   of its group ends once the screen has not changed for 0.4 s, after 0.8 s
+   at least and `wait_ms` at most. Every change counts, however small: a
+   loading page's spinner changes every 0.04 s or so and holds the wait, a
+   blinking text cursor every 0.4 to 0.5 s does not.
+2. **What it costs.** In the replay it saved 244 s of the 379 s, about a sixth
+   of the runs' time, and 17 screenshots would have differed from the ones
+   after the full wait: by the clock, the text cursor or Chromium's fading
+   "Sign in" label, never by anything of the task. A program that starts
+   slowly and shows nothing meanwhile can still be missed. The model then
+   sees the unchanged screen and waits again; a `wait` that opens a turn is
+   no step of a group and keeps its whole time. Replayed with `wait-quiet`
+   itself, 133 such waits took 124 s instead of 358 s, and every task ended
+   as it did with the full waits.
+3. **Only the last wait.** A wait between two steps keeps its time. The step
+   after it would act on a screen nobody has looked at, and those waits are
+   a fifth of the time.
+4. **Who measures.** The guest does, with `gregale-desktop wait-quiet
+   --max-ms N`: reading the screen from vmmd would be a call per sample. The
+   processor's load was tried as a second signal and dropped, because late
+   changes came while it was idle.
+5. **Rollout.** The step carries `until_quiet`. An older schedd or vmmd drops
+   the field, and an older desktop image refuses the command, and each then
+   waits the whole time, so there is no order to keep.
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS` on agentd is off by default
+   until the same tasks have been run with it.

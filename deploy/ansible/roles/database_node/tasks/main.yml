@@ -11,6 +11,13 @@
       the overlay ranges (database_node_overlay_cidrs or overlay_cidrs);
       without them schedd could not reach vmmd.
 
+# The firecracker role gives its directories to this group and runs before
+# database_vmmd. Only the encrypted-storage role would create it earlier.
+- name: database_node — create the faas group
+  ansible.builtin.group:
+    name: faas
+    system: true
+
 - name: database_node — install the release
   ansible.builtin.include_tasks: release.yml
   when: database_node_release_tarball | length > 0

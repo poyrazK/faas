@@ -311,6 +311,14 @@ func (c *Client) RollbackOrgProjectEnvironmentPromotion(ctx context.Context, org
 	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
+// ResumeOrgProjectEnvironmentPromotion addresses a project in the named organization.
+func (c *Client) ResumeOrgProjectEnvironmentPromotion(ctx context.Context, orgSlug string, projectSlug, targetEnvironment, promotionID string) (ProjectEnvironmentPromotionResponse, error) {
+	var out ProjectEnvironmentPromotionResponse
+	path := orgProjectPath(orgSlug) + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions/" + url.PathEscape(promotionID) + "/resume"
+	c, ctx = c.longOperation(ctx)
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
+}
+
 // ControlOrgProjectEnvironmentPromotion aborts or recovers a promotion of a
 // project in the named organization (action "abort" or "recover").
 func (c *Client) ControlOrgProjectEnvironmentPromotion(ctx context.Context, orgSlug, projectSlug, environment, promotionID, action string, request ProjectPromotionControlRequest) (ProjectPromotionControl, error) {

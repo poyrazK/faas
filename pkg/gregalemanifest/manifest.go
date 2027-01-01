@@ -967,11 +967,11 @@ type SASLConfig struct {
 // Op="jsonpath" AND non-empty Clauses is malformed; the validator
 // rejects the half-wired shape at load time.
 type FilterClause struct {
-	Op      FilterOp        `json:"op"                yaml:"op"`
-	Field   string          `json:"field,omitempty"   yaml:"field,omitempty"`
-	Path    string          `json:"path,omitempty"    yaml:"path,omitempty"`
-	Value   json.RawMessage `json:"value,omitempty"   yaml:"value,omitempty"`
-	Clauses []FilterClause  `json:"clauses,omitempty" yaml:"clauses,omitempty"`
+	Op      FilterOp       `json:"op"                yaml:"op"`
+	Field   string         `json:"field,omitempty"   yaml:"field,omitempty"`
+	Path    string         `json:"path,omitempty"    yaml:"path,omitempty"`
+	Value   FilterValue    `json:"value,omitempty"   yaml:"value,omitempty"`
+	Clauses []FilterClause `json:"clauses,omitempty" yaml:"clauses,omitempty"`
 }
 
 // FilterCriteria is the per-trigger filter tree (ADR-118 / issue
@@ -1646,6 +1646,10 @@ type Manifest struct {
 	// Caches binds managed Redis caches (ADR-20261116192126 amendment 3).
 	Caches []CacheDependency `yaml:"caches,omitempty"`
 	Worker *WorkerSpec       `yaml:"worker,omitempty"`
+	// Volumes are the named volumes the app reads (ADR-20261228093500). An
+	// omitted key leaves the app's volumes alone and an empty list removes
+	// them.
+	Volumes []VolumeMount `yaml:"volumes,omitempty"`
 	// PostgresChanges captures Postgres row changes into one of the app's
 	// queue bindings (ADR-20261112140000).
 	PostgresChanges *PostgresChangesSpec `yaml:"postgres_changes,omitempty"`
@@ -1655,6 +1659,9 @@ type Manifest struct {
 	// Agents are the hosted agents released with this app
 	// (ADR-20261223120000).
 	Agents []AgentConfig `yaml:"agents,omitempty"`
+	// Teams are hosted agents that work on one mission together
+	// (ADR-20261229103500).
+	Teams []TeamConfig `yaml:"teams,omitempty"`
 	// AgentSource is set by the deploy that read this manifest. Never parsed.
 	AgentSource AgentSource `yaml:"-" json:"-"`
 	// AgentsOnly marks a source that holds agents and no app: it is not
@@ -2439,6 +2446,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 	if err := m.validateAgents(plan); err != nil {
 		return err
 	}
+	if err := m.validateTeams(plan); err != nil {
+		return err
+	}
 	if m.Protection != "" && m.Protection != api.AppProtectionStateOn && m.Protection != api.AppProtectionStateOff {
 		return fmt.Errorf("protection: %q is not on or off", m.Protection)
 	}
@@ -2577,6 +2587,9 @@ func (m *Manifest) ValidateForPlan(plan api.Plan) error {
 		if err := m.Worker.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := validateVolumes(m.Volumes); err != nil {
+		return err
 	}
 	if m.PostgresChanges != nil {
 		if err := m.PostgresChanges.Validate(m.QueueBindings); err != nil {
@@ -3261,164 +3274,14 @@ func validateKafkaSASL(idx int, s *SASLConfig) error {
 	return nil
 }
 
-// validateFilterCriteria walks the filter tree (ADR-118 / issue
-// #757 §criterion 4) and rejects malformed shapes at load time.
-//
-// Closed vocab checks (per FilterClause.Op):
-//
-//   - eq / neq / exists:  field must be non-empty.
-//   - jsonpath:          path must be non-empty AND parseable.
-//
-// Structural checks:
-//
-//   - A clause may not simultaneously carry Clauses AND a leaf
-//     operator (a half-wired branch). The runtime short-circuits
-//     on Clauses, but a customer typo'd `clauses: [...]` on a leaf
-//     would silently disable the leaf — surfacing here turns it
-//     into a typed error.
-//   - Top-level FilterCriteria must have at least one of
-//     OR / AND / Payload — the empty-tree case is technically
-//     match-anything, but the validator rejects it as a
-//     degenerate config that almost certainly indicates a
-//     customer typo (cf. validateKindConfig rejecting empty
-//     Config on non-cron kinds).
-//
-// JSONPath syntax is checked here using the PaesslerAG/jsonpath
-// library (used at runtime by pkg/sched/filter.go). A parse
-// failure surfaces as a typed error pointing at the path — the
-// runtime would have hit the same error on the first poll, but
-// surfacing it at `gregale deploy` time lets the customer fix
-// the YAML before the trigger goes live.
+// validateFilterCriteria refuses a filter the scheduler could not evaluate,
+// with the rules POST /v1/triggers applies (ADR-20261231100000).
 func validateFilterCriteria(idx int, f *FilterCriteria) error {
 	if f == nil {
 		return nil
 	}
-	if len(f.OR) == 0 && len(f.AND) == 0 && len(f.Payload) == 0 {
-		return fmt.Errorf("trigger[%d]: filter_criteria must declare at least one of $or, $and, payload (empty tree is a degenerate config)", idx)
-	}
-	for i, c := range f.OR {
-		if err := validateFilterClause(idx, fmt.Sprintf("$or[%d]", i), c); err != nil {
-			return err
-		}
-	}
-	for i, c := range f.AND {
-		if err := validateFilterClause(idx, fmt.Sprintf("$and[%d]", i), c); err != nil {
-			return err
-		}
-	}
-	for i, c := range f.Payload {
-		if err := validateFilterClause(idx, fmt.Sprintf("payload[%d]", i), c); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// validateFilterClause checks a single leaf or branch (ADR-118
-// §criterion 4). See validateFilterCriteria for the rationale.
-func validateFilterClause(idx int, path string, c FilterClause) error {
-	if len(c.Clauses) > 0 && c.Op != "" {
-		// Half-wired branch: a clause with Clauses AND a leaf
-		// operator is malformed. Reject so the customer sees
-		// the typo at load time.
-		return fmt.Errorf("trigger[%d]: filter_criteria.%s carries both op=%q and clauses=%d — pick one (branch vs leaf)",
-			idx, path, c.Op, len(c.Clauses))
-	}
-	switch c.Op {
-	case FilterOpEq, FilterOpNeq, FilterOpExists:
-		if c.Field == "" {
-			return fmt.Errorf("trigger[%d]: filter_criteria.%s requires non-empty field (op=%q operates against header keys)",
-				idx, path, c.Op)
-		}
-	case FilterOpJsonPath:
-		if c.Path == "" {
-			return fmt.Errorf("trigger[%d]: filter_criteria.%s requires non-empty path (op=jsonpath)", idx, path)
-		}
-		if err := checkJSONPathShape(c.Path); err != nil {
-			return fmt.Errorf("trigger[%d]: filter_criteria.%s jsonpath %q: %w",
-				idx, path, c.Path, err)
-		}
-	case "":
-		// Empty-op branch with nested clauses — recurse to
-		// validate the children. The runtime treats this as a
-		// nested AND (the most common intent).
-		if len(c.Clauses) == 0 {
-			return fmt.Errorf("trigger[%d]: filter_criteria.%s carries neither op nor clauses (empty leaf)",
-				idx, path)
-		}
-	default:
-		return fmt.Errorf("trigger[%d]: filter_criteria.%s op=%q not in {eq, neq, exists, jsonpath}",
-			idx, path, c.Op)
-	}
-	for j, cc := range c.Clauses {
-		if err := validateFilterClause(idx, fmt.Sprintf("%s.clauses[%d]", path, j), cc); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// checkJSONPathShape is a minimal JSONPath syntax pre-check used
-// at the manifest validator layer (commit 2 of ADR-118). It does
-// NOT use the full PaesslerAG/jsonpath library (which lands as a
-// runtime dependency in commit 5 via pkg/sched/filter.go) — the
-// validator's job is to catch the most common typos at `gregale
-// deploy` time without pulling in a new transitive dep just for
-// compile-time validation.
-//
-// Checks (best-effort):
-//
-//   - non-empty
-//   - starts with "$" (the JSONPath root marker; segmentio
-//     rejects anything else).
-//   - balanced brackets (parens + square brackets).
-//   - no trailing dots before a "[" (e.g. "$.foo.[0]" is invalid).
-//
-// Anything not rejected here is accepted; the runtime evaluator
-// in commit 5 is the source of truth for full JSONPath semantics.
-func checkJSONPathShape(p string) error {
-	if p == "" {
-		return errors.New("empty path")
-	}
-	if p[0] != '$' {
-		return fmt.Errorf("must start with $ (got %q)", string(p[0]))
-	}
-	var (
-		parenDepth   int
-		bracketDepth int
-	)
-	for i := 0; i < len(p); i++ {
-		switch p[i] {
-		case '(':
-			parenDepth++
-		case ')':
-			parenDepth--
-			if parenDepth < 0 {
-				return fmt.Errorf("unbalanced parens at offset %d", i)
-			}
-		case '[':
-			bracketDepth++
-		case ']':
-			bracketDepth--
-			if bracketDepth < 0 {
-				return fmt.Errorf("unbalanced brackets at offset %d", i)
-			}
-		case '.':
-			// A dot followed by a bracket is the "dot-then-index"
-			// form, which PaesslerAG's strict mode rejects. Catch
-			// the most common typo: "$.foo.[0]" instead of
-			// "$.foo[0]".
-			if i+1 < len(p) && p[i+1] == '[' {
-				return fmt.Errorf("dot before bracket at offset %d (write %q without the dot)",
-					i, p[:i])
-			}
-		}
-	}
-	if parenDepth != 0 {
-		return fmt.Errorf("unbalanced parens (depth=%d at end)", parenDepth)
-	}
-	if bracketDepth != 0 {
-		return fmt.Errorf("unbalanced brackets (depth=%d at end)", bracketDepth)
+	if err := f.API().Validate(); err != nil {
+		return fmt.Errorf("trigger[%d]: %w", idx, err)
 	}
 	return nil
 }

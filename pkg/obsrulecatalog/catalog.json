@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "989b608dc32e58652826228cf6bf45d61ad85cc7ee4192de5b97c2ad81ae7826",
+      "revision": "80b24f708566478890d679b010a743369c72bfdd3fd063687eb1599ea2483218",
       "files": [
         "faas.rules.yml"
       ],
@@ -1055,11 +1055,11 @@
           "group_name": "faas_host_security",
           "rule_name": "FaasHostSecurityEvent",
           "definition": {
-            "expression_hash": "8fb94a65993290175bb7f1bd720e15acb7a493bd3709e91a4adde2640a5042e1",
+            "expression_hash": "bdd929896f10108e80a5898541d66ac3d70f3ee81f0904d907855bb349eb9499",
             "labels_hash": "0f02fa4af5f21cbae8821d5ab5653aa5476a730ed8af4d7c9a3707db5847cf6d",
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ae33fd82101c5edb92a86fbb40e8d9b754b15632f814c37b868f6b555a182451"
+            "fingerprint": "a6c9b25f4202b40821863a1bf6feb71bbe5a17c5236a74bcc051f306ecde8591"
           }
         },
         {
@@ -1294,6 +1294,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "dcb40d6a09064672a94827e7b2ec63bbbd79664f72d9ca8a0b1b60e88560c069"
+          }
+        },
+        {
+          "id": "2562aca8de326a2989c11b155c4e6b0f636b3af06ea15109daad1f62b07e1fc2",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_host_security",
+          "rule_name": "FaasTetragonBlind",
+          "definition": {
+            "expression_hash": "51b31f2f8d0851411b4c1dc54a780985aa6c72f8a329346e7a3bbdc6b45afab8",
+            "labels_hash": "0f02fa4af5f21cbae8821d5ab5653aa5476a730ed8af4d7c9a3707db5847cf6d",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "2fe5c61f65d9a7444bd93a7d88f90d889957babb045065600532bdff047658da"
           }
         },
         {
@@ -5847,6 +5860,19 @@
           }
         },
         {
+          "id": "b513dc262e85ee362c5060be9bdfa8319a7ccf6f4f1bac30ba53c6e0390856e7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionNetworkedTemplateNotReady",
+          "definition": {
+            "expression_hash": "eeaa563e13a78b9bc0fea57ed312fbab8a9358d564a3c48dc456fe16528c1b3f",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "09ffc6211e0493851c7b2b5f67234609a6aa09a11cd8dc25ae1e4a638f645b7a"
+          }
+        },
+        {
           "id": "b570100ad568d2931e1d2d5107954c345f1a6663fa3939a129da5bcee9bf97d3",
           "file_name": "faas.rules.yml",
           "group_name": "faas_billing",
@@ -7524,6 +7550,19 @@
           }
         },
         {
+          "id": "ec35f9b58337062c5885cc57e8a641fbf2c358b89ce0f6c3426315ad192edf26",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxVolumeDiskRefused",
+          "definition": {
+            "expression_hash": "8b4692f8f3da4e4ebe361855e22fdba2a60c7136ed5e4e74f67b067c0c74e302",
+            "labels_hash": "e28c38ea05e3c3e55744edb39ed6a147f947d8f8c561ca89266e232023093bf6",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "c8f547ab4aa18d6883f75e930fa5d677a03efba72c6df0ad3187deee51e2966d"
+          }
+        },
+        {
           "id": "ec550f9f78a4e39e609872016955eb5628cbce56c586637a4978719a5212c73a",
           "file_name": "faas.rules.yml",
           "group_name": "faas_live_queries",
@@ -8138,7 +8177,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "eefda1f92ab55a5e279d32254d96a4d7b03ed0d038a6bae3c55b93d1fcf30b5f",
+      "revision": "550f65085d245ef4b357efb01fa01f2802b81765dcc8d74956e944da82d44ad2",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9258,11 +9297,11 @@
           "group_name": "faas_host_security",
           "rule_name": "FaasHostSecurityEvent",
           "definition": {
-            "expression_hash": "8fb94a65993290175bb7f1bd720e15acb7a493bd3709e91a4adde2640a5042e1",
+            "expression_hash": "bdd929896f10108e80a5898541d66ac3d70f3ee81f0904d907855bb349eb9499",
             "labels_hash": "0f02fa4af5f21cbae8821d5ab5653aa5476a730ed8af4d7c9a3707db5847cf6d",
             "for_seconds": 0,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "ae33fd82101c5edb92a86fbb40e8d9b754b15632f814c37b868f6b555a182451"
+            "fingerprint": "a6c9b25f4202b40821863a1bf6feb71bbe5a17c5236a74bcc051f306ecde8591"
           }
         },
         {
@@ -9510,6 +9549,19 @@
             "for_seconds": 600,
             "keep_firing_for_seconds": 0,
             "fingerprint": "dcb40d6a09064672a94827e7b2ec63bbbd79664f72d9ca8a0b1b60e88560c069"
+          }
+        },
+        {
+          "id": "2562aca8de326a2989c11b155c4e6b0f636b3af06ea15109daad1f62b07e1fc2",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_host_security",
+          "rule_name": "FaasTetragonBlind",
+          "definition": {
+            "expression_hash": "51b31f2f8d0851411b4c1dc54a780985aa6c72f8a329346e7a3bbdc6b45afab8",
+            "labels_hash": "0f02fa4af5f21cbae8821d5ab5653aa5476a730ed8af4d7c9a3707db5847cf6d",
+            "for_seconds": 300,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "2fe5c61f65d9a7444bd93a7d88f90d889957babb045065600532bdff047658da"
           }
         },
         {
@@ -14232,6 +14284,19 @@
           }
         },
         {
+          "id": "b513dc262e85ee362c5060be9bdfa8319a7ccf6f4f1bac30ba53c6e0390856e7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_code_run_templates",
+          "rule_name": "FaasExecutionNetworkedTemplateNotReady",
+          "definition": {
+            "expression_hash": "eeaa563e13a78b9bc0fea57ed312fbab8a9358d564a3c48dc456fe16528c1b3f",
+            "labels_hash": "f809f6a30c613f7aa991b4847847a375c30b1d62f56290fcf9c44ac180c0551d",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "09ffc6211e0493851c7b2b5f67234609a6aa09a11cd8dc25ae1e4a638f645b7a"
+          }
+        },
+        {
           "id": "b570100ad568d2931e1d2d5107954c345f1a6663fa3939a129da5bcee9bf97d3",
           "file_name": "faas.rules.yml",
           "group_name": "faas_billing",
@@ -15945,6 +16010,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "91ba56633c87e43cc082c2bac65a7202e31283062cc9b544a756cc4a62ecd71f"
+          }
+        },
+        {
+          "id": "ec35f9b58337062c5885cc57e8a641fbf2c358b89ce0f6c3426315ad192edf26",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxVolumeDiskRefused",
+          "definition": {
+            "expression_hash": "8b4692f8f3da4e4ebe361855e22fdba2a60c7136ed5e4e74f67b067c0c74e302",
+            "labels_hash": "e28c38ea05e3c3e55744edb39ed6a147f947d8f8c561ca89266e232023093bf6",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "c8f547ab4aa18d6883f75e930fa5d677a03efba72c6df0ad3187deee51e2966d"
           }
         },
         {

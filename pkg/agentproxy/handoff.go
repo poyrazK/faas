@@ -96,11 +96,15 @@ type handoffRegistration struct {
 	Upstream  *Upstream   `json:"upstream,omitempty"`
 	Broker    *BrokerSpec `json:"broker,omitempty"`
 	Egress    netip.Addr  `json:"egress"`
+	Edge      EdgeRoute   `json:"edge,omitzero"`
+	OpenWeb   bool        `json:"open_web,omitempty"`
 }
 
 // brokerChange is the body of PUT /brokers/{addr}; no broker is none.
 type brokerChange struct {
 	Broker *BrokerSpec `json:"broker,omitempty"`
+	// OpenWeb is Registration.OpenWeb: its end cuts what fell back to IPv4.
+	OpenWeb bool `json:"open_web,omitempty"`
 }
 
 func (r *Registry) handoffState() []handoffRegistration {
@@ -111,7 +115,8 @@ func (r *Registry) handoffState() []handoffRegistration {
 	for _, reg := range r.regs {
 		if now.Before(reg.Expires) {
 			out = append(out, handoffRegistration{Addr: reg.Addr, AccountID: reg.AccountID, SandboxID: reg.SandboxID,
-				Expires: reg.Expires, Upstream: reg.Upstream, Broker: reg.Broker.source(), Egress: reg.Egress})
+				Expires: reg.Expires, Upstream: reg.Upstream, Broker: reg.Broker.source(), Egress: reg.Egress, Edge: reg.Edge,
+				OpenWeb: reg.OpenWeb})
 		}
 	}
 	return out
@@ -134,23 +139,23 @@ func (r *Registry) adopt(state []handoffRegistration) (adopted int) {
 		}
 		r.mu.Lock()
 		r.regs[h.Addr] = Registration{Addr: h.Addr, Node: node, AccountID: h.AccountID, SandboxID: h.SandboxID, Expires: h.Expires,
-			Upstream: h.Upstream, Broker: broker, Egress: h.Egress}
+			Upstream: h.Upstream, Broker: broker, Egress: h.Egress, Edge: h.Edge, OpenWeb: h.OpenWeb}
 		r.mu.Unlock()
 		adopted++
 	}
 	return adopted
 }
 
-// brokerChanged applies a broker the successor registered to this
+// brokerChanged applies a change the successor registered to this
 // generation's open connections. A spec it cannot read cuts them all.
-func (r *Registry) brokerChanged(addr netip.Addr, spec *BrokerSpec) {
+func (r *Registry) brokerChanged(addr netip.Addr, change brokerChange) {
 	var broker *Broker
 	var err error
-	if spec != nil {
-		broker, err = NewBroker(*spec, r.now)
+	if change.Broker != nil {
+		broker, err = NewBroker(*change.Broker, r.now)
 	}
 	r.mu.Lock()
-	stale := r.staleConns(addr, broker)
+	stale := r.staleConns(addr, broker, change.OpenWeb)
 	if err != nil {
 		stale = stale[:0]
 		for c := range r.conns[addr] {
@@ -158,7 +163,7 @@ func (r *Registry) brokerChanged(addr netip.Addr, spec *BrokerSpec) {
 		}
 		delete(r.regs, addr)
 	} else if reg, ok := r.regs[addr]; ok {
-		reg.Broker = broker
+		reg.Broker, reg.OpenWeb = broker, change.OpenWeb
 		r.regs[addr] = reg
 	}
 	r.mu.Unlock()
@@ -192,7 +197,7 @@ func ServeHandoff(path string, reg *Registry) (stop func(), err error) {
 			http.Error(w, "body must be a broker change", http.StatusBadRequest)
 			return
 		}
-		reg.brokerChanged(addr, body.Broker)
+		reg.brokerChanged(addr, body)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -229,8 +234,8 @@ func TakeHandoff(ctx context.Context, path string, reg *Registry, log *slog.Logg
 		return 0, 0, fmt.Errorf("agent proxy hand-off: read registrations: %w", err)
 	}
 	//nolint:contextcheck // later broker changes outlive the startup ctx; sendBrokerChange sets its own deadline.
-	reg.onBrokerChange = func(addr netip.Addr, spec *BrokerSpec) {
-		err := sendBrokerChange(hc, addr, spec)
+	reg.onBrokerChange = func(addr netip.Addr, change brokerChange) {
+		err := sendBrokerChange(hc, addr, change)
 		if err != nil && !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("agentproxyd: the draining generation did not confirm a broker change", "addr", addr.String(), "err", err)
 		}
@@ -238,8 +243,8 @@ func TakeHandoff(ctx context.Context, path string, reg *Registry, log *slog.Logg
 	return reg.adopt(state), len(state), nil
 }
 
-func sendBrokerChange(hc *http.Client, addr netip.Addr, spec *BrokerSpec) error {
-	body, err := json.Marshal(brokerChange{Broker: spec})
+func sendBrokerChange(hc *http.Client, addr netip.Addr, change brokerChange) error {
+	body, err := json.Marshal(change)
 	if err != nil {
 		return fmt.Errorf("encode broker change: %w", err)
 	}

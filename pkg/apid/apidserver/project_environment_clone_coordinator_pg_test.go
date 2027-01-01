@@ -325,6 +325,66 @@ func (f cloneCoordinatorFixture) targets(t *testing.T) []state.ProjectEnvironmen
 	return views
 }
 
+// finish runs the coordinator until the clone is ready.
+func (f cloneCoordinatorFixture) finish(t *testing.T) state.ProjectEnvironmentCloneOperation {
+	t.Helper()
+	op := f.lease.Operation
+	for range 5 {
+		f.retryNow(t)
+		if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
+			t.Fatal(err)
+		}
+		current, err := f.store.ProjectEnvironmentCloneOperationByID(t.Context(), op.AccountID, op.ProjectID, op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.Status == state.CloneOperationReady && current.TargetReleaseSetID != "" {
+			return current
+		}
+	}
+	t.Fatal("the clone did not become ready")
+	return state.ProjectEnvironmentCloneOperation{}
+}
+
+// ADR-20261103160000 amendment 2026-12-30: a stage bucket is published only
+// with its full verified copy and the credentials the clone prepared for it.
+func TestPGClonePublicationRequiresBucketCopyProof(t *testing.T) {
+	for fault, statement := range map[string]string{
+		"object_not_copied":  `update project_environment_clone_object_entries set copied_at=null, target_etag='', verified_sha256='' where operation_id=$1`,
+		"object_unconfirmed": `update project_environment_clone_object_entries set target_etag='' where operation_id=$1`,
+		"object_missing":     `delete from project_environment_clone_object_entries where operation_id=$1`,
+		"bucket_made_public": `update object_buckets set public_read=true where environment_clone_operation_id=$1`,
+		"bucket_not_ready":   `update object_buckets set state='deleting' where environment_clone_operation_id=$1`,
+		"foreign_bucket":     `update object_buckets set environment_clone_operation_id=null where environment_clone_operation_id=$1`,
+	} {
+		t.Run(fault, func(t *testing.T) {
+			f := newCloneCoordinatorFixture(t, true)
+			lease, ready, err := f.srv.prepareProjectEnvironmentCloneDatabases(t.Context(), f.lease)
+			if err != nil || !ready {
+				t.Fatalf("database preparation = %v, %v", ready, err)
+			}
+			if lease, ready, err = f.srv.prepareProjectEnvironmentCloneObjects(t.Context(), lease); err != nil || !ready {
+				t.Fatalf("bucket preparation = %v, %v", ready, err)
+			}
+			if tag, err := f.pool.Exec(t.Context(), statement, lease.Operation.ID); err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("could not stage the fault: %d rows, %v", tag.RowsAffected(), err)
+			}
+			f.lease = lease
+			f.makeRunnable(t)
+			for range 3 {
+				f.retryNow(t)
+				if err = f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
+					break
+				}
+			}
+			op, readErr := f.store.ProjectEnvironmentCloneOperationByID(t.Context(), lease.Operation.AccountID, lease.Operation.ProjectID, lease.Operation.ID)
+			if readErr != nil || err == nil || op.Status == state.CloneOperationReady || op.TargetReleaseSetID != "" {
+				t.Fatalf("published a bucket without its copy: %v, %+v, %v", err, op, readErr)
+			}
+		})
+	}
+}
+
 func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, true)
 	f.makeRunnable(t)
@@ -342,12 +402,10 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 			t.Fatal("deployment prepared before configuration acknowledgement")
 		}
 	}
-	f.retryNow(t)
-	// Preparation makes every workload live dark in this pass; publication
-	// still waits for the independent data proofs.
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
-		t.Fatalf("missing data-publication gate after preparation: %v", err)
-	}
+	// The next passes prepare what is left, make every workload live, prove the
+	// copied database and bucket, and publish (ADR-20261103160000 amendment
+	// 2026-12-30).
+	finished := f.finish(t)
 	after, err := f.store.ProjectEnvironmentBySlug(t.Context(), op.AccountID, op.ProjectID, op.TargetEnvironment)
 	if err != nil || after.ID != env.ID {
 		t.Fatalf("retry changed target lifetime: %v", err)
@@ -356,20 +414,12 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 		if view.TargetDeploymentID == "" {
 			t.Fatal("coordinator omitted workload")
 		}
-		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive || d.TrafficPercent != 0 {
-			t.Fatalf("clone workload not live dark: %+v, %v", d, err)
+		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive {
+			t.Fatalf("clone workload not live: %+v, %v", d, err)
 		}
 	}
 	if len(f.notifier.emitted) != 0 {
 		t.Fatalf("clone workloads were handed to a prime: %+v", f.notifier.emitted)
-	}
-	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
-		t.Fatalf("missing independent data-publication gate: %v", err)
-	}
-	finished, err := f.store.ProjectEnvironmentCloneOperationByID(t.Context(), op.AccountID, op.ProjectID, op.ID)
-	if err != nil || finished.Status != state.CloneOperationCopying || finished.TargetReleaseSetID != "" {
-		t.Fatalf("unproved data clone advertised complete: %+v, %v", finished, err)
 	}
 	for _, resource := range finished.Resources {
 		if resource.Status != "ready" || (resource.Kind == "managed_postgres" || resource.Kind == "object_storage" || resource.Kind == "workload") && resource.SourceID == resource.TargetID {

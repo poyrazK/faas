@@ -83,9 +83,10 @@ func TestRunExtensions(t *testing.T) {
 
 	s.check("stored_files_and_schemas", func(t *testing.T) {
 		files(t)
-		// 2 MiB, over the 1 MiB cap on source and JSON input.
+		// 12 MiB: over the 1 MiB cap on source and JSON input, and over the
+		// 10 MiB runtime layer the Run's disk is grown from.
 		row := strings.Repeat("7", 63) + "\n"
-		input := write(t, "input.csv", strings.Repeat(row, 32<<10))
+		input := write(t, "input.csv", strings.Repeat(row, 192<<10))
 		in := write(t, "in.json", `{"type":"object","required":["factor"],"properties":{"factor":{"type":"integer"}}}`)
 		out := write(t, "out.json", `{"type":"object","required":["rows"],"properties":{"rows":{"type":"integer"}}}`)
 		src := "import os\n" +
@@ -98,11 +99,11 @@ func TestRunExtensions(t *testing.T) {
 		args := []string{"run", "--runtime", "python313", "--source", src, "--input-file", "data/input.csv=" + input,
 			"--artifact-storage", "stored", "--output-file", "report.txt", "--input-schema", in, "--result-schema", out}
 		doc := object(t, tg.ok(t, 3*time.Minute, append(args, "--input", `{"factor":2}`, "--output-dir", results)...).stdout)
-		if str(doc, "status") != "succeeded" || num(doc, "result.rows") != 32<<10 {
+		if str(doc, "status") != "succeeded" || num(doc, "result.rows") != 192<<10 {
 			t.Fatalf("stored-file run = %s", compact(doc))
 		}
 		got, err := os.ReadFile(filepath.Join(results, "report.txt"))
-		if err != nil || string(got) != strconv.Itoa(64<<10) {
+		if err != nil || string(got) != strconv.Itoa(384<<10) {
 			t.Fatalf("report.txt = %q, %v", got, err)
 		}
 		// Input that breaks its schema is refused before anything runs.

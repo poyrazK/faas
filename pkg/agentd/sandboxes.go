@@ -67,6 +67,9 @@ type SandboxStore interface {
 	RecordSandboxTelemetry(ctx context.Context, id, token string, r agentstore.SandboxReading) (int, error)
 	RecordSandboxTaskResult(ctx context.Context, id, token string, exitCode int, output []byte) error
 	RecordSandboxDomains(ctx context.Context, id, token string, plan api.Plan, entries []agentstore.SandboxDomain) (int, error)
+	// The traffic log (ADR-20261228185458 §4).
+	RecordSandboxTraffic(ctx context.Context, id, token string, plan api.Plan, r agentstore.SandboxTrafficReport, now time.Time) error
+	PruneSandboxTraffic(ctx context.Context, limit int) (int64, error)
 	// WarnSandboxExpiring publishes sandbox.expiring once per end
 	// (ADR-20261224200000 §2).
 	WarnSandboxExpiring(ctx context.Context, id, token, reason string, at time.Time) error
@@ -107,6 +110,7 @@ type SandboxStore interface {
 	FinishSandboxNamedVolumeCopy(ctx context.Context, job agentstore.SandboxNamedVolumeCopyJob, versionID string) (bool, error)
 	// Files uploaded to volumes (ADR-20261228053000 §3).
 	ClaimSandboxVolumeUploads(ctx context.Context) (agentstore.SandboxVolumeUploadJob, bool, error)
+	PlaceSandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, nodeIDs []string) error
 	FinishSandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, r agentstore.SandboxVolumeUploadResult) (bool, error)
 	RetrySandboxVolumeUploads(ctx context.Context, job agentstore.SandboxVolumeUploadJob, wait time.Duration, why string) error
 	ExpiredSandboxVolumeUploads(ctx context.Context, limit int) ([]agentstore.SandboxVolumeUploadRef, error)
@@ -149,6 +153,11 @@ type SandboxSchedd interface {
 	// WriteSandboxVolumeFiles has a node write uploaded files into a new
 	// version of a named volume (ADR-20261228053000 §3).
 	WriteSandboxVolumeFiles(ctx context.Context, in *scheddpb.WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*scheddpb.WriteSandboxVolumeFilesResponse, error)
+	// PlaceSandboxVolumeWrite picks the nodes such a write may ask.
+	PlaceSandboxVolumeWrite(ctx context.Context, in *scheddpb.PlaceSandboxVolumeWriteRequest, opts ...grpc.CallOption) (*scheddpb.PlaceSandboxVolumeWriteResponse, error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, in *scheddpb.CopySandboxCaptureRequest, opts ...grpc.CallOption) (*scheddpb.CopySandboxCaptureResponse, error)
 }
 
 // SandboxConfig tunes a replica's sessions.
@@ -205,6 +214,14 @@ type SandboxConfig struct {
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_WAIT_STEPS). Every agent-run node's
 	// vmmd must know the step first.
 	DesktopRunWaitSteps bool
+	// DesktopRunQuietWaits has such a wait end early, once the screen is
+	// quiet, when it is the last step before the group's screenshot
+	// (amendment 11; FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS).
+	DesktopRunQuietWaits bool
+	// TrafficLog keeps web-mode sessions' connections by minute and their
+	// refusals (ADR-20261228185458; FAAS_SANDBOX_TRAFFIC_LOG). A node whose vmmd
+	// does not know the log reports none.
+	TrafficLog bool
 	// VolumeBackupEvery is how often a running persistent session's volume
 	// is backed up; api.SandboxVolumeBackupSec unless set, a minute at least
 	// (ADR-20261227150000 §2; FAAS_SANDBOX_VOLUME_BACKUP_SEC).
@@ -420,7 +437,7 @@ func (s *Sandboxes) SweepOnce(ctx context.Context) error {
 		s.log.Info("agentd: expired sandbox leases", "requeued", requeued, "failed", failed, "expired", expired)
 	}
 	return errors.Join(err, s.sweepRunSessions(ctx), s.sweepSnapshots(ctx), s.sweepBrowserProfiles(ctx), s.sweepBrowserRecordings(ctx), s.sweepScreenshots(ctx), s.sweepDesktopRunFiles(ctx), s.sweepExtractions(ctx), s.sweepCaptures(ctx), s.sweepDurability(ctx),
-		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx))
+		s.sweepVolumes(ctx), s.sweepForks(ctx), s.sweepCheckpoints(ctx), s.meterStorage(ctx), s.sweepTraffic(ctx))
 }
 
 // sweepRunSessions ends the sessions that agent runs opened through the
@@ -478,7 +495,7 @@ type session struct {
 	// profile is the browser profile the session holds, and profileSaves
 	// its saves' requests to their reservations (ADR-20261128180713 §2).
 	profile      *agentstore.SessionBrowserProfile
-	profileSaves map[string]string
+	profileSaves map[string]profileSave
 	// recordingSegs maps each recording segment's persist request to its
 	// reservation (ADR-20261201081510 §4).
 	recordingSegs map[string]recordingSegment
@@ -646,6 +663,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		ImageKey: claim.ImageKey, PinnedTemplateBuild: claim.TemplateBuildID != "", StartCmd: claim.StartCmd, ReadyCmd: claim.ReadyCmd, ReadyTimeoutMs: claim.ReadyTimeout.Milliseconds(),
 		Browser: claim.Browser, Task: sandboxTaskToProto(claim),
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
+		TrafficLog: s.scfg.TrafficLog && claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
 		CredentialsSealed: claim.CredentialsSealed, CredentialsSet: claim.CredentialsSet,
@@ -775,7 +793,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
 		namedWriteGB: writeGB, clearVolumePins: claim.Resuming && !pinnedSince.IsZero(),
 		acceptedOlderVolumes: olderAccepted && claim.Resume != nil && start.Resume == nil,
-		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]profileSave{},
 		recordingSegs: map[string]recordingSegment{}, warmth: warmth}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
@@ -1101,6 +1119,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.actionDone(ctx, ss, ev.GetActionDone())
 		case ev.GetWebDomains() != nil:
 			s.recordDomains(ctx, ss, ev.GetWebDomains())
+		case ev.GetTraffic() != nil:
+			s.recordTraffic(ctx, ss, ev.GetTraffic())
 		case ev.GetPaused() != nil:
 			if err := s.markPaused(ctx, ss, ev.GetPaused()); err != nil {
 				return err

@@ -27,11 +27,34 @@ daemons applied the current version.
    for a week.
 3. **All entitled accounts.** `gregalectl flags default --key ai_gateway
    --value true` (or a `rollout` first). Free accounts stay closed by plan
-   (`402` from apid, `403` from outboundd).
+   (`402` from apid, `403` from outboundd), except for one agent once
+   `ai_gateway_free_agents` allows them.
 
 Until an operator writes the flag, it falls back to `ai_gateway_enabled` /
 `FAAS_AI_GATEWAY_ENABLED` and `ai_gateway_accounts` /
 `FAAS_AI_GATEWAY_ACCOUNTS` as each daemon read them at boot.
+
+### Agents on Free
+
+`ai_gateway_free_agents` gives a Free account one Claude integration on its
+own key, 1,000 calls a day and 2 at once
+([ADR-20261223163000](../adr/20261223163000-agents-on-any-site.md) slice 3).
+
+Every write below also needs `--reason <why> --yes`.
+
+1. `gregalectl flags enable --key ai_gateway_free_agents`, then `gregalectl
+   flags allow --key ai_gateway_free_agents --account-id <Free fixture>`.
+   `allow` alone does nothing: the flag ships disabled.
+2. Run the `free-plan-journeys` workflow. `TestWebAgentFreePlan` must pass in
+   its report, not skip.
+3. `gregalectl flags rollout --key ai_gateway_free_agents --percent 10 --plans
+   free`. Watch outboundd's memory and the settlement panel for a day. Before
+   going higher, repeat [Many open streams](#many-open-streams) on a quiet
+   Linux host.
+4. `--percent 100`.
+
+To undo: `gregalectl flags disable --key ai_gateway_free_agents`. Agents on Free then answer that they are unavailable; paid
+plans are not affected.
 
 ## Rollback
 
@@ -453,6 +476,30 @@ three times.
 | 8 | canary | 52 | 26 ms | 74 ms | 105 ms |
 | 32 | plain | 228–248 | 7–11 ms | 45–75 ms | 113–228 ms |
 | 32 | canary | 130–176 | 35–78 ms | 154–213 ms | 261–305 ms |
+
+### Many open streams
+
+`TestAIGatewayOpenStreams` holds Claude streams open on one gateway process,
+two for each Free account, then ends them all at once. It shows memory, which
+is what runs out first when many agents stream:
+
+```sh
+FAAS_AI_LOAD=1 FAAS_AI_STREAMS=1000 FAAS_AI_STREAM_BODY_KB=32 \
+  go test ./pkg/outbound -run '^TestAIGatewayOpenStreams$' -v
+```
+
+On 2026-12-30, on a laptop with a pool of 2 connections and one text delta
+every 250 ms per stream:
+
+| Streams | Request | Memory, idle | Memory, at most | First byte p50 / p99 | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 for 40 s | 32 KB | 62 MB | 385 MB | 88 / 254 ms | no stream broke, all settled 0.9 s after they ended |
+| 1,000 for 15 s | 128 KB | 63 MB | 562 MB | 101 / 214 ms | the same, 0.4 s |
+| 1,000 for 15 s, `GOMEMLIMIT=400MiB` | 128 KB | 62 MB | 449 MB | 158 / 471 ms | the same, 0.8 s |
+| 2,000 for 15 s | 32 KB | 62 MB | 663 MB | 154 / 351 ms | the same, 3 s |
+
+The unit sets `GOMEMLIMIT=384MiB` and `MemoryMax=768M`, because a release runs
+two gateway processes side by side for a while.
 
 ## FaasAIGatewayOnlineEvaluationsFailing
 

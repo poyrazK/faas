@@ -793,3 +793,13 @@ type JobStore interface {
 // payload uses its shape indirectly) so an accidental deletion of the
 // Limits type would surface here.
 var _ = api.Limits{}
+
+// NodeScopedJobTaskClaimer is JobTaskClaimBatch without the tasks of managed
+// jobs whose app another node owns. Such a job carries its app's secrets, and
+// secretd takes a peer's grant only from the app's owner node
+// (ADR-20261110210000), so that node's schedd dispatches it. Jobs of no app
+// and of unowned apps stay claimable by every node; an empty nodeID claims
+// any job.
+type NodeScopedJobTaskClaimer interface {
+	JobTaskClaimBatchForNode(ctx context.Context, nodeID string, limit int) ([]JobTask, error)
+}

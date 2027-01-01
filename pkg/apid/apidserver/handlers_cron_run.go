@@ -85,7 +85,7 @@ func (s *server) fireCronNow(w http.ResponseWriter, r *http.Request, acct state.
 	// failed. Same shape as createCron at handlers_ext.go:1598-1601.
 	limits, ok := api.LimitsFor(acct.Plan)
 	if !ok || limits.CronLimitPerApp == 0 {
-		api.WriteProblem(w, api.ErrPlanCronsNotAllowed(acct.Plan))
+		api.WriteProblem(w, acct.NamePlanOwner(api.ErrPlanCronsNotAllowed(acct.Plan)))
 		return
 	}
 	if prob := s.cronRunRefusal(ctx, app, c); prob != nil {

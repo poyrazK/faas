@@ -27,6 +27,38 @@ type AgentStats struct {
 	ToolRuns int                 `json:"tool_runs"`
 	Tools    []AgentToolStats    `json:"tools"`
 	Scores   []AgentScoreStats   `json:"scores,omitempty"`
+	// Presets compares the harness presets that runs trying their task several
+	// times ran (ADR-20261224162000 amendment 2).
+	Presets []AgentPresetStats `json:"presets,omitempty"`
+}
+
+// AgentPresetStats is how the tries of one harness preset went. Passed and
+// Failed leave out the tries that say nothing about it: those stopped,
+// cancelled or ended by Gregale. ModelSpendMillicents and P50MS cover the
+// tries in Passed and Failed.
+type AgentPresetStats struct {
+	// Preset is empty for a harness image of the agent's own.
+	Preset string `json:"preset"`
+	// Runs is how many runs tried it, and Won how many of them it won.
+	Runs                 int   `json:"runs"`
+	Tries                int   `json:"tries"`
+	Passed               int   `json:"passed"`
+	Failed               int   `json:"failed"`
+	Won                  int   `json:"won"`
+	ModelSpendMillicents int64 `json:"model_spend_millicents"`
+	P50MS                int64 `json:"p50_ms"`
+}
+
+// PassPercent is the share of the judged tries that passed, and false when
+// there is none.
+func (p AgentPresetStats) PassPercent() (int, bool) {
+	return AgentVersionStats{Succeeded: p.Passed, Failed: p.Failed}.SuccessPercent()
+}
+
+// SpendPerPass is what a try that passed cost, with the spend of those that
+// failed on top, and false when none passed.
+func (p AgentPresetStats) SpendPerPass() (int64, bool) {
+	return AgentVersionStats{Succeeded: p.Passed, ModelSpendMillicents: p.ModelSpendMillicents}.SpendPerSuccess()
 }
 
 // AgentScoreStats is the average score of a name over a version's scored runs.

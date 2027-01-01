@@ -92,7 +92,17 @@ type secretdOpener struct {
 }
 
 func (o secretdOpener) OpenAppSecrets(ctx context.Context, appID string, entries []fcvm.SealedEnvEntry) (map[string]string, error) {
-	req := &secretdpb.OpenAppSecretsRequest{AppId: appID, Entries: make([]*secretdpb.SealedEntry, 0, len(entries))}
+	return o.open(ctx, &secretdpb.OpenAppSecretsRequest{AppId: appID}, entries)
+}
+
+// OpenBuildSecrets implements fcvm.BuildSecretOpener: secretd admits the node
+// that runs the build, for the secrets the build declares.
+func (o secretdOpener) OpenBuildSecrets(ctx context.Context, buildID string, entries []fcvm.SealedEnvEntry) (map[string]string, error) {
+	return o.open(ctx, &secretdpb.OpenAppSecretsRequest{BuildId: buildID}, entries)
+}
+
+func (o secretdOpener) open(ctx context.Context, req *secretdpb.OpenAppSecretsRequest, entries []fcvm.SealedEnvEntry) (map[string]string, error) {
+	req.Entries = make([]*secretdpb.SealedEntry, 0, len(entries))
 	for _, e := range entries {
 		req.Entries = append(req.Entries, &secretdpb.SealedEntry{Key: e.Key, Ciphertext: e.Ciphertext, SourceKey: e.SourceKey, Scope: e.Scope})
 	}
@@ -134,6 +144,7 @@ func (o secretdOpener) OpenSidecarEnv(ctx context.Context, appID, deploymentID, 
 }
 
 var (
-	_ fcvm.CaptureKeyOpener = secretdOpener{}
-	_ fcvm.SidecarEnvOpener = secretdOpener{}
+	_ fcvm.CaptureKeyOpener  = secretdOpener{}
+	_ fcvm.SidecarEnvOpener  = secretdOpener{}
+	_ fcvm.BuildSecretOpener = secretdOpener{}
 )

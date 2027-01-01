@@ -82,6 +82,9 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 		fixed: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-fixed")}, ref: soldFixedRef},
 		usage: &soldCustomer{agentToolsJourney: &agentToolsJourney{tg: tg, name: tg.slug("sold-usage")}, ref: soldUsageRef}}
 	j.fixed.released(t, "agent-offers")
+	hidden := hiddenCapabilities(t, tg)
+	skipHidden(t, hidden, "platform-tenants")
+	skipHidden(t, hidden, "api-monetization")
 	j.fixed.available(t)
 	j.usage.key = j.fixed.key
 	if res := tg.run(t, time.Minute, "api", "tenant", "plan", "list"); strings.Contains(res.problem(), "no such API route") {
@@ -110,9 +113,11 @@ func TestAgentsSoldToCustomers(t *testing.T) {
 	s.check("bad_inputs_are_refused", j.badInputs)
 	s.check("limits_refuse_starts", j.limits)
 	s.check("statement_bills_the_runs", j.statement)
+	s.check("customer_disputes_a_charge", j.dispute)
 	s.check("waived_run_leaves_the_bill", j.waive)
 	s.check("margin_counts_memory", j.margin)
 	s.check("page_opens_once", j.page)
+	s.check("widget_opens_on_its_site", j.widget)
 	s.check("trial_run_is_free", j.trialRun)
 	s.check("schedule_starts_a_run", j.schedule)
 	s.check("page_carries_the_seller", j.sellerPage)
@@ -447,6 +452,39 @@ func (j *agentsSoldJourney) statement(t *testing.T) {
 		if wantRuns == 0 || runs != wantRuns || amount != wantAmount {
 			t.Fatalf("%s's statement bills %d runs for %d millicents, its charges are %d runs for %d", c.ref, runs, amount, wantRuns, wantAmount)
 		}
+	}
+}
+
+// dispute: the customer disputes a charge, and the seller keeps it with a
+// reply. The next step waives the run, which a rejection still allows
+// (ADR-20261230092924).
+func (j *agentsSoldJourney) dispute(t *testing.T) {
+	var run string
+	for _, charge := range j.fixed.charges(t) {
+		if str(charge, "agent") == j.fixed.name && num(charge, "amount_millicents") > 0 {
+			run = str(charge, "run_id")
+		}
+	}
+	if run == "" {
+		t.Fatal("no charged run to dispute")
+	}
+	const reason, reply = "the file is empty", "it has 3 lines"
+	path := "/agent-runs/" + run
+	if r := j.usage.self(http.MethodPost, path+"/dispute", map[string]any{"reason": reason}); r.status != http.StatusNotFound {
+		t.Fatalf("another customer disputed the run: %d %s", r.status, tail(string(r.body), 500))
+	}
+	if r := j.fixed.self(http.MethodPost, path+"/dispute", map[string]any{"reason": reason}); r.status != http.StatusOK {
+		t.Fatalf("dispute = %d %s", r.status, tail(string(r.body), 500))
+	}
+	if doc := j.offerCLI(t, "dispute", "list"); !strings.Contains(compact(doc), run) {
+		t.Fatalf("the seller does not see the dispute: %s", compact(doc))
+	}
+	doc := j.offerCLI(t, "dispute", "reject", run, "--tenant", j.fixed.tenant, "--reply", reply)
+	if str(doc, "dispute.state") != "rejected" || field(doc, "waiver") != nil {
+		t.Fatalf("rejected = %s", compact(doc))
+	}
+	if r := j.fixed.self(http.MethodGet, path, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), reply) {
+		t.Fatalf("the customer does not read the reply: %d %s", r.status, tail(string(r.body), 500))
 	}
 }
 

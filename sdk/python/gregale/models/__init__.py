@@ -111,6 +111,12 @@ from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
 from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_mcpo_auth_binding import AgentMCPOAuthBinding
+from .agent_plan_mandate_request import AgentPlanMandateRequest
+from .agent_plan_mandate_request_max_plan import AgentPlanMandateRequestMaxPlan
+from .agent_plan_mandate_response import AgentPlanMandateResponse
+from .agent_plan_mandate_response_max_plan import AgentPlanMandateResponseMaxPlan
+from .agent_plan_upgrade_request import AgentPlanUpgradeRequest
+from .agent_plan_upgrade_request_plan import AgentPlanUpgradeRequestPlan
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -407,6 +413,7 @@ from .app_manifest_execution_mode_type_2_type_1 import AppManifestExecutionModeT
 from .app_manifest_execution_mode_type_3_type_1 import AppManifestExecutionModeType3Type1
 from .app_manifest_healthcheck import AppManifestHealthcheck
 from .app_manifest_issue_capture import AppManifestIssueCapture
+from .app_manifest_migration_check import AppManifestMigrationCheck
 from .app_manifest_pause import AppManifestPause
 from .app_manifest_release_policy import AppManifestReleasePolicy
 from .app_manifest_restart_policy_type_1 import AppManifestRestartPolicyType1
@@ -447,6 +454,7 @@ from .app_response_eviction_priority import AppResponseEvictionPriority
 from .app_response_function_callables import AppResponseFunctionCallables
 from .app_response_function_input_schema import AppResponseFunctionInputSchema
 from .app_response_managed_kind import AppResponseManagedKind
+from .app_response_migration_check import AppResponseMigrationCheck
 from .app_response_preview_pr_state import AppResponsePreviewPrState
 from .app_response_release_policy import AppResponseReleasePolicy
 from .app_response_runtime import AppResponseRuntime
@@ -1457,6 +1465,7 @@ from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseW
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
+from .edge_waf_field_exclusion import EdgeWAFFieldExclusion
 from .edge_waf_promotion import EdgeWAFPromotion
 from .edge_waf_promotion_mode import EdgeWAFPromotionMode
 from .edge_waf_review_group import EdgeWAFReviewGroup
@@ -2280,9 +2289,12 @@ from .issue_action_request import IssueActionRequest
 from .issue_action_request_action import IssueActionRequestAction
 from .issue_activity import IssueActivity
 from .issue_activity_details import IssueActivityDetails
+from .issue_automatic_capture import IssueAutomaticCapture
+from .issue_automatic_capture_setting import IssueAutomaticCaptureSetting
 from .issue_breadcrumb import IssueBreadcrumb
 from .issue_breadcrumb_category import IssueBreadcrumbCategory
 from .issue_breadcrumb_level import IssueBreadcrumbLevel
+from .issue_browser_context import IssueBrowserContext
 from .issue_browser_csrf_token_action import IssueBrowserCSRFTokenAction
 from .issue_cause import IssueCause
 from .issue_cause_frame_order import IssueCauseFrameOrder
@@ -3644,6 +3656,9 @@ from .plan_managed_provision import PlanManagedProvision
 from .plan_response import PlanResponse
 from .plan_response_scan_source import PlanResponseScanSource
 from .plan_source_host import PlanSourceHost
+from .plan_upgrade import PlanUpgrade
+from .plan_upgrade_currency import PlanUpgradeCurrency
+from .plan_upgrade_plan import PlanUpgradePlan
 from .plan_workload import PlanWorkload
 from .plan_workload_access import PlanWorkloadAccess
 from .plan_workload_action import PlanWorkloadAction
@@ -4576,6 +4591,9 @@ from .release_git_hub_production_smoke_status import ReleaseGitHubProductionSmok
 from .release_git_hub_workflow_delivery import ReleaseGitHubWorkflowDelivery
 from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
+from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_ready_webhook_payload import ReleaseNotesReadyWebhookPayload
 from .release_outcome_check import ReleaseOutcomeCheck
 from .release_outcome_check_task_status import ReleaseOutcomeCheckTaskStatus
 from .release_performance_capture_source import ReleasePerformanceCaptureSource
@@ -5417,6 +5435,9 @@ from .update_app_request_execution_mode_type_3_type_1 import UpdateAppRequestExe
 from .update_app_request_function_callables_type_0 import UpdateAppRequestFunctionCallablesType0
 from .update_app_request_function_input_schema_type_0 import UpdateAppRequestFunctionInputSchemaType0
 from .update_app_request_issue_capture import UpdateAppRequestIssueCapture
+from .update_app_request_migration_check_type_1 import UpdateAppRequestMigrationCheckType1
+from .update_app_request_migration_check_type_2_type_1 import UpdateAppRequestMigrationCheckType2Type1
+from .update_app_request_migration_check_type_3_type_1 import UpdateAppRequestMigrationCheckType3Type1
 from .update_app_request_pause import UpdateAppRequestPause
 from .update_app_request_release_policy_type_1 import UpdateAppRequestReleasePolicyType1
 from .update_app_request_release_policy_type_2_type_1 import UpdateAppRequestReleasePolicyType2Type1
@@ -5884,6 +5905,12 @@ __all__ = (
     "AgentHumanInputState",
     "AgentLimitValue",
     "AgentMCPOAuthBinding",
+    "AgentPlanMandateRequest",
+    "AgentPlanMandateRequestMaxPlan",
+    "AgentPlanMandateResponse",
+    "AgentPlanMandateResponseMaxPlan",
+    "AgentPlanUpgradeRequest",
+    "AgentPlanUpgradeRequestPlan",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -6186,6 +6213,7 @@ __all__ = (
     "AppManifestExecutionModeType3Type1",
     "AppManifestHealthcheck",
     "AppManifestIssueCapture",
+    "AppManifestMigrationCheck",
     "AppManifestPause",
     "AppManifestReleasePolicy",
     "AppManifestRestartPolicyType1",
@@ -6226,6 +6254,7 @@ __all__ = (
     "AppResponseFunctionCallables",
     "AppResponseFunctionInputSchema",
     "AppResponseManagedKind",
+    "AppResponseMigrationCheck",
     "AppResponsePreviewPrState",
     "AppResponseReleasePolicy",
     "AppResponseRuntime",
@@ -7204,6 +7233,7 @@ __all__ = (
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
+    "EdgeWAFFieldExclusion",
     "EdgeWAFPromotion",
     "EdgeWAFPromotionMode",
     "EdgeWAFReviewGroup",
@@ -8003,9 +8033,12 @@ __all__ = (
     "IssueActionRequestAction",
     "IssueActivity",
     "IssueActivityDetails",
+    "IssueAutomaticCapture",
+    "IssueAutomaticCaptureSetting",
     "IssueBreadcrumb",
     "IssueBreadcrumbCategory",
     "IssueBreadcrumbLevel",
+    "IssueBrowserContext",
     "IssueBrowserCSRFTokenAction",
     "IssueCause",
     "IssueCauseFrameOrder",
@@ -9227,6 +9260,9 @@ __all__ = (
     "PlanResponse",
     "PlanResponseScanSource",
     "PlanSourceHost",
+    "PlanUpgrade",
+    "PlanUpgradeCurrency",
+    "PlanUpgradePlan",
     "PlanWorkload",
     "PlanWorkloadAccess",
     "PlanWorkloadAction",
@@ -10081,6 +10117,9 @@ __all__ = (
     "ReleaseGitHubWorkflowDelivery",
     "ReleaseNextAction",
     "ReleaseNextActionKind",
+    "ReleaseNotesCommit",
+    "ReleaseNotesPullRequest",
+    "ReleaseNotesReadyWebhookPayload",
     "ReleaseOutcomeCheck",
     "ReleaseOutcomeCheckTaskStatus",
     "ReleasePerformanceCaptureSource",
@@ -10898,6 +10937,9 @@ __all__ = (
     "UpdateAppRequestFunctionCallablesType0",
     "UpdateAppRequestFunctionInputSchemaType0",
     "UpdateAppRequestIssueCapture",
+    "UpdateAppRequestMigrationCheckType1",
+    "UpdateAppRequestMigrationCheckType2Type1",
+    "UpdateAppRequestMigrationCheckType3Type1",
     "UpdateAppRequestPause",
     "UpdateAppRequestReleasePolicyType1",
     "UpdateAppRequestReleasePolicyType2Type1",

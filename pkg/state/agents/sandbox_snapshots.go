@@ -38,6 +38,12 @@ func SandboxSnapshotKey(accountID, snapshotID string) string {
 	return sandboxSnapshotPrefix(accountID, snapshotID) + ".tar.gz"
 }
 
+// SandboxSnapshotReservationKey names the archive one reservation of a
+// snapshot writes, so an earlier reservation's late write changes nothing.
+func SandboxSnapshotReservationKey(accountID, snapshotID, reservationID string) string {
+	return sandboxSnapshotPrefix(accountID, snapshotID) + "/" + reservationID + ".tar.gz"
+}
+
 func sandboxSnapshotPrefix(accountID, snapshotID string) string {
 	return "agents/workspaces/" + accountID + "/" + snapshotID
 }
@@ -111,7 +117,7 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 	// Retrying an attempt can reuse its snapshot ID after cleanup, but
 	// storage operations already started by a former reservation must have
 	// a different object key.
-	key := sandboxSnapshotPrefix(r.AccountID, r.SnapshotID) + "/" + uuid.NewString() + ".tar.gz"
+	key := SandboxSnapshotReservationKey(r.AccountID, r.SnapshotID, uuid.NewString())
 	var reserved int64
 	err = s.locked(ctx, r.AccountID, func(tx pgx.Tx) error {
 		cancelled, err := s.q.SandboxWorkspaceCanceled(ctx, tx, sqlc.SandboxWorkspaceCanceledParams{
@@ -240,6 +246,25 @@ func (s *Store) ReserveSandboxSourceSnapshot(ctx context.Context, r SnapshotRese
 		return nil
 	})
 	return snapshot, reused, err
+}
+
+// RetainSandboxSnapshot keeps a snapshot at least until until, for a run or
+// schedule that starts sessions from it. ErrSnapshotUnavailable: the account
+// has no ready snapshot of this ID, or it expired or is being deleted.
+func (s *Store) RetainSandboxSnapshot(ctx context.Context, accountID, id string, until time.Time) error {
+	if !isUUID(accountID) || !isUUID(id) {
+		return ErrSnapshotUnavailable
+	}
+	_, err := s.q.RetainLiveSandboxJobSource(ctx, s.pool, sqlc.RetainLiveSandboxJobSourceParams{
+		SandboxExpiresAt: pgtype.Timestamptz{Time: until, Valid: true}, SnapshotID: id, AccountID: accountID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSnapshotUnavailable
+	}
+	if err != nil {
+		return fmt.Errorf("retain sandbox snapshot: %w", err)
+	}
+	return nil
 }
 
 // CompleteSandboxSnapshot marks a pending snapshot ready with its archive's

@@ -51,6 +51,9 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	declared, prob := h.devAgent(r.PathValue("agent"), body, acct.Plan)
+	if prob == nil {
+		prob = h.outcomeChecksProblem(acct, declared.Spec)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -65,6 +68,10 @@ func (h *Handler) CreateDevRun(w http.ResponseWriter, r *http.Request, acct stat
 	}
 	target, prob := h.devTarget(r.Context(), acct, body.App)
 	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if prob := h.environmentProblem(acct, declared.Spec.Harness); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

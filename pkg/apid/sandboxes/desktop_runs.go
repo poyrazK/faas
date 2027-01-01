@@ -5,7 +5,11 @@ package sandboxes
 // the run ends. The run is read and cancelled on its session's routes.
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -24,23 +28,46 @@ func (h *Handler) CreateDesktopRun(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	var body api.SandboxDesktopOneCallRunRequest
-	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+	if !httpkit.DecodeJSONLimit(w, r, &body, runRequestMaxBytes) {
 		return
 	}
-	admission, p := h.prepareDesktopRun(r, store, acct, &body)
+	sb, id, _, p := h.startDesktopRun(r, store, acct, body, nil)
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
 	}
-	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{})
-	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest,
-		runTypedCredentials(admission.Credentials), "", maxActive)
+	h.answerOneCallRun(w, r, store, acct, sb.ID, id)
+}
+
+// startDesktopRun opens the desktop and its run for r's caller; item, when
+// given, is the batch item they are for. retry says that a refusal passes.
+func (h *Handler) startDesktopRun(r *http.Request, store RunStore, acct state.Account, body api.SandboxDesktopOneCallRunRequest,
+	item *agentstore.BrowserRunItem) (sb agentstore.Sandbox, id string, retry bool, p *api.Problem) {
+	admission, p := h.prepareDesktopRun(r, store, acct, &body)
+	if p != nil {
+		return sb, "", p.Status >= http.StatusInternalServerError, p
+	}
+	return h.openOneCallRun(r, store, acct, admission, body.SandboxDesktopRunRequest, "", item)
+}
+
+// openOneCallRun admits a one-call run's session and queues the run with it.
+func (h *Handler) openOneCallRun(r *http.Request, store RunStore, acct state.Account, admission agentstore.SandboxAdmission,
+	run api.SandboxDesktopRunRequest, startURL string, item *agentstore.BrowserRunItem) (sb agentstore.Sandbox, id string, retry bool, p *api.Problem) {
+	admission.BrowserRunItem = item
+	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{Browser: admission.Browser})
+	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, run, runTypedCredentials(admission.Credentials), startURL, maxActive)
+	if errors.Is(err, agentstore.ErrBrowserRunItemGone) {
+		return sb, "", false, api.NewProblem(http.StatusConflict, codeRunItemGone, "Run already started or cancelled", err.Error())
+	}
 	if err != nil {
-		api.WriteProblem(w, h.createRunProblem(acct, limit, maxActive, err))
-		return
+		p = h.createRunProblem(acct, limit, maxActive, err)
+		// The store's limits count what is live, so they free up.
+		retry = p.Status >= http.StatusInternalServerError || p.Status == http.StatusTooManyRequests ||
+			errors.As(err, new(*agentstore.LimitError)) || errors.As(err, new(*agentstore.BrowserProfileInUseError))
+		return sb, "", retry, p
 	}
 	h.audit(r.Context(), "sandbox.created", sb)
-	h.answerOneCallRun(w, r, store, acct, sb.ID, id)
+	return sb, id, false, nil
 }
 
 // answerOneCallRun answers the queued run of a session it was opened with.
@@ -61,6 +88,13 @@ func (h *Handler) prepareDesktopRun(r *http.Request, store RunStore, acct state.
 	if refusal := api.ValidateSandboxDesktopOneCallRun(body); refusal != "" {
 		return agentstore.SandboxAdmission{}, api.ErrValidation(refusal)
 	}
+	if body.SnapshotID != "" {
+		// Amendment 9.
+		if !h.DesktopRunFiles {
+			return agentstore.SandboxAdmission{}, api.ErrSandboxDesktopRunFilesUnavailable()
+		}
+		body.InputFiles = append([]string{}, body.Files...)
+	}
 	if p := h.runRequestRefusal(r.Context(), store, acct, agentstore.Sandbox{}, &body.SandboxDesktopRunRequest); p != nil {
 		return agentstore.SandboxAdmission{}, p
 	}
@@ -72,7 +106,33 @@ func (h *Handler) prepareDesktopRun(r *http.Request, store RunStore, acct state.
 		}
 	}
 	create := desktopRunSession(acct, *body)
-	return h.createAdmission(r, acct, &create)
+	admission, p := h.createAdmission(r, acct, &create)
+	if p != nil || body.SnapshotID == "" {
+		return admission, p
+	}
+	// Each use renews the files, so a batch's waiting runs do not outlive
+	// theirs. keepScheduleFiles keeps a schedule's until its next run.
+	if err := store.RetainSandboxSnapshot(r.Context(), acct.ID, body.SnapshotID, runFilesUntil(acct, h.now())); err != nil {
+		return agentstore.SandboxAdmission{}, h.problem(acct, "sandbox.run.files", err)
+	}
+	return admission, nil
+}
+
+// runFilesUntil is how long files used at a time are kept.
+func runFilesUntil(acct state.Account, used time.Time) time.Time {
+	return used.Add(time.Duration(api.SandboxSnapshotRetentionDays[acct.Plan.PlanIndex()]) * 24 * time.Hour)
+}
+
+// keepScheduleFiles keeps the files of a schedule's run past next, its next
+// time, however far off that is.
+func (h *Handler) keepScheduleFiles(ctx context.Context, runs RunStore, acct state.Account, request json.RawMessage, next time.Time) error {
+	var run struct {
+		SnapshotID string `json:"snapshot_id"`
+	}
+	if err := json.Unmarshal(request, &run); err != nil || run.SnapshotID == "" {
+		return err
+	}
+	return runs.RetainSandboxSnapshot(ctx, acct.ID, run.SnapshotID, runFilesUntil(acct, next))
 }
 
 // desktopRunSession is the session a one-call run opens: a desktop with
@@ -87,5 +147,5 @@ func desktopRunSession(acct state.Account, body api.SandboxDesktopOneCallRunRequ
 	return createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: api.SandboxPresetDesktop, Resolution: body.Resolution,
 		DesktopProfile: body.DesktopProfile, Network: body.Network, Locale: body.Locale, Timezone: body.Timezone, RAMMB: body.RAMMB,
 		Record: body.Record, IdleTimeoutS: api.SandboxBrowserIdleCloseSec[idx], LifetimeS: lifetime, Labels: body.Labels,
-		Credentials: body.Credentials}}
+		SnapshotID: body.SnapshotID, Credentials: body.Credentials}}
 }

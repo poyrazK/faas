@@ -1,7 +1,8 @@
 ---
 # tetragon — eBPF runtime detection on compute nodes (ADR-20261110183000).
-# Observe only; Alloy ships /var/log/tetragon/tetragon.log to Loki under
-# job="faas-security" and counts its high-signal events.
+# Observe only; faas-tetragon-events counts the high-signal events in
+# /var/log/tetragon/tetragon.log for the alerts, and Alloy, where the log
+# pipeline is on, ships the file to Loki under job="faas-security".
 
 - name: tetragon — stop and disable when turned off
   ansible.builtin.systemd_service:
@@ -9,6 +10,21 @@
     state: stopped
     enabled: false
   failed_when: false
+  when: not (faas_tetragon_enabled | bool)
+
+- name: tetragon — stop and disable the event reader when turned off
+  ansible.builtin.systemd_service:
+    name: faas-tetragon-events
+    state: stopped
+    enabled: false
+  failed_when: false
+  when: not (faas_tetragon_enabled | bool)
+
+# Left behind, its ageing timestamp would keep FaasTetragonBlind firing.
+- name: tetragon — remove the event reader's metrics when turned off
+  ansible.builtin.file:
+    path: "{{ tetragon_events_textfile }}"
+    state: absent
   when: not (faas_tetragon_enabled | bool)
 
 - name: tetragon — end here when turned off
@@ -110,6 +126,8 @@
       log-level: info
       gops-address: ""
       metrics-server: ""
+      # On by default, on every address.
+      health-server-address: ""
   notify: restart tetragon
 
 - name: tetragon — install the observe-only tracing policies
@@ -138,6 +156,31 @@
 - name: tetragon — enable and start
   ansible.builtin.systemd_service:
     name: tetragon
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: tetragon — install the event reader
+  ansible.builtin.copy:
+    src: faas-tetragon-events
+    dest: /usr/local/sbin/faas-tetragon-events
+    owner: root
+    group: root
+    mode: "0755"
+  notify: restart tetragon event reader
+
+- name: tetragon — install the event reader's unit
+  ansible.builtin.template:
+    src: faas-tetragon-events.service.j2
+    dest: /etc/systemd/system/faas-tetragon-events.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart tetragon event reader
+
+- name: tetragon — enable and start the event reader
+  ansible.builtin.systemd_service:
+    name: faas-tetragon-events
     enabled: true
     state: started
     daemon_reload: true

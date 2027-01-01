@@ -33,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/internal/localfile"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
@@ -1276,7 +1277,11 @@ func cmdPlan(args []string) int {
 	if err != nil {
 		return printErr("Could not fetch account", err)
 	}
+	asAgent := agentKeyCredential(acct)
 	if org := client.ProjectOrganization(); org != "" {
+		if asAgent {
+			return printErr("Plan change refused", api.ErrAgentOrganizationPlan(org))
+		}
 		// gregale --org <slug> billing plan: the client sends the change to
 		// the organization, so compare against the organization's plan.
 		current, err := client.GetOrg(context.Background(), org)
@@ -1291,7 +1296,7 @@ func cmdPlan(args []string) int {
 			return code
 		}
 	}
-	updated, response, err := changePlanFor(client, target)
+	updated, response, err := changePlanFor(client, target, asAgent)
 	if err != nil {
 		// 402 with a checkout / portal URL is not a failure: the provider
 		// must confirm the paid upgrade, and the URL is where the customer
@@ -1339,8 +1344,14 @@ func cmdPlan(args []string) int {
 // changePlanFor changes the personal account's plan, or under --org the
 // organization's (ADR-20261127200000). It returns the fields the human output
 // reads and the response as apid sent it, for --json.
-func changePlanFor(client *Client, target api.Plan) (api.AccountResponse, any, error) {
+func changePlanFor(client *Client, target api.Plan, asAgent bool) (api.AccountResponse, any, error) {
 	ctx := context.Background()
+	if asAgent {
+		// An agent key upgrades through its own route: under the person's plan
+		// mandate, or after they approve it (ADR-20261225143614 §2).
+		res, err := client.AgentUpgradePlan(ctx, target)
+		return res, res, err
+	}
 	if org := client.ProjectOrganization(); org != "" {
 		res, err := client.ChangeOrgPlan(ctx, org, target)
 		if err != nil {
@@ -1496,14 +1507,18 @@ func cmdQueueBindings(args []string) int {
 		return cmdQueueBindingUpdate(client, args[1:])
 	case "rm", "delete":
 		if len(args) != 3 {
-			PrintUsage(os.Stderr, "usage: gregale queue bindings rm <slug> <binding-id>", "queue")
+			PrintUsage(os.Stderr, "usage: gregale queue bindings rm <slug> <binding-id|name>", "queue")
 			return 1
 		}
-		if err := client.DeleteQueueBinding(context.Background(), args[1], args[2]); err != nil {
+		id, err := queueBindingID(context.Background(), client, args[1], args[2])
+		if err != nil {
+			return printErr("Queue binding delete failed", err)
+		}
+		if err := client.DeleteQueueBinding(context.Background(), args[1], id); err != nil {
 			return printErr("Queue binding delete failed", err)
 		}
 		if jsonOutput {
-			return jsonOut(writeJSON(map[string]any{"id": args[2], "deleted": true}))
+			return jsonOut(writeJSON(map[string]any{"id": id, "deleted": true}))
 		}
 		PrintOK(osStdout, "Queue binding %s deleted.", args[2])
 		return 0
@@ -1513,13 +1528,38 @@ func cmdQueueBindings(args []string) int {
 	}
 }
 
+// queueBindingID accepts a binding's name as well as its ID.
+func queueBindingID(ctx context.Context, client queueBindingListClient, slug, ref string) (string, error) {
+	if _, err := uuid.Parse(ref); err == nil {
+		return ref, nil
+	}
+	rows, err := client.ListQueueBindings(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	found := ""
+	for _, row := range rows {
+		if row.Name != ref {
+			continue
+		}
+		if found != "" {
+			return "", fmt.Errorf("%s has several queue bindings named %q, one per environment; pass the ID that `gregale queue bindings list %s` shows", slug, ref, slug)
+		}
+		found = row.ID
+	}
+	if found == "" {
+		return "", fmt.Errorf("%s has no queue binding with the ID or name %q; run `gregale queue bindings list %s`", slug, ref, slug)
+	}
+	return found, nil
+}
+
 func cmdQueueBindingCreate(client *api.Client, args []string) int {
 	fs := newFlagSet("queue bindings create", flag.ContinueOnError)
 	environment := fs.String("environment", "", "registered project environment (omitted creates a shared binding)")
 	name := fs.String("name", "", "binding name")
 	queueName := fs.String("queue-name", "", "logical queue name")
-	mode := fs.String("mode", "pull", "delivery mode: pull|push")
-	workloadClass := fs.String("workload-class", "worker", "workload class: worker|job|http (http requires push and a function)")
+	mode := fs.String("mode", "", "delivery mode: pull|push (default push for a function, pull otherwise)")
+	workloadClass := fs.String("workload-class", "", "workload class: worker|job|http (default http for a function, worker otherwise; http requires push and a function)")
 	maxConcurrency := fs.Int("max-concurrency", 1, "maximum concurrent deliveries")
 	flags, pos := splitArgsForFlags(args)
 	if err := fs.Parse(flags); err != nil || len(pos) != 1 || *name == "" || *queueName == "" {
@@ -1548,7 +1588,7 @@ func cmdQueueBindingUpdate(client *api.Client, args []string) int {
 	enabled := fs.String("enabled", "", "turn delivery on or off: true|false")
 	flags, pos := splitArgsForFlags(args)
 	if err := fs.Parse(flags); err != nil || len(pos) != 2 || (*enabled != "" && *enabled != "true" && *enabled != "false") {
-		PrintUsage(os.Stderr, "usage: gregale queue bindings update <slug> <binding-id> [--queue-name QUEUE] [--mode pull|push] [--workload-class worker|job|http] [--max-concurrency N] [--enabled true|false]", "queue")
+		PrintUsage(os.Stderr, "usage: gregale queue bindings update <slug> <binding-id|name> [--queue-name QUEUE] [--mode pull|push] [--workload-class worker|job|http] [--max-concurrency N] [--enabled true|false]", "queue")
 		return 1
 	}
 	req := api.UpdateQueueBindingRequest{}
@@ -1574,7 +1614,11 @@ func cmdQueueBindingUpdate(client *api.Client, args []string) int {
 		on := *enabled == "true"
 		req.Enabled = &on
 	}
-	row, err := client.UpdateQueueBinding(context.Background(), pos[0], pos[1], req)
+	id, err := queueBindingID(context.Background(), client, pos[0], pos[1])
+	if err != nil {
+		return printErr("Queue binding update failed", err)
+	}
+	row, err := client.UpdateQueueBinding(context.Background(), pos[0], id, req)
 	if err != nil {
 		return printErr("Queue binding update failed", err)
 	}

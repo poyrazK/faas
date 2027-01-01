@@ -152,7 +152,7 @@ func (m *streamBridgeManager) unitManager(ctx context.Context) (sdunit.Manager, 
 func connectSystemd(ctx context.Context) (sdunit.Manager, error) { return sdunit.Connect(ctx) }
 
 // bridgeService is the unit definition for entry's bridge.
-func bridgeService(entry *streamBridgeEntry, bridgePath, netnsPath, guestIP string, port uint32, deadline string, env []string) sdunit.Service {
+func bridgeService(entry *streamBridgeEntry, bridgePath, netnsPath, guestIP string, port uint32, limit string, env []string) sdunit.Service {
 	// No parent pid: the unit must not die with vmmd. systemd's User=
 	// refuses a uid with no account, and bridge uids have none, so the unit
 	// starts the bridge as root holding only CAP_SETUID and CAP_SETGID; the
@@ -162,7 +162,7 @@ func bridgeService(entry *streamBridgeEntry, bridgePath, netnsPath, guestIP stri
 	base := []string{bridgeEnvPATH, bridgeproc.DropToUIDEnv + "=" + uid, bridgeproc.ExpectUIDEnv + "=" + uid}
 	return sdunit.Service{
 		Description:             "onebox-faas instance bridge " + entry.instance,
-		ExecStart:               []string{bridgePath, entry.socket, guestIP, strconv.FormatUint(uint64(port), 10), deadline},
+		ExecStart:               []string{bridgePath, entry.socket, guestIP, strconv.FormatUint(uint64(port), 10), limit},
 		Environment:             append(base, env...),
 		Capabilities:            sdunit.CapSetUID | sdunit.CapSetGID,
 		NetworkNamespacePath:    netnsPath,
@@ -189,8 +189,8 @@ func systemdNetnsPath(path string) string {
 }
 
 // startUnitBridge starts entry's bridge as a unit and connects to it.
-func (m *streamBridgeManager) startUnitBridge(ctx context.Context, entry *streamBridgeEntry, bridgePath, netnsName, guestIP string, port uint32, deadline string, env []string, appProtocol string) error {
-	if err := m.startEntryUnit(ctx, entry, bridgePath, netnsName, guestIP, port, deadline, env, appProtocol); err != nil {
+func (m *streamBridgeManager) startUnitBridge(ctx context.Context, entry *streamBridgeEntry, bridgePath, netnsName, guestIP string, port uint32, limit string, env []string, appProtocol string) error {
+	if err := m.startEntryUnit(ctx, entry, bridgePath, netnsName, guestIP, port, limit, env, appProtocol); err != nil {
 		return err
 	}
 	if err := m.waitSocket(entry.socket, streamBridgeSocketReadyTimeout); err != nil {
@@ -236,7 +236,7 @@ func (m *streamBridgeManager) fallBackFromUnit(ctx context.Context, entry *strea
 
 // startEntryUnit starts entry's bridge as a unit in the namespace bound at
 // netnsRunDir/netnsName.
-func (m *streamBridgeManager) startEntryUnit(ctx context.Context, entry *streamBridgeEntry, bridgePath, netnsName, guestIP string, port uint32, deadline string, env []string, appProtocol string) error {
+func (m *streamBridgeManager) startEntryUnit(ctx context.Context, entry *streamBridgeEntry, bridgePath, netnsName, guestIP string, port uint32, limit string, env []string, appProtocol string) error {
 	if err := entry.identity.prepareSocketDir(entry.socket); err != nil {
 		return fmt.Errorf("stream bridge socket: %w", err)
 	}
@@ -264,7 +264,7 @@ func (m *streamBridgeManager) startEntryUnit(ctx context.Context, entry *streamB
 	startCtx, cancel := context.WithTimeout(ctx, instanceBridgeStartTimeout)
 	defer cancel()
 	env = append(env[:len(env):len(env)], bridgeControlEnv(entry)...)
-	u, err := units.StartService(startCtx, name, bridgeService(entry, bridgePath, systemdNetnsPath(netnsPath), guestIP, port, deadline, env))
+	u, err := units.StartService(startCtx, name, bridgeService(entry, bridgePath, systemdNetnsPath(netnsPath), guestIP, port, limit, env))
 	if err == nil {
 		var proc unitProcess
 		if proc, err = m.openUnitProcess(u, netnsPath); err == nil {

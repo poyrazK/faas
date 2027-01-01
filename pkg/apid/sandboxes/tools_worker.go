@@ -206,9 +206,9 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	return h.toolStepWait(v), nil
 }
 
-// toolCleanBoot waits for the clean session, then checkpoints it idle as
-// the ready checkpoint. The source checkpoint is no longer needed.
-func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
+// toolCleanBoot waits for the clean session, refuses one whose disk holds a
+// credential, then checkpoints it idle as the ready checkpoint. The source checkpoint is no longer needed.
+func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
 	ready, ended, err := h.toolSession(ctx, v.AccountID, v.Progress.CleanSessionID)
 	switch {
 	case err != nil:
@@ -234,6 +234,9 @@ func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Ac
 	if !booted {
 		failTool(v, api.SandboxToolErrCleanBoot, "the node could not confirm it booted the checkpoint's disk without its memory")
 		return 0, nil
+	}
+	if checked, delay, err := h.toolSecretCheck(ctx, acct, v); err != nil || !checked {
+		return delay, err
 	}
 	name := agentstore.SandboxToolCheckpointName(v.ID, "r")
 	k, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: v.AccountID,

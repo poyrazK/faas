@@ -31,8 +31,10 @@ func UnitOutboundd() daemonunit.Unit {
 		Slice: "faas-cp.slice",
 		// Two generations share it during a hand-off, with the cache
 		// snapshot (at most ~96 MB, in the runtime directory's tmpfs)
-		// between them; 256M was one process's.
-		MemoryMax: "512M",
+		// between them; 256M was one process's. One process holding 1,000
+		// open AI streams peaks near 400 MB (docs/runbooks/FaasAIGateway.md),
+		// and its successor starts beside it.
+		MemoryMax: "768M",
 
 		// outboundd serves loopback ports and dials third-party APIs; it
 		// never needs a host capability. Emit an empty bounding set so
@@ -42,6 +44,9 @@ func UnitOutboundd() daemonunit.Unit {
 
 		EnvironmentFile: "-/etc/faas/compute-db.env -/etc/faas/secrets/outboundd/outboundd.env -/etc/faas/otel.env",
 		Environment: []daemonunit.KV{
+			// Each generation collects garbage harder from here, as the
+			// other gateways do, instead of growing into MemoryMax.
+			{Key: "GOMEMLIMIT", Value: "384MiB"},
 			{Key: "FAAS_FLEET_AGE_IDENTITY_PATH", Value: "%d/faas_fleet_age_identity"},
 			// ADR-489: authorize stored workflow integration steps that
 			// schedd sends (beta, 2026-11-21).

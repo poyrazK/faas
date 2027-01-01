@@ -14,6 +14,10 @@ export type IngestEventsRequest = {
    */
   events: Array<IngestEvent>;
   /**
+   * The sender's clock when it sent this batch. When it is more than a minute off, the events' `at` times are corrected by the difference, so a device with a wrong clock does not lose its events.
+   */
+  sent_at?: string;
+  /**
    * Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as its user's.
    */
   identities?: Array<AnalyticsIdentify>;

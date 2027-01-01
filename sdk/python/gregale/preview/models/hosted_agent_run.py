@@ -8,6 +8,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.hosted_agent_run_outcome_check_status import (
+    HostedAgentRunOutcomeCheckStatus,
+    check_hosted_agent_run_outcome_check_status,
+)
 from ..models.hosted_agent_run_state import HostedAgentRunState, check_hosted_agent_run_state
 from ..types import UNSET, Unset
 
@@ -19,6 +23,7 @@ if TYPE_CHECKING:
     from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
     from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
     from ..models.hosted_agent_run_github import HostedAgentRunGithub
+    from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
     from ..models.hosted_agent_run_usage import HostedAgentRunUsage
     from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -36,6 +41,7 @@ class HostedAgentRun:
     agent_version: int
     trigger: str
     state: HostedAgentRunState
+    """`verifying`: the agent finished, and Gregale waits for its outcome checks."""
     timeout_sec: int
     attempt: int
     queued_at: datetime.datetime
@@ -63,6 +69,11 @@ class HostedAgentRun:
     """The finished run this run continues."""
     workspace: HostedAgentRunWorkspace | Unset = UNSET
     """Whether a finished run can be continued. Absent when its agent version does not set `keep_workspace`."""
+    outcome_check_status: HostedAgentRunOutcomeCheckStatus | Unset = UNSET
+    """What the run's required outcome checks say together. Absent when its agent version declares none, so its
+    success says only that the agent finished."""
+    outcome_checks: list[HostedAgentRunOutcomeCheck] | Unset = UNSET
+    """The run's outcome checks. Only reading one run returns them."""
     fanout: HostedAgentRunFanout | Unset = UNSET
     """The candidates of a run that tries its task several times, and which one won."""
     fanout_member: HostedAgentRunFanoutMember | Unset = UNSET
@@ -154,6 +165,16 @@ class HostedAgentRun:
         if not isinstance(self.workspace, Unset):
             workspace = self.workspace.to_dict()
 
+        outcome_check_status: str | Unset = UNSET
+        if not isinstance(self.outcome_check_status, Unset):
+            outcome_check_status = self.outcome_check_status
+
+        outcome_checks: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.outcome_checks, Unset):
+            outcome_checks = []
+            for outcome_checks_item_data in self.outcome_checks:
+                outcome_checks_item = outcome_checks_item_data.to_dict()
+                outcome_checks.append(outcome_checks_item)
         fanout: dict[str, Any] | Unset = UNSET
         if not isinstance(self.fanout, Unset):
             fanout = self.fanout.to_dict()
@@ -219,6 +240,10 @@ class HostedAgentRun:
             field_dict["continued_from"] = continued_from
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if outcome_check_status is not UNSET:
+            field_dict["outcome_check_status"] = outcome_check_status
+        if outcome_checks is not UNSET:
+            field_dict["outcome_checks"] = outcome_checks
         if fanout is not UNSET:
             field_dict["fanout"] = fanout
         if fanout_member is not UNSET:
@@ -243,6 +268,7 @@ class HostedAgentRun:
         from ..models.hosted_agent_run_fanout import HostedAgentRunFanout
         from ..models.hosted_agent_run_fanout_member import HostedAgentRunFanoutMember
         from ..models.hosted_agent_run_github import HostedAgentRunGithub
+        from ..models.hosted_agent_run_outcome_check import HostedAgentRunOutcomeCheck
         from ..models.hosted_agent_run_usage import HostedAgentRunUsage
         from ..models.hosted_agent_run_workspace import HostedAgentRunWorkspace
 
@@ -357,6 +383,21 @@ class HostedAgentRun:
         else:
             workspace = HostedAgentRunWorkspace.from_dict(_workspace)
 
+        _outcome_check_status = d.pop("outcome_check_status", UNSET)
+        outcome_check_status: HostedAgentRunOutcomeCheckStatus | Unset
+        if isinstance(_outcome_check_status, Unset):
+            outcome_check_status = UNSET
+        else:
+            outcome_check_status = check_hosted_agent_run_outcome_check_status(_outcome_check_status)
+
+        _outcome_checks = d.pop("outcome_checks", UNSET)
+        outcome_checks: list[HostedAgentRunOutcomeCheck] | Unset = UNSET
+        if _outcome_checks is not UNSET:
+            outcome_checks = []
+            for outcome_checks_item_data in _outcome_checks:
+                outcome_checks_item = HostedAgentRunOutcomeCheck.from_dict(outcome_checks_item_data)
+
+                outcome_checks.append(outcome_checks_item)
         _fanout = d.pop("fanout", UNSET)
         fanout: HostedAgentRunFanout | Unset
         if isinstance(_fanout, Unset):
@@ -410,6 +451,8 @@ class HostedAgentRun:
             caller=caller,
             continued_from=continued_from,
             workspace=workspace,
+            outcome_check_status=outcome_check_status,
+            outcome_checks=outcome_checks,
             fanout=fanout,
             fanout_member=fanout_member,
             continued_from_step=continued_from_step,

@@ -591,6 +591,26 @@
     hand_dropin_notify: restart faas-apid
   when: faas_environment == 'production'
 
+# The 2026-12-29 hand drop-in that turned filesystem pause and paused retention
+# on; it would override their variables, so it goes on every production converge.
+- name: control_plane_service — retire apid's hand sandbox pause drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-pause.conf
+    hand_dropin_keys: [FAAS_SANDBOX_FILESYSTEM_PAUSE, FAAS_SANDBOX_PAUSED_RETENTION]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
+# The 2027-01-01 hand drop-in that turned keep_awake commands on; it would
+# override faas_sandbox_keep_awake, so it goes on every production converge.
+- name: control_plane_service — retire apid's hand sandbox keep awake drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/zzz-sandbox-keep-awake.conf
+    hand_dropin_keys: [FAAS_SANDBOX_KEEP_AWAKE]
+    hand_dropin_notify: restart faas-apid
+  when: faas_environment == 'production'
+
 # The 2026-12-26 hand drop-in that turned GitHub-started sandbox jobs on. The
 # environment drop-in renders faas_sandbox_job_pull_requests.
 - name: control_plane_service — retire apid's hand sandbox job pull requests drop-in

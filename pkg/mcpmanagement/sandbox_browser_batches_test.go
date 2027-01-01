@@ -94,8 +94,9 @@ func TestBrowserBatchWritesNeedAllowWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := toolNamesOf(catalog.Tools)
-	for _, tool := range browserBatchTools {
-		read := tool == browserRecipeListTool || tool == browserBatchGetTool || tool == browserScheduleListTool
+	for _, tool := range slices.Concat(browserBatchTools, desktopBatchTools) {
+		read := tool == browserRecipeListTool || tool == browserBatchGetTool || tool == browserScheduleListTool ||
+			tool == desktopBatchGetTool || tool == desktopScheduleListTool
 		if slices.Contains(names, tool) != read {
 			t.Errorf("%s listed on a read-only server = %t", tool, !read)
 		}

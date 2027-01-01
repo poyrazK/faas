@@ -202,6 +202,11 @@ service Githubd {
   // Local socket only.
   rpc GetMergeBase(GetMergeBaseRequest) returns (GetMergeBaseResponse);
 
+  // GetBranchProtection says whether a branch protection rule or a ruleset
+  // covers a branch (ADR-20261223224611 amendment 12). It does not say what the
+  // rule allows. NOT_FOUND when the branch does not exist. Local socket only.
+  rpc GetBranchProtection(GetBranchHeadRequest) returns (GetBranchProtectionResponse);
+
   // GetPullRequestDiff reads a pull request's text and its diff at one commit
   // for an agent run (ADR-20261027090010 amendment 2). Served on the local
   // control-plane socket.
@@ -740,6 +745,10 @@ message GetBranchHeadRequest {
 
 message GetBranchHeadResponse {
   string commit_sha = 1;
+}
+
+message GetBranchProtectionResponse {
+  bool protected = 1;
 }
 
 message GetInstallationRepositoryRequest {

@@ -93,6 +93,9 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
+	// The lease runs from the transaction's start on the database's clock; a
+	// deadline from here, on this host's, ends no later.
+	started := time.Now()
 	tx, err := b.pool.Begin(ctx)
 	if err != nil {
 		return Decision{}, err
@@ -145,6 +148,12 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		spec.RetryBudgetPerMinute = requestPolicy.RetryBudgetPerMinute
 		ttl = time.Duration(requestPolicy.RequestTimeoutMS) * time.Millisecond
 	}
+	// The stored policy replaced the resolver's caps above, so the agent
+	// allowance is applied again here, from the locked account and policy.
+	allowance, onAllowance := policy.aiAgentAllowance()
+	if onAllowance {
+		spec.MaxInFlight = min(spec.MaxInFlight, allowance.OutboundAIAgentMaxInFlightMax)
+	}
 	now := policy.now
 	utcNow := now.UTC()
 	today := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
@@ -166,6 +175,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID, search: spec.RequireDailyLimit,
 		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited, customer: customer,
 		supplierID: supplierID, accountID: policy.accountID, plan: policy.plan, tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
+		aiAgentAllowance: onAllowance,
 	})
 	if err != nil {
 		return Decision{}, err
@@ -239,6 +249,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		},
 		bindingRequestsPerMinute: positiveLimit(policy.bindingRequestsPerMinute),
 		bindingTokensPerMinute:   positiveLimit(policy.bindingTokensPerMinute),
+		aiAgentAllowance:         positiveLimit(allowance.OutboundAIAgentRequestsPerDayMax),
 	}, userLimited, policy, reserve, bindingAppID != uuid.Nil)
 	if reason == "" && spec.AITraceID != "" {
 		// ADR 20261020202035: the trace's limits; a trace never resets.
@@ -281,7 +292,10 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	write.state.dailyRequestCount++
 	write.lease = &admissionLease{id: uuid.New(), expiresAt: now.Add(ttl), bindingAppID: bindingAppID,
 		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID, lost: spec.lost}
-	var deadline time.Time
+	if onAllowance {
+		write.lease.allowanceAccount = policy.accountID
+	}
+	deadline := started.Add(ttl)
 	if spec.RequireDailyLimit {
 		// Start the search lease after lock waits. Starting the local timer
 		// before the INSERT keeps it conservative even with DB clock skew.
@@ -317,6 +331,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 // the integration and of the app's binding.
 type admissionPolicy struct {
 	now                                                     time.Time
+	aiProvider                                              string
 	plan, ownerKind                                         string
 	accountID                                               uuid.UUID
 	notAttached                                             bool
@@ -359,7 +374,7 @@ func readAdmissionPolicy(ctx context.Context, tx pgx.Tx, integrationID, bindingA
 		       COALESCE(ai_daily_cost_limit_millicents, 0), COALESCE(ai_monthly_cost_limit_millicents, 0),
 		       COALESCE(ai_user_daily_token_limit, 0), COALESCE(ai_user_daily_cost_limit_millicents, 0),
 		       COALESCE(ai_trace_max_calls, 0), COALESCE(ai_trace_max_cost_millicents, 0),
-		       COALESCE(ai_trace_max_repeated_tool_calls, 0)
+		       COALESCE(ai_trace_max_repeated_tool_calls, 0), COALESCE(ai_provider, '')
 		  FROM outbound_integrations
 		 WHERE id = $1
 		 FOR SHARE`, integrationID)
@@ -402,7 +417,7 @@ func scanAdmissionPolicy(results pgx.BatchResults, bindingAppID uuid.UUID, unbou
 		&request.CircuitBreakerOpenSeconds, &request.RetryBudgetPerMinute, &ownerKind,
 		&policy.dailyAITokenLimit, &policy.dailyAICostLimit, &policy.monthlyAICostLimit,
 		&policy.userTokenLimit, &policy.userCostLimit,
-		&policy.traceLimits.calls, &policy.traceLimits.cost, &policy.traceLimits.repeats); err != nil {
+		&policy.traceLimits.calls, &policy.traceLimits.cost, &policy.traceLimits.repeats, &policy.aiProvider); err != nil {
 		return policy, err
 	}
 	if ownerKind != policy.ownerKind {
@@ -435,6 +450,9 @@ type admissionLock struct {
 	// traceID is the call's trace when the integration limits traces
 	// (ADR 20261020202035).
 	traceID string
+	// aiAgentAllowance reads the account's calls today against its plan's
+	// agent allowance (ADR-20261223163000).
+	aiAgentAllowance bool
 }
 
 // lockedAdmission is the integration's admission state as admission holds
@@ -466,6 +484,7 @@ type lockedAdmission struct {
 	tags                                                []aiTagState
 	trace                                               aiTraceState
 	supplied                                            suppliedState
+	allowance                                           aiAgentAllowanceState
 }
 
 // lockAdmissionState creates the state row on first use, locks it, and reads
@@ -555,6 +574,9 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 	if lock.supplierID != uuid.Nil {
 		queueSuppliedState(batch, lock.integrationID, lock.supplierID, lock.accountID, lock.plan)
 	}
+	if lock.aiAgentAllowance {
+		queueAIAgentAllowanceState(batch, lock.accountID, lock.today, lock.now)
+	}
 	results := tx.SendBatch(ctx, batch)
 	state, err := scanLockedAdmission(results, lock)
 	if closeErr := results.Close(); err == nil {
@@ -620,6 +642,11 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 			return state, err
 		}
 	}
+	if lock.aiAgentAllowance {
+		if err := scanAIAgentAllowanceState(results, &state.allowance); err != nil {
+			return state, err
+		}
+	}
 	return state, nil
 }
 
@@ -628,6 +655,7 @@ type admissionLimits struct {
 	daily, bindingDaily                              *int64
 	ai                                               aiBudgetLimits
 	bindingRequestsPerMinute, bindingTokensPerMinute *int64
+	aiAgentAllowance                                 *int64
 }
 
 // admissionRejection returns the first limit that refuses the call and when
@@ -637,7 +665,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft, *AICustomerLimitRefusal) {
 	untilTomorrow := max(today.Add(24*time.Hour).Sub(utcNow), time.Millisecond)
 	switch {
-	case state.inFlight >= spec.MaxInFlight:
+	case max(state.inFlight, state.allowance.inFlight) >= spec.MaxInFlight:
 		retry := ttl
 		if now := utcNow; state.earliestExpiry.After(now) && state.earliestExpiry.Sub(now) < retry {
 			retry = state.earliestExpiry.Sub(now)
@@ -648,6 +676,8 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 	case limits.daily != nil && state.dailyRequestCount >= *limits.daily:
 		return ReasonDailyLimit, untilTomorrow, nil, nil
 	case limits.bindingDaily != nil && state.bindingDailyRequestCount >= *limits.bindingDaily:
+		return ReasonDailyLimit, untilTomorrow, nil, nil
+	case limits.aiAgentAllowance != nil && state.allowance.requests >= *limits.aiAgentAllowance:
 		return ReasonDailyLimit, untilTomorrow, nil, nil
 	}
 	if spec.SupplierID != "" && !state.supplied.open {
@@ -702,6 +732,8 @@ type admissionLease struct {
 	tags         []string
 	traceID      string
 	lost         *aiLostCall
+	// allowanceAccount is the account whose agent allowance pays for the call.
+	allowanceAccount uuid.UUID
 }
 
 // admissionWrite is the state an admission persists, and the lease it
@@ -759,6 +791,9 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 				SET daily_request_count = daily_request_count + 1, minute_request_count = minute_request_count + 1
 				WHERE integration_id = $1 AND app_id = $2 AND daily_usage_date = $3`, write.integrationID, lease.bindingAppID, write.today)
 		}
+		if lease.allowanceAccount != uuid.Nil {
+			queueAIAgentAllowanceCall(batch, lease)
+		}
 	}
 	results := tx.SendBatch(ctx, batch)
 	err := execAdmissionWrites(results, lease)
@@ -785,6 +820,15 @@ func execAdmissionWrites(results pgx.BatchResults, lease *admissionLease) error 
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("outbound binding usage row disappeared during admission")
+		}
+	}
+	if lease.allowanceAccount != uuid.Nil {
+		tag, err := results.Exec()
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("AI agent allowance row disappeared during admission")
 		}
 	}
 	return nil
@@ -1139,7 +1183,9 @@ func (b *PostgresBackend) Release(ctx context.Context, integrationID, leaseID st
 	if err != nil {
 		return fmt.Errorf("invalid outbound lease id: %w", err)
 	}
-	_, err = b.pool.Exec(ctx, `DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND lease_id = $2`, integrationUUID, leaseUUID)
+	_, err = b.pool.Exec(ctx, `
+		WITH allowance AS (DELETE FROM outbound_ai_agent_allowance_leases WHERE lease_id = $2)
+		DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND lease_id = $2`, integrationUUID, leaseUUID)
 	return err
 }
 
@@ -1157,6 +1203,8 @@ func (b *PostgresBackend) RenewLease(ctx context.Context, integrationID, leaseID
 		return fmt.Errorf("invalid outbound lease id: %w", err)
 	}
 	_, err = b.pool.Exec(ctx, `
+		WITH allowance AS (
+		    UPDATE outbound_ai_agent_allowance_leases SET expires_at = now() + make_interval(secs => $3) WHERE lease_id = $2)
 		UPDATE outbound_admission_leases SET expires_at = now() + make_interval(secs => $3)
 		 WHERE integration_id = $1 AND ((lease_id = $2 AND (expires_at > now() OR ai_call IS NOT NULL))
 		                              OR ai_call->>'session' = $2::uuid::text)`,

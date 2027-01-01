@@ -98,7 +98,7 @@ func TestRegistrationWaitsOutAHandoff(t *testing.T) {
 				r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v1/registrations/127.0.4.9",
 					strings.NewReader(`{"account_id":"acct","sandbox_id":"sb"}`))
 				r.RemoteAddr = "127.0.4.1:999"
-				Handler(reg).ServeHTTP(rec, r)
+				Handler(reg, nil).ServeHTTP(rec, r)
 				codes <- rec.Code
 			}()
 			select {
@@ -129,11 +129,11 @@ func TestClientReportsARestartingProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}); !Restarting(err) {
+	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}, false); !Restarting(err) {
 		t.Errorf("a handed-off proxy: %v", err)
 	}
 	srv.Close()
-	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}); !errors.Is(err, syscall.ECONNREFUSED) || !Restarting(err) {
+	if err := c.Register(t.Context(), addr, "acct", "sb", "", nil, netip.Addr{}, false); !errors.Is(err, syscall.ECONNREFUSED) || !Restarting(err) {
 		t.Errorf("a stopped proxy: %v", err)
 	}
 	if Restarting(ErrBrokerIgnored) || Restarting(ErrNotYourSlice) || Restarting(nil) {

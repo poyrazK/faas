@@ -56,7 +56,12 @@ func (s *server) loadDashboardEdgeWAFReview(r *http.Request, log *slog.Logger, a
 		if len(g.RequestIDs) > 0 {
 			example = g.RequestIDs[0]
 		}
+		var scope api.EdgeWAFFieldExclusion
+		if g.SuggestedExclusion != nil {
+			scope = *g.SuggestedExclusion
+		}
 		data.Groups = append(data.Groups, dashboard.EdgeWAFReviewView{
+			Field: g.Field, ExcludeField: scope.Field, ExcludePath: scope.Path,
 			RuleID: g.RuleID, RuleLabel: cmp.Or(g.RuleName, "waf rule"), RuleMode: g.RuleMode, CRSRuleID: g.CRSRuleID,
 			Category: g.Category, Path: g.Path, Events: g.Events, Clients: g.Clients,
 			Assessment: g.Assessment, AssessmentLabel: dashboardEdgeWAFReviewLabel(g.Assessment), Reason: g.Reason,
@@ -67,8 +72,8 @@ func (s *server) loadDashboardEdgeWAFReview(r *http.Request, log *slog.Logger, a
 	return data
 }
 
-// dashboardExcludeEdgeWAFRule adds one CRS rule to a kind=waf rule's
-// exclusions through the JSON handler, so validation, versioning and audit
+// dashboardExcludeEdgeWAFRule adds one CRS rule, limited to a field and path
+// when the form names them, to a kind=waf rule's exclusions through the JSON handler, so validation, versioning and audit
 // are the API's.
 func (s *server) dashboardExcludeEdgeWAFRule(w http.ResponseWriter, r *http.Request) {
 	acct, ok := AccountFrom(r.Context())
@@ -86,6 +91,10 @@ func (s *server) dashboardExcludeEdgeWAFRule(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, page+"?action=error", http.StatusSeeOther)
 		return
 	}
+	exclusions := api.EdgeWAFExclusionsRequest{Add: []int{crs}}
+	if field := r.PostFormValue("field"); field != "" {
+		exclusions = api.EdgeWAFExclusionsRequest{AddFields: []api.EdgeWAFFieldExclusion{{RuleID: crs, Field: field, Path: r.PostFormValue("path")}}}
+	}
 	app, err := s.store.AppBySlug(r.Context(), slug)
 	if err != nil || !dashboardAppOwner(r, &acct, app) {
 		http.NotFound(w, r)
@@ -97,7 +106,7 @@ func (s *server) dashboardExcludeEdgeWAFRule(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	resp := s.forwardDashboardEdgeRuleJSON(r, acct, http.MethodPost, "/v1/edge-rules/"+url.PathEscape(id)+"/waf-exclusions", id,
-		api.EdgeWAFExclusionsRequest{Add: []int{crs}}, s.edgeRules.UpdateEdgeWAFExclusions)
+		exclusions, s.edgeRules.UpdateEdgeWAFExclusions)
 	if !dashboardMutationSucceeded(w, resp) {
 		return
 	}

@@ -345,6 +345,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20261223163000 web agents' live settings; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/webagents/queries.sql"
+    schema: "pkg/state/webagents/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/webagents/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261019102108 Data API usage; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/dataapiusage/queries.sql"
@@ -503,6 +515,7 @@ sql:
       - "pkg/state/agent_activity_queries.sql"
       - "pkg/state/agent_guardrail_queries.sql"
       - "pkg/state/agent_budget_queries.sql"
+      - "pkg/state/agent_plan_mandate_queries.sql"
       - "pkg/state/agent_undo_queries.sql"
       - "pkg/state/key_project_limit_queries.sql"
       - "pkg/state/keyed_replay_queries.sql"
@@ -621,6 +634,9 @@ sql:
       - "pkg/state/release_freeze_queries.sql"
       - "pkg/state/release_gate_queries.sql"
       - "pkg/state/release_notes_queries.sql"
+      - "pkg/state/visual_check_queries.sql"
+      - "pkg/state/release_notes_delivery_queries.sql"
+      - "pkg/state/migration_check_queries.sql"
       - "pkg/state/old_tab_queries.sql"
       - "pkg/state/release_report_queries.sql"
       - "pkg/state/release_review_queries.sql"
@@ -652,6 +668,7 @@ sql:
       - "pkg/state/custom_metric_queries.sql"
       - "pkg/state/log_drain_analytics_queries.sql"
       - "pkg/state/trigger_metrics_queries.sql"
+      - "pkg/state/trigger_record_state_queries.sql"
       - "pkg/state/work_admission_queries.sql"
       - "pkg/state/worker_recovery_queries.sql"
       - "pkg/state/workload_oom_queries.sql"

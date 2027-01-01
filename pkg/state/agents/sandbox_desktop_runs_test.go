@@ -716,3 +716,57 @@ func TestSandboxDesktopRunFiles(t *testing.T) {
 		t.Fatalf("with its desktop gone = %+v", run)
 	}
 }
+
+// adr: 20261215080439 amendment 9 — a run keeps its files' snapshot longer,
+// never shorter, and only its own account's live one.
+func TestRetainSandboxSnapshot(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	id, digest := "293cacae-17d5-41b7-a351-47e4a9d077cc", strings.Repeat("ab", 32)
+	soon, later := time.Now().Add(time.Hour).UTC().Truncate(time.Second), time.Now().Add(48*time.Hour).UTC().Truncate(time.Second)
+	snap, _, err := s.ReserveSandboxSourceSnapshot(ctx, agents.SnapshotReservation{SnapshotID: id, AccountID: account, MaxBytes: 10, QuotaBytes: 100, ExpiresAt: soon}, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetainSandboxSnapshot(ctx, account, id, later); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+		t.Errorf("a pending snapshot = %v", err)
+	}
+	if err := s.CompleteSandboxSourceSnapshot(ctx, id, snap.StorageKey, 10, digest, 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, until := range []time.Time{later, soon} {
+		if err := s.RetainSandboxSnapshot(ctx, account, id, until); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.SandboxSnapshot(ctx, account, id); err != nil || !got.ExpiresAt.Equal(later) {
+			t.Errorf("kept until %v, %v; want %v", got.ExpiresAt, err, later)
+		}
+	}
+	for name, accountID := range map[string]string{"another account": other, "no account": "x"} {
+		if err := s.RetainSandboxSnapshot(ctx, accountID, id, later); !errors.Is(err, agents.ErrSnapshotUnavailable) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+}
+
+// adr: 20261215080439 amendment 9 — a claimed run says which files its desktop
+// started with: none, unnamed ones or these.
+func TestSandboxDesktopRunInputFiles(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	for _, want := range [][]string{nil, {}, {"orders.csv", "invoices"}} {
+		sb, id, err := s.CreateSandboxWithRun(ctx, sandboxAdmission(agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048,
+			NetworkMode: "web", DesktopResolution: "1280x800"}), api.SandboxDesktopRunRequest{Goal: "enter the orders",
+			IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "m", MaxSteps: 5, InputFiles: want}, nil, "", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready' WHERE id=$1::uuid`, sb.ID); err != nil {
+			t.Fatal(err)
+		}
+		c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+		if err != nil || !found || c.ID != id || !slices.Equal(c.InputFiles, want) || (c.InputFiles == nil) != (want == nil) {
+			t.Errorf("claim = %#v, %v, %v; want %#v", c.InputFiles, found, err, want)
+		}
+	}
+}

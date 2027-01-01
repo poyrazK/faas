@@ -78,6 +78,10 @@ func TestExecutionTemplateCaptureNetwork(t *testing.T) {
 					t.Fatalf("the capture's guest may reach %s", name)
 				}
 			}
+			// adr: 171 — amendment 15: the template holds its Runs' disk.
+			if spec := vmm.coldBootSpecs[0]; spec.SandboxLayerBytes != api.ExecutionDriveBytes(64) {
+				t.Fatalf("capture drive = %d bytes", spec.SandboxLayerBytes)
+			}
 			if spec := vmm.coldBootSpecs[0]; spec.Networkless == networked {
 				t.Fatalf("networked %t: cold boot spec %+v", networked, spec)
 			}

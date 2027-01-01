@@ -34,6 +34,7 @@ import {
   type VolumeVersionView,
   type VolumeView,
 } from './storage.js';
+import { VolumeFiles } from './volume-files.js';
 import {
   GregaleSandboxSession,
   requestRulesWire,
@@ -56,6 +57,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * (gregale sandbox browser proxies). Implies network web.
    */
   egressProxy?: string;
+  /**
+   * Use one of the account's named network policies (gregale sandbox network
+   * policy). An edit of the policy reaches the running session. Implies
+   * network web.
+   */
+  networkPolicy?: string;
   /**
    * Leave from a published static address (GET /v1/sandbox-egress-addresses):
    * 'shared' is the pool on paid plans, 'dedicated' the account's own address.
@@ -613,6 +620,36 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
     return v;
   }
 
+  /**
+   * Makes a named volume no session writes one of its stored versions again,
+   * and resolves once it is. The state before stays a stored version for a
+   * day, so rolling back to that undoes it.
+   */
+  async rollbackVolume(nameOrId: string, version: string, options: { wait?: boolean; timeoutMs?: number } = {}): Promise<GregaleVolume> {
+    const path = `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`;
+    const first = volume(await this.#api.control<VolumeView>('POST', `${path}/rollback`, { json: { version } }));
+    if (options.wait === false || !first.copyFromVersion) return first;
+    const timeout = options.timeoutMs ?? 300_000;
+    const deadline = Date.now() + timeout;
+    let v = first;
+    for (let delay = 250; v.copyFromVersion; delay = Math.min(delay * 2, 2_000)) {
+      if (Date.now() >= deadline) {
+        throw new SandboxLifecycleError(`volume ${nameOrId} was not rolled back within ${timeout} ms`, { volume: nameOrId });
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      v = volume(await this.#api.control<VolumeView>('GET', path));
+    }
+    if (v.latestVersion?.id === first.latestVersion?.id) {
+      throw new SandboxLifecycleError(`version ${version} of volume ${nameOrId} could not be read; the volume is unchanged`, { volume: nameOrId });
+    }
+    return v;
+  }
+
+  /** A named volume's files, without a session. */
+  volumeFiles(nameOrId: string): VolumeFiles {
+    return new VolumeFiles(this.#api, nameOrId);
+  }
+
   /** Grows a named volume while no session writes it; it never shrinks. */
   async resizeVolume(nameOrId: string, sizeGb: number): Promise<GregaleVolume> {
     return volume(await this.#api.control<VolumeView>('PATCH', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`, { json: { size_gb: sizeGb } }));
@@ -738,6 +775,11 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
   // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
   if (options.storageState !== undefined && !options.browser) throw new TypeError('storageState needs browser: true');
   let network = options.network;
+  if (options.networkPolicy) {
+    // A named network policy is for web sessions (ADR-20261230143000 §2).
+    if (network !== undefined && network !== 'web') throw new TypeError("networkPolicy needs network 'web'");
+    network = 'web';
+  }
   if (options.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
     if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
@@ -760,7 +802,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volumes: volumesWire(options.volumes),
     ram_mb: options.ramMb,
     network: network
-      ? { mode: network, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
+      ? { mode: network, policy: options.networkPolicy || undefined, egress_proxy: options.egressProxy || undefined, static_egress: options.staticEgress || undefined }
       : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,

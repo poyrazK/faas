@@ -278,22 +278,20 @@
     group: root
     mode: "0644"
 
-# Release activation restarts gatewayd-internal on every compute release. The
-# edge follows it both ways: PartOf= carries stop and restart to the edge,
-# and Wants= on gatewayd-internal carries start, so the edge always runs the
-# active release's binary.
-- name: gatewayd_public_edge_service — tie the edge to gatewayd-internal
-  notify: restart faas-gatewayd-public-edge
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/faas-gatewayd-public-edge.service.d/10-faas-edge-partof.conf
-    owner: root
-    group: root
-    mode: "0644"
-    content: |
-      # Managed by Ansible (gatewayd_public_edge_service). ADR-1343.
-      [Unit]
-      PartOf=faas-gatewayd-internal.service
+# The edge does not stop with gatewayd-internal (ADR-1343 amendment
+# 2026-12-29). PartOf= used to restart it with every compute release, and the
+# edge owns ports 443 and 80, so clients were refused until both daemons were
+# back: about 1 s, or 16 s when the old edge still had a request to finish.
+# While its own gateway is down the edge sends requests to the other compute
+# nodes; node_join hands it over to each release itself. The removal needs no
+# restart: the reload below drops the tie.
+- name: gatewayd_public_edge_service — untie the edge from gatewayd-internal's restarts
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-public-edge.service.d/10-faas-edge-partof.conf
+    state: absent
 
+# Wants= on gatewayd-internal still carries start, so the edge comes back with
+# it after a drained install or a reboot.
 - name: gatewayd_public_edge_service — start the edge with gatewayd-internal
   notify: restart faas-gatewayd-public-edge
   ansible.builtin.copy:

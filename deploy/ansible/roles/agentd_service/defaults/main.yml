@@ -38,6 +38,10 @@ faas_agentd_partial_outputs: false
 # every node's schedd, vmmd and agent guest run a release that knows the
 # request fields.
 faas_agentd_run_results: false
+# ADR-20261225110748: a succeeded run waits in verifying until its outcome
+# checks have ended. Turn on only after every apid runs a release that runs the
+# checks; before that they are given up and the runs fail.
+faas_agentd_outcome_checks: false
 # ADR-20261225190100: a stopping agentd hands its running runs to the next one
 # instead of losing them. Turn on only after schedd runs a release that knows
 # the frames; before that a stopping agentd waits 10 seconds and loses them.
@@ -51,6 +55,11 @@ faas_agentd_run_restarts: false
 # node's schedd, vmmd and agent guest run a release that saves workspaces, and
 # before the agent_run_workspaces platform flag.
 faas_agentd_run_workspaces: false
+# ADR-20261224211500: keeps the files before each model call of a run whose
+# version asks for it, so a new run can go back there. Needs run_workspaces.
+# Turn on only after every outboundd, schedd, vmmd and agent guest runs a
+# release with run checkpoints, and before the agent_run_checkpoints flag.
+faas_agentd_run_checkpoints: false
 
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""

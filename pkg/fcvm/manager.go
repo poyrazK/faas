@@ -822,6 +822,10 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// traffic is the session's traffic log since it was last collected; nil
+	// without one, or until the owner of an adopted session asks
+	// (ADR-20261228185458 §3).
+	traffic *sandboxTrafficLog
 	// sandboxGrantNames are the names each granted address of a sandbox
 	// session's VM was resolved for, so a live policy change revokes only
 	// addresses no allowed name holds (ADR-20261210094342 §4).
@@ -1007,6 +1011,7 @@ func ClassifyDiskPressure(used, capacity int64) DiskPressure {
 // short-held map lock. Safe for concurrent Wake/Destroy.
 type Manager struct {
 	executionTemplateCaptureActive  atomic.Int32
+	runDisks                        runDiskReservations
 	financialEgressRead             func(string) (uint64, error)
 	computeAuthority                FinancialComputeAuthority
 	computeNode, computeIncarnation string
@@ -1404,6 +1409,11 @@ type Manager struct {
 	// pkg/fcvm/manager_test.go) take this path today and continue to
 	// pass after the change.
 	storage storage.StorageBackend
+	// volumeReads holds the volume versions apps read (app_volume.go); nil
+	// keeps none.
+	volumeReads *VolumeReadCache
+	// jobVolumes holds the volume copies jobs write (job_volume.go).
+	jobVolumes *jobVolumes
 	// ADR-510 snapshot backing identity: file digests memoized per immutable
 	// file version, and the identity each live instance booted with.
 	backingMu       sync.Mutex
@@ -1568,6 +1578,10 @@ type Manager struct {
 	// its maps are guarded by mu. Zero keeps sandboxes on the tenant path.
 	agentEgress agentEgressState
 
+	// sandboxPorts reads sessions' traffic counters
+	// (sandbox_traffic_ports.go); tests replace it.
+	sandboxPorts sandboxPortLists
+
 	// Quiet pause (ADR-1151; quiet_pause.go). quietActivity is nil unless
 	// vmmd.toml enables quiet pause. quietMu guards quietStates and is a
 	// leaf lock: it is never held while m.mu or a quietState lock is taken.
@@ -1677,7 +1691,7 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(discard{}, nil))
 	}
-	return &Manager{
+	m := &Manager{
 		alloc:                             NewAllocator(),
 		run:                               run,
 		vmm:                               vmm,
@@ -1713,6 +1727,10 @@ func NewManager(run Runner, vmm VMM, paths Paths, fcVersion string, log *slog.Lo
 		conntrackCap:                 api.ConntrackCapProbe(),
 		characterizationWait:         api.CharacterizationHostDeadline,
 	}
+	if jailer, ok := vmm.(*JailerVMM); ok {
+		jailer.countRunDisk(m.reservedRunDisk)
+	}
+	return m
 }
 
 // SetHostRenderer attaches the host renderer seam. The vmmd main
@@ -1924,6 +1942,13 @@ func (m *Manager) RequireSecretBinding(required bool) {
 // its selected source key.
 type RuntimeSecretOpener interface {
 	OpenAppSecrets(ctx context.Context, appID string, entries []SealedEnvEntry) (map[string]string, error)
+}
+
+// BuildSecretOpener is a RuntimeSecretOpener that also opens the secrets a
+// running build declares. A build belongs to no app instance, so the opener
+// authorizes the node by the build it runs.
+type BuildSecretOpener interface {
+	OpenBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (map[string]string, error)
 }
 
 // SetRuntimeSecretOpener routes every app-secret open (wake env, sidecar app
@@ -3936,7 +3961,11 @@ func jsonMarshalEnvelope(e secretbox.Envelope) ([]byte, error) {
 // loopback write.
 func (m *Manager) prepareWakeFiles(ctx context.Context, req WakeRequest) (secretsJSON, apiJSON []byte, err error) {
 	var merged secretbox.Envelope
-	if len(req.SealedEnvEntries) > 0 {
+	if len(req.SealedEnvEntries) > 0 && req.ExportDir != "" && m.runtimeOpener != nil {
+		if merged, err = m.openBuildSecrets(ctx, req.BuildID, req.SealedEnvEntries); err != nil {
+			return nil, nil, err
+		}
+	} else if len(req.SealedEnvEntries) > 0 {
 		merged, err = m.openSealedEnvEntries(ctx, req.AppID, req.SealedEnvEntries, req.AccountID)
 		if err != nil {
 			return nil, nil, err
@@ -4073,10 +4102,35 @@ func (m *Manager) openRemote(ctx context.Context, appID string, entries []Sealed
 	if appID == "" {
 		return nil, errors.New("remote secret open needs the app id")
 	}
+	return m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	})
+}
+
+// openBuildSecrets opens a builder VM's build secrets through the remote
+// opener, which authorizes this node by the build it runs.
+func (m *Manager) openBuildSecrets(ctx context.Context, buildID string, entries []SealedEnvEntry) (secretbox.Envelope, error) {
+	remote, ok := m.runtimeOpener.(BuildSecretOpener)
+	if !ok {
+		return nil, errors.New("open build secrets: the remote opener does not open build secrets")
+	}
+	if buildID == "" {
+		return nil, errors.New("open build secrets: remote secret open needs the build id")
+	}
+	values, err := m.openRemoteWith(ctx, entries, func() (map[string]string, error) {
+		return remote.OpenBuildSecrets(ctx, buildID, entries)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open build secrets: %w", err)
+	}
+	return secretbox.Envelope(values), nil
+}
+
+func (m *Manager) openRemoteWith(ctx context.Context, entries []SealedEnvEntry, open func() (map[string]string, error)) (map[string]string, error) {
 	if err := m.checkRuntimeSignatures(ctx, entries); err != nil {
 		return nil, err
 	}
-	values, err := m.runtimeOpener.OpenAppSecrets(ctx, appID, entries)
+	values, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -4280,9 +4334,13 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// ReadVolumes are the volume versions an app reads
+	// (ADR-20261228093500), in the order its first boot attached them: a
+	// snapshot knows them by position.
+	ReadVolumes []ReadVolume `json:",omitempty"`
 	// sandboxNamedVolumes are a sandbox session's named volumes
-	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
-	// cold boots.
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets, or an app's
+	// ReadVolumes once they are on the node (acquireReadVolumes).
 	sandboxNamedVolumes []SandboxNamedVolumeDrive
 	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
 	// cold boots on when the capture cannot restore (ADR-20261209094558
@@ -4291,8 +4349,12 @@ type WakeRequest struct {
 	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it), or an agent run's disk
-	// (WakeAgentRun sets it).
+	// (WakeAgentRun sets it), or a code run's (WakeExecution and
+	// CaptureExecutionTemplate set it).
 	sandboxLayerBytes int64
+	// bootGrownLayer marks a code run, whose guest grows its filesystem only
+	// at boot: a snapshot captured with a smaller drive1 cannot serve it.
+	bootGrownLayer bool
 	// sandboxTrackDirty marks a sandbox session restored from a snapshot,
 	// its own capture or a warm one; its restore tracks dirty pages for
 	// diff captures (ADR-20261122132055, ADR-20261124075005 amendment 6).
@@ -4320,6 +4382,9 @@ type WakeRequest struct {
 	// boots so no name escapes it.
 	sandboxEgressAllow []string
 	sandboxEgressDeny  []string
+	// sandboxTrafficLog starts the session's traffic log with the VM
+	// (ADR-20261228185458 §2).
+	sandboxTrafficLog bool
 	// sandboxEgressProxy is a web session's opened customer proxy URL,
 	// registered with the agent egress gateway's proxy
 	// (ADR-20261202083459 §1).
@@ -4670,6 +4735,9 @@ type ExecutionWakeRequest struct {
 	// StartupCPUBoost gives a Run below one CPU one full CPU while it starts
 	// and shortly after (ADR-171 amendment 14).
 	StartupCPUBoost bool
+	// EphemeralDiskMB is the Run's admitted writable disk (ADR-171 amendment
+	// 15); 0 keeps the runtime layer's own size.
+	EphemeralDiskMB int
 }
 
 // WakeExecution restores or cold-boots one dedicated execution guest,
@@ -4699,6 +4767,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		}
 		network = api.SandboxNetworkWeb
 	}
+	defer m.runDisks.reserve(req.Instance, api.ExecutionDriveBytes(req.EphemeralDiskMB))()
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, AccountID: req.AccountID,
 		sandboxNetwork: network, sandboxEgressAllow: req.EgressAllow,
@@ -4707,6 +4776,7 @@ func (m *Manager) WakeExecution(ctx context.Context, req ExecutionWakeRequest) (
 		MemSizeMiB: req.MemSizeMiB, CPUMillicores: req.CPUMillicores,
 		Snapshot: req.Snapshot, Plan: req.Plan, Runtime: req.Runtime,
 		executionCPUBoost: req.StartupCPUBoost,
+		sandboxLayerBytes: api.ExecutionDriveBytes(req.EphemeralDiskMB), bootGrownLayer: true,
 	})
 	if err != nil {
 		return nil, err
@@ -5016,7 +5086,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	// per-task secrets.env file before Firecracker starts.
 	var secretsEnvJSON []byte
 	if len(req.SealedEnvEntries) > 0 {
-		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
+		secretsEnvJSON, _, err = m.prepareWakeFiles(ctx, WakeRequest{AppID: req.SecretsAppID, SealedEnvEntries: req.SealedEnvEntries, AccountID: req.AccountID})
 		if err != nil {
 			return nil, fmt.Errorf("manager: BootJob %s: prepare sealed env: %w", req.Instance, err)
 		}
@@ -5040,6 +5110,17 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 	}()
 	if err = bootCtx.Err(); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: cancelled before lease: %w", req.Instance, err)
+	}
+	// Before the lease and the network, as an app's are. The copy goes only
+	// after the VM that had it open.
+	defer func() {
+		if err != nil {
+			m.releaseJobVolumes(req)
+		}
+	}()
+	volumes, err := m.acquireJobVolumes(bootCtx, req)
+	if err != nil {
+		return nil, fmt.Errorf("manager: BootJob %s: %w", req.Instance, err)
 	}
 	if !qualificationOnly && m.computeAuthority != nil {
 		r := financial.ComputeRequest{AccountID: req.AccountID, JobRunID: req.RunID, JobTaskIndex: req.TaskIndex,
@@ -5164,6 +5245,7 @@ func (m *Manager) BootJob(ctx context.Context, req JobBootRequest) (_ *Instance,
 		ImageProcess:       req.ImageProcess,
 		ProcessUser:        req.ProcessUser,
 		ProcessWorkdir:     req.ProcessWorkdir,
+		Volumes:            volumes,
 	}
 	if err = m.vmm.BootColdBootForJob(bootCtx, lease, spec); err != nil {
 		return nil, fmt.Errorf("manager: BootJob %s: vmm boot: %w", req.Instance, err)
@@ -5307,11 +5389,14 @@ type JobBootRequest struct {
 	// SealedEnvEntries are selected ciphertext rows. They are opened only by
 	// vmmd and are never copied into job/run records or the guest manifest.
 	SealedEnvEntries []SealedEnvEntry
-	VcpuCount        int
-	MemSizeMiB       int
-	TaskTimeoutSec   int
-	StartHeld        bool
-	LeaseToken       string
+	// SecretsAppID is the app SealedEnvEntries belong to, which a remote
+	// opener authorizes the node for.
+	SecretsAppID   string
+	VcpuCount      int
+	MemSizeMiB     int
+	TaskTimeoutSec int
+	StartHeld      bool
+	LeaseToken     string
 	// Interactive holds the command until one client attaches (ADR-1330).
 	Interactive *JobInteractive
 	// ImageProcess, ProcessUser and ProcessWorkdir select the image's process
@@ -5319,6 +5404,9 @@ type JobBootRequest struct {
 	ImageProcess   bool
 	ProcessUser    string
 	ProcessWorkdir string
+	// Volumes are the job's named volumes, in the order it attaches them
+	// (ADR-20261228093500 §4).
+	Volumes []JobVolume
 }
 
 // Wake prefers snapshot restore with cold-boot fallback. Failed attempts unwind;
@@ -5393,6 +5481,16 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 
 	if req.admission == nil && (len(req.ArtifactSources) != 0 || req.SnapshotRestore != nil) {
 		return nil, runtimeadmission.ErrInvalid
+	}
+	// Before the policy lock, the lease and the network: a download holds
+	// up nothing but this wake.
+	defer func() {
+		if err != nil {
+			m.volumeReads.Release(req.Instance)
+		}
+	}()
+	if err := m.acquireReadVolumes(ctx, &req); err != nil {
+		return nil, err
 	}
 	// Admitted wakes hold the same gate in their wrapper through native
 	// receipt publication. Reacquiring it could deadlock behind a writer.
@@ -6218,6 +6316,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		environmentBranch:      req.environmentBranch,
 		webAllow:               slices.Clone(req.sandboxEgressAllow),
 		webDeny:                slices.Clone(req.sandboxEgressDeny),
+		traffic:                sandboxTrafficFromBoot(req),
 		StaticEgressExcluded:   req.StaticEgressExcluded,
 		PrivateNetworkExcluded: req.privateNetworkExcluded,
 		WakeID:                 wakeID, NodeID: fields.NodeID,
@@ -6593,6 +6692,7 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			SandboxVolume:       req.sandboxVolume,
 			SandboxNamedVolumes: req.sandboxNamedVolumes,
 			SandboxLayerBytes:   req.sandboxLayerBytes,
+			bootGrownLayer:      req.bootGrownLayer && req.sandboxLayerBytes > 0,
 			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {

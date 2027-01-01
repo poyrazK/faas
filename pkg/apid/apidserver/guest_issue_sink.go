@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -33,6 +35,20 @@ func (s *server) issueCaptureReleased(subject platformflags.Subject, plan api.Pl
 func (s *server) defaultIssueCapture(app *state.App, subject platformflags.Subject, plan api.Plan) {
 	if app.Manifest.IssueCapture == "" && s.issueCaptureReleased(subject, plan) {
 		app.Manifest.IssueCapture = api.IssueCaptureAuto
+	}
+}
+
+// issueAutomaticCapture is what an issue list says about capture; nil where
+// it is not released to the account.
+func (s *server) issueAutomaticCapture(app state.App, acct state.Account, items []api.Issue) *api.IssueAutomaticCapture {
+	if !s.issueCaptureReleased(appFlagSubject(acct, app), acct.Plan) {
+		return nil
+	}
+	return &api.IssueAutomaticCapture{
+		Setting: app.Manifest.IssueCapture,
+		Suggested: app.Manifest.IssueCapture == "" && slices.ContainsFunc(items, func(i api.Issue) bool {
+			return i.State == "open" && strings.HasPrefix(i.Title, "HTTP 5")
+		}),
 	}
 }
 

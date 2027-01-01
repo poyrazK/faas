@@ -149,7 +149,7 @@ func registerReleases(s *mcp.Server, m *management) {
 	registerWorkloadRollouts(s, m)
 	register(s, m, "gregale_plan_source_deploy", "Review a connected GitHub source deployment. Resolve a branch once to an exact commit, pin repository/installation identities and target configuration, then apply with gregale_apply_deploy at zero traffic for request mode. For service/worker specify rollout_mode and apply with gregale_apply_workload_rollout; activation follows native handoff/consumer replacement after build. Repository configuration declarations are not imported.", m.planSourceDeploy)
 	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. With managed PostgreSQL read access, postgres_pool_max estimates additional rollout connections. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
-	register(s, m, "gregale_plan_rollback", "Review rollback by app slug to a retained release. Apply needs writes and an unchanged release.", m.planRollback)
+	register(s, m, "gregale_plan_rollback", "Review rollback by app slug. Default target: previously serving release. Apply needs writes and an unchanged release.", m.planRollback)
 	register(s, m, "gregale_wait_deployment", "Poll the same deployment ID. At 0% it's staged. Check handoff for service or worker readiness.", m.waitDeployment)
 	registerPromotionPlans(s, m)
 	if !m.opts.AllowWrites {
@@ -224,8 +224,12 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 		}
 		return m.planEvidenceRollback(ctx, args)
 	}
-	if err := validateSegment(args.TargetDeploymentID, "target_deployment_id"); err != nil {
-		return nil, err
+	// A pinned review names its own target; only a plain rollback may leave
+	// the choice to Gregale.
+	if args.TargetDeploymentID != "" || args.ExpectedAppID != "" {
+		if err := validateSegment(args.TargetDeploymentID, "target_deployment_id"); err != nil {
+			return nil, err
+		}
 	}
 	if args.ExpectedAppID != "" && args.ExpectedCurrentDeploymentID == "" {
 		return nil, invalid("invalid_argument", "include expected_current_deployment_id with the pinned app ID")
@@ -240,18 +244,22 @@ func (m *management) planRollback(ctx context.Context, args planRollbackArgs) (a
 	if args.ExpectedCurrentDeploymentID != "" && !promotionServingMatches(p.ExpectedCurrentID, args.ExpectedCurrentDeploymentID) {
 		return nil, invalid("rollback_current_changed", "a different release is serving; inspect production before reviewing rollback")
 	}
-	d, err := m.client.GetDeployment(ctx, args.TargetDeploymentID)
-	if err != nil {
-		return nil, err
-	}
-	if !promotionServingMatches(d.ID, args.TargetDeploymentID) || d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope ||
-		promotionServingMatches(d.ID, p.ExpectedCurrentID) || (d.Status != "superseded" && (d.Status != "live" || d.TrafficPercent != 0)) {
-		return nil, invalid("invalid_target", "rollback target must be a retained, non-serving release of this app and default scope")
-	}
 	if p.ExpectedCurrentID == "" {
 		return nil, invalid("invalid_target", "checked rollback requires a current serving release")
 	}
-	p.TargetDeploymentID, p.TrafficEffect = d.ID, "Restore the exact retained release after server-side integrity and binding checks; replace the current serving release."
+	target, effect, err := m.rollbackTarget(ctx, p, args)
+	if err != nil {
+		return nil, err
+	}
+	d, err := m.client.GetDeployment(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	if !promotionServingMatches(d.ID, target) || d.AppID != p.AppID || normalizedScope(d.Scope) != p.Scope ||
+		promotionServingMatches(d.ID, p.ExpectedCurrentID) || (d.Status != "superseded" && (d.Status != "live" || d.TrafficPercent != 0)) {
+		return nil, invalid("invalid_target", "rollback target must be a retained, non-serving release of this app and default scope")
+	}
+	p.TargetDeploymentID, p.TrafficEffect = d.ID, effect
 	p.Image = d.ImageDigest
 	saved, err := m.savePlan(p)
 	if err != nil || args.ExpectedAppID == "" {

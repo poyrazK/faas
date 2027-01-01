@@ -21,6 +21,10 @@ gregale sandbox handoff
 3. Claude Code opens in your terminal. Sign in when it asks; your login on this
    computer is not sent.
 
+In a folder inside a repository, the whole repository goes, and Claude opens in
+the same folder there. The command says so before it asks. To send only the
+folder, without Git, add `--git=false`.
+
 To send another conversation, name it with `--conversation ID`. To send the
 task without opening it, add `--no-open`.
 
@@ -81,12 +85,18 @@ for example, stays there.
 
 ### Commits
 
-Commits come back only if the sandbox could fetch your repository. That needs
-all of these:
+The sandbox starts from your last commit, without the older history. It fetches
+what it can from `origin`. If it cannot, because the repository is private or
+has no `origin`, the command sends that commit from your computer. Your Git
+login is not sent, so Claude cannot push or fetch there.
 
-- You handed off the repository's top directory, not a directory inside it.
-- Its `origin` can be fetched without signing in. A private repository cannot.
+Commits come back only if all of these hold:
+
+- The directory is a Git repository, or a folder it tracks files in.
 - You did not use `--git=false`.
+- If the commit was sent from your computer: it is at most 256 MB packed and
+  holds no file that your ignore files keep out of the sandbox. The command
+  says so when it sends only the files.
 
 Otherwise only the files come back, and closing the sandbox deletes the commits
 made there. Commits on other branches in the sandbox stay there too; the command
@@ -112,8 +122,8 @@ read, and your own `CLAUDE.md` and memory. Any of these can contain secrets.
 Send it only if you would put all of it in the sandbox. Closing the sandbox
 deletes it there; a checkpoint you took of the sandbox keeps a copy.
 
-`.git` and files that `.gitignore` or `.gregaleignore` match are not sent as
-files. See [Develop in a sandbox](sandbox-dev.md#what-is-not-synced).
+`.git`, files Git ignores and files that `.gregaleignore` matches are not sent
+as files. See [Develop in a sandbox](sandbox-dev.md#what-is-not-synced).
 
 ## Limits
 

@@ -48,6 +48,9 @@ type AgentPublicPageSettings struct {
 	// AuthApp is a Gregale Auth app of the account that people may sign in
 	// with too. Its redirect URLs must allow the page's public_url.
 	AuthApp string `json:"auth_app,omitempty"`
+	// ShowRatings shows, for every agent that enough charged customers rated,
+	// how many of them were happy.
+	ShowRatings bool `json:"show_ratings,omitempty"`
 }
 
 // PublicAgentPage is the body of GET /v1/customer-agents/public.
@@ -76,6 +79,8 @@ type PublicAgent struct {
 	Chat            bool     `json:"chat"`
 	ChatPricing     string   `json:"chat_pricing"`
 	ChatMessagesMax int      `json:"chat_messages_max,omitempty"`
+	// Rating is absent while the seller shows none or too few customers rated.
+	Rating *PublicAgentRating `json:"rating,omitempty"`
 }
 
 // AgentSignupRequest is the body of POST /v1/customer-agents/signup. Seller

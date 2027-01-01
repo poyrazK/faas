@@ -72,6 +72,14 @@ class RequestAnalyticsResponse:
     """Optional enrichment sections unavailable within their query budgets; traffic totals remain available."""
     status: str | Unset = UNSET
     """The `status` filter of the request (a code or a class); absent when every status is counted."""
+    country: str | Unset = UNSET
+    """The `country` filter of the request; absent without one."""
+    consumer_id: str | Unset = UNSET
+    """The `consumer_id` filter of the request; absent without one."""
+    unlisted_requests: int | Unset = UNSET
+    """With a country or consumer filter: requests of the window whose country or consumer was not kept, because
+    each minute keeps its 50 busiest values. The filtered counts can be short by up to this many. Absent when it is
+    zero."""
     previous: RequestAnalyticsPreviousPeriod | Unset = UNSET
     """Totals of the window of the same length just before the analytics window (compare=previous). Past the minute
     tier's horizon its edges widen to whole hours, so it can be up to an hour longer."""
@@ -150,6 +158,12 @@ class RequestAnalyticsResponse:
 
         status = self.status
 
+        country = self.country
+
+        consumer_id = self.consumer_id
+
+        unlisted_requests = self.unlisted_requests
+
         previous: dict[str, Any] | Unset = UNSET
         if not isinstance(self.previous, Unset):
             previous = self.previous.to_dict()
@@ -206,6 +220,12 @@ class RequestAnalyticsResponse:
             field_dict["omitted"] = omitted
         if status is not UNSET:
             field_dict["status"] = status
+        if country is not UNSET:
+            field_dict["country"] = country
+        if consumer_id is not UNSET:
+            field_dict["consumer_id"] = consumer_id
+        if unlisted_requests is not UNSET:
+            field_dict["unlisted_requests"] = unlisted_requests
         if previous is not UNSET:
             field_dict["previous"] = previous
         if compute_cost is not UNSET:
@@ -286,6 +306,12 @@ class RequestAnalyticsResponse:
 
         status = d.pop("status", UNSET)
 
+        country = d.pop("country", UNSET)
+
+        consumer_id = d.pop("consumer_id", UNSET)
+
+        unlisted_requests = d.pop("unlisted_requests", UNSET)
+
         _previous = d.pop("previous", UNSET)
         previous: RequestAnalyticsPreviousPeriod | Unset
         if isinstance(_previous, Unset):
@@ -349,6 +375,9 @@ class RequestAnalyticsResponse:
             as_of=as_of,
             omitted=omitted,
             status=status,
+            country=country,
+            consumer_id=consumer_id,
+            unlisted_requests=unlisted_requests,
             previous=previous,
             compute_cost=compute_cost,
             deployment_costs=deployment_costs,

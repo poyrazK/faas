@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
 
 // Hosted computer-use runs on a sandbox desktop (ADR-20261215080439): a
@@ -76,12 +78,18 @@ type SandboxDesktopRunRequest struct {
 	// SandboxDesktopRunFilesFolder or SandboxDesktopRunFilesDownloads, empty
 	// when it keeps none. apid sets it.
 	FilesMode string `json:"-"`
+	// InputFiles are the names in /workspace a one-call run's model is told
+	// of (amendment 9): nil when its desktop starts with no files, and empty
+	// when they were not named. apid sets it.
+	InputFiles []string `json:"-"`
 }
 
 // SandboxDesktopRunUsage is a run's model usage (§7); its cost is on the
 // integration's usage under the sandbox_desktop_run caller.
 type SandboxDesktopRunUsage struct {
-	Calls           int   `json:"calls"`
+	Calls int `json:"calls"`
+	// InputTokens is the input not read from the provider's cache,
+	// including what was written to it.
 	InputTokens     int64 `json:"input_tokens"`
 	OutputTokens    int64 `json:"output_tokens"`
 	CacheReadTokens int64 `json:"cache_read_tokens"`
@@ -223,6 +231,12 @@ type SandboxDesktopOneCallRunRequest struct {
 	Record         bool                      `json:"record,omitempty"`
 	LifetimeS      int                       `json:"lifetime_s,omitempty"`
 	Labels         map[string]string         `json:"labels,omitempty"`
+	// SnapshotID is a workspace snapshot the desktop starts with in
+	// /workspace, such as an uploaded archive of the files the goal is about.
+	// Files names those of its files or folders the model is told of
+	// (amendment 9).
+	SnapshotID string   `json:"snapshot_id,omitempty"`
+	Files      []string `json:"files,omitempty"`
 	// Credentials are typed ones only (use type): the run signs in with
 	// them by name and never reads their values.
 	Credentials []SandboxCredential `json:"credentials,omitempty"`
@@ -241,6 +255,9 @@ func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string
 	if problem := ValidateSandboxDesktopRunRequest(&r.SandboxDesktopRunRequest); problem != "" {
 		return problem
 	}
+	if problem := validateSandboxDesktopRunInputFiles(r); problem != "" {
+		return problem
+	}
 	if r.Network == nil {
 		r.Network = &SandboxNetwork{}
 	}
@@ -253,6 +270,35 @@ func ValidateSandboxDesktopOneCallRun(r *SandboxDesktopOneCallRunRequest) string
 		}
 	}
 	return ""
+}
+
+// validateSandboxDesktopRunInputFiles says why r's files are not ones a run's
+// desktop starts with, or "".
+func validateSandboxDesktopRunInputFiles(r *SandboxDesktopOneCallRunRequest) string {
+	switch {
+	case r.SnapshotID == "" && len(r.Files) > 0:
+		return "files names what snapshot_id has: upload the files and give their snapshot_id"
+	case r.SnapshotID != "" && uuid.Validate(r.SnapshotID) != nil:
+		return "snapshot_id must be a sandbox snapshot ID"
+	case len(r.Files) > SandboxDesktopRunInputFilesMax:
+		return "files names at most " + strconv.Itoa(SandboxDesktopRunInputFilesMax) + " files; name their folder"
+	}
+	for _, name := range r.Files {
+		if !ValidSandboxDesktopRunFileName(name) {
+			return "files must be paths in /workspace, such as orders.csv or invoices"
+		}
+		if name == SandboxDesktopRunFilesDir || strings.HasPrefix(name, SandboxDesktopRunFilesDir+"/") {
+			return "/workspace/" + SandboxDesktopRunFilesDir + " is where the run leaves its own files; give the file another folder"
+		}
+	}
+	return ""
+}
+
+// ErrSandboxDesktopRunFilesUnavailable refuses a run's input files while run
+// files are switched off on this installation (amendment 9).
+func ErrSandboxDesktopRunFilesUnavailable() *Problem {
+	return NewProblem(http.StatusServiceUnavailable, CodeSandboxDesktopRunUnavailable, "Run files are not available",
+		"files for desktop runs are not switched on for this installation yet; leave out snapshot_id and files").WithDocs(SandboxDesktopRunsDocsURL)
 }
 
 // ErrSandboxDesktopRunUnavailable refuses runs while they are switched off

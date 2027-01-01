@@ -18,7 +18,14 @@ internal RPCs to and from that daemon fail.
 real leaf `NotAfter` for each host and daemon. The metrics freshness series
 proves the collector read the complete role-specific leaf set. Renewal success,
 failure, and partial-state series come from
-`/var/lib/faas/pki-renewal/status.json`.
+`/var/lib/faas/pki-renewal/status.json`. The success time is written by the
+last play, after every leaf was checked. If it is stale while
+`last_failure_unix` is 0, the run stopped at a feature leaf (agentd, signd,
+secretd, the outbound relay, platform logs, live queries): read the failed
+task in the GitHub run.
+
+The run uses main's playbook on hosts that run a release, so it changes
+certificates only. Units and drop-ins change with a release.
 
 Check the affected host and the scheduled GitHub run:
 

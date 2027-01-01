@@ -158,8 +158,8 @@ func TestRunFilesCollectLimits(t *testing.T) {
 
 func TestRunFilesPrepare(t *testing.T) {
 	for op, want := range map[string][]string{
-		api.SandboxDesktopRunFilesPrepare:          {sandboxproto.OpFileMkdir},
-		api.SandboxDesktopRunFilesPrepareDownloads: {sandboxproto.OpFileMkdir, sandboxproto.OpExec},
+		api.SandboxDesktopRunFilesPrepare:          {sandboxproto.OpFileRemove, sandboxproto.OpFileMkdir},
+		api.SandboxDesktopRunFilesPrepareDownloads: {sandboxproto.OpFileRemove, sandboxproto.OpFileMkdir, sandboxproto.OpExec},
 	} {
 		var ops []string
 		s, _ := runFilesServer(t, func(_ context.Context, r sandboxproto.Request, _ *sandboxproto.Call) (any, error) {
@@ -169,6 +169,12 @@ func TestRunFilesPrepare(t *testing.T) {
 					return nil, errors.New("ran something else")
 				}
 				return sandboxproto.ExecResult{}, nil
+			}
+			if r.Op == sandboxproto.OpFileRemove && r.Path == api.SandboxDesktopRunFilesDir && r.Recursive {
+				if op == api.SandboxDesktopRunFilesPrepare { // A workspace without the folder.
+					return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no such folder"}
+				}
+				return struct{}{}, nil
 			}
 			if r.Path != api.SandboxDesktopRunFilesDir || !r.Parents {
 				return nil, errors.New("made " + r.Path)

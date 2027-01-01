@@ -46,6 +46,7 @@ type Store interface {
 	Requeue(ctx context.Context, runID, token string) error
 	DropIssueSource(ctx context.Context, runID, token string) (inputs json.RawMessage, ok bool, err error)
 	FinishRun(ctx context.Context, accountID, runID, token string, f agentstore.Finish) error
+	SettleVerifyingRuns(ctx context.Context, limit int, deliveriesOff bool) ([]agentstore.VerifiedRun, error)
 	ExpireLeases(ctx context.Context, maxAttempts int) (agentstore.Expired, error)
 	RestartRun(ctx context.Context, runID, token, reason string, maxAttempts int) (bool, error)
 	CancelSuspendedTenantRuns(ctx context.Context) (int64, error)
@@ -91,6 +92,10 @@ type Config struct {
 	// RunHandover hands the running runs of a replica that stops to the next
 	// one (ADR-20261225190100). It stays off until schedd knows the frames.
 	RunHandover bool
+	// OutcomeChecks holds a succeeded run in verifying until its version's
+	// outcome checks have ended (ADR-20261225110748). It stays off until every
+	// apid runs the checks and knows the state.
+	OutcomeChecks bool
 	// Memory tells runs of versions with memory what earlier runs learned
 	// (ADR-20261224201500).
 	Memory bool
@@ -249,6 +254,7 @@ func (a *Agentd) WithMetrics(m *Metrics) *Agentd {
 func (a *Agentd) Run(ctx context.Context) error {
 	go a.sweep(ctx)
 	go a.prune(ctx)
+	go a.settleVerified(ctx)
 	go a.advanceFanouts(ctx)
 	go a.watchCancels(ctx)
 	if a.deliverer != nil {
@@ -495,6 +501,17 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 	if len(claim.ConversationFiles) > 0 {
 		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
 			claim.ConversationFiles, sent, err = a.readConversationFiles(ctx, claim)
+			return err
+		}); err != nil {
+			a.checkoutFailed(ctx, claim, err)
+			return
+		}
+	}
+	if claim.Checkout != nil && claim.Source != nil {
+		// The input drive holds the checkout, so the files travel in the
+		// run's start frame.
+		if err := a.whileLeased(ctx, claim, func(ctx context.Context) (err error) {
+			sent, err = a.checkouts.sourceFiles(ctx, claim)
 			return err
 		}); err != nil {
 			a.checkoutFailed(ctx, claim, err)
@@ -1003,7 +1020,7 @@ func (a *Agentd) requeue(ctx context.Context, claim agentstore.Claim, cause erro
 
 // finish moves the run to its terminal state and reports whether it did.
 func (a *Agentd) finish(ctx context.Context, claim agentstore.Claim, f agentstore.Finish) bool {
-	f.DeliveriesOff = a.deliverer == nil
+	f.DeliveriesOff, f.OutcomeChecks = a.deliverer == nil, a.cfg.OutcomeChecks
 	if err := a.store.FinishRun(ctx, claim.AccountID, claim.RunID, claim.LeaseToken, f); err != nil {
 		a.log.Warn("agentd: finish", "run_id", claim.RunID, "state", f.State, "err", err)
 		return false

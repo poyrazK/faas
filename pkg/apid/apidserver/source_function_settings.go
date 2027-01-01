@@ -84,6 +84,11 @@ func (s *server) applySourceFunctionSettings(ctx context.Context, acct state.Acc
 		}
 		app = updated
 	}
+	if push.Scope == state.DefaultEnvScope {
+		if prob := s.applySourceVolumes(ctx, acct, app, spec.Volumes, nil); prob != nil {
+			return app, prob
+		}
+	}
 	if prob := s.applySourceFunctionEnv(ctx, acct, app, spec, limits, push); prob != nil {
 		return app, prob
 	}
@@ -96,6 +101,15 @@ func (s *server) heldFunctionSettingsProblem(ctx context.Context, app state.App,
 	var what []string
 	if changed && push.Scope == state.DefaultEnvScope {
 		what = append(what, "function settings")
+	}
+	if push.Scope == state.DefaultEnvScope && spec.Volumes != nil {
+		differs, prob := s.sourceVolumesDiffer(ctx, app, spec.Volumes)
+		if prob != nil {
+			return prob
+		}
+		if differs {
+			what = append(what, "volumes")
+		}
 	}
 	if len(spec.Env) > 0 || spec.PruneEnv {
 		set, remove, prob := s.sourceFunctionEnvChanges(ctx, app, spec, limits, push.Scope)
@@ -122,7 +136,7 @@ func (s *server) applySourceFunctionAppSettings(ctx context.Context, acct state.
 	fields := []string{}
 	if req.RAMMB != nil {
 		if prob := api.ValidateAppConfig(limits, *req.RAMMB, app.MaxConcurrency); prob != nil {
-			return app, prob
+			return app, acct.NamePlanOwner(prob)
 		}
 		params.RAMMB = req.RAMMB
 		fields = append(fields, "ram_mb")

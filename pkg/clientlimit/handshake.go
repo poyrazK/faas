@@ -27,6 +27,13 @@ type HandshakeGate struct {
 	errs      chan error
 	done      chan struct{}
 	closeOnce sync.Once
+	// stopping ends the accept loop without an error (Drain); work counts the
+	// loop and the handshakes it started; taken is received by an Accept call
+	// that is waiting for a connection.
+	stopping chan struct{}
+	stopOnce sync.Once
+	work     sync.WaitGroup
+	taken    chan struct{}
 	// ctx and startOnce start the accept loop on the first Accept, so every
 	// With* option set before it happens-before the loop reads it.
 	ctx       context.Context
@@ -171,23 +178,31 @@ func (g *HandshakeGate) WithSettle(settle func(*tls.Conn) bool) *HandshakeGate {
 // handshake that fails.
 func NewHandshakeGate(ctx context.Context, inner net.Listener, max int, timeout time.Duration, refused func(reason string), failed func(remote net.Addr, err error)) *HandshakeGate {
 	g := &HandshakeGate{
-		inner:   inner,
-		slots:   make(chan struct{}, max),
-		timeout: timeout,
-		refused: refused,
-		failed:  failed,
-		ready:   make(chan net.Conn),
-		errs:    make(chan error),
-		done:    make(chan struct{}),
-		ctx:     ctx,
+		inner:    inner,
+		slots:    make(chan struct{}, max),
+		timeout:  timeout,
+		refused:  refused,
+		failed:   failed,
+		ready:    make(chan net.Conn),
+		errs:     make(chan error),
+		done:     make(chan struct{}),
+		stopping: make(chan struct{}),
+		taken:    make(chan struct{}),
+		ctx:      ctx,
 	}
 	return g
 }
 
 func (g *HandshakeGate) acceptLoop(ctx context.Context) {
+	defer g.work.Done()
 	for {
 		c, err := g.inner.Accept()
 		if err != nil {
+			select {
+			case <-g.stopping:
+				return
+			default:
+			}
 			select {
 			case g.errs <- err:
 			case <-g.done:
@@ -217,7 +232,7 @@ func (g *HandshakeGate) acceptLoop(ctx context.Context) {
 		}
 		select {
 		case g.slots <- struct{}{}:
-			go g.handshake(ctx, tc, key)
+			g.work.Go(func() { g.handshake(ctx, tc, key) })
 		default:
 			g.unclaim(key)
 			g.refused(ReasonHandshakes)
@@ -261,18 +276,69 @@ func (g *HandshakeGate) deliver(c net.Conn) {
 
 // Accept returns the next connection whose handshake completed.
 func (g *HandshakeGate) Accept() (net.Conn, error) {
-	g.startOnce.Do(func() { go g.acceptLoop(g.ctx) })
-	select {
-	case c := <-g.ready:
-		return c, nil
-	case err := <-g.errs:
-		return nil, err
-	case <-g.done:
-		return nil, net.ErrClosed
+	g.startOnce.Do(func() {
+		g.work.Add(1)
+		go g.acceptLoop(g.ctx)
+	})
+	for {
+		select {
+		case c := <-g.ready:
+			return c, nil
+		case err := <-g.errs:
+			return nil, err
+		case <-g.taken:
+		case <-g.done:
+			return nil, net.ErrClosed
+		}
 	}
 }
 
+// drainSlack is what Drain allows Accept's caller, past the handshakes' time
+// limit, to take over the last connections; a caller that no longer accepts
+// would otherwise hold it until its context ends.
+const drainSlack = time.Second
+
+// Drain stops accepting and waits until every handshake in progress has
+// ended and Accept's caller has taken over the connections that completed. A
+// hand-off's old generation (ADR-1736) calls it before Close, which would
+// cut those clients off while they connect. Handshakes end with the gate's
+// context, so a daemon that is stopping does not wait here, and no wait
+// outlasts one handshake's time limit by more than drainSlack.
+func (g *HandshakeGate) Drain(ctx context.Context) error {
+	g.stopOnce.Do(func() { close(g.stopping) })
+	err := g.inner.Close()
+	serving := true
+	g.startOnce.Do(func() { serving = false }) // never accepted from
+	if !serving {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, g.timeout+drainSlack)
+	defer cancel()
+	idle := make(chan struct{})
+	go func() {
+		g.work.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+	case <-g.done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// The caller accepts one connection after another, so it has taken over
+	// the last one when it waits for the next.
+	select {
+	case g.taken <- struct{}{}:
+	case <-g.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return err
+}
+
 // Close stops accepting; handshakes in progress close their connections.
+// Drain first to let them finish.
 func (g *HandshakeGate) Close() error {
 	g.closeOnce.Do(func() { close(g.done) })
 	return g.inner.Close()

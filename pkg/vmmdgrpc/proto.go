@@ -119,10 +119,12 @@ func jobBootRequestFromProto(req *vmmdpb.JobColdBootRequest) (fcvm.JobBootReques
 		Command:          append([]string(nil), req.GetCommand()...),
 		Env:              cloneStringMap(req.GetEnv()),
 		SealedEnvEntries: sealedFromProto(req.GetSealedEnv()),
+		SecretsAppID:     req.GetSecretsAppId(),
 		VcpuCount:        int(req.GetVcpuCount()),
 		MemSizeMiB:       int(req.GetMemSizeMib()),
 		TaskTimeoutSec:   int(req.GetTaskTimeoutSec()),
 		LeaseToken:       req.GetLeaseToken(),
+		Volumes:          jobVolumesFromProto(req.GetVolumes()),
 	}, nil
 }
 
@@ -209,6 +211,10 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
 			api.CodeValidation, "Invalid execution restore request", "vcpu_count, mem_size_mib, and cpu_millicores must be positive")
 	}
+	if disk := int(req.GetEphemeralDiskMb()); disk != 0 && !api.ValidExecutionEphemeralDiskMB(disk) {
+		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
+			api.CodeValidation, "Invalid execution restore request", "ephemeral_disk_mb is not a supported size")
+	}
 	integrationIDs, err := api.NormalizeExecutionIntegrationIDs(req.GetOutboundIntegrationIds())
 	if err != nil {
 		return fcvm.ExecutionWakeRequest{}, api.NewProblem(int(codes.InvalidArgument),
@@ -251,6 +257,7 @@ func executionWakeRequestFromProto(req *vmmdpb.RestoreExecutionRequest) (fcvm.Ex
 		CPUMillicores: int(req.GetCpuMillicores()),
 		LeaseToken:    leaseToken, OutboundIntegrationIDs: integrationIDs,
 		EgressAllow: egressAllow, StartupCPUBoost: req.GetStartupCpuBoost(),
+		EphemeralDiskMB: int(req.GetEphemeralDiskMb()),
 	}, nil
 }
 
@@ -355,6 +362,9 @@ func executionFailureForWire(result executionproto.Result) (string, string) {
 		}
 		if result.FailureCode == "output_limit" {
 			return "output_limit", "execution output exceeded its byte limit"
+		}
+		if result.FailureCode == executionproto.FailureDiskFull {
+			return executionproto.FailureDiskFull, executionproto.DiskFullMessage
 		}
 		return "guest_error", "execution failed inside the isolated guest"
 	}
@@ -465,6 +475,7 @@ func toWakeRequest(ctx context.Context, req *vmmdpb.CreateFromSnapshotRequest) (
 		// probe modes target <HostIP>:8080.
 		HealthcheckPath:          app.GetHealthcheckPath(),
 		ProbeHost:                app.GetProbeHost(),
+		ReadVolumes:              readVolumesFromProto(app.GetVolumes()),
 		HealthcheckGRPC:          app.GetHealthcheckGrpc(),
 		HealthcheckGRPCService:   app.GetHealthcheckGrpcService(),
 		ImageHealthcheckRequired: app.GetImageHealthcheckRequired(),
@@ -660,6 +671,7 @@ func toColdBootRequest(ctx context.Context, req *vmmdpb.CreateColdBootRequest) (
 		// semantics on the freshly-deployed app.
 		HealthcheckPath:          app.GetHealthcheckPath(),
 		ProbeHost:                app.GetProbeHost(),
+		ReadVolumes:              readVolumesFromProto(app.GetVolumes()),
 		HealthcheckGRPC:          app.GetHealthcheckGrpc(),
 		HealthcheckGRPCService:   app.GetHealthcheckGrpcService(),
 		ImageHealthcheckRequired: app.GetImageHealthcheckRequired(),

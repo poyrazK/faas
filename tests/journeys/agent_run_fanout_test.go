@@ -39,6 +39,7 @@ type agentFanoutJourney struct {
 
 // agentFanoutRun is what the journey reads of a run that fans out.
 type agentFanoutRun struct {
+	ID      string `json:"id"`
 	State   string `json:"state"`
 	Outcome struct {
 		Code string `json:"code"`
@@ -169,6 +170,33 @@ func (j *agentFanoutJourney) testCommand(t *testing.T) {
 		if c.Verdict != "passed" || c.TestRunID == "" {
 			t.Errorf("try %+v; want it passed by a test", c)
 		}
+	}
+	j.chooseTheOther(t, run)
+}
+
+// chooseTheOther makes the try that lost the winner, and takes that back.
+func (j *agentFanoutJourney) chooseTheOther(t *testing.T, run agentFanoutRun) {
+	t.Helper()
+	first, other := run.Fanout.Winner, run.Fanout.Candidates[0].RunID
+	if other == first {
+		other = run.Fanout.Candidates[1].RunID
+	}
+	choose := func(try string) (got agentFanoutRun) {
+		t.Helper()
+		r := j.tg.apiCall(http.MethodPost, "/v1/agent-runs/"+run.ID+"/winner", map[string]any{"run_id": try}, j.key)
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &got) != nil {
+			t.Fatalf("choose try %s: %s", try, r)
+		}
+		return got
+	}
+	if got := choose(other); got.Fanout.Winner != other || got.Fanout.PickedBy != "person" || got.State != run.State {
+		t.Errorf("chosen %+v; want winner %s picked by a person", got, other)
+	}
+	if got, want := j.tryResult(t, run.ID), j.tryResult(t, other); got != want {
+		t.Errorf("the run's result is %+v; want the chosen try's %+v", got, want)
+	}
+	if got := choose(first); got.Fanout.Winner != first || got.Fanout.PickedBy != "cheapest" {
+		t.Errorf("taken back %+v; want winner %s", got, first)
 	}
 }
 

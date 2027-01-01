@@ -354,6 +354,7 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
+	job.Progress.TimedOut = out.TimedOut
 	outcome := jobCommandOutcome(job)
 	now := h.now()
 	if started := job.Progress.AttemptStartedAt; started != nil {
@@ -372,7 +373,7 @@ func (h *Handler) afterJobCommand(ctx context.Context, job *agentstore.SandboxJo
 		// Save the completed step and release the lease before another
 		// dispatch. Only the guest cursors and command receipt start over.
 		job.Progress.Handle = ""
-		job.Progress.ExitCode, job.Progress.ExitCodeObserved, job.Progress.Signal = nil, false, 0
+		job.Progress.ExitCode, job.Progress.ExitCodeObserved, job.Progress.Signal, job.Progress.TimedOut = nil, false, 0, false
 		job.Progress.Logs.StdoutOffset, job.Progress.Logs.StderrOffset = 0, 0
 		job.State = api.SandboxJobReady
 		return

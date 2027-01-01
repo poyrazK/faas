@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -51,13 +52,15 @@ type rollout struct {
 	s      *agents.Store
 	live   string
 	lastID string
+	// checks are the outcome checks every version declares.
+	checks []api.AgentOutcomeCheck
 }
 
 // release puts a version of the agent live; settings are its rollout.
 func (r *rollout) release(prompt string, settings *api.AgentRolloutSettings) int {
 	r.t.Helper()
 	d := declared(prompt)
-	d[0].Spec.Rollout = settings
+	d[0].Spec.Rollout, d[0].Spec.OutcomeChecks = settings, r.checks
 	pins, err := r.s.ResolveDeployment(context.Background(), agents.DeployTarget{AccountID: account, AppID: shopApp, Scope: "default"}, d, 10)
 	if err != nil {
 		r.t.Fatal(err)
@@ -516,5 +519,119 @@ func TestRolloutOfConversations(t *testing.T) {
 	got, err := r.s.Rollout(ctx, account, "triage")
 	if err != nil || got.New.Finished != 1 {
 		t.Fatalf("compared %d runs of version 2, want the first turn only; %v", got.New.Finished, err)
+	}
+}
+
+// adr: 20261222121500 amendment 8 — the average of a criterion sends a version
+// back only when it fell by more than the limit on enough runs of both sides.
+func TestJudgeRolloutScores(t *testing.T) {
+	score := func(runs int, average float64) []api.AgentRolloutScore {
+		return []api.AgentRolloutScore{{Name: "accuracy", Runs: runs, Average: average}, {Name: "tone", Runs: 20, Average: 0.5}}
+	}
+	for name, tc := range map[string]struct {
+		old, new []api.AgentRolloutScore
+		drop     int
+		state    string
+	}{
+		"fell too far":            {score(5, 0.8), score(5, 0.69), 10, "reverted"},
+		"fell by the limit":       {score(5, 0.8), score(5, 0.7), 10, "completed"},
+		"rose":                    {score(5, 0.5), score(5, 0.9), 10, "completed"},
+		"few new graded runs":     {score(5, 0.8), score(4, 0.1), 10, "completed"},
+		"few old graded runs":     {score(4, 0.8), score(5, 0.1), 10, "completed"},
+		"scores are not compared": {score(5, 0.8), score(5, 0.1), 0, "completed"},
+		"no scores":               {nil, nil, 10, "completed"},
+	} {
+		r := api.AgentRollout{Settings: api.AgentRolloutSettings{Share: 20, Runs: 10, MaxScoreDrop: tc.drop},
+			Old: api.AgentRolloutSide{Finished: 10, Scores: tc.old}, New: api.AgentRolloutSide{Finished: 10, Scores: tc.new}}
+		state, reason := agents.JudgeRollout(r)
+		if state != tc.state || (reason == api.AgentRolloutReasonScore) != (state == "reverted") {
+			t.Errorf("%s: %s %q", name, state, reason)
+		}
+	}
+}
+
+// Every run of both versions is queued for the new version's scoring while it
+// rolls out, and the last grades decide before it takes all runs.
+func TestRolloutScores(t *testing.T) {
+	r := newRollout(t)
+	ctx := context.Background()
+	r.release("two", &api.AgentRolloutSettings{Share: 50, Runs: 5, MaxScoreDrop: 10})
+	if _, err := r.pool.Exec(ctx, `UPDATE agent_versions SET scoring='{"sample":0}' WHERE version=2`); err != nil {
+		t.Fatal(err)
+	}
+	r.runs(10, 2)
+	fixed := admit(t, r.s, agents.Admission{Version: 1})
+	// End them as the store does, so that they are queued.
+	rows, err := r.pool.Query(ctx, `SELECT id::text FROM agent_runs WHERE finished_at IS NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, err := r.pool.Exec(ctx, `UPDATE agent_runs SET state='running', started_at=now(), running_at=now(), lease_token='00000000-0000-4000-8000-000000000001', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.s.FinishRun(ctx, account, id, "00000000-0000-4000-8000-000000000001", agents.Finish{State: agents.StateSucceeded}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var queued, byNew int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE rubric_version=2 AND run_id<>$1) FROM agent_run_gradings`, fixed.ID).Scan(&queued, &byNew); err != nil || queued != 10 || byNew != 10 {
+		t.Fatalf("%d runs queued, %d for the new rubric: %v", queued, byNew, err)
+	}
+	if decided := r.judge(); len(decided) != 0 {
+		t.Fatalf("decided before the grades: %+v", decided)
+	}
+	if _, err := r.pool.Exec(ctx, `INSERT INTO agent_run_scores (run_id,account_id,name,source,value)
+		SELECT id,account_id,'accuracy','auto',CASE WHEN agent_version=2 THEN 0.6 ELSE 0.8 END FROM agent_runs WHERE id IN (SELECT run_id FROM agent_run_gradings)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE agent_run_gradings SET state='done', finished_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	decided := r.judge()
+	if len(decided) != 1 || decided[0].State != api.AgentRolloutReverted || decided[0].Reason != api.AgentRolloutReasonScore || len(decided[0].Old.Scores) != 1 || decided[0].Old.Scores[0].Runs != 5 {
+		t.Fatalf("decided %+v", decided)
+	}
+	notices, err := r.s.ClaimRolloutNotices(ctx, 5, time.Minute)
+	if err != nil || len(notices) != 1 || notices[0].Settings.MaxScoreDrop != 10 || len(notices[0].New.Scores) != 1 {
+		t.Fatalf("notices %+v %v", notices, err)
+	}
+}
+
+// Runs that end while the last grades are due do not hold the rollout up, and
+// neither does a grade that never comes.
+func TestRolloutWaitsOnlyForTheGradesItNeeds(t *testing.T) {
+	for name, settled := range map[string]string{"graded": `UPDATE agent_run_gradings SET state='done', finished_at=now()`,
+		"never graded": `UPDATE agent_rollouts SET settling_since=settling_since-interval '2 hours'`} {
+		t.Run(name, func(t *testing.T) {
+			r := newRollout(t)
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := r.pool.Exec(context.Background(), sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const queue = `INSERT INTO agent_run_gradings (run_id,account_id,agent_id,rubric_version) SELECT id,account_id,agent_id,2 FROM agent_runs ON CONFLICT DO NOTHING`
+			r.release("two", &api.AgentRolloutSettings{Share: 50, Runs: 5, MaxScoreDrop: 10})
+			r.runs(10, 2)
+			r.finish(1, agents.StateSucceeded, "", 0)
+			r.finish(2, agents.StateSucceeded, "", 0)
+			exec(queue)
+			if decided := r.judge(); len(decided) != 0 {
+				t.Fatalf("decided before the grades: %+v", decided)
+			}
+			exec(settled)
+			r.runs(4, 2)
+			r.finish(1, agents.StateSucceeded, "", 0)
+			r.finish(2, agents.StateSucceeded, "", 0)
+			exec(queue)
+			if decided := r.judge(); len(decided) != 1 || decided[0].State != api.AgentRolloutCompleted {
+				t.Fatalf("later runs hold the rollout up: %+v", decided)
+			}
+		})
 	}
 }

@@ -185,7 +185,7 @@ func (s *server) upsertDevSession(w http.ResponseWriter, r *http.Request, acct s
 			if quotaErr.Kind == state.QuotaErrorKindDeveloperApps {
 				api.WriteProblem(w, api.ErrPlanLimitDeveloperApps(limits, quotaErr.Observed))
 			} else {
-				api.WriteProblem(w, api.ErrPlanLimitApps(limits, quotaErr.Observed))
+				api.WriteProblem(w, acct.NamePlanOwner(api.ErrPlanLimitApps(limits, quotaErr.Observed)))
 			}
 		case errors.Is(err, state.ErrConflict):
 			revived, prob, ok := s.reviveDevSession(r, acct, slug, project, app, limits, watch)

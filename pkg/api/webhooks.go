@@ -137,7 +137,7 @@ var AllowedAppWebhookEvents = []string{
 	ReleaseEventRoutingRetryHandlerFinishedWebhook,
 	ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook,
 	ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
-	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
+	"rollout.completed", "rollout.aborted", ReleaseNotesReadyWebhookEvent, RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
 	PostgresBackupFirstRunWebhookEvent,
 	PostgresBackupFirstRunOverdueWebhookEvent,
@@ -173,7 +173,7 @@ var AllowedAppWebhookEvents = []string{
 // wildcard. Their filter is a non-empty subset of these account release and
 // environment events.
 var AllowedAccountReleaseWebhookEvents = []string{
-	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted",
+	"deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", ReleaseNotesReadyWebhookEvent,
 	"environment.gitops.changed",
 	AgentApprovalRequestedWebhookEvent, AgentApprovalApprovedWebhookEvent, AgentApprovalDeniedWebhookEvent,
 	AgentConnectionPausedWebhookEvent,
@@ -243,6 +243,15 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // calls a tool that the account's own code runs (ADR-20261227160000 §2).
 const AgentRunToolCallRequestedWebhookEvent = "agent_run.tool_call_requested"
 
+// Conversation events (ADR-20261224213000 amendment 7) reach account
+// receivers when a user's message ends. Each message ends in one of them: the
+// agent answered or asked a question, or no answer comes because its turn
+// failed, was stopped or never started.
+const (
+	AgentConversationRepliedWebhookEvent       = "agent_conversation.replied"
+	AgentConversationMessageFailedWebhookEvent = "agent_conversation.message_failed"
+)
+
 // Tenant connection events (ADR-20261027090017 amendment 1): a customer
 // connected an account, or has to connect it again.
 const (
@@ -253,8 +262,9 @@ const (
 // AllowedAccountAgentWebhookEvents are the account events hosted agents add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent,
 	AgentRunToolCallRequestedWebhookEvent,
+	AgentConversationRepliedWebhookEvent, AgentConversationMessageFailedWebhookEvent,
 	TenantConnectionConnectedWebhookEvent, TenantConnectionReconnectRequiredWebhookEvent,
-	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent}
+	AgentSchedulePausedWebhookEvent, AgentCustomerLimitWebhookEvent, AgentChargeDisputedWebhookEvent}
 
 // AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The

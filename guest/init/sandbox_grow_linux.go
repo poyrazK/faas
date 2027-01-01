@@ -86,7 +86,7 @@ func growSandboxLayer(ctx context.Context, log *slog.Logger, want int64) (res sa
 		if err := unix.Syncfs(int(root.Fd())); err != nil {
 			return res, fmt.Errorf("sync %s after its resize: %w", dev, err)
 		}
-		log.Info("sandbox: workspace grown", "device", dev, "from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
+		log.Info("layer filesystem grown", "device", dev, "from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
 	}
 	return res, nil
 }

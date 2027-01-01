@@ -28,7 +28,7 @@ func finishJobAttempt(step *api.SandboxJobStepResult, p *agentstore.SandboxJobPr
 	}
 	a.State, a.FinishedAt = state, &finished
 	a.DurationMS = finished.Sub(a.StartedAt).Milliseconds()
-	a.Signal = p.Signal
+	a.Signal, a.TimedOut = p.Signal, p.TimedOut
 	if p.ExitCodeObserved {
 		a.ExitCode = p.ExitCode
 	}

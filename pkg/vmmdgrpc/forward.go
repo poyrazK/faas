@@ -107,11 +107,12 @@ func invocationExtensionMetadata(req *vmmdpb.ForwardHTTPRequestInit) map[string]
 }
 
 // streamBridgeSessionDeadline is the wall-clock ceiling for a
-// single v2 bridge session. Matches rawStreamSessionDeadline in
-// pkg/gateway/forwardproxy.go (24 h). The bridge binary enforces
-// it internally (cmd/vmmd-stream-bridge/main.go::defaultSessionDeadline);
-// vmmd passes the timestamp as argv[4] so the bridge can hand it
-// to context.WithDeadline on the per-request goroutine.
+// single request through a v2 bridge. Matches rawStreamSessionDeadline
+// in pkg/gateway/forwardproxy.go (24 h). The bridge binary enforces
+// it (cmd/vmmd-stream-bridge/main.go::defaultSessionDeadline); vmmd
+// passes it as a duration in argv[4] and the bridge counts it from
+// each request's start. A timestamp would end the whole bridge's
+// service 24 h after its VM started, since the bridge lives that long.
 const streamBridgeSessionDeadline = 24 * time.Hour
 
 // streamBridgeSocketReadyTimeout covers the host-side `ip netns exec`
@@ -1260,7 +1261,7 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	// respTimeout was the v1 shell-bridge response-writer budget
 	// (ForwardStreamResponseTimeout = 900 s). For v2 the bridge
 	// session is capped at defaultSessionDeadline (24 h, set below
-	// as sessionDeadline) and the H2C request inherits stream.Context()
+	// as argv[4]) and the H2C request inherits stream.Context()
 	// directly. The parameter is kept on the signature so the v1 /
 	// v2 dispatch site stays symmetric; vmmd-side callers do not
 	// need to know which bridge handles the request.
@@ -1307,14 +1308,13 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 				bridgePath, statErr)
 		}
 		sockPath := streamBridgeSockPathForRequest(reqInit.GetInstance(), bridgeID)
-		sessionDeadline := time.Now().Add(streamBridgeSessionDeadline).UTC().Format(time.RFC3339)
 		bridgeEnv := netns.PublicForwardEnv(streamBridgeEnv(reqInit), publicTarget(ctx))
 		if err := bridgeID.prepareSocketDir(sockPath); err != nil {
 			return status.Errorf(codes.Unavailable, "stream bridge socket: %v", err)
 		}
 		defer bridgeID.removeSocket(sockPath)
 		spawnNetns, guestIP := streamBridgeTarget(ctx, netnsName)
-		cmd, stderr, err = streamBridgeSpawn(ctx, bridgePath, spawnNetns, bridgeID, sockPath, guestIP, dialPort, sessionDeadline, bridgeEnv)
+		cmd, stderr, err = streamBridgeSpawn(ctx, bridgePath, spawnNetns, bridgeID, sockPath, guestIP, dialPort, streamBridgeSessionDeadline.String(), bridgeEnv)
 		if err != nil {
 			s.log.Warn("vmmd: stream bridge spawn failed",
 				"instance", reqInit.GetInstance(), "netns", netnsName,
@@ -1346,7 +1346,7 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	// on client disconnect — wrapping with a WithDeadline(time.Now().
 	// Add(respTimeout)) silently truncated long-poll / SSE / WS
 	// responses at 15 min under v2 (the bridge-internal ctx still
-	// has a 24h ceiling via the sessionDeadline above). The bridge
+	// has a 24h ceiling via the argv[4] limit above). The bridge
 	// also bounds the response-HEAD read at readHeaderTimeout in
 	// cmd/vmmd-stream-bridge/main.go:96, so a wedged guest fails
 	// loud; streaming bodies use the conn-wide deadline (none here)
@@ -1602,8 +1602,8 @@ func resolveStreamBridgePath() (string, error) {
 
 var streamBridgeSpawn = streamBridgeSpawnReal
 
-func streamBridgeSpawnReal(ctx context.Context, bridgePath, netnsName string, id bridgeIdentity, sockPath, guestIP string, guestPort uint32, sessionDeadline string, env []string) (*exec.Cmd, *bytes.Buffer, error) {
-	args := streamBridgeArgs(bridgePath, netnsName, id, sockPath, guestIP, guestPort, sessionDeadline)
+func streamBridgeSpawnReal(ctx context.Context, bridgePath, netnsName string, id bridgeIdentity, sockPath, guestIP string, guestPort uint32, sessionLimit string, env []string) (*exec.Cmd, *bytes.Buffer, error) {
+	args := streamBridgeArgs(bridgePath, netnsName, id, sockPath, guestIP, guestPort, sessionLimit)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	// The uid change in nsenter clears the parent-death signal set below;
 	// the bridge re-arms it from the environment (pkg/bridgeproc).
@@ -1639,8 +1639,8 @@ func streamBridgeSpawnReal(ctx context.Context, bridgePath, netnsName string, id
 // streamBridgeArgs is the stream bridge's argv. A root bridge keeps the
 // `ip netns exec` form; an unprivileged one needs nsenter, which can drop
 // the uid after it enters the namespace.
-func streamBridgeArgs(bridgePath, netnsName string, id bridgeIdentity, sockPath, guestIP string, guestPort uint32, sessionDeadline string) []string {
-	bridgeArgs := []string{bridgePath, sockPath, guestIP, strconv.FormatUint(uint64(guestPort), 10), sessionDeadline}
+func streamBridgeArgs(bridgePath, netnsName string, id bridgeIdentity, sockPath, guestIP string, guestPort uint32, sessionLimit string) []string {
+	bridgeArgs := []string{bridgePath, sockPath, guestIP, strconv.FormatUint(uint64(guestPort), 10), sessionLimit}
 	if netnsName == "" {
 		// A public-target bridge runs in the host namespace (ADR-1749);
 		// forwardBridgeIdentity gives it the root identity.

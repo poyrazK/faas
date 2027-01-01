@@ -90,6 +90,7 @@ func runInSyncedSandbox(ctx context.Context, client *Client, o sandboxSyncOption
 	out := sandboxSyncRunReport{Command: sandboxSyncRunCommand{Argv: command, Workdir: path.Join("/workspace", o.Rel)}}
 	before := o
 	before.Brief, before.Quiet, before.Report = true, jsonOutput, &out.Before
+	before.Commits = false // they come once, after the program
 	if code := runSandboxSync(ctx, client, before); code != 0 {
 		return code // nothing ran
 	}
@@ -115,7 +116,7 @@ func runInSyncedSandbox(ctx context.Context, client *Client, o sandboxSyncOption
 	for _, h := range out.After.HeldDeletes {
 		_, _ = fmt.Fprintf(osStderr, "[sync] left as they are: %s. Sync with --allow-deletes to delete them.\n", sandboxSyncHeldText(h))
 	}
-	if !synced {
+	if !out.After.Applied {
 		_, _ = fmt.Fprintln(osStderr, "The program ran, but its files are not all on this computer: sync again once the problem above is solved. Do not run it again for them.")
 	}
 	return code
@@ -164,7 +165,7 @@ func (c *sandboxSyncRunCommand) run(ctx context.Context, client *Client, id stri
 // execute is run without a word of its own: its output is printed as it
 // comes, or kept in capture.
 func (c *sandboxSyncRunCommand) execute(ctx context.Context, client *Client, id string, timeout time.Duration, capture *sandboxCommandCapture) (code int, started bool, err error) {
-	session, err := openSandboxCommandSession(ctx, client, id)
+	session, err := openSandboxSessionNoResume(ctx, client, id)
 	if err != nil {
 		return 1, false, fmt.Errorf("reach the sandbox session: %w", err)
 	}

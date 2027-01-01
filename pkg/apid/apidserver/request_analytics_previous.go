@@ -25,26 +25,36 @@ func (s *server) attachRequestAnalyticsPrevious(ctx context.Context, app state.A
 	if !ok {
 		return nil, nil
 	}
-	q := analyticsrollup.Query{
+	q := window.Value.Apply(analyticsrollup.Query{
 		AppID: app.ID, AccountID: acct.ID, From: from, Until: until, GroupBy: groupBy, Limit: requestAnalyticsGroupLimit,
 		StatusMin: window.Status.Min, StatusMax: window.Status.Max,
+	})
+	type read struct {
+		groups, totals []analyticsrollup.Group
+		unlisted       int64
 	}
-	type read struct{ groups, totals []analyticsrollup.Group }
 	got, ok, err := requestAnalyticsSampledRead(ctx, s, true, "previous period", func(ctx context.Context) (read, error) {
 		groups, err := analyticsrollup.Read(ctx, reader, q)
 		if err != nil || groupBy == "route" {
-			return read{groups, groups}, err
+			return read{groups: groups, totals: groups}, err
+		}
+		if window.Value.Active() {
+			unlisted, err := window.Value.Unlisted(ctx, reader, q)
+			return read{groups: groups, totals: groups, unlisted: unlisted}, err
 		}
 		// As for the current window: each request is in one route row.
 		totalsQuery := q
 		totalsQuery.GroupBy, totalsQuery.Limit = "route", 0
 		totals, err := analyticsrollup.Read(ctx, reader, totalsQuery)
-		return read{groups, totals}, err
+		return read{groups: groups, totals: totals}, err
 	})
 	if err != nil || !ok {
 		return nil, err
 	}
 	index := analyticsrollup.IndexPreviousGroups(got.groups)
+	if got.unlisted > 0 {
+		index.MarkFolded()
+	}
 	for i := range groups {
 		if groups[i].Value == analyticsrollup.OtherDimension {
 			continue
@@ -64,5 +74,6 @@ func (s *server) attachRequestAnalyticsPrevious(ctx context.Context, app state.A
 		Requests: total.Requests, ErrorRequests: total.ErrorRequests,
 		ErrorRatePct: requestErrorRatePct(total.Requests, total.ErrorRequests), ColdBoots: total.ColdBoots,
 		P50MS: int(total.P50Ms), P95MS: int(total.P95Ms), P99MS: int(total.P99Ms),
+		UnlistedRequests: got.unlisted,
 	}, nil
 }

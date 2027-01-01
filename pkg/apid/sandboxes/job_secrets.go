@@ -43,6 +43,14 @@ func (s *SandboxJobSecretService) authorize(r *http.Request) *api.Problem {
 	return s.Authorize(r)
 }
 
+type triggerSecretsKey struct{}
+
+// allowTriggerSecrets marks a request that a trigger's worker builds itself. The
+// owner's consent, given when the trigger was set, stands in for a credential.
+func allowTriggerSecrets(ctx context.Context) context.Context {
+	return context.WithValue(ctx, triggerSecretsKey{}, true)
+}
+
 func (s *SandboxJobSecretService) environment(ctx context.Context, account string, path api.SandboxJobSecretPath) (string, error) {
 	if s.Environments == nil {
 		return "", api.ErrCapacity("sandbox job secret scope lookup is unavailable")
@@ -156,10 +164,12 @@ func (s *SandboxJobSecretService) bind(r *http.Request, account string, req *age
 	if s == nil || !s.Enabled || s.Vault == nil {
 		return api.ErrSandboxUnsupported("secrets", "sandbox job secrets are unavailable on this control plane")
 	}
-	if prob := s.authorize(r); prob != nil {
-		return prob
-	}
 	ctx := r.Context()
+	if allowed, _ := ctx.Value(triggerSecretsKey{}).(bool); !allowed {
+		if prob := s.authorize(r); prob != nil {
+			return prob
+		}
+	}
 	bindings := make([]api.SandboxJobSecretBinding, 0, len(req.Secrets))
 	for i, ref := range req.Secrets {
 		path, prob := api.ParseSandboxJobSecretPath(ref.Reference)

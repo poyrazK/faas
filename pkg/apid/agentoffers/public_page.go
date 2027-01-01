@@ -70,7 +70,7 @@ func (s *Service) checkPublicPage(ctx context.Context, acct state.Account, in *a
 		return nil, nil
 	}
 	page := &agentstore.PublicPage{AccountID: acct.ID, Slug: in.Slug, SignupPlanID: in.SignupPlanID, SignupsPerDay: cmp.Or(in.SignupsPerDay, api.AgentSignupsPerDayDefault),
-		AuthApp: in.AuthApp}
+		AuthApp: in.AuthApp, ShowRatings: in.ShowRatings}
 	if !publicSlug.MatchString(page.Slug) {
 		return nil, api.ErrValidation("public.slug must be 3 to 40 lowercase letters, digits and hyphens, and start and end with a letter or digit")
 	}
@@ -109,7 +109,14 @@ func (s *Service) savePublicPage(ctx context.Context, acct state.Account, page *
 		s.Host.Log().Error("agent offers: save the public page", "account_id", acct.ID, "err", err)
 		return api.ErrInternal("the page was saved, but not opened to new customers; save it again")
 	}
-	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay})
+	s.Host.Audit(ctx, "agent_public_page.opened", acct.ID, map[string]any{"slug": page.Slug, "plan_id": page.SignupPlanID, "signups_per_day": page.SignupsPerDay, "show_ratings": page.ShowRatings})
+	if err := s.moveVisitors(ctx, store, acct, page.SignupPlanID); err != nil {
+		if prob := visitorTenantQuota(err, "the page was saved, but visitors of your widget must sign in until you delete a customer you no longer need or upgrade your plan, and save the page again"); prob != nil {
+			return prob
+		}
+		s.Host.Log().Error("agent offers: move the widget's visitors", "account_id", acct.ID, "err", err)
+		return api.ErrInternal("the page was saved, but visitors of your widget still get the earlier plan's agents; save it again")
+	}
 	return nil
 }
 
@@ -132,7 +139,7 @@ func (s *Service) writeSellerPage(w http.ResponseWriter, r *http.Request, acct s
 	}
 	out.PublicURL = s.publicURL(look, page)
 	if page.SignupPlanID != "" {
-		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay, AuthApp: page.AuthApp}
+		out.Public = &api.AgentPublicPageSettings{Slug: page.Slug, SignupPlanID: page.SignupPlanID, SignupsPerDay: page.SignupsPerDay, AuthApp: page.AuthApp, ShowRatings: page.ShowRatings}
 		offers, err := store.PublicAgents(r.Context(), acct.ID, page.SignupPlanID)
 		if err != nil {
 			s.fail(w, acct, "agent_public_page.agents", err)
@@ -267,25 +274,38 @@ func (s *Service) PublicListing(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	look := s.look(r.Context(), acct.ID)
+	out, err := s.publicListing(r.Context(), store, acct, page)
+	if err != nil {
+		s.pageFailed(w, "agent_public_page.agents", err)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// publicListing is what strangers see of a seller's page.
+func (s *Service) publicListing(ctx context.Context, store Store, acct state.Account, page agentstore.PublicPage) (api.PublicAgentPage, error) {
+	look := s.look(ctx, acct.ID)
 	out := api.PublicAgentPage{SellerName: look.SellerName, AccentColor: look.AccentColor, HasLogo: look.HasLogo, SignupsOpen: page.SignupPlanID != "",
-		Agents: []api.PublicAgent{}, AuthURL: s.authURL(r.Context(), acct, page, look)}
+		Agents: []api.PublicAgent{}, AuthURL: s.authURL(ctx, acct, page, look)}
 	if out.SignupsOpen {
-		offers, err := store.PublicAgents(r.Context(), acct.ID, page.SignupPlanID)
+		offers, err := store.PublicAgents(ctx, acct.ID, page.SignupPlanID)
 		if err != nil {
-			s.pageFailed(w, "agent_public_page.agents", err)
-			return
+			return out, err
+		}
+		ratings, err := s.publicRatings(ctx, store, acct, page)
+		if err != nil {
+			return out, err
 		}
 		for _, o := range offers {
 			agent, err := publicAgent(o, s.Host.ChatOn(acct))
 			if err != nil {
-				s.pageFailed(w, "agent_public_page.agents", err)
-				return
+				return out, err
 			}
+			agent.Rating = ratingSummary(ratings[o.AgentName], api.AgentRatingPublicMinCustomers)
 			out.Agents = append(out.Agents, agent)
 		}
 	}
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // PublicLogo handles GET /v1/customer-agents/public/logo.
@@ -359,28 +379,44 @@ func (s *Service) Signup(w http.ResponseWriter, r *http.Request) {
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	email, prob := signupAddress(body.Email)
-	if prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if !s.pages.signups.allowPer(s.Host.ClientIP(r), api.AgentSignupMailsPerIPPerHour, time.Hour) {
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests",
-			"too many emails were asked for from this network; use the last one you got, or try again in an hour").
-			WithLimit(api.AgentSignupMailsPerIPPerHour, api.AgentSignupMailsPerIPPerHour+1).WithHeader("Retry-After", "3600"))
+	email, ok := s.signupEmail(w, r, body.Email)
+	if !ok {
 		return
 	}
 	_, acct, ok := s.publicSeller(w, r, store, body.Seller)
 	if !ok {
 		return
 	}
+	s.sendSignup(w, r, store, acct.ID, email, "")
+}
+
+// signupEmail checks an address a link is asked for and counts the request.
+// On false it has written the problem.
+func (s *Service) signupEmail(w http.ResponseWriter, r *http.Request, raw string) (string, bool) {
+	email, prob := signupAddress(raw)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return "", false
+	}
+	if !s.pages.signups.allowPer(s.Host.ClientIP(r), api.AgentSignupMailsPerIPPerHour, time.Hour) {
+		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Too many requests",
+			"too many emails were asked for from this network; use the last one you got, or try again in an hour").
+			WithLimit(api.AgentSignupMailsPerIPPerHour, api.AgentSignupMailsPerIPPerHour+1).WithHeader("Retry-After", "3600"))
+		return "", false
+	}
+	return email, true
+}
+
+// sendSignup emails a link in the background. page is the page of the
+// seller's site it opens; empty for the hosted page.
+func (s *Service) sendSignup(w http.ResponseWriter, r *http.Request, store Store, accountID, email, page string) {
 	// The answer must not wait for the work: how long it takes would tell who
 	// is a customer.
 	ctx := context.WithoutCancel(r.Context())
 	s.background(func() {
 		ctx, cancel := context.WithTimeout(ctx, signupMailTimeout)
 		defer cancel()
-		s.emailSignup(ctx, store, acct.ID, email)
+		s.emailSignup(ctx, store, accountID, email, page)
 	})
 	httpkit.WriteJSON(w, http.StatusAccepted, api.AgentSignupAccepted{Message: "If this address can sign in here, an email with a link is on its way. It works once, for 15 minutes. If you asked a moment ago, use the email you already have."})
 }
@@ -399,7 +435,7 @@ func (s *Service) background(work func()) {
 
 // emailSignup sends the link. Only the seller's audit log says why one was
 // not sent.
-func (s *Service) emailSignup(ctx context.Context, store Store, accountID, email string) {
+func (s *Service) emailSignup(ctx context.Context, store Store, accountID, email, page string) {
 	secret := pageSecret()
 	_, err := store.CreateSignupLink(ctx, accountID, newSignupLink(secret, email))
 	if reason := signupRefusal(err); reason != "" {
@@ -412,9 +448,13 @@ func (s *Service) emailSignup(ctx context.Context, store Store, accountID, email
 	}
 	look := s.look(ctx, accountID)
 	name := sellerName(look)
+	link := s.lookURL(look) + "#" + url.Values{"signup": {secret}}.Encode()
+	if page != "" {
+		link = page + "#gregale-agents=" + secret
+	}
 	err = s.Host.SendMail(ctx, Mail{To: email, Subject: "Sign in to agents from " + name, ID: "agent-signup:" + pageCSRF(secret),
 		Text: fmt.Sprintf("Open your agents from %s:\n%s\n\nThe link works once, for 15 minutes.\n\nIf you did not ask for it, ignore this email: no account is made until the link is used.\n\nSent by Gregale for %s.\n",
-			name, s.lookURL(look)+"#"+url.Values{"signup": {secret}}.Encode(), name)})
+			name, link, name)})
 	if err != nil {
 		s.Host.Log().Warn("agent sign-up: send link", "account_id", accountID, "err", err)
 		s.Host.Audit(ctx, "agent_signup.refused", accountID, map[string]any{"reason": "email_not_sent"})
@@ -492,8 +532,8 @@ func (s *Service) pendingSignup(w http.ResponseWriter, r *http.Request, store St
 }
 
 // openSignup uses an emailed link: a new address becomes a customer first.
-func (s *Service) openSignup(w http.ResponseWriter, r *http.Request, store Store, link, secret, owner string) {
-	pending, acct, ok := s.pendingSignup(w, r, store, link, owner)
+func (s *Service) openSignup(w http.ResponseWriter, r *http.Request, store Store, link string, to opening) {
+	pending, acct, ok := s.pendingSignup(w, r, store, link, to.owner)
 	if !ok {
 		return
 	}
@@ -508,7 +548,7 @@ func (s *Service) openSignup(w http.ResponseWriter, r *http.Request, store Store
 		}
 		tenantID = id
 	}
-	session, err := store.UseSignupLink(r.Context(), link, agentstore.SignupSession{TenantID: tenantID, Secret: secret, Scopes: signupScopes,
+	session, err := store.UseSignupLink(r.Context(), link, agentstore.SignupSession{TenantID: tenantID, Secret: to.secret, Site: to.site, Scopes: signupScopes,
 		TTL: api.AgentCustomerSessionTTLSec * time.Second})
 	if err != nil {
 		s.signupFailed(w, r, acct.ID, err)
@@ -517,7 +557,7 @@ func (s *Service) openSignup(w http.ResponseWriter, r *http.Request, store Store
 	if pending.TenantID == "" {
 		s.Host.Audit(r.Context(), "agent_signup.completed", acct.ID, map[string]any{"tenant_id": session.TenantID, "by": "tenant"})
 	}
-	s.startPage(w, r, session, secret)
+	s.startPage(w, r, session, to.secret)
 }
 
 func (s *Service) signupFailed(w http.ResponseWriter, r *http.Request, accountID string, err error) {

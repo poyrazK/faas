@@ -1,0 +1,20 @@
+---
+# Point /opt/faas/current at database_node_activate_dir and restart the
+# node's daemons on it, one by one: the archive keeper, then vmmd (running
+# databases outlive it and the next vmmd adopts them, ADR-1027), then
+# pgproxyd (its client sessions reconnect). A daemon counts as activated only
+# when systemd runs it from that release and it reports ready.
+
+- name: database_node — switch /opt/faas/current
+  ansible.builtin.file:
+    src: "{{ database_node_activate_dir }}"
+    dest: /opt/faas/current
+    state: link
+    force: true
+
+- name: database_node — restart one daemon on the release
+  ansible.builtin.include_tasks: release_restart.yml
+  loop: "{{ database_node_release_daemons | selectattr('name', 'in', database_node_enabled_daemons) | list }}"
+  loop_control:
+    loop_var: database_node_daemon
+    label: "{{ database_node_daemon.name }}"

@@ -26,6 +26,11 @@ type SandboxRunner interface {
 	// WriteSandboxVolumeFiles has a node write uploaded files into a new
 	// version of a named volume (ADR-20261228053000 §3).
 	WriteSandboxVolumeFiles(ctx context.Context, w sched.SandboxVolumeWrite) (nodeID string, resp *vmmdpb.WriteSandboxVolumeFilesResponse, err error)
+	// PlaceSandboxVolumeWrite picks the nodes such a write may ask.
+	PlaceSandboxVolumeWrite(ctx context.Context, preferred string) (nodeIDs []string, err error)
+	// CopySandboxCapture has the other agent nodes fetch a session capture
+	// (ADR-20261218142233 §8).
+	CopySandboxCapture(ctx context.Context, c sched.SandboxCaptureCopy) (sched.SandboxCaptureCopied, error)
 }
 
 // WithSandboxRunner serves RunSandbox (ADR-20261027090013 §4). Without it,
@@ -64,7 +69,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		StartCmd:            start.GetStartCmd(), ReadyCmd: start.GetReadyCmd(), ReadyTimeout: time.Duration(start.GetReadyTimeoutMs()) * time.Millisecond,
 		Browser: start.GetBrowser(), BrowserProfile: browserProfileFromProto(start.GetBrowserProfile()),
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
-		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
+		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(), TrafficLog: start.GetTrafficLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
@@ -182,6 +187,9 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		NetworkApplied: func(_ context.Context, a sched.SandboxNetworkApplied) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_NetworkApplied{NetworkApplied: &scheddpb.SandboxRunNetworkApplied{
 				Revision: a.Revision, Error: a.Error}}})
+		},
+		Traffic: func(_ context.Context, t *vmmdpb.RunSandboxTraffic) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Traffic{Traffic: sandboxTrafficToProto(t)}})
 		},
 		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
 			frame := &scheddpb.SandboxRunWebDomains{Domains: make([]*scheddpb.SandboxRunWebDomain, 0, len(d))}
@@ -342,7 +350,8 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 	}
 	out := &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
 		Button: d.GetButton(), Double: d.GetDouble(), Triple: d.GetTriple(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
-		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
+		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope(),
+		UntilQuiet: d.GetUntilQuiet()}
 	// A desktop_steps action's steps (ADR-20261124075005 amendment 23); a
 	// step's own steps are dropped, as vmmd refuses them.
 	for _, st := range d.GetSteps() {
@@ -371,6 +380,21 @@ func (s *Server) DeleteSandboxVolume(ctx context.Context, req *scheddpb.DeleteSa
 	return &scheddpb.DeleteSandboxVolumeResponse{Deleted: deleted}, nil
 }
 
+// PlaceSandboxVolumeWrite picks the nodes a volume write may ask, for agentd.
+func (s *Server) PlaceSandboxVolumeWrite(ctx context.Context, req *scheddpb.PlaceSandboxVolumeWriteRequest) (*scheddpb.PlaceSandboxVolumeWriteResponse, error) {
+	if s.sandboxRuns == nil {
+		return nil, status.Error(codes.Unimplemented, "schedd sandbox sessions are not enabled")
+	}
+	nodes, err := s.sandboxRuns.PlaceSandboxVolumeWrite(ctx, req.GetPreferredNodeId())
+	if errors.Is(err, sched.ErrNoVolumeWriteNode) {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	if err != nil {
+		return nil, agentRunStatus(err)
+	}
+	return &scheddpb.PlaceSandboxVolumeWriteResponse{NodeIds: nodes}, nil
+}
+
 // WriteSandboxVolumeFiles has a node store a version of a named volume with
 // uploaded files written into it, for agentd.
 func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *scheddpb.WriteSandboxVolumeFilesRequest) (*scheddpb.WriteSandboxVolumeFilesResponse, error) {
@@ -384,9 +408,9 @@ func (s *Server) WriteSandboxVolumeFiles(ctx context.Context, req *scheddpb.Writ
 		VersionId: req.GetVersionId(), SizeGb: req.GetSizeGb()}
 	for _, f := range req.GetFiles() {
 		w.Files = append(w.Files, &vmmdpb.SandboxVolumeFile{UploadId: f.GetUploadId(), Path: f.GetPath(), Mode: f.GetMode(),
-			SizeBytes: f.GetSizeBytes(), Sha256: f.GetSha256()})
+			SizeBytes: f.GetSizeBytes(), Sha256: f.GetSha256(), Operation: f.GetOperation(), ToPath: f.GetToPath(), Recursive: f.GetRecursive()})
 	}
-	node, resp, err := s.sandboxRuns.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: req.GetPreferredNodeId(), Request: w})
+	node, resp, err := s.sandboxRuns.WriteSandboxVolumeFiles(ctx, sched.SandboxVolumeWrite{PreferredNodeID: req.GetPreferredNodeId(), NodeIDs: req.GetNodeIds(), Request: w})
 	if errors.Is(err, sched.ErrNoVolumeWriteNode) {
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}
@@ -461,6 +485,20 @@ func namedVolumesFromProto(vols []*scheddpb.SandboxRunNamedVolume) []sched.Sandb
 	for _, v := range vols {
 		out = append(out, sched.SandboxNamedVolume{VolumeID: v.GetVolumeId(), ReadOnly: v.GetMode() == "ro", VersionID: v.GetVersionId(),
 			MountPath: v.GetMountPath(), SizeGB: int(v.GetSizeGb()), LatestVersionID: v.GetLatestVersionId()})
+	}
+	return out
+}
+
+// sandboxTrafficToProto is vmmd's traffic frame as agentd reads it.
+func sandboxTrafficToProto(t *vmmdpb.RunSandboxTraffic) *scheddpb.SandboxRunTraffic {
+	out := &scheddpb.SandboxRunTraffic{RefusalsDropped: t.GetRefusalsDropped()}
+	for _, g := range t.GetGroups() {
+		out.Groups = append(out.Groups, &scheddpb.SandboxRunTrafficGroup{MinuteUnix: g.GetMinuteUnix(), Host: g.GetHost(), Port: g.GetPort(),
+			Protocol: g.GetProtocol(), Result: g.GetResult(), Connections: g.GetConnections(), BytesUp: g.GetBytesUp(), BytesDown: g.GetBytesDown(), Addresses: g.GetAddresses()})
+	}
+	for _, r := range t.GetRefusals() {
+		out.Refusals = append(out.Refusals, &scheddpb.SandboxRunTrafficRefusal{AtUnixMs: r.GetAtUnixMs(), Host: r.GetHost(), Port: r.GetPort(),
+			Protocol: r.GetProtocol(), Reason: r.GetReason()})
 	}
 	return out
 }

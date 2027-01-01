@@ -24,7 +24,7 @@ import (
 // whose only failure is one succeeded, as its charge says (§3).
 func CustomerRunState(state, outcome string) string {
 	switch state {
-	case StateStarting, StateRunning, StateDelivering:
+	case StateStarting, StateRunning, StateVerifying, StateDelivering:
 		return api.CustomerRunRunning
 	case StateFailed:
 		if outcome == "delivery_failed" || outcome == "delivery_outcome_unknown" {

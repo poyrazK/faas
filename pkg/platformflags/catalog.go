@@ -68,10 +68,17 @@ const (
 	// (ADR-20261224201500). Off until every agentd and outboundd runs a
 	// release that recalls and extracts them.
 	AgentMemory = "agent_memory"
+	// AgentAutoScoring lets a model grade a sample of an agent's runs
+	// (ADR-20261222121500 amendment 8). Off until outboundd grades them.
+	AgentAutoScoring = "agent_auto_scoring"
 	// AgentRunCheckpoints lets agent versions keep a checkpoint before each
 	// model call and runs go back to one (ADR-20261224211500). Off until every
 	// agentd, schedd, vmmd and agent guest runs a release that takes them.
 	AgentRunCheckpoints = "agent_run_checkpoints"
+	// AgentEnvironments lets a harness preset run in the agent's own image
+	// (ADR-20261231150500). Off until every agentd, schedd, vmmd and agent
+	// guest runs a release that supports it.
+	AgentEnvironments = "agent_environments"
 	// AgentConversationTurns lets accounts hold conversations with hosted
 	// agents (ADR-20261224213000).
 	AgentConversationTurns = "agent_conversation_turns"
@@ -134,6 +141,9 @@ const (
 	// AgentMissionModelStop lets the AI gateway refuse model calls of a
 	// mission that reached its budget or ended (ADR-20261225073835 slice 5).
 	AgentMissionModelStop = "agent_mission_model_stop"
+	// AgentTeams lets a gregale.yaml declare agent teams and start them
+	// (ADR-20261229103500).
+	AgentTeams = "agent_teams"
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
@@ -248,6 +258,9 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// AgentPlanPurchase releases plan mandates and an agent's own plan
+	// upgrade (ADR-20261225143614).
+	AgentPlanPurchase = "agent_plan_purchase"
 	// MCPServerStatus releases a sold MCP server's status (availability,
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
@@ -406,6 +419,15 @@ var catalog = []Spec{
 		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
+		Key:   AgentAutoScoring,
+		Label: "Automatic agent scoring",
+		Description: "Let agent versions have a model of the account's own grade a sample of their runs, and compare the grades in gradual rollouts. " +
+			"Accounts need agent_run_scores too. Turn it on only after outboundd has FAAS_OUTBOUND_AGENT_SCORING=1: otherwise nothing is graded.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261222121500",
+		Default:   Definition{Enabled: false, Default: false},
+	},
+	{
 		Key:   AgentRunCheckpoints,
 		Label: "Rewind agent runs",
 		Description: "Let agent versions keep a checkpoint before each model call, and runs go back to one. Turn it on only after every agentd, schedd, " +
@@ -413,6 +435,15 @@ var catalog = []Spec{
 		Consumers: []string{"apid"},
 		ADR:       "ADR-20261224211500",
 		Parent:    AgentRunWorkspaces,
+	},
+	{
+		Key:   AgentEnvironments,
+		Label: "Agent environments",
+		Description: "Let an agent use a harness preset in an image built from its own Dockerfile. Turn it on only after every agentd, schedd, " +
+			"vmmd and agent guest runs a release with agent environments: otherwise these runs fail.",
+		Consumers: []string{"apid"},
+		ADR:       "ADR-20261231150500",
+		Default:   Definition{Enabled: false, Default: false},
 	},
 	{
 		Key:   AgentConversationTurns,
@@ -819,6 +850,16 @@ var catalog = []Spec{
 		ADR:         "ADR-20261225073835",
 		Consumers:   []string{"outboundd"},
 		Attributes:  []Attribute{AttributePlan},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentTeams,
+		Label:       "Agent teams",
+		Description: "Let a gregale.yaml declare teams of hosted agents (teams), released and rolled back with the app, and start one with gregale agent team run. Starting a team creates a mission with its workers and tasks; planner tasks add tasks, and a check sends rejected work back for a limited number of rounds before it asks a person. Needs the agents-as-code capability, agent_missions, agent_mission_tasks and agent_mission_workers too. Off, the teams key is refused as unknown and no team starts; missions already started go on.",
+		ADR:         "ADR-20261229103500",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "agents",
 	},
@@ -1241,6 +1282,16 @@ var catalog = []Spec{
 		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
 			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
 		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   AgentPlanPurchase,
+		Label: "Agent plan purchase",
+		Description: "Let a person allow one agent to upgrade the account's plan up to a ceiling, and let agents ask to upgrade it. " +
+			"Off, the plan mandate and agent upgrade routes answer 404; stored mandates stay but let nothing through.",
+		ADR:        "ADR-20261225143614",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

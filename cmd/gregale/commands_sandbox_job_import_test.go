@@ -81,3 +81,44 @@ jobs:
 		t.Error("a refused import wrote a file")
 	}
 }
+
+func TestSandboxJobImportWithSecrets(t *testing.T) {
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the import sent %s %s", r.Method, r.URL)
+		http.NotFound(w, r)
+	})
+	dir := t.TempDir()
+	workflow, out := filepath.Join(dir, "deploy.yml"), filepath.Join(dir, "job.json")
+	if err := os.WriteFile(workflow, []byte(`
+on: {push: {branches: [main]}}
+jobs:
+  deploy:
+    steps:
+      - run: ./deploy.sh
+        env: {TOKEN: "${{ secrets.DEPLOY_TOKEN }}"}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(secrets, out string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run([]string{"sandbox", "job", "definition", "import", "deploy", "--file", workflow, "--repo", "acme/api", "--secrets", secrets, "--out", out})
+	}
+	if code := run("shop/ci", out); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	set := strings.Index(stdout.String(), "  gregale sandbox job secret set shop/ci/DEPLOY_TOKEN --from-stdin\n")
+	save := strings.Index(stdout.String(), "  gregale sandbox job definition set deploy ")
+	if set < 0 || save < set || strings.Count(stdout.String(), "secret set") != 1 ||
+		!strings.Contains(stdout.String(), "trigger set deploy --repo acme/api --push main --no-pull-requests --allow-secrets\n") {
+		t.Errorf("printed:\n%s", stdout)
+	}
+	if raw, err := os.ReadFile(out); err != nil || !strings.Contains(string(raw), `"reference": "shop/ci/DEPLOY_TOKEN"`) {
+		t.Errorf("job file %v:\n%s", err, raw)
+	}
+	for _, place := range []string{"shop", "shop/production", "shop/ci/KEY"} {
+		if code := run(place, filepath.Join(dir, "no.json")); code == 0 {
+			t.Errorf("--secrets %s succeeded", place)
+		}
+	}
+}

@@ -1,8 +1,9 @@
 from typing import Literal
 
-IssueOwnershipRuleSourceKind = Literal["exception", "http", "runtime", "worker"]
+IssueOwnershipRuleSourceKind = Literal["browser", "exception", "http", "runtime", "worker"]
 
 ISSUE_OWNERSHIP_RULE_SOURCE_KIND_VALUES: set[IssueOwnershipRuleSourceKind] = {
+    "browser",
     "exception",
     "http",
     "runtime",

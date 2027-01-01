@@ -43,10 +43,12 @@ type Store interface {
 	Runs(ctx context.Context, accountID string, f agentstore.RunFilter) ([]agentstore.Run, error)
 	RunsOfTrace(ctx context.Context, accountID, traceID string, limit int) ([]agentstore.TraceRun, error)
 	CancelRun(ctx context.Context, accountID, id string) (agentstore.Run, error)
+	ChooseFanoutWinner(ctx context.Context, accountID, runID, candidateID string, deliver bool) (agentstore.Run, error)
 	RunOutputs(ctx context.Context, accountID, id string) (agentstore.Outputs, error)
 	RunEvents(ctx context.Context, accountID, runID string, after int64, limit int) (agentstore.RunEvents, error)
 	RunEventContent(ctx context.Context, accountID, runID string, seq int64) (agentstore.RunEventContent, error)
 	RunTotals(ctx context.Context, accountID, runID string) (agentstore.RunTotals, error)
+	RunOutcomeChecks(ctx context.Context, accountID, runID string) ([]api.AgentRunOutcomeCheck, error)
 	RunFailures(ctx context.Context, accountID, agent string, days int) (agentstore.RunFailures, error)
 	RunSteps(ctx context.Context, accountID, runID string) (agentstore.RunSteps, error)
 	ToolCallsAfterStep(ctx context.Context, accountID, runID string, step int) (*int64, error)
@@ -83,6 +85,9 @@ type Handler struct {
 	// PresetDefaultTools are the tools the presets' default capability
 	// policy allows (FAAS_AGENT_PRESET_DEFAULT_TOOLS); empty: no default.
 	PresetDefaultTools []string
+	// OutcomeChecksAllowed reports whether an account may declare outcome
+	// checks; nil: nobody may.
+	OutcomeChecksAllowed func(acct state.Account) bool
 	// Conversations holds conversations, and ConversationsEnabled says
 	// whether an account may start and continue them (conversations.go).
 	Conversations        ConversationStore
@@ -171,10 +176,16 @@ type Handler struct {
 	// MemoryEnabled reports whether the account's versions may remember
 	// facts between runs (the agent_memory platform flag).
 	MemoryEnabled func(acct state.Account) bool
+	// ScoringEnabled reports whether a model may grade the account's runs (the
+	// agent_auto_scoring platform flag, with agent_run_scores).
+	ScoringEnabled func(acct state.Account) bool
 	// RunCheckpointsEnabled lets versions keep checkpoints and runs go back
 	// to one (ADR-20261224211500); nil: no.
 	RunCheckpointsEnabled func(state.Account) bool
-	Now                   func() time.Time
+	// EnvironmentsEnabled lets a preset run in the agent's own image
+	// (ADR-20261231150500, the agent_environments platform flag); nil: no.
+	EnvironmentsEnabled func(state.Account) bool
+	Now                 func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
@@ -359,7 +370,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 	}
 	spec, prob := h.apiVersionSpec(body.AgentVersionSpec, acct.Plan, true)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -434,7 +445,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	spec, prob := h.apiVersionSpec(body, acct.Plan, false)
 	if prob == nil {
-		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.fanoutProblem(acct, spec.Fanout))
+		prob = firstProblem(h.runWorkspaceProblem(acct, spec.KeepWorkspace, spec.Checkpoints), h.memoryProblem(acct, spec.Memory != nil), h.scoringProblem(acct, spec.Scoring != nil), h.fanoutProblem(acct, spec.Fanout))
 	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -587,6 +598,10 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request, acct state.Acco
 		}
 	}
 	out.Usage, out.Checkpoints = usageJSON(totals), checkpointsJSON(steps)
+	if out.OutcomeChecks, err = h.Store.RunOutcomeChecks(r.Context(), acct.ID, run.ID); err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_run.get", err))
+		return
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -753,6 +768,17 @@ func (h *Handler) runWorkspaceProblem(acct state.Account, workspace, checkpoints
 			"runs cannot take checkpoints or go back to a step until every agent node supports it")
 	}
 	return nil
+}
+
+// environmentProblem refuses a preset in an image of the agent's own while an
+// agent node may be too old to run it. An image without a preset is older and
+// always allowed.
+func (h *Handler) environmentProblem(acct state.Account, harness agentstore.Harness) *api.Problem {
+	if harness.Preset == "" || harness.Image == "" || h.EnvironmentsEnabled != nil && h.EnvironmentsEnabled(acct) {
+		return nil
+	}
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentEnvironmentsUnavailable, "Presets in your own image are not available yet",
+		"harness.preset cannot be used with harness.build yet; set one of them")
 }
 
 // problem maps a store error to the customer's problem.

@@ -118,7 +118,8 @@ func (h *Handler) sendJobFailureEmail(ctx context.Context, store jobFailureEmail
 
 // jobFailureReasons explains why a run ended without the job's own verdict.
 var jobFailureReasons = map[string]string{
-	agentstore.SandboxJobPullRequestDefinitionSecrets: "the saved definition uses secrets, which jobs that GitHub starts cannot have",
+	agentstore.SandboxJobPullRequestDefinitionSecrets: "the saved definition uses secrets that its trigger does not allow",
+	api.CodeSandboxJobSecretUnavailable:               "a secret of the saved definition does not exist or was revoked",
 	agentstore.SandboxJobPullRequestRunLimit:          "too many runs were waiting to start",
 	agentstore.SandboxJobPullRequestGitHubUnavailable: "Gregale could not read the branch from GitHub",
 	agentstore.SandboxJobPullRequestNoCapacity:        "Gregale had no capacity to start the job",

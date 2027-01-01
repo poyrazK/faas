@@ -42,6 +42,8 @@ type sandboxHandoffCommits struct {
 	Reason string `json:"reason,omitempty"`
 	// ahead: the branch continues the commit checked out here.
 	ahead bool
+	// known: the branch held them before this.
+	known bool
 }
 
 // sandboxHandoffBundleScript bundles what HEAD has beyond the last synced
@@ -79,13 +81,14 @@ func returnSandboxHandoffCommits(ctx context.Context, client *Client, record san
 func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sandboxHandoffRecord) (sandboxHandoffCommits, error) {
 	out := sandboxHandoffCommits{Status: sandboxCommitsNone}
 	base := ""
-	repo, isRepo := openLocalGitRepo(record.Local)
+	local, workdir := record.synced()
+	repo, isRepo := openLocalGitRepo(local)
 	if isRepo {
-		rel, _ := sandboxproto.WorkspacePath("/workspace", record.Workdir)
-		_, synced := loadSandboxSyncBase(record.SandboxID, record.Local, rel)
+		rel, _ := sandboxproto.WorkspacePath("/workspace", workdir)
+		_, synced := loadSandboxSyncBase(record.SandboxID, local, rel)
 		base = synced.GitHead
 	}
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return out, err
 	}
@@ -94,7 +97,7 @@ func fetchSandboxHandoffCommits(ctx context.Context, client *Client, record sand
 	defer func() {
 		_, _ = sandboxGitExec(context.WithoutCancel(ctx), client, session, `rm -rf -- "$1"`, staging)
 	}()
-	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffBundleScript, staging, record.Workdir, base,
+	res, err := sandboxGitExec(ctx, client, session, sandboxHandoffBundleScript, staging, workdir, base,
 		strconv.Itoa(sandboxSyncBundleMaxBytes), strconv.Itoa(sandboxHandoffPartBytes))
 	if err != nil {
 		return out, err
@@ -177,7 +180,7 @@ func (r localGitRepo) takeSandboxCommits(bundle, sandboxID, base string, out *sa
 	if r.contains("HEAD", head) {
 		return nil // taken over already, by a merge for example
 	}
-	if out.Branch, err = r.placeSandboxCommits("gregale/"+sandboxID, head); err != nil {
+	if out.Branch, out.known, err = r.placeSandboxCommits("gregale/"+sandboxID, head); err != nil {
 		return err
 	}
 	out.Status, out.ahead = sandboxCommitsReturned, r.contains(head, "HEAD")
@@ -185,22 +188,23 @@ func (r localGitRepo) takeSandboxCommits(bundle, sandboxID, base string, out *sa
 }
 
 // placeSandboxCommits makes branch hold head, or, when that would drop
-// commits or move a branch that is checked out, makes another one.
-func (r localGitRepo) placeSandboxCommits(branch, head string) (string, error) {
+// commits or move a branch that is checked out, makes another one. known
+// says the branch held head already.
+func (r localGitRepo) placeSandboxCommits(branch, head string) (at string, known bool, err error) {
 	old, _ := r.git("rev-parse", "--verify", "-q", "refs/heads/"+branch)
 	switch {
 	case old == "":
 	case r.contains(old, head):
-		return branch, nil
+		return branch, true, nil
 	case !r.contains(head, old) || r.checkedOut(branch):
 		branch, old = branch+"-"+head[:12], ""
 		if at, _ := r.git("rev-parse", "--verify", "-q", "refs/heads/"+branch); at != "" && r.contains(at, head) {
-			return branch, nil
+			return branch, true, nil
 		}
 	}
 	// With the expected old value, a branch someone moves meanwhile stays.
-	_, err := r.git("update-ref", "-m", "gregale: sandbox handoff pull", "refs/heads/"+branch, head, old)
-	return branch, err
+	_, err = r.git("update-ref", "-m", "gregale: commits from sandbox", "refs/heads/"+branch, head, old)
+	return branch, false, err
 }
 
 // contains answers whether commit is in the history of rev.
@@ -215,11 +219,16 @@ func (r localGitRepo) checkedOut(branch string) bool {
 	return err != nil || strings.Contains(list+"\n", "\nbranch refs/heads/"+branch+"\n")
 }
 
+// staysThere answers whether the sandbox holds commits that did not come.
+func (c sandboxHandoffCommits) staysThere() bool {
+	return c.Status == sandboxCommitsFailed || c.Status == sandboxCommitsUnrelated || c.Others > 0
+}
+
 // saySandboxHandoffCommits: filesCame says the working tree already holds
 // what the commits hold.
-func saySandboxHandoffCommits(record sandboxHandoffRecord, c sandboxHandoffCommits, filesCame bool) {
-	say := func(format string, args ...any) { _, _ = fmt.Fprintf(osStdout, format+"\n", args...) }
-	dir := recoveryArgument(record.Local)
+func saySandboxHandoffCommits(w io.Writer, local string, c sandboxHandoffCommits, filesCame bool) {
+	say := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
+	dir := recoveryArgument(local)
 	switch c.Status {
 	case sandboxCommitsUnrelated:
 		say("The sandbox's Git repository did not start from yours, so its commits stay there.")

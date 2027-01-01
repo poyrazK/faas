@@ -23,7 +23,7 @@ func (s *server) getManagedPostgresCapabilities(w http.ResponseWriter, r *http.R
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(api.Plan(acct.Plan))
 	if !ok {
-		managedPostgresPlanDenied(w, api.Plan(acct.Plan), "unknown plan")
+		managedPostgresPlanDenied(w, acct, "unknown plan")
 		return
 	}
 	discovery, err := s.managedPostgres.DiscoverCapabilities(r.Context(), acct.ID, query.Get("region"))

@@ -55,8 +55,10 @@ type PublicPage struct {
 	SignupPlanID  string
 	SignupsPerDay int
 	// AuthApp is the Gregale Auth app that may also say who somebody is.
-	AuthApp   string
-	UpdatedAt time.Time
+	AuthApp string
+	// ShowRatings: the page shows what charged customers think of each agent.
+	ShowRatings bool
+	UpdatedAt   time.Time
 }
 
 // PublicPage reads an account's page; ErrPublicPageNotFound when it never had one.
@@ -78,13 +80,13 @@ func (s *Store) publicPage(ctx context.Context, db sqlc.DBTX, by sqlc.GetAgentPu
 		return PublicPage{}, fmt.Errorf("read the public page: %w", err)
 	}
 	return PublicPage{AccountID: row.AccountID, Slug: row.Slug, SignupPlanID: row.SignupPlanID, SignupsPerDay: int(row.SignupsPerDay),
-		AuthApp: row.AuthApp, UpdatedAt: row.UpdatedAt.Time}, nil
+		AuthApp: row.AuthApp, ShowRatings: row.ShowRatings, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 // PutPublicPage opens the account's page to strangers.
 func (s *Store) PutPublicPage(ctx context.Context, page PublicPage) error {
 	n, err := s.q.PutAgentPublicPage(ctx, s.pool, sqlc.PutAgentPublicPageParams{Slug: page.Slug, SignupsPerDay: int32(page.SignupsPerDay),
-		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID, AuthApp: optText(page.AuthApp)})
+		SignupPlanID: page.SignupPlanID, AccountID: page.AccountID, AuthApp: optText(page.AuthApp), ShowRatings: page.ShowRatings})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "agent_public_pages_slug_key" {
 		return ErrPublicPageSlugTaken
@@ -204,8 +206,10 @@ func (s *Store) PendingSignup(ctx context.Context, link string) (PendingSignup, 
 type SignupSession struct {
 	// TenantID is the customer the caller created for a new address.
 	TenantID, Secret, SellerName string
-	Scopes                       []string
-	TTL                          time.Duration
+	// Site makes it a session of the widget there.
+	Site   string
+	Scopes []string
+	TTL    time.Duration
 }
 
 // UseSignupLink uses a link up and signs its address in. A new address gets
@@ -234,7 +238,7 @@ func (s *Store) UseSignupLink(ctx context.Context, link string, session SignupSe
 			}
 		}
 		if err := s.q.InsertPageSession(ctx, tx, sqlc.InsertPageSessionParams{AccountID: row.AccountID, TenantID: tenantID, SellerName: session.SellerName,
-			Scopes: session.Scopes, SessionSha256: pageSecretHash(session.Secret), TtlSec: int32(session.TTL / time.Second)}); err != nil {
+			Scopes: session.Scopes, SessionSha256: pageSecretHash(session.Secret), Site: optText(session.Site), TtlSec: int32(session.TTL / time.Second)}); err != nil {
 			return fmt.Errorf("insert page session: %w", err)
 		}
 		return nil
@@ -389,7 +393,7 @@ func (s *Store) PublicAgents(ctx context.Context, accountID, planID string) ([]O
 	for _, r := range rows {
 		offers = append(offers, &Offer{AgentName: r.AgentName, OfferSpec: OfferSpec{Title: r.Title, Description: r.Description, Version: int(r.AgentVersion),
 			PricingModel: r.PricingModel, PriceMillicents: r.PriceMillicents, AIMarkupBasisPoints: int64(r.AiMarkupBasisPoints),
-			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, ModelKey: r.ModelKey, CustomerStart: true,
+			ComputeMillicentsPerGBHour: r.ComputeMillicentsPerGbHour, ChargeFailedRuns: r.ChargeFailedRuns, FailedChecks: failedChecksFrom(r.ChargeFailedChecks), ModelKey: r.ModelKey, CustomerStart: true,
 			TrialRuns: int(r.TrialRuns), Connections: string(r.Connections), Files: r.Files, Chat: r.Chat, ChatPricing: r.ChatPricing,
 			ChatMessagesMax: int(r.ChatMessagesMax)}})
 	}

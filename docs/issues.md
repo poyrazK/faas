@@ -10,6 +10,8 @@ the company's current plan and status.
 
 This page covers the everyday tasks. Step-by-step guides:
 
+- [Capture unhandled errors automatically](issues-automatic-capture.md) in Node
+  and Python apps, with no code.
 - [Report exceptions](issues-report-exceptions.md) from Node, Python, Go, the
   REST API or OpenTelemetry.
 - [Show original source in Node stack traces](issues-source-maps.md) with
@@ -23,10 +25,13 @@ Every option, API field and integration is in the
 
 ## What Issues records
 
-Issues has three sources:
+Issues has these sources:
 
+- **Unhandled errors in Node and Python apps**, captured with no code changes. New
+  apps start with this on. See
+  [Capture unhandled errors automatically](issues-automatic-capture.md).
 - **Exceptions your code reports** through the Node, Python or Go SDK, or
-  the REST API. Start here: these carry stack traces and group precisely.
+  the REST API. Use these for errors you handle, for Go, and to add tags.
 - **Exceptions exported over OpenTelemetry**, if your app already uses an
   OpenTelemetry SDK.
 - **HTTP 5xx responses from your app**, recorded automatically by Gregale with no
@@ -159,7 +164,8 @@ or handler usually breaks many routes at once:
 | Your app returned | Issue title |
 |---|---|
 | 500 (or another 5xx) | `HTTP 500 Internal Server Error from the app` |
-| 502, 503 or 504 | `HTTP 502 Bad Gateway from the app (a service it calls failed)` |
+| 502 or 503 | `HTTP 502 Bad Gateway from the app (a service it calls failed)` |
+| 504 | `HTTP 504 Gateway Timeout (the app, or a service it calls, did not answer in time)` |
 
 A 502, 503 or 504 that your app itself sent means your app's proxy or client
 could not reach something it depends on (class `upstream_5xx`); it is not a

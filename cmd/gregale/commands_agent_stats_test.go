@@ -21,6 +21,9 @@ func TestAgentStats(t *testing.T) {
 				// 9 of 12 judged runs succeeded; 1 was cancelled.
 				{Version: 4, Runs: 13, Succeeded: 9, Failed: 3, ModelSpendMillicents: 1_800_000, P50MS: 61_000, P95MS: 125_500, Looped: 2},
 				{Version: 3, Runs: 1}},
+				Presets: []api.AgentPresetStats{
+					{Preset: "codex", Runs: 8, Tries: 11, Passed: 6, Failed: 2, Won: 5, ModelSpendMillicents: 720_000, P50MS: 42_000},
+					{Runs: 3, Tries: 3}},
 				Scores: []api.AgentScoreStats{{Version: 4, Name: "feedback", Runs: 5, Average: 0.8}},
 				Tools:  []api.AgentToolStats{{Name: "Bash\x1b[31m", Where: api.AgentToolHarness, Calls: 40, Failed: 6}}}
 		}
@@ -37,7 +40,8 @@ func TestAgentStats(t *testing.T) {
 	if code != 0 || path != "/v1/agents/triage/stats?days=30" {
 		t.Fatalf("exit %d, request %s:\n%s", code, path, out)
 	}
-	for _, want := range []string{"75%", "USD 2.00", "1m1s", "2m5.5s", "harness", "40", "latest 14 run(s)", "LOOPED", "feedback", "0.80"} {
+	for _, want := range []string{"75%", "USD 2.00", "1m1s", "2m5.5s", "harness", "40", "latest 14 run(s)", "LOOPED", "feedback", "0.80",
+		"codex", "5 of 8 runs", "USD 1.20", "42s", "own image", "0 of 3 runs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -45,7 +49,7 @@ func TestAgentStats(t *testing.T) {
 	if strings.Contains(out, "\x1b") {
 		t.Errorf("a tool name reached the terminal unescaped: %q", out)
 	}
-	if code, out := runAgentRuns(t, "agent", "stats", "idle"); code != 0 || !strings.Contains(out, "No run of idle finished in the last 7 day(s)") {
+	if code, out := runAgentRuns(t, "agent", "stats", "idle"); code != 0 || strings.Contains(out, "PRESET") || !strings.Contains(out, "No run of idle finished in the last 7 day(s)") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	path = ""

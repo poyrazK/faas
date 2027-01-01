@@ -4,6 +4,7 @@ package fcvm
 
 import (
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -30,6 +31,15 @@ func MemAvailableMBForTest(t *testing.T) int64 { return memAvailableMB(t) }
 // VMCgroupIntForTest reads one integer file of an instance's cgroup.
 func VMCgroupIntForTest(plan api.Plan, instance, name string) (int64, error) {
 	return readCgroupInt(cgroupRoot+"/"+tenantCgroupParent(Lease{Instance: instance, Plan: plan})+"/"+PerInstanceScope(instance), name)
+}
+
+// SetVMCgroupForTest writes value to a file of an instance's cgroup.
+func SetVMCgroupForTest(t *testing.T, plan api.Plan, instance, name, value string) {
+	t.Helper()
+	path := cgroupRoot + "/" + tenantCgroupParent(Lease{Instance: instance, Plan: plan}) + "/" + PerInstanceScope(instance) + "/" + name
+	if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+		t.Fatalf("set %s to %q: %v", name, value, err)
+	}
 }
 
 // SandboxRootLayerForTest builds a sandbox session's private layer drive.

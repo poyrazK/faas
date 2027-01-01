@@ -4,6 +4,7 @@ package sched_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,17 @@ type sandboxRouter struct {
 	// volumeBusy nodes answer busy that many times; volumeHung never do.
 	volumeBusy map[string]int
 	volumeHung string
+	// volumeFull nodes say a session's volumes do not fit; roomAsked are the
+	// ones asked.
+	volumeFull []string
+	// volumeOnlyHere: a full node's copy may hold what no backup does.
+	volumeOnlyHere bool
+	roomMu         sync.Mutex
+	roomAsked      []string
+	// copyAnswers are what the nodes asked to copy a capture answer.
+	copyMu      sync.Mutex
+	copyAsked   []string
+	copyAnswers map[string]copyAnswer
 }
 
 func (r *sandboxRouter) RunSandbox(ctx context.Context, nodeID string, spec sched.SandboxSpec, hooks sched.SandboxHooks, control <-chan sched.SandboxControl) error {

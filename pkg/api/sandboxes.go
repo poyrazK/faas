@@ -308,6 +308,9 @@ const (
 	CodeSandboxPreviewHostnameTaken = "sandbox_preview_hostname_taken"
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
+	// CodeSandboxPreviewTimeout: the server behind the port accepted the
+	// request and sent no response headers within the preview's wait.
+	CodeSandboxPreviewTimeout = "sandbox_preview_timeout"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
 	CodeSandboxPreviewsOff = "sandbox_previews_off"
 
@@ -547,6 +550,9 @@ type CreateSandboxRequest struct {
 	// Private lets the session call the account's internal apps by name and
 	// join a group of sessions that reach each other (ADR-20261223130000 §1).
 	Private *SandboxPrivate `json:"private,omitempty"`
+	// MCP lets the session call tools of the account's own MCP servers at
+	// SandboxMCPURL, without their credentials (ADR-20261231093237).
+	MCP *SandboxMCP `json:"mcp,omitempty"`
 	// RegistryCredentials brokers a project's stored private-registry
 	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
 	// docker pull authenticates with placeholders the egress proxy swaps.
@@ -767,11 +773,23 @@ const SandboxImageDefaultRAMMB = 1024
 // SandboxNetwork is a session's egress (ADR-20261027090013 §6).
 type SandboxNetwork struct {
 	Mode string `json:"mode"`
+	// Policy names the account's network policy a web-mode session uses
+	// (ADR-20261230143000). Allow and Deny can narrow it, and an edit of the
+	// policy reaches the session while it runs. In a network update an omitted
+	// policy is kept, and SandboxNetworkPolicyNone takes the session off it.
+	Policy string `json:"policy,omitempty"`
 	// Allow and Deny narrow a web-mode session's domains
 	// (ADR-20261117091026 §2): rules added to the account's default
 	// policy, never widening it.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// Enforcement is SandboxEnforcementReport for a session whose own Allow
+	// and Deny are only reported (ADR-20261228185458 §6): the account's policy
+	// alone is enforced, and the traffic log marks what the rules would have
+	// refused. Empty enforces them. In an answer Allow and Deny are the
+	// enforced policy, and Reported the rules only reported.
+	Enforcement string               `json:"enforcement,omitempty"`
+	Reported    *SandboxEgressPolicy `json:"reported,omitempty"`
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
@@ -781,6 +799,12 @@ type SandboxNetwork struct {
 	// only on the nodes holding that address. Empty leaves from any node.
 	StaticEgress string `json:"static_egress,omitempty"`
 }
+
+// How a session's own egress rules apply (ADR-20261228185458 §6).
+const (
+	SandboxEnforcementEnforce = "enforce"
+	SandboxEnforcementReport  = "report"
+)
 
 // The static egress a session may ask for (ADR-20261220090000 §1).
 const (
@@ -975,6 +999,8 @@ var sandboxPreviewLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])
 type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
+	// Policy names the network policy the session uses (ADR-20261230143000).
+	Policy string `json:"policy,omitempty"`
 	SandboxEgressPolicy
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
@@ -983,8 +1009,10 @@ type SandboxEgress struct {
 	AppliedRevision int64 `json:"applied_revision"`
 	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
 	// when it is not running or its node gives it IPv4 only.
-	IPv6    bool                  `json:"ipv6"`
-	Domains []SandboxEgressDomain `json:"domains"`
+	IPv6 bool `json:"ipv6"`
+	// Reported are the rules the session only reports.
+	Reported *SandboxEgressPolicy  `json:"reported,omitempty"`
+	Domains  []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -1420,6 +1448,9 @@ type Sandbox struct {
 	// Private is what the session may reach privately (ADR-20261223130000
 	// §1). Lists leave it out.
 	Private *SandboxPrivate `json:"private,omitempty"`
+	// MCP is what the session may call at its URL, for a session created
+	// with mcp (ADR-20261231093237). Lists leave it out.
+	MCP *SandboxMCP `json:"mcp,omitempty"`
 	// Record says the browser session is recorded (ADR-20261201081510 §2),
 	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
 	// for the plan's.
@@ -2097,6 +2128,10 @@ const (
 	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
 	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
 	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
+	// CodeSandboxNetworkPolicyNotFound: no named network policy of that name.
+	// CodeSandboxNetworkPolicyInUse: a session not yet ended uses the policy.
+	CodeSandboxNetworkPolicyNotFound = "sandbox_network_policy_not_found"
+	CodeSandboxNetworkPolicyInUse    = "sandbox_network_policy_in_use"
 	// CodeSandboxTelemetryNotFound: no telemetry destination of that name.
 	// CodeSandboxTelemetryExists: one of that name exists.
 	CodeSandboxTelemetryNotFound = "sandbox_telemetry_not_found"

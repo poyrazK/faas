@@ -374,7 +374,7 @@ func (h *Handler) chatProblem(w http.ResponseWriter, acct state.Account, err err
 }
 
 func chatMessageJSON(m agentstore.Message, files bool) api.AgentChatMessage {
-	full := messageJSON(m)
+	full := m.API()
 	out := api.AgentChatMessage{Seq: full.Seq, Role: full.Role, State: full.State, Content: full.Content, Truncated: full.Truncated,
 		ReplyTo: full.ReplyTo, Question: full.Question, CreatedAt: full.CreatedAt}
 	if files && chatShowsFiles(m) {

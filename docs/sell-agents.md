@@ -34,6 +34,31 @@ spend on models, the command warns you: raise the price or lower the agent's
 To change an offer, run `set` again with only what changes. Runs already
 started keep their price.
 
+### Charge only for results that pass your checks
+
+> Outcome checks are off until Gregale turns them on for your account.
+
+If the agent has required [outcome checks](agents-as-code.md#check-that-the-work-was-done), a run
+counts as succeeded only when they pass. So a fixed price is charged only for a
+checked result. You choose what a run costs when a check fails:
+
+| When a check fails | Fixed price | Usage pricing |
+| --- | --- | --- |
+| The run is free | The default | `--failed-checks free` |
+| The customer pays what the run used | `--failed-checks charge`, with a usage price | `--failed-checks charge` |
+
+Without `--failed-checks`, usage pricing treats a failed check like any other
+failed run.
+
+```sh
+gregale agent offer set contract-review --price 2.50 --failed-checks charge \
+  --compute-price 0.10 --ai-markup-basis-points 2000
+```
+
+Such a run never costs more than the fixed price. The customer sees the rule
+before starting, and on each run whether the result passed. It does not see your
+checks. If Gregale could not run a check, the run is free.
+
 ## 2. Let customers start runs
 
 Write a JSON Schema of what a customer sends. The page makes a form from it.
@@ -161,7 +186,17 @@ For usage pricing, replace `price_usd`:
 ```
 
 `gregale agent offer set` cannot change such an offer. A release without the
-block withdraws the offer. Plans, limits and the page stay outside the file.
+block withdraws the offer. To charge for failed checks, add
+`charge_failed_checks: true` to `usage`, or next to `price_usd`:
+
+```yaml
+      price_usd: 2.50
+      failed_checks:
+        compute_usd_per_gb_hour: 0.10
+        ai_markup_percent: 20
+```
+
+Plans, limits and the page stay outside the file.
 
 ## 3. Open the customer's page
 
@@ -233,6 +268,101 @@ signs in through an organization's SSO. The app must have `--autoconfirm off`.
 If it was ever on, anyone may have registered with someone else's address:
 delete those users first.
 
+### Put the agents on your own site
+
+One script tag adds a button to your site that opens your agents: chat, forms,
+files and results. Saving a card, bills, disputes and schedules open the full
+page in a new tab.
+
+```sh
+gregale agent offer widget set --site https://www.example.com
+```
+
+`--site` takes the origin of your site; repeat it for up to 10. The command
+prints the script tag to paste into your pages:
+
+```html
+<script src="https://api.gregale.dev/v1/customer-agents/widget.js" data-widget="wgt_..." defer></script>
+```
+
+Add `data-agent="contract-review"` to show one agent, and `data-label` or
+`data-color` to change the button. If your site sends a content security
+policy, allow the script's origin in `script-src` and `frame-src`.
+
+Your visitors sign in in two ways:
+
+- **Your site says who they are.** On your backend, make a one-time link for
+  the signed-in customer, as in [step 3](#3-open-the-customers-page), and hand
+  it to the widget. The widget asks again on each page load:
+
+  ```html
+  <script>
+    (window.gregaleAgents ||= []).push((agents) => {
+      agents.user(() => fetch("/agents-link").then((r) => r.text()));
+    });
+  </script>
+  ```
+
+  `/agents-link` is a route of your own that answers with the link as text.
+  Check your own session there: whoever gets the link acts as that customer.
+  When the customer signs out of your site, call `agents.user(null)`.
+- **By email.** With a [public page](#let-strangers-sign-up), anyone else can
+  ask for a sign-in link in the widget. It opens the page of your site they
+  were on, and signs them up like the public page does.
+
+To let visitors try an agent before they give an email address, allow each of
+them 1 to 3 messages:
+
+```sh
+gregale agent offer widget set --visitor-messages 2 --visitor-messages-per-day 50
+```
+
+You pay for the models of these messages. The daily limit is for all visitors
+together: 100 unless you change it, at most 1,000. To keep room for customers
+who signed in, visitors must also sign in once visitors and customers together
+have started a quarter of your plan's daily runs.
+
+Visitors can only chat, and only with agents of the sign-up plan that need no
+files, inputs, connections or customer's own model key, and that do not remember
+their customers. A visitor's conversation is deleted a day after its last
+message.
+
+All visitors are one tenant in your tenant list, "Website visitors". Suspend it to
+stop them at once.
+
+To take the widget off every site, run `gregale agent offer widget delete`. The
+script tag works again when you set sites.
+
+### Ratings
+
+> Ratings are off until Gregale turns them on for your account.
+
+After a run finishes, the page asks your customer whether the result was good,
+with room for a comment. Read the answers, or find the runs that disappointed:
+
+```sh
+gregale agent offer rating list contract-review
+gregale agent run list --score-below 0.5
+```
+
+`gregale agent stats` shows the average of each version as `customer_rating`. You
+cannot change or delete a customer's rating.
+
+To show strangers how many customers were happy with each agent, turn it on for
+your public page:
+
+```sh
+gregale agent offer page set --show-ratings
+```
+
+An agent's number appears once 5 customers rated it in the last year. Only
+customers who were charged for that agent count, each with its newest rating.
+Comments are never public.
+
+On a page of your own, send the rating with the customer's token:
+`PUT /v1/platform-tenant-self/agent-runs/{id}/rating` with
+`{"positive": true, "comment": "..."}`.
+
 ### Make the page yours
 
 ```sh
@@ -270,11 +400,13 @@ three starts in a row that were refused, or five failed runs in a row.
 
 [Account webhooks](webhooks.md) tell you when a customer's run finishes
 (`agent_run.finished`), when a schedule pauses by itself
-(`agent_schedule.paused`), and when a customer reaches a daily or monthly
-limit (`agent_customer_limit.reached`, once per period).
+(`agent_schedule.paused`), when a customer reaches a daily or monthly
+limit (`agent_customer_limit.reached`, once per period), and when it disputes a
+charge (`agent_charge.disputed`).
 
-A customer can set one webhook of its own on the page. It gets the same three
-events about itself, with the result of a run but nothing about your costs. You
+A customer can set one webhook of its own on the page. It gets the first three
+events about itself, with the result of a run but nothing about your costs, and
+your answer to a dispute. You
 see it with the tenant's other webhooks and can delete it there. It does not
 count toward your webhook limit.
 
@@ -337,6 +469,21 @@ gregale agent offer charge waive <run-id> --tenant "$TENANT_ID" --reason "Wrong 
 
 If a finalized statement already bills the run, the customer gets the amount
 as prepaid credit.
+
+### Answer disputes
+
+A customer can dispute what a run cost, once, within 30 days, and says why. The
+charge stays on the bill until you answer:
+
+```sh
+gregale agent offer dispute list
+gregale agent offer dispute accept <run-id> --tenant "$TENANT_ID"
+gregale agent offer dispute reject <run-id> --tenant "$TENANT_ID" --reply "The report covers all 12 pages"
+```
+
+Accepting waives the charge. The customer reads your reply on the run's page.
+On a page of your own, open a dispute with the customer's token:
+`POST /v1/platform-tenant-self/agent-runs/{id}/dispute` with `{"reason": "..."}`.
 
 ## 6. Check your margin
 

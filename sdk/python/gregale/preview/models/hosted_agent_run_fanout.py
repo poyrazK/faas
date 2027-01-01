@@ -33,8 +33,11 @@ class HostedAgentRunFanout:
     """Model spend cap for all the runs together."""
     judge_run_id: UUID | Unset = UNSET
     winner_run_id: UUID | Unset = UNSET
+    automatic_winner_run_id: UUID | Unset = UNSET
+    """The winner a person replaced. Absent when nobody did, or when no candidate had passed."""
     picked_by: HostedAgentRunFanoutPickedBy | Unset = UNSET
-    """How the winner was found. `only` means one candidate passed."""
+    """How the winner was found. `only` means one candidate passed; `person` means it was chosen after the run had
+    ended."""
     reason: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -58,6 +61,10 @@ class HostedAgentRunFanout:
         if not isinstance(self.winner_run_id, Unset):
             winner_run_id = str(self.winner_run_id)
 
+        automatic_winner_run_id: str | Unset = UNSET
+        if not isinstance(self.automatic_winner_run_id, Unset):
+            automatic_winner_run_id = str(self.automatic_winner_run_id)
+
         picked_by: str | Unset = UNSET
         if not isinstance(self.picked_by, Unset):
             picked_by = self.picked_by
@@ -80,6 +87,8 @@ class HostedAgentRunFanout:
             field_dict["judge_run_id"] = judge_run_id
         if winner_run_id is not UNSET:
             field_dict["winner_run_id"] = winner_run_id
+        if automatic_winner_run_id is not UNSET:
+            field_dict["automatic_winner_run_id"] = automatic_winner_run_id
         if picked_by is not UNSET:
             field_dict["picked_by"] = picked_by
         if reason is not UNSET:
@@ -119,6 +128,13 @@ class HostedAgentRunFanout:
         else:
             winner_run_id = UUID(_winner_run_id)
 
+        _automatic_winner_run_id = d.pop("automatic_winner_run_id", UNSET)
+        automatic_winner_run_id: UUID | Unset
+        if isinstance(_automatic_winner_run_id, Unset):
+            automatic_winner_run_id = UNSET
+        else:
+            automatic_winner_run_id = UUID(_automatic_winner_run_id)
+
         _picked_by = d.pop("picked_by", UNSET)
         picked_by: HostedAgentRunFanoutPickedBy | Unset
         if isinstance(_picked_by, Unset):
@@ -135,6 +151,7 @@ class HostedAgentRunFanout:
             ai_budget_millicents=ai_budget_millicents,
             judge_run_id=judge_run_id,
             winner_run_id=winner_run_id,
+            automatic_winner_run_id=automatic_winner_run_id,
             picked_by=picked_by,
             reason=reason,
         )

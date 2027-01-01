@@ -833,6 +833,13 @@ func (h HostPolicy) Render() string {
 	// (spec §11, ADR-20261020123000, ADR-20261224101500).
 	fmt.Fprintf(&b, "    iifname %q ip daddr %s tcp dport { %s } accept\n", h.BridgeName, h.MasqueradeCIDR, joinInts(tenantBridgeTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q ip daddr %s udp dport { %s } accept\n", h.BridgeName, h.MasqueradeCIDR, joinInts(tenantBridgeDNSPorts, ","))
+	if len(h.AgentEgressRules) > 0 {
+		// An agent VM's web calls reach the edge through agentproxyd only,
+		// which enforces its rules (agentEdgeDetour). Any other address of
+		// this host would be a way round them.
+		fmt.Fprintf(&b, "    iifname %q meta mark & %#x == %#x tcp dport { %s } drop comment %q\n", h.BridgeName,
+			AgentEgressRoutingMark, AgentEgressRoutingMark, joinInts(tenantHairpinTCPPorts, ","), "faas agent egress only via the agent tunnel")
+	}
 	fmt.Fprintf(&b, "    iifname %q tcp dport { %s } accept\n", h.BridgeName, joinInts(tenantHairpinTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q meta l4proto { icmp, ipv6-icmp } accept\n", h.BridgeName)
 	fmt.Fprintf(&b, "    iifname %q drop\n", h.BridgeName)
@@ -854,6 +861,15 @@ func (h HostPolicy) Render() string {
 	// here. Only that veth, and only on-link messages (hop limit 255).
 	if u := h.AgentGatewayUplink; u != nil && u.Prefix6.IsValid() {
 		fmt.Fprintf(&b, "    iifname %q icmpv6 type { %s } ip6 hoplimit 255 accept comment %q\n", u.Iface, hostNDTypes, "faas agent gateway uplink neighbor discovery")
+	}
+	detour := h.agentEdgeDetour()
+	if detour != nil && h.AgentGatewayUplink != nil {
+		// agentproxyd's calls to this node's edge. Like the bridge's they
+		// skip the public entry's rules, and the edge's own per-address
+		// limits apply: the proxy gives each agent VM its own source
+		// (agentproxy.EdgeSources).
+		fmt.Fprintf(&b, "    iifname %q ip daddr { %s } tcp dport { %s } accept comment %q\n", h.AgentGatewayUplink.Iface,
+			joinAddrs(detour.own), joinInts(tenantHairpinTCPPorts, ","), "faas agent gateway to the local edge")
 	}
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
@@ -1028,7 +1044,7 @@ func (h HostPolicy) Render() string {
 	b.WriteString("  }\n")
 	b.WriteString("\n")
 	peerEntry, hairpinTo := h.peerEntryHairpin()
-	if h.ServiceTCP != nil || h.DatabaseRoute != nil || len(peerEntry) > 0 {
+	if h.ServiceTCP != nil || h.DatabaseRoute != nil || len(peerEntry) > 0 || detour != nil {
 		b.WriteString("  chain prerouting {\n")
 		b.WriteString("    type nat hook prerouting priority dstnat; policy accept;\n")
 		if p := h.ServiceTCP; p != nil {
@@ -1042,6 +1058,9 @@ func (h HostPolicy) Render() string {
 		if p := h.DatabaseRoute; p != nil {
 			fmt.Fprintf(&b, "    iifname %q ip daddr %s tcp dport %d dnat ip to %s:%d\n",
 				h.BridgeName, p.Address, DatabaseRoutePort, p.BridgeIP, p.ProxyPort)
+		}
+		if detour != nil {
+			detour.write(&b, h)
 		}
 		if len(peerEntry) > 0 {
 			fmt.Fprintf(&b, "    iifname %q ip daddr { %s } tcp dport 443 dnat ip to %s\n",
@@ -1153,6 +1172,84 @@ func (h HostPolicy) peerEntryHairpin() ([]netip.Addr, netip.Addr) {
 		}
 	}
 	return nil, netip.Addr{}
+}
+
+// agentEdgeStandIn stands for this node's entry address on a node with no
+// peers. It is in 192.88.99.0/24, the retired 6to4 relay range (RFC 7526),
+// which nothing on the internet may use; the uplink rule turns it back before
+// it could leave the host.
+var agentEdgeStandIn = netip.MustParseAddr("192.88.99.1")
+
+// agentEdge is how agent VMs' calls to the edges' entry addresses take the
+// agent tunnel (ADR-20261230090000).
+type agentEdge struct {
+	own     []netip.Addr // this node's IPv4 entry addresses
+	peers   []netip.Addr // the other edges'
+	standIn netip.Addr   // what the tunnel carries in place of own
+}
+
+// agentEdgeDetour is nil without a live agent VM or an IPv4 entry address.
+func (h HostPolicy) agentEdgeDetour() *agentEdge {
+	if len(h.AgentEgressRules) == 0 {
+		return nil
+	}
+	e := &agentEdge{peers: h.PeerEntryAddrs}
+	for _, a := range h.PublicEntryAddrs {
+		if a.Is4() {
+			e.own = append(e.own, a)
+		}
+	}
+	switch {
+	case len(e.own) == 0:
+		return nil
+	case len(e.peers) > 0:
+		// Every edge serves every app, so a peer's address means the same.
+		e.standIn = e.peers[0]
+	case h.AgentGatewayUplink != nil:
+		e.standIn = agentEdgeStandIn
+	}
+	return e
+}
+
+// AgentEdgeAddrs are the edges' IPv4 addresses as a node-placed gateway's
+// proxy sees them: this node's entry addresses, its peers' and the stand-in.
+// Empty without an entry address, or with the gateway on another host.
+func (h HostPolicy) AgentEdgeAddrs() []netip.Addr {
+	if h.AgentGatewayUplink == nil {
+		return nil
+	}
+	h.AgentEgressRules = []AgentEgressRule{{}} // the answer holds for any live agent VM
+	e := h.agentEdgeDetour()
+	if e == nil {
+		return nil
+	}
+	out := slices.Concat(e.own, e.peers)
+	if !slices.Contains(out, e.standIn) {
+		out = append(out, e.standIn)
+	}
+	return out
+}
+
+// write renders the detour's nat rules. The kernel delivers a packet for one
+// of the host's own addresses locally before any routing rule, the agent
+// tunnel's included, so an agent VM's call to this node's entry address goes
+// out under the stand-in, and comes back to the entry address when
+// agentproxyd dials it over the uplink.
+func (e *agentEdge) write(b *strings.Builder, h HostPolicy) {
+	ports := joinInts(tenantHairpinTCPPorts, ",")
+	marked := fmt.Sprintf("    iifname %q meta mark & %#x == %#x ip daddr", h.BridgeName, AgentEgressRoutingMark, AgentEgressRoutingMark)
+	if e.standIn.IsValid() {
+		fmt.Fprintf(b, "%s { %s } tcp dport { %s } dnat ip to %s\n", marked, joinAddrs(e.own), ports, e.standIn)
+	}
+	back := []netip.Addr{agentEdgeStandIn}
+	if len(e.peers) > 0 {
+		// Before the guests' hairpin rule, which would deliver it here.
+		fmt.Fprintf(b, "%s { %s } tcp dport { %s } accept\n", marked, joinAddrs(e.peers), ports)
+		back = e.peers
+	}
+	if u := h.AgentGatewayUplink; u != nil {
+		fmt.Fprintf(b, "    iifname %q ip daddr { %s } tcp dport { %s } dnat ip to %s\n", u.Iface, joinAddrs(back), ports, e.own[0])
+	}
 }
 
 func joinAddrs(addrs []netip.Addr) string {

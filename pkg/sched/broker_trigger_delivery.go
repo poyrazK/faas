@@ -116,20 +116,48 @@ func (l *Loop) deferTriggerItems(ctx context.Context, t sqlc.Trigger, poller tri
 	}
 }
 
-// deadLetterOversizedTriggerRecords records each oversized record without
-// its payload, dead-letters it as payload_too_large and settles the broker
-// delivery as a poison record: Kafka commits it, or holds it at the head of
-// its partition under the seek-to-offset strategy; NATS terminates it; Redis
-// and SQS remove it. A redelivery of one already dead-lettered settles from
-// its record, and one another dispatcher still holds goes back to the broker.
+// deadLetterOversizedTriggerRecords dead-letters each oversized record as
+// payload_too_large, without its payload.
 func (l *Loop) deadLetterOversizedTriggerRecords(ctx context.Context, store storeLike, t sqlc.Trigger, poller triggerSource, oversized []SourceRecord) {
-	admitted := make([]SourceRecord, 0, len(oversized))
+	withoutPayload := make([]SourceRecord, len(oversized))
+	for i, rec := range oversized {
+		withoutPayload[i] = omitRecordPayload(rec)
+	}
+	l.deadLetterTriggerRecords(ctx, store, t, poller, withoutPayload, triggerReasonPayloadTooLarge,
+		fmt.Sprintf(`{"payload_max_bytes":%d}`, t.PayloadMaxBytes))
+}
+
+// deadLetterUndecidedTriggerRecords dead-letters each record the filter could
+// not decide as a poison record (ADR-20261231100000). It keeps its payload,
+// so it can be replayed.
+func (l *Loop) deadLetterUndecidedTriggerRecords(ctx context.Context, store storeLike, t sqlc.Trigger, poller triggerSource, undecided []SourceRecord) {
+	if !externalBrokerPoller(poller) {
+		// These pollers dead-letter the message itself.
+		if err := poller.Nack(ctx, t, batchItemIDs(undecided), triggerReasonPoisonRecord); err != nil {
+			l.log.Warn("sched trigger tick: dead-letter undecided records", "trigger_id", t.ID.String(), "err", err)
+		}
+		return
+	}
+	l.deadLetterTriggerRecords(ctx, store, t, poller, undecided, triggerReasonPoisonRecord,
+		`{"error":"filter_criteria could not be evaluated for this record"}`)
+}
+
+// deadLetterTriggerRecords stores records that will not be dispatched,
+// dead-letters them for reason and settles the broker delivery as a poison
+// record: Kafka commits it, or holds it at the head of its partition under
+// the seek-to-offset strategy; NATS terminates it; Redis and SQS remove it. A
+// redelivery of one already dead-lettered settles from its record, and one
+// another dispatcher still holds goes back to the broker.
+func (l *Loop) deadLetterTriggerRecords(ctx context.Context, store storeLike, t sqlc.Trigger, poller triggerSource, records []SourceRecord, reason, detail string) {
+	admitted := make([]SourceRecord, 0, len(records))
 	var unstored []string
-	for _, rec := range oversized {
-		if _, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, []byte("{}"),
-			marshalJSON(rec.Headers), oversizedRecordMetadata(rec)); err != nil {
-			l.log.Warn("sched trigger tick: insert oversized record",
-				"trigger_id", t.ID.String(), "item_identifier", rec.ItemIdentifier, "err", err)
+	for _, rec := range records {
+		if err := storeTriggerRecord(rec, func(payload, headers, metadata []byte) error {
+			_, err := store.InsertTriggerRecord(ctx, t.ID.String(), rec.ItemIdentifier, payload, headers, metadata)
+			return err
+		}); err != nil {
+			l.log.Warn("sched trigger tick: insert record to dead-letter",
+				"trigger_id", t.ID.String(), "item_identifier", rec.ItemIdentifier, "reason", reason, "err", err)
 			unstored = append(unstored, rec.ItemIdentifier)
 			continue
 		}
@@ -140,20 +168,19 @@ func (l *Loop) deadLetterOversizedTriggerRecords(ctx context.Context, store stor
 	}
 	remaining, _, err := ackTerminalTriggerRedeliveries(ctx, store, poller, t, admitted)
 	if err != nil {
-		l.log.Warn("sched trigger tick: oversized record redelivery", "trigger_id", t.ID.String(), "err", err)
+		l.log.Warn("sched trigger tick: redelivery of a record to dead-letter", "trigger_id", t.ID.String(), "err", err)
 		return
 	}
 	items := batchItemIDs(remaining)
 	if len(items) == 0 {
 		return
 	}
-	detail := fmt.Sprintf(`{"payload_max_bytes":%d}`, t.PayloadMaxBytes)
 	finalized := l.deadLetterAllForApp(ctx, t.AppID.String(), t.AccountID.String(), t.ID.String(),
-		items, triggerReasonPayloadTooLarge, detail, store)
+		items, reason, detail, store)
 	l.observeESMRecordOutcome(t.Kind, wire.ESMRecordOutcomeDeadLetter, len(finalized))
 	reasons := make([]string, len(finalized))
 	for i := range reasons {
-		reasons[i] = triggerReasonPayloadTooLarge
+		reasons[i] = reason
 	}
 	l.nackTerminalItems(ctx, t, poller, finalized, reasons, nil)
 	if unsettled := missingItemIDs(items, finalized); len(unsettled) > 0 {
@@ -161,16 +188,40 @@ func (l *Loop) deadLetterOversizedTriggerRecords(ctx context.Context, store stor
 	}
 }
 
-// oversizedRecordMetadata is the broker metadata of an oversized record plus
-// payload_omitted_bytes: the record keeps no payload, so a replay cannot run
-// it from storage and the dashboard says why.
-func oversizedRecordMetadata(rec SourceRecord) []byte {
+// omitRecordPayload drops rec's payload and notes its size in the metadata as
+// payload_omitted_bytes, so a replay cannot run it from storage and the
+// dashboard says why.
+func omitRecordPayload(rec SourceRecord) SourceRecord {
 	meta := make(map[string]any, len(rec.Metadata)+1)
 	for k, v := range rec.Metadata {
 		meta[k] = v
 	}
 	meta["payload_omitted_bytes"] = len(rec.Payload)
-	return marshalJSON(meta)
+	rec.Payload, rec.Metadata = []byte("{}"), meta
+	return rec
+}
+
+// triggerKindOffPlan reports whether the app's plan no longer includes the
+// trigger's broker kind, as after a downgrade. Such a trigger is not polled:
+// its records stay with the broker, and its health says why. Other kinds have
+// their own gates, and a plan without triggers has a record rate of zero.
+func (l *Loop) triggerKindOffPlan(ctx context.Context, store storeLike, t sqlc.Trigger, planFor func(string) api.Plan) bool {
+	kind := api.TriggerKind(t.Kind)
+	switch kind {
+	case api.TriggerKindKafka, api.TriggerKindNATS, api.TriggerKindRedisStreams:
+	default:
+		return false
+	}
+	if planFor == nil {
+		return false
+	}
+	plan := planFor(t.AppID.String())
+	if limits, ok := api.LimitsFor(plan); !ok || !limits.TriggersAllowed || plan.AllowsTriggerKind(kind) {
+		return false
+	}
+	l.recordTriggerConsumerHealth(ctx, store, t, PollResult{
+		Error: fmt.Errorf("%s triggers are not available on the %s plan; upgrade to resume this trigger", kind, plan)})
+	return true
 }
 
 // releaseTriggerItems hands items back to the broker for a later delivery.

@@ -11,6 +11,7 @@ ListHostedAgentRunsState = Literal[
     "starting",
     "succeeded",
     "timed_out",
+    "verifying",
 ]
 
 LIST_HOSTED_AGENT_RUNS_STATE_VALUES: set[ListHostedAgentRunsState] = {
@@ -24,6 +25,7 @@ LIST_HOSTED_AGENT_RUNS_STATE_VALUES: set[ListHostedAgentRunsState] = {
     "starting",
     "succeeded",
     "timed_out",
+    "verifying",
 }
 
 

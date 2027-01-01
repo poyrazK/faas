@@ -202,6 +202,12 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 	if m := v.Memory; m != nil {
 		out.Memory = &gregalemanifest.AgentMemoryConfig{Provider: m.Provider, Model: m.Model}
 	}
+	if s := v.Scoring; s != nil {
+		out.Scoring = &gregalemanifest.AgentScoringConfig{Provider: s.Provider, Model: s.Model, Sample: s.Sample, MonthlyBudgetUSD: manifestUSD(s.MonthlyBudgetMillicents)}
+		for _, c := range s.Criteria {
+			out.Scoring.Criteria = append(out.Scoring.Criteria, gregalemanifest.AgentScoringCriterionConfig(c))
+		}
+	}
 	if f := v.Fanout; f != nil {
 		fanout, err := pulledFanout(*f)
 		if err != nil {
@@ -235,12 +241,47 @@ func pulledAgent(agent api.Agent, names agentNames) (gregalemanifest.AgentConfig
 		}
 		out.Deliver = append(out.Deliver, delivery)
 	}
+	checks, err := pullOutcomeChecks(v.OutcomeChecks)
+	if err != nil {
+		return out, err
+	}
+	out.OutcomeChecks = checks
 	return out, pullPolicy(&out, v.CapabilityPolicy, names)
+}
+
+func pullOutcomeChecks(checks []api.AgentOutcomeCheck) ([]gregalemanifest.AgentOutcomeCheckConfig, error) {
+	var out []gregalemanifest.AgentOutcomeCheckConfig
+	for _, c := range checks {
+		check := gregalemanifest.AgentOutcomeCheckConfig{Name: c.Name, Advisory: c.Advisory, Within: manifestSeconds(c.WithinSec)}
+		if c.SQL != nil {
+			check.SQL = &gregalemanifest.AgentSQLCheckConfig{Database: c.SQL.Database, Query: c.SQL.Query, Params: c.SQL.Params,
+				Expect: gregalemanifest.AgentSQLExpectConfig(c.SQL.Expect)}
+		}
+		if c.Object != nil {
+			check.Object = (*gregalemanifest.AgentObjectCheckConfig)(c.Object)
+		}
+		if h := c.HTTP; h != nil {
+			check.HTTP = &gregalemanifest.AgentHTTPCheckConfig{Method: h.Method, Path: h.Path, Expect: gregalemanifest.AgentHTTPExpectConfig{
+				Status: h.Expect.Status, Headers: h.Expect.Headers, BodyContains: h.Expect.BodyContains}}
+			for pointer, raw := range h.Expect.JSON {
+				var value any
+				if err := json.Unmarshal(raw, &value); err != nil {
+					return nil, fmt.Errorf("its outcome check %s cannot be read: %w", c.Name, err)
+				}
+				if check.HTTP.Expect.JSON == nil {
+					check.HTTP.Expect.JSON = map[string]any{}
+				}
+				check.HTTP.Expect.JSON[pointer] = value
+			}
+		}
+		out = append(out, check)
+	}
+	return out, nil
 }
 
 // pulledFanout is the fanout section of an agent version.
 func pulledFanout(f api.AgentFanout) (*gregalemanifest.AgentFanoutConfig, error) {
-	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick,
+	out := &gregalemanifest.AgentFanoutConfig{Count: f.Count, Variants: f.Variants, Test: f.Test, Pick: f.Pick, Retry: f.Retry,
 		BudgetUSD: manifestUSD(f.AIBudgetMillicents)}
 	for _, c := range f.Checks {
 		check := gregalemanifest.AgentTestExpectConfig{Pointer: c.Pointer, Contains: c.Contains, Exists: c.Exists}

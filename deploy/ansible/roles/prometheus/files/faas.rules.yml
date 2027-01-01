@@ -1270,10 +1270,10 @@ groups:
 
       - alert: FaasHostSecurityEvent
         expr: |
-          sum by (host, event) (increase(faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"}[15m])) > 0
+          sum by (host, event) (increase(faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"}[15m])) > 0
             or sum by (host, event) (
-              faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"}
-                unless faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace"} offset 15m
+              faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"}
+                unless faas_security_events_total{event=~"sudo_denied|account_change|kernel_lockdown|kernel_taint|audit_lost|auditd_stopped|secret_read_interactive|host_config_write_unattended|tetragon_secret_open|tetragon_module_load|tetragon_ptrace|tetragon_events_dropped"} offset 15m
             )
         labels:
           severity: warn
@@ -1294,6 +1294,26 @@ groups:
         annotations:
           summary: "Tetragon is not running on {{ $labels.instance }}"
           description: "tetragon.service is installed but not active on {{ $labels.instance }}, so guest-escape signals (setuid to root, secret opens, module loads, ptrace) are not reported. `journalctl -u tetragon -n 200` first; a crash loop stops restarting after 10 starts in 2 minutes (`systemctl reset-failed tetragon`)."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
+
+      # ADR-20261110183000 amendment 2: Tetragon runs but its events do not
+      # arrive, or nothing reads them. systemd alone asks for root several
+      # times a minute, so the stream is never quiet on a healthy node. The
+      # last leg is Tetragon without a reader: never installed, or its file
+      # and unit removed.
+      - alert: FaasTetragonBlind
+        expr: |
+          (time() - faas_tetragon_last_event_timestamp_seconds) > 900
+            or node_systemd_unit_state{name="faas-tetragon-events.service", state="active"} == 0
+            or (node_systemd_unit_state{name="tetragon.service", state="active"} == 1)
+              unless on (instance) faas_tetragon_last_event_timestamp_seconds
+        for: 5m
+        labels:
+          severity: warn
+          family: host_security
+        annotations:
+          summary: "Guest-escape detection is blind on {{ $labels.instance }}"
+          description: "No Tetragon event reached the alerts from {{ $labels.instance }} for 15 minutes, or faas-tetragon-events.service is not running, so an escaped guest would not page. Check `systemctl status tetragon faas-tetragon-events` and whether /var/log/tetragon/tetragon.log still grows. If nobody stopped it on purpose, treat it as part of a possible compromise."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasHostSecurityEvent.md"
 
   # ADR-20261110210000 §4: an app's owner node is the control plane's
@@ -11674,6 +11694,19 @@ groups:
           summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
           description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+      # ADR-20261230101742: sessions queue for volume disk, which more time
+      # does not make; a node that stays full needs budget or disk.
+      - alert: FaasSandboxVolumeDiskRefused
+        expr: sum by (instance) (increase(vmmd_sandbox_volume_refusals_total[30m])) > 0
+        for: 30m
+        labels:
+          severity: info
+          component: vmmd
+          family: sandboxes
+        annotations:
+          summary: "{{ $labels.instance }} has refused sandbox sessions for volume disk for 30 minutes"
+          description: "The node has no disk left to promise the sessions' volumes: vmmd_sandbox_volume_claimed_bytes is near vmmd_sandbox_volume_budget_bytes, or the free disk is near sandbox_node_min_free_disk_gb. The sessions wait in the queue and are tried again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxVolumeDiskRefused.md"
       # ADR-20261218142233: only failures that are ours count. tool_error,
       # example_failed and source_checkpoint_failed are usually the tool's
       # or its publisher's, and plan_limit is the owner's own limit.
@@ -11758,6 +11791,22 @@ groups:
           summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
           description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+      # ADR-20261224160000 amendment 1: the same for the templates of runs that
+      # name hosts, which plain runs cannot use. Without one those runs cold
+      # boot. Only configured networked shapes export the gauge.
+      - alert: FaasExecutionNetworkedTemplateNotReady
+        expr: schedd_execution_networked_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready networked code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready networked {{ $labels.runtime }} template on this node for 30 minutes, so runs that name hosts cold boot. Check schedd's journal for execution template publication failed with networked=true."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutionnetworkedtemplatenotready"
 
       # ADR-171 amendments 5 and 6: a ready template that no run restores
       # from. A template serves a run only on an exact runtime, memory and

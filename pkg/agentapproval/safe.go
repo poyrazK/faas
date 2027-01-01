@@ -106,6 +106,10 @@ var safe = map[string]bool{
 	"POST /v1/agent-connections/revoke_all": true,
 	// An agent names its own client; it changes only its own label.
 	"PUT /v1/agent-connections/self": true,
+	// The handler asks, unless a person's plan mandate covers the upgrade
+	// (PlanUpgradeRule); a mandate itself is refused to agents outright.
+	"POST /v1/agent-connections/self/plan-upgrade": true,
+	"PUT /v1/agent-connections/{}/plan-mandate":    true,
 	// A docs report touches nothing the customer owns (ADR-20261223190000).
 	"POST /v1/docs/feedback": true,
 	// The handler refuses agent keys outright (403), so the gate passes it

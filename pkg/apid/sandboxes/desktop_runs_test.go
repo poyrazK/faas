@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,15 @@ func TestOneCallDesktopRunRefusals(t *testing.T) {
 			s.oneCallErr = fmt.Errorf("create the session's run: %w", &agentstore.SandboxDesktopRunsBusyError{Active: 5})
 		}},
 		"switched off": {code: api.CodeSandboxDesktopRunUnavailable, setup: func(f *fixture, _ *runFakeStore) { f.h.DesktopRuns = false }},
+		// Amendment 9.
+		"files without a snapshot": {extra: `,"files":["orders.csv"]`, code: api.CodeValidation, setup: runFilesOn},
+		"a file outside":           {extra: `,"snapshot_id":"` + folderSnapshotID + `","files":["../etc/passwd"]`, code: api.CodeValidation, setup: runFilesOn},
+		"a file in outputs":        {extra: `,"snapshot_id":"` + folderSnapshotID + `","files":["outputs/a.csv"]`, code: api.CodeValidation, setup: runFilesOn},
+		"files switched off":       {extra: `,"snapshot_id":"` + folderSnapshotID + `"`, code: api.CodeSandboxDesktopRunUnavailable},
+		"a snapshot that is gone": {extra: `,"snapshot_id":"` + folderSnapshotID + `"`, code: api.CodeSandboxSnapshotNotFound, setup: func(f *fixture, s *runFakeStore) {
+			f.h.DesktopRunFiles, s.snapshotGone = true, true
+		}},
+		"a snapshot that is no ID": {extra: `,"snapshot_id":"orders"`, code: api.CodeValidation, setup: runFilesOn},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, store := desktopRunsFixture(t)
@@ -79,6 +89,42 @@ func TestOneCallDesktopRunRefusals(t *testing.T) {
 				t.Fatalf("= %d %s, %d sessions; want %s and none", w.Code, w.Body, len(store.admitted), tc.code)
 			}
 		})
+	}
+}
+
+func runFilesOn(f *fixture, _ *runFakeStore) { f.h.DesktopRunFiles = true }
+
+// adr: 20261215080439 amendment 9 — the desktop starts with the snapshot, and
+// the run keeps the names its model is told.
+func TestOneCallDesktopRunStartsWithFiles(t *testing.T) {
+	f, store := desktopRunsFixture(t)
+	f.h.DesktopRunFiles = true
+	for i, tc := range []struct {
+		extra string
+		want  []string
+	}{
+		{`,"snapshot_id":"` + folderSnapshotID + `","files":["orders.csv","invoices"]`, []string{"orders.csv", "invoices"}},
+		{`,"snapshot_id":"` + folderSnapshotID + `"`, []string{}},
+		{``, nil},
+	} {
+		if w := f.oneCallDesktopRun(pro(), tc.extra); w.Code != http.StatusAccepted {
+			t.Fatalf("%s = %d %s", tc.extra, w.Code, w.Body)
+		}
+		if got := store.created[i].InputFiles; !slices.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
+			t.Errorf("%s: the run has %#v, want %#v", tc.extra, got, tc.want)
+		}
+		if got := store.admitted[i].WorkspaceSnapshotID; (got == folderSnapshotID) != (tc.want != nil) {
+			t.Errorf("%s: the desktop starts from %q", tc.extra, got)
+		}
+	}
+	// As many names as a run takes, at their longest, fit in a request.
+	long := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("a/", 250)+`a",`, api.SandboxDesktopRunInputFilesMax), ",")
+	if w := f.oneCallDesktopRun(pro(), `,"files":[`+long+`]`); strings.Contains(w.Body.String(), "too large") || w.Code == http.StatusRequestEntityTooLarge {
+		t.Errorf("%d long names = %d %s", api.SandboxDesktopRunInputFilesMax, w.Code, w.Body)
+	}
+	// Each use renews the files for the plan's retention.
+	if kept := folderSnapshotID + " " + f.now.Add(30*24*time.Hour).UTC().Format(time.RFC3339); !slices.Equal(store.retained, []string{kept, kept}) {
+		t.Errorf("renewed %v", store.retained)
 	}
 }
 

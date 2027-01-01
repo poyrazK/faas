@@ -42,6 +42,9 @@ func TestIssuesAutoCapture(t *testing.T) {
 	}
 	if !s.step("on_by_default", func(t *testing.T) {
 		r := get(base + "/")
+		if got := str(object(t, tg.ok(t, time.Minute, "debug", "issue", "capture", "get", "--app", slug).stdout), "setting"); got != setting {
+			t.Fatalf("debug issue capture get answers %q, the app says %q", got, setting)
+		}
 		if setting != "auto" || r.status != http.StatusOK || str(jsonBody(t, r), "capture") != "1" {
 			t.Fatalf("issue_capture is %q and the app answers %s", setting, r)
 		}
@@ -100,10 +103,7 @@ func TestIssuesAutoCapture(t *testing.T) {
 		}
 	})
 	s.check("off_stops_running_app", func(t *testing.T) {
-		res := tg.apiCall(http.MethodPatch, "/v1/apps/"+slug, map[string]any{"issue_capture": "off"}, tg.scopedKey(t, "issues-auto", "deploy:write"))
-		if res.status/100 != 2 {
-			t.Fatalf("turn capture off: %s", res)
-		}
+		tg.ok(t, time.Minute, "debug", "issue", "capture", "disable", "--app", slug)
 		before := num(capturedIssue(t, tg, slug, "TypeError"), "event_count")
 		if r := get(base + "/orders/8"); r.status != http.StatusInternalServerError {
 			t.Fatalf("GET /orders/:id: %s", r)

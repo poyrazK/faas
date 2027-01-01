@@ -62,7 +62,9 @@ const (
 	Vmmd_SandboxCall_FullMethodName                             = "/onebox.faas.vmmd.v1.Vmmd/SandboxCall"
 	Vmmd_RunSandbox_FullMethodName                              = "/onebox.faas.vmmd.v1.Vmmd/RunSandbox"
 	Vmmd_DeleteSandboxVolume_FullMethodName                     = "/onebox.faas.vmmd.v1.Vmmd/DeleteSandboxVolume"
+	Vmmd_SandboxVolumeRoom_FullMethodName                       = "/onebox.faas.vmmd.v1.Vmmd/SandboxVolumeRoom"
 	Vmmd_WriteSandboxVolumeFiles_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/WriteSandboxVolumeFiles"
+	Vmmd_CopySandboxCapture_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/CopySandboxCapture"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
 	Vmmd_SaveSandboxBrowserProfile_FullMethodName               = "/onebox.faas.vmmd.v1.Vmmd/SaveSandboxBrowserProfile"
 	Vmmd_SandboxStats_FullMethodName                            = "/onebox.faas.vmmd.v1.Vmmd/SandboxStats"
@@ -77,6 +79,9 @@ const (
 	Vmmd_WaitBuilderReady_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/WaitBuilderReady"
 	Vmmd_DeleteWarmSnapshot_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/DeleteWarmSnapshot"
 	Vmmd_SnapshotBackingCurrent_FullMethodName                  = "/onebox.faas.vmmd.v1.Vmmd/SnapshotBackingCurrent"
+	Vmmd_PrepareAppVolumes_FullMethodName                       = "/onebox.faas.vmmd.v1.Vmmd/PrepareAppVolumes"
+	Vmmd_PublishJobVolume_FullMethodName                        = "/onebox.faas.vmmd.v1.Vmmd/PublishJobVolume"
+	Vmmd_DropJobVolume_FullMethodName                           = "/onebox.faas.vmmd.v1.Vmmd/DropJobVolume"
 	Vmmd_RetireNativeRuntimeSnapshotObject_FullMethodName       = "/onebox.faas.vmmd.v1.Vmmd/RetireNativeRuntimeSnapshotObject"
 	Vmmd_FrameworkReady_FullMethodName                          = "/onebox.faas.vmmd.v1.Vmmd/FrameworkReady"
 	Vmmd_Destroy_FullMethodName                                 = "/onebox.faas.vmmd.v1.Vmmd/Destroy"
@@ -285,10 +290,18 @@ type VmmdClient interface {
 	// running session uses is refused with FailedPrecondition; one that is not
 	// here is not an error.
 	DeleteSandboxVolume(ctx context.Context, in *DeleteSandboxVolumeRequest, opts ...grpc.CallOption) (*DeleteSandboxVolumeResponse, error)
+	// SandboxVolumeRoom reports whether this node would promise a session its
+	// volumes now (ADR-20261231023000). schedd asks before it places one; the
+	// node promises nothing until the session starts.
+	SandboxVolumeRoom(ctx context.Context, in *SandboxVolumeRoomRequest, opts ...grpc.CallOption) (*SandboxVolumeRoomResponse, error)
 	// WriteSandboxVolumeFiles writes uploaded files over a named volume's
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
 	WriteSandboxVolumeFiles(ctx context.Context, in *WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*WriteSandboxVolumeFilesResponse, error)
+	// CopySandboxCapture fetches a session capture from the shared store into
+	// this node's cache, starting no VM, so a later start from it reads local
+	// files (ADR-20261218142233 §8). It waits while the node copies others.
+	CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -392,6 +405,19 @@ type VmmdClient interface {
 	// after a release to find captures the release made stale and refresh them
 	// before a customer request wakes the app (ADR-20261106214916).
 	SnapshotBackingCurrent(ctx context.Context, in *SnapshotBackingCurrentRequest, opts ...grpc.CallOption) (*SnapshotBackingCurrentResponse, error)
+	// PrepareAppVolumes makes volume versions files on this node, before a
+	// deployment that reads them boots here (ADR-20261228093500 §3). It returns
+	// once they are all here; a caller that gives up leaves the downloads
+	// running and asks again. ResourceExhausted: the node has no room for them.
+	// Unimplemented: this vmmd boots no app with volumes.
+	PrepareAppVolumes(ctx context.Context, in *PrepareAppVolumesRequest, opts ...grpc.CallOption) (*PrepareAppVolumesResponse, error)
+	// PublishJobVolume stores what a finished job wrote to its volume as a new
+	// version (ADR-20261228093500 §4). The job's VM has ended. Asking again
+	// joins the upload or returns the stored version. NotFound: this node has
+	// no such copy. FailedPrecondition: the VM still runs.
+	PublishJobVolume(ctx context.Context, in *PublishJobVolumeRequest, opts ...grpc.CallOption) (*PublishJobVolumeResponse, error)
+	// DropJobVolume deletes the copy of a job whose output is not published.
+	DropJobVolume(ctx context.Context, in *DropJobVolumeRequest, opts ...grpc.CallOption) (*DropJobVolumeResponse, error)
 	// RetireNativeRuntimeSnapshotObject removes one object of a native runtime
 	// capture from the tree only vmmd writes (ADR 20261022184951 amendment 1).
 	// imaged decides what to collect; vmmd accepts only a v2 capture object key
@@ -1283,10 +1309,30 @@ func (c *vmmdClient) DeleteSandboxVolume(ctx context.Context, in *DeleteSandboxV
 	return out, nil
 }
 
+func (c *vmmdClient) SandboxVolumeRoom(ctx context.Context, in *SandboxVolumeRoomRequest, opts ...grpc.CallOption) (*SandboxVolumeRoomResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxVolumeRoomResponse)
+	err := c.cc.Invoke(ctx, Vmmd_SandboxVolumeRoom_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *vmmdClient) WriteSandboxVolumeFiles(ctx context.Context, in *WriteSandboxVolumeFilesRequest, opts ...grpc.CallOption) (*WriteSandboxVolumeFilesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WriteSandboxVolumeFilesResponse)
 	err := c.cc.Invoke(ctx, Vmmd_WriteSandboxVolumeFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) CopySandboxCapture(ctx context.Context, in *CopySandboxCaptureRequest, opts ...grpc.CallOption) (*CopySandboxCaptureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CopySandboxCaptureResponse)
+	err := c.cc.Invoke(ctx, Vmmd_CopySandboxCapture_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1427,6 +1473,36 @@ func (c *vmmdClient) SnapshotBackingCurrent(ctx context.Context, in *SnapshotBac
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SnapshotBackingCurrentResponse)
 	err := c.cc.Invoke(ctx, Vmmd_SnapshotBackingCurrent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) PrepareAppVolumes(ctx context.Context, in *PrepareAppVolumesRequest, opts ...grpc.CallOption) (*PrepareAppVolumesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PrepareAppVolumesResponse)
+	err := c.cc.Invoke(ctx, Vmmd_PrepareAppVolumes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) PublishJobVolume(ctx context.Context, in *PublishJobVolumeRequest, opts ...grpc.CallOption) (*PublishJobVolumeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishJobVolumeResponse)
+	err := c.cc.Invoke(ctx, Vmmd_PublishJobVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) DropJobVolume(ctx context.Context, in *DropJobVolumeRequest, opts ...grpc.CallOption) (*DropJobVolumeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DropJobVolumeResponse)
+	err := c.cc.Invoke(ctx, Vmmd_DropJobVolume_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2287,10 +2363,18 @@ type VmmdServer interface {
 	// running session uses is refused with FailedPrecondition; one that is not
 	// here is not an error.
 	DeleteSandboxVolume(context.Context, *DeleteSandboxVolumeRequest) (*DeleteSandboxVolumeResponse, error)
+	// SandboxVolumeRoom reports whether this node would promise a session its
+	// volumes now (ADR-20261231023000). schedd asks before it places one; the
+	// node promises nothing until the session starts.
+	SandboxVolumeRoom(context.Context, *SandboxVolumeRoomRequest) (*SandboxVolumeRoomResponse, error)
 	// WriteSandboxVolumeFiles writes uploaded files over a named volume's
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
 	WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error)
+	// CopySandboxCapture fetches a session capture from the shared store into
+	// this node's cache, starting no VM, so a later start from it reads local
+	// files (ADR-20261218142233 §8). It waits while the node copies others.
+	CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error)
 	// PersistSandboxWorkspace archives a session's workspace to the artifact
 	// store (ADR-20261027090013 step 7). vmmd asks agentd, on the session's
 	// RunSandbox stream, for a reservation within the account's snapshot
@@ -2394,6 +2478,19 @@ type VmmdServer interface {
 	// after a release to find captures the release made stale and refresh them
 	// before a customer request wakes the app (ADR-20261106214916).
 	SnapshotBackingCurrent(context.Context, *SnapshotBackingCurrentRequest) (*SnapshotBackingCurrentResponse, error)
+	// PrepareAppVolumes makes volume versions files on this node, before a
+	// deployment that reads them boots here (ADR-20261228093500 §3). It returns
+	// once they are all here; a caller that gives up leaves the downloads
+	// running and asks again. ResourceExhausted: the node has no room for them.
+	// Unimplemented: this vmmd boots no app with volumes.
+	PrepareAppVolumes(context.Context, *PrepareAppVolumesRequest) (*PrepareAppVolumesResponse, error)
+	// PublishJobVolume stores what a finished job wrote to its volume as a new
+	// version (ADR-20261228093500 §4). The job's VM has ended. Asking again
+	// joins the upload or returns the stored version. NotFound: this node has
+	// no such copy. FailedPrecondition: the VM still runs.
+	PublishJobVolume(context.Context, *PublishJobVolumeRequest) (*PublishJobVolumeResponse, error)
+	// DropJobVolume deletes the copy of a job whose output is not published.
+	DropJobVolume(context.Context, *DropJobVolumeRequest) (*DropJobVolumeResponse, error)
 	// RetireNativeRuntimeSnapshotObject removes one object of a native runtime
 	// capture from the tree only vmmd writes (ADR 20261022184951 amendment 1).
 	// imaged decides what to collect; vmmd accepts only a v2 capture object key
@@ -2974,8 +3071,14 @@ func (UnimplementedVmmdServer) RunSandbox(grpc.BidiStreamingServer[RunSandboxReq
 func (UnimplementedVmmdServer) DeleteSandboxVolume(context.Context, *DeleteSandboxVolumeRequest) (*DeleteSandboxVolumeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteSandboxVolume not implemented")
 }
+func (UnimplementedVmmdServer) SandboxVolumeRoom(context.Context, *SandboxVolumeRoomRequest) (*SandboxVolumeRoomResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SandboxVolumeRoom not implemented")
+}
 func (UnimplementedVmmdServer) WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteSandboxVolumeFiles not implemented")
+}
+func (UnimplementedVmmdServer) CopySandboxCapture(context.Context, *CopySandboxCaptureRequest) (*CopySandboxCaptureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CopySandboxCapture not implemented")
 }
 func (UnimplementedVmmdServer) PersistSandboxWorkspace(context.Context, *PersistSandboxWorkspaceRequest) (*PersistSandboxWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PersistSandboxWorkspace not implemented")
@@ -3018,6 +3121,15 @@ func (UnimplementedVmmdServer) DeleteWarmSnapshot(context.Context, *DeleteWarmSn
 }
 func (UnimplementedVmmdServer) SnapshotBackingCurrent(context.Context, *SnapshotBackingCurrentRequest) (*SnapshotBackingCurrentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SnapshotBackingCurrent not implemented")
+}
+func (UnimplementedVmmdServer) PrepareAppVolumes(context.Context, *PrepareAppVolumesRequest) (*PrepareAppVolumesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PrepareAppVolumes not implemented")
+}
+func (UnimplementedVmmdServer) PublishJobVolume(context.Context, *PublishJobVolumeRequest) (*PublishJobVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishJobVolume not implemented")
+}
+func (UnimplementedVmmdServer) DropJobVolume(context.Context, *DropJobVolumeRequest) (*DropJobVolumeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DropJobVolume not implemented")
 }
 func (UnimplementedVmmdServer) RetireNativeRuntimeSnapshotObject(context.Context, *RetireNativeRuntimeSnapshotObjectRequest) (*RetireNativeRuntimeSnapshotObjectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetireNativeRuntimeSnapshotObject not implemented")
@@ -3835,6 +3947,24 @@ func _Vmmd_DeleteSandboxVolume_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Vmmd_SandboxVolumeRoom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SandboxVolumeRoomRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).SandboxVolumeRoom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_SandboxVolumeRoom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).SandboxVolumeRoom(ctx, req.(*SandboxVolumeRoomRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Vmmd_WriteSandboxVolumeFiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(WriteSandboxVolumeFilesRequest)
 	if err := dec(in); err != nil {
@@ -3849,6 +3979,24 @@ func _Vmmd_WriteSandboxVolumeFiles_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).WriteSandboxVolumeFiles(ctx, req.(*WriteSandboxVolumeFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_CopySandboxCapture_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CopySandboxCaptureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).CopySandboxCapture(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_CopySandboxCapture_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).CopySandboxCapture(ctx, req.(*CopySandboxCaptureRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4101,6 +4249,60 @@ func _Vmmd_SnapshotBackingCurrent_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).SnapshotBackingCurrent(ctx, req.(*SnapshotBackingCurrentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_PrepareAppVolumes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PrepareAppVolumesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).PrepareAppVolumes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_PrepareAppVolumes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).PrepareAppVolumes(ctx, req.(*PrepareAppVolumesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_PublishJobVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishJobVolumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).PublishJobVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_PublishJobVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).PublishJobVolume(ctx, req.(*PublishJobVolumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_DropJobVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DropJobVolumeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).DropJobVolume(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_DropJobVolume_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).DropJobVolume(ctx, req.(*DropJobVolumeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5297,8 +5499,16 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Vmmd_DeleteSandboxVolume_Handler,
 		},
 		{
+			MethodName: "SandboxVolumeRoom",
+			Handler:    _Vmmd_SandboxVolumeRoom_Handler,
+		},
+		{
 			MethodName: "WriteSandboxVolumeFiles",
 			Handler:    _Vmmd_WriteSandboxVolumeFiles_Handler,
+		},
+		{
+			MethodName: "CopySandboxCapture",
+			Handler:    _Vmmd_CopySandboxCapture_Handler,
 		},
 		{
 			MethodName: "PersistSandboxWorkspace",
@@ -5355,6 +5565,18 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SnapshotBackingCurrent",
 			Handler:    _Vmmd_SnapshotBackingCurrent_Handler,
+		},
+		{
+			MethodName: "PrepareAppVolumes",
+			Handler:    _Vmmd_PrepareAppVolumes_Handler,
+		},
+		{
+			MethodName: "PublishJobVolume",
+			Handler:    _Vmmd_PublishJobVolume_Handler,
+		},
+		{
+			MethodName: "DropJobVolume",
+			Handler:    _Vmmd_DropJobVolume_Handler,
 		},
 		{
 			MethodName: "RetireNativeRuntimeSnapshotObject",

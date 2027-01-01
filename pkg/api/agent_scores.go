@@ -4,19 +4,29 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 )
 
 // Scores of an agent run (ADR-20261222121500 amendment 7).
 
-// Who gave a score: a caller with a key, or a web page's visitor with a token.
+// Who gave a score: a caller with a key, a web page's visitor with a token,
+// the customer a sold agent ran for (ADR-20261228160000), or the model of the
+// agent's own scoring (AgentScoring).
 const (
-	AgentRunScoreSourceAPI  = "api"
-	AgentRunScoreSourceUser = "user"
+	AgentRunScoreSourceAPI      = "api"
+	AgentRunScoreSourceUser     = "user"
+	AgentRunScoreSourceCustomer = "customer"
+	AgentRunScoreSourceAuto     = "auto"
 )
 
 // AgentRunScoreNameDefault is the name of a score token that names none.
 const AgentRunScoreNameDefault = "feedback"
+
+var agentRunScoreName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// ValidAgentRunScoreName reports whether name can name a score.
+func ValidAgentRunScoreName(name string) bool { return agentRunScoreName.MatchString(name) }
 
 // AgentRunScoreTokenPrefix starts every score token.
 const AgentRunScoreTokenPrefix = "gsc_"

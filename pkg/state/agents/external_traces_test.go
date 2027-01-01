@@ -80,16 +80,28 @@ func TestExternalTraces(t *testing.T) {
 		t.Errorf("spans %+v", spans)
 	}
 
-	// Past the quota a new trace is refused, and one already begun is finished.
-	tight := agents.ExternalTraceLimits{Spans: 3}
+	// Past the quota a new trace is refused, and one already begun is finished
+	// with at most a tenth of the quota.
+	const quota = 100 / api.AgentTraceFinishPercent
+	var fill []intake.Span
+	for i := range quota - 3 {
+		fill = append(fill, outsideSpan(trace1, 100+i, root, at, nil))
+	}
+	tight := agents.ExternalTraceLimits{Spans: quota}
+	if res := add(tight, fill...); res.OverQuota != 0 || res.MonthSpans != quota {
+		t.Fatalf("up to the quota %+v", res)
+	}
 	res := add(tight, outsideSpan(trace2, 1, "", at, nil), outsideSpan(trace1, 4, root, at, nil))
-	if res.Stored != 1 || res.OverQuota != 1 || res.MonthSpans != 4 {
+	if res.Stored != 1 || res.OverQuota != 1 || res.MonthSpans != quota+1 {
 		t.Fatalf("past the quota %+v", res)
+	}
+	if res := add(tight, outsideSpan(trace1, 5, root, at, nil)); res.Stored != 0 || res.OverQuota != 1 {
+		t.Fatalf("a begun trace grows without end: %+v", res)
 	}
 	if _, _, err := s.ExternalTrace(ctx, account, trace2); !errors.Is(err, agents.ErrNotFound) {
 		t.Errorf("a refused trace is there: %v", err)
 	}
-	if a, err := s.ExternalTraceAccount(ctx, account); err != nil || a.Spans != 4 || a.RefusedSpans != 1 || a.RecordContent {
+	if a, err := s.ExternalTraceAccount(ctx, account); err != nil || a.Spans != quota+1 || a.RefusedSpans != 2 || a.RecordContent {
 		t.Errorf("account %+v, %v", a, err)
 	}
 

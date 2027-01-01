@@ -22,7 +22,7 @@ type ConnRecord struct {
 	AccountID string
 	SandboxID string
 	Host      string         // the SNI or Host name
-	Dest      netip.AddrPort // the address the VM dialed
+	Dest      netip.AddrPort // the address the VM dialed, or the IPv4 one it fell back to
 	Egress    netip.Addr     // the agent public address it left from
 	Via       string         // the customer proxy it went through, without credentials
 	// ProxyStatus is the customer proxy's answer to CONNECT, 0 when it gave
@@ -39,6 +39,12 @@ type ConnRecord struct {
 	BytesUp   int64 // VM to destination
 	BytesDown int64 // destination to VM
 	Outcome   string
+
+	// reg is the session's registration once it is known, and traffic its
+	// running count once the connection was let out (traffic.go).
+	reg     Registration
+	conn    *vmConn
+	traffic *TrafficConn
 }
 
 // logConn writes rec as one JSON line.

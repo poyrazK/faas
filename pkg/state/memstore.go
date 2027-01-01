@@ -366,6 +366,11 @@ type MemStore struct {
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
 	releaseNoteSummaries                       []ReleaseNoteSummary
+	visualChecks                               map[string]VisualCheck
+	releaseVisualChecks                        map[string]*memReleaseVisualCheck
+	releaseNotesDeliveries                     map[string]ReleaseNotesDelivery
+	releaseNotesSends                          map[string]*memReleaseNotesSend
+	migrationChecks                            map[string]MigrationCheckRecord
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
 	deploymentActivationLocks                  map[string]*deploymentActivationLock
@@ -1715,6 +1720,8 @@ type MemStore struct {
 	// ADR-20261111114059: agent keys' budgets and monthly spend.
 	agentKeyBudgets  map[string]AgentKeyBudget
 	agentBudgetSpend map[agentBudgetSpendKey]int64
+	// agentPlanMandates mirrors agent_plan_mandates (ADR-20261225143614 §2).
+	agentPlanMandates map[string]AgentPlanMandate
 	// agentUndoRecords: ADR-20261112080601.
 	agentUndoRecords []AgentUndoRecord
 	orgsBySlug       map[string]string // lower(slug) -> id
@@ -5432,7 +5439,7 @@ func (m *MemStore) ApplyProjectReconcile(
 				return ProjectReconcileResult{}, err
 			}
 			if limits.CronLimitPerApp > 0 && desiredPerWorkload[cron.WorkloadName] > limits.CronLimitPerApp {
-				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
+				return ProjectReconcileResult{}, &QuotaError{Kind: QuotaErrorKindCrons, Scope: CronQuotaScopeApp, Limit: limits.CronLimitPerApp, Observed: desiredPerWorkload[cron.WorkloadName]}
 			}
 		}
 		projectAppIDs := make(map[string]bool, len(liveProjectApps))
@@ -26726,6 +26733,9 @@ func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlert
 	}
 	if p.AgentName != nil {
 		r.AgentName = *p.AgentName
+	}
+	if p.AgentScoreName != nil {
+		r.AgentScoreName = *p.AgentScoreName
 	}
 	// Action (issue #976 / ADR-122 / SAFE-RELEASES-B). Pointer PATCH
 	// shape so a missing field leaves the row alone. Mirrors the

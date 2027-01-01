@@ -112,3 +112,45 @@ does.
 - An app instance that started before its node had service addresses cannot
   resolve a session's name until it restarts.
 - HTTPS on 443 to a session does not work; another port does.
+
+## Amendment 1 (2026-12-31): calls fail when the session's machine disappears
+
+A test with the session on another machine (`TestMetalSandboxHost`, run with
+`FAAS_TEST_SANDBOX_HOST`) showed that calls hang when that machine drops off
+the network. It sends no reset, and the gateways' connections to nodes had no
+limit of their own, so a call waited for TCP to give up, about 15 minutes.
+
+Both gateways now open connections to other machines with `wire.DialNode`.
+Linux ends such a connection when nothing it sent is acknowledged for 10
+seconds (`TCP_USER_TIMEOUT`, as uploads to object storage already do). A quiet
+connection is probed after 5 seconds and then every 2, so a call that only
+waits for an answer ends after about 11 seconds, and one lost probe ends
+nothing. An attempt to reconnect takes at most 5 seconds, and attempts are at
+most about 5 seconds apart. A forward that finds forwardd's connection dead
+may then wait for one attempt to reach vmmd, about 16 seconds in all. Apps' HTTP, TCP and UDP traffic between machines shares these
+connections, so a network loss of more than 10 seconds ends its requests in
+flight too; before, they resumed if the network came back.
+
+Only the calling side changes, so nodes can be updated in any order. gRPC
+keepalive was not used: vmmd would have to allow the pings first, or it closes
+the connection.
+
+## Amendment 2 (2026-12-31): an account flag
+
+The switches of §5, and the two of ADR-20261223130000 §5, turn private
+networking on for every account at once. A create with `private.apps`,
+`private.callers` or `private.group` now also needs the account's
+`sandbox-private-networking` flag (internal, under `agents`, off by default),
+so the owner account can try it first.
+
+- One flag covers all three. They ship together, and the switches still turn
+  each off alone.
+- The flag is decided for the request, so a rule may name an organization. It
+  is asked about the account that creates the session. An app's owner still
+  agrees through the app's own setting.
+- Without it, create answers the same 422 `sandbox_private_disabled`, and
+  `GET /v1/capabilities` hides the capability while the flag or all three
+  switches are off.
+- Like the switches, it gates new sessions. One that already has private
+  access keeps it until it ends.
+- Connectors (ADR-20261226073706) keep only their own switch.

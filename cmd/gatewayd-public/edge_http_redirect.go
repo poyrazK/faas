@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	stdlog "log"
@@ -77,7 +76,8 @@ func httpsRedirect(platformDomain string) http.Handler {
 // startEdgeHTTPRedirect opens and serves the redirect listener until ctx
 // ends. The socket is shared with a hand-off successor like the others, so
 // both generations may answer redirects while they overlap. It returns a
-// stop func that closes the server; nil addr starts nothing.
+// stop func that answers the connections already accepted and closes the
+// server; nil addr starts nothing.
 func startEdgeHTTPRedirect(ctx context.Context, addr, platformDomain string, log *slog.Logger) (func(), error) {
 	if addr == "" {
 		return func() {}, nil
@@ -95,14 +95,21 @@ func startEdgeHTTPRedirect(ctx context.Context, addr, platformDomain string, log
 		MaxHeaderBytes:    edgeRedirectMaxHeaderBytes,
 		ErrorLog:          stdlog.New(io.Discard, "", 0),
 	}
+	drain := wire.NewHTTPDrain(srv)
+	serving := drain.Listener(ln)
 	go func() {
 		log.Info("gatewayd-public: http redirect listening", "addr", ln.Addr().String())
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := drain.ServeErr(srv.Serve(serving)); err != nil {
 			log.Warn("gatewayd-public: http redirect stopped", "err", err)
 		}
 	}()
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	return func() {
+		// After a hand-off ctx is live, and a client that connected to this
+		// generation still gets its redirect; on a stop ctx has ended.
+		drainCtx, cancel := context.WithTimeout(ctx, edgeRedirectReadHeaderTimeout)
+		defer cancel()
+		_ = drain.Shutdown(drainCtx, srv)
 		stop()
 		_ = srv.Close()
 	}, nil

@@ -539,3 +539,91 @@ condition could not work in a pipeline.
 - **A stage's link to a pull request no longer sets `GITHUB_REF`.** It names the stage's cache. By
   mistake it also set the ref and base branch, for stages with `reuse` too.
 - **A pipeline started any other way has no event,** and the variables are left out.
+
+## Amendment 12 (2026-12-29): secrets on named branches
+
+No job that GitHub starts can use a secret (section 4), so a push to `main` can be tested but
+not deployed. Section 4 stands for pull requests: whoever can push any branch can change the
+scripts a job runs. A push to a branch the owner named is different, because the owner can
+restrict who changes that branch.
+
+### What the owner sets
+
+- **A trigger gets `allow_secrets`** (CLI `--allow-secrets`), off by default. It needs
+  `skip_pull_requests`. Its push branches and its schedule's branch are then the only ones
+  whose runs get the definition's `secrets`.
+- **Tests and deployment are two definitions.** The one for pull requests has no secrets; the
+  one for `main` has them. One definition that drops its secrets on pull requests was rejected:
+  it would fail there without a clear reason, and one wrong setting would leak them.
+- **Setting such a trigger needs `secrets:read`**, as saving or running a definition with
+  secrets already does. That credential's consent covers later runs and later revisions, since
+  only a credential with the same right can save a revision that has secrets. The audit
+  log records who gave it. Removing the trigger takes it back for runs that have not started.
+- **Exact branch names only**, as today. A pattern such as `release/*` would let anyone create a
+  branch that matches.
+- **Branch protection is the owner's.** `trigger set` warns when GitHub reports a named branch as
+  unprotected, or cannot say. It does not refuse, because GitHub does not offer protection to
+  every private repository. Without protection, every writer of the repository can read the
+  secrets, and the guide says so.
+  The answer to setting the trigger lists `unprotected_branches` and `unchecked_branches`; a
+  branch that does not exist yet is unchecked. GitHub's answer covers branch protection rules
+  and rulesets, but not what they allow: a rule may still let every writer push.
+
+### What the platform checks
+
+Each time before a job gets its secrets, and again for a re-run:
+
+1. The run is a push or a schedule, never a pull request or a merge result.
+2. The trigger still has `allow_secrets` and still names the branch.
+3. The commit is the head of that branch now. Pushes already work this way, also for a re-run.
+   It is new for schedules, which otherwise test the commit they found when they were due.
+
+A definition with secrets that fails the first check, or whose trigger does not allow secrets, ends
+its Check as `action_required`. A branch that the trigger no longer names cancels the run, and so
+does a newer commit. If a secret was revoked, the run fails and says so. If GitHub cannot be read, the run
+waits and is tried again. The platform never starts the job without its secrets instead.
+
+Everything else keeps its rule: secrets come from a sandbox job environment that is not
+`production`, a job with secrets has no cache, JUnit report or output file, reading its logs
+needs `secrets:read`, and its Check shows steps and exit codes only. The guide recommends
+`broker`, which keeps the value out of the sandbox and limits the hosts it can go to.
+`registry_credentials` stay refused: they are checked against the person who starts a run.
+
+### Pipelines
+
+A deploy stage after a build is the main use, but a definition with a `workflow` binding can have
+no secrets, because any start of the workflow would then get them. That changes to:
+
+- Such a definition may have `secrets`. Only a run that a trigger with `allow_secrets` started
+  may start it. The trigger is read before the first stage, and the three checks above are made
+  when the stage with secrets starts, because earlier stages take time. A newer commit then
+  cancels the run, and its own pipeline deploys instead.
+- Any other start of the workflow (by hand, an event, a webhook, its own schedule) fails before
+  its first stage, so no half of a pipeline runs.
+- **A stage with secrets checks out the event's commit itself.** It takes no artifact, snapshot
+  or outputs of another stage. The first version of this amendment allowed files made from the
+  commit. That is not safe: saving a definition without secrets, or the workflow, takes no
+  `secrets:read`, so a credential without it could change the build stage and put its own script
+  into the files that the deploy stage runs. A deploy stage therefore builds what it deploys, or
+  fetches a build by commit from a registry. Passing files on would need the trigger to pin
+  the whole pipeline.
+- **No stage can use the files of a stage with secrets.** Its logs would show them to readers
+  without `secrets:read`.
+- It cannot set `reuse`, which already refuses secrets.
+- Checking a workflow with such a stage needs `secrets:read`.
+
+### Delivery
+
+Behind `FAAS_SANDBOX_JOB_TRIGGER_SECRETS`, off until it is tested on production:
+
+1. `allow_secrets` for single jobs: column, API, CLI, checks, audit event, guide.
+2. Secrets in pipeline stages.
+3. The import keeps a step that uses `${{ secrets.NAME }}` and lists the secrets to create. The
+   workflow does not say where they are stored, so the person names the place with
+   `--secrets PROJECT/ENVIRONMENT`. Without it the import leaves such steps out. In the job a
+   secret is the variable `JOB_SECRET_NAME`, so one named `PATH` replaces nothing. The printed
+   trigger has `--no-pull-requests --allow-secrets`. A step with GitHub's own `GITHUB_TOKEN` stays
+   out, as only GitHub's runners get that token.
+
+The column has a default, so an older release ignores it. The older one still refuses a
+definition with secrets, so a mixed deployment fails closed.

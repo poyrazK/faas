@@ -1,0 +1,212 @@
+# cd-database.yml — roll a signed release onto native managed-database nodes
+# (ADR-1027). cd-platform runs it after the compute fleet; it can also be
+# dispatched alone to repair a node. A release whose manifest has no database
+# host does nothing here.
+#
+# It replaces binaries only (deploy/ansible/database_node_release.yml). A
+# node's configuration, guest kernel and Firecracker come from
+# `make bootstrap-database-nodes`.
+
+name: cd-database
+run-name: Database nodes ${{ inputs.release_tag }}
+
+on:
+  workflow_call:
+    inputs:
+      deploy_environment:
+        description: "GitHub environment holding the target fleet's secrets"
+        required: false
+        default: production-us
+        type: string
+      hosted_runner:
+        description: "Plan on a GitHub-hosted runner; the rollout always needs the fleet runner"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Existing signed pre-1.0 release tag"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      deploy_environment:
+        description: "GitHub environment holding the target fleet's secrets"
+        required: false
+        default: production-us
+        type: choice
+        options:
+          - production
+          - production-us
+      hosted_runner:
+        description: "Plan on a GitHub-hosted runner; the rollout always needs the fleet runner"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Existing signed pre-1.0 release tag"
+        required: true
+        type: string
+
+concurrency:
+  group: cd-database-${{ inputs.deploy_environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Find database nodes
+    runs-on: ${{ inputs.hosted_runner && 'ubuntu-latest' || fromJSON(inputs.deploy_environment == 'production-us' && '["self-hosted","linux","faas-fleet-us"]' || '["self-hosted","linux","faas-fleet"]') }}
+    timeout-minutes: 10
+    outputs:
+      rollout: ${{ steps.find.outputs.rollout }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The release's manifest is materialized from this template, which
+      # already names every host, so no asset or SSH is needed to decide.
+      - id: find
+        name: Look for database hosts in the release's manifest
+        run: |
+          set -euo pipefail
+          template="$(bash scripts/release-template.sh)"
+          rollout=false
+          if grep -Eq '^[^#]*\brole:[[:space:]]*["'\'']?database\b' "$template"; then
+            rollout=true
+            [[ -f deploy/ansible/database_node_release.yml ]] || {
+              echo "::error::this release predates the database-node rollout; install it with make bootstrap-database-nodes" >&2
+              exit 1
+            }
+          fi
+          echo "rollout=$rollout" >> "$GITHUB_OUTPUT"
+          echo "Database-node rollout needed: $rollout" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Roll out database nodes
+    needs: plan
+    if: needs.plan.outputs.rollout == 'true'
+    runs-on: ${{ fromJSON(inputs.deploy_environment == 'production-us' && '["self-hosted","linux","faas-fleet-us"]' || '["self-hosted","linux","faas-fleet"]') }}
+    environment: ${{ inputs.deploy_environment }}
+    # Per node: about 11 minutes at worst to become ready, twice if it has to
+    # return to its previous release.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned Ansible toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(scripts/ci/ensure-ansible-toolchain.sh 'ansible-core==2.21.2' deploy/ansible/requirements.yml)"
+          venv_bin="$(sed -n 's/^ANSIBLE_VENV_BIN=//p' <<<"$toolchain")"
+          collections="$(sed -n 's/^ANSIBLE_COLLECTIONS_PATH=//p' <<<"$toolchain")"
+          [[ -x "$venv_bin/ansible-playbook" && -d "$collections" ]]
+          echo "$venv_bin" >> "$GITHUB_PATH"
+          echo "ANSIBLE_COLLECTIONS_PATH=$collections" >> "$GITHUB_ENV"
+
+      - name: Download and verify the canonical release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          umask 0022
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::release_tag must be a release tag, got $RELEASE_TAG" >&2
+            exit 1
+          }
+          work="$RUNNER_TEMP/database-release"
+          rm -rf -- "$work"
+          mkdir -p "$work"
+          echo "TUF_ROOT=$RUNNER_TEMP/sigstore-tuf" >> "$GITHUB_ENV"
+          export TUF_ROOT="$RUNNER_TEMP/sigstore-tuf"
+          # The same pinned verifier as cd-compute.
+          COSIGN_SHA256=8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+          if [[ -x /usr/local/bin/cosign ]] &&
+            echo "$COSIGN_SHA256  /usr/local/bin/cosign" | sha256sum -c - >/dev/null 2>&1; then
+            install -m 0755 /usr/local/bin/cosign "$work/cosign"
+          else
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+              -o "$work/cosign" \
+              https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64
+            echo "$COSIGN_SHA256  $work/cosign" | sha256sum -c -
+            chmod 0755 "$work/cosign"
+          fi
+          curl --fail --silent --show-error --location \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            -o "$work/release.json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}"
+          for asset in release.tar.gz release.cosign.bundle production-manifest.yaml; do
+            url="$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .browser_download_url' "$work/release.json")"
+            curl --fail --silent --show-error --location \
+              --header "Accept: application/octet-stream" \
+              --header "Authorization: Bearer ${GH_TOKEN}" \
+              -o "$work/$asset" "$url"
+          done
+          "$work/cosign" verify-blob \
+            --bundle "$work/release.cosign.bundle" \
+            --certificate-identity-regexp '^https://github\.com/poyrazK/faas/\.github/workflows/release\.yml@refs/tags/.+$' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$work/release.tar.gz"
+          # The signed tarball vouches for the manifest and the release SHA.
+          mkdir -p "$work/unpacked"
+          tar --extract --gzip --file "$work/release.tar.gz" --directory "$work/unpacked" \
+            release-manifest.json gregalectl
+          release_id="$(jq -er '.git_sha' "$work/unpacked/release-manifest.json")"
+          [[ "$release_id" =~ ^[0-9a-f]{40}$ && "$release_id" == "$(git rev-parse HEAD)" ]] || {
+            echo "::error::signed release git_sha does not match the selected tag" >&2
+            exit 1
+          }
+          [[ "$(jq -er '.manifest_hash' "$work/unpacked/release-manifest.json")" == "sha256:$(sha256sum "$work/production-manifest.yaml" | awk '{print $1}')" ]] || {
+            echo "::error::signed release manifest hash does not match production-manifest.yaml" >&2
+            exit 1
+          }
+          echo "RELEASE_ID=$release_id" >> "$GITHUB_ENV"
+
+      - name: Roll the release onto each database node
+        env:
+          COMPUTE_SSH_KEY: ${{ secrets.COMPUTE_SSH_KEY }}
+          COMPUTE_KNOWN_HOSTS: ${{ secrets.COMPUTE_KNOWN_HOSTS }}
+          # As in pki-renew.yml, which reaches the same hosts daily.
+          DATABASE_SSH_USER: ${{ inputs.deploy_environment == 'production-us' && 'root' || 'faas-runner' }}
+        run: |
+          set -euo pipefail
+          umask 0077
+          for required in COMPUTE_SSH_KEY COMPUTE_KNOWN_HOSTS; do
+            [[ -n "${!required:-}" ]] || {
+              echo "::error::production secret $required is not configured" >&2
+              exit 1
+            }
+          done
+          work="$RUNNER_TEMP/database-release"
+          ssh_dir="$RUNNER_TEMP/database-ssh"
+          rm -rf -- "$ssh_dir"
+          mkdir -p "$ssh_dir"
+          printf '%s\n' "$COMPUTE_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$COMPUTE_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          "$work/unpacked/gregalectl" manifest ansible \
+            --manifest-file "$work/production-manifest.yaml" --output-dir "$work/ansible" >&2
+          jq -n --arg user "$DATABASE_SSH_USER" --arg dir "$ssh_dir" --arg work "$work" --arg sha "$RELEASE_ID" '{
+            ansible_user: $user,
+            ansible_ssh_private_key_file: "\($dir)/key",
+            ansible_ssh_common_args: "-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\($dir)/known_hosts",
+            database_node_release_tarball: "\($work)/release.tar.gz",
+            database_node_release_signature: "\($work)/release.cosign.bundle",
+            database_node_release_git_sha: $sha,
+            database_node_cosign_source: "\($work)/cosign"
+          }' > "$work/vars.json"
+          ansible-playbook -i "$work/ansible/inventory/hosts.ini" \
+            -e "@$work/vars.json" deploy/ansible/database_node_release.yml
+
+      - name: Remove transient release and SSH material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/database-release" "$RUNNER_TEMP/database-ssh" "$RUNNER_TEMP/sigstore-tuf"

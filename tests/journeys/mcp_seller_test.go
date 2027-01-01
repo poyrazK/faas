@@ -39,14 +39,7 @@ var mcpSellerEnv = []string{"FAAS_API_MONETIZATION_ENABLED=1", "FAAS_MCP_GATEWAY
 func TestMCPSeller(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The source lives in the journey's own temp dir: a step's TempDir is
-	// removed when that step ends, and later steps publish from it.
-	j := &mcpSellerJourney{tg: tg, key: key, idp: tg.app(t, "mcp-idp"), app: tg.app(t, "mcp-sell"),
-		source: filepath.Join(t.TempDir(), "mcp")}
+	j := newMCPSellerJourney(t, tg, "mcp-idp", "mcp-sell")
 	s := newStory(t)
 	s.step("monetization_released", j.monetizationReleased)
 	s.step("issuer_deployed", j.issuerDeployed)
@@ -74,6 +67,18 @@ func TestMCPSeller(t *testing.T) {
 	s.step("credential_removed", j.credentialRemoved)
 	s.check("revoked_customer_refused", j.revokedCustomerRefused)
 	s.check("listing_unpublished", j.listingUnpublished)
+}
+
+func newMCPSellerJourney(t *testing.T, tg *target, idp, app string) *mcpSellerJourney {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The source lives in the journey's own temp dir: a step's TempDir is
+	// removed when that step ends, and later steps publish from it.
+	return &mcpSellerJourney{tg: tg, key: key, idp: tg.app(t, idp), app: tg.app(t, app),
+		source: filepath.Join(t.TempDir(), "mcp")}
 }
 
 type mcpSellerJourney struct {

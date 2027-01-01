@@ -25,7 +25,7 @@ const (
 	sandboxDesktopRunUsage = "usage: gregale sandbox desktop run [<sandbox-id>] --goal TEXT --integration ID --model MODEL " +
 		"[--schema JSON|@FILE|-] [--max-steps N] [--no-wait]; without a sandbox ID: [--resolution WxH] " +
 		"[--profile NAME [--profile-mode read_write|read_only]] [--network web|none] [--type-credential NAME=GROUP/KEY@SITES[:totp]]... " +
-		"[--type-credential-value NAME=ENV@SITES[:totp]]... [--record] [--lifetime DURATION] [--label K=V]... [--output-dir DIR]"
+		"[--type-credential-value NAME=ENV@SITES[:totp]]... [--record] [--lifetime DURATION] [--label K=V]... [--file PATH]... [--output-dir DIR]"
 	sandboxDesktopRunsUsage = "usage: gregale sandbox desktop runs <list|get|download|cancel> <sandbox-id> [<run-id>]"
 	// sandboxDesktopRunPoll is each long poll's wait, below the client's
 	// timeout.
@@ -38,6 +38,7 @@ type sandboxDesktopRunFlags struct {
 	schema, profile, profileMode, network string
 	lifetime                              time.Duration
 	labels, typed, typedInline            multiFlag
+	files                                 multiFlag
 	noWait                                bool
 	outputDir                             string
 }
@@ -45,28 +46,36 @@ type sandboxDesktopRunFlags struct {
 // sandboxDesktopRunSessionFlags shape the desktop a run opens; a run on a
 // session the caller names takes none of them.
 var sandboxDesktopRunSessionFlags = []string{"resolution", "profile", "profile-mode", "network", "record", "lifetime", "label",
-	"type-credential", "type-credential-value", "output-dir"}
+	"type-credential", "type-credential-value", "file", "output-dir"}
 
 func sandboxDesktopRunFlagSet(req *api.SandboxDesktopOneCallRunRequest, f *sandboxDesktopRunFlags) *flag.FlagSet {
 	fs := newFlagSet("sandbox desktop run", flag.ContinueOnError)
+	addSandboxDesktopRunFlags(fs, req, f)
+	fs.BoolVar(&f.noWait, "no-wait", false, "print the queued run and return; read it later with runs get")
+	fs.Var(&f.typedInline, "type-credential-value", "a login the run may type and never sees, from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
+	fs.StringVar(&f.outputDir, "output-dir", "", "without a sandbox ID: save the files the run leaves in this directory")
+	return fs
+}
+
+// addSandboxDesktopRunFlags adds the flags that run, batches create and
+// schedules set share. Those that shape the desktop go with a run that opens
+// its own (sandboxDesktopRunSessionFlags).
+func addSandboxDesktopRunFlags(fs *flag.FlagSet, req *api.SandboxDesktopOneCallRunRequest, f *sandboxDesktopRunFlags) {
 	fs.StringVar(&req.Goal, "goal", "", "what the run is to get done on the desktop, in words")
 	fs.StringVar(&req.IntegrationID, "integration", "", "the Anthropic or OpenAI AI gateway integration the model is called through (gregale ai integration list)")
 	fs.StringVar(&req.Model, "model", "", "the model, one that takes the computer toolset (such as claude-sonnet-5-5)")
 	fs.StringVar(&f.schema, "schema", "", "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)")
 	fs.IntVar(&req.MaxSteps, "max-steps", 0, fmt.Sprintf("the model turns the run may take, 1-%d (default %d)",
 		api.SandboxDesktopRunMaxSteps, api.SandboxDesktopRunDefaultSteps))
-	fs.BoolVar(&f.noWait, "no-wait", false, "print the queued run and return; read it later with runs get")
-	fs.StringVar(&req.Resolution, "resolution", "", "without a sandbox ID: the new desktop's screen, WIDTHxHEIGHT (default 1024x768)")
-	fs.StringVar(&f.profile, "profile", "", "without a sandbox ID: start from this saved desktop profile")
+	fs.StringVar(&req.Resolution, "resolution", "", "the new desktop's screen, WIDTHxHEIGHT (default 1024x768)")
+	fs.StringVar(&f.profile, "profile", "", "start the new desktop from this saved desktop profile")
 	fs.StringVar(&f.profileMode, "profile-mode", "", "read_write (default) or read_only")
-	fs.StringVar(&f.network, "network", "", "without a sandbox ID: the new desktop's network, web (default) or none")
-	fs.BoolVar(&req.Record, "record", false, "without a sandbox ID: record the new desktop")
-	fs.DurationVar(&f.lifetime, "lifetime", 0, "without a sandbox ID: end the run and its desktop after this long (default: the plan's longest)")
-	fs.Var(&f.typed, "type-credential", "without a sandbox ID: a login the run may type and never sees, from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
-	fs.Var(&f.typedInline, "type-credential-value", "without a sandbox ID: the same, from the local variable ENV: NAME=ENV@SITE[,SITE][:totp] (repeatable)")
-	fs.StringVar(&f.outputDir, "output-dir", "", "without a sandbox ID: save the files the run leaves in this directory")
-	fs.Var(&f.labels, "label", "without a sandbox ID: label K=V for the new desktop (repeatable)")
-	return fs
+	fs.StringVar(&f.network, "network", "", "the new desktop's network, web (default) or none")
+	fs.BoolVar(&req.Record, "record", false, "record the new desktop")
+	fs.DurationVar(&f.lifetime, "lifetime", 0, "end the run and its new desktop after this long (default: the plan's longest)")
+	fs.Var(&f.typed, "type-credential", "a login the run may type and never sees, from a secret group: NAME=GROUP/KEY@SITE[,SITE][:totp] (repeatable)")
+	fs.Var(&f.files, "file", "a file or directory to put in the new desktop's /workspace (repeatable)")
+	fs.Var(&f.labels, "label", "label K=V for the new desktop (repeatable)")
 }
 
 func cmdSandboxDesktopRun(args []string) int {
@@ -93,11 +102,15 @@ func cmdSandboxDesktopRun(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	ctx := context.Background()
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	return startSandboxDesktopRun(context.Background(), client, sandboxID, req, f)
+	if err := uploadSandboxDesktopRunFiles(ctx, client, &req, f.files); err != nil {
+		return printErr("Could not upload the run's files", err)
+	}
+	return startSandboxDesktopRun(ctx, client, sandboxID, req, f)
 }
 
 // startSandboxDesktopRun starts the run on sandboxID, or on a desktop
@@ -170,6 +183,18 @@ func sandboxDesktopRunRequest(fs *flag.FlagSet, req *api.SandboxDesktopOneCallRu
 		}
 		return nil
 	}
+	if err := sandboxDesktopRunSession(req, f); err != nil {
+		return err
+	}
+	if problem := api.ValidateSandboxDesktopOneCallRun(req); problem != "" {
+		return errors.New(problem)
+	}
+	return nil
+}
+
+// sandboxDesktopRunSession fills in what shapes the desktop a run opens, and
+// names the files it starts with; uploadSandboxDesktopRunFiles sends them.
+func sandboxDesktopRunSession(req *api.SandboxDesktopOneCallRunRequest, f sandboxDesktopRunFlags) (err error) {
 	if req.DesktopProfile, req.LifetimeS, err = sandboxRunSession(f.profile, f.profileMode, f.lifetime); err != nil {
 		return err
 	}
@@ -182,10 +207,8 @@ func sandboxDesktopRunRequest(fs *flag.FlagSet, req *api.SandboxDesktopOneCallRu
 	if req.Credentials, err = sandboxAllCredentialFlags(nil, nil, f.typed, f.typedInline, lookupEnv); err != nil {
 		return err
 	}
-	if problem := api.ValidateSandboxDesktopOneCallRun(req); problem != "" {
-		return errors.New(problem)
-	}
-	return nil
+	_, _, err = sandboxDesktopRunInputs(f.files)
+	return err
 }
 
 // sandboxRunSession reads the profile and lifetime flags of a run that

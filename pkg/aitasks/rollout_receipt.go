@@ -31,7 +31,7 @@ func (s *Store) Receipt(ctx context.Context, k Scope, task string) (Receipt, err
  WHEN t.started_at+make_interval(mins=>(r.config->>'deadline_minutes')::int)<=now() THEN 'missing' ELSE 'pending' END,
  t.quality_passed,count(distinct c.id),count(distinct c.id) FILTER(WHERE c.finished_at IS NULL),
  coalesce(sum(b.attempts),0),coalesce(sum(b.cost_millicents),0)::bigint,
- bool_or(b.lease_id IS NULL OR b.uncertain OR c.finished_at IS NULL OR c.status IN(599,-1))
+ bool_or(c.finished_at IS NULL OR coalesce(b.uncertain,false) OR c.status IN(599,-1))
  FROM outbound_ai_rollouts r JOIN outbound_ai_rollout_tasks t ON t.rollout_id=r.id
  LEFT JOIN outbound_ai_rollout_calls c ON c.rollout_id=t.rollout_id AND c.task_id=t.task_id
  LEFT JOIN outbound_ai_rollout_charges b ON b.call_id=c.id

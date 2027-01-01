@@ -164,6 +164,10 @@ func (h agentOffersHost) ChatOn(acct state.Account) bool {
 	return h.s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 }
 
+func (h agentOffersHost) RatingsOn(acct state.Account) bool {
+	return h.s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+}
+
 func (h agentOffersHost) StoreRunFiles(ctx context.Context, accountID string, source agentstore.RunSource, archive io.Reader) error {
 	return h.s.agentAPI.StoreInputArchive(ctx, accountID, source, archive)
 }
@@ -257,4 +261,9 @@ func (h agentOffersHost) ClientIP(r *http.Request) string { return middleware.Cl
 func (s *server) agentPageCall() http.HandlerFunc {
 	guarded := s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(s.agentOffers.PageCall)))
 	return s.agentOffers.WithPageSession(guarded)
+}
+
+// agentWidgetCall is agentPageCall for the widget on a seller's site.
+func (s *server) agentWidgetCall(serve accountHandler) http.HandlerFunc {
+	return s.agentOffers.WithWidgetSession(s.recordCustomerErrors(s.capabilityAllowed(s.requireVerificationNotOverdue(serve))))
 }

@@ -21,7 +21,7 @@ const (
 	sandboxVolumeRollbackUsage = "usage: gregale sandbox volume rollback <name> --to VERSION [--no-wait] [--wait-timeout D]"
 	sandboxVolumeFilesUsage    = "usage: gregale sandbox volume file list <name> [path] [--version VERSION]"
 	sandboxVolumeDownloadUsage = "usage: gregale sandbox volume file download <name> <path> [local-file|-] [--version VERSION]"
-	sandboxVolumeUploadUsage   = "usage: gregale sandbox volume file upload <name> <local-file> <path> [--no-wait] [--wait-timeout D]"
+	sandboxVolumeUploadUsage   = "usage: gregale sandbox volume file upload <name> <local-file> <path> [--no-wait] [--wait-timeout D] | gregale sandbox volume file upload <name> <folder> [path] [--delete] [--wait-timeout D]"
 )
 
 // cmdSandboxVolumeRollback makes a volume one of its versions again and,
@@ -189,16 +189,28 @@ func saveSandboxVolumeFile(client *Client, ref string, q api.SandboxVolumeFileQu
 }
 
 func cmdSandboxVolumeUpload(args []string) int {
-	flags, positional := splitArgsForFlags(args, "no-wait")
+	flags, positional := splitArgsForFlags(args, "no-wait", "delete")
 	fs := newFlagSet("sandbox volume file upload", flag.ContinueOnError)
+	deleteExtra := fs.Bool("delete", false, "with a folder: also delete the files it does not have")
 	noWait := fs.Bool("no-wait", false, "return before the file is in the volume")
 	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) != 3 {
+	folder := false
+	if len(positional) > 1 {
+		info, err := os.Stat(positional[1])
+		folder = err == nil && info.IsDir()
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) > 3 || len(positional) < 2 || (len(positional) == 2 && !folder) || (folder && *noWait) {
 		PrintUsage(os.Stderr, sandboxVolumeUploadUsage, "sandbox-volumes")
 		return 1
+	}
+	if folder {
+		return uploadSandboxVolumeFolder(positional[0], positional[1], append(positional, "/")[2], *deleteExtra, *waitTimeout)
+	}
+	if *deleteExtra {
+		return printErr("Invalid upload options", errVolumeUploadFolderFlags)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -245,7 +257,7 @@ func waitSandboxVolumeUpload(ctx context.Context, client *Client, ref string, u 
 	for u.State == api.SandboxVolumeUploadPending {
 		select {
 		case <-ctx.Done():
-			return u, fmt.Errorf("it is sent but not in the volume yet; see gregale sandbox volume get %s", ref)
+			return u, fmt.Errorf("it is not in the volume yet; see gregale sandbox volume get %s", ref)
 		case <-time.After(sandboxVolumePoll):
 		}
 		var err error

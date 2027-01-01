@@ -32,6 +32,9 @@ type Customer360Response struct {
 	// UpgradeSignalWindowDays (ADR-20261223121500); absent when the
 	// capability is off for the owner.
 	UpgradeSignal *CustomerUpgradeSignal `json:"upgrade_signal,omitempty"`
+	// Outreach is what the customer was mailed (ADR-20261224150000); absent
+	// when the capability is off for the owner.
+	Outreach *Customer360Outreach `json:"outreach,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
 	Unavailable []string `json:"unavailable,omitempty"`

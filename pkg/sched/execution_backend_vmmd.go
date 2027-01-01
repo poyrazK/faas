@@ -378,6 +378,11 @@ func outcomeFromProtocolResult(result executionproto.Result) ExecutionOutcome {
 			outcome.FailureMessage = "a requested output file is missing or invalid"
 			return outcome
 		}
+		if result.FailureCode == executionproto.FailureDiskFull {
+			outcome.FailureCode = executionproto.FailureDiskFull
+			outcome.FailureMessage = executionproto.DiskFullMessage
+			return outcome
+		}
 		outcome.FailureCode = "guest_error"
 		outcome.FailureMessage = "execution failed inside the isolated guest"
 	}

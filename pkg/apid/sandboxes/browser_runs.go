@@ -5,7 +5,6 @@ package sandboxes
 // ends. The run is read and cancelled on its session's routes.
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/agentpresets"
@@ -46,22 +45,7 @@ func (h *Handler) startBrowserRun(r *http.Request, store RunStore, acct state.Ac
 	if p != nil {
 		return sb, "", p.Status >= http.StatusInternalServerError, p
 	}
-	admission.BrowserRunItem = item
-	limit, maxActive := runsActiveMax(acct, agentstore.Sandbox{Browser: true})
-	sb, id, err := store.CreateSandboxWithRun(r.Context(), admission, body.SandboxDesktopRunRequest,
-		runTypedCredentials(admission.Credentials), body.StartURL, maxActive)
-	if errors.Is(err, agentstore.ErrBrowserRunItemGone) {
-		return sb, "", false, api.NewProblem(http.StatusConflict, codeBrowserRunItemGone, "Run already started or cancelled", err.Error())
-	}
-	if err != nil {
-		p = h.createRunProblem(acct, limit, maxActive, err)
-		// The store's limits count what is live, so they free up.
-		retry = p.Status >= http.StatusInternalServerError || p.Status == http.StatusTooManyRequests ||
-			errors.As(err, new(*agentstore.LimitError)) || errors.As(err, new(*agentstore.BrowserProfileInUseError))
-		return sb, "", retry, p
-	}
-	h.audit(r.Context(), "sandbox.created", sb)
-	return sb, id, false, nil
+	return h.openOneCallRun(r, store, acct, admission, body.SandboxDesktopRunRequest, body.StartURL, item)
 }
 
 // prepareBrowserRun checks a one-call run, fills in its recipe and defaults,

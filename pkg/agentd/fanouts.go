@@ -27,7 +27,7 @@ import (
 // FanoutStore is the fan-out surface of the store; *agentstore.Store
 // implements it.
 type FanoutStore interface {
-	AdvanceFanouts(ctx context.Context, skip, limit int, deliver bool) ([]agentstore.FanoutEnd, int, error)
+	AdvanceFanouts(ctx context.Context, skip, limit int, deliver, check bool) ([]agentstore.FanoutEnd, int, error)
 	JudgeInputs(ctx context.Context, accountID, runID string) (agentstore.JudgeInputs, error)
 }
 
@@ -47,7 +47,12 @@ const (
 func overridden(claim agentstore.Claim) agentstore.Claim {
 	o := claim.Override
 	if preset, ok := agentpresets.Lookup(o.Preset); ok {
-		claim.Harness = agentstore.Harness{Preset: preset.Name, Run: preset.Run, Models: preset.Models}
+		claim.Harness = agentstore.Harness{Preset: preset.Name, Image: claim.Harness.Image, Run: preset.Run, Models: preset.Models}
+		if o.ModelsOnly {
+			// The judge only compares files. Its preset may need what the
+			// agent's image lacks, so it runs in the shared base.
+			claim.Harness.Image, claim.ImageKey = "", ""
+		}
 	}
 	if o.ModelsOnly || o.TestCommand != "" {
 		// Neither the judge nor a test writes the result its version declares.
@@ -77,7 +82,7 @@ func (a *Agentd) AdvanceFanoutsOnce(ctx context.Context) error {
 	}
 	var failed []error
 	for skip := 0; ; skip += fanoutBatch {
-		ends, seen, err := store.AdvanceFanouts(ctx, skip, fanoutBatch, a.deliverer != nil)
+		ends, seen, err := store.AdvanceFanouts(ctx, skip, fanoutBatch, a.deliverer != nil, a.cfg.OutcomeChecks)
 		for _, e := range ends {
 			a.log.Info("agentd: fan-out ended", "run_id", e.RunID, "state", e.State, "picked_by", e.PickedBy)
 		}

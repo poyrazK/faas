@@ -4,13 +4,14 @@ package mcpmanagement
 // its own session, and only then takes what shapes one.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestDesktopRunRequest(t *testing.T) {
-	base := desktopRunStartArgs{Goal: "count the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "m"}
+	base := desktopRunStartArgs{desktopRunCallArgs: desktopRunCallArgs{Goal: "count the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11", Model: "m"}}
 	own := base
 	own.Resolution, own.DesktopProfile, own.DesktopProfileMode, own.Record = "1280x800", "work", "read_only", true
 	own.Credentials = []browserRunCredentialArgs{{Name: "crm", Hosts: []string{"crm.example.com"}, Group: "crm", Key: "PASSWORD"}}
@@ -37,6 +38,18 @@ func TestDesktopRunRequest(t *testing.T) {
 		"a screen for a session":   func(a *desktopRunStartArgs) { a.SandboxID, a.Resolution = "sbx-1", "1280x800" },
 		"a recording of a session": func(a *desktopRunStartArgs) { a.SandboxID, a.Record = "sbx-1", true },
 		"a bad session":            func(a *desktopRunStartArgs) { a.SandboxID = "../x" },
+		"files for a session": func(a *desktopRunStartArgs) {
+			a.SandboxID, a.Files = "sbx-1", []desktopRunFileArgs{{Name: "a", Content: "x"}}
+		},
+		"a file outside /workspace": func(a *desktopRunStartArgs) { a.Files = []desktopRunFileArgs{{Name: "../a", Content: "x"}} },
+		"a file twice":              func(a *desktopRunStartArgs) { a.Files = []desktopRunFileArgs{{Name: "a"}, {Name: "a"}} },
+		"a file that is no base64":  func(a *desktopRunStartArgs) { a.Files = []desktopRunFileArgs{{Name: "a", ContentBase64: "%"}} },
+		"files and a snapshot": func(a *desktopRunStartArgs) {
+			a.Files, a.SnapshotID = []desktopRunFileArgs{{Name: "a"}}, "193cacae-17d5-41b7-a351-47e4a9d077cc"
+		},
+		"too many bytes": func(a *desktopRunStartArgs) {
+			a.Files = []desktopRunFileArgs{{Name: "a", Content: strings.Repeat("x", api.SandboxDesktopRunInlineFilesMaxBytes+1)}}
+		},
 	} {
 		bad := base
 		change(&bad)

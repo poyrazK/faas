@@ -326,7 +326,47 @@ real conversation files, each cut at 30 random places.
    (`fetch.fsckObjects`) and that their history is complete. They are fetched to
    a temporary ref first.
 5. **No shared history.** A sandbox whose repository did not start from this one
-   (no reachable origin, or `git init` there) keeps its commits, and the CLI says
+   (no reachable origin until amendment 4, or `git init` there) keeps its commits, and the CLI says
    so. The files come back.
 6. **Failures** do not stop the files or the conversation, but the command exits
    with an error.
+
+## Amendment 4 (2026-12-29): repositories the sandbox cannot fetch
+
+The sandbox fetches origin without credentials, so a private repository, or one
+without an origin, arrived as plain files and its commits could not come back
+(amendment 3, item 5).
+
+1. **What is sent.** When the fetch is not possible, the CLI packs the local
+   HEAD, without its parents, and the sandbox checks it out as a shallow
+   repository. The sync then sends only what differs. Commits made there
+   continue a commit this repository has, so amendment 3 applies unchanged.
+2. **No older history.** It can hold secrets that were removed since, and it can
+   be large. The agent sees one commit, as it does after a fetch from origin.
+3. **Ignored files stay here.** If the commit holds a file the sync would skip,
+   the commit is not sent, only the files, and the CLI names the file. Leaving
+   the file out of the pack would make it look deleted in the sandbox.
+4. **Limits.** 256 MB packed (`SandboxHandoffSnapshotMaxBytes`). Over it, only
+   the files are sent, and the CLI says that commits will not come back.
+5. **Handoff only.** `session sync` behaves as before.
+6. **Rejected:** sending a Git credential to the sandbox. The agent there would
+   hold access to the repository, and perhaps to others.
+
+Not covered: a directory inside a repository (until amendment 5), and
+`--git=false`.
+
+## Amendment 5 (2026-12-31): a folder inside a repository
+
+Claude Code is often started in a folder of a larger repository. Its files
+arrived there without history, and commits could not come back.
+
+1. **The whole repository goes**, and Claude Code opens in the same folder of it
+   in the sandbox. The record keeps the way from one to the other (`inside`), so
+   the conversation stays with the folder and files and commits go to the top.
+2. **The confirmation says so**, and names `--git=false`, which sends the folder
+   alone as before.
+3. **When only the folder goes:** the repository tracks nothing in it, ignores
+   it, or has the home directory as its top. Sending everything around it is
+   then not what the user means.
+4. `session sync` and `sandbox dev` still sync only the directory they are
+   given.

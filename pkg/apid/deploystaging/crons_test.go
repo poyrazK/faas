@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,6 +62,20 @@ func TestCronStagingHTTP(t *testing.T) {
 	}, req.Desired...)
 	if w := post(free, freeRequest); w.Code != http.StatusForbidden {
 		t.Fatalf("free quota: %d %s", w.Code, w.Body)
+	}
+	// The refusal counts the set the request would leave, so the offer is the
+	// lowest plan that admits exactly that many, and it names the company.
+	company := acct
+	company.Plan, company.ResourceOrgID, company.ResourceOrgSlug = api.PlanHobby, uuid.NewString(), "acme"
+	full := freeRequest
+	full.SessionID, full.Desired = strings.Repeat("d", 32), nil
+	for i := range api.MustLimitsFor(api.PlanPro).CronLimitPerApp {
+		full.Desired = append(full.Desired, api.DeploymentCronConfig{ID: uuid.NewString(), Schedule: "0 * * * *", Path: "/tick-" + strconv.Itoa(i), Enabled: true, Timezone: "UTC"})
+	}
+	var problem api.Problem
+	if w := post(company, full); w.Code != http.StatusForbidden || json.Unmarshal(w.Body.Bytes(), &problem) != nil ||
+		problem.PlanUpgrade == nil || problem.PlanUpgrade.Plan != api.PlanPro || problem.PlanUpgrade.Organization != "acme" {
+		t.Fatalf("hobby cron set: %d %s; want an offer of pro for acme", w.Code, w.Body)
 	}
 	freeRequest.SessionID = strings.Repeat("c", 32)
 	freeRequest.Desired = req.Desired

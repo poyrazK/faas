@@ -75,7 +75,7 @@ func (s *Server) guestCall(ctx context.Context, wake fcvm.SandboxWakeRequest, re
 	if !ok {
 		return errors.New("this node cannot reach sandbox sessions")
 	}
-	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
+	conn, err := dialSessionGuest(ctx, sessions, wake.Instance, wake.SandboxID)
 	if err != nil {
 		return errors.New("the session's VM did not answer")
 	}
@@ -87,6 +87,13 @@ func (s *Server) prepareRunFiles(ctx context.Context, wake fcvm.SandboxWakeReque
 	ctx, cancel := context.WithTimeout(ctx, runFilesPrepareTimeout)
 	defer cancel()
 	var made struct{}
+	// The desktop may start with a workspace that has the folder, from an
+	// earlier run (amendment 9): what is in it is not this run's.
+	err := s.guestCall(ctx, wake, sandboxproto.Request{Op: sandboxproto.OpFileRemove, Path: api.SandboxDesktopRunFilesDir, Recursive: true}, &made)
+	var refused *sandboxproto.GuestError
+	if err != nil && (!errors.As(err, &refused) || refused.Code != sandboxproto.CodeNotFound) {
+		return guestError(err)
+	}
 	if err := s.guestCall(ctx, wake, sandboxproto.Request{Op: sandboxproto.OpFileMkdir, Path: api.SandboxDesktopRunFilesDir, Parents: true}, &made); err != nil {
 		return guestError(err)
 	}

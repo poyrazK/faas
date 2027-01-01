@@ -104,6 +104,8 @@ const (
 	ReleaseApprovalEventEnvironmentChangeApproved  = "environment_change_approved"
 	ReleaseApprovalEventEnvironmentChangeRejected  = "environment_change_rejected"
 	ReleaseApprovalEventEnvironmentChangeExpired   = "environment_change_expired"
+	// A release's notes share the outbox (ADR-20261229180000).
+	ReleaseApprovalEventReleaseNotes = "release_notes"
 
 	ReleaseApprovalEventPending   = "pending"
 	ReleaseApprovalEventDelivered = "delivered"

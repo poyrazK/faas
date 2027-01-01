@@ -123,6 +123,11 @@ func (g *AgentEgressGateway) validateIPv6(tenantIPv6 bool, tenant *TenantEgressG
 // .1 and namespace .2, and the namespace's uplink, host .5 and namespace .6.
 var AgentNodeGatewayNetwork = netip.MustParsePrefix("10.79.255.0/29")
 
+// AgentEdgeSources holds the addresses a node-placed gateway's proxy calls the
+// node's own edge from, one per sandbox (ADR-20261230090000). It equals
+// agentproxy.EdgeSources; that package's test pins both.
+var AgentEdgeSources = netip.MustParsePrefix("10.79.248.0/22")
+
 // AgentNodeGatewayListenPort is a node-placed gateway's WireGuard port on
 // its underlay address.
 const AgentNodeGatewayListenPort = 51821
@@ -324,8 +329,14 @@ func (g *AgentEgressGateway) validateNode(overlayCIDR string, tenant *TenantEgre
 		others = append(others, tenant.TunnelCIDR)
 	}
 	for _, raw := range others {
-		if p, err := netip.ParsePrefix(raw); err == nil && p.Overlaps(AgentNodeGatewayNetwork) {
-			add("node", fmt.Sprintf("the gateway's local links %s overlap %s", AgentNodeGatewayNetwork, p))
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			continue
+		}
+		for _, local := range []netip.Prefix{AgentNodeGatewayNetwork, AgentEdgeSources} {
+			if p.Overlaps(local) {
+				add("node", fmt.Sprintf("the gateway's local links %s overlap %s", local, p))
+			}
 		}
 	}
 	return errs

@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.issue import Issue
+    from ..models.issue_automatic_capture import IssueAutomaticCapture
 
 
 T = TypeVar("T", bound="ListIssuesResponse")
@@ -21,6 +22,9 @@ class ListIssuesResponse:
 
     items: list[Issue]
     next_cursor: str | Unset = UNSET
+    automatic_capture: IssueAutomaticCapture | Unset = UNSET
+    """The app's automatic issue capture setting. Absent from an issue list when the account cannot use automatic
+    capture."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,6 +35,10 @@ class ListIssuesResponse:
 
         next_cursor = self.next_cursor
 
+        automatic_capture: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.automatic_capture, Unset):
+            automatic_capture = self.automatic_capture.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -40,12 +48,15 @@ class ListIssuesResponse:
         )
         if next_cursor is not UNSET:
             field_dict["next_cursor"] = next_cursor
+        if automatic_capture is not UNSET:
+            field_dict["automatic_capture"] = automatic_capture
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.issue import Issue
+        from ..models.issue_automatic_capture import IssueAutomaticCapture
 
         d = dict(src_dict)
         items = []
@@ -57,9 +68,17 @@ class ListIssuesResponse:
 
         next_cursor = d.pop("next_cursor", UNSET)
 
+        _automatic_capture = d.pop("automatic_capture", UNSET)
+        automatic_capture: IssueAutomaticCapture | Unset
+        if isinstance(_automatic_capture, Unset):
+            automatic_capture = UNSET
+        else:
+            automatic_capture = IssueAutomaticCapture.from_dict(_automatic_capture)
+
         list_issues_response = cls(
             items=items,
             next_cursor=next_cursor,
+            automatic_capture=automatic_capture,
         )
 
         list_issues_response.additional_properties = d

@@ -1274,7 +1274,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		manifest, manifestProblem := loadProjectSourceManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct))
+		manifest, manifestProblem := loadProjectSourceManifest(staged, sourceApp, acct.Plan, s.manifestAgents(acct, sourceApp.OrgID))
 		if manifestProblem != nil {
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
@@ -1334,7 +1334,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				continue
 			}
 			settings.baselineDeploymentID = baseline.ID
-			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, &settings); problem != nil {
+			if problem := s.applySourceManifestSettings(ctx, acct, app, manifest, environment, &settings); problem != nil {
 				_ = os.Remove(staged)
 				if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
 					s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
@@ -1436,10 +1436,10 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		buildDependencies = append(buildDependencies, pins...)
 		settled, agentProblem := settleAgentsOnlyApp(ctx, s.store, app, manifest)
-		var agentVersions json.RawMessage
+		var agents agentPins
 		if agentProblem == nil {
 			app = settled
-			agentVersions, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
+			agents, agentProblem = s.deploymentAgents(ctx, acct, app, environment, manifest)
 		}
 		if agentProblem != nil {
 			_ = os.Remove(staged)
@@ -1496,7 +1496,8 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			ReleaseCommandShell: releaseCommand.shell,
 			ServiceRollout:      !safe && app.Manifest.ExecutionMode == api.ExecutionModeService,
 			Workflows:           marshalWorkflowDefinitions(workflowDefinitions),
-			AgentVersions:       agentVersions,
+			AgentVersions:       agents.versions,
+			AgentTeams:          agents.teams,
 		}
 		// A project apply into production gets the same default canary and
 		// first-wake rollback as a single-app deploy (ADR-1446 amendment 1).
@@ -2809,12 +2810,12 @@ func (s *server) scanService(
 		case tooFrequentCronProblem(acct.Plan, limits, desiredCrons) != nil:
 			prob = tooFrequentCronProblem(acct.Plan, limits, desiredCrons)
 		case projectedApps > limits.DeployedApps:
-			prob = api.ErrPlanLimitApps(limits, projectedApps)
+			prob = api.ErrPlanLimitApps(limits, projectedApps).
+				WithPlanUpgrade(acct.Plan, api.PlanFitsApps(projectedApps))
 		default:
-			prob = api.ErrPlanCronQuota(acct.Plan, "account",
-				limits.CronLimitPerAccount, projectedCrons)
+			prob = api.ErrPlanCronTotal(acct.Plan, api.PlanQuotaScopeAccount, limits.CronLimitPerAccount, projectedCrons)
 		}
-		return resp, state.Project{}, nil, nil, nil, nil, prob
+		return resp, state.Project{}, nil, nil, nil, nil, acct.NamePlanOwner(prob)
 	}
 
 	if req.SafeRelease != nil {
@@ -3066,7 +3067,7 @@ func (s *server) scanService(
 		if mapped != nil {
 			var prob *api.Problem
 			if mapped.Quota != nil {
-				prob = quotaProblem(acct.Plan, limits, mapped.Quota)
+				prob = acct.NamePlanOwner(quotaProblem(acct.Plan, limits, mapped.Quota))
 			} else {
 				prob = trafficproblem.Policy(recErr, api.NewProblem(mapped.Status, mapped.Code, mapped.Msg, ""))
 			}

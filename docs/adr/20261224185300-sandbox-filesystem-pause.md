@@ -1,6 +1,6 @@
 # ADR-20261224185300 · Pause a sandbox session with its files alone
 
-- **Status:** proposed, dark (`FAAS_SANDBOX_FILESYSTEM_PAUSE`, off)
+- **Status:** accepted, on in production since 2026-12-29 (owner; `FAAS_SANDBOX_FILESYSTEM_PAUSE`)
 - **Date:** 2026-12-24
 - **Amends (when accepted):** ADR-20261122132055 §2 (a pause may leave the memory out) and §9 (`pause` takes a mode); ADR-20261218142233 §5 (a disk-only start no longer needs a fork, and boots the captured drive1 beside a volume).
 - **Builds on:** ADR-005 (cold boot always works), ADR-20261209094558 §1.4 (a capture's drive1 can cold-boot a session) and §2.3 (the guest sync).

@@ -48,6 +48,42 @@ func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress", nil, &out)
 }
 
+// GetSandboxEgressSuggestion reads an allow list that covers what the session
+// reached.
+func (c *Client) GetSandboxEgressSuggestion(ctx context.Context, id string) (SandboxEgressSuggestion, error) {
+	var out SandboxEgressSuggestion
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress/suggestion", nil, &out)
+}
+
+// GetSandboxTraffic reads a page of what the session connected to, newest
+// minute first (ADR-20261228185458). An empty cursor reads the first page and a zero
+// limit takes the server's.
+func (c *Client) GetSandboxTraffic(ctx context.Context, id, cursor string, limit int) (SandboxTraffic, error) {
+	var out SandboxTraffic
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/traffic"+pageQuery(cursor, limit), nil, &out)
+}
+
+// GetSandboxTrafficRefusals reads a page of the connections and lookups the
+// session was refused, newest first.
+func (c *Client) GetSandboxTrafficRefusals(ctx context.Context, id, cursor string, limit int) (SandboxTrafficRefusals, error) {
+	var out SandboxTrafficRefusals
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/traffic/refusals"+pageQuery(cursor, limit), nil, &out)
+}
+
+func pageQuery(cursor string, limit int) string {
+	v := url.Values{}
+	if cursor != "" {
+		v.Set("cursor", cursor)
+	}
+	if limit > 0 {
+		v.Set("limit", strconv.Itoa(limit))
+	}
+	if len(v) == 0 {
+		return ""
+	}
+	return "?" + v.Encode()
+}
+
 // UpdateSandboxNetwork replaces a session's domain policy and/or its
 // brokered credentials while it runs (ADR-20261210094342), and waits for its
 // VM to apply the change.
@@ -103,6 +139,32 @@ func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPoli
 func (c *Client) ListSandboxesNamed(ctx context.Context, name string) (SandboxList, error) {
 	var out SandboxList
 	return out, c.do(ctx, "GET", "/v1/sandboxes?name="+url.QueryEscape(name), nil, &out)
+}
+
+// SandboxNetworkPolicies lists the account's named network policies
+// (ADR-20261230143000).
+func (c *Client) SandboxNetworkPolicies(ctx context.Context) (SandboxNetworkPolicyList, error) {
+	var out SandboxNetworkPolicyList
+	return out, c.do(ctx, "GET", "/v1/sandbox-network-policies", nil, &out)
+}
+
+// SandboxNetworkPolicy reads the network policy called name.
+func (c *Client) SandboxNetworkPolicy(ctx context.Context, name string) (SandboxNetworkPolicy, error) {
+	var out SandboxNetworkPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-network-policies/"+url.PathEscape(name), nil, &out)
+}
+
+// PutSandboxNetworkPolicy creates the network policy called name or replaces
+// its rules. Sessions already on it take the new rules within seconds.
+func (c *Client) PutSandboxNetworkPolicy(ctx context.Context, name string, p PutSandboxNetworkPolicyRequest) (SandboxNetworkPolicy, error) {
+	var out SandboxNetworkPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-network-policies/"+url.PathEscape(name), p, &out)
+}
+
+// DeleteSandboxNetworkPolicy deletes a network policy; it is refused while a
+// session that has not ended uses it.
+func (c *Client) DeleteSandboxNetworkPolicy(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-network-policies/"+url.PathEscape(name), nil, nil)
 }
 
 // SandboxPreviewPolicy reads the account's default IP allowlist of sandbox

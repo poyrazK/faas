@@ -37,6 +37,7 @@ type fakeStore struct {
 	// planRetention is the plan's retention the last change passed.
 	planRetention time.Duration
 	forkWriters   bool // AllowWriters of the last ForkSandbox
+	forkRules     *agentstore.SandboxPolicyRules
 	cliAppGrants  bool
 	// nameRace makes one name lookup miss, as a create between it and the
 	// insert would.
@@ -47,6 +48,10 @@ type fakeStore struct {
 	admitted agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
+	// policies are named network policies, policyRevs the revision each
+	// session's rules came from (ADR-20261230143000).
+	policies   map[string]agentstore.NetworkPolicy
+	policyRevs map[string]int64
 	// network is each session's network revisions (ADR-20261210094342);
 	// networkApplies has the "VM" apply each change at once.
 	network        map[string]*agentstore.SandboxNetworkState
@@ -81,6 +86,11 @@ type fakeStore struct {
 	runs runSessions
 	// actionResults are gregale_browser actions by "<session>/<seq>".
 	actionResults map[string]agentstore.SandboxActionResult
+	// traffic and refusals are one session's traffic log, in page order.
+	traffic  []agentstore.SandboxTrafficGroup
+	refusals []agentstore.SandboxTrafficRefusal
+	// destinations are what that session reached.
+	destinations []agentstore.SandboxDestination
 	// domains are sessions' domain logs by session.
 	domains map[string][]agentstore.SandboxDomain
 	// profiles are the account's browser profiles, by name.
@@ -159,9 +169,13 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 	sb := agentstore.Sandbox{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.sessions)+1), AccountID: a.AccountID, TenantID: a.TenantID,
 		Kind: a.Kind, Preset: a.Preset, RAMMB: a.RAMMB, NetworkMode: a.NetworkMode, State: agentstore.SandboxQueued,
 		IdleTimeoutSec: a.IdleTimeoutSec, LifetimeSec: a.LifetimeSec, PausedRetentionSec: a.PausedRetentionSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
+		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, EgressReportAllow: a.EgressReportAllow, EgressReportDeny: a.EgressReportDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies, SignedRequests: a.SignedRequests, PaymentFrames: a.PaymentFrames,
-		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker, RequestRules: a.RequestRules, Name: a.Name, OwnEgress: a.OwnEgress}
+	if a.NetworkPolicy != nil {
+		sb.NetworkPolicy = a.NetworkPolicy.Name
+	}
+	f.setPolicyRev(sb.ID, a.NetworkPolicy)
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {
@@ -298,7 +312,7 @@ func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, fro
 func (f *fakeStore) ForkSandbox(_ context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.forkWriters = a.AllowWriters
+	f.forkWriters, f.forkRules = a.AllowWriters, a.Rules
 	i, err := f.find(a.AccountID, a.SourceID)
 	if err != nil {
 		return nil, err
@@ -434,11 +448,12 @@ func (f *fakeStore) CloseSandbox(_ context.Context, accountID, id string) (agent
 }
 
 type fixture struct {
-	h      *sandboxes.Handler
-	store  *fakeStore
-	signer *sandboxtoken.Verifier
-	now    time.Time
-	audits []string
+	h       *sandboxes.Handler
+	store   *fakeStore
+	signer  *sandboxtoken.Verifier
+	now     time.Time
+	auditMu sync.Mutex // requests run at once
+	audits  []string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -451,7 +466,11 @@ func newFixture(t *testing.T) *fixture {
 	clock := func() time.Time { return f.now }
 	f.store = &fakeStore{now: clock, cliAppGrants: true}
 	f.h = &sandboxes.Handler{Store: f.store, Tokens: issuer, Now: clock, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Audit: func(_ context.Context, action, _ string, _ map[string]any) { f.audits = append(f.audits, action) }}
+		Audit: func(_ context.Context, action, _ string, _ map[string]any) {
+			f.auditMu.Lock()
+			defer f.auditMu.Unlock()
+			f.audits = append(f.audits, action)
+		}}
 	return f
 }
 

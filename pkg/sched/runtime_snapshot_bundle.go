@@ -38,7 +38,7 @@ func RuntimeSnapshotBundleDigest(ctx context.Context, backend storage.StorageBac
 	}{
 		{"mem", snap.StorageKey, snapshot.MemBytes, snapshot.MemBytes},
 		{"vmstate", state.SnapshotVMStateKey(snap), snapshot.VMStateBytes, snapshot.VMStateBytes},
-		{"drive", state.SnapshotDriveKey(snap), 0, int64(snapshot.Identity.EphemeralDiskMB) << 20},
+		{"drive", state.SnapshotDriveKey(snap), 0, api.ExecutionDriveBytes(snapshot.Identity.EphemeralDiskMB)},
 		{"backing", state.SnapshotBackingKey(snap), 0, api.ExecutionTemplateBackingMaxBytes},
 	}
 	h := sha256.New()

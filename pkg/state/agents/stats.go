@@ -34,11 +34,20 @@ func (s *Store) Stats(ctx context.Context, accountID, name string, since time.Ti
 	if err != nil {
 		return api.AgentStats{}, fmt.Errorf("read agent score stats: %w", err)
 	}
+	presets, err := s.q.AgentStatsPresets(ctx, s.pool, sqlc.AgentStatsPresetsParams{AccountID: accountID, AgentID: agent.ID, Since: from,
+		MaxRuns: int32(api.AgentStatsRunsMax), JudgingOutcomes: api.AgentRunJudgingOutcomes()})
+	if err != nil {
+		return api.AgentStats{}, fmt.Errorf("read agent preset stats: %w", err)
+	}
 	out := api.AgentStats{Agent: name, Since: since, Versions: make([]api.AgentVersionStats, 0, len(versions)), Tools: make([]api.AgentToolStats, 0, len(tools))}
 	for _, v := range versions {
 		out.Versions = append(out.Versions, api.AgentVersionStats{Version: int(v.AgentVersion), Runs: int(v.Runs), Succeeded: int(v.Succeeded), Failed: int(v.Failed),
 			ModelSpendMillicents: v.SpentMillicents, ModelCalls: v.ModelCalls, P50MS: v.P50Ms, P95MS: v.P95Ms, Looped: int(v.Looped)})
 		out.Runs += int(v.Runs)
+	}
+	for _, p := range presets {
+		out.Presets = append(out.Presets, api.AgentPresetStats{Preset: p.Preset, Runs: int(p.Runs), Tries: int(p.Tries), Passed: int(p.Passed),
+			Failed: int(p.Failed), Won: int(p.Won), ModelSpendMillicents: p.SpentMillicents, P50MS: p.P50Ms})
 	}
 	for _, score := range scores {
 		out.Scores = append(out.Scores, api.AgentScoreStats{Version: int(score.AgentVersion), Name: score.Name, Runs: int(score.Runs), Average: score.Average})

@@ -223,7 +223,11 @@ func (h *Handler) prepareJobPlan(r *http.Request, acct state.Account, req *agent
 			}
 		}
 	}
-	req.EffectiveNetwork = &api.SandboxNetwork{Mode: admission.NetworkMode, Allow: admission.EgressAllow, Deny: admission.EgressDeny}
+	network := networkView(admission.NetworkMode, admission.EgressAllow, admission.EgressDeny, admission.EgressReportAllow, admission.EgressReportDeny)
+	req.EffectiveNetwork = &network
+	if admission.NetworkPolicy != nil {
+		req.EffectiveNetwork.Policy = admission.NetworkPolicy.Name
+	}
 	if admission.EgressProxyID != "" {
 		req.EffectiveNetwork.EgressProxy = req.Network.EgressProxy
 	}
@@ -290,7 +294,7 @@ func (h *Handler) jobAdmission(ctx context.Context, acct state.Account, lifetime
 	if req.Template == "" {
 		body.Preset = "codex"
 	}
-	if prob := h.platformImage(&body); prob != nil {
+	if prob := h.platformImage(nil, acct, &body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
 	a, prob := h.admission(ctx, acct, body)

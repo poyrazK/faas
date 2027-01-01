@@ -2,6 +2,7 @@ package githubdgrpc_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -29,6 +30,28 @@ func TestMergeBaseRoundTrip(t *testing.T) {
 		t.Fatalf("a branch name passed for a commit: %q", got)
 	}
 	if _, err := newServer(t).GetMergeBase(t.Context(), &githubdpb.GetMergeBaseRequest{}); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("an older service answered %v", err)
+	}
+}
+
+func (s *streamSvc) GetBranchProtection(_ context.Context, account string, installation int64, repository, branch string) (protected, found bool, err error) {
+	if account != "owner" || installation != 77 || repository != "octo/api" {
+		return false, false, errors.New("wrong request")
+	}
+	return branch == "main", branch != "gone", nil
+}
+
+func TestBranchProtectionRoundTrip(t *testing.T) {
+	_, client := newStreamServer(t, &streamSvc{})
+	for branch, want := range map[string][2]bool{"main": {true, true}, "next": {false, true}, "gone": {false, false}} {
+		if protected, found, err := client.GetBranchProtection(t.Context(), "owner", 77, "octo/api", branch); err != nil || [2]bool{protected, found} != want {
+			t.Errorf("%s: protected %t, found %t, %v", branch, protected, found, err)
+		}
+	}
+	if _, _, err := client.GetBranchProtection(t.Context(), "other", 77, "octo/api", "main"); err == nil {
+		t.Error("a failed lookup passed for an answer")
+	}
+	if _, err := newServer(t).GetBranchProtection(t.Context(), &githubdpb.GetBranchHeadRequest{}); status.Code(err) != codes.Unimplemented {
 		t.Fatalf("an older service answered %v", err)
 	}
 }

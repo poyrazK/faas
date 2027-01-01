@@ -119,9 +119,10 @@ func TestParseResponse(t *testing.T) {
 		category  string
 		noteHas   string
 		cacheRead int64
+		input     int64
 	}{
-		{name: "batch", body: `{"content":[{"type":"thinking","thinking":"Clicking the menu."},{"type":"tool_use","id":"a","name":"left_click","toolset_name":"computer","input":{"coordinate":[10,20]}},{"type":"tool_use","id":"b","name":"screenshot","toolset_name":"computer","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":7}}`,
-			tools: 2, stop: "tool_use", noteHas: "Clicking the menu.", cacheRead: 7},
+		{name: "batch", body: `{"content":[{"type":"thinking","thinking":"Clicking the menu."},{"type":"tool_use","id":"a","name":"left_click","toolset_name":"computer","input":{"coordinate":[10,20]}},{"type":"tool_use","id":"b","name":"screenshot","toolset_name":"computer","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":6,"output_tokens":5,"cache_read_input_tokens":7,"cache_creation_input_tokens":4}}`,
+			tools: 2, stop: "tool_use", noteHas: "Clicking the menu.", cacheRead: 7, input: 10},
 		{name: "answer", body: `{"content":[{"type":"text","text":"Exported 42 rows."}],"stop_reason":"end_turn","usage":{}}`,
 			text: "Exported 42 rows.", stop: "end_turn", noteHas: "Exported"},
 		{name: "refusal", body: `{"content":[],"stop_reason":"refusal","stop_details":{"category":"cyber"},"usage":{}}`,
@@ -148,8 +149,8 @@ func TestParseResponse(t *testing.T) {
 			if !strings.Contains(turn.Note, tt.noteHas) {
 				t.Errorf("note = %q", turn.Note)
 			}
-			if turn.Usage.CacheReadTokens != tt.cacheRead {
-				t.Errorf("cache read = %d", turn.Usage.CacheReadTokens)
+			if turn.Usage.CacheReadTokens != tt.cacheRead || turn.Usage.InputTokens != tt.input {
+				t.Errorf("usage = %+v", turn.Usage)
 			}
 		})
 	}
@@ -185,6 +186,30 @@ func TestRequestSaysWhereFilesAreKept(t *testing.T) {
 			}
 			if got := strings.Contains(string(body), "/workspace/outputs"); got != (want != "") || !strings.Contains(string(body), want) {
 				t.Errorf("%s, files %q: %s", name, mode, body)
+			}
+		}
+	}
+}
+
+// adr: 20261215080439 amendment 9 — the model is told where the files its
+// desktop started with are.
+func TestRequestNamesTheInputFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files []string
+		want  string
+	}{
+		"none":    {nil, ""},
+		"unnamed": {[]string{}, "The files for this are in /workspace"},
+		"named":   {[]string{"orders.csv", "invoices"}, `- /workspace/orders.csv\n- /workspace/invoices`},
+	} {
+		in := desktoprun.Input{Model: "m", Goal: "enter the orders", InputFiles: tc.files}
+		for api, build := range map[string]func(desktoprun.Input) ([]byte, error){"messages": desktoprun.Request, "responses": desktoprun.OpenAIRequest} {
+			body, err := build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(body), "The files for this"); got != (tc.want != "") || !strings.Contains(string(body), tc.want) {
+				t.Errorf("%s, files %s: %s", api, name, body)
 			}
 		}
 	}

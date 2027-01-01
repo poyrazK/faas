@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,15 +31,17 @@ type batchFakeStore struct {
 	due      agentstore.BrowserRunDue
 	outcome  string
 	fireErr  error
+	counted  []string
 }
 
-func (f *batchFakeStore) CreateBrowserRunBatch(_ context.Context, accountID string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, _ int) (string, error) {
-	f.batch = agentstore.BrowserRunBatchClaim{ID: "b-1", AccountID: accountID, Key: key, Request: request}
+func (f *batchFakeStore) CreateBrowserRunBatch(_ context.Context, accountID, kind string, key agentstore.BrowserRunKey, request, inputs json.RawMessage, _ int, counted []string) (string, error) {
+	f.counted = counted
+	f.batch = agentstore.BrowserRunBatchClaim{ID: "b-1", AccountID: accountID, Kind: kind, Key: key, Request: request}
 	return "b-1", json.Unmarshal(inputs, &f.inputs)
 }
 
-func (f *batchFakeStore) BrowserRunBatches(_ context.Context, _, id, _ string, _ int) ([]agentstore.BrowserRunBatch, error) {
-	if id != "" && id != f.batch.ID {
+func (f *batchFakeStore) BrowserRunBatches(_ context.Context, _, kind, id, _ string, _ int) ([]agentstore.BrowserRunBatch, error) {
+	if kind != f.batch.Kind || (id != "" && id != f.batch.ID) {
 		return nil, agentstore.ErrNotFound
 	}
 	return []agentstore.BrowserRunBatch{{ID: f.batch.ID, Request: f.batch.Request, Counts: api.SandboxBrowserRunBatchCounts{Waiting: len(f.inputs)}}}, nil
@@ -51,12 +54,12 @@ func (f *batchFakeStore) BrowserRunItems(_ context.Context, _ string, after, lim
 	return out, nil
 }
 
-func (f *batchFakeStore) CancelBrowserRunBatch(context.Context, string, string) ([]agentstore.SandboxDesktopRun, error) {
+func (f *batchFakeStore) CancelBrowserRunBatch(context.Context, string, string, string) ([]agentstore.SandboxDesktopRun, error) {
 	return nil, nil
 }
 
-func (f *batchFakeStore) ClaimBrowserRunBatch(context.Context, time.Duration) (agentstore.BrowserRunBatchClaim, error) {
-	if f.batch.ID == "" {
+func (f *batchFakeStore) ClaimBrowserRunBatch(_ context.Context, _ time.Duration, kinds []string) (agentstore.BrowserRunBatchClaim, error) {
+	if f.batch.ID == "" || !slices.Contains(kinds, f.batch.Kind) && f.batch.Age <= 24*time.Hour {
 		return f.batch, agentstore.ErrNotFound
 	}
 	return f.batch, nil
@@ -86,29 +89,35 @@ func (f *batchFakeStore) ReleaseBrowserRunBatch(_ context.Context, _ string, del
 func (f *batchFakeStore) PruneBrowserRunBatches(context.Context, int) error { return nil }
 
 func (f *batchFakeStore) SaveBrowserRunSchedule(_ context.Context, sc agentstore.BrowserRunSchedule, _ int) (agentstore.BrowserRunSchedule, error) {
+	if f.schedule.Name == sc.Name && f.schedule.Kind != sc.Kind {
+		return sc, agentstore.ErrRunScheduleKind
+	}
 	f.schedule = sc
 	return sc, nil
 }
 
-func (f *batchFakeStore) BrowserRunSchedules(_ context.Context, _, name string, _ int) ([]agentstore.BrowserRunSchedule, error) {
-	if name != "" && name != f.schedule.Name {
+func (f *batchFakeStore) BrowserRunSchedules(_ context.Context, _, kind, name string, _ int) ([]agentstore.BrowserRunSchedule, error) {
+	if kind != f.schedule.Kind || (name != "" && name != f.schedule.Name) {
 		return nil, agentstore.ErrNotFound
 	}
 	return []agentstore.BrowserRunSchedule{f.schedule}, nil
 }
 
-func (f *batchFakeStore) DeleteBrowserRunSchedule(_ context.Context, _, name string) error {
+func (f *batchFakeStore) DeleteBrowserRunSchedule(_ context.Context, _, _, name string) error {
 	if name != f.schedule.Name {
 		return agentstore.ErrNotFound
 	}
 	return nil
 }
 
-func (f *batchFakeStore) ClaimBrowserRunSchedule(context.Context, time.Duration) (agentstore.BrowserRunDue, error) {
+func (f *batchFakeStore) ClaimBrowserRunSchedule(_ context.Context, _ time.Duration, kinds []string) (agentstore.BrowserRunDue, error) {
+	if !slices.Contains(kinds, f.due.Kind) {
+		return f.due, agentstore.ErrNotFound
+	}
 	return f.due, nil
 }
 
-func (f *batchFakeStore) FireBrowserRunSchedule(context.Context, agentstore.BrowserRunDue, time.Time, string, int) error {
+func (f *batchFakeStore) FireBrowserRunSchedule(context.Context, agentstore.BrowserRunDue, time.Time, string, int, []string) error {
 	f.outcome = "fired"
 	return f.fireErr
 }
@@ -161,7 +170,7 @@ const batchRun = `"goal":"Find the price of {{product}}","start_url":"https://sh
 
 func TestCreateBrowserRunBatch(t *testing.T) {
 	f, store := batchesFixture(t)
-	create := (*sandboxes.Handler).CreateBrowserRunBatch
+	create := sandboxes.BrowserRunKind.CreateBatch
 	w := f.batch(create, "?limit=1", "", `{"run":{`+batchRun+`},"inputs":[{"product":"mug"},{"product":"red cup"}]}`, &state.APIKey{ID: batchKeyID})
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"next_after":1`) || !strings.Contains(w.Body.String(), `"state":"active"`) {
 		t.Fatalf("create = %d %s", w.Code, w.Body)
@@ -191,7 +200,7 @@ func TestCreateBrowserRunBatch(t *testing.T) {
 			}
 		})
 	}
-	if w := f.batch((*sandboxes.Handler).GetBrowserRunBatch, "?limit=0", "b-1", "", nil); w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
+	if w := f.batch(sandboxes.BrowserRunKind.GetBatch, "?limit=0", "b-1", "", nil); w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("limit 0 = %d", w.Code)
 	}
 	f.h.BrowserBatches = false
@@ -206,7 +215,7 @@ func TestProcessBrowserRunBatch(t *testing.T) {
 	f, store := batchesFixture(t)
 	ctx := context.Background()
 	reset := func() {
-		store.batch = agentstore.BrowserRunBatchClaim{ID: "b-1", AccountID: account, Key: agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID},
+		store.batch = agentstore.BrowserRunBatchClaim{ID: "b-1", AccountID: account, Kind: agentstore.RunKindBrowser, Key: agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID},
 			Request: json.RawMessage(`{` + batchRun + `}`)}
 		store.inputs = []map[string]string{{"product": "mug"}, {"product": "red cup"}}
 		store.created, store.admitted, store.released, store.oneCallErr = nil, nil, nil, nil
@@ -265,7 +274,7 @@ func TestProcessBrowserRunBatch(t *testing.T) {
 
 func TestBrowserRunSchedule(t *testing.T) {
 	f, store := batchesFixture(t)
-	put := (*sandboxes.Handler).PutBrowserRunSchedule
+	put := sandboxes.BrowserRunKind.PutSchedule
 	run := `"run":{"goal":"Read the price","start_url":"https://shop.example.com/","integration_id":"` + recipeIntegration + `","model":"m"}`
 	w := f.batch(put, "", "daily", `{"cron":"0 9 * * 1-5","timezone":"Europe/Istanbul",`+run+`}`, nil)
 	if w.Code != http.StatusOK || store.schedule.Timezone != "Europe/Istanbul" || store.schedule.NextAt == nil || !strings.Contains(w.Body.String(), `"next_run_at"`) {
@@ -283,7 +292,7 @@ func TestBrowserRunSchedule(t *testing.T) {
 			t.Errorf("%s = %d %s", name, w.Code, w.Body)
 		}
 	}
-	if w := f.batch((*sandboxes.Handler).GetBrowserRunSchedule, "", "none", "", nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), api.CodeBrowserRunScheduleNotFound) {
+	if w := f.batch(sandboxes.BrowserRunKind.GetSchedule, "", "none", "", nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), api.CodeBrowserRunScheduleNotFound) {
 		t.Errorf("an unknown schedule = %d %s", w.Code, w.Body)
 	}
 }
@@ -303,8 +312,9 @@ func TestProcessBrowserRunSchedule(t *testing.T) {
 		"its key is revoked": {func() { f.h.BrowserRunCaller = endedKey }, "paused " + api.SandboxBrowserRunScheduleKeyEnded},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store.due = agentstore.BrowserRunDue{AccountID: account, Name: "daily", Cron: "0 9 * * *", Timezone: "UTC",
-				Key: agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
+			store.due = agentstore.BrowserRunDue{AccountID: account, Name: "daily", Kind: agentstore.RunKindBrowser, Cron: "0 9 * * *", Timezone: "UTC",
+				Request: json.RawMessage(`{` + batchRun + `}`),
+				Key:     agentstore.BrowserRunKey{AccountID: account, ID: batchKeyID}}
 			store.outcome, store.fireErr, f.h.BrowserRunsAllowed, f.h.BrowserRunCaller = "", nil, nil, base
 			tc.setup()
 			if err := f.h.ProcessBrowserRunSchedule(context.Background()); err != nil {

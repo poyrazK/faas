@@ -264,14 +264,19 @@ type EnqueueParams struct {
 	// AgentVersions pins the source's hosted agents (ADR-20261223120000 §2);
 	// nil carries forward the released pins.
 	AgentVersions json.RawMessage
+	// AgentTeams pins the source's agent teams the same way
+	// (ADR-20261229103500 §3).
+	AgentTeams json.RawMessage
 	// Sidecars is the envelope-sealed sidecar set produced by apid's
 	// deployment validator. Source builds use the same immutable deployment
 	// shape as image deploys.
 	Sidecars                 json.RawMessage
 	OverrideEnv              json.RawMessage
 	MCPTaskMigrationOverride bool
-	OverrideHealthcheck      json.RawMessage
-	OverrideLivenessProbe    json.RawMessage
+	// AcceptMigrationRisks deploys although the app blocks risky migrations.
+	AcceptMigrationRisks  bool
+	OverrideHealthcheck   json.RawMessage
+	OverrideLivenessProbe json.RawMessage
 	// OverrideReadinessProbe is the primary app's steady-state traffic gate
 	// (request override or gregale.yaml hosting.readiness_probe). Source
 	// deploys dropped it before it reached the deployment row.
@@ -614,6 +619,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// Slice 3j-4: recorded only from an accepted archive; a recovered row
 	// already has its own, a retry keeps none.
 	var buildRegistryScope []string
+	var migrations *state.MigrationCheckRecord
 	if recovered != nil {
 		sourceSHA256 = recovered.SourceSHA256
 		inferredProfile = append(json.RawMessage(nil), recovered.InferredProfile...)
@@ -626,6 +632,10 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		}
 		if p.ExpectedSourceSHA256 != "" && sourceSHA256 != p.ExpectedSourceSHA256 {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
+		}
+		var problem *api.Problem
+		if migrations, problem = checkMigrations(ctx, store, p); problem != nil {
+			return EnqueueResult{}, problem
 		}
 		profileStart := time.Now()
 		var profile frameworkprofile.Profile
@@ -786,6 +796,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		PRNumber:                 p.PRNumber,
 		Workflows:                append(json.RawMessage(nil), p.Workflows...),
 		AgentVersions:            p.AgentVersions,
+		AgentTeams:               p.AgentTeams,
 		Sidecars:                 append(json.RawMessage(nil), p.Sidecars...),
 		OverrideEnv:              append(json.RawMessage(nil), p.OverrideEnv...),
 		MCPTaskMigrationOverride: p.MCPTaskMigrationOverride,
@@ -863,6 +874,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// Do not emit a false supersede notification for the recovered row.
 		prev = state.Deployment{}
 	}
+
+	saveMigrationCheck(ctx, store, p, d.ID, migrations)
 
 	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
 	out.DeploymentID = d.ID

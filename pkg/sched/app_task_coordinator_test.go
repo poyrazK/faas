@@ -376,7 +376,7 @@ func TestAppTaskCoordinatorBoundsConcurrentClaims(t *testing.T) {
 	})
 	config := appTaskCoordinatorTestConfig()
 	config.Enabled = true
-	config.MaxConcurrent = 2
+	config.MaxConcurrent = 3 // two shared workers and one for releases
 	coordinator := NewAppTaskCoordinator(store, backend, config, nil)
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -425,6 +425,51 @@ func TestAppTaskCoordinatorBoundsConcurrentClaims(t *testing.T) {
 	if maximum.Load() != 2 {
 		t.Fatalf("maximum concurrent app tasks = %d, want 2", maximum.Load())
 	}
+}
+
+// Prod hunt r154: one long port forward held up every task and release
+// command on its node.
+func TestAppTaskCoordinatorRunsReleaseWhileOtherTasksFillThePool(t *testing.T) {
+	store, account, app, deployment, _ := newAppTaskCoordinatorFixture(t, 3, 10, 2048)
+	started := make(chan state.AppTaskKind, 4)
+	backend := appTaskBackendFunc(func(_ context.Context, request AppTaskRestoreRequest) (AppTaskSession, error) {
+		return appTaskSessionFuncs{
+			execute: func(ctx context.Context, _ AppTaskExecuteRequest) (AppTaskOutcome, error) {
+				started <- request.Kind
+				<-ctx.Done()
+				return AppTaskOutcome{}, ctx.Err()
+			},
+			destroy: func(context.Context) error { return nil },
+		}, nil
+	})
+	config := appTaskCoordinatorTestConfig()
+	config.Enabled = true
+	config.MaxConcurrent = 3
+	coordinator := NewAppTaskCoordinator(store, backend, config, nil)
+	runCtx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- coordinator.Run(runCtx) }()
+	defer func() { cancel(); <-runDone }()
+	next := func(want state.AppTaskKind) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("started a %s task, want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %s task started", want)
+		}
+	}
+	next(state.AppTaskKindManual)
+	next(state.AppTaskKindManual)
+	if _, err := store.CreateAppTask(context.Background(), state.CreateAppTaskParams{
+		AccountID: account.ID, AppID: app.ID, DeploymentID: deployment.ID, Kind: state.AppTaskKindRelease,
+		Command: []string{"bin/migrate"}, TimeoutSeconds: 10, MaxOutputBytes: 2048, CreatedAt: time.Now().UTC().Add(-time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next(state.AppTaskKindRelease)
 }
 
 func TestAppTaskCoordinatorRunIsDisabledByDefault(t *testing.T) {

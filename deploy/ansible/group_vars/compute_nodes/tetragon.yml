@@ -6,8 +6,9 @@
 # cleanly (FaasTetragonDown quiet, /var/log/tetragon/tetragon.log free of
 # normal platform activity).
 #
-# Until faas_obs_logs_enabled turns Alloy on (docs/ops/logs.md), events stay in
-# that local file: nothing leaves the host and no tetragon_* alert can fire.
+# The alerts read faas-tetragon-events' counts and need no log pipeline. Until
+# faas_obs_logs_enabled turns Alloy on (docs/ops/logs.md) the events themselves
+# stay in that local file, which root on the host can erase.
 faas_tetragon_canary_nodes:
   - bhs-3.faas
 faas_tetragon_enabled: "{{ (faas_join_database_node | default(faas_node_name | default(''))) in faas_tetragon_canary_nodes }}"

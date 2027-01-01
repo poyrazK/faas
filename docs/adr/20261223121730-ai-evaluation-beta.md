@@ -181,3 +181,26 @@ crash threw away a canary of thousands of tasks.
 
 Any other unknown spend (a planned stop, an answer without usage, a settlement
 that failed) still blocks a promotion.
+
+## Amendment 4 (2026-12-29): a refused call costs nothing
+
+A canary call that the gateway refused, for example at a rate limit, had no
+charge, and the review read that as unknown spend. One refusal blocked the
+promotion for good, even if the app retried the call and it succeeded. A call
+whose first target was cooling down and whose second one answered had the same
+effect.
+
+1. **An attempt must settle only if a provider or the cache may have served
+   it.** The gateway counts it just before it calls the provider, no longer at
+   admission. A connection that failed before the request was sent is not
+   counted. If fewer or more attempts settled than were counted, the call is
+   closed with status 599 as before, and its spend is unknown.
+2. **A finished call without charges cost nothing**, unless its status is 599
+   or -1 (amendment 2). An open call is still unknown.
+3. **A task whose calls were all refused counts at zero cost if it did not
+   complete.** If the app reports it completed, something the gateway did not
+   see did the work, so the review still says `incomplete_spend`.
+
+Refused calls still count as failed calls for the automatic stop: three in the
+last ten candidate calls stop the canary. A moderation check that blocks a call
+is charged to its own integration and is not part of the canary's spend.

@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--keep] [--sync-only | -- <program> [args...]]"
+	sandboxDevUsage = "usage: gregale sandbox dev [local-directory] [--session ID | [--preset P | --template T] [--ram-mb N] [--network MODE] [--docker] [--lifetime DURATION]] [--to WORKSPACE_DIRECTORY] [--port N]... [--on-conflict fail|local|remote|keep-both] [--git=false] [--commits] [--keep] [--sync-only | -- <program> [args...]]"
 	// sandboxDevStopWait is how long an interrupted command has to exit
 	// after SIGTERM before it is killed.
 	sandboxDevStopWait = 5 * time.Second
@@ -101,9 +101,10 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	fs.Var(&ports, "port", "forward this local port to the same port in the sandbox (repeatable)")
 	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
+	commits := fs.Bool("commits", false, "bring commits made in the sandbox to a branch here, and send the last commit when the sandbox cannot fetch origin")
 	fs.BoolVar(&o.keep, "keep", false, "leave the session this command starts running")
 	syncOnly := fs.Bool("sync-only", false, "run no program, not even the one gregale.yaml names")
-	flags, positional := splitArgsForFlags(args, "docker", "git", "keep", "sync-only")
+	flags, positional := splitArgsForFlags(args, "docker", "git", "commits", "keep", "sync-only")
 	if err := fs.Parse(flags); err != nil {
 		return o, errSandboxDevUsage
 	}
@@ -112,6 +113,9 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	}
 	if jsonOutput {
 		return o, errors.New("sandbox dev has no --json output; use gregale sandbox session create, sync and exec in scripts")
+	}
+	if *commits && !*gitFast {
+		return o, errors.New("--commits needs Git: leave out --git=false")
 	}
 	if err := checkSandboxDevSession(fs, *session); err != nil {
 		return o, err
@@ -151,8 +155,13 @@ func parseSandboxDev(args []string) (sandboxDevOptions, error) {
 	if *network != "" {
 		o.create.Network = &api.SandboxNetwork{Mode: *network}
 	}
+	if *commits {
+		if err := checkSandboxSyncCommits(local); err != nil {
+			return o, err
+		}
+	}
 	o.create.LifetimeS = int((*lifetime + time.Second - 1) / time.Second)
-	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, Resume: true, Brief: true, Merge: true}
+	o.sync = sandboxSyncOptions{ID: *session, Local: local, Rel: rel, Direction: wsync.DirectionBoth, OnConflict: *onConflict, Git: *gitFast, GitSnapshot: *commits, Commits: *commits, Resume: true, Brief: true, Merge: true}
 	return o, nil
 }
 
@@ -232,22 +241,9 @@ type sandboxDev struct {
 func (d *sandboxDev) run(ctx context.Context) int {
 	if d.o.sync.ID == "" {
 		_, _ = fmt.Fprintln(osStderr, "Starting a sandbox...")
-		// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
-		// was told.
-		s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
-		if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
-			// A platform may not offer the Ubuntu image: nobody asked for it
-			// by name, so sandbox create's default does. apid has none of
-			// its own and refuses an empty preset.
-			_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
-			d.o.create.Preset = api.AgentPresetCodex
-			s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
-		}
-		if err != nil {
+		if err := d.create(ctx); err != nil {
 			return printErr("Could not start a sandbox", err)
 		}
-		d.o.sync.ID, d.started = s.ID, true
-		_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
 	}
 	if code := runSandboxSync(ctx, d.client, d.o.sync); code != 0 || ctx.Err() != nil {
 		// Nothing ran in the sandbox yet: a new one holds nothing to keep.
@@ -272,6 +268,27 @@ func (d *sandboxDev) run(ctx context.Context) int {
 		return 1
 	}
 	return code
+}
+
+// create starts the session.
+func (d *sandboxDev) create(ctx context.Context) error {
+	// Not under ctx: a Ctrl-C now would leave a session whose ID nobody
+	// was told.
+	s, err := d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	if d.o.defaultPreset && apiErrorCode(err) == api.CodeSandboxUnsupported {
+		// A platform may not offer the Ubuntu image: nobody asked for it
+		// by name, so sandbox create's default does. apid has none of
+		// its own and refuses an empty preset.
+		_, _ = fmt.Fprintln(osStderr, "The Ubuntu sandbox is not available here; starting the standard one.")
+		d.o.create.Preset = api.AgentPresetCodex
+		s, err = d.client.CreateSandbox(context.WithoutCancel(ctx), d.o.create)
+	}
+	if err != nil {
+		return err
+	}
+	d.o.sync.ID, d.started = s.ID, true
+	_, _ = fmt.Fprintf(osStderr, "Sandbox %s.\n", s.ID)
+	return nil
 }
 
 // work runs the command, or without one waits, until Ctrl-C or until the
@@ -427,6 +444,10 @@ func (d *sandboxDev) finish(ctx context.Context) bool {
 	}
 	switch {
 	case !d.started:
+	case report.Commits != nil && report.Commits.staysThere() && !d.o.keep:
+		saySandboxHandoffCommits(osStderr, report.Local, *report.Commits, true)
+		_, _ = fmt.Fprintf(osStderr, "Closing sandbox %s would delete those commits, so it is still running.\n  Close it:  gregale sandbox session delete %s\n", id, id)
+		return false
 	case d.o.keep:
 		_, _ = fmt.Fprintf(osStderr, "Sandbox %s is still running. Go on with: gregale sandbox dev %q --to %q --session %s\n", id, d.o.sync.Local, d.remote(), id)
 	default:

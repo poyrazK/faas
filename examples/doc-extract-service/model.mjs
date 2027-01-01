@@ -28,6 +28,10 @@ const blocks = ({ pdf, text }, note) => [
   { type: "text", text: note ? `Extract the data. The caller adds: ${note}` : "Extract the data." },
 ];
 
+// Tells the AI gateway which service a call is for, so `gregale market profit`
+// counts its cost exactly. Use the name the service is published under.
+const usageTag = (env) => ({ "x-gregale-ai-tags": `market-service=${env.MARKET_SERVICE || "doc-extract"}` });
+
 export function claude(env = process.env, send = fetch) {
   const { ANTHROPIC_API_KEY: key, GREGALE_AI_INTEGRATION_ID: integration, GREGALE_OUTBOUND_URL: outbound } = env;
   if (!key && !(integration && outbound)) {
@@ -38,7 +42,7 @@ export function claude(env = process.env, send = fetch) {
   return async (document, schema, note) => {
     const answer = await send(url, {
       method: "POST",
-      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(key ? { "x-api-key": key } : {}) },
+      headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(key ? { "x-api-key": key } : usageTag(env)) },
       body: JSON.stringify({
         model,
         max_tokens: 16_000,

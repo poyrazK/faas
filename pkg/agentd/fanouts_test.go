@@ -134,7 +134,7 @@ type pagedFanouts struct {
 	skips []int
 }
 
-func (p *pagedFanouts) AdvanceFanouts(_ context.Context, skip, limit int, _ bool) ([]agentstore.FanoutEnd, int, error) {
+func (p *pagedFanouts) AdvanceFanouts(_ context.Context, skip, limit int, _, _ bool) ([]agentstore.FanoutEnd, int, error) {
 	p.skips = append(p.skips, skip)
 	if skip > limit {
 		return nil, 1, nil

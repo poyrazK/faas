@@ -105,7 +105,9 @@ func (m *management) planRouteSplit(ctx context.Context, a planRouteSplitArgs) (
 				return nil, err
 			}
 			limits, _ := api.LimitsFor(api.Plan(account.Plan))
-			return nil, &api.APIError{Problem: *api.ErrPlanLimitRAM(limits, s.RouteRAMMB)}
+			// The app may be an organization's, whose plan this is not, so
+			// leave the offer to apid's own refusal.
+			return nil, &api.APIError{Problem: *api.ErrPlanLimitRAM(limits, s.RouteRAMMB).WithoutPlanUpgrade()}
 		}
 		kind := s.Kind
 		if kind == "" {

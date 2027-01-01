@@ -134,6 +134,7 @@ const (
 	StateQueued      = "queued"
 	StateStarting    = "starting"
 	StateRunning     = "running"
+	StateVerifying   = "verifying" // its outcome checks run (ADR-20261225110748)
 	StateDelivering  = "delivering"
 	StateSucceeded   = "succeeded"
 	StateFailed      = "failed"
@@ -199,6 +200,9 @@ type VersionSpec struct {
 	// Memory has the version's runs remember (ADR-20261224201500); nil is
 	// off.
 	Memory *api.AgentMemory `json:",omitempty"`
+	// Scoring has a model grade a sample of the version's succeeded runs
+	// (ADR-20261222121500 amendment 8); nil is off.
+	Scoring *api.AgentScoring `json:",omitempty"`
 	// Checkpoints also keeps the workspace before each model call, so a
 	// follow-up run may go back to one. Needs KeepWorkspace. omitempty keeps
 	// the digest of the versions stored before it.
@@ -206,6 +210,9 @@ type VersionSpec struct {
 	// ResultSchema is the JSON Schema a run's result must match
 	// (ADR-20261224190100); nil: any object, or none.
 	ResultSchema json.RawMessage `json:",omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed
+	// (ADR-20261225110748). Only a deploy sets them.
+	OutcomeChecks []api.AgentOutcomeCheck `json:",omitempty"`
 }
 
 // Agent is an agent definition.
@@ -264,12 +271,15 @@ type Run struct {
 	CancelRequestedAt *time.Time
 	OutcomeCode       string
 	OutcomeMessage    string
-	ExitCode          *int
-	QueuedAt          time.Time
-	StartedAt         *time.Time
-	RunningAt         *time.Time
-	FinishedAt        *time.Time
-	UpdatedAt         time.Time
+	// CheckStatus sums up the run's required outcome checks; empty when it
+	// has none.
+	CheckStatus string
+	ExitCode    *int
+	QueuedAt    time.Time
+	StartedAt   *time.Time
+	RunningAt   *time.Time
+	FinishedAt  *time.Time
+	UpdatedAt   time.Time
 }
 
 // Terminal reports whether the run reached a state it can never leave.
@@ -331,6 +341,8 @@ type Admission struct {
 	// GitHub target and commit, if its workspace is kept
 	// (ADR-20261225190000). Without one the run starts afresh.
 	FollowUp bool
+	// Conversation marks a conversation's turn.
+	Conversation bool
 	// InputUntrusted starts the run tainted (ADR-20261027090016 amendment 5).
 	InputUntrusted bool
 	// AIBudgetMillicents caps the run's model spend in place of its
@@ -567,6 +579,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 			return Agent{}, Version{}, fmt.Errorf("encode tests: %w", err)
 		}
 	}
+	var checks []byte
+	if len(spec.OutcomeChecks) > 0 {
+		if checks, err = json.Marshal(spec.OutcomeChecks); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode outcome checks: %w", err)
+		}
+	}
 	fanout, err := encodeFanout(spec.Fanout)
 	if err != nil {
 		return Agent{}, Version{}, err
@@ -575,6 +593,12 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 	if spec.Memory != nil {
 		if memory, err = json.Marshal(spec.Memory); err != nil {
 			return Agent{}, Version{}, fmt.Errorf("encode memory: %w", err)
+		}
+	}
+	var scoring []byte
+	if spec.Scoring != nil {
+		if scoring, err = json.Marshal(spec.Scoring); err != nil {
+			return Agent{}, Version{}, fmt.Errorf("encode scoring: %w", err)
 		}
 	}
 	var rollout []byte
@@ -600,8 +624,8 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 		RamMb: optInt(spec.RAMMB), TimeoutSec: int32(spec.TimeoutSec),
 		ModelIntegrations: integrations, AiBudgetMillicents: optInt8(spec.AIBudgetMillicents), Deliveries: deliveries,
 		PauseDuringModelCalls: !spec.NoModelWaitPause, CapabilityPolicy: policy, RecordContent: spec.RecordContent, KeepWorkspace: spec.KeepWorkspace,
-		Checkpoints: spec.Checkpoints, Memory: memory, LoopLimit: optInt(spec.LoopLimit),
-		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout,
+		Checkpoints: spec.Checkpoints, Memory: memory, Scoring: scoring, LoopLimit: optInt(spec.LoopLimit),
+		SpecDigest: optText(digest), Triggers: triggers, Tests: tests, ResultSchema: spec.ResultSchema, Rollout: rollout, Offer: offer, Fanout: fanout, OutcomeChecks: checks,
 	})
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("insert agent version: %w", err)
@@ -895,7 +919,11 @@ func (s *Store) admitVersion(ctx context.Context, tx pgx.Tx, a Admission, agentI
 
 // insertLinkedRun inserts a run with its links.
 func (s *Store) insertLinkedRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
-	id, err := s.insertRun(ctx, tx, a, agentID, version, offer)
+	skip, err := s.checkSkip(ctx, tx, a, agentID, version, offer)
+	if err != nil {
+		return "", err
+	}
+	id, err := s.insertRun(ctx, tx, a, agentID, version, offer, skip)
 	if err != nil {
 		return "", err
 	}
@@ -965,7 +993,11 @@ func (s *Store) resolveCheckout(ctx context.Context, tx pgx.Tx, accountID string
 // version declares, and fixes the GitHub installation that writes the run's
 // comments at admission, as for checkouts.
 func (s *Store) resolveDeliveryTargets(ctx context.Context, tx pgx.Tx, a *Admission, v Version) error {
-	for _, d := range v.Deliveries {
+	deliveries := v.Deliveries
+	if a.MissionTask != nil && a.MissionTask.Team {
+		deliveries = nil // the run delivers nothing (GetAgentRunDeliveryPlan)
+	}
+	for _, d := range deliveries {
 		if api.AgentDeliveryNeedsGitHubTarget(d.Type) && a.GitHub == nil {
 			return ErrDeliveryTargetMissing
 		}
@@ -1000,7 +1032,7 @@ func (s *Store) resolveInstallation(ctx context.Context, tx pgx.Tx, accountID st
 	return installation, nil
 }
 
-func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer) (string, error) {
+func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID string, version Version, offer Offer, checkSkip string) (string, error) {
 	inputs := a.Inputs
 	if len(inputs) == 0 {
 		inputs = json.RawMessage(`{}`)
@@ -1014,7 +1046,7 @@ func (s *Store) insertRun(ctx context.Context, tx pgx.Tx, a Admission, agentID s
 		Trigger: a.Trigger, DedupeKey: optText(a.DedupeKey), Prompt: prompt, Inputs: inputs,
 		RamMb: optInt(version.RAMMB), TimeoutSec: int32(version.TimeoutSec), InputUntrusted: a.InputUntrusted,
 		RequestedAiBudgetMillicents: optInt8(a.AIBudgetMillicents),
-		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed,
+		OfferRevision:               optInt(offer.Revision), CustomerStarted: a.Customer != nil, VersionFixed: a.versionFixed, OutcomeChecksSkip: optText(checkSkip),
 	}
 	if c := a.Checkout; c != nil {
 		params.CheckoutRepository, params.CheckoutCommit = optText(c.Repository), optText(c.Commit)
@@ -1281,6 +1313,12 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode capability policy: %w", err)
 		}
 	}
+	var checks []api.AgentOutcomeCheck
+	if len(row.OutcomeChecks) > 0 {
+		if err := json.Unmarshal(row.OutcomeChecks, &checks); err != nil {
+			return Version{}, fmt.Errorf("decode outcome checks: %w", err)
+		}
+	}
 	fanout, err := decodeFanout(row.Fanout)
 	if err != nil {
 		return Version{}, err
@@ -1292,6 +1330,13 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			return Version{}, fmt.Errorf("decode memory: %w", err)
 		}
 	}
+	var scoring *api.AgentScoring
+	if len(row.Scoring) > 0 {
+		scoring = &api.AgentScoring{}
+		if err := json.Unmarshal(row.Scoring, scoring); err != nil {
+			return Version{}, fmt.Errorf("decode scoring: %w", err)
+		}
+	}
 	return Version{
 		Version: int(row.Version),
 		VersionSpec: VersionSpec{
@@ -1299,7 +1344,7 @@ func versionFrom(row sqlc.GetAgentVersionRow) (Version, error) {
 			PromptTemplate: row.PromptTemplate, RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec),
 			Integrations: nilIfEmpty(integrations), AIBudgetMillicents: row.AiBudgetMillicents.Int64,
 			Deliveries: deliveries, NoModelWaitPause: !row.PauseDuringModelCalls, CapabilityPolicy: policy,
-			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, ResultSchema: row.ResultSchema, Fanout: fanout,
+			RecordContent: row.RecordContent, KeepWorkspace: row.KeepWorkspace, LoopLimit: int(row.LoopLimit.Int32), Checkpoints: row.Checkpoints, Memory: memory, Scoring: scoring, ResultSchema: row.ResultSchema, Fanout: fanout, OutcomeChecks: checks,
 		},
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
@@ -1326,7 +1371,7 @@ func runFrom(row sqlc.GetAgentRunRow) Run {
 		ID: row.ID, AgentID: row.AgentID, AgentName: row.AgentName, AgentVersion: int(row.AgentVersion), TenantID: row.TenantID,
 		Trigger: row.Trigger, DedupeKey: row.DedupeKey.String, Inputs: row.Inputs, State: row.State,
 		RAMMB: int(row.RamMb.Int32), TimeoutSec: int(row.TimeoutSec), Attempt: int(row.Attempt),
-		OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
+		OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String, CheckStatus: row.OutcomeCheckStatus,
 		QueuedAt: row.QueuedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		CancelRequestedAt: optTime(row.CancelRequestedAt), StartedAt: optTime(row.StartedAt),
 		RunningAt: optTime(row.RunningAt), FinishedAt: optTime(row.FinishedAt),

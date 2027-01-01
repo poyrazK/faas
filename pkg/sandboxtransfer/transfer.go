@@ -390,14 +390,14 @@ func readSource(ctx context.Context, client *api.Client, from End, most int) (tr
 	}
 	var nested []string
 	for p, e := range t.files {
-		if e.Type == wsync.TypeFile && strings.Contains(p, "/") && path.Base(p) == ".gitignore" {
+		if e.Type == wsync.TypeFile && strings.Contains(p, "/") && slices.Contains(wsync.RootIgnoreFiles, path.Base(p)) {
 			nested = append(nested, p)
 		}
 	}
 	if len(nested) == 0 {
 		return t, matcher, nil
 	}
-	slices.SortFunc(nested, func(a, b string) int { // a deeper file's patterns win
+	slices.SortFunc(nested, func(a, b string) int { // a deeper file's patterns win, and .gregaleignore over .gitignore
 		if d := strings.Count(a, "/") - strings.Count(b, "/"); d != 0 {
 			return d
 		}
@@ -520,10 +520,14 @@ func isCode(err error, code string) bool {
 	return errors.As(err, &apiErr) && apiErr.Problem.Code == code
 }
 
+// Total is how many entries the list named name has, of which listed are
+// here.
+func (r Result) Total(name string, listed int) int { return max(listed, r.Totals[name]) }
+
 // Capped is the result with each list cut to n paths, and Totals counting
-// the ones that were.
+// the ones that were, here or before.
 func (r Result) Capped(n int) Result {
-	r.Totals = nil
+	r.Totals = maps.Clone(r.Totals)
 	r.Changes = capList(&r.Totals, "changes", r.Changes, n)
 	r.Kept = capList(&r.Totals, "kept", r.Kept, n)
 	r.Merged = capList(&r.Totals, "merged", r.Merged, n)
@@ -542,7 +546,7 @@ func capList[T any](totals *map[string]int, name string, list []T, n int) []T {
 	if *totals == nil {
 		*totals = map[string]int{}
 	}
-	(*totals)[name] = len(list)
+	(*totals)[name] = max((*totals)[name], len(list))
 	return list[:n]
 }
 

@@ -1,8 +1,9 @@
 package main
 
 // `gregale sandbox session transfer` (ADR-20261218140941 amendment 16):
-// bring one session's file changes into another, through this computer but
-// without keeping them on it. pkg/sandboxtransfer does the work.
+// bring one session's file changes into another. The gateway copies them; what
+// it does not take passes through this computer and is not kept on it.
+// pkg/sandboxtransfer does the work.
 
 import (
 	"context"
@@ -66,6 +67,9 @@ func cmdSandboxSessionTransfer(args []string) int {
 		}
 		session, err := client.GetSandbox(ctx, positional[i])
 		if err == nil {
+			session, err = resumePausedSandbox(ctx, client, session, "")
+		}
+		if err == nil {
 			session, err = sandboxReadyForCommands(ctx, client, session)
 		}
 		if err != nil {
@@ -73,7 +77,7 @@ func cmdSandboxSessionTransfer(args []string) int {
 		}
 		*end = sandboxtransfer.End{SandboxID: session.ID, Token: session.Token, Dir: rel}
 	}
-	res, err := sandboxtransfer.Run(ctx, client, o)
+	res, err := sandboxtransfer.RunDirect(ctx, client, o)
 	if err != nil {
 		return printErr("Could not transfer the files", err)
 	}
@@ -99,7 +103,7 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 		_, _ = fmt.Fprintf(osStderr, "conflict %s (%s)\n", c.Path, sandboxTransferConflictKind(c))
 	}
 	if len(res.Conflicts) > 0 {
-		_, _ = fmt.Fprintf(osStderr, "%d path(s) differ in both sessions. Nothing was changed. Pick a side for them with --on-conflict=from or to, or some paths with --only.\n", len(res.Conflicts))
+		_, _ = fmt.Fprintf(osStderr, "%d path(s) differ in both sessions. Nothing was changed. Pick a side for them with --on-conflict=from or to, or some paths with --only.\n", res.Total("conflicts", len(res.Conflicts)))
 		if len(res.Merged) > 0 {
 			_, _ = fmt.Fprintln(osStderr, "The files listed as merged are merged then too, unless --merge=false is given.")
 		}
@@ -124,7 +128,7 @@ func printSandboxTransfer(res sandboxtransfer.Result) int {
 	if c := res.Chunks; c != nil && c.Reused > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  Large files: %d of %d chunks sent; the rest were already there.\n", c.Transferred, c.Total)
 	}
-	if n := len(res.LeftOut); n > 0 {
+	if n := res.Total("left_out", len(res.LeftOut)); n > 0 {
 		_, _ = fmt.Fprintf(osStdout, "  %d other changed path(s) left out.\n", n)
 	}
 	if res.Note != "" {

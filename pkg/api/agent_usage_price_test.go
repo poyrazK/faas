@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,7 @@ func TestAgentRunPlatformFault(t *testing.T) {
 		{"lease_lost", false, true}, {"transport_failed", false, true}, {"infra", true, true},
 		{"invalid_result", true, false}, {"invalid_result", false, true},
 		{"a_code_nobody_classified", true, true},
+		{AgentOutcomeCheckFailedCode, true, false}, {AgentOutcomeCheckUnavailableCode, true, true},
 	} {
 		if got := AgentRunPlatformFault(tc.code, tc.reported); got != tc.want {
 			t.Errorf("%q (reported %v) is a platform fault: %v, want %v", tc.code, tc.reported, got, tc.want)
@@ -113,5 +115,12 @@ func TestBudgetAndSchemaStopsAreNotGregalesFault(t *testing.T) {
 		if AgentRunPlatformFault(code, true) || AgentRunPlatformFault(code, false) {
 			t.Errorf("%s counts as Gregale's fault", code)
 		}
+	}
+}
+
+// adr: 20261227160000 §3 — no prompt changes what an image holds.
+func TestPromptOutcomesLeaveOutAnUnsupportedImage(t *testing.T) {
+	if !slices.Contains(AgentRunJudgingOutcomes(), "agent_image_unsupported") || slices.Contains(AgentRunPromptOutcomes(), "agent_image_unsupported") {
+		t.Error("agent_image_unsupported must judge the agent, and take no prompt fix")
 	}
 }

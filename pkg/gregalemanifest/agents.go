@@ -56,6 +56,9 @@ type AgentConfig struct {
 	ToolLimits []AgentToolLimitConfig `yaml:"tool_limits,omitempty"`
 	// Memory has runs remember facts for later runs (ADR-20261224201500).
 	Memory *AgentMemoryConfig `yaml:"memory,omitempty"`
+	// Scoring has a model grade a sample of the succeeded runs
+	// (ADR-20261222121500 amendment 8).
+	Scoring *AgentScoringConfig `yaml:"scoring,omitempty"`
 	// RecordContent keeps what runs read and wrote, redacted.
 	RecordContent bool `yaml:"record_content,omitempty"`
 	// KeepWorkspace keeps each finished run's files, so a new run can continue
@@ -70,6 +73,8 @@ type AgentConfig struct {
 	// ResultSchema is a JSON Schema, written as YAML, that a run's
 	// result.json must match (ADR-20261224190100).
 	ResultSchema map[string]any `yaml:"result_schema,omitempty"`
+	// OutcomeChecks are what must be true after a run for it to succeed.
+	OutcomeChecks []AgentOutcomeCheckConfig `yaml:"outcome_checks,omitempty"`
 	// Triggers start the released version of the agent (§4).
 	Triggers []AgentTriggerConfig `yaml:"triggers,omitempty"`
 	// Tests run before a new version of the agent is released (§5).
@@ -223,6 +228,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 	if err := a.validateAccess(); err != nil {
 		return err
 	}
+	if _, err := a.AgentScoring(); err != nil {
+		return err
+	}
 	if _, err := a.RolloutSettings(); err != nil {
 		return err
 	}
@@ -233,6 +241,9 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 		return err
 	}
 	if _, err := a.ResultSchemaJSON(); err != nil {
+		return err
+	}
+	if err := a.validateOutcomeChecks(plan); err != nil {
 		return err
 	}
 	if _, err = a.AgentTriggers(); err != nil {
@@ -248,19 +259,19 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 
 func (a *AgentConfig) validateHarness() error {
 	h := a.Harness
-	switch {
-	case h.Build != "" && h.Preset != "":
-		return errors.New("harness: set preset or build, not both")
-	case h.Build != "":
+	if h.Build != "" {
 		if err := validAgentFilePath(strings.TrimPrefix(h.Build, "./")); err != nil {
 			return fmt.Errorf("harness.build: %q must be a folder inside the project, without . or .. parts", h.Build)
 		}
-		if len(h.Run) == 0 {
-			return errors.New("harness.run is required with build: the command that starts the agent")
+	}
+	if h.Preset == "" {
+		switch {
+		case h.Build == "":
+			return errors.New("harness.preset or harness.build is required")
+		case len(h.Run) == 0:
+			return errors.New("harness.run is required with build unless preset is set: the command that starts the agent")
 		}
 		return nil
-	case h.Preset == "":
-		return errors.New("harness.preset or harness.build is required")
 	}
 	if _, ok := agentpresets.Lookup(h.Preset); !ok {
 		return fmt.Errorf("harness.preset %q is not one of %s", h.Preset, strings.Join(agentpresets.Names(), ", "))
@@ -503,10 +514,17 @@ func (m *Manifest) AgentFiles() []string {
 			}
 		}
 	}
+	for _, t := range m.Teams {
+		for _, c := range t.Tasks {
+			if !slices.Contains(files, c.Brief) {
+				files = append(files, c.Brief)
+			}
+		}
+	}
 	return files
 }
 
-// ResolveAgents loads every prompt through read, which returns nil for a
+// ResolveAgents loads every prompt, and every team's briefs, through read, which returns nil for a
 // file that is missing or is not a regular file. The section must have
 // passed validation.
 func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, error)) error {
@@ -534,7 +552,7 @@ func (m *Manifest) ResolveAgents(read func(file string, limit int) ([]byte, erro
 			return fmt.Errorf("agents.%s: %w", a.Name, err)
 		}
 	}
-	return nil
+	return m.resolveTeams(read)
 }
 
 // AgentSource is the source archive the agents section was read from, for the

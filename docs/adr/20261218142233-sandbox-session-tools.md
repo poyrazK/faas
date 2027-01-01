@@ -204,7 +204,7 @@ Known gaps in slice 3b: the own-name listing is per connection and refreshed on 
 
 ## As built (slice 4, warm starts)
 
-Owner's choice, 2026-12-19: **prefer warm nodes**, no prefetch. This amends §8's "keeps that checkpoint cached on the nodes most likely to serve it": nothing pushes a capture to a node ahead of a call; placement follows the copies nodes already hold.
+Owner's choice, 2026-12-19: **prefer warm nodes**, no prefetch (changed on 2026-12-30, see the last amendment). This amends §8's "keeps that checkpoint cached on the nodes most likely to serve it": nothing pushes a capture to a node ahead of a call; placement follows the copies nodes already hold.
 
 - **Where the copies are.** A node restores a checkpoint from its own cache or reads it through the shared store; the node's read-through disk cache (`pkg/storage` `LocalCacheBackend`, LRU) keeps what it read. So the nodes that lately started a checkpoint likely still hold it.
 - **Placement.** When agentd claims a session from a checkpoint, it reads the nodes that started other sessions from that checkpoint within `SandboxCheckpointWarmWindowSec` (3600), newest first, at most `SandboxCheckpointWarmNodesMax` (3) besides the capture's node, and sends them as `SandboxRunResume.warm_node_ids` (new field 10). schedd adds them to the request's preferred nodes after the capture's node; a resume pinned to its capture's node ignores them. This holds for every checkpoint start, a tool call's included. A failed read prefers the capture's node alone, as before. An older schedd ignores the field. The lookup uses a new partial index, `sandbox_sessions_checkpoint_recent (checkpoint_id, created_at DESC)`, built concurrently in its own migration.
@@ -277,3 +277,43 @@ A publish took 26 to 31 s in production, with one example that runs for 50 ms. T
 - **Ready still means uploaded.** A version becomes `ready` only once its ready checkpoint is in the shared store, because a call may start on any node. An upload that never completes fails the version with `ready_checkpoint_failed`.
 - **What still waits.** A checkpoint with a workspace volume or named volumes waits for ready as before. So does every start from an account's own checkpoint.
 - **Pauses.** The worker goes straight from one step to the next, and looks at a capture or boot every 300 ms in a version's first minute, then every 2 s.
+
+## Amendment: a run's output bound fits every plan (2026-12-29)
+
+On production, no Hobby account could publish: 6 of 6 versions failed their first example with "could not start the command in the sandbox", while the same publish passed on Scale. A run asked for `max_output_bytes` of the result bound, the stderr tail and one byte (1,052,673), and the gateway refuses a command above its plan's `SandboxExecOutputMaxBytes`, which is 1,048,576 on Hobby.
+
+A run now asks for `SandboxToolOutputMaxBytes`. The guest applies that bound to stdout and stderr separately, so stderr needs no room of its own. A result over the bound is still refused: either the worker reads the extra bytes, or the guest dropped older ones and the read's offset shows the gap. A plan that offers tools must allow a command that much output; `TestToolRunsFitEveryPlansCommandLimits` publishes on each such plan against the limits in its session token. The worker also logs why a sandbox refused a command.
+
+## Amendment: a version ships no credentials (2026-12-29)
+
+Every file on the session's disk reaches every call, a grantee's included, and until now only the docs warned about it.
+
+- **When.** In `clean_boot`, once the disk-only boot is confirmed and before the ready checkpoint: that session's disk is exactly what ships, and nothing of the publisher's runs in it.
+- **How.** A shell command in the session, as root, lists the text files under `/workspace`, `/home` and `/root` that hold a known credential format. The worker reads only those and decides with `secretscan.ScanCredentials`. On production this added about 0.05 s to a session with few files; 20,000 files (240 MB) took 13 s from a cold disk.
+- **What counts.** The formats that refuse a deploy (high severity: provider keys and private keys), but whatever is around them. The deploy scan reports a provider's key only under a name that mentions the provider, so it passes `Client(api_key="…")`, a comment or a CLI's login file; here such a file goes to other people. The `gregale:allow-secret` marker on a line excuses it. Entropy guesses are not used.
+- **Not searched.** Files of `SandboxToolSecretFileMaxBytes` or more, binary files, git objects, and dependency trees (`node_modules`, `site-packages`, caches), whose test keys the publisher cannot fix. Files outside those three directories. The check is a safety net, and the docs still say to delete secrets first.
+- **Outcomes.** `secret_found` names up to three files, lines and providers, never a value. `secret_check_failed` means the check could not finish: a search that runs out of `SandboxToolSecretScanSec` is tried again for `SandboxToolSecretRetrySec` after the publish, an image needs `find`, `grep`, `tr` and `wc`, and at most `SandboxToolSecretFilesMax` files may seem to hold a credential. A version is never published unchecked. When the session refuses the command, the metric's outcome is `dispatch_failed`, which alerts.
+- **Existing versions** are not checked again.
+
+## Amendment: a new version's saved state is copied ahead (2026-12-30)
+
+Slice 4 chose no prefetch. A load test on production showed what that costs. The first 49 calls at once of a new version took 19 s, and the same burst again took 4 s. The node that did not publish the version got 13 of the 49 calls, and each waited 12 to 14 s for the capture from the shared store. Owner's choice, 2026-12-30: copy it.
+
+- **When.** Once the shared store holds a version's ready checkpoint, agentd asks schedd's new `CopySandboxCapture`. Only a version being published uploads one, so older versions are not copied again. The account's own checkpoints, forks and pauses are not copied.
+- **Where.** At most `SandboxCaptureCopyNodesMax` (3) active agent nodes besides the capture's own, with the same CPU, since another CPU cannot restore the memory; a capture goes only to nodes that take its sessions' shape (large ones) and base. schedd picks them and calls vmmd's `CopySandboxCapture`, which fetches the capture's objects into the node cache and starts no VM. vmmd accepts only a session capture key of the named account, and only from schedd.
+- **Calls during the copy.** A read of an object being copied waits for the copy instead of fetching it again, for as long as the copy keeps writing; if it fails, or writes nothing for 10 s, the read goes to the store itself.
+- **Disk.** A copy is an ordinary cache entry, as if a call had run there: it counts in the cache's budget and is evicted like the rest. A node takes `SandboxCaptureCopiesMax` (2) copies at a time, and each copy and its downloads end after `SandboxCaptureCopySec` (300 s).
+- **Best effort.** The publish never waits for a copy or fails with one, and a failed copy is not tried again: the first call on that node reads the store, as before. An older schedd or vmmd answers Unimplemented, and nothing is copied there.
+- **Measure.** `sandbox_capture_copies_total{outcome}` counts nodes: `copied`, `held` (it had the capture) or `failed`. A first start on a copied node still counts as `remote` in `sandbox_checkpoint_starts_total`, which tells where a session started and not how fast; `sandbox_session_start_seconds` with source `tool` shows the gain.
+- **Not covered.** A burst that lands after the copy was evicted, or on a fourth node, still waits for the store.
+
+## Amendment: deleting tools over MCP (2026-12-30)
+
+An agent could publish, share and call tools, but only the CLI and the API could delete one, so an agent that reached `SandboxToolsMax` or `SandboxToolVersionsMax` had to stop. `gregale_delete_sandbox_tool`, in the `sandbox-tools` toolset, deletes a tool with its versions and grants, or one version.
+
+- **The whole tool is asked for.** A call names `version` or `all_versions=true`. An empty, `null` or 0 version is refused, never read as the whole tool.
+- **Says first what it breaks.** Without `confirm` it deletes nothing. It returns the versions with their states, the grantees whose grant has not expired, the calls still active, the version that calls naming none would run afterwards, and a `confirm` value.
+- **Deletes what was shown.** `confirm` is a digest of the tool, the versions that go, the grants and that later default version. The delete works it out again and is refused (`delete_not_confirmed`) when they differ, so a version published or a grant made meanwhile is not lost unseen. A change in the instant between that check and the delete is not caught. Calls and version states change on their own and are left out.
+- **Approval.** Both deletes are in the `delete` approval category, like every DELETE, so an agent key asks a person by default. `confirm` is for connections without that rule.
+- **Calls.** As for a delete from the CLI: a call whose command has started finishes, any other active one fails with `deleted` (it may already read as `running` while its session starts), and a new call finds no tool or version.
+- **The list.** The connection's next `tools/list` re-reads the tools instead of showing a deleted one for up to a minute. It tells tools apart by id (a granted one by its grant), so a tool published again under a deleted one's name is not listed with the old version 1's schema. Other connections catch up at their next refresh.

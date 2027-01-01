@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +182,27 @@ func TestDedicatedEgressConfigAndCleanup(t *testing.T) {
 		"7: agwup-g    inet 198.51.100.9/32 scope global agwup-g\n")
 	if got := labeledHostAddrs(out, "agwup-g:sd"); len(got) != 1 || got[0] != testDedicated {
 		t.Fatalf("labeled = %v", got)
+	}
+}
+
+// adr: 20261230090000 — the host's route comes first, so a proxy that can bind
+// a sandbox's edge address also gets its answers back.
+func TestAgentEdgeSourcesAreRouted(t *testing.T) {
+	m, runner, _ := dedicatedTestManager(t)
+	if err := m.SyncAgentEdgeSources(t.Context()); err != nil || len(runner.commands) != 0 {
+		t.Fatalf("without a range: %v, ran %v", err, runner.commands)
+	}
+	m.agentEgress.cfg.Dedicated.EdgeSources = netip.MustParsePrefix("10.79.248.0/22")
+	if err := m.SyncAgentEdgeSources(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	for _, argv := range runner.commands {
+		ran = append(ran, strings.Join(argv, " "))
+	}
+	host := slices.Index(ran, "ip route replace 10.79.248.0/22 via 10.79.255.6 dev agwup-h")
+	ns := slices.Index(ran, "ip -n faas-agentgw route replace local 10.79.248.0/22 dev lo")
+	if host < 0 || ns < host {
+		t.Fatalf("ran %v", ran)
 	}
 }

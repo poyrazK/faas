@@ -93,9 +93,10 @@ func cmdSandboxHandoffPull(args []string) int {
 // waits for another: a file conflict must not keep the conversation there.
 func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHandoffRecord) int {
 	report := sandboxHandoffPullReport{SandboxID: record.SandboxID}
-	rel, _ := sandboxproto.WorkspacePath("/workspace", record.Workdir)
+	local, workdir := record.synced()
+	rel, _ := sandboxproto.WorkspacePath("/workspace", workdir)
 	var files sandboxSyncReport
-	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: record.SandboxID, Local: record.Local, Rel: rel, Direction: wsync.DirectionPull,
+	code := runSandboxSync(ctx, client, sandboxSyncOptions{ID: record.SandboxID, Local: local, Rel: rel, Direction: wsync.DirectionPull,
 		OnConflict: wsync.OnConflictFail, Git: true, Brief: true, Quiet: jsonOutput, Report: &files})
 	if ctx.Err() != nil {
 		return max(code, 1)
@@ -103,7 +104,7 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 	if code == 0 {
 		report.Files = &files
 	} else {
-		_, _ = fmt.Fprintf(osStderr, "The files did not come back. To settle that:  gregale sandbox session sync %s %s --to %s\n", record.SandboxID, recoveryArgument(record.Local), recoveryArgument(record.Workdir))
+		_, _ = fmt.Fprintf(osStderr, "The files did not come back. To settle that:  gregale sandbox session sync %s %s --to %s\n", record.SandboxID, recoveryArgument(local), recoveryArgument(workdir))
 	}
 	commits := returnSandboxHandoffCommits(ctx, client, record)
 	if ctx.Err() != nil {
@@ -115,7 +116,7 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 		_, _ = fmt.Fprintf(osStderr, "The sandbox's commits did not come back: %s. They are still in the sandbox.\n", commits.Reason)
 	}
 	if !jsonOutput {
-		saySandboxHandoffCommits(record, commits, report.Files != nil)
+		saySandboxHandoffCommits(osStdout, local, commits, report.Files != nil)
 	}
 	returned, err := returnSandboxHandoffConversation(ctx, client, record)
 	if err != nil {
@@ -133,7 +134,7 @@ func pullSandboxHandoff(ctx context.Context, client *Client, record sandboxHando
 }
 
 func returnSandboxHandoffConversation(ctx context.Context, client *Client, record sandboxHandoffRecord) (sandboxHandoffReturn, error) {
-	connection, err := openSandboxCommandSession(ctx, client, record.SandboxID)
+	connection, err := openSandboxSessionNoResume(ctx, client, record.SandboxID)
 	if err != nil {
 		return sandboxHandoffReturn{}, err
 	}

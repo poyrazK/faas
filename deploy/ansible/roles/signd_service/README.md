@@ -23,3 +23,6 @@ Off by default. To turn it on:
 
 signd logs in to Postgres as `faas_signd`, through peer authentication as
 `faas-signd`. It is the only role that may insert into `artifact_signatures`.
+
+`tasks/pki.yml` issues the leaf. The daily renewal (`pki_renew.yml`) runs only
+that file, so it never changes the unit or a drop-in.

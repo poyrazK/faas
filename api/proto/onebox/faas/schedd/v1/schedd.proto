@@ -337,6 +337,15 @@ service Schedd {
   // version of a named volume (ADR-20261228053000 §3): the preferred node
   // while it takes work, otherwise another of the agent pool.
   rpc WriteSandboxVolumeFiles(WriteSandboxVolumeFilesRequest) returns (WriteSandboxVolumeFilesResponse);
+  // PlaceSandboxVolumeWrite picks the nodes WriteSandboxVolumeFiles may ask,
+  // so agentd records them first and secretd grants them the volume's objects
+  // (ADR-20261117190000 amendment 3).
+  rpc PlaceSandboxVolumeWrite(PlaceSandboxVolumeWriteRequest) returns (PlaceSandboxVolumeWriteResponse);
+  // CopySandboxCapture has the agent nodes besides the capture's own fetch
+  // an uploaded session capture into their caches (ADR-20261218142233 §8).
+  // It answers once every node did or failed; a failed copy is only counted,
+  // since a start there reads the shared store anyway.
+  rpc CopySandboxCapture(CopySandboxCaptureRequest) returns (CopySandboxCaptureResponse);
   // ReportMemoryPressure (ADR-1155) is vmmd's best-effort relay of a guest
   // memory-pressure report: MemAvailable fell to the pressure share of
   // MemTotal while a profile collector was registered. schedd queues one
@@ -455,6 +464,13 @@ service Schedd {
   // "database_compute_quota"). DatabaseUsage reads the month's compute.
   // apid only.
   rpc SetDatabaseComputeQuota(SetDatabaseComputeQuotaRequest) returns (DatabaseRuntime);
+  // SetDatabaseIdleTimeout sets how long a scale-to-zero database runs with
+  // no activity before it is parked; zero returns it to the scheduler's
+  // configured timeout. A running database takes it at once. apid only.
+  rpc SetDatabaseIdleTimeout(SetDatabaseIdleTimeoutRequest) returns (DatabaseRuntime);
+  // DatabaseComputeRuns reports when a database's VM started and stopped,
+  // from the usage ledger, also after it was deleted. apid only.
+  rpc DatabaseComputeRuns(DatabaseUsageRequest) returns (DatabaseComputeRunsResponse);
 
   // InterruptHostedTaskWorker is available only on the local scheduler socket.
   // The private acceptance caller must first observe an exact live Task lease.
@@ -1613,6 +1629,10 @@ message SandboxRunStart {
   repeated string private_domains = 50;
   // ADR-20261226130000: the browser signs its requests as Gregale; relayed to vmmd.
   bool browser_signed_requests = 51;
+  // traffic_log asks for the session's traffic (traffic frames,
+  // ADR-20261228185458 §4). A sender sets it only when it reads them, since
+  // an older reader ends a session on a frame it does not know.
+  bool traffic_log = 52;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1809,6 +1829,10 @@ message SandboxRunDesktopAction {
   // steps are a desktop_steps action's steps, in order (ADR-20261124075005
   // amendment 23); settle_ms is the last step's wait before the screenshot.
   repeated SandboxRunDesktopStep steps = 18;
+  // until_quiet has a desktop_wait step end once the screen has stopped
+  // changing, settle_ms at most (ADR-20261215080439 amendment 11). A peer
+  // older than the field pauses for all of settle_ms.
+  bool until_quiet = 19;
 }
 
 // SandboxRunDesktopStep is one step of a desktop_steps action: a step kind,
@@ -1886,7 +1910,44 @@ message SandboxRunEvent {
     // network_applied relays vmmd's answer to network (ADR-20261210094342
     // §3).
     SandboxRunNetworkApplied network_applied = 19;
+    // traffic relays vmmd's RunSandboxTraffic.
+    SandboxRunTraffic traffic = 20;
   }
+}
+
+// SandboxRunTraffic is a session's traffic since the last such frame
+// (ADR-20261228185458): groups by minute, and each refusal.
+message SandboxRunTraffic {
+  repeated SandboxRunTrafficGroup groups = 1;
+  repeated SandboxRunTrafficRefusal refusals = 2;
+  // refusals_dropped counts refusals left out of refusals.
+  int64 refusals_dropped = 3;
+}
+
+message SandboxRunTrafficGroup {
+  int64 minute_unix = 1;
+  // host is empty for the hosts past SandboxTrafficHostsPerMinute.
+  string host = 2;
+  int32 port = 3;
+  // protocol is "tcp" or "udp".
+  string protocol = 4;
+  // result is "allowed", or "failed" when the destination was not reached.
+  string result = 5;
+  int64 connections = 6;
+  int64 bytes_up = 7;
+  int64 bytes_down = 8;
+  // addresses are up to SandboxTrafficAddressesMax of the named host's.
+  repeated string addresses = 9;
+}
+
+message SandboxRunTrafficRefusal {
+  int64 at_unix_ms = 1;
+  string host = 2;
+  // port is 0 for a refused lookup.
+  int32 port = 3;
+  string reason = 4;
+  // protocol is "tcp" or "udp", and empty for a refused lookup.
+  string protocol = 5;
 }
 
 message SandboxRunReattach {
@@ -1955,6 +2016,27 @@ message DeleteSandboxVolumeResponse {
   bool deleted = 1;
 }
 
+message CopySandboxCaptureRequest {
+  string account_id = 1;
+  // storage_key is the capture's memory key.
+  string storage_key = 2;
+  // node_id took the capture and holds it already.
+  string node_id = 3;
+  // ram_mb, vcpu and base are those of the sessions that start from the
+  // capture, as in SandboxRunStart: it goes only to nodes that take them.
+  int32 ram_mb = 4;
+  int32 vcpu = 5;
+  string base = 6;
+}
+
+message CopySandboxCaptureResponse {
+  // copied nodes fetched the capture, held ones had it already, and failed
+  // ones did neither, a node too old for the call included.
+  int32 copied = 1;
+  int32 held = 2;
+  int32 failed = 3;
+}
+
 message WriteSandboxVolumeFilesRequest {
   string preferred_node_id = 1;
   string account_id = 2;
@@ -1963,6 +2045,18 @@ message WriteSandboxVolumeFilesRequest {
   string version_id = 5;
   int32 size_gb = 6;
   repeated SandboxVolumeFile files = 7;
+  // node_ids, when set, are the only nodes that may write
+  // (PlaceSandboxVolumeWrite), and preferred_node_id is ignored.
+  repeated string node_ids = 8;
+}
+
+message PlaceSandboxVolumeWriteRequest {
+  string preferred_node_id = 1;
+}
+
+message PlaceSandboxVolumeWriteResponse {
+  // node_ids are the nodes to ask, in order; never empty.
+  repeated string node_ids = 1;
 }
 
 message SandboxVolumeFile {
@@ -1971,6 +2065,13 @@ message SandboxVolumeFile {
   uint32 mode = 3;
   int64 size_bytes = 4;
   string sha256 = 5;
+  // operation is upload (also when empty), delete, move or mkdir. Only an
+  // upload has bytes.
+  string operation = 6;
+  // to_path is where a move takes path.
+  string to_path = 7;
+  // recursive lets a delete take a directory with what is in it.
+  bool recursive = 8;
 }
 
 message WriteSandboxVolumeFilesResponse {
@@ -2605,6 +2706,11 @@ message SetDatabaseComputeQuotaRequest {
   int64 quota_unit_seconds = 2;
 }
 
+message SetDatabaseIdleTimeoutRequest {
+  string database_id = 1;
+  int64 idle_timeout_seconds = 2;
+}
+
 message DatabaseReplicaStatus {
   bool available = 1;
   optional int64 replay_lag_bytes = 2;
@@ -2667,6 +2773,8 @@ message DatabaseRuntime {
   // sessions then go to the primary.
   string replica_vmmd_target = 26;
   int64 primary_epoch_micros = 27;
+  // The database's own idle timeout; zero is the scheduler's configured one.
+  int64 idle_timeout_seconds = 28;
 }
 
 message DatabaseMajorSpan {
@@ -2784,6 +2892,23 @@ message DatabaseUsageResponse {
   int64 storage_byte_seconds = 3;
   int64 history_byte_seconds = 4;
   int64 egress_bytes = 5;
+}
+
+// DatabaseComputeRun is one stretch a database's VM ran without stopping.
+message DatabaseComputeRun {
+  google.protobuf.Timestamp started_at = 1;
+  // Absent while the VM still runs.
+  google.protobuf.Timestamp ended_at = 2;
+  // Its vCPUs, the compute unit; the last ones when it was resized.
+  int64 compute_units = 3;
+}
+
+message DatabaseComputeRunsResponse {
+  // The runs that overlap the window, or end within one idle timeout after
+  // it, oldest first.
+  repeated DatabaseComputeRun runs = 1;
+  // The idle timeout in force; zero once the database is deleted.
+  int64 idle_timeout_seconds = 2;
 }
 
 message DatabaseAdminRequest {

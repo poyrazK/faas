@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
@@ -183,6 +184,49 @@ func TestVMMRouterGrantsPeerBeforeCreate(t *testing.T) {
 	rpc.err = errors.New("unavailable")
 	if _, err := r.CreateColdBoot(ctx, "n-peer", "i-3", sched.AppSpec{AppID: "app-2"}); err != nil {
 		t.Fatalf("create after a failed grant = %v", err)
+	}
+}
+
+func (stubVMM) RestoreAppTask(context.Context, sched.AppTaskRestoreSpec) (*sched.AppTaskRestoreOutcome, error) {
+	return &sched.AppTaskRestoreOutcome{}, nil
+}
+
+func (stubVMM) AdoptMigratedInstance(context.Context, string, string, sched.AppSpec, string, string, string) (sched.LiveMigrationAdopt, error) {
+	return sched.LiveMigrationAdopt{}, nil
+}
+
+func (stubVMM) JobColdBoot(context.Context, sched.JobVmmSpec) (sched.JobVmmResult, error) {
+	return sched.JobVmmResult{}, nil
+}
+
+func (stubVMM) WaitJobExit(context.Context, sched.JobExitSpec) (sched.JobExitResult, error) {
+	return sched.JobExitResult{}, nil
+}
+
+// App tasks (release commands), jobs that carry an app's secrets and live
+// migrations grant the peer too: no instance of the app may ever have run there.
+func TestVMMRouterGrantsPeerBeforeOtherWork(t *testing.T) {
+	ctx := context.Background()
+	rpc := &fakeGrantRPC{ttl: time.Hour}
+	nodes := []sched.ComputeNodeInfo{{ID: "n-peer", Name: "peer.faas", TargetURL: "unix:///run/faas/peer.sock"}}
+	r := sched.NewVMMRouter(nodes, func(context.Context, string, *tls.Config) (sched.VMM, error) { return stubVMM{}, nil }, nil)
+	r.WithSecretGrantor(sched.NewSecretGrantor(rpc, "n-own", r.NodeName, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
+
+	if _, err := r.RestoreAppTask(ctx, "n-peer", sched.AppTaskRestoreSpec{App: sched.AppSpec{AppID: "app-task"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.JobColdBoot(ctx, sched.JobVmmSpec{NodeID: "n-peer"}); err != nil { // no secrets, no grant
+		t.Fatal(err)
+	}
+	if _, err := r.JobColdBoot(ctx, sched.JobVmmSpec{NodeID: "n-peer", SecretsAppID: "app-job",
+		SealedEnvEntries: []fcvm.SealedEnvEntry{{Key: "DB_URL"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AdoptMigratedInstance(ctx, "n-peer", "i-1", sched.AppSpec{AppID: "app-moved"}, "mem", "vmstate", "lease"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rpc.calls, ","); got != "app-task@peer.faas,app-job@peer.faas,app-moved@peer.faas" {
+		t.Fatalf("grants = %q", got)
 	}
 }
 

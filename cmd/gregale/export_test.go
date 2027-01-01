@@ -801,6 +801,7 @@ var CmdAdd = cmdAdd
 
 var (
 	CmdWebAgents       = cmdWebAgents
+	AddAIEnv           = addAIEnv
 	DeployWebAgent     = &deployWebAgent
 	WebAgentSiteOrigin = webAgentSiteOrigin
 	ReadWebAgentSite   = &readWebAgentSite
@@ -1469,6 +1470,7 @@ func ValidateMCPReviewedToolCatalogForTest(cfg mcphosting.Config, report mcphost
 	return validateMCPReviewedToolCatalog(cfg, report)
 }
 
+var ValidateMCPReviewedServerTools = validateMCPReviewedServerTools
 var RunMCPVerificationJobs = runMCPVerificationJobs
 var FinishPreviewRequestComparison = finishPreviewRequestComparison
 var FinishPreviewSecurityComparison = finishPreviewSecurityComparison
@@ -1948,6 +1950,9 @@ var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
 var SandboxChargeText = sandboxChargeText
 var UsageAppLabel = usageAppLabel
+
+// UsageRowsCount words the total line of `gregale usage`.
+var UsageRowsCount = usageRowsCount
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3801,8 +3806,8 @@ func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, gete
 }
 
 // SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
-func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
-	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+func SandboxNetworkRequest(allow, deny []string, reportOnly, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest("", allow, deny, reportOnly, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3924,6 +3929,13 @@ func SetSandboxHandoffPartBytesForTest(t interface{ Cleanup(func()) }, n int) {
 	t.Cleanup(func() { sandboxHandoffPartBytes = old })
 }
 
+// SetSandboxHandoffSnapshotMaxForTest caps the commit a handoff sends.
+func SetSandboxHandoffSnapshotMaxForTest(t interface{ Cleanup(func()) }, n int64) {
+	old := sandboxHandoffSnapshotMaxBytes
+	sandboxHandoffSnapshotMaxBytes = n
+	t.Cleanup(func() { sandboxHandoffSnapshotMaxBytes = old })
+}
+
 // StartSandboxHandoffTerminal answers the started terminal's handle.
 func StartSandboxHandoffTerminal(ctx context.Context, client *api.Client, session api.Sandbox, record SandboxHandoffRecord) (string, error) {
 	terminal, err := startSandboxHandoffTerminal(ctx, client, session, record, sandboxTerminalInput{Rows: 24, Cols: 80}, 0)
@@ -3969,3 +3981,76 @@ func RunningSandboxHandoffTerminal(ctx context.Context, client *api.Client, reco
 	terminal, err := runningSandboxHandoffTerminal(ctx, client, record, func() { saySandboxHandoffAtLimit(0) })
 	return terminal != nil, err
 }
+
+// SetWebAgentTestPollForTest makes `agent checks run` look sooner, and returns
+// what undoes that.
+func SetWebAgentTestPollForTest(every time.Duration) func() {
+	before := webAgentTestPoll
+	webAgentTestPoll = every
+	return func() { webAgentTestPoll = before }
+}
+
+// ParseSandboxSSH answers id|editor|folder|command.
+func ParseSandboxSSH(args []string) (string, error) {
+	o, err := parseSandboxSSH(args)
+	return strings.Join([]string{o.id, o.editor, o.folder, strings.Join(o.command, " ")}, "|"), err
+}
+
+// SandboxSSHArgs is ssh's command line for the arguments of `session ssh`.
+func SandboxSSHArgs(config, exe, profile string, args []string) ([]string, error) {
+	o, err := parseSandboxSSH(args)
+	return sandboxSSHArgs(config, exe, profile, o), err
+}
+
+// RunSandboxSSHProgram runs ssh or an editor.
+var RunSandboxSSHProgram = runSandboxSSHProgram
+
+// CheckSandboxSSHServer checks what the guest script printed.
+func CheckSandboxSSHServer(out string) error {
+	_, err := parseSandboxSSHServer(out)
+	return err
+}
+
+var IncludeSandboxSSHConfig = includeSandboxSSHConfig
+
+// WriteSandboxSSHFiles writes the CLI's SSH files and answers its
+// configuration's path.
+func WriteSandboxSSHFiles() (string, error) {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return "", err
+	}
+	return files.config, files.write()
+}
+
+// ProxySandboxSSH carries one SSH connection as ProxyCommand does.
+func ProxySandboxSSH(ctx context.Context, apiURL, token, id string, local net.Conn) error {
+	files, err := newSandboxSSHFiles()
+	if err != nil {
+		return err
+	}
+	return proxySandboxSSH(ctx, api.NewClient(apiURL, token), files, id, local)
+}
+
+const SandboxRemoteControlShell = sandboxRemoteControlShell
+
+// OpenSandboxRemoteControl answers the handle of the running or started server.
+func OpenSandboxRemoteControl(ctx context.Context, apiURL, id string, spendCents int64) (string, error) {
+	terminal, _, err := openSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), sandboxRemoteControlOptions{id: id, folder: "/workspace", spendCents: spendCents}, sandboxTerminalInput{Rows: 24, Cols: 80})
+	if err != nil {
+		return "", err
+	}
+	return terminal.handle, nil
+}
+
+// StopSandboxRemoteControl runs `remote-control stop`.
+func StopSandboxRemoteControl(ctx context.Context, apiURL, id string) int {
+	return stopSandboxRemoteControl(ctx, api.NewClient(apiURL, "fp_test_x"), id)
+}
+
+func ParseSandboxRemoteControl(args []string) error {
+	_, err := parseSandboxRemoteControl(args)
+	return err
+}
+
+var CmdAppVolumes = cmdAppVolumes

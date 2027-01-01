@@ -14,11 +14,16 @@
 //   claude-e2e-files    a run that opened its own desktop: saves the marker in
 //                       its output folder from a terminal, then answers; it
 //                       answers files=off when the prompt names no such folder
+//   claude-e2e-input    as claude-e2e-files, but it saves a copy of the
+//                       /workspace/in/ file its goal names
 //   claude-e2e-browser-signin  a browser run (TestSandboxBrowserRuns): loads
 //                       the page, types the credential it is offered into the
 //                       password field, then answers what the page shows
 //   claude-e2e-browser-look    loads the page and answers its title
 //   claude-e2e-browser-slow    loads the page and waits, for ever
+//   claude-e2e-browser-price   (TestSandboxBrowserRecipes) types the goal's
+//                       quantity, presses the page's price button and answers
+//                       the total; it goes on from any page a recipe stopped at
 //   gpt-e2e-desktop     OpenAI: looks, types in a terminal, clicks off the
 //                       screen, then answers as claude-e2e-desktop does
 // A history whose tool results do not match the calls is refused with 400,
@@ -65,11 +70,12 @@ function helpTurn(turn) {
   ][turn];
 }
 
-function filesTurn(turn, marker) {
+function filesTurn(turn, marker, input) {
+  const save = input ? `mkdir -p /workspace/outputs && cp /workspace/${input} /workspace/outputs/` : `mkdir -p /workspace/outputs/q4 && echo ${marker} > /workspace/outputs/q4/leads.csv`;
   return [
     [member("screenshot"), member("key", { text: "ctrl+alt+t" }), member("wait", { duration: 4 }), member("screenshot")],
     [
-      member("type", { text: `mkdir -p /workspace/outputs/q4 && echo ${marker} > /workspace/outputs/q4/leads.csv` }),
+      member("type", { text: save }),
       member("key", { text: "Return" }),
       member("wait", { duration: 1 }),
       member("screenshot"),
@@ -101,6 +107,16 @@ function browserAnswer(body, marker) {
       return say(`${marker} title=${/^Title: (.*)$/m.exec(page)?.[1]}`);
     case "claude-e2e-browser-slow":
       return call("wait", { seconds: 3 });
+    case "claude-e2e-browser-price": {
+      const total = /Total for [a-z ]+: \d+/.exec(page)?.[0];
+      if (total) return say(`${marker} ${total}`);
+      const refOf = (name) => Number(/"ref":\s*(\d+)/.exec(page.split("\n").find((line) => name.test(line)) ?? "")?.[1]);
+      const typed = body.messages.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && b.name === "type"));
+      const quantity = /what (\d+) of/.exec(body.messages[0].content[0].text)?.[1];
+      const ref = refOf(typed ? /"(Show|Get) price"/ : /"Quantity"/);
+      if (!ref || !quantity) return { problem: `no quantity (${quantity}) or control on the page (typed: ${typed})` };
+      return typed ? call("click", { ref }) : call("type", { ref, text: quantity });
+    }
     case "claude-e2e-browser-signin": {
       if (seen.turns > 1) return say(`${marker} ${/signed-in:\d+:\d+/.exec(page)?.[0] ?? "not signed in"}`);
       const name = body.tools.find((t) => t.name === "type_secret")?.input_schema.properties.name.enum[0];
@@ -175,6 +191,13 @@ function answer(body) {
       calls = filesTurn(seen.turns, marker);
       if (!calls) return text(`${marker} errors=${seen.errors} saved leads.csv`);
       break;
+    case "claude-e2e-input": {
+      const input = /in\/[a-z0-9]+\.csv/.exec(goal)?.[0];
+      if (!input) return { problem: "the goal names no file in in/" };
+      calls = filesTurn(seen.turns, marker, input);
+      if (!calls) return text(`${marker} errors=${seen.errors} saved ${input}`);
+      break;
+    }
     case "claude-e2e-answer": {
       const last = JSON.stringify(body.messages.at(-1).content);
       return text(last.includes("does not match the schema") ? JSON.stringify({ marker, ok: true }) : "all done");

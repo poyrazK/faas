@@ -364,7 +364,7 @@ instead of sending it with each call. Gregale compares the calls in memory and
 stores the tool's name and the counts, never the arguments or results.
 
 To hear about it, use the
-[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-and-missed-schedules).
+[`agent_run_loops` alert](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
 
 ### Send every run to your tracing tool
 
@@ -462,6 +462,54 @@ Credentials and personal data are removed from comments. Comments are deleted
 after your plan's output retention; the values stay with the run. `rater` is
 stored as you send it, so use an ID and not a name or email address.
 
+#### Let a model grade runs
+
+> Automatic scoring is off until Gregale turns it on for your account.
+
+A model you choose can grade a sample of an agent's succeeded runs. Add `scoring`
+to the agent in `gregale.yaml`, or to its version in the API
+(`monthly_budget_millicents` in place of `monthly_budget_usd`):
+
+```yaml
+agents:
+  - name: pr-triage
+    scoring:
+      model: gpt-5-mini
+      provider: openai           # a key of models; left out when there is one
+      sample: 10                 # percent of succeeded runs; 10 when left out
+      monthly_budget_usd: "5.00" # required
+      criteria:                  # 1 to 5
+        - name: accuracy
+          rubric: "Does the label match what the issue asks for?"
+        - name: tone
+          rubric: "Is the reply polite and short?"
+```
+
+Each criterion becomes a score from 0 to 1 with source `auto`, and the model's
+reason as its comment. The scores count in `gregale agent stats` and
+`--score-below` like any other.
+
+- **What the model reads:** the agent's instructions, the run's prompt and
+  inputs, and its result or reply. It reads the steps in between only when the
+  agent has `record_content`. Long texts are shortened. Deleting a conversation
+  deletes the model's reasons for its runs too.
+- **What it costs:** the calls run on your own model integration, so its caps and
+  guardrails apply. Grading stops for the month at the agent's budget; the call
+  that reaches it can go slightly over. The model needs a known price.
+- **How many:** 50 runs a day on Hobby, 500 on Pro and 5,000 on Scale, for the
+  whole account. Free has no automatic scoring.
+- Development, test and unsuccessful runs are not graded. Neither is a run that
+  leaves nothing to read, or that waited over a day.
+
+```bash
+gregale agent scoring get support    # spend, and what became of the runs
+```
+
+A run can contain text from outsiders that tries to talk the model into a good
+grade. The model is told to ignore it, but treat grades as a signal and not as
+proof. To act on them, [send a worse version back](agents-as-code.md#roll-out-a-new-version-gradually)
+or [get an alert when the average falls](alerts.md#hosted-agent-failures-loops-spend-scores-and-missed-schedules).
+
 ### Record what a run read and wrote
 
 Set `"record_content": true` on an agent version to also keep the content of its
@@ -551,7 +599,9 @@ The same happens with a preset when the earlier run ended before it called a mod
 - The earlier run must have ended; how does not matter. It can be continued more
   than once, and each new run works on its own copy.
 - If the earlier run had read untrusted content, the new one starts tainted.
-- Files left in `output/` are returned and delivered again.
+- The new run returns and delivers only the files in `output/` that it writes or changes. The
+  others are on its disk, but count as the earlier run's. If that run did not succeed, its
+  files were never delivered: ask for the ones you need to be written again.
 - Anything outside those directories is lost: installed system packages,
   running processes and caches. So are files whose names are not valid UTF-8.
 - Removing the GitHub App afterwards does not delete kept files, and the run can
@@ -576,6 +626,7 @@ that one's result is delivered.
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --fanout-budget 2
 gregale agent run start fixer --variants codex,claude-code --test "npm test" --pick escalate   # one at a time
 gregale agent run get RUN_ID   # the candidates, their cost and the winner
+gregale agent run compare RUN_ID   # what each try returned and changed
 ```
 
 The same in the API, as `fanout` on a run or on an agent version:
@@ -593,6 +644,7 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 | `checks` | Conditions on `result.json`: a `pointer` with `equals`, `contains` or `exists` |
 | `test` | A shell command that must exit 0 on a copy of the try's files, in the checkout if there is one |
 | `pick` | `cheapest` (default), `first`, `escalate` or `judge` |
+| `retry` | With `escalate`, what a later try hears of the ones that failed: `feedback` (default) or `fresh` for nothing |
 | `judge` | `preset` and `instructions` of the run that compares the tries. It needs a model integration too |
 | `ai_budget_millicents` | Most that all the runs together may spend on models |
 
@@ -600,6 +652,11 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
   did not pass, so an easy task costs one run. List `variants` from cheap to
   strong. It needs a `test` or `checks` to tell a bad result from a good one;
   without them only a run that fails counts as not passed.
+- A later try under `escalate` starts from the original files and is told why the
+  ones before it failed: the reason, their results and the end of what the test
+  printed, in `/input/earlier-tries/`. It starts as untrusted if one of them had
+  read untrusted content. Set `retry: fresh` when an agent must not see the test
+  or its output, for example because it could write its answer to fit the test.
 - `cheapest` stops a try as soon as it has cost more than one that passed. Its
   verdict is `stopped`.
 - `first` takes the first try that passes and cancels the rest. `judge` starts
@@ -620,8 +677,9 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - A run of an agent you sell to your customers, charged to one of them, always
   runs once.
 - Continuing the run continues the winner. For `test`, Gregale keeps every try's
-  files until the fan-out ends, also when the agent keeps none. Then it keeps
-  only the winner's, which count toward your kept workspaces.
+  files until the fan-out ends, also when the agent keeps none. The winner's then
+  count toward your kept workspaces. The others' are deleted after 24 hours and
+  do not count.
 - If your account reaches its spend cap, no test, no judge and no further try
   start: a try without its test does not pass, and the cheapest try that passed
   wins. `escalate` also stops when the shared budget leaves too little for
@@ -630,6 +688,77 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.
 - `gregale agent dev` and release test cases run the task once.
+
+### Choose another winner
+
+If you like another try better once the run has ended, make it the winner:
+
+```sh
+gregale agent run compare RUN_ID
+gregale agent run choose RUN_ID 2            # result, output files and follow-ups
+gregale agent run choose RUN_ID 2 --deliver  # and send its result
+```
+
+In the API, send `{"run_id": "TRY_RUN_ID", "deliver": true}` to
+`POST /v1/agent-runs/{id}/winner`. The run then shows `picked_by: person`, and the
+replaced winner as `automatic_winner_run_id`.
+
+- You can choose any try that ran to its end, also one that failed your `checks`
+  or `test`, and in a run where none passed. With `--deliver` its result is sent
+  without passing them, nor the agent's outcome checks.
+- Without `--deliver` nothing is sent again. With it, a pull request comment or
+  check is updated in place. An email, review or pull request is a new one, and
+  files in a bucket are written again; what the first winner sent stays. The
+  deliveries are listed on the try's own run.
+- Over the API, repeat a request that got no answer with the same
+  `Idempotency-Key`, or its result is sent twice.
+- The run's `state` does not change, and neither its webhook nor a workflow step
+  that waited for it hears of the new winner. A run where no try passed stays
+  `failed`, with the chosen try's result.
+- A follow-up can continue from a try that did not win for 24 hours after the run
+  ended. Choosing it in that time keeps its files as long as a winner's.
+- Statistics keep counting the winner that the fan-out picked itself.
+- Choosing the first winner again takes your choice back.
+
+### From another agent
+
+Over MCP, in the opt-in `sandbox` toolset:
+
+| Tool | Does |
+|---|---|
+| `gregale_start_agent_run` | Starts a run, with `tries` or `presets`, `test`, `checks`, `pick` and `budget_usd` for several tries |
+| `gregale_compare_agent_run_tries` | Each try's verdict, time, cost, result, files and changed paths |
+| `gregale_choose_agent_run_winner` | Makes try `try` the winner, and sends its result with `deliver` |
+
+Starting and choosing need write access with `deploy:write`, on a connection to
+your own account that covers every app. `deliver` needs a `dedupe_key`: the same
+call with the same key sends the result once. A result over 8 KiB is cut to its
+start, and earlier when many long tries would not fit one answer.
+
+### Compare presets
+
+To see which preset is worth its cost, compare them over the agent's runs:
+
+```sh
+gregale agent stats fixer --days 30
+```
+
+```
+Presets in runs with several tries
+PRESET       TRIES  PASSED  WON            SPEND PER PASS  MEDIAN
+codex        40     78%     21 of 40 runs  USD 0.12        1m4s
+claude-code  40     91%     16 of 40 runs  USD 0.31        1m22s
+```
+
+- `PASSED` leaves out tries that were stopped, cancelled or ended by Gregale.
+  `SPEND PER PASS` includes what the failed tries spent, and not what a test or
+  the judge took.
+- With `cheapest`, the preset that costs less wins more often. Compare `PASSED`
+  to see which one solves more tasks.
+- With `escalate`, a later preset is told why the ones before it failed, unless
+  `retry` is `fresh`, and only gets the tasks that the ones before it
+  failed, so its share looks worse than it is. To compare presets fairly, run
+  them side by side.
 
 ## Go back to a step
 
@@ -803,6 +932,9 @@ change can fix the failure. Nothing applies that prompt by itself. The run reads
 and tool names. `untrusted_samples` is true when one of the runs read outside content,
 which can have shaped the answer. The copy of that content is deleted after the
 explaining run ends.
+
+An explanation that fails with `model_unavailable` got only errors from the model
+provider: check your integration's key and its credit.
 
 ### Test the suggested prompt
 

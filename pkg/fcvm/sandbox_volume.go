@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/onebox-faas/faas/pkg/guestdisk"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 const (
@@ -30,7 +31,7 @@ const (
 	// mounts drive 2 at /workspace.
 	SandboxVolumeLabel = "gregale-ws"
 	// SandboxVolumeMinGB and SandboxVolumeMaxGB bound a volume's size; the
-	// plan's own cap is api.SandboxVolumeMaxGB.
+	// plan's own caps are api.SandboxVolumeMaxGB and SandboxNamedVolumeMaxGB.
 	SandboxVolumeMinGB = 1
 	SandboxVolumeMaxGB = 1024
 	// DefaultSandboxVolumeRoot is where vmmd keeps volumes: on /srv/fc, the
@@ -59,13 +60,23 @@ type SandboxVolumes struct {
 	// whole.
 	loader *volumeLoader
 
+	// budget is the disk promised to live sessions' volumes (Claim).
+	budget volumeBudget
+	// changedRanges is storage.ChangedRanges and reflink storage.ReflinkFile,
+	// for sharesBackup; tests replace them. checking is held while it does.
+	changedRanges func(prev, cur string) ([]storage.Range, error)
+	reflink       func(dst, src string) error
+	checking      sync.Mutex
+	// marking holds a read of a volume's taken mark and its write together.
+	marking sync.Mutex
+
 	// editor opens volumes to write files into (EnableFileWrites).
 	editor func() (*guestdisk.Editor, error)
 }
 
 // NewSandboxVolumes keeps volumes under root.
 func NewSandboxVolumes(root string) *SandboxVolumes {
-	return &SandboxVolumes{Root: root, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return &SandboxVolumes{Root: root, changedRanges: storage.ChangedRanges, reflink: storage.ReflinkFile, run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}}
 }
@@ -223,6 +234,7 @@ func (v *SandboxVolumes) removeVolumeFiles(path string) error {
 	}
 	v.dropBackupBase(path)
 	v.dropLoadRecord(path)
+	_ = os.Remove(path + volumeEvictedSuffix)
 	return nil
 }
 
@@ -317,6 +329,10 @@ func (v *SandboxVolumes) ReplayJournal(ctx context.Context, accountID, sandboxID
 		// be downloaded first. The journal alone makes it consistent.
 		args = []string{"-p", "-E", "journal_only", path}
 	}
+	return v.replayJournal(ctx, args...)
+}
+
+func (v *SandboxVolumes) replayJournal(ctx context.Context, args ...string) error {
 	if out, err := v.run(ctx, "e2fsck", args...); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {

@@ -24,12 +24,14 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/managedrealtime"
+	"github.com/onebox-faas/faas/pkg/apid/triggerinput"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/eventfilter"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/tarball"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -67,6 +69,11 @@ type sourceRefManifestStaged struct {
 	lifecycleChanged      bool
 	previousLifecycle     state.AppManifest
 	appliedLifecycle      state.AppManifest
+	// volumesChanged, previousVolumes and appliedVolumes undo a volumes block
+	// (ADR-20261228093500).
+	volumesChanged  bool
+	previousVolumes []agentstore.AppVolume
+	appliedVolumes  []agentstore.AppVolume
 	// postgresChanges is the validated gregale.yaml postgres_changes block,
 	// stored with the deployment and reconciled when it serves production.
 	postgresChanges          *deploymentPostgresChanges
@@ -487,7 +494,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		return staged, problem
 	}
 	staged.bindingIDs = bindingIDs
-	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, deploymentScope, &staged); problem != nil {
 		return staged, problem
 	}
 	if ctx.Value(deferPostgresQueueBindingsKey{}) != true {
@@ -596,17 +603,17 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 				continue
 			}
 			if limits.CronLimitPerApp == 0 {
-				return staged, api.ErrPlanCronsNotAllowed(acct.Plan)
+				return staged, acct.NamePlanOwner(api.ErrPlanCronsNotAllowed(acct.Plan))
 			}
 			if problem := state.CronFrequencyProblem(acct.Plan, limits, declaration.Schedule); problem != nil {
-				return staged, problem
+				return staged, acct.NamePlanOwner(problem)
 			}
 			if problem := api.ValidateCronPath(declaration.Path); problem != nil {
 				return staged, problem
 			}
 			cron, createErr := s.store.CreateCronIfUnderQuota(ctx, app.ID, declaration.Schedule, declaration.Path, declaration.IsEnabled(), limits)
 			if createErr != nil {
-				return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, true)
+				return staged, sourceRefManifestStoreProblem(createErr, acct, true)
 			}
 			staged.cronIDs = append(staged.cronIDs, cron.ID)
 			cronKeys[key] = struct{}{}
@@ -637,7 +644,7 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 					previous.KeySelector != declaration.WorkKey || previous.FairnessSelector != declaration.WorkFairnessKey {
 					if _, err := bindings.SetTriggerWorkBinding(ctx, app.ID, id, declaration.WorkPolicy,
 						declaration.WorkKey, declaration.WorkFairnessKey); err != nil {
-						return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+						return staged, sourceRefManifestStoreProblem(err, acct, false)
 					}
 					staged.triggerWorkChanges = append(staged.triggerWorkChanges,
 						sourceRefTriggerWorkBindingChange{triggerID: id, previous: previous})
@@ -666,6 +673,10 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		if problem != nil {
 			return staged, problem
 		}
+		filter, problem := triggerinput.Filter(kind, declaration.FilterCriteria.API())
+		if problem != nil {
+			return staged, problem
+		}
 		bsm, bwm, attempts, payload, poison, capProblem := enforceCreateTriggerCaps(&createReq, acct.Plan, limits)
 		if capProblem != nil {
 			return staged, capProblem
@@ -678,9 +689,14 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			return staged, sealProblem
 		}
 		enableAtCreate := declaration.IsEnabled() && declaration.WorkPolicy == "" && realtimeCfg == nil
-		created, createErr := s.store.CreateTriggerIfUnderQuota(ctx, app.ID, string(kind), declaration.Slug, enableAtCreate && delivery == api.TriggerDeliveryRecord, sealed, triggerSourceForConfig(kind, sealed), bsm, bwm, attempts, payload, poison, limits)
+		initialEnabled := enableAtCreate && delivery == api.TriggerDeliveryRecord
+		created, createErr := s.store.CreateTriggerIfUnderQuota(ctx, app.ID, string(kind), declaration.Slug, initialEnabled && filter == nil, sealed, triggerSourceForConfig(kind, sealed), bsm, bwm, attempts, payload, poison, limits)
 		if createErr != nil {
-			return staged, sourceRefManifestStoreProblem(createErr, acct.Plan, false)
+			return staged, sourceRefTriggerProblem(createErr, acct)
+		}
+		// A filter that cannot be stored deletes the trigger, so it is not staged.
+		if created, problem = s.applyTriggerFilter(ctx, created, filter, initialEnabled); problem != nil {
+			return staged, problem
 		}
 		if delivery != api.TriggerDeliveryRecord {
 			// A failed switch deletes the trigger, so it is not staged.
@@ -705,12 +721,12 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 			}
 			if _, err := bindings.SetTriggerWorkBinding(ctx, app.ID, id, declaration.WorkPolicy,
 				declaration.WorkKey, declaration.WorkFairnessKey); err != nil {
-				return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+				return staged, sourceRefManifestStoreProblem(err, acct, false)
 			}
 			if declaration.IsEnabled() {
 				enabled := true
 				if _, err := s.store.UpdateTrigger(ctx, id, &enabled, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
-					return staged, sourceRefManifestStoreProblem(err, acct.Plan, false)
+					return staged, sourceRefTriggerProblem(err, acct)
 				}
 			}
 		}
@@ -988,7 +1004,7 @@ func sourceRefEventSubscriptionProblem(err error) *api.Problem {
 // deploys apply them per service (ADR-20261104221217), since a project
 // service's own gregale.yaml was otherwise ignored. staged records each change
 // so rollbackSourceRefManifest can undo it.
-func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, staged *sourceRefManifestStaged) *api.Problem {
+func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, scope string, staged *sourceRefManifestStaged) *api.Problem {
 	if m.RetryPolicy != nil {
 		desiredDTO := retryPolicyDTOFromManifest(m.RetryPolicy)
 		desired, retryProblem := marshalAppRetryPolicy(desiredDTO)
@@ -1056,7 +1072,12 @@ func (s *server) applySourceManifestSettings(ctx context.Context, acct state.Acc
 			return problem
 		}
 	}
-	return nil
+	// Every environment of the app reads the same volumes, so only a
+	// production deploy changes them.
+	if !reconcileProductionEnvironment(scope) {
+		return nil
+	}
+	return s.applySourceVolumes(ctx, acct, app, m.Volumes, staged)
 }
 
 // applyBridgeSourceSettings applies a GitHub deploy's gregale.yaml settings
@@ -1076,7 +1097,7 @@ func (s *server) applyBridgeSourceSettings(ctx context.Context, acct state.Accou
 			s.log.Warn("apid: roll back GitHub deploy settings", "app_id", app.ID, "err", err)
 		}
 	}
-	if problem := s.applySourceManifestSettings(ctx, acct, app, m, &staged); problem != nil {
+	if problem := s.applySourceManifestSettings(ctx, acct, app, m, push.Scope, &staged); problem != nil {
 		undo(context.WithoutCancel(ctx))
 		return app, func(context.Context) {}, problem
 	}
@@ -1283,19 +1304,29 @@ func scalingTargetsEqual(a, b state.ScalingTarget) bool {
 	return a.Metric == b.Metric && a.Value == b.Value && a.Name == b.Name && maps.Equal(a.Labels, b.Labels)
 }
 
-func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Problem {
+// sourceRefTriggerProblem is sourceRefManifestStoreProblem for creating or
+// enabling a trigger, where a conflict means another trigger is in the way.
+func sourceRefTriggerProblem(err error, acct state.Account) *api.Problem {
+	if problem := triggerinput.StoreProblem(err); problem != nil {
+		return problem
+	}
+	return sourceRefManifestStoreProblem(err, acct, false)
+}
+
+func sourceRefManifestStoreProblem(err error, acct state.Account, cron bool) *api.Problem {
 	if errors.Is(err, state.ErrDeploymentCronConflict) {
 		return api.NewProblem(http.StatusConflict, api.CodeDeploymentCronConflict, "Deployment cron staging changed", "cron configuration changed while preparing this deployment; retry with a new deployment attempt")
 	}
 	if cron {
 		var quota *state.CronQuotaError
 		if errors.As(err, &quota) {
-			return api.ErrPlanCronQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
+			// A manifest reports the count it would reach.
+			return acct.NamePlanOwner(api.ErrPlanCronTotal(acct.Plan, string(quota.Scope), quota.Limit, quota.Observed))
 		}
 	} else {
 		var quota *state.TriggerQuotaError
 		if errors.As(err, &quota) {
-			return api.ErrPlanTriggerQuota(plan, string(quota.Scope), quota.Limit, quota.Observed)
+			return api.ErrPlanTriggerQuota(acct.Plan, string(quota.Scope), quota.Limit, quota.Observed)
 		}
 	}
 	if errors.Is(err, state.ErrNotFound) {
@@ -1330,6 +1361,9 @@ func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRef
 			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
 				fmt.Sprintf(`{"kind":"updated","app_id":"%s","scaling_changed":true}`, staged.appID))
 		}
+	}
+	if err := s.rollbackSourceVolumes(ctx, staged); err != nil {
+		errs = append(errs, err)
 	}
 	if err := s.rollbackSourceRefQueueBindings(ctx, staged); err != nil {
 		errs = append(errs, err)

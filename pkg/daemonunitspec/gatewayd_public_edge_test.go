@@ -161,7 +161,8 @@ func TestGatewaydPublicEdgeRoleContract(t *testing.T) {
 	installed := map[string]bool{}
 	var checksum string
 	var contents []string
-	for _, task := range flattenRoleTasks("enable.yml", loadYAMLList(t, filepath.Join(roleDir, "tasks", "enable.yml"))) {
+	enable := flattenRoleTasks("enable.yml", loadYAMLList(t, filepath.Join(roleDir, "tasks", "enable.yml")))
+	for _, task := range enable {
 		if args, ok := task.body["ansible.builtin.get_url"].(map[string]any); ok {
 			checksum, _ = args["checksum"].(string)
 		}
@@ -192,10 +193,30 @@ func TestGatewaydPublicEdgeRoleContract(t *testing.T) {
 		t.Errorf("connector download is not verified against the pinned checksum: %q", checksum)
 	}
 	joined := strings.Join(contents, "\n")
-	for _, want := range []string{"PartOf=faas-gatewayd-internal.service", "Wants=faas-gatewayd-public-edge.service"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("edge is not tied to gatewayd-internal's lifecycle: missing %s", want)
+	if !strings.Contains(joined, "Wants=faas-gatewayd-public-edge.service") {
+		t.Error("gatewayd-internal does not start the edge")
+	}
+	// ADR-1343 amendment 2026-12-29: the edge owns ports 443 and 80, so a
+	// restart of gatewayd-internal must not take it along. Nodes that carry
+	// the old tie lose it before the systemd reload.
+	if strings.Contains(joined, "PartOf=faas-gatewayd-internal.service") {
+		t.Error("the edge stops with every gatewayd-internal restart, which refuses clients on 443 and 80")
+	}
+	untied := -1
+	for i, task := range enable {
+		if args, ok := task.body["ansible.builtin.file"].(map[string]any); ok && args["state"] == "absent" &&
+			args["path"] == "/etc/systemd/system/faas-gatewayd-public-edge.service.d/10-faas-edge-partof.conf" {
+			untied = i
 		}
+	}
+	reloaded := -1
+	for i, task := range enable {
+		if args, ok := task.body["ansible.builtin.systemd_service"].(map[string]any); ok && args["daemon_reload"] == true && task.body["when"] == nil {
+			reloaded = i
+		}
+	}
+	if untied < 0 || reloaded < untied {
+		t.Errorf("the old tie must be removed before an unconditional daemon reload: removed at %d, reload at %d", untied, reloaded)
 	}
 
 	// Everything enable installs under /etc/systemd/system, disable removes:

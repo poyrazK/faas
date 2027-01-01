@@ -2,6 +2,12 @@
 # Daily internal mTLS leaf renewal. The control-plane issuer is the only host
 # that reads ca.key. Active hosts export trust-only material, the issuer
 # preserves every safe leaf, and each target activates one complete bundle.
+#
+# The run comes from main, while the hosts run a release, and it has none of
+# the operator variables a rollout passes (CP_ANSIBLE_VARS_B64). So it issues
+# and installs certificates and nothing else: a service role below is entered
+# through its certificate tasks alone, since its units and drop-ins belong to
+# the release (pkg/daemonunitspec/pki_renew_scope_test.go).
 
 - name: Reconcile renewal inventory with the registered compute fleet
   hosts: control_plane
@@ -536,12 +542,14 @@
             # the reloaded consumers that are enabled on this node
             - item.unit in (faas_pki_enabled_changed_units | default([]))
 
-        - name: pki renewal — record a successful scheduled check
+        # The feature leaves are still to come, so the success time stays the
+        # previous one until the last play stamps it.
+        - name: pki renewal — record the completed bundle check
           ansible.builtin.copy:
             dest: "{{ faas_pki_state_dir }}/status.json"
             content: >-
               {{ {'phase': 'complete',
-                  'last_success_unix': ansible_date_time.epoch | int,
+                  'last_success_unix': faas_pki_previous_state.last_success_unix | default(0),
                   'last_failure_unix': 0,
                   'partial': false,
                   'changed_units': []} | to_json }}
@@ -686,7 +694,7 @@
     - name: pki renewal — outboundd's relay server leaf
       ansible.builtin.include_role:
         name: control_plane_service
-        tasks_from: outbound_relay.yml
+        tasks_from: outbound_relay_pki.yml
       when: faas_outboundd_relay_listen | default('') is match('tcp://')
 
     - name: pki renewal — vmmd's relay client leaf
@@ -699,6 +707,7 @@
     - name: pki renewal — signd's server leaf
       ansible.builtin.include_role:
         name: signd_service
+        tasks_from: pki.yml
       when: faas_signd_listen | default('') is match('tcp://')
 
     - name: pki renewal — imaged's signd client leaf
@@ -712,6 +721,7 @@
     - name: pki renewal — secretd's server leaf
       ansible.builtin.include_role:
         name: secretd_service
+        tasks_from: pki.yml
       when: faas_secretd_listen | default('') is match('tcp://')
 
     - name: pki renewal — vmmd's secretd client leaf
@@ -719,3 +729,34 @@
         name: vmmd_service
         tasks_from: secretd_client.yml
       when: faas_secretd_target | default('') | length > 0
+
+# From 2026-12-23 a feature-leaf play failed every day while each host's
+# status said "last success: today", so no alert fired. Only a run that got
+# here checked every leaf; an older success time raises
+# FaasInternalMTLSRenewalNeverCompleted after 36 hours.
+- name: Record the completed renewal
+  hosts: control_plane:compute_nodes:database_nodes
+  gather_facts: false
+  become: true
+  max_fail_percentage: 0
+  vars:
+    faas_pki_state_dir: /var/lib/faas/pki-renewal
+  tasks:
+    - name: pki renewal — record a successful scheduled check
+      ansible.builtin.copy:
+        dest: "{{ faas_pki_state_dir }}/status.json"
+        content: >-
+          {{ {'phase': 'complete',
+              'last_success_unix': ansible_date_time.epoch | int,
+              'last_failure_unix': 0,
+              'partial': false,
+              'changed_units': []} | to_json }}
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: pki renewal — refresh exporter state after the last leaf
+      ansible.builtin.systemd:
+        name: faas-internal-pki-metrics.service
+        state: started
+      failed_when: false

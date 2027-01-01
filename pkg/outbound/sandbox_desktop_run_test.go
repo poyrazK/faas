@@ -137,6 +137,7 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 		}}
 	// ADR-20261215080439 amendment 8: only a run that keeps files is told so.
 	store.jobs[0].FilesMode = api.SandboxDesktopRunFilesDownloads
+	store.jobs[1].InputFiles = []string{"orders.csv"} // amendment 9
 	worker := &SandboxDesktopRunWorker{Store: store, Handler: handler}
 	for range 7 {
 		if processed, err := worker.ProcessOne(context.Background()); !processed || err != nil {
@@ -151,6 +152,11 @@ func TestSandboxDesktopRunWorker(t *testing.T) {
 	}
 	if len(bodies) != 6 {
 		t.Fatalf("provider calls = %d", len(bodies))
+	}
+	for i, b := range bodies {
+		if named := strings.Contains(b, "/workspace/orders.csv"); named != (i == 1) {
+			t.Errorf("call %d names the input file: %t", i, named)
+		}
 	}
 	for i, p := range paths {
 		want := "/v1/messages"

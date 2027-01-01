@@ -1,6 +1,6 @@
 # ADR-20261227171500 · A sandbox session sets how long it stays paused
 
-- **Status:** proposed, dark (`FAAS_SANDBOX_PAUSED_RETENTION`, off)
+- **Status:** accepted, on in production since 2026-12-29 (owner; `FAAS_SANDBOX_PAUSED_RETENTION`)
 - **Date:** 2026-12-27
 - **Amends (when accepted):** ADR-20261122132055 §1 and §6 (a paused session ends after its own retention, or without one after `SandboxPausedRetentionDays`), its amendment on downgrades ("the session keeps the retention it was paused with"), and §9 (`paused_retention_s`).
 

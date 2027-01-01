@@ -1417,6 +1417,7 @@
           Environment=FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES={{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_SANDBOX_SESSIONS={{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_SANDBOX_VOLUME_LAZY_LOAD={{ 'true' if (vmmd_sandbox_volume_lazy_load | default(false) | bool) else '' }}
+          Environment=FAAS_SANDBOX_MCP={{ '1' if (vmmd_sandbox_mcp | default(false) | bool) else '0' }}
           Environment=FAAS_SANDBOX_VOLUME_BACKUP_SEC={{ faas_sandbox_volume_backup_sec | default('') }}
           Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}
 
@@ -3138,6 +3139,12 @@
       failed_when: faas_join_app_edge_previous.rc not in [0, 3, 4]
 
     - name: Activate the compute services
+      vars:
+        faas_join_app_edge_login_changed: >-
+          {{ (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
+              + faas_join_db_role_removed.results | default([]))
+             | selectattr('changed', 'defined') | selectattr('changed')
+             | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0 }}
       block:
         - name: Register the app edge on each control plane before it can serve
           ansible.builtin.include_role:
@@ -3174,6 +3181,24 @@
             - faas_agent_egress_node_gateway | default(false) | bool
             - faas_agentproxyd_enabled | default(false) | bool
 
+        # ADR-1343 amendment 2026-12-29: the edge owns ports 443 and 80, so a
+        # restart refuses clients until the new process listens. The hand-off
+        # starts this release's edge on the same sockets and lets the old one
+        # finish its requests; it falls back to a restart where a hand-off
+        # cannot apply (a changed unit, drop-in or environment file). It runs
+        # before the daemons below: the new edge needs a gateway that answers to
+        # become ready, and one that fails its check stops the roll before
+        # they restart, with the old edge still serving. A drained node's edge
+        # was stopped above and starts on this release; a changed login is
+        # applied by the restart below.
+        - name: Hand the app edge over to the installed release
+          ansible.builtin.command: /usr/local/sbin/faas-reload-or-restart faas-gatewayd-public-edge.service gatewayd-public
+          changed_when: true
+          when:
+            - faas_edge_on_compute_nodes | default(false) | bool
+            - faas_join_skip_drain | bool
+            - not (faas_join_app_edge_login_changed | bool)
+
         # `gregalectl release install` flips /opt/faas/current, but systemd keeps
         # an already-running process on the old executable until it is restarted.
         # A join is an explicit adopt/roll operation, so restart every compute
@@ -3193,17 +3218,14 @@
             - faas-imaged.service
 
         # The app edge is not in the set above; a no-drain rollout keeps it
-        # serving. Restart it only when its database login changed.
+        # serving. A changed database login needs a restart: a hand-off's
+        # successor inherits the old one's environment.
         - name: Restart the app edge onto its changed database login
           ansible.builtin.command: systemctl try-restart faas-gatewayd-public-edge.service  # noqa: command-instead-of-module
           changed_when: true
-          when: >-
-            (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
-             + faas_join_db_role_removed.results | default([]))
-            | selectattr('changed', 'defined') | selectattr('changed')
-            | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0
+          when: faas_join_app_edge_login_changed | bool
 
-        # The restarted gatewayd-internal already wants the edge; the connector
+        # The restarted gatewayd-internal wants the edge; the connector
         # (and the socket, on a node whose edge was taken out above) come back
         # here. The connector stays inactive without its tunnel token.
         - name: Return the node's app edge to the tunnel
@@ -3347,8 +3369,10 @@
         set -euo pipefail
         pid="$(systemctl show -p MainPID --value "faas-{{ item }}.service")"
         test "$pid" -gt 1
-        expected="/opt/faas/releases/{{ faas_join_release_git_sha }}/bin/{{ item }}"
-        current="$(readlink -f "/opt/faas/current/bin/{{ item }}")"
+        # The app edge unit runs the gatewayd-public binary.
+        binary="{{ {'gatewayd-public-edge': 'gatewayd-public'}[item] | default(item) }}"
+        expected="/opt/faas/releases/{{ faas_join_release_git_sha }}/bin/$binary"
+        current="$(readlink -f "/opt/faas/current/bin/$binary")"
         running="$(readlink -f "/proc/${pid}/exe")"
         if [[ "$current" != "$expected" || "$running" != "$current" ]]; then
           echo "expected=$expected current=$current running=$running" >&2
@@ -3360,7 +3384,8 @@
       loop: >-
         {{ ['vmmd', 'schedd', 'realtimed', 'gatewayd-internal', 'builderd', 'imaged']
            + (['agentproxyd'] if (faas_agent_egress_node_gateway | default(false) | bool)
-              and (faas_agentproxyd_enabled | default(false) | bool) else []) }}
+              and (faas_agentproxyd_enabled | default(false) | bool) else [])
+           + (['gatewayd-public-edge'] if (faas_edge_on_compute_nodes | default(false) | bool) else []) }}
 
     - name: Require dependency-aware readiness after release installation
       ansible.builtin.include_role:

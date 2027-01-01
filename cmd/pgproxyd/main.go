@@ -83,7 +83,7 @@ func run(ctx context.Context, configPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	scheddConn, err := overlay.Dial(ctx, overlay.New(cfg.ScheddTarget), scheddTLS)
+	scheddConn, err := overlay.Dial(ctx, overlay.New(cfg.ScheddTarget), scheddTLS, wire.FastReconnect())
 	if err != nil {
 		return fmt.Errorf("pgproxyd: dial schedd: %w", err)
 	}

@@ -287,9 +287,14 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 			return s.platformFlagFor(platformflags.AgentRunFanout, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 		})
 	}
+	h.ScoringEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AgentAutoScoring, acct) && s.platformFlagEnabled(platformflags.AgentRunScores, acct)
+	}
 	h.MemoryEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentMemory, acct) }
 	// ADR-20261224211500: likewise their checkpoints, and going back to one.
 	h.RunCheckpointsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentRunCheckpoints, acct) }
+	// ADR-20261231150500: presets run in the agents' own images.
+	h.EnvironmentsEnabled = func(acct state.Account) bool { return s.platformFlagEnabled(platformflags.AgentEnvironments, acct) }
 	h.CheckOffer = func(ctx context.Context, acct state.Account, agent string, deployed map[string]*api.AgentOfferRequest) (agentstore.OfferSpec, *api.Problem) {
 		return s.agentOffers.DeployedOffer(ctx, acct, agent, deployed)
 	}
@@ -299,6 +304,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if tokens, ok := h.Store.(agents.ConversationTokenStore); ok {
 		h.ConversationTokens = tokens
 	}
+	h.OutcomeChecksAllowed = s.agentOutcomeChecksAllowed
 	h.ConversationsEnabled = func(acct state.Account) bool {
 		return s.platformFlagEnabled(platformflags.AgentConversationTurns, acct)
 	}
@@ -404,6 +410,28 @@ func (s *server) agentMissionTaskRoute(serve func(*agents.Handler, http.Response
 // under.
 func startAgentMission(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.StartMission(w, r, acct, requestOrgID(r))
+}
+
+// agentTeamRoute serves an app's team route once the agent_teams flag is on
+// too, for the app's organization (ADR-20261229103500).
+func (s *server) agentTeamRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, state.App)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.agentMissionTaskRoute(func(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account) {
+		app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+		if !ok {
+			return
+		}
+		if !s.platformFlagFor(platformflags.AgentTeams, appFlagSubject(acct, app)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent teams are not available for this account"))
+			return
+		}
+		serve(h, w, r, acct, app)
+	})
+}
+
+// startAgentTeam starts a team as the signed-in person, who for a company's
+// app is not the account that owns it.
+func startAgentTeam(h *agents.Handler, w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
+	h.StartTeam(w, r, acct, actorAccount(r, acct), app)
 }
 
 // agentDirectoryRoute serves an owner directory route once the
@@ -1015,6 +1043,12 @@ func (s *server) decideAgentRunApproval(w http.ResponseWriter, r *http.Request, 
 func (s *server) cancelAgentRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if h, ok := s.agentHandlers(w); ok {
 		h.CancelRun(w, r, acct)
+	}
+}
+
+func (s *server) chooseAgentRunWinner(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if h, ok := s.agentHandlers(w); ok {
+		h.ChooseWinner(w, r, acct)
 	}
 }
 

@@ -1,8 +1,9 @@
 // Summarizes a long document: each part on its own, then the parts together.
 
 export const PAGE_CHARS = 3000;
-const PART_CHARS = 12 * PAGE_CHARS;
-const PARALLEL = 4;
+const PART_CHARS = 24 * PAGE_CHARS;
+const PART_WORDS = 600;
+const PARALLEL = 5;
 
 /** The number of pages a document is billed as: one for every started 3,000 characters. */
 export const pages = (text) => Math.ceil(text.length / PAGE_CHARS);
@@ -41,7 +42,7 @@ export async function summarize(text, maxWords, ask) {
   let parts = split(text);
   // Every round makes the text much shorter; the bound stops a model that does not.
   for (let round = 0; parts.length > 1 && round < 4; round++) {
-    const notes = await each(parts, (part) => ask(part, 400));
+    const notes = await each(parts, (part) => ask(part, PART_WORDS));
     parts = split(notes.join("\n\n"));
   }
   if (parts.length !== 1) throw new Error("the document did not get shorter");

@@ -164,6 +164,28 @@ Required before any account other than the owner's gets the flags.
   that widens the flags.
 - **After:** copy the logs off, then delete the machine and its disks.
 
+## Volume disk on the nodes
+
+Each compute node promises live sessions at most `sandbox_volume_node_budget_gb`
+of volume disk (default 80, ADR-20261230101742), counted at the volumes' full
+size, and only what stays above `sandbox_node_min_free_disk_gb`. The scheduler
+passes over full nodes; a session that fits none waits and is tried again.
+
+- `vmmd_sandbox_volume_claimed_bytes` against `vmmd_sandbox_volume_budget_bytes`
+  shows how full a node is; `vmmd_sandbox_volume_refusals_total` counts the
+  sessions it turned away (`sandbox: no disk for the session's volumes` in
+  vmmd's log says which check refused).
+- Raise the budget only when the node has the disk: budget plus floor must stay
+  below the free space the node cache keeps (15% of the disk).
+- Copies of volumes no session uses take what live sessions leave of the budget
+  (`vmmd_sandbox_volume_idle_bytes`). Past it, or when the disk is short, vmmd
+  removes the longest unused whose backup is stored
+  (`vmmd_sandbox_volume_evictions_total`, ADR-20261231023000).
+
+Before you raise a plan's limits, compare the largest session
+(`LargestSandboxVolumeSessionGB`) and the expected number of them with the
+budget of all nodes together.
+
 ## Off switch
 
 For one account, or everyone, turn the account flags off: their routes and
@@ -176,12 +198,14 @@ storage); delete them by hand if the rollback is for good. Republish the
 
 ## Files and rollback
 
-Rolling a volume back, and listing, downloading and uploading its files without
-a session (ADR-20261228053000). One switch, off:
+Rolling a volume back, and listing, comparing, downloading, uploading, moving and
+deleting its files without a session (ADR-20261228053000). One switch, off:
 
 1. Wait until every agentd, schedd and compute node's vmmd runs the release. An
    older agentd stores a rollback that a node with a newer copy ignores, and
-   never finishes an upload, so the volume refuses writers.
+   never finishes an upload, so the volume refuses writers. An older vmmd fails
+   deletes, moves and new directories. On compute nodes with
+   `faas_storage_grants`, secretd must run the release too.
 2. Set `faas_sandbox_volume_files: true` and converge the control plane.
 3. On the owner account, run `TestSandboxes/named_volume_files` of the
    journeys. By hand once: roll back a volume whose last writer ran on another
@@ -189,5 +213,5 @@ a session (ADR-20261228053000). One switch, off:
 4. Watch agentd's log for "write volume uploads" warnings, and vmmd's
    `SandboxVolumeWriteFiles` operation and its errors.
 
-**Back off:** set it to false and converge. Rollbacks and uploads already
-accepted still finish.
+**Back off:** set it to false and converge. Rollbacks, uploads and
+other changes already accepted still finish.

@@ -469,7 +469,7 @@ func TestBrokerLeafCacheIsBounded(t *testing.T) {
 func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	now := time.Now()
 	reg := testRegistry(&now)
-	srv := httptest.NewServer(Handler(reg))
+	srv := httptest.NewServer(Handler(reg, nil))
 	defer srv.Close()
 	spec := testBrokerSpec(t)
 	body, _ := json.Marshal(RegistrationRequest{AccountID: "acct", SandboxID: "sb-1", Broker: &spec})
@@ -490,7 +490,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("a bad broker = %d %s", rec.Code, rec.Body)
 	}
@@ -498,7 +498,7 @@ func TestRegistrationAPICarriesTheBroker(t *testing.T) {
 	rec = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPut, "/v1/registrations/10.78.8.9", strings.NewReader(string(body)))
 	r.RemoteAddr = "10.78.8.1:4000"
-	Handler(reg).ServeHTTP(rec, r)
+	Handler(reg, nil).ServeHTTP(rec, r)
 	var got RegistrationResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Brokered != 2 {
 		t.Fatalf("register = %d %s", rec.Code, rec.Body)
@@ -525,7 +525,7 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := testBrokerSpec(t)
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}); !errors.Is(err, ErrBrokerIgnored) {
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.8.9"), "acct", "sb-1", "", &spec, netip.Addr{}, false); !errors.Is(err, ErrBrokerIgnored) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -534,7 +534,7 @@ func TestClientRefusesAGatewayThatIgnoresTheBroker(t *testing.T) {
 // marker: the gateway does not count it as a credential.
 func TestClientRegistersRequestRules(t *testing.T) {
 	reg := NewRegistry(Slices{Tunnel: netip.MustParsePrefix("10.78.0.0/16"), NodePrefix: 22}, time.Minute, nil)
-	h := Handler(reg)
+	h := Handler(reg, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "10.78.8.1:40000"
 		h.ServeHTTP(w, r)
@@ -546,7 +546,7 @@ func TestClientRegistersRequestRules(t *testing.T) {
 	}
 	spec, vm := testBrokerSpec(t), netip.MustParseAddr("10.78.8.2")
 	hostRules(api.SandboxCredentialRule{Methods: []string{"GET"}})(&spec)
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", &spec, netip.Addr{}, false); err != nil {
 		t.Fatalf("a session with request rules did not register: %v", err)
 	}
 	if got, ok := reg.Lookup(vm); !ok || got.Broker == nil || !got.Broker.Guards("api.example.com") {

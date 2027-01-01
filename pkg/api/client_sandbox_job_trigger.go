@@ -35,8 +35,30 @@ type SandboxJobTrigger struct {
 	// SkipFailureEmail turns off the email about a push branch or a schedule that
 	// starts to fail, and the one when it passes again.
 	SkipFailureEmail bool `json:"skip_failure_email,omitempty" jsonschema:"Do not email the account when the job starts to fail on a push branch or on its schedule, or when it passes again. Pull requests never send an email."`
+	// AllowSecrets gives the secrets of the definition, or of the workflow's stages, to its runs. Whoever can change
+	// a named branch can read them, so pull requests must be off.
+	AllowSecrets bool `json:"allow_secrets,omitempty" jsonschema:"Give the definition's secrets, or those of the workflow's stages, to the runs on push_branches and the schedule. Whoever can push to those branches can read them, so protect the branches in GitHub. Needs skip_pull_requests and a credential with secrets:read."`
 	// SkipPullRequests leaves only the push branches and the schedule.
 	SkipPullRequests bool `json:"skip_pull_requests,omitempty" jsonschema:"Do not run on pull requests. Needs push_branches or a schedule."`
+}
+
+// SandboxJobTriggerResult is a trigger as it was set. Its lists are filled only
+// for allow_secrets, whose secrets are as safe as the branches it names.
+type SandboxJobTriggerResult struct {
+	SandboxJobTrigger
+	// UnprotectedBranches have no protection rule or ruleset in GitHub.
+	UnprotectedBranches []string `json:"unprotected_branches,omitempty"`
+	// UncheckedBranches do not exist yet, or GitHub could not be read.
+	UncheckedBranches []string `json:"unchecked_branches,omitempty"`
+}
+
+// Branches are the branches whose pushes or schedule run the definition.
+func (t SandboxJobTrigger) Branches() []string {
+	out := slices.Clone(t.PushBranches)
+	if t.Schedule != nil && !slices.Contains(out, t.Schedule.Branch) {
+		out = append(out, t.Schedule.Branch)
+	}
+	return out
 }
 
 func (t SandboxJobTrigger) Validate() *Problem {
@@ -54,6 +76,9 @@ func (t SandboxJobTrigger) Validate() *Problem {
 	}
 	if t.SkipFailureEmail && len(t.PushBranches) == 0 && t.Schedule == nil {
 		return ErrValidation("skip_failure_email needs push_branches or a schedule: pull requests send no email")
+	}
+	if t.AllowSecrets && !t.SkipPullRequests {
+		return ErrValidation("allow_secrets needs skip_pull_requests: save the job for pull requests as a second definition without secrets")
 	}
 	if t.Changes != nil {
 		if t.Workflow != "" {
@@ -114,10 +139,13 @@ func validTriggerBranch(name string) bool {
 // ValidateTrigger checks a definition may run on GitHub events and
 // schedules.
 // Whoever can push a branch can change the scripts a job runs, so nothing
-// secret may reach one.
-func (r CreateSandboxJobRequest) ValidateTrigger() *Problem {
-	if len(r.Secrets) > 0 || r.RegistryCredentials != nil {
-		return ErrValidation("a definition with secrets or registry_credentials cannot have a trigger")
+// secret may reach one, unless the owner allowed secrets on named branches.
+func (r CreateSandboxJobRequest) ValidateTrigger(allowSecrets bool) *Problem {
+	if r.RegistryCredentials != nil {
+		return ErrValidation("a definition with registry_credentials cannot have a trigger")
+	}
+	if len(r.Secrets) > 0 && !allowSecrets {
+		return ErrValidation("a definition with secrets needs a trigger with allow_secrets, which runs only on pushes and a schedule")
 	}
 	return nil
 }
@@ -139,8 +167,8 @@ func (c *Client) GetSandboxJobTrigger(ctx context.Context, name string) (Sandbox
 	return out, c.do(ctx, http.MethodGet, jobDefinitionPath(name)+"/trigger", nil, &out)
 }
 
-func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTrigger, error) {
-	var out SandboxJobTrigger
+func (c *Client) PutSandboxJobTrigger(ctx context.Context, name string, trigger SandboxJobTrigger) (SandboxJobTriggerResult, error) {
+	var out SandboxJobTriggerResult
 	if prob := ValidateSandboxJobDefinitionRef(name, 0); prob != nil {
 		return out, prob
 	}
