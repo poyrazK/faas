@@ -841,6 +841,11 @@ UPDATE agent_runs SET lease_owner=sqlc.arg(lease_owner)::text,
 UPDATE agent_runs SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL, started_at=NULL, updated_at=now()
  WHERE id=sqlc.arg(run_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
 
+-- name: AgentRunModelError :one
+-- ADR-20261224190100 amendment 1: why the run's latest model call failed.
+SELECT model_error_outcome::text AS outcome, model_error_message::text AS message
+  FROM agent_run_ai_spend WHERE run_id=sqlc.arg(run_id)::text::uuid AND model_error_outcome IS NOT NULL;
+
 -- name: AgentRunBudgetStop :one
 -- ADR-20261224190100: what a run spent, when its latest model call was
 -- refused by its cap, or by a mission (ADR-20261225073835 amendment 4). A

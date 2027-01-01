@@ -154,6 +154,7 @@ func TestNext(t *testing.T) {
 		{"a tie goes to the shorter run", pick("cheapest"), []agentfanout.Candidate{done(1, 4, 9), done(2, 4, 1)}, nil, "2 cheapest", false, false, nil, ""},
 		{"only one passed", pick("judge"), []agentfanout.Candidate{done(1, 5, 1), failed}, nil, "1 only", false, false, nil, ""},
 		{"none passed", pick("cheapest"), []agentfanout.Candidate{failed}, nil, "", true, false, nil, "did not succeed"},
+		{"its command failed", pick("cheapest"), []agentfanout.Candidate{with(failed, func(c *agentfanout.Candidate) { c.Outcome, c.ExitCode = "", &two })}, nil, "", true, false, nil, "its command exited with code 2"},
 		{"first does not wait", pick("first"), []agentfanout.Candidate{done(1, 5, 1), running}, nil, "1 first", false, false, nil, ""},
 		{"first by finishing time", pick("first"), []agentfanout.Candidate{done(1, 5, 1), done(2, 5, 1)}, nil, "2 first", false, false, nil, ""},
 		{"checks", api.AgentFanout{Pick: "cheapest", Checks: []api.AgentTestExpect{{Pointer: "/ok", Equals: json.RawMessage(`false`)}}},
@@ -232,6 +233,8 @@ func TestNextEscalates(t *testing.T) {
 			c.Verdict, c.Test = "failed", &agentfanout.Run{Finished: true, Outcome: "cancelled"}
 		})}, 0, 0, "ended with cancelled"},
 		"its customer is suspended": {0, []agentfanout.Candidate{failed(1, 5, "tenant_suspended")}, 0, 0, "tenant_suspended"},
+		"the model refuses runs":    {0, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeModelRefused)}, 0, 0, "refused the last run"},
+		"a model call failed":       {0, []agentfanout.Candidate{failed(1, 5, api.AgentOutcomeModelCallFailed)}, 2, 0, ""},
 		"an earlier one was":        {0, []agentfanout.Candidate{failed(1, 5, "cancelled"), failed(2, 5, "")}, 3, 0, ""},
 	} {
 		step := agentfanout.Next(api.AgentFanout{Count: 3, Pick: "escalate", AIBudgetMillicents: tc.budget}, tc.candidates, nil)
@@ -242,6 +245,17 @@ func TestNextEscalates(t *testing.T) {
 		reasonOK := step.LostReason == "" && (tc.lost == "" || tc.lost == "all") || tc.lost != "" && strings.Contains(step.LostReason, tc.lost)
 		if step.Start != tc.start || winner != tc.winner || step.Lost != (tc.lost != "") || !reasonOK {
 			t.Errorf("%s: %+v", name, step)
+		}
+	}
+	// Another preset may call another provider, as long as one is left.
+	for _, tc := range []struct{ count, tried, start int }{{3, 1, 2}, {3, 2, 3}, {2, 1, 2}} {
+		spec := api.AgentFanout{Count: tc.count, Pick: "escalate", Variants: []string{"codex", "claude-code"}}
+		var tried []agentfanout.Candidate
+		for i := range tc.tried {
+			tried = append(tried, failed(i+1, 5, api.AgentOutcomeModelRefused))
+		}
+		if step := agentfanout.Next(spec, tried, nil); step.Start != tc.start {
+			t.Errorf("%+v: %+v", tc, step)
 		}
 	}
 	step := agentfanout.AtSpendCap(api.AgentFanout{Count: 3, Pick: "escalate"}, []agentfanout.Candidate{failed(1, 5, "")})

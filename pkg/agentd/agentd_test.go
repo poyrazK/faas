@@ -263,7 +263,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261225100958100_sandbox_profile_expiry_notice.sql",
 		"20261225125553100_sandbox_browser_runs.sql", "20261225125553200_sandbox_browser_runs_validate.sql",
 		// ADR-20261224190100: checked results, GitHub results, budget stops.
-		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql",
+		"20261225144905100_agent_run_results.sql", "20261227213909714_agent_run_mission_refusal.sql", "20270101192954100_agent_run_model_error.sql",
 		// ADR-20261224185300: filesystem pauses.
 		"20261225215120100_sandbox_filesystem_pause.sql", "20261225215120200_sandbox_filesystem_pause_validate.sql",
 		// ADR-20261223230500 §6: a browser run in one call.

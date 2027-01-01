@@ -5701,6 +5701,24 @@ func (q *Queries) AgentRunLoopStop(ctx context.Context, db DBTX, runID string) (
 	return i, err
 }
 
+const agentRunModelError = `-- name: AgentRunModelError :one
+SELECT model_error_outcome::text AS outcome, model_error_message::text AS message
+  FROM agent_run_ai_spend WHERE run_id=$1::text::uuid AND model_error_outcome IS NOT NULL
+`
+
+type AgentRunModelErrorRow struct {
+	Outcome string
+	Message string
+}
+
+// ADR-20261224190100 amendment 1: why the run's latest model call failed.
+func (q *Queries) AgentRunModelError(ctx context.Context, db DBTX, runID string) (AgentRunModelErrorRow, error) {
+	row := db.QueryRow(ctx, agentRunModelError, runID)
+	var i AgentRunModelErrorRow
+	err := row.Scan(&i.Outcome, &i.Message)
+	return i, err
+}
+
 const agentRunQueueStats = `-- name: AgentRunQueueStats :one
 SELECT count(*)::integer AS queued,
   coalesce(extract(epoch FROM now()-min(queued_at)), 0)::float8 AS oldest_seconds

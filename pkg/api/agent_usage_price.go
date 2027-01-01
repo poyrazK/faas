@@ -77,6 +77,8 @@ var agentRunOutcomes = map[string]bool{
 	AgentOutcomeBudgetExhausted: false,
 	AgentOutcomeLoopStopped:     false,
 	AgentOutcomeMissionClosed:   false,
+	AgentOutcomeModelRefused:    false, // a version can name a wrong model or integration
+	AgentOutcomeModelCallFailed: false,
 	AgentOutcomeResultSchema:    false,
 	AgentOutcomeCheckFailedCode: false,
 }
@@ -121,7 +123,7 @@ func AgentRunJudgingOutcomes() []string {
 func AgentRunPromptOutcomes() []string {
 	return slices.DeleteFunc(AgentRunJudgingOutcomes(), func(code string) bool {
 		switch code {
-		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, "agent_image_unsupported":
+		case "cancelled", "tenant_suspended", "no_candidate_passed", "delivery_failed", "delivery_outcome_unknown", AgentOutcomeMissionClosed, AgentOutcomeModelRefused, "agent_image_unsupported":
 			return true
 		}
 		return false

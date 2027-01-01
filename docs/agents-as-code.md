@@ -510,6 +510,13 @@ A run whose last model call did not fit its budget ends with
 workspace, add `continue_from` and it
 [goes on from where it stopped](agent-run-tools.md#continue-a-run).
 
+A run that fails because its last model call did says why:
+
+| Outcome | Meaning |
+|---|---|
+| `model_refused` | Another run now would be refused too: a daily limit is reached, the key is wrong, or the model does not exist. Fix that first |
+| `model_call_failed` | Another run may work: a rate limit, an outage at the provider, or a request it did not accept, such as too long a prompt |
+
 Set `loop_limit` to also stop a run that is
 [stuck on the same tool calls](agent-run-tools.md#runs-that-loop) before it
 spends its budget.

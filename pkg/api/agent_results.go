@@ -111,6 +111,15 @@ const (
 	// AgentOutcomeMissionClosed: the same, refused because its mission had
 	// ended (ADR-20261225073835 amendment 4).
 	AgentOutcomeMissionClosed = "mission_closed"
+	// AgentOutcomeModelRefused: the run did not succeed, and its latest model
+	// call was refused for a reason that another run now would meet too, such
+	// as a daily limit, a wrong key or an unknown model. The message names it
+	// (amendment 1).
+	AgentOutcomeModelRefused = "model_refused"
+	// AgentOutcomeModelCallFailed: the same, for a reason that may have passed
+	// or that depends on what the agent sent, such as a rate limit, an outage
+	// or too long a prompt.
+	AgentOutcomeModelCallFailed = "model_call_failed"
 	// AgentOutcomeResultSchema: result.json is missing or does not match the
 	// version's result_schema.
 	AgentOutcomeResultSchema = "result_schema_mismatch"

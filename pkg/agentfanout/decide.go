@@ -182,10 +182,24 @@ func noNext(spec api.AgentFanout, scored []Candidate) string {
 			return "the last run ended with " + run.Outcome
 		}
 	}
+	if last.Outcome == api.AgentOutcomeModelRefused && !otherPresetLeft(spec, last.Ordinal) {
+		return "the model refused the last run, and would refuse another one now"
+	}
 	if spec.AIBudgetMillicents > 0 && !roomFor(spec, scored, last) {
 		return "the shared budget left too little for another run"
 	}
 	return ""
+}
+
+// otherPresetLeft reports whether a candidate after the given one has another
+// preset, which may call another provider's model.
+func otherPresetLeft(spec api.AgentFanout, ordinal int) bool {
+	for i := ordinal; i < spec.Count; i++ {
+		if Variant(spec, i) != Variant(spec, ordinal-1) {
+			return true
+		}
+	}
+	return false
 }
 
 // endedFromOutside are the outcomes of a run that someone stopped, so
@@ -246,6 +260,9 @@ func (s Step) WithoutStart(reason string) Step {
 // score applies the checks and then the test. wait: the test has not ended.
 func score(spec api.AgentFanout, c Candidate) (passed bool, reason string, wait bool) {
 	if !c.Succeeded {
+		if c.Outcome == "" && c.ExitCode != nil && *c.ExitCode != 0 {
+			return false, fmt.Sprintf("the run did not succeed: its command exited with code %d", *c.ExitCode), false
+		}
 		return false, "the run did not succeed: " + cmp.Or(c.Outcome, "unknown"), false
 	}
 	if failures := agenttests.Evaluate(spec.Checks, c.Result); len(failures) > 0 {

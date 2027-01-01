@@ -241,6 +241,8 @@ func NewHandler(resolver Resolver, backend Backend, client *http.Client) (*Handl
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w, ended := h.watchAgentRunCall(w, r)
+	defer ended()
 	if principal, ok := relayPrincipalFromContext(r.Context()); ok && principal.rehearsalRunID != "" {
 		if h.SimulationHandler == nil {
 			writeProblem(w, http.StatusServiceUnavailable, "rehearsal_simulation_unavailable", "Rehearsal simulation unavailable", "")
@@ -596,6 +598,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	aiPlan, rejection := planAICall(r, integration, bindingAppID, path, aiReq, aiForm)
+	if call := agentRunCallOf(w); call != nil {
+		call.model = missionStoppable(aiPlan, realtime)
+	}
 	if aiPlan != nil {
 		h.observeContentPolicy(w, metricIntegrationID, aiPlan.content)
 		if aiPlan.unmetered {
@@ -1547,6 +1552,7 @@ func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter str
 	p := api.NewProblem(status, code, title, title)
 	p.Type = "https://gregale.dev/docs/errors/" + code
 	setRetryAfter(w, retryAfter)
+	noteRunProblem(w, status, code, title)
 	api.WriteProblem(w, p)
 }
 

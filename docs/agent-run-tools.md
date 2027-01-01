@@ -689,7 +689,8 @@ curl -X POST -H "Authorization: Bearer $GREGALE_TOKEN" -H "Content-Type: applica
 - If your account reaches its spend cap, no test, no judge and no further try
   start: a try without its test does not pass, and the cheapest try that passed
   wins. `escalate` also stops when the shared budget leaves too little for
-  another try, when you cancel a try, when the run's context is deleted, or when
+  another try, when a try ends with `model_refused` and no other preset is left,
+  when you cancel a try, when the run's context is deleted, or when
   the workflow step waiting for it has no time left for another whole try.
 - A workflow step without a `timeout` waits up to 4.5 hours for a fan-out,
   instead of 90 minutes.

@@ -85,6 +85,7 @@ func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimit
 	p.Limit, p.Observed, p.LimitKind, p.DocsURL = &limit, &observed, "ai_customer_daily_"+refusal.Kind, aiCustomerLimitDocs
 	p.UpgradeURL = upgradeURL
 	setRetryAfter(w, retry)
+	noteRunProblem(w, p.Status, CodeAICustomerLimit, titleAICustomerLimit)
 	api.WriteProblem(w, p)
 }
 

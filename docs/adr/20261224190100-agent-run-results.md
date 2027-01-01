@@ -89,6 +89,34 @@ For an agent sold to customers (ADR-20261222164500), only the seller can set it.
 It does not change what the run may charge: that maximum still comes from the
 version's cap, so a customer never pays more than the offer showed.
 
+### Amendment 1 (2027-01-01): any failed model call
+
+Only a run's own cap, its mission and its loop limit were named. After any other
+refusal or provider error the harness exited with an error and the run ended
+without an outcome. A fan-out called that "unknown", told the next try nothing
+and started it into the same refusal. The fan-out benchmark met this with an
+app's daily token limit.
+
+- outboundd keeps why a run's latest metered model call failed, beside its spend,
+  and clears it when a call is admitted. Cap, mission and loop keep their own
+  explanations and win over this one.
+- Two codes, with a message. `model_refused`: another run now would meet the same
+  (401, 402, 403, 404, or a refusal of the gateway that it tells SDKs not to
+  retry). `model_call_failed`: it may have passed, or depends on what the agent
+  sent (400, 429, 5xx).
+- The message is the gateway's own title and code, or the provider's HTTP status
+  and the name of its error. A provider's text is left out, since it may repeat
+  the prompt.
+- An `escalate` fan-out starts no further try after `model_refused`, unless one
+  with another preset is left: that may call another provider.
+- A run that only exited with an error names its exit code to the next try.
+- Both codes judge the agent, as before: a version can name a wrong model, and a
+  rollout should then go back. Prompt fixes ignore `model_refused`.
+- An error inside a streamed answer that began with 200 is not seen.
+
+Release apid before agentd and outboundd: an older apid takes an outcome it does
+not know for Gregale's fault and does not charge the run.
+
 ## Limits of this change
 
 - A run that fails writes no check. A required check then stays missing, which

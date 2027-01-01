@@ -16,7 +16,7 @@ import (
 // explainGatewayStop names what had the gateway refuse the run's model calls
 // as the reason it did not succeed: a loop (ADR-20261222121500 amendment 5),
 // or the spend cap or the mission, when it refused the latest call
-// (ADR-20261224190100). A
+// (ADR-20261224190100), or why the latest call failed (amendment 1). A
 // harness reports that only as a failed request, a missing result or a
 // timeout. The state does not change, and neither does an outcome the
 // platform caused.
@@ -43,7 +43,7 @@ func (s *Store) explainGatewayStop(ctx context.Context, tx pgx.Tx, runID string,
 func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
 	stop, err := s.q.AgentRunBudgetStop(ctx, tx, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return s.explainModelError(ctx, tx, runID, f)
 	}
 	if err != nil {
 		return fmt.Errorf("read the run's budget: %w", err)
@@ -68,6 +68,20 @@ func (s *Store) explainBudgetStop(ctx context.Context, tx pgx.Tx, runID string, 
 	} else {
 		f.OutcomeMessage += "Run it again with a larger ai_budget_millicents, or raise the agent's budget."
 	}
+	return nil
+}
+
+// explainModelError names the failure the gateway recorded for the run's latest
+// model call, in its words.
+func (s *Store) explainModelError(ctx context.Context, tx pgx.Tx, runID string, f *Finish) error {
+	failed, err := s.q.AgentRunModelError(ctx, tx, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the run's failed model call: %w", err)
+	}
+	f.OutcomeCode, f.OutcomeMessage = failed.Outcome, failed.Message
 	return nil
 }
 

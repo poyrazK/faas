@@ -117,15 +117,30 @@ var _ AgentRunLoopStore = (*PostgresAgentRuns)(nil)
 
 // noteAgentRunRefusal keeps whether the run's latest call was refused by its
 // cap, which explains a run that then fails (ADR-20261224190100). A call that
-// fits clears it: an earlier one may only have waited for reservations.
+// fits clears it: an earlier one may only have waited for reservations. Either
+// way the call before is no longer the latest, so its error goes too.
 func noteAgentRunRefusal(ctx context.Context, tx pgx.Tx, runID string, refused bool) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL
-		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR $2)`, runID, refused); err != nil {
+		UPDATE agent_run_ai_spend SET refused_at = CASE WHEN $2 THEN now() END, mission_refusal = NULL, model_error_outcome = NULL, model_error_message = NULL
+		 WHERE run_id = $1::uuid AND (refused_at IS NOT NULL OR model_error_outcome IS NOT NULL OR $2)`, runID, refused); err != nil {
 		return fmt.Errorf("record agent run refusal: %w", err)
 	}
 	return nil
 }
+
+// NoteAgentRunModelError keeps why the run's latest model call failed
+// (ADR-20261224190100 amendment 1), which replaces an earlier refusal.
+func (a *PostgresAgentRuns) NoteAgentRunModelError(ctx context.Context, run AgentRunIdentity, outcome, message string) error {
+	if _, err := a.pool.Exec(ctx, `
+		INSERT INTO agent_run_ai_spend (run_id, account_id, model_error_outcome, model_error_message) VALUES ($1::uuid, $2::uuid, $3, $4)
+		ON CONFLICT (run_id) DO UPDATE SET model_error_outcome = excluded.model_error_outcome, model_error_message = excluded.model_error_message,
+		       refused_at = NULL, mission_refusal = NULL`, run.RunID, run.AccountID, outcome, message); err != nil {
+		return fmt.Errorf("record the run's failed model call: %w", err)
+	}
+	return nil
+}
+
+var _ AgentRunModelErrors = (*PostgresAgentRuns)(nil)
 
 // unsettledRunReservation is true for a reservation whose call is still to be
 // settled from its lease because its host died (ADR-20261223121730

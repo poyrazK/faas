@@ -253,6 +253,30 @@ func TestBudgetStopIsNamed(t *testing.T) {
 	}, agents.Finish{State: agents.StateFailed})
 }
 
+// adr: 20261224190100 amendment 1 — so is a model call that failed.
+func TestFailedModelCallIsNamed(t *testing.T) {
+	pool, s := deliveryFixture(t)
+	for name, tc := range map[string]struct {
+		f    agents.Finish
+		want string
+	}{
+		"failed":           {agents.Finish{State: agents.StateFailed}, api.AgentOutcomeModelRefused},
+		"no result":        {agents.Finish{State: agents.StateFailed, OutcomeCode: api.AgentOutcomeResultSchema, OutcomeMessage: "x"}, api.AgentOutcomeModelRefused},
+		"platform failure": {agents.Finish{State: agents.StateFailed, OutcomeCode: "transport_failed"}, "transport_failed"},
+		"succeeded":        {agents.Finish{State: agents.StateSucceeded}, ""},
+	} {
+		run := endRun(t, s, agents.Admission{AIBudgetMillicents: 200_000}, func(c agents.Claim) {
+			spend(t, pool, c.RunID, false)
+			if _, err := pool.Exec(context.Background(), `UPDATE agent_run_ai_spend SET model_error_outcome='model_refused', model_error_message='the key is wrong.' WHERE run_id=$1`, c.RunID); err != nil {
+				t.Fatal(err)
+			}
+		}, tc.f)
+		if run.State != tc.f.State || run.OutcomeCode != tc.want || (tc.want == api.AgentOutcomeModelRefused) != (run.OutcomeMessage == "the key is wrong.") {
+			t.Errorf("%s: %s %q %q", name, run.State, run.OutcomeCode, run.OutcomeMessage)
+		}
+	}
+}
+
 // adr: 20261222121500 amendment 5 — a run its loop_limit stopped says so,
 // whatever its budget says.
 func TestLoopStopIsNamed(t *testing.T) {
