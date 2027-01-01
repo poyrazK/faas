@@ -330,6 +330,15 @@ func (tg *target) cliEnv(token string) []string {
 	)
 }
 
+// cliHome is the home directory the CLI has under cliEnv(token): with its own
+// login it is this computer user's, where that login is.
+func (tg *target) cliHome(token string) (string, error) {
+	if tg.useLogin && token == "" {
+		return os.UserHomeDir()
+	}
+	return tg.home, nil
+}
+
 // run executes the CLI with the target's token. It never fails the test;
 // see ok for the asserting form. An idempotent command that fails before
 // reaching the API (DNS, timeout: problem code transport_error) is retried
