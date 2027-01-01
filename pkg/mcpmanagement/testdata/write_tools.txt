@@ -54,6 +54,7 @@ gregale_close_sandbox
 gregale_close_sandbox_port
 gregale_compare_production_replays
 gregale_compare_sandbox_forks
+gregale_connect_web_agent_service
 gregale_context_need
 gregale_continue_first_deploy
 gregale_continue_first_git_preview
@@ -76,6 +77,7 @@ gregale_delete_sandbox_job_trigger
 gregale_delete_sandbox_service
 gregale_delete_sandbox_tool
 gregale_delete_sandbox_volume
+gregale_disconnect_web_agent_service
 gregale_edit_sandbox_file
 gregale_edit_sandbox_files
 gregale_edit_sandbox_volume_files
