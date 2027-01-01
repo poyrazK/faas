@@ -62,6 +62,7 @@ const (
 	Vmmd_SandboxCall_FullMethodName                             = "/onebox.faas.vmmd.v1.Vmmd/SandboxCall"
 	Vmmd_RunSandbox_FullMethodName                              = "/onebox.faas.vmmd.v1.Vmmd/RunSandbox"
 	Vmmd_DeleteSandboxVolume_FullMethodName                     = "/onebox.faas.vmmd.v1.Vmmd/DeleteSandboxVolume"
+	Vmmd_SandboxVolumeRoom_FullMethodName                       = "/onebox.faas.vmmd.v1.Vmmd/SandboxVolumeRoom"
 	Vmmd_WriteSandboxVolumeFiles_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/WriteSandboxVolumeFiles"
 	Vmmd_CopySandboxCapture_FullMethodName                      = "/onebox.faas.vmmd.v1.Vmmd/CopySandboxCapture"
 	Vmmd_PersistSandboxWorkspace_FullMethodName                 = "/onebox.faas.vmmd.v1.Vmmd/PersistSandboxWorkspace"
@@ -289,6 +290,10 @@ type VmmdClient interface {
 	// running session uses is refused with FailedPrecondition; one that is not
 	// here is not an error.
 	DeleteSandboxVolume(ctx context.Context, in *DeleteSandboxVolumeRequest, opts ...grpc.CallOption) (*DeleteSandboxVolumeResponse, error)
+	// SandboxVolumeRoom reports whether this node would promise a session its
+	// volumes now (ADR-20261231023000). schedd asks before it places one; the
+	// node promises nothing until the session starts.
+	SandboxVolumeRoom(ctx context.Context, in *SandboxVolumeRoomRequest, opts ...grpc.CallOption) (*SandboxVolumeRoomResponse, error)
 	// WriteSandboxVolumeFiles writes uploaded files over a named volume's
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
@@ -1298,6 +1303,16 @@ func (c *vmmdClient) DeleteSandboxVolume(ctx context.Context, in *DeleteSandboxV
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteSandboxVolumeResponse)
 	err := c.cc.Invoke(ctx, Vmmd_DeleteSandboxVolume_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *vmmdClient) SandboxVolumeRoom(ctx context.Context, in *SandboxVolumeRoomRequest, opts ...grpc.CallOption) (*SandboxVolumeRoomResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SandboxVolumeRoomResponse)
+	err := c.cc.Invoke(ctx, Vmmd_SandboxVolumeRoom_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2348,6 +2363,10 @@ type VmmdServer interface {
 	// running session uses is refused with FailedPrecondition; one that is not
 	// here is not an error.
 	DeleteSandboxVolume(context.Context, *DeleteSandboxVolumeRequest) (*DeleteSandboxVolumeResponse, error)
+	// SandboxVolumeRoom reports whether this node would promise a session its
+	// volumes now (ADR-20261231023000). schedd asks before it places one; the
+	// node promises nothing until the session starts.
+	SandboxVolumeRoom(context.Context, *SandboxVolumeRoomRequest) (*SandboxVolumeRoomResponse, error)
 	// WriteSandboxVolumeFiles writes uploaded files over a named volume's
 	// stored version and stores the result as a new one (ADR-20261228053000
 	// §3). It works on a copy of its own: no session's volume changes.
@@ -3051,6 +3070,9 @@ func (UnimplementedVmmdServer) RunSandbox(grpc.BidiStreamingServer[RunSandboxReq
 }
 func (UnimplementedVmmdServer) DeleteSandboxVolume(context.Context, *DeleteSandboxVolumeRequest) (*DeleteSandboxVolumeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteSandboxVolume not implemented")
+}
+func (UnimplementedVmmdServer) SandboxVolumeRoom(context.Context, *SandboxVolumeRoomRequest) (*SandboxVolumeRoomResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SandboxVolumeRoom not implemented")
 }
 func (UnimplementedVmmdServer) WriteSandboxVolumeFiles(context.Context, *WriteSandboxVolumeFilesRequest) (*WriteSandboxVolumeFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteSandboxVolumeFiles not implemented")
@@ -3921,6 +3943,24 @@ func _Vmmd_DeleteSandboxVolume_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(VmmdServer).DeleteSandboxVolume(ctx, req.(*DeleteSandboxVolumeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Vmmd_SandboxVolumeRoom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SandboxVolumeRoomRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VmmdServer).SandboxVolumeRoom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Vmmd_SandboxVolumeRoom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VmmdServer).SandboxVolumeRoom(ctx, req.(*SandboxVolumeRoomRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5457,6 +5497,10 @@ var Vmmd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteSandboxVolume",
 			Handler:    _Vmmd_DeleteSandboxVolume_Handler,
+		},
+		{
+			MethodName: "SandboxVolumeRoom",
+			Handler:    _Vmmd_SandboxVolumeRoom_Handler,
 		},
 		{
 			MethodName: "WriteSandboxVolumeFiles",

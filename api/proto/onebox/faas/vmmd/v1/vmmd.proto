@@ -166,6 +166,10 @@ service Vmmd {
   // running session uses is refused with FailedPrecondition; one that is not
   // here is not an error.
   rpc DeleteSandboxVolume(DeleteSandboxVolumeRequest) returns (DeleteSandboxVolumeResponse);
+  // SandboxVolumeRoom reports whether this node would promise a session its
+  // volumes now (ADR-20261231023000). schedd asks before it places one; the
+  // node promises nothing until the session starts.
+  rpc SandboxVolumeRoom(SandboxVolumeRoomRequest) returns (SandboxVolumeRoomResponse);
   // WriteSandboxVolumeFiles writes uploaded files over a named volume's
   // stored version and stores the result as a new one (ADR-20261228053000
   // §3). It works on a copy of its own: no session's volume changes.
@@ -4469,6 +4473,27 @@ message DeleteSandboxVolumeRequest {
 message DeleteSandboxVolumeResponse {
   // deleted: the node had a copy and removed it.
   bool deleted = 1;
+}
+
+// SandboxVolumeRoomRequest is a session's volumes, as RunSandboxStart has
+// them.
+message SandboxVolumeRoomRequest {
+  string account_id = 1;
+  string sandbox_id = 2;
+  // volume_gb is its workspace volume; 0 is none.
+  int32 volume_gb = 3;
+  repeated RunSandboxNamedVolume named_volumes = 4;
+  // volume_backup_id is the workspace volume's newest stored backup.
+  string volume_backup_id = 5;
+}
+
+message SandboxVolumeRoomResponse {
+  // fits: the volumes are within the node's budget and its free disk.
+  bool fits = 1;
+  // volume_stored, when they do not fit: the node holds nothing of the
+  // workspace volume that volume_backup_id lacks, so the session may go on
+  // from that backup elsewhere.
+  bool volume_stored = 2;
 }
 
 message CopySandboxCaptureRequest {
