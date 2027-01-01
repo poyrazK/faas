@@ -2943,8 +2943,10 @@ func (v *JailerVMM) opensHostPort(l Lease, port uint32) bool {
 // §10).
 func (l Lease) opensHostPort(port uint32) bool {
 	switch port {
-	case sandboxproto.CLIHostPort, sandboxproto.PrivateHostPort:
+	case sandboxproto.CLIHostPort:
 		return l.sandboxCLI != nil
+	case sandboxproto.PrivateHostPort:
+		return l.sandboxCLI != nil || l.agentRun
 	case sandboxproto.DockerMirrorHostPort:
 		return l.sandboxDocker
 	default:

@@ -132,7 +132,7 @@ func guestFaasHeaderPolicyFrom(ctx context.Context) guestFaasHeaderPolicy {
 func (p guestFaasHeaderPolicy) receives(name string) bool {
 	return (p.callerAssertion && strings.EqualFold(name, ServiceCallerAssertionHeader)) ||
 		(p.callerEnv && (strings.EqualFold(name, ServiceCallerEnvHeader) || strings.EqualFold(name, ServiceCallerPreviewOfHeader))) ||
-		(p.sandboxCaller && strings.EqualFold(name, api.SandboxCallerHeader)) ||
+		(p.sandboxCaller && (strings.EqualFold(name, api.SandboxCallerHeader) || strings.EqualFold(name, api.AgentRunCallerHeader) || strings.EqualFold(name, api.AgentCallerHeader))) ||
 		strings.EqualFold(name, api.InvocationIDHeader) ||
 		(p.market && (strings.EqualFold(name, api.MarketSubscriptionHeader) || strings.EqualFold(name, api.MarketCallHeader))) ||
 		(p.synthetic && (strings.EqualFold(name, api.InvocationSourceHeader) || api.IsInvocationAttemptHeader(name) || api.IsWorkflowStepHeader(name))) ||
