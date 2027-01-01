@@ -1308,7 +1308,10 @@ func TestSandboxSessionSyncLostAnswer(t *testing.T) {
 // TestSandboxSessionSyncMovedAfterFailedPush: a directory that was moved, and
 // whose first push from there failed, still merges the edits of both sides.
 func TestSandboxSessionSyncMovedAfterFailedPush(t *testing.T) {
-	local, remote, sb, sync, stdout, stderr := syncFixture(t, map[string]string{"a.txt": "one\ntwo\nthree\nfour\n", "b.txt": "b\n"}, nil)
+	// Where a directory's ID is not sure, most of its files must be unchanged
+	// for it to be known again.
+	local, remote, sb, sync, stdout, stderr := syncFixture(t, map[string]string{
+		"a.txt": "one\ntwo\nthree\nfour\n", "b.txt": "b\n", "c.txt": "c\n", "d.txt": "d\n"}, nil)
 	if code := sync(); code != 0 {
 		t.Fatalf("first sync exited %d: %s", code, stderr)
 	}
@@ -1323,8 +1326,8 @@ func TestSandboxSessionSyncMovedAfterFailedPush(t *testing.T) {
 	}
 	writeFiles(t, moved, map[string]string{"b.txt": "mine\n"})
 	sb.failSyncs = 1
-	if code := syncMoved(); code == 0 {
-		t.Fatalf("a failed push exited 0: %s", stdout)
+	if code := syncMoved(); code == 0 || sb.failSyncs != 0 {
+		t.Fatalf("no push failed: exit %d: %s %s", code, stdout, stderr)
 	}
 	writeFiles(t, moved, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\n"})
 	writeFiles(t, remote, map[string]string{"app/a.txt": "one\ntwo\nthree\nFOUR\n"})
