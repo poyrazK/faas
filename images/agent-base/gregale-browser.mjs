@@ -4906,6 +4906,14 @@ export class Recorder {
     writeJSONAtomic(join(this.area, 'state.json'), { next: this.next, bytes: this.bytes, truncated: this.truncated });
   }
 
+  // pause records, once, that a person took control.
+  pause() {
+    if (!this.paused) {
+      this.paused = true;
+      recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
+    }
+  }
+
   // wait is how many milliseconds too soon a frame would come now.
   wait() {
     return Math.max(0, this.lastFrameAt + 1000 / this.cfg.fps - this.t());
@@ -4917,10 +4925,7 @@ export class Recorder {
   frame(data, { fresh = false } = {}) {
     const t = this.t();
     if (this.humanControl()) {
-      if (!this.paused) {
-        this.paused = true;
-        recordEvent('paused', { reason: 'human_control' }, this.area, this.now());
-      }
+      this.pause();
       return false;
     }
     if (this.paused) {
@@ -5117,19 +5122,28 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     const { data, epoch, at } = c.waiting;
     c.waiting = null;
     c.late = null;
-    if (!heldControl()) {
-      if ((await c.mask.check(at, 2_500, { settle: CARD_RECORD_SETTLE_MS })) !== true) {
-        c.missed = true; // the next step covers, and asks for a new frame
-        return;
+    if (heldControl()) {
+      // Nothing checked this frame, so it is not kept even if the person is
+      // done by now: cover asks for a new one.
+      c.missed = true;
+      try {
+        rec.pause();
+      } catch {
+        // A full area loses events, never the browser.
       }
-      if (cast !== c || epoch !== c.epoch) {
-        return;
-      }
+      return;
+    }
+    if ((await c.mask.check(at, 2_500, { settle: CARD_RECORD_SETTLE_MS })) !== true) {
+      c.missed = true; // the next step covers, and asks for a new frame
+      return;
+    }
+    if (cast !== c || epoch !== c.epoch) {
+      return;
     }
     try {
       if (rec.frame(data, { fresh: c.fresh })) {
         c.fresh = false;
-      } else if (rec.wait() > 0 && !heldControl()) {
+      } else if (rec.wait() > 0) {
         later(c, { data, epoch });
       }
     } catch {
@@ -5144,15 +5158,34 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     c.late = late;
     setTimeout(() => {
       c.work = c.work.then(() => {
-        if (c.late !== late) {
-          return;
-        }
-        c.late = null;
-        if (cast === c && late.epoch === c.epoch && !heldControl()) {
-          rec.frame(late.data);
+        if (c.late === late) {
+          settle(c);
         }
       }).catch(() => {});
     }, Math.ceil(rec.wait()) + 5).unref();
+  };
+  // settle keeps the held frame, if it is still one to keep.
+  const settle = (c, fresh = false) => {
+    const late = c.late;
+    c.late = null;
+    if (late && cast === c && late.epoch === c.epoch && !heldControl()) {
+      rec.frame(late.data, { fresh });
+    }
+  };
+  // flush closes the last segment, for recording-take --final, with the
+  // frames that already came: the one being checked, for up to a second,
+  // and the one held for fps.
+  const flush = async () => {
+    const c = cast;
+    if (c) {
+      await Promise.race([c.work, new Promise((r) => setTimeout(r, 1000).unref())]);
+      try {
+        settle(c, true);
+      } catch {
+        // A full area loses frames, never the browser.
+      }
+    }
+    rec.tick();
   };
   // cover keeps the dots on whenever no person holds control, so the one
   // typing sees their input. When they covered something, or frames were
@@ -5183,10 +5216,18 @@ export function recordLoop(area = recordingArea(), port = CDP_PORT) {
     return c.work;
   };
   let busy = false;
+  let flushing = false;
   const timer = setInterval(() => {
     // Segments close on time however long the page takes to answer.
     try {
-      rec?.tick();
+      if (rec && !flushing && existsSync(join(area, 'flush'))) {
+        flushing = true;
+        flush().catch(() => {}).finally(() => {
+          flushing = false;
+        });
+      } else if (!flushing) {
+        rec?.tick();
+      }
     } catch {
       // A full area loses frames, never the browser.
     }

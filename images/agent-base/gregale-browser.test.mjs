@@ -1579,6 +1579,21 @@ test('a recording keeps the last of two quick changes', { skip: !CHROME && 'no C
     const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(current, frames().at(-1))).toString('base64')}'), (c) => c.charCodeAt(0))]));
     const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
     const [red, , blue] = c.getImageData(5, 5, 1, 1).data; return red < 60 && blue > 150; })()`), 'the last change in the recording');
+
+  // So does one that stops while the last change is held: the closing
+  // segment has it.
+  await new Promise((r) => setTimeout(r, 1200));
+  await evaluate(`new Promise((done) => { const s = document.documentElement.style; s.background = '#c00';
+    setTimeout(() => { s.background = '#0a0'; done(); }, 150); })`);
+  await new Promise((r) => setTimeout(r, 100));
+  writeFileSync(join(area, 'flush'), '');
+  await until(() => !existsSync(join(area, 'flush')), 'the segment closes');
+  const segment = join(area, 'segments', readdirSync(join(area, 'segments')).sort().at(-1));
+  const last = readdirSync(segment).filter((f) => f.endsWith('.jpg')).sort().at(-1);
+  assert.equal(await evaluate(`(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(segment, last)).toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
+    const [red, green] = c.getImageData(5, 5, 1, 1).data; return red < 60 && green > 120; })()`), true, 'the last change before the stop');
 });
 
 test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 120_000 }, async (t) => {
