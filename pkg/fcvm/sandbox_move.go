@@ -282,6 +282,9 @@ type SandboxMoveRound struct {
 	CaptureID string
 	Volume    bool
 	Moves     *SandboxMoves
+	// Resumed, when set, runs as soon as the guest runs again; the round's
+	// files take longer.
+	Resumed func()
 }
 
 // SandboxMoveCaptured is a round on this node.
@@ -324,7 +327,7 @@ func (m *Manager) CaptureSandboxMove(ctx context.Context, r SandboxMoveRound) (o
 		}
 	}()
 	spec := SnapshotSpec{StorageKey: memKey, VMStateStorageKey: state.SnapshotVMStateKey(state.Snapshot{StorageKey: memKey}),
-		Storage: moveRoundStore{dir: dir}}
+		Storage: moveRoundStore{dir: dir}, whenResumed: r.Resumed}
 	if r.Volume {
 		volume, err := r.Moves.Volumes.Path(r.AccountID, r.SandboxID)
 		if err != nil {

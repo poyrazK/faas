@@ -138,6 +138,10 @@ func validNodeName(node string) bool {
 	return node != "" && len(node) <= 253 && !strings.ContainsAny(node, " \t\r\n/")
 }
 
+// sandboxRoundSettle is how long a resumed guest gets to drop the connections
+// its snapshot closed.
+const sandboxRoundSettle = 50 * time.Millisecond
+
 // CaptureSandboxMove takes one round of a running session.
 func (s *Server) CaptureSandboxMove(ctx context.Context, req *vmmdpb.CaptureSandboxMoveRequest) (resp *vmmdpb.CaptureSandboxMoveResponse, err error) {
 	started := time.Now()
@@ -203,9 +207,14 @@ func (s *Server) captureMoveRound(ctx context.Context, mover sandboxMover, req *
 	if !ok {
 		return notNow("a call runs that cannot be resumed")
 	}
+	// Callers wait for the snapshot alone, not for its files. The guest drops
+	// its old connections as it wakes; a call let in that instant would be
+	// dropped with them, unnoticed by the host.
+	endRound = sync.OnceFunc(endRound)
 	defer endRound()
+	resumed := func() { time.Sleep(sandboxRoundSettle); endRound() }
 	return mover.CaptureSandboxMove(ctx, fcvm.SandboxMoveRound{Instance: req.GetInstance(), SandboxID: act.sandboxID,
-		AccountID: act.accountID, CaptureID: req.GetCaptureId(), Volume: act.volume, Moves: s.moves.files})
+		AccountID: act.accountID, CaptureID: req.GetCaptureId(), Volume: act.volume, Moves: s.moves.files, Resumed: resumed})
 }
 
 // OfferSandboxMove lets one node read a pause capture this node holds.

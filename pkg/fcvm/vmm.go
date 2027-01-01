@@ -4212,6 +4212,9 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			return SnapshotInfo{}, fmt.Errorf("vmm: resume before snapshot publish: %w", err)
 		}
 		timer.mark("resume")
+		if spec.whenResumed != nil {
+			spec.whenResumed()
+		}
 	}
 
 	// #96 / ADR-025 axis 2 — after slice 3 the mem destination is

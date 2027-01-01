@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,7 +56,9 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := nodeCache()
-	vmm := newMetalVMM(t, 120*time.Second).WithStorage(source)
+	// A move counts on dirty tracking: without it every round stops the guest
+	// for its whole memory.
+	vmm := newMetalVMM(t, 120*time.Second).WithStorage(source).WithSandboxDiffSnapshots(true, os.Getenv("FAAS_TEST_FC_VERSION"))
 	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	m.WithStorage(source)
 	const instance = "sbx-move-1"
@@ -75,9 +78,14 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 	from, to := NewSandboxMoves(t.TempDir(), nil), NewSandboxMoves(t.TempDir(), nil)
 	prevMem := ""
 	for round := 1; round <= 2; round++ {
+		release := lines.hold()
 		begun := time.Now()
 		got, err := m.CaptureSandboxMove(ctx, SandboxMoveRound{Instance: instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount,
-			CaptureID: uuid.NewString(), Moves: from})
+			CaptureID: uuid.NewString(), Moves: from, Resumed: func() {
+				t.Logf("round %d: the guest ran again after %d ms", round, time.Since(begun).Milliseconds())
+				time.Sleep(50 * time.Millisecond) // vmmd's sandboxRoundSettle
+				release()
+			}})
 		if err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
@@ -98,6 +106,7 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 		lines.reach(t, 10+20*round)
 	}
 
+	release := lines.hold()
 	begun := time.Now()
 	paused, kept, err := m.PauseSandbox(ctx, SandboxPause{Instance: instance, SandboxID: moveTestSandbox, AccountID: moveTestAccount, CaptureID: uuid.NewString()})
 	if err != nil || kept {
@@ -132,6 +141,7 @@ func TestMetalSandboxLiveMove(t *testing.T) {
 	resume := req
 	resume.Snapshot, resume.SessionCapture = paused.Snapshot, true
 	restored, err := m.WakeSandbox(ctx, resume)
+	release()
 	if err != nil {
 		t.Fatalf("resume on the other node: %v", err)
 	}
@@ -166,11 +176,24 @@ func metalCopy(t *testing.T, dst, src string) {
 
 // metalCounter reads a command that prints 1 to n, one line each 100 ms, as a
 // resumable call continued each time the VM's connections break.
+//
+// As vmmd does, it closes its connection before each snapshot and opens none
+// during one: the guest drops its end without a word, so a caller that only
+// reads would wait forever.
 type metalCounter struct {
 	n    int
+	gate sync.Mutex
+	conn *sandboxproto.Conn
 	link *sandboxproto.Link
 	seen chan int
 	done chan error
+}
+
+// hold cuts the stream until the returned func is called.
+func (c *metalCounter) hold() (release func()) {
+	c.gate.Lock()
+	_ = c.conn.Close()
+	return c.gate.Unlock
 }
 
 func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalCounter {
@@ -190,13 +213,17 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 		}
 		return c, nil
 	}
+	counter := &metalCounter{n: n, seen: make(chan int, n), done: make(chan error, 1)}
 	resume := func(link *sandboxproto.Link) error {
+		counter.gate.Lock()
+		defer counter.gate.Unlock()
 		c, err := open(sandboxproto.Request{Op: sandboxproto.OpCallResume, CallID: id, Received: link.Received()})
 		if err != nil {
 			return err
 		}
 		typ, body, err := c.Read(ctx)
 		if err != nil {
+			_ = c.Close()
 			return err
 		}
 		var resumed sandboxproto.ResumedFrame
@@ -204,6 +231,7 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 			_ = c.Close()
 			return fmt.Errorf("call_resume answered frame %d: %s", typ, body)
 		}
+		counter.conn = c
 		return link.Attach(ctx, c, resumed.Received, nil)
 	}
 	conn, err := open(sandboxproto.Request{Op: sandboxproto.OpExec, CallID: id, TimeoutMillis: 600_000, MaxOutputBytes: 1 << 20,
@@ -211,7 +239,8 @@ func startMetalCounter(t *testing.T, m *Manager, instance string, n int) *metalC
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &metalCounter{n: n, seen: make(chan int, n), done: make(chan error, 1)}
+	c := counter
+	c.conn = conn
 	ready := make(chan struct{})
 	c.link = sandboxproto.AdoptLink(ctx, conn, nil, 2*time.Minute, func() {
 		<-ready

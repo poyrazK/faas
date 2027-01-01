@@ -34,6 +34,8 @@ type movingGuest struct {
 	mu     sync.Mutex
 	conns  []net.Conn
 	blocks chan struct{}
+	// snapshots counts the snapshots taken of it.
+	snapshots atomic.Int64
 }
 
 func newMovingGuest() *movingGuest {
@@ -72,6 +74,7 @@ func (g *movingGuest) snapshot() {
 		_ = c.Close()
 	}
 	g.conns = nil
+	g.snapshots.Add(1)
 }
 
 func (v *movingVMM) DialSandboxSession(ctx context.Context, instance, sandboxID string) (net.Conn, error) {
@@ -175,6 +178,24 @@ func TestTunnelStaysOpenThroughALiveMove(t *testing.T) {
 		}
 	}
 	progress("before the move")
+	// A round's files take longer than its snapshot; the tunnel goes on
+	// without waiting for them.
+	kept, captured := make(chan struct{}), make(chan error, 1)
+	a.vmm.mu.Lock()
+	a.vmm.publishing = sync.OnceFunc(func() { <-kept })
+	a.vmm.mu.Unlock()
+	go func() {
+		_, err := a.local.CaptureSandboxMove(ctx, captureMove("5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f"))
+		captured <- err
+	}()
+	for guest.snapshots.Load() == 0 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	progress("while a round's files are kept")
+	close(kept)
+	if err := <-captured; err != nil {
+		t.Fatalf("round with a tunnel open: %v", err)
+	}
 	for _, id := range []string{"0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10", "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f"} {
 		if _, err := a.local.CaptureSandboxMove(ctx, captureMove(id)); err != nil {
 			t.Fatalf("round with a tunnel open: %v", err)

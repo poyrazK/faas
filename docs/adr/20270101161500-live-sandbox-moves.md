@@ -16,8 +16,8 @@ the operator waits for quiet hours.
 
 ## Decision
 
-schedd moves a session while it runs. The session stops only for its last
-round of changes, and calls into it continue on the next node.
+schedd moves a session while it runs. The session stops for short snapshots and
+its last round of changes, and calls into it continue on the next node.
 
 ### 1. Rounds, then the pause
 
@@ -34,8 +34,11 @@ round of changes, and calls into it continue on the next node.
 4. agentd resumes the session there at once. The capture is uploaded to the
    shared store afterwards, as any pause's.
 
-Sessions track dirty pages from their cold boot, so the rounds are small from
-the start.
+Each round stops the guest while Firecracker writes its snapshot. Sessions
+track dirty pages from their cold boot, so a round writes only what changed
+since the last capture. The exception is a cold-booted session's first capture:
+it writes the whole memory, and the guest waits that long once, before the
+pause itself.
 
 ### 2. Anything that fails is an ordinary evacuation
 
@@ -70,9 +73,9 @@ ports, event streams and file watches.
   the session, opens another connection with `call_resume`, and both sides
   send the rest again. Nothing is lost or repeated.
 - vmmd cuts resumable calls for a round and for the pause of a move, and makes
-  new calls wait while a round is taken. A short call (a file read, an upload)
-  is waited for instead: a round waits up to 20 s for a moment without one, and
-  the pause is asked for again until there is one.
+  new calls wait until the guest runs again after a round's snapshot. A short
+  call (a file read, an upload) is waited for instead: a round waits up to 20 s
+  for a moment without one, and the pause is asked for again until there is one.
 - The guest keeps a broken call for `SandboxCallLostSec` of running time, the
   gateway tries for `SandboxCallReattachSec`. A caller that leaves still ends
   its call at once.

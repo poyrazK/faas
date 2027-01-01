@@ -41,6 +41,9 @@ type movingVMM struct {
 	// guest, when set, is the VM's memory: the session's guest, which the
 	// next node's vmm gets with the move.
 	guest *movingGuest
+	// publishing, when set, runs while the guest runs again and the round's
+	// files are not there yet.
+	publishing func()
 }
 
 func newMovingVMM(mem []byte) *movingVMM {
@@ -53,10 +56,17 @@ func moveMemKey(capture string) string {
 
 func (v *movingVMM) CaptureSandboxMove(_ context.Context, r fcvm.SandboxMoveRound) (fcvm.SandboxMoveCaptured, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if v.guest != nil {
 		v.guest.snapshot()
 	}
+	publishing := v.publishing
+	v.mu.Unlock()
+	r.Resumed()
+	if publishing != nil {
+		publishing()
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	key := moveMemKey(r.CaptureID)
 	dir, err := r.Moves.Make(r.AccountID, r.SandboxID, key)
 	if err != nil {

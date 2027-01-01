@@ -1099,7 +1099,10 @@ Turn on in this order, converging each before the next:
 1. The release with its migrations on the control plane (agentd, schedd) and
    on every compute node.
 2. `vmmd_sandbox_live_move: true` in
-   `group_vars/compute_nodes/vmmd_sandbox_density.yml`. It starts nothing.
+   `group_vars/compute_nodes/vmmd_sandbox_density.yml`. It starts no move, but
+   turns on `FAAS_SANDBOX_DIFF_SNAPSHOTS`, which changes how pauses are taken.
+   Sessions that were running before keep full snapshots: each round stops them
+   for their whole memory. Wait for them to end or pause before step 4.
 3. `faas_sandbox_resumable_calls: true` for the compute nodes. New calls into
    sessions then continue after a move. Sessions whose guest-init is older keep
    plain calls.
