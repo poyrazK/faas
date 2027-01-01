@@ -4735,6 +4735,41 @@ func (q *Queries) AgentMissionTeamDeclares(ctx context.Context, db DBTX, arg Age
 	return declares, err
 }
 
+const agentMissionTeamDelivery = `-- name: AgentMissionTeamDelivery :one
+SELECT coalesce((SELECT v.definition->'deliver' FROM agent_team_versions v WHERE v.app_id = g.app_id AND v.name = g.name AND v.version = g.version), '[]')::jsonb AS deliver,
+ coalesce((SELECT c.run_id::text FROM agent_mission_tasks t JOIN agent_mission_task_claims c
+   ON c.mission_id = t.mission_id AND c.number = t.number AND c.claim_number = t.claim_number AND c.outcome = 'done'
+   WHERE t.mission_id = g.mission_id AND t.number = g.result_task AND t.state = 'done'), '')::text AS run_id,
+ (g.github_repository IS NOT NULL)::boolean AS pull_request, (m.state = 'finished')::boolean AS finished,
+ -- The run still has the result that a person took off the task.
+ coalesce((SELECT x.redacted_at IS NOT NULL FROM agent_mission_task_messages x WHERE x.mission_id = g.mission_id AND x.number = g.result_task
+   AND x.state = 'done' ORDER BY x.seq DESC LIMIT 1), false)::boolean AS redacted
+ FROM agent_mission_teams g JOIN agent_missions m ON m.id = g.mission_id WHERE g.mission_id = $1
+`
+
+type AgentMissionTeamDeliveryRow struct {
+	Deliver     []byte
+	RunID       string
+	PullRequest bool
+	Finished    bool
+	Redacted    bool
+}
+
+// What a team delivers, and the run that did its result task: the empty string
+// when a person or an outside agent did it.
+func (q *Queries) AgentMissionTeamDelivery(ctx context.Context, db DBTX, missionID pgtype.UUID) (AgentMissionTeamDeliveryRow, error) {
+	row := db.QueryRow(ctx, agentMissionTeamDelivery, missionID)
+	var i AgentMissionTeamDeliveryRow
+	err := row.Scan(
+		&i.Deliver,
+		&i.RunID,
+		&i.PullRequest,
+		&i.Finished,
+		&i.Redacted,
+	)
+	return i, err
+}
+
 const agentMissionTeamFinished = `-- name: AgentMissionTeamFinished :one
 SELECT (EXISTS (SELECT 1 FROM agent_mission_teams m JOIN agent_mission_tasks r ON r.mission_id = m.mission_id AND r.number = m.result_task
    WHERE m.mission_id = $1 AND r.state = 'done')
@@ -6073,6 +6108,39 @@ func (q *Queries) AgentStatsTools(ctx context.Context, db DBTX, arg AgentStatsTo
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentTeamRunFiles = `-- name: AgentTeamRunFiles :many
+WITH RECURSIVE chain AS (
+ SELECT $1::text::uuid AS run_id, 0 AS depth
+ UNION ALL
+ SELECT k.from_run_id, chain.depth + 1 FROM chain JOIN agent_run_continuations k ON k.run_id = chain.run_id
+  JOIN agent_mission_task_claims c ON c.run_id = k.run_id
+  JOIN agent_mission_task_claims f ON f.run_id = k.from_run_id AND f.mission_id = c.mission_id AND f.number = c.number
+)
+SELECT o.files FROM chain JOIN agent_run_outputs o ON o.run_id = chain.run_id ORDER BY chain.depth
+`
+
+// The files of a team's run, then of the runs of the same task whose kept
+// workspace it went on in, newest first. A run lists no file it left as it was.
+func (q *Queries) AgentTeamRunFiles(ctx context.Context, db DBTX, runID string) ([][]byte, error) {
+	rows, err := db.Query(ctx, agentTeamRunFiles, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var files []byte
+		if err := rows.Scan(&files); err != nil {
+			return nil, err
+		}
+		items = append(items, files)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -8094,7 +8162,9 @@ UPDATE agent_deliveries SET state='sending', lease_token=$1::text,
   coalesce((SELECT o.files FROM agent_run_outputs o WHERE o.run_id=agent_deliveries.run_id), '[]')::jsonb AS files,
   coalesce((SELECT ag.name FROM agent_runs r JOIN agents ag ON ag.id=r.agent_id WHERE r.id=agent_deliveries.run_id), '')::text AS agent_name,
   coalesce((SELECT r.checkout_commit FROM agent_runs r WHERE r.id=agent_deliveries.run_id
-    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha
+    AND lower(r.checkout_repository)=lower(agent_deliveries.repository)), '')::text AS commit_sha,
+  coalesce((SELECT t.name FROM agent_mission_task_claims c JOIN agent_mission_teams t ON t.mission_id=c.mission_id
+    WHERE c.run_id=agent_deliveries.run_id), '')::text AS team_name
 `
 
 type ClaimAgentDeliveriesParams struct {
@@ -8121,6 +8191,7 @@ type ClaimAgentDeliveriesRow struct {
 	Files          []byte
 	AgentName      string
 	CommitSha      string
+	TeamName       string
 }
 
 // Due deliveries, never two sends for one destination object at once. Rows
@@ -8152,6 +8223,7 @@ func (q *Queries) ClaimAgentDeliveries(ctx context.Context, db DBTX, arg ClaimAg
 			&i.Files,
 			&i.AgentName,
 			&i.CommitSha,
+			&i.TeamName,
 		); err != nil {
 			return nil, err
 		}
@@ -18785,8 +18857,11 @@ SELECT r.id::text AS id, r.account_id::text AS account_id, a.plan, r.agent_id::t
   -- A conversation's turns take no checkpoints: deleting it deletes all it kept.
   (v.checkpoints AND conv.conversation_id IS NULL)::boolean AS checkpoints,
   -- A team delivers its own result (ADR-20261229103500 §7).
-  v.setup, v.result_schema, (CASE WHEN EXISTS (SELECT 1 FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
-    WHERE tc.run_id=r.id) THEN '[]'::jsonb ELSE v.deliveries END)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+  -- The run of its result task prepares what those deliveries carry.
+  v.setup, v.result_schema, coalesce((SELECT CASE WHEN tc.number=t.result_task THEN coalesce(tv.definition->'deliver', '[]') ELSE '[]' END
+    FROM agent_mission_task_claims tc JOIN agent_mission_teams t ON t.mission_id=tc.mission_id
+    LEFT JOIN agent_team_versions tv ON tv.app_id=t.app_id AND tv.name=t.name AND tv.version=t.version
+    WHERE tc.run_id=r.id), v.deliveries)::jsonb AS deliveries, r.requested_ai_budget_millicents, (r.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
   EXISTS (SELECT 1 FROM agent_run_issues l WHERE l.run_id=r.id AND l.kind='fix')::boolean AS fixes_issue,
   coalesce((SELECT d.rootfs_key FROM agent_images i JOIN deployments d ON d.id=i.deployment_id
     WHERE i.account_id=r.account_id AND v.harness_image='build:sha256:'||i.digest AND d.status='live' AND d.deleted_at IS NULL

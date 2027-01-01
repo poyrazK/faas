@@ -248,7 +248,7 @@ func (a *AgentConfig) validate(plan api.Plan) error {
 			return errors.New("setup cannot be used with harness.build yet; run the command in the Dockerfile, or remove one of them")
 		}
 	}
-	if err := a.validateDeliver(); err != nil {
+	if err := validateDeliver(a.Deliver); err != nil {
 		return err
 	}
 	if _, err := a.ResultSchemaJSON(); err != nil {
@@ -422,15 +422,15 @@ func (a *AgentConfig) ResultSchemaJSON() (json.RawMessage, error) {
 	return raw, nil
 }
 
-func (a *AgentConfig) validateDeliver() error {
+func validateDeliver(deliver []AgentDeliveryConfig) error {
 	seen := map[string]bool{}
-	for i, d := range a.Deliver {
+	for i, d := range deliver {
 		bucket := d.Type == api.AgentDeliveryBucket
 		switch {
 		case !api.ValidAgentDeliveryType(d.Type):
 			return fmt.Errorf("deliver[%d].type must be one of %s", i, strings.Join(api.AgentDeliveryTypes, ", "))
 		case seen[d.Type]:
-			return fmt.Errorf("deliver[%d]: an agent declares each delivery type once", i)
+			return fmt.Errorf("deliver[%d]: declare each delivery type once", i)
 		case bucket && d.Bucket == "":
 			return fmt.Errorf("deliver[%d].bucket must name one of the app's buckets", i)
 		case bucket && d.Field != "" || !bucket && (d.Bucket != "" || d.Prefix != ""):
