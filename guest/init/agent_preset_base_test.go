@@ -56,7 +56,7 @@ const baseLibraries = agentPresetBaseDir + "/lib\n" + agentPresetBaseDir + "/usr
 func TestLinkAgentPresetInAGlibcImage(t *testing.T) {
 	root := presetImage(t, map[string]string{"bin/sh": "", "usr/lib/libstdc++.so.6": "glibc"})
 	for range 2 { // a second call finds its own links
-		if err := linkAgentPreset(root, []string{"claude"}, allLoad); err != nil {
+		if err := linkAgentPreset(root, "claude-code", allLoad); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,7 +80,7 @@ func TestLinkAgentPresetInAGlibcImage(t *testing.T) {
 
 func TestLinkAgentPresetKeepsAnImagesOwnCodexConfig(t *testing.T) {
 	root := presetImage(t, map[string]string{"bin/sh": "", codexConfig: "own"})
-	if err := linkAgentPreset(root, []string{"codex"}, allLoad); err != nil {
+	if err := linkAgentPreset(root, "codex", allLoad); err != nil {
 		t.Fatal(err)
 	}
 	if got := readPresetFile(t, root, codexConfig); got != "own" {
@@ -99,7 +99,7 @@ func TestLinkAgentPresetKeepsAnImagesOwnMusl(t *testing.T) {
 				files[muslPath] = tc.own
 			}
 			root := presetImage(t, files)
-			if err := linkAgentPreset(root, []string{"claude"}, allLoad); err != nil {
+			if err := linkAgentPreset(root, "claude-code", allLoad); err != nil {
 				t.Fatal(err)
 			}
 			if got := readPresetFile(t, root, muslLoader); got != "own" {
@@ -119,11 +119,11 @@ func TestLinkAgentPresetLendsLibrariesToAnOwnMusl(t *testing.T) {
 	root := presetImage(t, map[string]string{"bin/sh": "", muslLoader: "own"})
 	needsLent := func(args ...string) error {
 		if args[0] == "--list" && !strings.HasPrefix(readPresetFile(t, root, muslPath), agentPresetLibDir+"\n") {
-			return errors.New("symbol not found")
+			return errMuslLoad
 		}
 		return nil
 	}
-	if err := linkAgentPreset(root, []string{"opencode", "run"}, needsLent); err != nil {
+	if err := linkAgentPreset(root, "opencode", needsLent); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := readPresetFile(t, root, muslPath), agentPresetLibDir+"\n"+muslDefaultPath+baseLibraries; got != want {
@@ -137,49 +137,65 @@ func TestLinkAgentPresetLendsLibrariesToAnOwnMusl(t *testing.T) {
 	for name, load := range map[string]func(...string) error{
 		"a symbol is missing": func(args ...string) error {
 			if strings.Contains(args[len(args)-1], "opencode") {
-				return errors.New("symbol not found")
+				return errMuslLoad
 			}
 			return nil
 		},
 		"the lent libraries crash": func(args ...string) error {
 			if args[0] != "--list" {
-				return errors.New("segmentation fault")
+				return errMuslLoad
 			}
 			return needsLent(args...)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root = presetImage(t, files)
-			if err := linkAgentPreset(root, []string{"sh", "-c", "exec", "opencode"}, load); !errors.Is(err, errAgentImageUnsupported) {
+			if err := linkAgentPreset(root, "opencode", load); !errors.Is(err, errAgentImageUnsupported) {
 				t.Errorf("an image that cannot load the run's preset: %v", err)
 			}
 		})
 	}
+	// A load that did not finish says nothing about the image.
+	for _, failing := range []int{1, 2, 3} {
+		calls, slow := 0, errors.New("signal: killed")
+		err := linkAgentPreset(presetImage(t, files), "opencode", func(...string) error {
+			calls++
+			switch calls {
+			case failing:
+				return slow
+			case 1:
+				return errMuslLoad
+			}
+			return nil
+		})
+		if !errors.Is(err, slow) || errors.Is(err, errAgentImageUnsupported) {
+			t.Errorf("load %d did not finish: %v", failing, err)
+		}
+	}
 	other := presetImage(t, files)
-	if err := linkAgentPreset(other, []string{"codex", "exec"}, func(args ...string) error {
+	if err := linkAgentPreset(other, "codex", func(args ...string) error {
 		if strings.Contains(args[len(args)-1], "codex") {
 			return nil
 		}
-		return errors.New("symbol not found")
+		return errMuslLoad
 	}); err != nil || strings.Contains(readPresetFile(t, other, muslPath), agentPresetLibDir) {
 		t.Errorf("a preset the run does not use changed the image: %v", err)
 	}
 }
 
 func TestAgentPresetImageRefusals(t *testing.T) {
-	if err := linkAgentPreset(presetImage(t, nil), nil, allLoad); !errors.Is(err, errAgentImageUnsupported) {
+	if err := linkAgentPreset(presetImage(t, nil), "codex", allLoad); !errors.Is(err, errAgentImageUnsupported) {
 		t.Errorf("an image without /bin/sh: %v", err)
 	}
 	env := []string{"PATH=/usr/bin:/bin"}
 	bare, withBash := presetImage(t, map[string]string{"bin/sh": ""}), presetImage(t, map[string]string{"bin/sh": "", "usr/bin/bash": ""})
-	claude := []string{"sh", "-c", "exec", "sh", "claude", "-p", "x"}
-	if err := checkAgentPresetShell(bare, claude, env); !errors.Is(err, errAgentImageUnsupported) {
+	if err := checkAgentPresetShell(bare, "claude-code", env); !errors.Is(err, errAgentImageUnsupported) {
 		t.Errorf("claude without bash: %v", err)
 	}
-	if err := checkAgentPresetShell(withBash, claude, env); err != nil {
+	if err := checkAgentPresetShell(withBash, "claude-code", env); err != nil {
 		t.Errorf("claude with bash: %v", err)
 	}
-	if err := checkAgentPresetShell(bare, []string{"codex", "exec"}, env); err != nil {
+	if err := checkAgentPresetShell(bare, "codex", env); err != nil {
 		t.Errorf("codex needs no bash: %v", err)
 	}
 }

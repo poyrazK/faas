@@ -122,8 +122,8 @@ func prepare(claim agentstore.Claim) (Machine, agentrunproto.Request, error) {
 		TimeoutSec: claim.TimeoutSec, MaxLogBytes: api.AgentRunLogMaxBytes, MaxResultBytes: api.AgentResultMaxBytes[idx],
 		MaxOutputFiles: api.AgentRunOutputFilesMax, MaxOutputBytes: api.AgentRunOutputFilesMaxBytes,
 	}
-	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset {
-		req.PresetBase = true
+	if _, built := agentimage.Digest(claim.Harness.Image); built && isPreset && claim.Override.TestCommand == "" {
+		req.PresetBase = preset.Name // a test command starts no harness
 	}
 	if len(claim.ResultSchema) > 0 {
 		req.Files = append(req.Files, agentrunproto.File{Path: api.AgentResultSchemaFile, Content: claim.ResultSchema})

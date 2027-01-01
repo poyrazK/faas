@@ -53,6 +53,9 @@ var agentPresetPrograms = map[string]agentPresetProgram{
 	"codex":    {path: agentPresetModules + "/@openai/codex-linux-x64/vendor/*/bin/codex"},
 }
 
+// agentPresetCommands are the commands of the presets, by preset name.
+var agentPresetCommands = map[string]string{"claude-code": "claude", "opencode": "opencode", "codex": "codex"}
+
 // agentPresetTools: Claude Code is told to use the system's ripgrep.
 var agentPresetTools = map[string]agentPresetProgram{"rg": {path: "usr/bin/rg", unset: "LD_PRELOAD LD_LIBRARY_PATH"}}
 
@@ -63,13 +66,21 @@ var agentPresetLibraries = []string{"libstdc++.so.6", "libgcc_s.so.1", "libpcre2
 // shown to the customer.
 var errAgentImageUnsupported = errors.New("the agent's image cannot run this preset")
 
+// errMuslLoad is a musl loader that ran and failed. Any other error of a load
+// says nothing about the image: the host may be slow, or out of memory.
+var errMuslLoad = errors.New("the musl loader failed")
+
 // linkAgentPreset puts the preset programs of the base mounted at
-// root+agentPresetBaseDir into the image at root, for a run of command. root
+// root+agentPresetBaseDir into the image at root, for a run of preset. root
 // is "/" in a guest. load runs the image's musl loader.
-func linkAgentPreset(root string, command []string, load func(args ...string) error) error {
+func linkAgentPreset(root, preset string, load func(args ...string) error) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	if _, err := os.Stat(at("/bin/sh")); err != nil {
 		return fmt.Errorf("%w: it has no /bin/sh", errAgentImageUnsupported)
+	}
+	command, ok := agentPresetCommands[preset]
+	if !ok {
+		return fmt.Errorf("unknown preset %q", preset)
 	}
 	found := map[string]string{} // by command name
 	for dir, programs := range map[string]map[string]agentPresetProgram{agentPresetBinDir: agentPresetPrograms, agentPresetToolsDir: agentPresetTools} {
@@ -90,7 +101,7 @@ func linkAgentPreset(root string, command []string, load func(args ...string) er
 	if err := configureCodex(root); err != nil {
 		return err
 	}
-	return linkMusl(root, command, found, load)
+	return linkMusl(root, found[command], found["rg"], load)
 }
 
 // configureCodex keeps Codex from running commands in a login shell, whose
@@ -131,8 +142,9 @@ func writeAgentPresetCommand(name, target string, program agentPresetProgram) er
 //
 // An image with a loader keeps it, and its own programs find their libraries
 // first. Those can be too old for the presets, or glibc ones, so the presets'
-// few libraries go before them when a preset does not load otherwise.
-func linkMusl(root string, command []string, programs map[string]string, load func(args ...string) error) error {
+// few libraries go before them when harness does not load otherwise. rg is the
+// base's, a small program that uses them.
+func linkMusl(root, harness, rg string, load func(args ...string) error) error {
 	at := func(p string) string { return filepath.Join(root, p) }
 	libraries := agentPresetBaseDir + "/lib\n" + agentPresetBaseDir + "/usr/lib\n"
 	linked, _ := os.Readlink(at(muslLoader))
@@ -161,22 +173,8 @@ func linkMusl(root string, command []string, programs map[string]string, load fu
 	if err := writeMuslPath(root, libraries); err != nil {
 		return err
 	}
-	var used []string
-	for _, arg := range command { // the command may start it through sh
-		if _, ok := agentPresetPrograms[arg]; ok {
-			used = append(used, arg)
-		}
-	}
-	list := func() error {
-		for _, name := range used {
-			if err := load("--list", programs[name]); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-		}
-		return nil
-	}
-	if list() == nil {
-		return nil
+	if err := load("--list", harness); !errors.Is(err, errMuslLoad) {
+		return err
 	}
 	if err := os.MkdirAll(at(agentPresetLibDir), 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", agentPresetLibDir, err)
@@ -189,16 +187,16 @@ func linkMusl(root string, command []string, programs map[string]string, load fu
 	if err := writeMuslPath(root, agentPresetLibDir+"\n"+libraries); err != nil {
 		return err
 	}
-	err = list()
+	err = load("--list", harness)
 	if err == nil {
 		// A loader too old for the base's libraries lists them without a
 		// fault, and every program that uses them then crashes.
-		err = load(programs["rg"], "--version")
+		err = load(rg, "--version")
 	}
-	if err != nil {
+	if errors.Is(err, errMuslLoad) {
 		return fmt.Errorf("%w: its musl C library is too old or incomplete; use a newer Alpine image (%w)", errAgentImageUnsupported, err)
 	}
-	return nil
+	return err
 }
 
 func writeMuslPath(root, libraries string) error {
@@ -231,12 +229,8 @@ func agentPresetPath(env []string) []string {
 
 // checkAgentPresetShell refuses Claude Code in an image without the shells it
 // runs commands with: it would start, and then fail every command.
-func checkAgentPresetShell(root string, command, env []string) error {
-	uses := false
-	for _, arg := range command {
-		uses = uses || arg == "claude" // the command may start it through sh
-	}
-	if !uses {
+func checkAgentPresetShell(root, preset string, env []string) error {
+	if preset != "claude-code" {
 		return nil
 	}
 	for _, entry := range env {

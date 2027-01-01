@@ -85,8 +85,8 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 				return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureContext}, nil
 			}
 		}
-		if req.PresetBase {
-			if err := mountAgentPresetBase(req.Command); err != nil {
+		if req.PresetBase != "" {
+			if err := mountAgentPresetBase(req.PresetBase); err != nil {
 				return agentPresetFailure(log, err), nil
 			}
 		}
@@ -123,9 +123,9 @@ func runAgentRequest(log *slog.Logger) agentrunproto.Handler {
 			return agentrunproto.Result{Status: agentrunproto.StatusFailed, ExitCode: 126, FailureCode: agentrunproto.FailureInfra}, nil
 		}
 		env := agentRunDeadline(agentRunEnv(home, imageEnv, req.Env), req.Env, time.Now())
-		if req.PresetBase {
+		if req.PresetBase != "" {
 			env = agentPresetPath(env)
-			if err := checkAgentPresetShell("/", req.Command, env); err != nil {
+			if err := checkAgentPresetShell("/", req.PresetBase, env); err != nil {
 				return agentPresetFailure(log, err), nil
 			}
 		}

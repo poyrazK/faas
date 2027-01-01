@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,7 +19,7 @@ const muslLoadTimeout = 10 * time.Second
 // mountAgentPresetBase mounts the shared base beside the agent's own image,
 // read-only, and links the presets into the image. The boot detached the
 // base when it made the image the root; its device is still attached.
-func mountAgentPresetBase(command []string) error {
+func mountAgentPresetBase(preset string) error {
 	if err := os.MkdirAll(agentPresetBaseDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", agentPresetBaseDir, err)
 	}
@@ -26,7 +27,7 @@ func mountAgentPresetBase(command []string) error {
 	if err := syscall.Mount(baseDevice(), agentPresetBaseDir, "ext4", flags, "noload"); err != nil {
 		return fmt.Errorf("mount the base %s: %w", baseDevice(), err)
 	}
-	return linkAgentPreset("/", command, runMuslLoader)
+	return linkAgentPreset("/", preset, runMuslLoader)
 }
 
 // runMuslLoader runs the image's musl loader. With --list it loads a program
@@ -35,9 +36,10 @@ func runMuslLoader(args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), muslLoadTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, muslLoader, args...) //nolint:gosec // programs of the base.
-	cmd.Env = []string{}                                 // the harness starts without the image's LD_ variables
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out[:min(len(out), 512)]))
+	cmd.Env = []string{}
+	out, err := cmd.CombinedOutput()
+	if exit := (*exec.ExitError)(nil); ctx.Err() == nil && errors.As(err, &exit) {
+		return fmt.Errorf("%w: %w: %s", errMuslLoad, err, bytes.TrimSpace(out[:min(len(out), 512)]))
 	}
-	return nil
+	return err
 }

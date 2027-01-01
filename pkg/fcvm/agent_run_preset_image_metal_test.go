@@ -97,14 +97,16 @@ ANTHROPIC_API_KEY=x opencode run -m anthropic/claude-sonnet-5-5 hi`,
 					t.Fatalf("wake: %v", err)
 				}
 				t.Cleanup(func() { _ = m.Destroy(context.Background(), id) })
-				// $0 is the harness's name: guest-init looks for it to check
-				// the image's shells.
 				script := where.python + ` /input/model.py & sleep 2
 command -v ` + name + `; ` + command + ` </dev/null; code=$?; kill %1; exit $code`
-				result, _, err := m.RunAgent(ctx, id, agentrunproto.Request{Version: agentrunproto.Version, RunID: "run-preset", Command: []string{"sh", "-c", script, name},
+				preset := ""
+				if where.image != "" {
+					preset = strings.Replace(name, "claude", "claude-code", 1)
+				}
+				result, _, err := m.RunAgent(ctx, id, agentrunproto.Request{Version: agentrunproto.Version, RunID: "run-preset", Command: []string{"sh", "-c", script},
 					Env:        map[string]string{"DISABLE_AUTOUPDATER": "1", "USE_BUILTIN_RIPGREP": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 					Files:      []agentrunproto.File{{Path: "model.py", Content: []byte(presetImageModel)}},
-					PresetBase: where.image != "", TimeoutSec: 90, MaxLogBytes: 1 << 20, MaxResultBytes: 64 << 10, MaxOutputFiles: 8, MaxOutputBytes: 1 << 20}, nil, nil)
+					PresetBase: preset, TimeoutSec: 90, MaxLogBytes: 1 << 20, MaxResultBytes: 64 << 10, MaxOutputFiles: 8, MaxOutputBytes: 1 << 20}, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

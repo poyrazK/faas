@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"slices"
 	"testing"
 )
 
@@ -114,5 +115,12 @@ func TestBudgetAndSchemaStopsAreNotGregalesFault(t *testing.T) {
 		if AgentRunPlatformFault(code, true) || AgentRunPlatformFault(code, false) {
 			t.Errorf("%s counts as Gregale's fault", code)
 		}
+	}
+}
+
+// adr: 20261227160000 §3 — no prompt changes what an image holds.
+func TestPromptOutcomesLeaveOutAnUnsupportedImage(t *testing.T) {
+	if !slices.Contains(AgentRunJudgingOutcomes(), "agent_image_unsupported") || slices.Contains(AgentRunPromptOutcomes(), "agent_image_unsupported") {
+		t.Error("agent_image_unsupported must judge the agent, and take no prompt fix")
 	}
 }

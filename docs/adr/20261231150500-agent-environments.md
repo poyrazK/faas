@@ -78,8 +78,8 @@ An image of the agent's own is a full root filesystem and replaces the shared
 base as the root. **The base stays attached as drive0**, and it holds the
 presets. So nothing is added to the customer's image:
 
-1. When agentd says that the command is a preset's (`preset_base` in the run
-   request), guest-init mounts drive0 again, read-only, at `/run/gregale/base`.
+1. When agentd names the run's preset (`preset_base` in the run request),
+   guest-init mounts drive0 again, read-only, at `/run/gregale/base`.
    The boot of other images does not change.
 2. The presets are musl programs, and the image may use glibc. guest-init puts
    the musl loader at its fixed path, `/lib/ld-musl-x86_64.so.1`, when the image
