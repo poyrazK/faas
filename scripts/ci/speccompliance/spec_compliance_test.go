@@ -879,6 +879,12 @@ var routeExclude = map[string]bool{
 	"POST /v1/runtime/web-agent/test-runs/{run}/results":                  true, // ADR-20261223163000 slice 12, internal capability web-agents
 	"GET /v1/apps/{slug}/agent-teams":                                     true, // ADR-20261229103500, dark behind agent_teams
 	"POST /v1/apps/{slug}/agent-teams/{name}/missions":                    true, // ADR-20261229103500, dark behind agent_teams
+	"GET /v1/build-cache":                                                 true, // ADR-20270101141700, internal capability build-cache
+	"DELETE /v1/build-cache":                                              true, // ADR-20270101141700, internal capability build-cache
+	"GET /v1/build-cache/turbo/v8/artifacts/status":                       true, // ADR-20270101141700, internal capability build-cache
+	"POST /v1/build-cache/turbo/v8/artifacts/events":                      true, // ADR-20270101141700, internal capability build-cache
+	"GET /v1/build-cache/turbo/v8/artifacts/{hash}":                       true, // ADR-20270101141700, internal capability build-cache
+	"PUT /v1/build-cache/turbo/v8/artifacts/{hash}":                       true, // ADR-20270101141700, internal capability build-cache
 	"PUT /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/publisher":                                            true, // ADR-20261224104108, internal capability service-marketplace
 	"GET /v1/market/listings":                                             true, // ADR-20261224104108, internal capability service-marketplace

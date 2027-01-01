@@ -26724,3 +26724,54 @@ const (
 	// long. One question may take 3 minutes.
 	WebAgentTestRunTimeout = 10 * time.Minute
 )
+
+// BuildCacheGBPerPlan is how much an account's shared build cache holds
+// (ADR-20270101141700). Past it the least recently used entries go, so a full
+// cache never fails a build. Free has none.
+var BuildCacheGBPerPlan = map[Plan]int{
+	PlanFree:  0,
+	PlanHobby: 5,
+	PlanPro:   25,
+	PlanScale: 100,
+}
+
+// BuildCacheMaxBytes is the plan's build cache size in bytes; an unknown plan
+// has none.
+func BuildCacheMaxBytes(p Plan) int64 { return int64(BuildCacheGBPerPlan[p]) << 30 }
+
+// The shared build cache (ADR-20270101141700).
+const (
+	// BuildCacheEntryMaxBytes is the largest request body Cloudflare passes.
+	BuildCacheEntryMaxBytes = 100_000_000
+	// BuildCacheIdle is how long an entry nobody reads is kept.
+	BuildCacheIdle = 14 * 24 * time.Hour
+	// BuildCacheRequestsPerMinute is an account's budget of cache requests.
+	// It is apart from APIRequestsPerMinute, because one build of a large
+	// repository asks for hundreds of entries at once and must not use up the
+	// budget its deploy needs.
+	BuildCacheRequestsPerMinute = 12_000
+	// BuildCacheTransfersPerAccount and BuildCacheTransfersActive bound the
+	// uploads and downloads one control-plane process carries at once. A
+	// request waits BuildCacheTransferWait for its turn.
+	BuildCacheTransfersPerAccount = 32
+	BuildCacheTransfersActive     = 128
+	BuildCacheTransferWait        = 20 * time.Second
+	// BuildCacheTransferTimeout ends one upload or download. It is well
+	// below BuildCacheUploadExpiry, after which an upload counts as lost.
+	BuildCacheTransferTimeout = 10 * time.Minute
+	BuildCacheUploadExpiry    = time.Hour
+	// BuildCacheDeleteGrace keeps a removed entry's file for the downloads
+	// that are reading it.
+	BuildCacheDeleteGrace = 15 * time.Minute
+	// BuildCacheTouchInterval is how stale an entry's last use may be.
+	BuildCacheTouchInterval = time.Hour
+	BuildCacheSweepInterval = time.Minute
+	BuildCacheTrimInterval  = 15 * time.Minute
+	BuildCacheSweepBatch    = 500
+	BuildCacheStatsInterval = 5 * time.Second
+	BuildCacheStatsDays     = 30
+	BuildCacheStatsKept     = 90 // days
+	BuildCacheTagMaxBytes   = 600
+	// BuildCacheTaskMax caps how long an uploader may say a task ran.
+	BuildCacheTaskMax = 24 * time.Hour
+)

@@ -32446,6 +32446,46 @@
     "kind": "operational"
   },
   {
+    "table": "build_cache_entries",
+    "columns": [
+      "account_id",
+      "cache_key",
+      "created_at",
+      "deleted_at",
+      "id",
+      "last_used_at",
+      "size_bytes",
+      "state",
+      "tag",
+      "task_duration_ms",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "build_cache_accounts",
+    "columns": [
+      "account_id",
+      "live_bytes",
+      "live_entries"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "build_cache_daily",
+    "columns": [
+      "account_id",
+      "day",
+      "downloaded_bytes",
+      "hits",
+      "misses",
+      "saved_ms",
+      "uploaded_bytes",
+      "uploads"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "market_publishers",
     "columns": [
       "account_id",

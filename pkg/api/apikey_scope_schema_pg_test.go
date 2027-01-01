@@ -100,6 +100,14 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// v11 (ADR-20270101141700) adds build_cache:read and build_cache:write.
+	constraintFailure(insert(ScopeBuildCacheWrite))
+	upV11, downV11 := read("20270101141700200_api_key_build_cache_scopes.sql")
+	for range 2 {
+		if _, err := pool.Exec(ctx, upV11); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for scope := range validScopes {
 		if err := insert(scope); err != nil {
 			t.Errorf("API accepts %s but migrated DB rejects it: %v", scope, err)
@@ -109,6 +117,16 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO api_keys(scopes) VALUES('{}')`); err == nil {
 		t.Fatal("empty scope set accepted")
 	}
+	if _, err := pool.Exec(ctx, downV11); err == nil {
+		t.Fatal("rollback allowed active build_cache keys")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE scopes && ARRAY['build_cache:read', 'build_cache:write']`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, downV11); err != nil {
+		t.Fatal(err)
+	}
+	constraintFailure(insert(ScopeBuildCacheWrite))
 	if _, err := pool.Exec(ctx, downV10); err == nil {
 		t.Fatal("rollback allowed active market:call keys")
 	}

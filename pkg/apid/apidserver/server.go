@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/onebox-faas/faas/pkg/apid/buildcache"
 	"github.com/onebox-faas/faas/pkg/apid/issuebrowser"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 
@@ -411,6 +412,10 @@ type server struct {
 	// market serves the service marketplace (ADR-20261224104108); nil
 	// without a database.
 	market *market.Handler
+	// buildCache serves the shared build cache (ADR-20270101141700); nil
+	// without a database. buildCacheRequests is its own request budget.
+	buildCache         *buildcache.Handler
+	buildCacheRequests *apiRequestBudget
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -1934,6 +1939,7 @@ func newServerWithDeps(
 		loginFailures:          newLoginFailureLimiter(),
 		resetMail:              newBackgroundWork(api.PasswordResetMailInFlightMax),
 		apiRequests:            newAPIRequestBudget(),
+		buildCacheRequests:     newAPIRequestBudget(),
 		inboundWebhookAccepts:  newAPIRequestBudget(),
 		domainCreateLimiter:    domainCreateLimiter,
 		audit:                  aud,
@@ -4927,6 +4933,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionEvents)))))
 	// ADR-20261218143724 §3.1: agents in other accounts.
 	// ADR-20261224104108: the service marketplace, internal.
+	// ADR-20270101141700: the shared build cache and Turborepo's protocol.
+	mux.HandleFunc("GET /v1/build-cache", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheReadSurface...)(s.buildCacheRoute((*buildcache.Handler).Usage)))))
+	mux.HandleFunc("DELETE /v1/build-cache", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheWriteSurface...)(s.buildCacheRoute((*buildcache.Handler).Clear)))))
+	mux.HandleFunc("GET /v1/build-cache/turbo/v8/artifacts/status", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheReadSurface...)(s.buildCacheRoute((*buildcache.Handler).Status)))))
+	mux.HandleFunc("POST /v1/build-cache/turbo/v8/artifacts/events", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheReadSurface...)(s.buildCacheRoute((*buildcache.Handler).Events)))))
+	mux.HandleFunc("GET /v1/build-cache/turbo/v8/artifacts/{hash}", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheReadSurface...)(s.buildCacheRoute((*buildcache.Handler).Get)))))
+	mux.HandleFunc("PUT /v1/build-cache/turbo/v8/artifacts/{hash}", s.authBuildCache(s.requireMFA(s.requireScope(api.ScopesBuildCacheWriteSurface...)(s.buildCacheRoute((*buildcache.Handler).Put)))))
 	mux.HandleFunc("PUT /v1/market/publisher", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.marketRoute((*market.Handler).SetPublisher)))))
 	mux.HandleFunc("GET /v1/market/publisher", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).GetPublisher)))))
 	mux.HandleFunc("GET /v1/market/listings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.marketRoute((*market.Handler).ListListings)))))

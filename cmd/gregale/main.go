@@ -841,6 +841,9 @@ func run(args []string) (status int) {
 	case "channels":
 		// ADR-749: Slack, PagerDuty and email alert destinations.
 		return cmdChannels(args[1:])
+	case "build-cache":
+		// ADR-20270101141700: the shared build cache.
+		return cmdBuildCache(args[1:])
 	case "market":
 		// ADR-20261224104108: the service marketplace.
 		return cmdMarket(args[1:])

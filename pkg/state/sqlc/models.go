@@ -5995,6 +5995,37 @@ type Build struct {
 	Preemptions                  int32
 }
 
+type BuildCacheAccount struct {
+	AccountID   pgtype.UUID
+	LiveBytes   int64
+	LiveEntries int64
+}
+
+type BuildCacheDaily struct {
+	AccountID       pgtype.UUID
+	Day             pgtype.Date
+	Hits            int64
+	Misses          int64
+	Uploads         int64
+	DownloadedBytes int64
+	UploadedBytes   int64
+	SavedMs         int64
+}
+
+type BuildCacheEntry struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	Tool           string
+	CacheKey       string
+	State          string
+	SizeBytes      int64
+	TaskDurationMs int64
+	Tag            string
+	CreatedAt      pgtype.Timestamptz
+	LastUsedAt     pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+}
+
 type BuildExportPublication struct {
 	ID            pgtype.UUID
 	BuildID       pgtype.UUID

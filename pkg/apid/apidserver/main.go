@@ -923,6 +923,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-20261224104108: lost marketplace calls give their
 		// reservation back.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMarketSweep(ctx) })
+		// ADR-20270101141700: the shared build cache.
+		srv.runBuildCache(ctx)
 		// ADR-20261111140000: complimentary accounts return to Free at
 		// their end date.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runComplimentaryExpiry(ctx) })
@@ -2009,6 +2011,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
 	srv.agentAPI.LongRuns = strings.TrimSpace(deps.getenv("FAAS_AGENT_LONG_RUNS")) == "1"
 	srv.configureMarket(deps.pool)
+	srv.configureBuildCache(deps.pool)
 	srv.configureWebAgents(deps.pool)
 	srv.agentAPI.ConnectionsEnabled = strings.TrimSpace(deps.getenv("FAAS_OUTBOUND_AGENT_CONNECTIONS")) == "1"
 	srv.agentAPI.ToolRulesEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_TOOL_RULES")) == "1"

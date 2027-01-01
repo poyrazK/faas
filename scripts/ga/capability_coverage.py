@@ -427,6 +427,8 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Shared build cache (ADR-20270101141700).
+    (r"^/v1/build-cache(/|$)|^build-cache$|^build_cache(_|$)|^BuildCache|^pkg/(apid|state)/buildcache|^buildcache", "Shared build cache"),
     # Service marketplace (ADR-20261224104108).
     (r"^/v1/market/|^service-marketplace$|^market([-_]|$)|market-subscriptions", "Service marketplace"),
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.

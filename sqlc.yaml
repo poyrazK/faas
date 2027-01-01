@@ -345,6 +345,18 @@ sql:
         emit_methods_with_db_argument: true
         emit_empty_slices: true
 
+  # ADR-20270101141700 shared build cache; projection mirrors its migration-owned tables.
+  - engine: "postgresql"
+    queries: "pkg/state/buildcache/queries.sql"
+    schema: "pkg/state/buildcache/schema.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "pkg/state/buildcache/sqlc"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+
   # ADR-20261223163000 web agents' live settings; projection mirrors its migration-owned tables.
   - engine: "postgresql"
     queries: "pkg/state/webagents/queries.sql"

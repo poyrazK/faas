@@ -47704,7 +47704,7 @@ CREATE TABLE public.api_keys (
     org_role_chosen boolean DEFAULT false NOT NULL,
     CONSTRAINT api_keys_display_prefix_chk CHECK (((display_prefix IS NULL) OR (display_prefix ~ '^fp_[a-z]+_[0-9a-f]{8}$'::text))),
     CONSTRAINT api_keys_org_role_check CHECK (((org_role IS NULL) OR (org_role = ANY (ARRAY['owner'::text, 'admin'::text, 'developer'::text, 'viewer'::text, 'billing'::text])))),
-    CONSTRAINT api_keys_scopes_vocab_v10_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'market:call'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'sandboxes:read'::text, 'sandboxes:write'::text, 'sandboxes:identity'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
+    CONSTRAINT api_keys_scopes_vocab_v11_chk CHECK (((scopes <@ ARRAY['admin'::text, 'apps:read'::text, 'deploy:write'::text, 'secrets:read'::text, 'secrets:write'::text, 'secrets:request'::text, 'usage:read'::text, 'env:read'::text, 'env:write'::text, 'registry_credentials:read'::text, 'registry_credentials:write'::text, 'upstreams:write'::text, 'metrics:write'::text, 'delayed_tasks:read'::text, 'delayed_tasks:write'::text, 'events:publish'::text, 'queues:send'::text, 'queues:consume'::text, 'storage:manage'::text, 'storage:read'::text, 'storage:write'::text, 'postgres:manage'::text, 'postgres:read'::text, 'data:read'::text, 'apps:invoke'::text, 'market:call'::text, 'github:manage'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'protected_environments:direct'::text, 'runs:read'::text, 'runs:write'::text, 'sandboxes:read'::text, 'sandboxes:write'::text, 'sandboxes:identity'::text, 'build_cache:read'::text, 'build_cache:write'::text, 'agent'::text]) AND (cardinality(scopes) > 0))),
     CONSTRAINT api_keys_status_check CHECK ((status = ANY (ARRAY['active'::text, 'grace'::text, 'revoked'::text])))
 );
 
@@ -51023,6 +51023,61 @@ CREATE TABLE public.binding_verification_runs (
     CONSTRAINT binding_verification_runs_scope_check CHECK ((scope <> ''::text)),
     CONSTRAINT binding_verification_runs_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
     CONSTRAINT binding_verification_runs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'passed'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: build_cache_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.build_cache_accounts (
+    account_id uuid NOT NULL,
+    live_bytes bigint DEFAULT 0 NOT NULL,
+    live_entries bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT build_cache_accounts_live_bytes_check CHECK ((live_bytes >= 0)),
+    CONSTRAINT build_cache_accounts_live_entries_check CHECK ((live_entries >= 0))
+);
+
+
+--
+-- Name: build_cache_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.build_cache_daily (
+    account_id uuid NOT NULL,
+    day date NOT NULL,
+    hits bigint DEFAULT 0 NOT NULL,
+    misses bigint DEFAULT 0 NOT NULL,
+    uploads bigint DEFAULT 0 NOT NULL,
+    downloaded_bytes bigint DEFAULT 0 NOT NULL,
+    uploaded_bytes bigint DEFAULT 0 NOT NULL,
+    saved_ms bigint DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: build_cache_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.build_cache_entries (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    tool text NOT NULL,
+    cache_key text NOT NULL,
+    state text NOT NULL,
+    size_bytes bigint NOT NULL,
+    task_duration_ms bigint DEFAULT 0 NOT NULL,
+    tag text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT build_cache_entries_cache_key_check CHECK (((char_length(cache_key) >= 1) AND (char_length(cache_key) <= 128))),
+    CONSTRAINT build_cache_entries_check CHECK (((state = 'deleted'::text) = (deleted_at IS NOT NULL))),
+    CONSTRAINT build_cache_entries_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT build_cache_entries_state_check CHECK ((state = ANY (ARRAY['uploading'::text, 'live'::text, 'deleted'::text]))),
+    CONSTRAINT build_cache_entries_tag_check CHECK ((char_length(tag) <= 600)),
+    CONSTRAINT build_cache_entries_task_duration_ms_check CHECK ((task_duration_ms >= 0)),
+    CONSTRAINT build_cache_entries_tool_check CHECK ((tool = 'turborepo'::text))
 );
 
 
@@ -93680,6 +93735,30 @@ ALTER TABLE ONLY public.binding_verification_runs
 
 
 --
+-- Name: build_cache_accounts build_cache_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.build_cache_accounts
+    ADD CONSTRAINT build_cache_accounts_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: build_cache_daily build_cache_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.build_cache_daily
+    ADD CONSTRAINT build_cache_daily_pkey PRIMARY KEY (account_id, day);
+
+
+--
+-- Name: build_cache_entries build_cache_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.build_cache_entries
+    ADD CONSTRAINT build_cache_entries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: build_export_publications build_export_publications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114823,6 +114902,34 @@ CREATE INDEX binding_verification_runs_graph_idx ON public.binding_verification_
 --
 
 CREATE INDEX binding_verification_runs_listing_idx ON public.binding_verification_runs USING btree (account_id, app_id, created_at DESC, id DESC);
+
+
+--
+-- Name: build_cache_entries_deleted_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX build_cache_entries_deleted_idx ON public.build_cache_entries USING btree (deleted_at) WHERE (state = 'deleted'::text);
+
+
+--
+-- Name: build_cache_entries_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX build_cache_entries_live_idx ON public.build_cache_entries USING btree (account_id, tool, cache_key) WHERE (state = 'live'::text);
+
+
+--
+-- Name: build_cache_entries_lru_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX build_cache_entries_lru_idx ON public.build_cache_entries USING btree (account_id, last_used_at, id) WHERE (state = 'live'::text);
+
+
+--
+-- Name: build_cache_entries_uploading_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX build_cache_entries_uploading_idx ON public.build_cache_entries USING btree (created_at) WHERE (state = 'uploading'::text);
 
 
 --

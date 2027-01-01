@@ -398,6 +398,12 @@ const (
 	// identity tokens (ADR-20261223213000). No other sandbox scope includes
 	// it, and it grants no route on its own.
 	ScopeSandboxesIdentity = "sandboxes:identity"
+	// Build cache credentials let CI and agents share Turborepo results
+	// without any other authority (ADR-20270101141700). build_cache:write
+	// includes reads; give pull requests build_cache:read, so they cannot
+	// change what main's builds reuse.
+	ScopeBuildCacheRead  = "build_cache:read"
+	ScopeBuildCacheWrite = "build_cache:write"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -552,6 +558,8 @@ var validScopes = map[string]struct{}{
 	ScopeSandboxesRead:              {},
 	ScopeSandboxesWrite:             {},
 	ScopeSandboxesIdentity:          {},
+	ScopeBuildCacheRead:             {},
+	ScopeBuildCacheWrite:            {},
 	ScopeEnvRead:                    {},
 	ScopeEnvWrite:                   {},
 	ScopeRegistryCredentialsRead:    {},
@@ -674,6 +682,13 @@ var (
 	// ScopesSandboxesIdentitySurface is needed on top of the write surface
 	// for a session with an OIDC identity (ADR-20261223213000).
 	ScopesSandboxesIdentitySurface = []string{ScopeAdmin, ScopeSandboxesIdentity}
+
+	// ScopesBuildCacheReadSurface and ScopesBuildCacheWriteSurface are the
+	// build cache routes (ADR-20270101141700). deploy:write is left out of
+	// the write surface on purpose: writing the cache decides what later
+	// builds ship.
+	ScopesBuildCacheReadSurface  = []string{ScopeAdmin, ScopeBuildCacheRead, ScopeBuildCacheWrite}
+	ScopesBuildCacheWriteSurface = []string{ScopeAdmin, ScopeBuildCacheWrite}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the

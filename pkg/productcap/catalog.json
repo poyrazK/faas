@@ -1331,6 +1331,22 @@
       ]
     },
     {
+      "id": "build-cache",
+      "name": "Shared build cache",
+      "category": "delivery",
+      "description": "Turborepo in sandboxes, CI and laptops shares finished task results through the account's own remote cache.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20270101141700-shared-build-cache",
+      "acceptance_test": "pkg/state/buildcache/store_test.go::TestParallelUploadsStayWithinTheCap",
+      "routes": [
+        "/v1/build-cache"
+      ],
+      "cli": [
+        "build-cache"
+      ]
+    },
+    {
       "id": "builds",
       "name": "Builds",
       "category": "delivery",

@@ -69,22 +69,23 @@ func CommitWorkBytes(totalSize int64, reuse bool) int64 {
 	return totalSize
 }
 
-// OpenBaseStore uses the remote backend a split-box install selects
-// (FAAS_STORAGE_BACKEND oci, gcs or s3), else a directory under the upload
-// spool, which a single-box install shares.
+// OpenBaseStore keeps bases in OpenBackend's storage.
 func OpenBaseStore(ctx context.Context, spoolRoot string) (*BaseStore, error) {
-	if storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
-		be, err := storage.BackendFromEnvContext(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("image base storage: %w", err)
-		}
-		return NewBaseStore(be), nil
-	}
-	be, err := storage.NewLocalStorageBackend(spoolRoot)
+	be, err := OpenBackend(ctx, spoolRoot)
 	if err != nil {
 		return nil, fmt.Errorf("image base storage: %w", err)
 	}
 	return NewBaseStore(be), nil
+}
+
+// OpenBackend uses the remote backend a split-box install selects
+// (FAAS_STORAGE_BACKEND oci, gcs or s3), else a directory under the upload
+// spool, which a single-box install shares.
+func OpenBackend(ctx context.Context, spoolRoot string) (storage.StorageBackend, error) {
+	if storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
+		return storage.BackendFromEnvContext(ctx)
+	}
+	return storage.NewLocalStorageBackend(spoolRoot)
 }
 
 func archiveKey(appID string) string { return "image-bases/" + appID + ".tar" }
