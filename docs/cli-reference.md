@@ -5902,7 +5902,7 @@ Build sandbox templates from an E2B-style Dockerfile directory
 
 Build a template from e2b.toml and e2b.Dockerfile
 
-`gregale sandbox template publish [--name <NAME>] [--dockerfile <FILE>] [--start-cmd <CMD>] [--ready-cmd <CMD>] [--ready-timeout <S>] [--no-wait] [--wait-timeout <D>] [<dir>]`
+`gregale sandbox template publish [--name <NAME>] [--dockerfile <FILE>] [--start-cmd <CMD>] [--ready-cmd <CMD>] [--ready-timeout <S>] [--tag <TAG>] [--no-wait] [--wait-timeout <D>] [<dir>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5911,6 +5911,7 @@ Build a template from e2b.toml and e2b.Dockerfile
 | `--start-cmd <CMD>` | command a session runs in the background at boot (default: e2b.toml start_cmd) |  |
 | `--ready-cmd <CMD>` | command polled until it exits 0 before a session is ready (default: e2b.toml ready_cmd) |  |
 | `--ready-timeout <S>` | seconds the ready command may take (default 60) |  |
+| `--tag <TAG>` | name this build NAME:TAG (repeatable); what the plain name starts does not change |  |
 | `--no-wait` | queue the build and return |  |
 | `--wait-timeout <D>` | maximum time to wait for the build |  |
 
@@ -5920,6 +5921,42 @@ Examples:
 gregale sandbox template publish ./my-template
 ```
 
+#### sandbox template version
+
+List a template&#39;s builds and the tags that name them
+
+`gregale sandbox template version <list>`
+
+##### sandbox template version list
+
+List a template&#39;s builds and the tags that name them
+
+`gregale sandbox template version list <name>`
+
+#### sandbox template tag
+
+Have a tag name a build; the tag default is what the plain name starts
+
+`gregale sandbox template tag <set|delete>`
+
+##### sandbox template tag set
+
+Have a tag name a build; the tag default is what the plain name starts
+
+`gregale sandbox template tag set <name>[:<tag or build id>] <tag>`
+
+Examples:
+
+```sh
+gregale sandbox template tag set web-dev:v2 production
+```
+
+##### sandbox template tag delete
+
+Remove a tag from a template
+
+`gregale sandbox template tag delete <name> <tag>`
+
 #### sandbox template list
 
 List sandbox templates
@@ -5928,7 +5965,7 @@ List sandbox templates
 
 #### sandbox template get
 
-Show one template and its newest build
+Show one template, its newest build and its tags
 
 `gregale sandbox template get <name>`
 
@@ -6254,7 +6291,7 @@ Queue one or more identical sessions as one all-or-nothing batch
 | `--get-or-create` | with --name: use the open session of that name when there is one |  |
 | `--count <N>` | sessions to start, within the plan&#39;s SandboxBatchCreateMax |  |
 | `--preset <P>` | the harness preset (default codex) |  |
-| `--template <T>` | start from this sandbox template&#39;s newest build |  |
+| `--template <T>` | start from this sandbox template, or from a version as NAME:TAG |  |
 | `--kind <KIND>` | ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
 | `--ram-mb <N>` | VM memory in MB, within the plan |  |
 | `--checkpoint <NAME>` | start from this checkpoint&#39;s memory and disk; it fixes the session&#39;s shape |  |
@@ -8517,7 +8554,7 @@ Work on a local directory while it runs in a sandbox
 |---|---|---|
 | `--session <ID>` | use this session instead of starting one; it is left running |  |
 | `--preset <PRESET>` | the new session&#39;s preset (default ubuntu) |  |
-| `--template <TEMPLATE>` | start the new session from this sandbox template&#39;s newest build |  |
+| `--template <TEMPLATE>` | start the new session from this sandbox template, or from a version as NAME:TAG |  |
 | `--ram-mb <N>` | the new session&#39;s memory in MB, within the plan |  |
 | `--network <MODE>` | the new session&#39;s egress: none, registries (default) or web | one of `none` · `registries` · `web` |
 | `--docker` | start a Docker Engine in the new session |  |
