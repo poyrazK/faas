@@ -46,7 +46,7 @@ func cmdInsightKeys(args []string) int {
 	defaultLinkedProject(project)
 	if *project == "" || (want == 0 && len(positionals) != 0) || (want == 1 && len(positionals) != 1) {
 		needs := map[string]string{"list": "", "create": " and a key NAME", "delete": " and a key ID"}[verb]
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs --project%s", cliTreeSpellPath("insights keys "+verb), needs), "insights")
+		PrintUsage(os.Stderr, needsProjectUsage(cliTreeSpellPath("insights keys "+verb), *project, needs), "insights")
 		return 1
 	}
 	client, err := authedClient()
@@ -130,7 +130,7 @@ func cmdInsightSettings(args []string) int {
 	}
 	defaultLinkedProject(project)
 	if *project == "" || len(positionals) != 0 {
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs --project", cliTreeSpellPath("insights settings "+verb)), "insights")
+		PrintUsage(os.Stderr, needsProjectUsage(cliTreeSpellPath("insights settings "+verb), *project, ""), "insights")
 		return 1
 	}
 	var req api.UpdateAnalyticsSettingsRequest

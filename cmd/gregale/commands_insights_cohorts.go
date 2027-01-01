@@ -57,7 +57,7 @@ func cmdInsightCohorts(args []string) int {
 	// Literal counts, so the positional guard sees the check before any call.
 	if *project == "" || (want == 0 && len(positionals) != 0) || (want == 1 && len(positionals) != 1) {
 		needs := map[bool]string{true: "", false: " and a cohort KEY"}[want == 0]
-		PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs --project%s", cliTreeSpellPath("insights cohorts "+verb), needs), "insights")
+		PrintUsage(os.Stderr, needsProjectUsage(cliTreeSpellPath("insights cohorts "+verb), *project, needs), "insights")
 		return 1
 	}
 	var req api.InsightCohortRequest
