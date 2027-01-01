@@ -2062,22 +2062,24 @@ has two sampled-check workers and one queue for all of them.
   though Hobby can list only three.
 - The `edge_waf_detections` alert preset stays on Pro and above.
 
-**Evidence.** Four paying apps beside 130 quiet Free apps and 40 flooding ones
-(50 requests a second each) on the 4-vCPU test host, 2026-12-31, 8 s per
-setup. An earlier version of `TestMixedPlanLoad` ran it:
+**Evidence.** Four paying apps beside 130 quiet apps and a flood of 50
+requests a second from each of 10 or 40 more, on the 4-vCPU test host, 8 s per
+setup. The 50 / 40 row is from 2026-12-31 and an earlier version of
+`TestMixedPlanLoad`; the others are from 2027-01-01. Both runs had the host to
+themselves (the paid apps alone measured 1.4-2.0 ms p95):
 
-| Budget of the Free apps | Paid in-path checks skipped | Paid sampled checks dropped | Paid in-path p95 |
-|---|---|---|---|
-| Full (500 / 400 ms/s) | 19.8% | 83.3% | 9.0 ms |
-| 50 / 40 ms/s | 3.0% | 0% | 6.5 ms |
-| 25 / 20 ms/s | 0.6% | 0% | 4.3 ms |
+| Budget of the quiet and flooding apps | Flooding | Paid in-path checks skipped | Paid sampled checks dropped | Paid in-path p95 |
+|---|---|---|---|---|
+| Full, 500 / 400 ms/s | 40 | 11.8% | 83.9% | 7.5 ms |
+| Hobby, 100 / 80 ms/s | 40 | 31.8% | 58.7% | 16.3 ms |
+| Hobby, 100 / 80 ms/s | 10 | 2.4% | 0% | 6.8 ms |
+| 50 / 40 ms/s | 40 | 3.0% | 0% | 6.5 ms |
+| Free, 25 / 20 ms/s | 40 | 3.1% | 0% | 5.1 ms |
 
-The last row comes from a later run that other work on the host disturbed (the
-paid apps alone measured 1.7 and 2.8 ms p95 before and after it, 1.5 and
-1.9 ms in the other). Without a flood nothing was skipped or dropped even with
-full budgets. The Hobby budget is an estimate between Free and Pro and has not
-been load-tested. Production gateways have 16 processors and were not
-measured.
+The Free budget protects paying apps against 40 flooding apps. The Hobby
+budget protects them against 10, not 40. Two more runs, which other work on
+the host disturbed, gave the same order. Without a flood nothing was skipped
+or dropped. Production gateways have 16 processors and were not measured.
 
 **Rejected.** Holding Free checks to a quarter of the in-path slots: paying
 apps skipped almost nothing, but quiet Free apps skipped 38-64% of theirs during the
