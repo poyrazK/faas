@@ -51,8 +51,8 @@ func resolveProjectAdoptions(req *scanPlanRequest, workloads []reposcan.Workload
 
 // checkProjectAdoptions refuses in the plan what the apply's move would
 // refuse: the caller's permission, and every store check, run as a dry run
-// (the project's own checks only once it exists).
-func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, projectID, projectSlug, repo string, adoptions []projectapps.Adoption) *api.Problem {
+// (the project's own checks only once it exists: before that its ID is empty).
+func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, project state.Project, repo string, adoptions []projectapps.Adoption) *api.Problem {
 	if len(adoptions) == 0 {
 		return nil
 	}
@@ -61,15 +61,15 @@ func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, proj
 	}
 	// The dry run checks an existing project. One this deploy creates linked
 	// to a repository is managed from the start.
-	if projectID == "" && repo != "" && !s.runtimeBool(runtimeConfigProjectAddAppManaged, false) {
-		return projectapps.Problem(state.ErrProjectAppManaged, adoptions[0].App.Slug, projectSlug)
+	if project.ID == "" && repo != "" && !s.runtimeBool(runtimeConfigProjectAddAppManaged, false) {
+		return projectapps.Problem(state.ErrProjectAppManaged, adoptions[0].App.Slug, project.Slug)
 	}
 	adder, ok := s.store.(state.ProjectAppAdder)
 	if !ok {
 		return api.ErrCapacity("moving apps into projects is unavailable")
 	}
-	_, err := adder.AddAppsToProject(s.managedProjectContext(r.Context()), projectAdditions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: projectaccess.OrganizationID(r.Context())}, adoptions), true)
-	return s.adoptionProblem(err, adoptions, projectSlug)
+	_, err := adder.AddAppsToProject(s.managedProjectContext(r.Context()), projectAdditions(r, acct, project, adoptions), true)
+	return s.adoptionProblem(err, adoptions, project.Slug)
 }
 
 // authorizeProjectAdoption requires what `project add-app` requires: a
