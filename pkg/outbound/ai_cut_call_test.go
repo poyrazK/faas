@@ -212,7 +212,7 @@ func TestCutAIUsageKeepsTheSearchFee(t *testing.T) {
 func TestCutClaudeCallCostsWhatItsTimeAllows(t *testing.T) {
 	start := `{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":7,"output_tokens":1}}}`
 	block := func(kind string) string {
-		return `{"type":"content_block_start","index":0,"content_block":{"type":"` + kind + `","name":"x"}}`
+		return `{"type":"content_block_start","index":0,"content_block":{"type":"` + kind + `"}}`
 	}
 	text := `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"` + strings.Repeat(cutText, 300) + `"}}`
 	const reserved = 32000
