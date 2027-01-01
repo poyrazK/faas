@@ -93,7 +93,7 @@ func TestRestoreOverSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs := workspaceDirs(t)
-	dirs.OnSetup = true
+	dirs.Upper = &agentrunproto.WorkspaceDirs{} // the folders stand in for the overlays
 	put(t, dirs.Repo, "node_modules/a/index.js", "a", 0o644)
 	put(t, dirs.Repo, "node_modules/store/mine", "the setup's", 0o644)
 	if err := os.Symlink("store", filepath.Join(dirs.Repo, "node_modules/linked")); err != nil {

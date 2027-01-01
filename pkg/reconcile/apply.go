@@ -469,7 +469,7 @@ func ApplyScannedWorkloadToApp(app state.App, w reposcan.Workload, available map
 	app.WorkloadName = w.Name
 	releaseScanWorkerMode(&app.Manifest, app.WorkloadClass, w)
 	app.WorkloadClass = workloadClassFromScan(w)
-	app.StartCommand = resolveStartCommand(w)
+	app.StartCommand = startCommandFor(app, w)
 	transport := serviceBindingTransportForExistingWorkload(w, app.Manifest.ServiceBindingTransport)
 	app.Manifest.Env = serviceEnvForWorkloadWithTransport(app.Manifest.Env, w, available, transport)
 	app.Manifest.ServiceBindings = serviceBindingsForWorkloadWithAvailable(w, available)

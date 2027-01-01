@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,10 +43,12 @@ func TestOverlayAgentSetup(t *testing.T) {
 		}
 	}
 	setup, repo, home := filepath.Join(root, "setup"), filepath.Join(root, "input/repo"), filepath.Join(root, "home/app")
-	write("setup/image/repo/node_modules/a/index.js", "a")
-	write("setup/image/repo/node_modules/b/index.js", "b")
-	write("setup/image/repo/lock", "from setup")
-	write("setup/image/home/.cache/pip/x", "x")
+	for _, image := range []string{"setup/image/", "next/setup/image/"} {
+		write(image+"repo/node_modules/a/index.js", "a")
+		write(image+"repo/node_modules/b/index.js", "b")
+		write(image+"repo/lock", "from setup")
+		write(image+"home/.cache/pip/x", "x")
+	}
 	write("home/app/.profile", "image")
 	layers, err := overlayAgentSetup(setup, repo, home)
 	if err != nil {
@@ -55,12 +58,14 @@ func TestOverlayAgentSetup(t *testing.T) {
 		t.Cleanup(func() { _ = syscall.Unmount(m, syscall.MNT_DETACH) })
 	}
 
+	dirs := agentrunproto.WorkspaceDirs{Work: filepath.Join(root, "work"), Repo: repo, Home: home,
+		Upper: &agentrunproto.WorkspaceDirs{Work: filepath.Join(root, "work"), Repo: layers.repo, Home: layers.home}}
 	base := agentrunproto.CheckoutBaseline{}
-	c := agentrunproto.Checkout{MaxExtractedBytes: 1 << 20, MaxEntries: 20}
+	c := agentrunproto.Checkout{MaxExtractedBytes: 1 << 20, MaxEntries: 20, KeepTimes: true}
 	if err := agentrunproto.ExtractCheckoutOverSetup(bytes.NewReader(setupCommit(t)), repo, c, base); err != nil {
 		t.Fatal(err)
 	}
-	if err := ownAgentTree(layers.repo, repo); err != nil {
+	if err := agentrunproto.ChownTree(layers.repo, repo, agentUID); err != nil {
 		t.Fatal(err)
 	}
 	wantTree(t, layers.repo, ".gitignore", "lock", "main.js", "old.js")
@@ -83,6 +88,12 @@ func TestOverlayAgentSetup(t *testing.T) {
 		t.Fatalf("an untouched checkout changed: %v", got)
 	}
 
+	keep := agentrunproto.KeepWorkspace{MaxBytes: 1 << 20, MaxExtractedBytes: 1 << 20, MaxEntries: 50, HomePaths: []string{".session"}}
+	started, err := agentrunproto.ScanCheckout(dirs, keep, nil, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// The run changes, adds and removes files, packages among them.
 	write("input/repo/main.js", "changed")
 	write("input/repo/new.js", "new")
@@ -97,9 +108,7 @@ func TestOverlayAgentSetup(t *testing.T) {
 		t.Fatalf("changes %v, want %v", got, want)
 	}
 	var kept bytes.Buffer
-	keep := agentrunproto.KeepWorkspace{MaxBytes: 1 << 20, MaxExtractedBytes: 1 << 20, MaxEntries: 50, HomePaths: []string{".session"}}
-	if _, err := agentrunproto.WriteWorkspace(&kept, agentrunproto.WorkspaceDirs{Work: filepath.Join(root, "work"), Repo: layers.repo, Home: layers.home},
-		keep, nil, time.Now().Add(time.Minute)); err != nil {
+	if _, err := agentrunproto.WriteWorkspace(&kept, dirs, keep, nil, time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	again := filepath.Join(root, "again")
@@ -108,6 +117,37 @@ func TestOverlayAgentSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTree(t, again, "home/.session", "repo/.gitignore", "repo/main.js", "repo/new.js", "repo/node_modules/a/index.js")
+
+	// Saved as changes to the commit, they go over the commit and a fresh setup.
+	var changes bytes.Buffer
+	if _, err := agentrunproto.WriteWorkspaceChanges(&changes, dirs, keep, nil, started, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	next := agentrunproto.WorkspaceDirs{Work: filepath.Join(root, "next/work"), Repo: filepath.Join(root, "next/repo"), Home: filepath.Join(root, "next/home")}
+	layers, err = overlayAgentSetup(filepath.Join(root, "next/setup"), next.Repo, next.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{filepath.Join(root, "next/setup/image-home"), next.Repo, next.Home} {
+		t.Cleanup(func() { _ = syscall.Unmount(m, syscall.MNT_DETACH) })
+	}
+	next.Upper = &agentrunproto.WorkspaceDirs{Work: next.Work, Repo: layers.repo, Home: layers.home}
+	commit := setupCommit(t)
+	c.Layers, c.CheckoutBytes, c.MaxEntries = 1, int64(len(commit)), 50
+	state, err := agentrunproto.ExtractCheckoutChanges(io.MultiReader(bytes.NewReader(commit), &changes), next, agentUID, c, &keep, nil, time.Now().Add(time.Minute))
+	if err != nil || state == nil {
+		t.Fatalf("restore over a setup: %v, %v", state, err)
+	}
+	// A package that the run removed comes back with the setup.
+	wantTree(t, next.Repo, ".gitignore", "main.js", "new.js", "node_modules/a/index.js", "node_modules/b/index.js")
+	for name, want := range map[string]string{"repo/main.js": "changed", "repo/node_modules/a/index.js": "patched", "home/.session": "s", "home/.cache/pip/x": "x"} {
+		if got, err := os.ReadFile(filepath.Join(root, "next", name)); err != nil || string(got) != want {
+			t.Errorf("restored %s: %q, %v", name, got, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(layers.repo, "node_modules/b")); !os.IsNotExist(err) {
+		t.Errorf("the restore copied an untouched package up: %v", err)
+	}
 }
 
 func setupCommit(t *testing.T) []byte {

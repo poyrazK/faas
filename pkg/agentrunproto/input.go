@@ -91,6 +91,12 @@ type Checkout struct {
 	// Layers is how many workspace archives follow one another, each applied
 	// over the ones before (ADR-20261224211500). Zero: one.
 	Layers int `json:"layers,omitempty"`
+	// CheckoutBytes is set for workspace archives that hold only what changed
+	// since a checkout: the first that many bytes are the commit's archive.
+	CheckoutBytes int64 `json:"checkout_bytes,omitempty"`
+	// KeepTimes has files unpacked with the times in the commit's archive, so
+	// that they are the same each time.
+	KeepTimes bool `json:"-"`
 }
 
 // Validate checks the request's checkout before anything reads the drive.
@@ -100,6 +106,9 @@ func (c Checkout) Validate() error {
 	}
 	if c.Layers < 0 || c.Layers > api.AgentRunCheckpointsMax+1 {
 		return fmt.Errorf("%w: too many workspace archives", ErrInvalidRequest)
+	}
+	if c.CheckoutBytes < 0 || c.CheckoutBytes >= max(c.Bytes, 1) {
+		return fmt.Errorf("%w: the checkout leaves no workspace archive", ErrInvalidRequest)
 	}
 	if c.Bytes < 1 || c.MaxExtractedBytes < 1 || c.MaxEntries < 1 {
 		return fmt.Errorf("%w: checkout sizes must be positive", ErrInvalidRequest)
@@ -111,6 +120,13 @@ func (c Checkout) Validate() error {
 // given archive digest.
 func InputImageKey(accountID, digest string) string {
 	return InputKeyPrefix + "images/" + accountID + "/" + digest + ".img"
+}
+
+// CommitMarkKey is the storage key of the object that says an account's input
+// image with this digest is a commit's archive. An uploaded archive with the
+// same bytes shares the image, whose owner must not delete it while marked.
+func CommitMarkKey(accountID, digest string) string {
+	return InputKeyPrefix + "commits/" + accountID + "/" + digest
 }
 
 // ValidInputKey reports whether key names one of the account's input images
@@ -257,7 +273,7 @@ func extractCheckout(archive io.Reader, dir string, c Checkout, base CheckoutBas
 				return fmt.Errorf("agentrunproto: replace %s: %w", name, err)
 			}
 		}
-		if err := extractEntry(root, tr, hdr, name, &total, c.MaxExtractedBytes, base); err != nil {
+		if err := extractEntry(root, tr, hdr, name, &total, c, base); err != nil {
 			if full := errors.Is(err, syscall.ENOSPC); full || errors.Is(err, ErrCheckoutTooLarge) {
 				return tooLarge(full)
 			}
@@ -330,14 +346,14 @@ func makeWay(root *os.Root, name string, dir bool) error {
 	return nil
 }
 
-func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, maxBytes int64, base CheckoutBaseline) error {
+func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, total *int64, c Checkout, base CheckoutBaseline) error {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		if err := root.MkdirAll(name, 0o755); err != nil {
 			return fmt.Errorf("agentrunproto: checkout dir %s: %w", name, err)
 		}
 	case tar.TypeReg:
-		if *total += hdr.Size; hdr.Size < 0 || *total > maxBytes {
+		if *total += hdr.Size; hdr.Size < 0 || *total > c.MaxExtractedBytes {
 			return ErrCheckoutTooLarge
 		}
 		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
@@ -359,6 +375,11 @@ func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, t
 		_, copyErr := io.CopyN(dst, tr, hdr.Size)
 		if err := errors.Join(copyErr, f.Close()); err != nil {
 			return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
+		}
+		if c.KeepTimes && !hdr.ModTime.IsZero() {
+			if err := root.Chtimes(name, hdr.ModTime, hdr.ModTime); err != nil {
+				return fmt.Errorf("agentrunproto: checkout file %s: %w", name, err)
+			}
 		}
 		base.add(name, kind, sum.Sum(nil))
 	case tar.TypeSymlink:
