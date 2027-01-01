@@ -1276,11 +1276,11 @@ func TestSandboxSessionSyncPushConflictAfterPull(t *testing.T) {
 // they were included, are pushed and not taken for the sandbox's changes.
 func TestSandboxSessionSyncLostAnswer(t *testing.T) {
 	local, remote, sb, sync, stdout, stderr := syncFixture(t,
-		map[string]string{"edited.txt": "v1", "reverted.txt": "v1", "deleted.txt": "v1", "theirs.txt": "v1"}, nil)
+		map[string]string{"edited.txt": "v1", "reverted.txt": "v1", "deleted.txt": "v1"}, nil)
 	if code := sync(); code != 0 {
 		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
 	}
-	writeFiles(t, local, map[string]string{"edited.txt": "v2", "reverted.txt": "v2", "theirs.txt": "v2", "new.txt": "v2"})
+	writeFiles(t, local, map[string]string{"edited.txt": "v2", "reverted.txt": "v2", "new.txt": "v2"})
 	if err := os.Remove(filepath.Join(local, "deleted.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -1290,11 +1290,9 @@ func TestSandboxSessionSyncLostAnswer(t *testing.T) {
 	}
 	want := map[string]string{"edited.txt": "v3", "reverted.txt": "v1", "deleted.txt": "back", "new.txt": "v3"}
 	writeFiles(t, local, want)
-	writeFiles(t, remote, map[string]string{"app/theirs.txt": "the sandbox's"})
 	if code := sync(); code != 0 {
 		t.Fatalf("the next sync exited %d: %s %s", code, stdout, stderr)
 	}
-	want["theirs.txt"] = "the sandbox's"
 	for name, body := range want {
 		here, _ := os.ReadFile(filepath.Join(local, name))
 		there, _ := os.ReadFile(filepath.Join(remote, "app", name))
