@@ -5269,6 +5269,18 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AppVisualCheck struct {
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Paths         []string
+	Width         int32
+	MaxDifference int32
+	HoldSince     pgtype.Timestamptz
+	UpdatedBy     string
+	EnabledAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261228093500 §1: named volumes an app attaches read-only.
 type AppVolumeAttachment struct {
 	AppID     pgtype.UUID
@@ -21819,6 +21831,27 @@ type ReleaseSecretRekeyDocument struct {
 	Payload []byte
 }
 
+type ReleaseVisualCheck struct {
+	DeploymentID      pgtype.UUID
+	AppID             pgtype.UUID
+	AccountID         pgtype.UUID
+	BaseDeploymentID  pgtype.UUID
+	Paths             []string
+	Width             int32
+	MaxDifference     int32
+	State             string
+	Detail            string
+	Pages             []byte
+	Attempts          int32
+	NextAttemptAt     pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	AcceptedAt        pgtype.Timestamptz
+	AcceptedBy        string
+	AcceptComment     string
+	PicturesDeletedAt pgtype.Timestamptz
+}
+
 // Per gateway node and app: the last analytics loss or late rollup and the requests still late (ADR-20261103113952 amendment 6); written only by apid.
 type RequestAnalyticsAppGap struct {
 	NodeName     string
@@ -26249,6 +26282,13 @@ type UsageStatementInvoiceExport struct {
 	StripeIssue          []byte
 	AmountRefundedMinor  pgtype.Int8
 	NextRefundCheckAt    pgtype.Timestamptz
+}
+
+type VisualCheckOrphanedPicture struct {
+	DeploymentID pgtype.UUID
+	AccountID    pgtype.UUID
+	Pages        []byte
+	CreatedAt    pgtype.Timestamptz
 }
 
 type WarmHint struct {
