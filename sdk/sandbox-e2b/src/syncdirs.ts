@@ -6,7 +6,7 @@
 
 import { promises as fsp } from 'node:fs';
 import * as path from 'node:path';
-import { type Dirs, type DirOp, type Direction, type Index, type Matcher, type SyncPlan, compareBytes, conflictCopy, refuseLinkedParents, validPath, version } from './wsync.js';
+import { type Dirs, type DirOp, type Direction, type Ignorer, type Index, type SyncPlan, compareBytes, conflictCopy, refuseLinkedParents, validPath, version } from './wsync.js';
 
 /** One side: its directories, its files, and its files once the files' plan is applied. */
 export type DirSide = { dirs: Dirs; files: Index; after: Index };
@@ -15,7 +15,7 @@ export type DirSide = { dirs: Dirs; files: Index; after: Index };
 export type DirPlan = { pushMake: string[]; pushRemove: string[]; pullMake: string[]; pullRemove: string[]; base: string[] };
 
 /** Whether a directory the sandbox lists may be planned on, as syncableRemoteEntry. */
-export const syncableRemoteDir = (p: unknown, matcher: Matcher): p is string => typeof p === 'string' && validPath(p) && !matcher.ignored(p, true);
+export const syncableRemoteDir = (p: unknown, matcher: Ignorer): p is string => typeof p === 'string' && validPath(p) && !matcher.ignored(p, true);
 
 /** A plan's changes on one side, in the order they are made. */
 export const dirOps = (remove: string[], make: string[]): DirOp[] => [

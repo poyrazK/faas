@@ -72,6 +72,12 @@ If the repository has only agents, and no app to serve, add
         read_only: true
         timeout: 60s
         input_schema: { type: object, required: [id], properties: { id: { type: integer } } }
+    private:                          # your internal apps and network, called directly
+      apps:
+        - { app: orders, trusted: true }
+        - { app: reviews, read_only: true }
+      connectors:
+        - { connector: office, services: [orders-db], read_only: true }
     tool_rules:                       # decide by a call's arguments
       - { tool: billing__refund, when: [{ argument: amount, op: at_most, value: 50 }], mode: allow }
     tool_limits:                      # and bound what one run may do
@@ -93,6 +99,9 @@ If the repository has only agents, and no app to serve, add
 
 A `caller_tools` entry needs no server: Gregale sends each call to your webhook and
 waits for your answer ([how to answer](agent-run-tools.md#let-your-own-code-answer-a-tool)).
+
+An app in `private` must also accept agents: `gregale app orders --agent-callers
+production` ([what the agent may then do](agent-run-tools.md#call-your-internal-apps)).
 
 [How rules and limits work](agent-run-tools.md#decide-by-a-calls-arguments).
 `gregale agent rule check` tries them on past runs.
