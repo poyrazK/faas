@@ -14,7 +14,7 @@ export type APIChanges = {
    */
   policy?: 'warn' | 'block';
   /**
-   * The release it was compared with.
+   * The release whose API it was compared with.
    */
   baseline_deployment_id?: string;
   /**
@@ -35,7 +35,7 @@ export type APIChanges = {
    */
   accepted?: boolean;
   /**
-   * Why there is nothing to show.
+   * Why the API was not compared.
    */
   note?: string;
   callers_status?: 'known' | 'not_on_plan' | 'unavailable';

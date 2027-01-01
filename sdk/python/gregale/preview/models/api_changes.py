@@ -34,13 +34,13 @@ class APIChanges:
     policy: APIChangesPolicy | Unset = UNSET
     """The app's api_change_check when it was deployed."""
     baseline_deployment_id: UUID | Unset = UNSET
-    """The release it was compared with."""
+    """The release whose API it was compared with."""
     document: str | Unset = UNSET
     """The OpenAPI file, relative to the source."""
     accepted: bool | Unset = UNSET
     """The deploy was told to go on with its changes."""
     note: str | Unset = UNSET
-    """Why there is nothing to show."""
+    """Why the API was not compared."""
     callers_status: APIChangesCallersStatus | Unset = UNSET
     callers_since: datetime.datetime | Unset = UNSET
     """Calls are counted from this time."""

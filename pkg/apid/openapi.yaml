@@ -167530,13 +167530,13 @@ components:
         deployment_id: { type: string, format: uuid }
         status: { type: string, enum: [clear, breaking, incomplete, first_release, no_baseline, no_document, unavailable, not_checked] }
         policy: { type: string, enum: [warn, block], description: "The app's api_change_check when it was deployed." }
-        baseline_deployment_id: { type: string, format: uuid, description: "The release it was compared with." }
+        baseline_deployment_id: { type: string, format: uuid, description: "The release whose API it was compared with." }
         document: { type: string, description: "The OpenAPI file, relative to the source." }
         changes: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/APIChange' } }
         total: { type: integer, minimum: 0, description: "Every breaking change, also those not listed." }
         unclassified: { type: integer, minimum: 0, description: "Differences the check could not judge." }
         accepted: { type: boolean, description: "The deploy was told to go on with its changes." }
-        note: { type: string, description: "Why there is nothing to show." }
+        note: { type: string, description: "Why the API was not compared." }
         callers_status: { type: string, enum: [known, not_on_plan, unavailable] }
         callers_since: { type: string, format: date-time, description: "Calls are counted from this time." }
         checked_at: { type: string, format: date-time }
