@@ -943,13 +943,16 @@ const PAGE_TEXT = `({title: document.title, url: location.href,
 
 // navigateThroughNetworkChange navigates, and once more when Chromium drops
 // the load with net::ERR_NETWORK_CHANGED. Chromium fails every request in
-// flight with it when the guest's network interfaces change, which a load
-// started soon after the VM's network came up can meet (seen on production
-// 2027-01-01, on the first page of a run that had waited for an approval).
-// Nothing reached the site, so the same navigation is safe to send again.
-export async function navigateThroughNetworkChange(cdp, url, pauseMs = 500) {
+// flight with it when the guest's network interfaces change (seen on
+// production 2027-01-01, on the first page of a run that had waited for an
+// approval; what changed the interfaces was not found). The first request
+// may have reached the site before it was dropped, so this repeats what a
+// person does with a page that failed to load: a link that works once may
+// answer the second load as already used. It does not retry when that would
+// run past deadline (epoch ms).
+export async function navigateThroughNetworkChange(cdp, url, deadline = Infinity, pauseMs = 500) {
   let nav = await cdp.send('Page.navigate', { url });
-  if (nav.errorText === 'net::ERR_NETWORK_CHANGED') {
+  if (nav.errorText === 'net::ERR_NETWORK_CHANGED' && Date.now() + pauseMs < deadline) {
     await new Promise((r) => setTimeout(r, pauseMs));
     nav = await cdp.send('Page.navigate', { url });
   }
@@ -994,7 +997,7 @@ export async function fetchPage(port, { url, maxChars, timeout }) {
     });
     await cdp.send('Page.enable');
     await cdp.send('Network.enable');
-    const nav = await navigateThroughNetworkChange(cdp, url);
+    const nav = await navigateThroughNetworkChange(cdp, url, deadline - Math.max(2000, timeout * 200));
     if (nav.errorText) {
       throw new Error(`could not load ${url}: ${nav.errorText}`);
     }
