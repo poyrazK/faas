@@ -2876,6 +2876,12 @@ const ConfigGuardBaseline = time.Hour
 const ConfigGuardCheckIntervalSeconds = 15
 const ConfigGuardBatchSize = 50
 
+// ConfigGuardMinFailedBoots is how many failed boots of the live deployment
+// after a config change, with none in the baseline and no request served with
+// the new config, count as the change crashing the app at start. One failed
+// boot can be a node fault.
+const ConfigGuardMinFailedBoots = 2
+
 // Deploy freezes (ADR-20261019071733). An account, and a company organization
 // (amendment 4), each hold at most ReleaseFreezesMax unlifted freezes that
 // have not ended; reasons are at most

@@ -16062,39 +16062,28 @@ Set or clear one app&#39;s own daily AI token limit
 
 ### ai integration
 
-list · delete
+List or remove AI integrations
 
 #### ai integration list
 
-List AI integrations, or remove one (rm)
+List AI integrations
 
-`gregale ai integration list [--yes] <list|rm> [<integration-id>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--yes` | rm: remove without asking |  |
-
-Examples:
-
-```sh
-gregale ai integration list list
-gregale ai integration list rm <integration-id> --yes
-```
+`gregale ai integration list`
 
 #### ai integration delete
 
-List AI integrations, or remove one (rm)
+Remove an AI integration
 
-`gregale ai integration delete [--yes] <list|rm> [<integration-id>]`
+`gregale ai integration delete [--yes] <integration-id>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--yes` | rm: remove without asking |  |
+| `--yes` | remove without asking |  |
 
 Examples:
 
 ```sh
-gregale ai integration delete rm <integration-id> --yes
+gregale ai integration delete <integration-id> --yes
 ```
 
 ### ai request-policy
@@ -19986,15 +19975,15 @@ Bind the app to a queue
 |---|---|---|
 | `--name <NAME>` | binding name | required |
 | `--queue-name <QUEUE>` | queue to bind | required |
-| `--mode <MODE>` | delivery mode | one of `pull` · `push` |
-| `--workload-class <CLASS>` | consumer workload class | one of `worker` · `job` · `http` |
+| `--mode <MODE>` | delivery mode (default push for a function, pull otherwise) | one of `pull` · `push` |
+| `--workload-class <CLASS>` | consumer workload class (default http for a function, worker otherwise) | one of `worker` · `job` · `http` |
 | `--max-concurrency <N>` | maximum concurrent deliveries |  |
 
 #### queue bindings update
 
 Update a queue binding
 
-`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id>`
+`gregale queue bindings update [--queue-name <QUEUE>] [--mode <MODE>] [--workload-class <CLASS>] [--max-concurrency <N>] [--enabled <BOOL>] <slug> <binding-id|name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -20008,7 +19997,7 @@ Update a queue binding
 
 Retire a queue binding
 
-`gregale queue bindings rm <slug> <binding-id>`
+`gregale queue bindings rm <slug> <binding-id|name>`
 
 
 ## dlq

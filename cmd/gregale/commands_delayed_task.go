@@ -92,6 +92,9 @@ func cmdDelayedTaskAdd(args []string) int {
 	// and --payload. The reorder helper pulls flags to the front so the
 	// parser sees them. Mirrors cmdAppSecurity (commands_app_security.go:42)
 	// + cmdWakeTimeline (commands_wake_timeline.go:54).
+	if delay, negative := negativeDelay(args); negative {
+		return printErr("Invalid --"+delayedTaskDelayFlag, fmt.Errorf("--%s must be a positive whole-second duration; got %q", delayedTaskDelayFlag, delay))
+	}
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("delayed-task add", flag.ContinueOnError)
 	app := fs.String("app", "", "app slug (required)")
@@ -496,4 +499,18 @@ func validateDelayedTaskAddFlags(app, scheduledAt, delay *string) bool {
 		return false
 	}
 	return true
+}
+
+// negativeDelay finds `--delay -5m`. The flag splitter reads -5m as another
+// flag, so the command printed its usage without a reason (prod hunt r174).
+func negativeDelay(args []string) (string, bool) {
+	for i, arg := range args {
+		if name, ok := flagName(arg); !ok || name != "delay" || strings.Contains(arg, "=") || i+1 >= len(args) {
+			continue
+		}
+		if d, err := time.ParseDuration(args[i+1]); err == nil && d < 0 {
+			return args[i+1], true
+		}
+	}
+	return "", false
 }

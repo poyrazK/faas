@@ -366,8 +366,7 @@ touch them. The tables below map each earlier name.
 | `gregale ai credit` | `gregale ai credit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
-| `gregale ai integrations` | `gregale ai integration delete` |
-| `gregale ai integrations` | `gregale ai integration list` |
+| `gregale ai integrations` | `gregale ai integration` |
 | `gregale ai models` | `gregale ai model list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |

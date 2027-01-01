@@ -1224,7 +1224,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SCHEDD_AGENT_STEPS` | schedd | `default` |  |  | `` | ADR-20261027090010 §9 automation agent steps: 1 lets the workflow orchestrator admit agent runs for agent steps and deliver their ends; unset fails agent steps before they start |
 | `FAAS_SCHEDD_AGENT_TRIGGERS` | schedd | `default` |  |  | `` | ADR-20261027090010 §9 agent trigger targets: 1 polls broker triggers that name an agent and admits one agent run per record; unset leaves their records with the broker |
 | `FAAS_SCHEDD_AGENT_WAIT_PAUSE` | schedd | `default` |  |  | `` | ADR-20261027090012 §1 model-wait pause: 1 marks agent runs whose version has not opted out (pause_during_model_calls) for vmmd's agent_wait_pause; unset keeps every run VM running |
-| `FAAS_SCHEDD_APP_TASK_DISPATCH_CONCURRENCY` | schedd | `default` |  |  | `` | bounded app-task worker pool; 1 by default and at most 32; only consulted when FAAS_APP_TASK_DISPATCH=1 |
+| `FAAS_SCHEDD_APP_TASK_DISPATCH_CONCURRENCY` | schedd | `default` |  |  | `` | bounded app-task worker pool; 5 by default and at most 32; above 1, one worker takes only release commands and schema runs; only consulted when FAAS_APP_TASK_DISPATCH=1 |
 | `FAAS_SCHEDD_CONFIG` | schedd | `default` |  |  | `` |  |
 | `FAAS_SCHEDD_DATABASE_CONFIG` | schedd | `dropin` |  |  | `` | ADR-1027 path of the database scheduler's [database_scheduler] TOML, rendered from the manifest's database hosts; unset leaves it to schedd.toml |
 | `FAAS_SCHEDD_DELIVERY_OPENER` | schedd | `dropin` |  | local | `` | ADR-20261110210000 slice 3g: local opens delivery values with the node's identities; secretd (compute schedd only, needs FAAS_SCHEDD_SECRETD_TARGET) opens broker trigger credentials by reference through secretd, leaves webhook delivery to the control plane's schedd, and refuses execution dispatch and the commit relay. compute_only_service renders it from faas_schedd_secretd_delivery |
@@ -1384,7 +1384,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TCPD_VMMD_TLS_CA_PATH` | gatewayd-public | `default` |  |  | `` |  |
 | `FAAS_TCPD_VMMD_TLS_CERT_PATH` | gatewayd-public | `default` |  |  | `` |  |
 | `FAAS_TCPD_VMMD_TLS_KEY_PATH` | gatewayd-public | `default` |  |  | `` |  |
-| `FAAS_TCP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs tcpd (faas_tcpd_enabled); apid lists TCP listeners as available only then. Written by control_plane_service's zz-faas-listeners.conf |
+| `FAAS_TCP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs tcpd (faas_tcpd_enabled); apid offers and creates TCP listeners only then. Written by control_plane_service's zz-faas-listeners.conf |
 | `FAAS_TENANT_EGRESS_IFACE` | vmmd | `dropin` |  |  | `` | ADR-372 vmmd egress drop-in; set only when the manifest declares egress.tenant_gateway, same value the Ansible nftables policy renders |
 | `FAAS_TENANT_ID` | shared | `guest` |  |  | `` | platform-authored workload identity; injected by the scheduler and gateway, never customer-controlled |
 | `FAAS_TENANT_IPV6` | vmmd | `dropin` |  |  | `` | ADR-20261213134629 §6: vmmd egress drop-in; 1 gives VMs leaving from the node IPv6 egress (inner fd00:fa::2/126, NAT66 to the node address) when the uplink holds a global IPv6 address and default route; set only when the manifest declares tenant_ipv6 |
@@ -1429,7 +1429,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_UDPD_VMMD_TLS_CA_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
 | `FAAS_UDPD_VMMD_TLS_CERT_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
 | `FAAS_UDPD_VMMD_TLS_KEY_PATH` | gatewayd-public | `default` |  |  | `` | opt-in UDP ingress; delivered by udpd.env |
-| `FAAS_UDP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs udpd (faas_udpd_enabled); apid lists UDP listeners as available only then. Written by control_plane_service's zz-faas-listeners.conf |
+| `FAAS_UDP_LISTENERS_ENABLED` | apid | `dropin` |  |  | `` | 1 when the edge runs udpd (faas_udpd_enabled); apid offers and creates UDP listeners only then. Written by control_plane_service's zz-faas-listeners.conf |
 | `FAAS_UPSTREAM_AFFINITY` | schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |
 | `FAAS_UPSTREAM_AFFINITY_TTL` | schedd | `default` |  |  | `` |  |
 | `FAAS_UPSTREAM_PROBE` | meterd, schedd | `default` |  |  | `` | off by design until the §9.A rollout gate (spec) |

@@ -787,6 +787,16 @@ func (m *MemStore) ClaimNextAppTask(ctx context.Context, owner string, claimedAt
 // nodeID may place: apps it owns and unowned apps. An empty nodeID claims
 // any app.
 func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return m.claimNextAppTask(owner, nodeID, false, claimedAt, leaseDuration)
+}
+
+// ClaimNextReleaseAppTaskForNode is ClaimNextAppTaskForNode for release
+// commands and schema runs only.
+func (m *MemStore) ClaimNextReleaseAppTaskForNode(_ context.Context, owner, nodeID string, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
+	return m.claimNextAppTask(owner, nodeID, true, claimedAt, leaseDuration)
+}
+
+func (m *MemStore) claimNextAppTask(owner, nodeID string, releaseOnly bool, claimedAt time.Time, leaseDuration time.Duration) (AppTask, error) {
 	if owner == "" || leaseDuration <= 0 || claimedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
 	}
@@ -805,6 +815,9 @@ func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID stri
 			continue
 		}
 		if app, ok := m.apps[candidate.AppID]; nodeID != "" && ok && app.NodeID != "" && app.NodeID != nodeID {
+			continue
+		}
+		if releaseOnly && !candidate.Kind.ChangesSchema() {
 			continue
 		}
 		if workpolicy.DeadlineMissed(candidate.StartDeadlineAt, claimedAt) && !m.appTaskOccurrenceStartedLocked(candidate) {

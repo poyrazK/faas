@@ -1523,9 +1523,12 @@ var cliCommands = []cliCommand{
 					"echo \"Bearer $OPENAI_KEY_2\" | gregale ai keys add <integration-id> --label second --from-stdin",
 					"gregale ai keys rm <integration-id> <key-id>",
 				}},
-			{Name: "integrations", Short: "List AI integrations, or remove one (rm)", Positionals: []string{"<list|rm>", "[<integration-id>]"}, Flags: []cliFlag{
-				{Name: "yes", Short: "rm: remove without asking", Bool: true},
-			}, Examples: []string{"gregale ai integrations list", "gregale ai integrations rm <integration-id> --yes"}},
+			{Name: "integrations", Short: "List or remove AI integrations", Subcommands: []cliSub{
+				{Name: "list", Short: "List AI integrations"},
+				{Name: "rm", Short: "Remove an AI integration", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+					{Name: "yes", Short: "remove without asking", Bool: true},
+				}, Examples: []string{"gregale ai integration delete <integration-id> --yes"}},
+			}},
 			{Name: "alerts", Short: "List budget alerts recorded at 80% and 100%", Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
 				{Name: "limit", Short: "alerts to show, 1 to 100", Value: "N"},
 			}},
@@ -11651,18 +11654,18 @@ var cliCommands = []cliCommand{
 				{Name: "create", Short: "Bind the app to a queue", Positionals: []string{"<slug>"}, Flags: []cliFlag{
 					{Name: "name", Short: "binding name", Value: "NAME", Req: true},
 					{Name: "queue-name", Short: "queue to bind", Value: "QUEUE", Req: true},
-					{Name: "mode", Short: "delivery mode", Value: "MODE", ClosedSet: []string{"pull", "push"}},
-					{Name: "workload-class", Short: "consumer workload class", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
+					{Name: "mode", Short: "delivery mode (default push for a function, pull otherwise)", Value: "MODE", ClosedSet: []string{"pull", "push"}},
+					{Name: "workload-class", Short: "consumer workload class (default http for a function, worker otherwise)", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
 					{Name: "max-concurrency", Short: "maximum concurrent deliveries", Value: "N"},
 				}},
-				{Name: "update", Short: "Update a queue binding", Positionals: []string{"<slug>", "<binding-id>"}, Flags: []cliFlag{
+				{Name: "update", Short: "Update a queue binding", Positionals: []string{"<slug>", "<binding-id|name>"}, Flags: []cliFlag{
 					{Name: "queue-name", Short: "queue to bind", Value: "QUEUE"},
 					{Name: "mode", Short: "delivery mode", Value: "MODE", ClosedSet: []string{"pull", "push"}},
 					{Name: "workload-class", Short: "consumer workload class", Value: "CLASS", ClosedSet: []string{"worker", "job", "http"}},
 					{Name: "max-concurrency", Short: "maximum concurrent deliveries", Value: "N"},
 					{Name: "enabled", Short: "turn delivery on or off", Value: "BOOL", ClosedSet: []string{"true", "false"}},
 				}},
-				{Name: "rm", Short: "Retire a queue binding", Positionals: []string{"<slug>", "<binding-id>"}},
+				{Name: "rm", Short: "Retire a queue binding", Positionals: []string{"<slug>", "<binding-id|name>"}},
 			}},
 		},
 	},

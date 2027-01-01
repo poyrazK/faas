@@ -1,6 +1,7 @@
 package trafficguard_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -75,23 +76,23 @@ func TestPgMCPGatewayPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	promote(state.ErrMCPGatewayEvidenceStale)
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000001", revision); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000001", revision); err != nil {
 		t.Fatal(err)
 	}
 	// Restart after a successful CLI verification invalidates its old replay position.
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000002", 0); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000002", 0); err != nil {
 		t.Fatal(err)
 	}
 	promote(state.ErrMCPGatewayReplayPending)
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000002", revision); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000002", revision); err != nil {
 		t.Fatal(err)
 	}
-	_, err = pool.Exec(ctx, `UPDATE gateway_edge_rule_watermarks SET observed_at=clock_timestamp()-interval '11 seconds'`)
+	_, err = pool.Exec(ctx, `UPDATE gateway_traffic_policy_observations SET observed_at=clock_timestamp()-interval '11 seconds'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	promote(state.ErrMCPGatewayEvidenceStale)
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000002", revision); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000002", revision); err != nil {
 		t.Fatal(err)
 	}
 	// A new member is visible even if all previously audited members converged.
@@ -100,7 +101,7 @@ func TestPgMCPGatewayPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	promote(state.ErrMCPGatewayEvidenceStale)
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-new", "00000000-0000-0000-0000-000000000003", revision); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-new", "00000000-0000-0000-0000-000000000003", revision); err != nil {
 		t.Fatal(err)
 	}
 	// Hold a real policy transaction open while promotion starts. The traffic
@@ -145,7 +146,7 @@ func TestPgMCPGatewayPromotion(t *testing.T) {
 	revision = position.DesiredRevision
 	promote(state.ErrMCPGatewayReplayPending)
 	for _, node := range []string{"mcp-gateway", "mcp-new"} {
-		if err = s.UpsertGatewayEdgeRuleWatermark(ctx, node, "00000000-0000-0000-0000-000000000004", revision); err != nil {
+		if err = reportGatewayEdgeRules(ctx, s, node, "00000000-0000-0000-0000-000000000004", revision); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,21 +189,21 @@ func TestPgMCPGatewayPromotion(t *testing.T) {
 	if err != nil || monitoring.State != "active" || monitoring.DeploymentID != stable || monitoring.AdmissionID == "" {
 		t.Fatalf("monitoring snapshot: %+v %v", monitoring, err)
 	}
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000009", 0); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000009", 0); err != nil {
 		t.Fatal(err)
 	}
 	monitoring, err = s.MCPPolicyConvergenceSnapshot(ctx, account, app)
 	if err != nil || monitoring.State != "pending" || monitoring.UnconvergedGateways != 1 || monitoring.StaleGateways != 0 {
 		t.Fatalf("restart not detected: %+v %v", monitoring, err)
 	}
-	if _, err = pool.Exec(ctx, `UPDATE gateway_edge_rule_watermarks SET observed_at=clock_timestamp()-interval '11 seconds' WHERE node_name='mcp-gateway'`); err != nil {
+	if _, err = pool.Exec(ctx, `UPDATE gateway_traffic_policy_observations SET observed_at=clock_timestamp()-interval '11 seconds' WHERE node_name='mcp-gateway'`); err != nil {
 		t.Fatal(err)
 	}
 	monitoring, err = s.MCPPolicyConvergenceSnapshot(ctx, account, app)
 	if err != nil || monitoring.UnconvergedGateways != 1 || monitoring.StaleGateways != 1 {
 		t.Fatalf("stale replay double-counted: %+v %v", monitoring, err)
 	}
-	if err = s.UpsertGatewayEdgeRuleWatermark(ctx, "mcp-gateway", "00000000-0000-0000-0000-000000000009", revision); err != nil {
+	if err = reportGatewayEdgeRules(ctx, s, "mcp-gateway", "00000000-0000-0000-0000-000000000009", revision); err != nil {
 		t.Fatal(err)
 	}
 	other, err := s.CreateAccount(ctx, "monitor-other@example.com", api.PlanPro)
@@ -238,4 +239,23 @@ func TestPgMCPGatewayPromotion(t *testing.T) {
 		t.Fatalf("undeployed app was monitored: %+v %v", paused, err)
 	}
 
+}
+
+// reportGatewayEdgeRules acknowledges a revision the way a serving gateway
+// does: under its process's epoch, never through the retired watermark table
+// (prod hunt r163).
+func reportGatewayEdgeRules(ctx context.Context, s *state.PgStore, node, boot string, revision int64) error {
+	epoch, err := s.ReadGatewayTrafficEpoch(ctx, node)
+	if err != nil {
+		return err
+	}
+	if epoch.BootID != boot {
+		if epoch, err = s.RegisterGatewayTrafficEpoch(ctx, node, boot, epoch.Generation); err != nil {
+			return err
+		}
+	}
+	if err := s.ReportGatewayTrafficRuntime(ctx, epoch, state.GatewayTrafficFeatures{RateCounterMode: "local", RetryCounterMode: "local"}); err != nil {
+		return err
+	}
+	return s.ReportGatewayPolicyProgress(ctx, epoch, state.GatewayPolicyEdgeRules, revision)
 }
