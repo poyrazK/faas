@@ -319,6 +319,9 @@ touch them. The tables below map each earlier name.
 | `gregale agents offers signup-approve` | `gregale agent offer signup approve` |
 | `gregale agents offers signup-hold` | `gregale agent offer signup hold` |
 | `gregale agents offers signups` | `gregale agent offer signup list` |
+| `gregale agents offers widget-delete` | `gregale agent offer widget delete` |
+| `gregale agents offers widget-set` | `gregale agent offer widget set` |
+| `gregale agents offers widget` | `gregale agent offer widget get` |
 | `gregale agents pull` | `gregale agent pull` |
 | `gregale agents remotes create` | `gregale agent remote create` |
 | `gregale agents remotes list` | `gregale agent remote list` |
@@ -518,6 +521,8 @@ touch them. The tables below map each earlier name.
 | `gregale deployment timeline` | `gregale release timeline` |
 | `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
+| `gregale deployment visual-check` | `gregale release visual-check` |
+| `gregale deployment visual` | `gregale release visual` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
 | `gregale deploys cancel` | `gregale release cancel` |

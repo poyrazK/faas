@@ -63,6 +63,11 @@ var agentOfferVerbs = map[string]agentOfferVerb{
 	"page":           {run: agentOfferPage, usage: "page get"},
 	"page-set": {optional: []string{"seller-name", "home-url", "accent-color", "domain", "logo", "public-name", "signup-plan", "signups-per-day", "auth-app", "show-ratings"}, run: agentOfferPageSet,
 		usage: "page set [--seller-name NAME] [--home-url URL] [--accent-color #RRGGBB] [--domain HOST] [--logo FILE] [--public-name NAME --signup-plan PLAN] [--signups-per-day N] [--auth-app NAME] [--show-ratings[=false]] (none clears a field; --public-name none stops sign-ups)"},
+	// ADR-20261231165000.
+	"widget": {run: agentOfferWidget, usage: "widget get"},
+	"widget-set": {optional: []string{"site", "visitor-messages", "visitor-messages-per-day"}, run: agentOfferWidgetSet,
+		usage: "widget set [--site ORIGIN]... [--visitor-messages N] [--visitor-messages-per-day N] (--site replaces the list)"},
+	"widget-delete":   {run: agentOfferWidgetDelete, usage: "widget delete"},
 	"ratings":         {args: 1, run: agentOfferRatings, usage: "rating list <agent>"},
 	"signups":         {optional: []string{"standing"}, run: agentOfferSignups, usage: "signup list [--standing trial|card|approved|held]"},
 	"signup-approve":  {args: 1, run: agentOfferSignupApprove, usage: "signup approve <tenant-id>"},
@@ -91,6 +96,8 @@ type agentOfferFlags struct {
 	homeURL, accentColor, domain, logo               string
 	publicName, signupPlan, standing, authApp        string
 	signupsPerDay                                    int
+	sites                                            siteFlag
+	visitorMessages, visitorMessagesPerDay           int
 	set                                              map[string]bool
 }
 
@@ -131,6 +138,9 @@ func (f *agentOfferFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.publicName, "public-name", "", "name of the public page where strangers sign up, or none to stop sign-ups")
 	fs.StringVar(&f.signupPlan, "signup-plan", "", "tenant plan new customers start on; the page lists its agents")
 	fs.BoolVar(&f.showRatings, "show-ratings", false, "show on the public page how many charged customers were happy with each agent")
+	fs.Var(&f.sites, "site", "origin that may show the widget, such as https://www.example.com; repeatable")
+	fs.IntVar(&f.visitorMessages, "visitor-messages", 0, "messages a visitor may send before signing in: 0 to 3")
+	fs.IntVar(&f.visitorMessagesPerDay, "visitor-messages-per-day", 0, "messages all such visitors may send in one UTC day")
 	fs.IntVar(&f.signupsPerDay, "signups-per-day", 0, "new customers the page takes in one UTC day")
 	fs.StringVar(&f.authApp, "auth-app", "", "Gregale Auth app people may sign in with too, or none")
 	fs.StringVar(&f.standing, "standing", "", "only customers in this state: trial, card, approved or held")
@@ -681,6 +691,62 @@ func agentOfferPublicPage(ctx context.Context, c *Client, f *agentOfferFlags, re
 	return true, nil
 }
 
+// siteFlag collects --site values.
+type siteFlag []string
+
+func (s *siteFlag) String() string { return strings.Join(*s, " ") }
+
+func (s *siteFlag) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+func agentOfferWidget(ctx context.Context, c *Client, _ *agentOfferFlags) (any, error) {
+	return c.GetAgentWidget(ctx)
+}
+
+// agentOfferWidgetSet changes the fields given and keeps the others.
+func agentOfferWidgetSet(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
+	if len(f.set) == 0 {
+		return nil, errors.New("give at least one of --site, --visitor-messages and --visitor-messages-per-day")
+	}
+	widget, err := c.GetAgentWidget(ctx)
+	var refused *api.APIError
+	if errors.As(err, &refused) && refused.Problem.Code == api.CodeAgentWidgetNotFound {
+		if !f.set["site"] {
+			return nil, errors.New("you have no widget yet: name the sites that may show it with --site https://www.example.com")
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	req := api.AgentWidgetRequest{Sites: widget.Sites, VisitorMessages: widget.VisitorMessages, VisitorMessagesPerDay: widget.VisitorMessagesPerDay}
+	if f.set["site"] {
+		req.Sites = f.sites
+	}
+	if f.set["visitor-messages"] {
+		req.VisitorMessages = f.visitorMessages
+	}
+	if f.set["visitor-messages-per-day"] {
+		req.VisitorMessagesPerDay = f.visitorMessagesPerDay
+	}
+	return c.PutAgentWidget(ctx, req)
+}
+
+func agentOfferWidgetDelete(ctx context.Context, c *Client, _ *agentOfferFlags) (any, error) {
+	return agentOfferDone{OK: true, Message: "The widget is off on every site. Its key stays, so the script tags work again when you set sites."}, c.DeleteAgentWidget(ctx)
+}
+
+func printAgentWidget(tw io.Writer, v api.AgentWidget) {
+	visitors := "must sign in first"
+	if v.VisitorMessages > 0 {
+		visitors = fmt.Sprintf("may send %d first, all together %d a day", v.VisitorMessages, v.VisitorMessagesPerDay)
+	}
+	_, _ = fmt.Fprintf(tw, "Sites\t%s\nVisitors\t%s\nScript tag\t%s\n", strings.Join(v.Sites, " "), visitors, v.Script)
+	for _, warning := range v.Warnings {
+		_, _ = fmt.Fprintf(tw, "Warning\t%s\n", terminalSafe(warning.Message))
+	}
+}
+
 func agentOfferRatings(ctx context.Context, c *Client, f *agentOfferFlags) (any, error) {
 	return c.ListAgentRatings(ctx, f.arg)
 }
@@ -809,6 +875,8 @@ func printAgentOffers(w io.Writer, out any) error {
 		printAgentChargeDisputes(tw, v)
 	case api.AgentRunCharge:
 		printAgentRunCharges(tw, api.BillingCurrency, []api.AgentRunCharge{v})
+	case api.AgentWidget:
+		printAgentWidget(tw, v)
 	case api.AgentSellerPage:
 		printAgentPage(tw, v)
 	case api.AgentSignupList:

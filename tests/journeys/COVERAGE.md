@@ -116,7 +116,8 @@ the runs with their own tokens; the runs are scripts, so no model is used:
 charges), `bad_inputs_are_refused`, `limits_refuse_starts` (paused, monthly
 spend), `statement_bills_the_runs`, `customer_disputes_a_charge`
 (ADR-20261230092924: the seller rejects it with a reply), `waived_run_leaves_the_bill`,
-`margin_counts_memory`, `page_opens_once`, `trial_run_is_free`,
+`margin_counts_memory`, `page_opens_once`, `widget_opens_on_its_site`
+(ADR-20261231165000: a customer the seller vouches for, on a listed site only), `trial_run_is_free`,
 `schedule_starts_a_run`, `page_carries_the_seller`, `run_reads_a_file` (and no
 other customer's run can), `customer_webhook_gets_its_run`,
 `conversation_answers_twice` (skips while hosted conversations are hidden) and
@@ -128,7 +129,8 @@ that arrives by email, a card saved in Stripe, an offer in `gregale.yaml`, the p
 what a model answers in a conversation, files in a conversation, model cost
 and its markup, a customer's own model key, an approval the customer decides, a
 waiver after a finalized statement, a suspended customer, a customer's account
-at a provider, run emails, the page's logo and own domain.
+at a provider, run emails, the page's logo and own domain, the widget in a
+browser, its email link and visitors who have not signed in.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
 `TestScenarioTests` (full tier): `validate` (offline manifest check),
@@ -1040,6 +1042,7 @@ custom metric history, SLOs and synthetic checks were hidden for it.
 |---|---|---|---|
 | 1 | Resource labels and selectors on apps, crons, jobs and managed databases (preview; inventory row 1 carries them) | `TestResourceLabels`: `manifest_labels_applied` (a `gregale.yaml` `labels` map applied on deploy), `set` (`app label set`, labels in the app view), `unset` (twice: idempotent), `limit_refused` (past 32 labels: `label_limit_exceeded`, nothing written), `app_list_selector` (`=`, `in`, `notin`, `!key`), `api_selector` (`GET /v1/apps?selector=` filters on the server; an invalid selector is a 400 `invalid_label_selector`), `app_wait_selector` (`app wait -l` to Ready; exit 4 when nothing matches), `domain_list_selector`, `cron_labels` (set, `cron list -l`), `job_labels` (set, unset, list, `job list -l`). Every selector carries the run's own `e2ej-run` label. It skips while `resource-labels` is hidden for the account | managed database labels (a database holds the account's only database slot on most plans), the Kubernetes importer's labels, domain selection with a real custom domain (no test DNS zone), the dashboard's labels column and selector box, the MCP server's `selector` |
 | 25 | Progressive rollouts: canary ladder, traffic split, automatic rollback on 5xx (beta) | `TestTrafficSplitAndRollback`: `stage_v2_without_traffic` (`deploy --no-traffic` on a parked app), `production_wakes_v1_while_staged`, `staged_preview_serves_v2`, `split_50_50` (`release traffic set`, both weights in `release traffic status`), `split_serves_both`, `version_key_keeps_one_revision` (`Gregale-Version-Key`), `promote_refuses_changed_serving` (`--if-serving` while split: `traffic_serving_changed`), `promote_v2`, `rollback_on_5xx` (`--rollback-on-5xx` under the `immediate` release policy: a v3 answering 5xx rolls back to v2; skips below Pro); the default safe ladder in `TestSafeReleaseZeroDowntime` | `fast` and custom ladders, a gate holding or aborting a canary, `canary advance`, scheduled promotion (`--at`), version-affinity cookies |
+| 192 | Visual checks of releases (preview, ADR-20261229210000) | `TestVisualCheck`: `turns_on`, `first_check_finishes`, `changed_page_waits`, `accepted_release_goes_on` | pictures of a page taller than one screen, a page that moves by itself (unit tests) |
 | 189 | Migration check (preview, ADR-20261227090000) | `TestMigrationCheck`: `first_release_has_no_risks`, `new_migration_is_reported`, `blocked_deploy_leaves_the_release_serving`, `accepted_deploy_goes_on` | table locks and rebuilds (unit tests) |
 | 186 | Release notes (preview, ADR-20261225190000) | `TestReleaseNotes`: `first_release_has_nothing_before_it`, `second_release_lists_its_changes`, `the_next_release_is_announced_once`, `no_summary_without_commits` | commits and pull requests of a release deployed from GitHub, a written AI summary, and the Slack and email messages (unit tests) |
 | 187 | Release report (preview, ADR-20261225200000) | `TestReleaseReport`: `counts_releases`, `rollback_is_a_failed_release`, `account_report_lists_the_app` | an aborted canary and a replaced one (state tests) |
