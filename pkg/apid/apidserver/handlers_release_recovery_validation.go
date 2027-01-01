@@ -55,7 +55,7 @@ func (s *server) listReleaseRecoveryValidationAccounts(w http.ResponseWriter, r 
 	}
 	page, err := insights.ReleaseRecoveryValidationAccounts(ctx, analytics, scope.env.ID, review, recovery,
 		insights.ReleaseRecoveryValidationAccountsRequest{ActivationID: activation.String(), SegmentIndex: segment, After: query.Get("after")},
-		api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		s.analyticsRetentionDays(scope.acct), time.Now())
 	if err != nil {
 		writeReleaseRecoveryValidationAccountsError(w, err)
 		return
@@ -90,7 +90,7 @@ func (s *server) compareReleaseRecoveryValidationRetention(w http.ResponseWriter
 		return
 	}
 	result, err := insights.CompareReleaseRecoveryValidationRetention(ctx, analytics, scope.env.ID, review, recovery,
-		request, api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		request, s.analyticsRetentionDays(scope.acct), time.Now())
 	if err != nil {
 		writeReleaseRecoveryValidationAccountsError(w, err)
 		return
@@ -171,7 +171,7 @@ func (s *server) releaseRecoveryRetentionSnapshot(w http.ResponseWriter, r *http
 	}
 	request.AsOf = body.AsOf
 	snapshot, err := insights.SaveReleaseRecoveryValidationRetention(ctx, analytics, scope.env.ID, review, recovery,
-		request, body.SaveHash, api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		request, body.SaveHash, s.analyticsRetentionDays(scope.acct), time.Now())
 	if errors.Is(err, insights.ErrReleaseRecoveryRetentionChanged) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "release_recovery_retention_changed", "Retention comparison changed",
 			"Refresh the comparison and save it once both groups finish follow-up."))
@@ -243,7 +243,7 @@ func (s *server) scheduleReleaseRecoveryRetention(w http.ResponseWriter, r *http
 		api.WriteProblem(w, api.ErrInternal("fix retention comparison is unavailable"))
 		return
 	}
-	retentionDays := api.Plan(scope.acct.Plan).AnalyticsRetentionDays()
+	retentionDays := s.analyticsRetentionDays(scope.acct)
 	result, err := insights.CompareReleaseRecoveryValidationRetention(ctx, analytics, scope.env.ID, review, recovery,
 		request, retentionDays, time.Now())
 	if err != nil {
@@ -369,7 +369,7 @@ func (s *server) validateReleaseRecoveryFix(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	stored, err := insights.SaveRecoveryFixValidation(ctx, analytics, scope.env, review, recovery,
-		api.Plan(scope.acct.Plan).AnalyticsRetentionDays(), time.Now())
+		s.analyticsRetentionDays(scope.acct), time.Now())
 	var pending *insights.FunnelReleaseNotReady
 	if errors.As(err, &pending) {
 		w.Header().Set("Cache-Control", "no-store")

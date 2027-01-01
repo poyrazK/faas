@@ -247,8 +247,10 @@ func (t *missionTx) finishTeam(ctx context.Context) error {
 	if err != nil || !done {
 		return err
 	}
-	t.m, err = t.s.closeMission(ctx, t.tx, t.m, MissionFinished, t.now)
-	return err
+	if t.m, err = t.s.closeMission(ctx, t.tx, t.m, MissionFinished, t.now); err != nil {
+		return err
+	}
+	return t.s.deliverTeam(ctx, t.tx, t.m.ID)
 }
 
 // related lists the tasks r reads from besides its needs. Needed are the
@@ -290,7 +292,8 @@ func (s *Store) teamOf(ctx context.Context, db sqlc.DBTX, mission pgtype.UUID) (
 	if task.State == TaskDone {
 		out.Result = task.Result
 	}
-	return out, nil
+	out.Deliveries, err = s.teamDeliveries(ctx, db, r)
+	return out, err
 }
 
 func sameJSON(a, b json.RawMessage) bool {
@@ -320,8 +323,22 @@ func (t *missionTx) reopenable(ctx context.Context, r sqlc.AgentMissionTask) err
 
 // teamFor adds what a team's run is told about its team.
 func (t *missionTx) teamFor(ctx context.Context, out *MissionTaskRun) (err error) {
-	if out.Team, err = t.s.teamOf(ctx, t.tx, t.m.ID); err != nil || out.Task.Plan == nil {
+	if out.Team, err = t.s.teamOf(ctx, t.tx, t.m.ID); err != nil {
 		return err
+	}
+	if out.Team != nil {
+		d, err := t.s.teamDelivery(ctx, t.tx, t.m.ID)
+		if err != nil {
+			return err
+		}
+		for _, delivery := range d.declared {
+			if out.Task.Number == out.Team.ResultTask && !d.needsMissingPullRequest(delivery) {
+				out.Delivers = append(out.Delivers, delivery)
+			}
+		}
+	}
+	if out.Task.Plan == nil {
+		return nil
 	}
 	out.Members = make(map[string]string, len(out.Task.Plan.Agents))
 	for _, name := range out.Task.Plan.Agents {
