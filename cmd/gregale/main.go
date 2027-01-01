@@ -437,6 +437,8 @@ func run(args []string) (status int) {
 		return cmdAdd(args[1:])
 	case "bucket":
 		return cmdBucket(args[1:])
+	case "app-volumes":
+		return cmdAppVolumes(args[1:])
 	case "bindings":
 		return cmdBindings(args[1:])
 	case "deploy":
@@ -729,6 +731,8 @@ func run(args []string) (status int) {
 		return cmdSandboxPreviewPolicy(args[1:])
 	case "sandbox-telemetry":
 		return cmdSandboxTelemetry(args[1:])
+	case "sandbox-network-policy":
+		return cmdSandboxNetworkPolicy(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-egress-addresses":

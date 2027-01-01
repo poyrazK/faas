@@ -220,7 +220,7 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 		if app.AccountID != actor.ID || key != nil && key.OrgID != "" && !personalKey(r.Context(), store, key.OrgID, actor.ID) {
 			return state.Account{}, notFound(r)
 		}
-		return actor, personalSuspension(r, actor)
+		return actor, personalSuspension(r, store, actor)
 	}
 	org, err := store.OrgByID(r.Context(), app.OrgID)
 	if err != nil {
@@ -230,7 +230,7 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 		if app.AccountID != actor.ID || org.PersonalOwnerAccountID == nil || *org.PersonalOwnerAccountID != actor.ID {
 			return state.Account{}, notFound(r)
 		}
-		return actor, personalSuspension(r, actor)
+		return actor, personalSuspension(r, store, actor)
 	}
 	return authorizeShared(r, store, audit, actor, key, app, org)
 }
@@ -301,6 +301,9 @@ func authorizeShared(r *http.Request, store Store, audit authz.AuditEmitter, act
 		return state.Account{}, lookupProblem(r, err)
 	}
 	if !owner.Active() && !authmw.InactiveAccountMayReach(owner, r.Method, r.URL.Path) {
+		if p := authmw.QuotaStopProblemFor(r.Context(), store, owner); p != nil {
+			return state.Account{}, p
+		}
 		return state.Account{}, api.ErrAccountSuspended()
 	}
 	fence := state.OrgAccessFence{OrgID: org.ID, AccountID: actor.ID, Revision: snapshot.Revision}
@@ -315,12 +318,16 @@ func authorizeShared(r *http.Request, store Store, audit authz.AuditEmitter, act
 // middleware lets a billing-suspended caller through to app-addressed routes
 // so the app's owner decides (H87); for a personal app that owner is the
 // caller, so the suspension applies here exactly as it did at sign-in.
-func personalSuspension(r *http.Request, actor state.Account) *api.Problem {
+func personalSuspension(r *http.Request, store any, actor state.Account) *api.Problem {
 	if actor.Active() || authmw.InactiveAccountMayReach(actor, r.Method, r.URL.Path) {
 		return nil
 	}
 	if actor.AbuseHeld() {
 		return actor.InactiveProblem()
+	}
+	// A month's quota stop is not a payment problem (prod test 2026-12-31).
+	if p := authmw.QuotaStopProblemFor(r.Context(), store, actor); p != nil {
+		return p
 	}
 	return authmw.SuspendedProblem()
 }

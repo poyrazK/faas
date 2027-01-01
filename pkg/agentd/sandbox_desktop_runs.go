@@ -231,6 +231,9 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 		}
 		if s.scfg.DesktopRunSteps && !browser {
 			if g, ok := planDesktopRunGroup(uses, i, answered, w, h, s.scfg.DesktopRunWaitSteps); ok {
+				if s.scfg.DesktopRunQuietWaits {
+					g.untilQuiet()
+				}
 				group := s.runDesktopRunGroup(ctx, work, uses, g)
 				if group == nil {
 					return
@@ -322,7 +325,8 @@ func (s *Sandboxes) runDesktopRunTool(ctx context.Context, work *desktopRunWork,
 		return desktopRunError(u, "not run: the page was read again since this ref; use a ref of the latest page"), ""
 	case u.Toolset == desktoprun.ToolsetName && u.Name == "wait":
 		return desktopRunWait(ctx, u), ""
-	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog):
+	case work.screens && (u.Toolset == desktoprun.ToolsetName || u.Name == desktoprun.ToolClickDialog),
+		work.browser && !work.screens && u.Name == desktoprun.ToolDrag:
 		return s.runBrowserRunMember(ctx, work, key, u), ""
 	case work.browser && u.Name != desktoprun.ToolRequestHelp:
 		return s.runBrowserRunTool(ctx, work, key, u), ""

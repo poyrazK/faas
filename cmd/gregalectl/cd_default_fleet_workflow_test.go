@@ -13,7 +13,7 @@ import (
 func TestCDWorkflowsDefaultToTheLiveFleet(t *testing.T) {
 	input := regexp.MustCompile(`(?m)^      deploy_environment:\n(?:        .*\n|          .*\n)*?        default: (\S+)\n`)
 	for _, name := range []string{
-		"cd-platform.yml", "cd-controlplane.yml", "cd-compute.yml",
+		"cd-platform.yml", "cd-controlplane.yml", "cd-compute.yml", "cd-database.yml",
 		"cd-edge-node.yml", "cd-edge-units.yml", "cd-unit-watch.yml", "pki-renew.yml",
 	} {
 		defaults := input.FindAllStringSubmatch(readWorkflow(t, name), -1)

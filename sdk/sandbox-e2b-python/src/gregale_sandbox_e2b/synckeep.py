@@ -417,7 +417,11 @@ class Keeper:
         src, dst = _at(self._local, e.path), _at(os.path.join(d, "files"), e.path)
         os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
         if e.type == "symlink":
-            os.symlink(os.readlink(src), dst)
+            target = wsync.read_link(src)
+            try:
+                wsync.make_link(target, dst, os.path.isdir(src))
+            except OSError:  # an account that may not make links: its target in a file, as Git does
+                _write_whole(dst, [os.fsencode(target)])
             return
         # A sync replaces a file by rename and deletes it by unlink, so a hard
         # link keeps the contents.
@@ -476,6 +480,22 @@ def _runs_of(local_dir: str, state_dir: Optional[str]) -> Tuple[str, str, List[_
     return local, trash, [r for r in _read_runs(trash) if r.local == local and r.age <= _TRASH_KEEP]
 
 
+def _kept_link(full: str) -> str:
+    if os.path.islink(full):
+        return wsync.read_link(full)
+    with open(full, "rb") as f:
+        return os.fsdecode(f.read())
+
+
+def kept_exec(state_dir: str, local: str) -> Dict[Tuple[str, str], bool]:
+    """Which files the kept syncs of local replaced were executable, by path
+    and hash, for a system that cannot say so itself (wsync.recall_exec_from)."""
+    if wsync.KEEPS_EXEC:
+        return {}
+    runs = reversed(_runs_of(local, state_dir)[2])  # the newest decides
+    return {(f.entry.path, f.entry.hash): wsync.version(f.entry).endswith(":x") for r in runs for f in r.files}
+
+
 def kept_syncs(local_dir: str, *, state_dir: Optional[str] = None) -> List[KeptSync]:
     """The syncs of local_dir in the last 7 days that replaced or deleted local files, newest first."""
     out = []
@@ -507,7 +527,7 @@ def undo_sync(local_dir: str, *, from_id: Optional[str] = None, path: Optional[s
     for f in files:
         op = wsync.StreamOp(kind="put", path=f.entry.path, type=f.entry.type, mode=f.entry.mode, size=f.entry.size)
         if f.entry.type == "symlink":
-            op.target = os.readlink(_at(kept, f.entry.path))
+            op.target = _kept_link(_at(kept, f.entry.path))
         else:
             op.hash, op.source = f.entry.hash, _at(kept, f.entry.path)
         ops.append(op)

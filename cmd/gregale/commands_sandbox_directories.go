@@ -50,6 +50,9 @@ func cmdSandboxSessionImport(args []string) int {
 	defer func() { _ = file.Close() }()
 	session, err := client.GetSandbox(ctx, positional[0])
 	if err == nil {
+		session, err = resumePausedSandbox(ctx, client, session, "")
+	}
+	if err == nil {
 		session, err = sandboxReadyForCommands(ctx, client, session)
 	}
 	if err != nil {

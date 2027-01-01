@@ -348,6 +348,10 @@ HTTP 400 Bad Request · Invalid app visibility
 
 See [Networking](networking.md).
 
+### `app_volumes_unavailable`
+
+HTTP 403 Forbidden · App volumes unavailable; Job volumes unavailable
+
 ### `app_webhook_invalid`
 
 HTTP 400 Bad Request · Bad request; Invalid webhook
@@ -2392,6 +2396,10 @@ See [Jobs](jobs.md).
 
 HTTP 403 Forbidden · Task not live
 
+### `job_volume_one_task`
+
+HTTP 400 Bad Request · One task writes a volume
+
 ### `jobs_not_allowed`
 
 HTTP 402 Payment Required · Jobs unavailable on this plan
@@ -3863,6 +3871,12 @@ See [Plans and pricing](plans.md).
 ### `plan_triggers_not_allowed`
 
 HTTP 402 Payment Required · Triggers unavailable on this plan
+
+See [Plans and pricing](plans.md).
+
+### `plan_visual_checks_not_allowed`
+
+HTTP 402 Payment Required · Visual checks unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
@@ -6017,6 +6031,38 @@ HTTP 409 Conflict · Verification link from another Gregale
 Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
+### `visual_check_not_ready`
+
+HTTP 409 Conflict · Visual check still running
+
+Try again in a minute.
+
+### `visual_check_required`
+
+HTTP 409 Conflict · Release waiting for its visual check
+
+See [See what looks different in a release](visual-checks.md).
+
+### `volume_no_version`
+
+HTTP 409 Conflict · Volume has no stored version
+
+### `volume_not_shared`
+
+HTTP 403 Forbidden · Volume is not shared
+
+### `volume_publish_failed`
+
+The response's `title` and `detail` describe the failure.
+
+### `volume_version_gone`
+
+HTTP 409 Conflict · Volume version is gone
+
+### `volumes_not_placed`
+
+HTTP 503 Service Unavailable · Volumes could not be placed
 
 ## W
 

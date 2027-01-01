@@ -338,6 +338,20 @@ func clusterMajor(pgVersion []byte) (int, error) {
 	return major, nil
 }
 
+const postmasterPIDFile = "postmaster.pid"
+
+// clearStalePostmaster removes the lock file a crashed VM's postmaster left.
+// Its pid means nothing in a VM that booted since, but when some process has
+// it PostgreSQL refuses to start, and its status line still says "ready".
+// guest-init is the only one that starts PostgreSQL, one server at a time,
+// so before a start any lock file is stale.
+func clearStalePostmaster(dataDir string) error {
+	if err := os.Remove(filepath.Join(dataDir, postmasterPIDFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // postmasterReady reports whether postmaster.pid records the "ready"
 // status (line 8), which PostgreSQL writes once it accepts connections.
 func postmasterReady(pidFile []byte) bool {
@@ -377,12 +391,22 @@ func lookupPasswdUser(passwd []byte, name string) (uid, gid int, ok bool) {
 }
 
 // databaseRestoreCommand fetches each WAL file recovery asks for from the
-// restore source's archive, through the host relay.
-const databaseRestoreCommand = "/sbin/init archive-wal get %f %p"
+// restore source's archive, through the host relay. PostgreSQL itself fails
+// a restore whose files run out before its target. One that may end with the
+// archive uses databaseRestoreToEndCommand, which aborts when the archive
+// cannot be reached instead of passing that off as its end.
+const (
+	databaseRestoreCommand      = "/sbin/init archive-wal get %f %p"
+	databaseRestoreToEndCommand = "/sbin/init archive-wal restore %f %p"
+)
 
 // recoverySettings are the targeted-recovery parameters of a restore boot.
-func recoverySettings(target time.Time, timeline uint32) []string {
-	settings := []string{"-c", "restore_command=" + databaseRestoreCommand}
+func recoverySettings(target time.Time, timeline uint32, untilEnd bool) []string {
+	command := databaseRestoreCommand
+	if untilEnd {
+		command = databaseRestoreToEndCommand
+	}
+	settings := []string{"-c", "restore_command=" + command}
 	if timeline != 0 {
 		settings = append(settings, "-c", "recovery_target_timeline="+strconv.FormatUint(uint64(timeline), 10))
 	}

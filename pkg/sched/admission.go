@@ -381,6 +381,10 @@ type Request struct {
 	// the only copy of the deployment's app layer while its upload runs
 	// (ADR-20261204195146). Empty means the shared store holds the layer.
 	PendingLayerNodeID string
+	// VolumeNodeIDs restricts placement to the nodes that have copies of the
+	// volume versions the deployment reads (ADR-20261228093500 §3): a boot
+	// elsewhere would wait for the download. Empty means no restriction.
+	VolumeNodeIDs []string
 	// PrioritizeSnapshotLocality is reserved for an authenticated deployment
 	// smoke. The candidate's first public request must use a fitting node
 	// already holding its snapshot when one is known; choosing an empty node

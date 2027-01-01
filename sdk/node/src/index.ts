@@ -65,6 +65,7 @@ export {
   type FunctionEventTriggerConfig,
   type FunctionHookContext,
   type FunctionQueueBindingConfig,
+  type FunctionVolumeConfig,
   type FunctionSnapshotHooks,
   type FunctionWebhookConfig,
 } from './function-config.js';

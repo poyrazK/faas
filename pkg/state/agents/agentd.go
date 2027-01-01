@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -90,6 +91,9 @@ type Claim struct {
 	// Override is what a member of a fan-out does differently from its
 	// version (ADR-20261224162000).
 	Override RunOverride
+	// EarlierTries are the candidates of an escalation that did not pass
+	// before this one started (ADR-20261224162000 amendment 5).
+	EarlierTries []agentfanout.EarlierTry
 	// ConversationID is the conversation the run is a turn of, if any.
 	ConversationID string
 	// ConversationBudgetMillicents is what the conversation has left for this
@@ -187,6 +191,9 @@ func (s *Store) ClaimRunShared(ctx context.Context, owner, token string, ttl tim
 					claim.KeepWorkspace, claim.Checkpoints, claim.Memory = false, false, false
 				}
 				claim.KeepWorkspace = claim.KeepWorkspace || claim.Override.KeepWorkspace
+				if claim.EarlierTries, err = s.earlierTries(ctx, tx, claim.AccountID, runID); err != nil {
+					return err
+				}
 				if claim.Memory {
 					if claim.Memories, err = s.recentRunMemories(ctx, tx, runID); err != nil {
 						return err
@@ -574,6 +581,9 @@ func (s *Store) notifyFinished(ctx context.Context, tx pgx.Tx, accountID, runID 
 	}
 	if err := s.q.InsertAgentRunMemoryJob(ctx, tx, runID); err != nil {
 		return fmt.Errorf("queue the run's memory: %w", err)
+	}
+	if err := s.q.InsertAgentRunGrading(ctx, tx, runID); err != nil {
+		return fmt.Errorf("queue the run's grading: %w", err)
 	}
 	run := runFrom(row)
 	payload := api.AgentRunFinishedWebhookPayload{RunID: run.ID, Agent: run.AgentName, AgentID: run.AgentID,

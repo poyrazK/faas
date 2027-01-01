@@ -12,7 +12,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { clockOffset } from '../src/api.js';
-import { Sandbox, SyncConflictError, keptSyncs, undoSync } from '../src/index.js';
+import { Sandbox, SyncConflictError, type SyncOpts, keptSyncs, undoSync } from '../src/index.js';
 import { CHUNK_MAX, CHUNK_THRESHOLD, chunkFile } from '../src/chunks.js';
 import { Bases, HashFile } from '../src/synckeep.js';
 import { mergeText } from '../src/textmerge.js';
@@ -99,7 +99,8 @@ test('a scan sees the tree pkg/wsync saw', async () => {
     for (const l of V.scan.links) await fsp.symlink(l.target, path.join(dir, l.path));
     const m = await w.localMatcher(dir);
     const res = await w.scan(dir, m);
-    assert.deepEqual(res.entries.map(clean), V.scan.entries.map(clean));
+    const seen = (e: w.Entry) => clean(w.fileModes.keepsExec ? e : { ...e, mode: 0 });
+    assert.deepEqual(res.entries.map(seen), V.scan.entries.map(seen));
     assert.deepEqual(m.patterns, V.scan.patterns);
   } finally {
     await fsp.rm(dir, { recursive: true, force: true });
@@ -251,6 +252,7 @@ test('the push stream this SDK writes reads back as its ops, and Go reads the fi
     }
     await fsp.symlink('a.txt', path.join(dir, 'link'));
     const scanned = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
+    for (const [p, [, mode]] of Object.entries(files)) scanned.get(p)!.mode = mode; // Windows has none
     const old = 'f:' + '1'.repeat(64);
     const ops: w.Op[] = [
       { kind: 'put', path: 'a.txt', entry: scanned.get('a.txt'), base: old },
@@ -339,6 +341,14 @@ function fakeSandbox(workspace: string, dirs: 'synced' | 'refused' | 'unknown' =
   const sent = { chunks: 0, bytes: 0 };
   /** The session's state, and its open files:watch streams. */
   const session = { state: 'ready' };
+  /** The executable files, where the system running the tests has no such bit. */
+  const execs = new Set<string>();
+  const relOf = (dir: string, p: string) => path.relative(workspace, path.join(dir, p)).split(path.sep).join('/');
+  const scan = async (dir: string, m: w.Matcher) => {
+    const res = await w.scan(dir, m);
+    for (const e of res.entries) w.recallExec(e, execs.has(relOf(dir, e.path)));
+    return res;
+  };
   const watches = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const emit = (event: string, data: unknown) => {
     for (const c of watches) c.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
@@ -383,7 +393,7 @@ function fakeSandbox(workspace: string, dirs: 'synced' | 'refused' | 'unknown' =
       const m = new w.Matcher(req.ignore);
       if (req.dirs && dirs === 'refused') return json(400, { title: 'Bad Request', status: 400, code: 'validation_failed', detail: 'unknown field "dirs"' });
       if (!existsSync(path.join(workspace, req.path))) return json(404, { title: 'Not Found', status: 404, code: 'sandbox_entry_not_found', detail: 'no such directory' });
-      const res = await w.scan(path.join(workspace, req.path), m);
+      const res = await scan(path.join(workspace, req.path), m);
       const lines = res.entries.map((e) => JSON.stringify(e));
       const listed = req.dirs && dirs === 'synced';
       if (listed) for (const [d, skips] of res.dirs) lines.push(JSON.stringify({ path: d, type: 'dir', hash: '', ...(skips ? { size: 1 } : {}) }));
@@ -393,7 +403,7 @@ function fakeSandbox(workspace: string, dirs: 'synced' | 'refused' | 'unknown' =
     const dir = path.join(workspace, url.searchParams.get('path') ?? '.');
     if (sub === '/files:fetch') {
       const want = new TextDecoder().decode(body as Uint8Array).split('\n').filter(Boolean);
-      const idx = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
+      const idx = w.newIndex((await scan(dir, new w.Matcher())).entries);
       const ops = want.map((x): w.Op => ({ kind: 'put', path: x, entry: idx.get(x), base: w.ABSENT }));
       for (const op of ops) {
         if (url.searchParams.get('chunked') === 'true' && (op.entry?.size ?? 0) >= CHUNK_THRESHOLD) op.chunks = (await chunkFile(path.join(dir, op.path))).refs;
@@ -440,11 +450,13 @@ function fakeSandbox(workspace: string, dirs: 'synced' | 'refused' | 'unknown' =
       const dels = ops.filter((o) => o.kind === 'delete').map((o): w.Op => ({ kind: 'delete', path: o.path, base: o.base! }));
       const deleted = await w.applyDeletes(dir, dels);
       await applyDirs(dir, taken.remove, taken.make);
+      for (const op of ops) execs.delete(relOf(dir, op.path));
+      for (const op of puts) if (op.type === 'file' && op.mode & 0o111) execs.add(relOf(dir, op.path));
       return json(200, { written: applied.written, deleted: deleted.deleted, bytes: applied.bytes });
     }
     return json(404, { code: 'not_found' });
   };
-  return { calls, store, sent, session, watches, emit, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
+  return { calls, store, sent, session, execs, watches, emit, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
 }
 
 async function put(root: string, rel: string, content: string) {
@@ -453,6 +465,139 @@ async function put(root: string, rel: string, content: string) {
 }
 
 const read = (root: string, rel: string) => fsp.readFile(path.join(root, rel), 'utf8');
+
+test('a system without an executable bit keeps the one files have in the sandbox', async () => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  const was = w.fileModes.keepsExec;
+  w.fileModes.keepsExec = false;
+  try {
+    const f = fakeSandbox(remote);
+    const sb = await Sandbox.connect(ID, f.opts);
+    for (const [p, c] of [['run.sh', 'one'], ['same.sh', 'same'], ['mine.sh', 'theirs']] as const) {
+      await put(remote, p, c);
+      f.execs.add(p);
+    }
+    await put(local, 'same.sh', 'same');
+    await put(local, 'mine.sh', 'mine');
+    const step = async (planned: string[], execs = 'mine.sh run.sh same.sh', opts: SyncOpts = {}) => {
+      const r = await sb.sync(local, { stateDir: state, ...opts });
+      assert.deepEqual([r.applied, r.conflicts, r.planned.map((o) => `${o.side} ${o.op} ${o.path}`)], [true, [], planned]);
+      assert.equal([...f.execs].sort().join(' '), execs);
+      return r;
+    };
+    // mine.sh differs on the first sync, and the sandbox's is replaced.
+    await step(['pull put run.sh', 'push put mine.sh'], undefined, { onConflict: 'local' });
+    await step([]);
+    await put(local, 'run.sh', 'two');
+    await step(['push put run.sh']);
+    await put(remote, 'run.sh', 'three');
+    await step(['pull put run.sh']);
+    // Renamed here.
+    await fsp.rename(path.join(local, 'run.sh'), path.join(local, 'tool.sh'));
+    await step(['push delete run.sh', 'push put tool.sh'], 'mine.sh same.sh tool.sh');
+    // Deleted there, and brought back here.
+    await fsp.rm(path.join(remote, 'tool.sh'));
+    f.execs.delete('tool.sh');
+    const r = await step(['pull delete tool.sh'], 'mine.sh same.sh');
+    assert.equal((await undoSync(local, { stateDir: state, from: r.keptAs })).applied, true);
+    await step(['push put tool.sh'], 'mine.sh same.sh tool.sh');
+    await step([], 'mine.sh same.sh tool.sh');
+  } finally {
+    w.fileModes.keepsExec = was;
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync pulls links to directories, and undo brings back the one it replaced', async () => {
+  await pair({}, async ({ local, remote, state, sb }) => {
+    await put(remote, 'v1/f', 'one');
+    await w.makeLink('v1', path.join(remote, 'now'), true);
+    await w.makeLink('now', path.join(remote, 'also'), true);
+    assert.equal((await sb.sync(local, { stateDir: state })).applied, true);
+    assert.deepEqual([await read(local, 'now/f'), await read(local, 'also/f')], ['one', 'one']);
+    await put(remote, 'deep/v2/f', 'two');
+    await fsp.rm(path.join(remote, 'now'));
+    await w.makeLink('deep/v2', path.join(remote, 'now'), true);
+    const r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.planned.map((o) => o.path)], [true, ['deep/v2/f', 'now']]);
+    assert.equal(await read(local, 'also/f'), 'two');
+    assert.equal((await undoSync(local, { stateDir: state, from: r.keptAs })).applied, true);
+    assert.equal(await read(local, 'now/f'), 'one');
+    assert.deepEqual((await sb.sync(local, { stateDir: state })).planned.map((o) => o.path), ['now']);
+    assert.equal(await read(remote, 'also/f'), 'one');
+  });
+});
+
+test('an account that may not make links gets the files, and the links are named', async () => {
+  await pair({ was: 'file' }, async ({ local, remote, state, sb }) => {
+    await fsp.rm(path.join(remote, 'was'));
+    await put(remote, 'f', 'one');
+    for (const p of ['was', 'link']) await w.makeLink('f', path.join(remote, p), false);
+    const left = ['link', 'was'].map((p) => ({ path: p, reason: w.SKIPPED_LINK }));
+    const { granted } = w.linkRights;
+    w.linkRights.granted = async () => false;
+    try {
+      let r = await sb.sync(local, { stateDir: state });
+      assert.deepEqual([r.applied, r.skipped, r.planned.map((o) => `${o.side} ${o.op} ${o.path}`)], [true, left, ['pull put f']]);
+      r = await sb.sync(local, { stateDir: state });
+      assert.deepEqual([r.applied, r.skipped, r.planned, r.inSync], [true, left, [], 1]);
+    } finally {
+      w.linkRights.granted = granted;
+    }
+    assert.deepEqual([await read(local, 'was'), existsSync(path.join(local, 'link'))], ['file', false]);
+    const r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.skipped, r.planned.map((o) => o.path)], [true, [], ['link', 'was']]);
+    assert.deepEqual([await read(local, 'link'), await read(local, 'was')], ['one', 'one']);
+  });
+});
+
+test('Sandbox.sync leaves out what it cannot read, on both sides, and names it', async (t) => {
+  const [local, remote, state] = await Promise.all([tmpdir(), tmpdir(), tmpdir()]);
+  const locked = ['locked [1] ', 'shut'];
+  const modes = (file: number, dir: number) => Promise.all([fsp.chmod(path.join(local, locked[0]!), file), fsp.chmod(path.join(local, locked[1]!), dir)]);
+  try {
+    if (process.platform === 'win32') return t.skip('no permission bits here');
+    for (const p of [locked[0]!, 'shut/a', 'b']) await put(local, p, 'one');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    assert.deepEqual((await sb.sync(local, { stateDir: state })).skipped, []);
+
+    await modes(0, 0);
+    if (await fsp.readdir(path.join(local, 'shut')).then(() => true, () => false)) return t.skip('this user reads every file');
+    await put(local, 'b', 'two');
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.deepEqual(r.skipped, locked.map((p) => ({ path: p, reason: w.SKIPPED_UNREADABLE })));
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['push put b']);
+    assert.deepEqual([await read(remote, locked[0]!), await read(remote, 'shut/a'), await read(remote, 'b')], ['one', 'one', 'two']);
+
+    // What the sandbox changed meanwhile comes here once they can be read.
+    await put(remote, locked[0]!, 'theirs');
+    await fsp.rm(path.join(remote, 'shut/a'));
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.planned, r.inSync], [true, [], 1]);
+    await assert.rejects(sb.sync(local, { stateDir: state, only: [{ path: 'shut/a', version: 'x' }] }), /shut\/a cannot be read here/);
+    await modes(0o644, 0o755);
+    r = await sb.sync(local, { stateDir: state });
+    assert.deepEqual([r.applied, r.skipped, r.conflicts], [true, [], []]);
+    assert.deepEqual(r.planned.map((o) => `${o.side} ${o.op} ${o.path}`), ['pull put locked [1] ', 'pull delete shut/a', 'pull mkdir shut']);
+    assert.equal(await read(local, locked[0]!), 'theirs');
+
+    // An ignore file that cannot be read may name a secret: nothing is sent.
+    await put(local, 'svc/.gitignore', '.env\n');
+    await put(local, 'svc/.env', 'secret');
+    await fsp.chmod(path.join(local, 'svc/.gitignore'), 0);
+    await assert.rejects(sb.sync(local, { stateDir: state }), /svc\/\.gitignore cannot be read/);
+    await assert.rejects(fsp.stat(path.join(remote, 'svc')));
+  } finally {
+    await modes(0o644, 0o755).catch(() => {});
+    await Promise.all([local, remote, state].map((d) => fsp.rm(d, { recursive: true, force: true })));
+  }
+});
+
+test('too many unreadable paths are named in the error', () => {
+  const skipped = Array.from({ length: w.MAX_PATTERNS + 1 }, (_, i) => ({ path: `m/${i}`, reason: w.SKIPPED_UNREADABLE }));
+  assert.throws(() => new w.Unreadable(skipped).exclude(new w.Matcher()), /4097 files or directories cannot be read, such as m\/0, /);
+});
 
 test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it', async () => {
   const local = await tmpdir();
@@ -714,6 +859,7 @@ test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options',
 
 test('a name with a line break is not a sync path and no scan lists it', async () => {
   for (const p of ['a\nb', 'a\rb', 'dir/x\n']) assert.equal(w.validPath(p), false, JSON.stringify(p));
+  if (process.platform === 'win32') return; // no such names there
   const dir = await tmpdir();
   await fsp.writeFile(path.join(dir, 'ok'), '1');
   await fsp.writeFile(path.join(dir, 'a\nb'), '2');
@@ -834,7 +980,7 @@ test('a pulled file takes only the executable bit of the mode the sandbox sent',
   });
   assert.equal(res.applied, true, JSON.stringify(res));
   const mode = (p: string) => statSync(path.join(dir, p)).mode & 0o777;
-  assert.deepEqual([mode('open.txt'), mode('run.sh'), mode('locked.txt')], [0o644, 0o755, 0o644]);
+  if (w.fileModes.keepsExec) assert.deepEqual([mode('open.txt'), mode('run.sh'), mode('locked.txt')], [0o644, 0o755, 0o644]);
 });
 
 test('.git in any letter case, nested staging names and names that are not UTF-8 are never synced', () => {
@@ -940,7 +1086,7 @@ test('undo restores deleted files with their mode, and refuses files edited sinc
 
     u = await undoSync(local, { stateDir: state, path: 'dir/a.txt' });
     assert.deepEqual([u.applied, u.restored], [true, 1]);
-    assert.equal(statSync(path.join(local, 'dir/a.txt')).mode & 0o777, 0o600);
+    if (w.fileModes.keepsExec) assert.equal(statSync(path.join(local, 'dir/a.txt')).mode & 0o777, 0o600);
     assert.equal(await read(local, 'dir/b.txt'), 'edited since');
 
     u = await undoSync(local, { stateDir: state, from: r.keptAs, force: true });

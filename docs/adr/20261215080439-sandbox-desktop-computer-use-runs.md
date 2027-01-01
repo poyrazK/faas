@@ -653,3 +653,38 @@ report every morning.
    but stored batches and schedules can still be read, cancelled and deleted.
    Waiting desktop runs then take none of the places browser runs share, and
    end after a day.
+
+## Amendment 11 (2026-12-31): a wait before the screenshot ends when the screen is quiet
+
+On production (rc.425), 20 real tasks with `claude-sonnet-5-6` spent 491 s of
+their 1,397 s in the waits the model asks for. The recorded actions of the 19
+that passed were replayed without a model and the screen was sampled
+through each wait: of 207 waits, 169 changed nothing on the screen, and 154
+(379 s of 481 s) were the last step before a screenshot.
+
+1. **The rule.** With the switch on, a `desktop_wait` that is the last step
+   of its group ends once the screen has not changed for 0.4 s, after 0.8 s
+   at least and `wait_ms` at most. Every change counts, however small: a
+   loading page's spinner changes every 0.04 s or so and holds the wait, a
+   blinking text cursor every 0.4 to 0.5 s does not.
+2. **What it costs.** In the replay it saved 244 s of the 379 s, about a sixth
+   of the runs' time, and 17 screenshots would have differed from the ones
+   after the full wait: by the clock, the text cursor or Chromium's fading
+   "Sign in" label, never by anything of the task. A program that starts
+   slowly and shows nothing meanwhile can still be missed. The model then
+   sees the unchanged screen and waits again; a `wait` that opens a turn is
+   no step of a group and keeps its whole time. Replayed with `wait-quiet`
+   itself, 133 such waits took 124 s instead of 358 s, and every task ended
+   as it did with the full waits.
+3. **Only the last wait.** A wait between two steps keeps its time. The step
+   after it would act on a screen nobody has looked at, and those waits are
+   a fifth of the time.
+4. **Who measures.** The guest does, with `gregale-desktop wait-quiet
+   --max-ms N`: reading the screen from vmmd would be a call per sample. The
+   processor's load was tried as a second signal and dropped, because late
+   changes came while it was idle.
+5. **Rollout.** The step carries `until_quiet`. An older schedd or vmmd drops
+   the field, and an older desktop image refuses the command, and each then
+   waits the whole time, so there is no order to keep.
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_QUIET_WAITS` on agentd is off by default
+   until the same tasks have been run with it.

@@ -9,8 +9,8 @@
   },
   "overrides": {
     "rimraf": "^6.1.4",
-    "glob": "^14.0.7",
-    "minimatch": "^11.0.8"
+    "glob": "^15.0.14",
+    "minimatch": "^11.0.25"
   },
   "devDependencies": {
     "esbuild": "0.25.0"

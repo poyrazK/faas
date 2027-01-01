@@ -366,6 +366,10 @@ type MemStore struct {
 	discoveryReceipts                          map[string]struct{}
 	revisionPins                               map[string]time.Time
 	releaseNoteSummaries                       []ReleaseNoteSummary
+	visualChecks                               map[string]VisualCheck
+	releaseVisualChecks                        map[string]*memReleaseVisualCheck
+	releaseNotesDeliveries                     map[string]ReleaseNotesDelivery
+	releaseNotesSends                          map[string]*memReleaseNotesSend
 	migrationChecks                            map[string]MigrationCheckRecord
 	imagePreparations                          map[string]ImagePreparation
 	deploymentActivationMu                     sync.Mutex
@@ -26729,6 +26733,9 @@ func (m *MemStore) UpdateAlertRule(ctx context.Context, id string, p UpdateAlert
 	}
 	if p.AgentName != nil {
 		r.AgentName = *p.AgentName
+	}
+	if p.AgentScoreName != nil {
+		r.AgentScoreName = *p.AgentScoreName
 	}
 	// Action (issue #976 / ADR-122 / SAFE-RELEASES-B). Pointer PATCH
 	// shape so a missing field leaves the row alone. Mirrors the

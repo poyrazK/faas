@@ -1,5 +1,6 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .accept_visual_check_request import AcceptVisualCheckRequest
 from .account_abuse_hold import AccountAbuseHold
 from .account_abuse_hold_action import AccountAbuseHoldAction
 from .account_abuse_hold_action_response import AccountAbuseHoldActionResponse
@@ -3223,6 +3224,7 @@ from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEd
 from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
+from .get_visual_check_picture_picture import GetVisualCheckPicturePicture
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .get_workflow_agent_approval_response_200 import GetWorkflowAgentApprovalResponse200
 from .get_workflow_agent_patch_response_200 import GetWorkflowAgentPatchResponse200
@@ -6287,6 +6289,7 @@ from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
 from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_changes_delivery_issue import PostgresChangesDeliveryIssue
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
 from .postgres_database_task import PostgresDatabaseTask
@@ -7719,7 +7722,12 @@ from .release_next_action import ReleaseNextAction
 from .release_next_action_kind import ReleaseNextActionKind
 from .release_notes import ReleaseNotes
 from .release_notes_commit import ReleaseNotesCommit
+from .release_notes_delivery import ReleaseNotesDelivery
+from .release_notes_delivery_last import ReleaseNotesDeliveryLast
+from .release_notes_delivery_last_channel_state import ReleaseNotesDeliveryLastChannelState
+from .release_notes_delivery_last_state import ReleaseNotesDeliveryLastState
 from .release_notes_pull_request import ReleaseNotesPullRequest
+from .release_notes_ready_webhook_payload import ReleaseNotesReadyWebhookPayload
 from .release_notes_summary import ReleaseNotesSummary
 from .release_notes_summary_state import ReleaseNotesSummaryState
 from .release_outcome_check import ReleaseOutcomeCheck
@@ -8720,6 +8728,7 @@ from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
 from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
+from .set_release_notes_delivery_request import SetReleaseNotesDeliveryRequest
 from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
 from .set_release_recovery_fix_request_validation_window_days import SetReleaseRecoveryFixRequestValidationWindowDays
 from .set_route_health_gate_request import SetRouteHealthGateRequest
@@ -8741,6 +8750,7 @@ from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
 from .set_stored_workflow_publish_policy_request import SetStoredWorkflowPublishPolicyRequest
 from .set_stored_workflow_publish_policy_request_mode import SetStoredWorkflowPublishPolicyRequestMode
+from .set_visual_check_request import SetVisualCheckRequest
 from .set_workflow_recovery_policy_request import SetWorkflowRecoveryPolicyRequest
 from .severity_counts import SeverityCounts
 from .sidecar import Sidecar
@@ -9326,6 +9336,12 @@ from .validate_stored_workflow_request import ValidateStoredWorkflowRequest
 from .validate_stored_workflow_response import ValidateStoredWorkflowResponse
 from .verification_contract import VerificationContract
 from .verification_contract_contract import VerificationContractContract
+from .visual_check import VisualCheck
+from .visual_check_page import VisualCheckPage
+from .visual_check_page_pictures_item import VisualCheckPagePicturesItem
+from .visual_check_page_state import VisualCheckPageState
+from .visual_check_settings import VisualCheckSettings
+from .visual_check_state import VisualCheckState
 from .vulnerability import Vulnerability
 from .vulnerability_severity import VulnerabilitySeverity
 from .wake_timeline_app import WakeTimelineApp
@@ -9610,6 +9626,7 @@ from .workspace_route_regression_outcome import WorkspaceRouteRegressionOutcome
 from .workspace_route_regressions_response import WorkspaceRouteRegressionsResponse
 
 __all__ = (
+    "AcceptVisualCheckRequest",
     "AccountAbuseHold",
     "AccountAbuseHoldAction",
     "AccountAbuseHoldActionResponse",
@@ -12739,6 +12756,7 @@ __all__ = (
     "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
+    "GetVisualCheckPicturePicture",
     "GetWorkerRolloutObservationScope",
     "GetWorkflowAgentApprovalResponse200",
     "GetWorkflowAgentPatchResponse200",
@@ -15590,6 +15608,7 @@ __all__ = (
     "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresChangesDeliveryIssue",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
     "PostgresDatabaseTask",
@@ -16937,7 +16956,12 @@ __all__ = (
     "ReleaseNextActionKind",
     "ReleaseNotes",
     "ReleaseNotesCommit",
+    "ReleaseNotesDelivery",
+    "ReleaseNotesDeliveryLast",
+    "ReleaseNotesDeliveryLastChannelState",
+    "ReleaseNotesDeliveryLastState",
     "ReleaseNotesPullRequest",
+    "ReleaseNotesReadyWebhookPayload",
     "ReleaseNotesSummary",
     "ReleaseNotesSummaryState",
     "ReleaseOutcomeCheck",
@@ -17912,6 +17936,7 @@ __all__ = (
     "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
+    "SetReleaseNotesDeliveryRequest",
     "SetReleaseRecoveryFixRequest",
     "SetReleaseRecoveryFixRequestValidationWindowDays",
     "SetRouteHealthGateRequest",
@@ -17933,6 +17958,7 @@ __all__ = (
     "SetStoredWorkflowFailurePolicyRequest",
     "SetStoredWorkflowPublishPolicyRequest",
     "SetStoredWorkflowPublishPolicyRequestMode",
+    "SetVisualCheckRequest",
     "SetWorkflowRecoveryPolicyRequest",
     "SeverityCounts",
     "Sidecar",
@@ -18486,6 +18512,12 @@ __all__ = (
     "ValidateStoredWorkflowResponse",
     "VerificationContract",
     "VerificationContractContract",
+    "VisualCheck",
+    "VisualCheckPage",
+    "VisualCheckPagePicturesItem",
+    "VisualCheckPageState",
+    "VisualCheckSettings",
+    "VisualCheckState",
     "Vulnerability",
     "VulnerabilitySeverity",
     "WakeTimelineApp",

@@ -59,7 +59,7 @@ runs) measured how agents look things up:
   index; 3.6 MB of Markdown, mostly large preview pages such as mcp,
   data-api and operations).
 - A docs change now needs `UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex`;
-  CI fails until the index is regenerated.
+  CI fails until the index is regenerated. (Until amendment 1.)
 - Preview docs reach only the accounts that can use the feature, without
   being published.
 
@@ -74,3 +74,23 @@ runs) measured how agents look things up:
   points at them.
 - Re-run the agent eval and compare its help-lookup share (38%) with this
   baseline.
+
+## Amendment 1 (2026-12-26): embed the pages, not a generated index
+
+`index.json.gz` was one 2 MB binary holding every page, so any two pull
+requests that touched customer docs conflicted, and each merge to main sent
+the others back through CI. It is gone. `docs/shipped.go` embeds the shipped
+pages' Markdown from `docs/`, and `pkg/docsindex` builds the pages from it on
+first use.
+
+- Editing a page needs no further step, and the shipped text cannot go stale.
+- `docs/shipped.go` is generated and lists pages only (slug, file,
+  capabilities), one per line. It changes when a page is added, removed,
+  published or held back; `UPDATE_DOCS_INDEX=1 go test ./pkg/docsindex`
+  rewrites it and `TestShippedListIsCurrent` checks it.
+- Only listed files are embedded (`TestOnlyShippedPagesAreEmbedded`), so
+  internal and dark pages, and `customer-pages.json` itself, stay out of the
+  binaries as before.
+- The pages are no longer compressed inside the binaries, which grow by about
+  4.4 MB (6.4 MB of Markdown instead of a 2 MB gzip). Release archives are
+  compressed, so downloads stay about the same size.

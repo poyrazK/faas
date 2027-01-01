@@ -2876,6 +2876,12 @@ const ConfigGuardBaseline = time.Hour
 const ConfigGuardCheckIntervalSeconds = 15
 const ConfigGuardBatchSize = 50
 
+// ConfigGuardMinFailedBoots is how many failed boots of the live deployment
+// after a config change, with none in the baseline and no request served with
+// the new config, count as the change crashing the app at start. One failed
+// boot can be a node fault.
+const ConfigGuardMinFailedBoots = 2
+
 // Deploy freezes (ADR-20261019071733). An account, and a company organization
 // (amendment 4), each hold at most ReleaseFreezesMax unlifted freezes that
 // have not ended; reasons are at most
@@ -4362,6 +4368,10 @@ const (
 	// model the catalog does not know (cost-control review 2026-11-19, N17).
 	OutboundAIUnknownModelOutputReserveTokens int64 = 32_768
 	OutboundAIReserveBytesPerToken            int64 = 4
+	// OutboundAIAnswerBytesPerToken estimates the output tokens of an answer
+	// whose stream was cut before its usage (ADR-20261231150000). English
+	// prose has about four bytes a token, code and other scripts fewer.
+	OutboundAIAnswerBytesPerToken int64 = 3
 	// A generation call that continues context stored at the provider
 	// (previous_response_id, a conversation, a stored prompt, cached
 	// content, an uploaded file) reserves its model's context window from
@@ -13585,11 +13595,32 @@ const (
 	AgentSignupsPerDayDefault = 50
 	AgentSignupsPerDayMax     = 1000
 
+	// ADR-20261231165000: the widget on a seller's sites. AgentWidgetSitesMax
+	// bounds the origins of one seller. A visitor who has not signed in may
+	// send up to AgentVisitorMessagesMax messages of AgentVisitorMessageMaxBytes,
+	// and all visitors of a seller together ...PerDay in one UTC day. The
+	// limits per client address are per apid. The conversation is deleted
+	// AgentVisitorConversationRetentionDays after its last message.
+	AgentWidgetSitesMax                   = 10
+	AgentWidgetSiteMaxBytes               = 300
+	AgentWidgetPageURLMaxBytes            = 2048
+	AgentVisitorMessagesMax               = 3
+	AgentVisitorMessagesPerDayDefault     = 100
+	AgentVisitorMessagesPerDayMax         = 1000
+	AgentVisitorMessagesPerIPPerDay       = 20
+	AgentVisitorSessionsPerIPPerHour      = 10
+	AgentVisitorMessageMaxBytes           = 4000
+	AgentVisitorConversationRetentionDays = 1
+
 	// ADR-20261228160000: a public page shows an agent's ratings once
 	// AgentRatingPublicMinCustomers charged customers rated it in the last
 	// AgentRatingWindowDays.
 	AgentRatingPublicMinCustomers = 5
 	AgentRatingWindowDays         = 365
+
+	// ADR-20261230092924: a customer may dispute a run's charge for this many
+	// days after the run finished.
+	AgentChargeDisputeDays = 30
 )
 
 // AgentCustomerShare is the part of an account limit that runs its customers
@@ -13628,6 +13659,11 @@ var (
 	// AgentTriggersPerAgent caps the triggers one agent of a gregale.yaml
 	// declares; each also counts toward the app's WorkflowMaxPerApp.
 	AgentTriggersPerAgent = 5
+	// AgentTriggersPerTeam caps the triggers of one agent team, which count
+	// toward WorkflowMaxPerApp too. A trigger starts nothing while its team
+	// has AgentTeamMissionsOpenMax open missions (ADR-20261229103500).
+	AgentTriggersPerTeam     = 5
+	AgentTeamMissionsOpenMax = 20
 
 	// AgentTestsPerAgent caps the test cases one agent declares, and
 	// AgentTestExpectMax the checks of one case (ADR-20261223120000 §5).
@@ -13683,11 +13719,13 @@ var (
 	AgentRolloutSpendIncreaseMax = 1000
 	// AgentRolloutBaselineRuns is how many of the old version's latest runs
 	// the new one is compared with, AgentRolloutFailuresMin the failed runs
-	// before it can go back, and AgentRolloutSpendRunsMin the finished runs of
-	// each version before their spend is compared.
+	// before it can go back, AgentRolloutSpendRunsMin the finished runs of
+	// each version before their spend is compared, and AgentRolloutScoreRunsMin
+	// the graded ones before their scores are.
 	AgentRolloutBaselineRuns = 50
 	AgentRolloutFailuresMin  = 2
 	AgentRolloutSpendRunsMin = 5
+	AgentRolloutScoreRunsMin = 5
 	// AgentRolloutBatch bounds the rollouts one worker pass judges, and
 	// AgentRolloutNoticeAttempts how often its email is tried.
 	AgentRolloutBatch          = 50
@@ -13741,6 +13779,9 @@ var (
 	// AgentFanoutJudgeInstructionsMaxBytes what its judge is told.
 	AgentFanoutTestMaxBytes              = 4 << 10
 	AgentFanoutJudgeInstructionsMaxBytes = 8 << 10
+	// AgentFanoutFeedbackFileMaxBytes caps each file a later candidate of an
+	// escalation gets about an earlier one (amendment 5).
+	AgentFanoutFeedbackFileMaxBytes = 32 << 10
 	// AgentFanoutLoserWorkspaceHours is how long the files of candidates that
 	// did not win are kept, so that a person can choose another winner and
 	// continue from it (amendment 3). They count toward no plan limit.
@@ -14187,6 +14228,11 @@ var (
 	// most of SandboxDesktopStepsTimeoutSec: one wait of
 	// SandboxDesktopRunWaitMaxSec, or several shorter ones.
 	SandboxDesktopStepsWaitMaxMS = SandboxDesktopRunWaitMaxSec * 1000
+	// A wait step that ends once the screen is quiet (amendment 11) asks the
+	// guest only when it is longer than SandboxDesktopQuietWaitMinMS: the
+	// guest watches the screen for 800 ms at least, so a shorter one saves
+	// nothing.
+	SandboxDesktopQuietWaitMinMS = 1000
 	// On a desktop whose image predates act --wait, a step but the last runs
 	// alone and is followed by a pause of SandboxDesktopStepPauseMS in place
 	// of the settle wait (the MCP act tool's and gregale_desktop's steps).
@@ -14226,6 +14272,16 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxNetworkPoliciesMax bounds an account's named network policies
+	// (ADR-20261230143000 §1).
+	SandboxNetworkPoliciesMax = [4]int{1, 5, 20, 100}
+	// SandboxNetworkPolicyDenyRulesMax and SandboxNetworkPolicyOwnDenyRulesMax
+	// bound a named policy's deny rules and those a session adds to it. With the
+	// account's SandboxEgressRulesMax and one for SandboxEgressNothing they
+	// come to at most twice that, all a node takes for one session, so an edit
+	// never makes a list too long.
+	SandboxNetworkPolicyDenyRulesMax    = 60
+	SandboxNetworkPolicyOwnDenyRulesMax = 39
 	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
@@ -14489,6 +14545,13 @@ var (
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{1, 5, 20, 50}
+	// SandboxCreatesPerMinute paces the sessions an account starts, by
+	// create, batch create, fork and checkpoint start together
+	// (ADR-20261226180000 amendment 1). The caps on open sessions do not
+	// bound churn: on 2026-12-26 a Free account opened and closed 25
+	// sessions in 23 s, each a VM start. A whole minute's sessions may start
+	// at once, so each plan's number holds its largest batch and fork.
+	SandboxCreatesPerMinute = [4]int{10, 60, 300, 1200}
 	// SandboxCheckpointsMax bounds an account's checkpoints
 	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
 	// backup until deleted, metered as sandbox storage. Failed ones count
@@ -14792,6 +14855,9 @@ var (
 	// account; past it nothing new is kept.
 	AgentMemoryFactsMax        = [4]int{0, 100, 500, 1_000}
 	AgentMemoryAccountFactsMax = [4]int{0, 1_000, 25_000, 250_000}
+	// AgentScoringRunsPerDay is how many of an account's runs a model may
+	// grade in a UTC day (ADR-20261222121500 amendment 8).
+	AgentScoringRunsPerDay = [4]int{0, 50, 500, 5_000}
 	// AgentConversationsPerAccount is how many conversations with hosted
 	// agents an account may have open (ADR-20261224213000), and
 	// AgentConversationWorkspacesKept how many of them keep their files: past
@@ -14843,6 +14909,19 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// SandboxMCPCallsPerDayMax is one sandbox session's tool calls through its
+	// MCP gateway in one UTC day (ADR-20261231093237), by plan. It is a day's
+	// count because a persistent session has no end. The servers and tools a
+	// session names are bounded as an agent version's are.
+	SandboxMCPCallsPerDayMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// A session opens at most SandboxMCPDialsPerSecond connections to its MCP
+	// gateway after a burst, on every plan: each one makes vmmd sign an
+	// assertion and dial outboundd, which apps and agent runs share. An MCP
+	// client keeps its connection open between calls.
+	SandboxMCPDialsPerSecond = 5
+	SandboxMCPDialBurst      = 32
 
 	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
 	// default capability policy (ADR-20261027090016 amendment 4 rollout
@@ -15155,6 +15234,44 @@ const (
 	AgentRunLoopLimitMax    = 100
 	AgentRunLoopCallsMax    = 4
 	AgentRunLoopToolNameMax = 128
+	// Automatic scoring (ADR-20261222121500 amendment 8). A version has up to
+	// AgentScoringCriteriaMax criteria, each explained in
+	// AgentScoringRubricMaxBytes. The model reads up to
+	// AgentScoringPartMaxBytes each of the agent's instructions, the run's
+	// input and its result, and AgentScoringStepsMaxBytes of recorded steps,
+	// the newest. Its reason for a grade is cut at
+	// AgentScoringReasonMaxBytes.
+	AgentScoringCriteriaMax    = 5
+	AgentScoringSampleDefault  = 10
+	AgentScoringRubricMaxBytes = 2_000
+	AgentScoringModelMaxBytes  = 128
+	AgentScoringPartMaxBytes   = 16 << 10
+	AgentScoringStepsMaxBytes  = 32 << 10
+	AgentScoringReasonMaxBytes = 1_000
+	// A claimed run is graded within AgentScoringLeaseSec or claimed again,
+	// AgentScoringAttemptsMax times in all; the call may take
+	// AgentScoringCallTimeoutSec. A reasoning model's thinking counts as
+	// output.
+	AgentScoringLeaseSec    = 180
+	AgentScoringAttemptsMax = 3
+	// A failed call is tried again after AgentScoringRetrySec. An outboundd
+	// grades AgentScoringWorkers runs at once, each of another account, and
+	// reads up to AgentScoringAnswerMaxBytes of the model's answer.
+	AgentScoringRetrySec           = 180
+	AgentScoringWorkers            = 4
+	AgentScoringAnswerMaxBytes     = 64 << 10
+	AgentScoringCallTimeoutSec     = 90
+	AgentScoringOutputMaxTokens    = 1_500
+	AgentScoringReasoningMaxTokens = 8_000
+	// A run that waited AgentScoringPendingMaxSec is not graded any more. A
+	// rollout waits for its runs' grades for AgentScoringSettleSec.
+	AgentScoringPendingMaxSec = 24 * 3600
+	AgentScoringSettleSec     = 3600
+	// AgentScoringStatusDays is how far back the status counts runs.
+	AgentScoringStatusDays = 7
+	// AgentRunScoreAlertRunsMin is how many scored runs a window needs before
+	// an agent_run_score_avg rule can fire.
+	AgentRunScoreAlertRunsMin = 5
 	// AgentRunOutputEventSec is how often a run that writes output records
 	// how much it wrote.
 	AgentRunOutputEventSec = 10
@@ -15766,6 +15883,10 @@ const (
 	AgentMissionFileUploadSeconds    = 600
 	AgentMissionFileSweepBatch       = 100
 	AgentMissionRunFilesMaxBytes     = 32 << 20
+	// With a checkout, a run gets its task's files in its start frame, within
+	// the allowance of a conversation's files (ADR-20261229103500 §4).
+	AgentMissionCheckoutFilesMax      = AgentConversationTurnFilesMax
+	AgentMissionCheckoutFilesMaxBytes = AgentConversationTurnFileBytesMax
 	// What the mission page shows of a mission.
 	AgentMissionPageTasksMax    = 500
 	AgentMissionPageMessagesMax = 30
@@ -15926,6 +16047,32 @@ const (
 	AgentContextInjectMaxBytes     = 128 << 10
 	AgentContextInjectCacheSeconds = 15
 	AgentContextInjectCacheEntries = 1024
+	AgentContextInjectCacheBytes   = 64 << 20
+	// Rules that apply to some tasks (ADR-20261218233807 amendment 16): the
+	// rules a resolution takes and the files under rules/ read for them, the size of each and of
+	// all, the paths and the words one names, its line in the list, the text
+	// of matching rules a call may get besides the pinned text, and the file
+	// names of a conversation they are compared with, and the work for it (about
+	// 150 ms when all is used). By
+	// meaning, a rule matches when it is among the AgentContextRuleNearestMax
+	// chunks nearest to the first AgentContextRuleTaskMaxBytes of the task;
+	// the answer is kept for AgentContextRuleNearestCacheSeconds, and for
+	// AgentContextRuleNearestRetrySeconds while vectors are missing.
+	AgentContextRulesMax                = 100
+	AgentContextRuleFilesReadMax        = 400
+	AgentContextRuleMaxBytes            = 32 << 10
+	AgentContextRulesTotalMaxBytes      = 256 << 10
+	AgentContextRuleConditionsMax       = 32
+	AgentContextRuleGlobSteps           = 256 // Copies of a glob made to expand a header's {a,b}.
+	AgentContextRuleLineMaxLen          = 300
+	AgentContextRuleRunsMax             = 8192 // Runs whose rules a gateway remembers.
+	AgentContextRulesInjectMaxBytes     = 64 << 10
+	AgentContextRulePathsMax            = 2000
+	AgentContextRuleMatchWork           = 5_000_000
+	AgentContextRuleNearestMax          = 3
+	AgentContextRuleTaskMaxBytes        = 1000
+	AgentContextRuleNearestCacheSeconds = 600
+	AgentContextRuleNearestRetrySeconds = 60
 	// Needs and proposals (ADR-20261218233807 §6, §8). A run records at most
 	// AgentContextNeedsPerRunMax needs and an account holds at most
 	// AgentContextOpenNeedsMax open ones; needs are kept
@@ -15969,6 +16116,23 @@ const (
 	ReleaseNotesSummaryExpiryMinutes   = 15
 	ReleaseNotesSummaryQueueMinutes    = 60
 	ReleaseNotesSummaryWorkers         = 4
+	// Sending the notes (ADR-20261229180000): how often apid looks for
+	// releases, how many it handles per pass, the lease on one, how far back a
+	// release may have taken over, the tries while GitHub is unavailable, and
+	// what a channel message and a webhook payload hold.
+	ReleaseNotesSendIntervalSecs  = 30
+	ReleaseNotesSendBatch         = 20
+	ReleaseNotesSendLeaseSecs     = 600
+	ReleaseNotesSendLookbackHours = 168
+	ReleaseNotesSendAttemptsMax   = 5
+	// Notes that cannot be written for another reason are tried this often,
+	// about 13 hours, and then skipped.
+	ReleaseNotesSendFailuresMax       = 18
+	ReleaseNotesNoticeItemsMax        = 12
+	ReleaseNotesNoticeItemMaxBytes    = 140
+	ReleaseNotesNoticeSummaryMaxBytes = 700
+	ReleaseNotesNoticeChangesMaxBytes = 300
+	ReleaseNotesWebhookCommitsMax     = 100
 	// Migration check (ADR-20261227090000): the SQL migrations one source may
 	// hold, the size of one new file and of all it reads, the new files and
 	// risks it keeps, and how long it may delay a deploy.
@@ -16068,8 +16232,8 @@ const (
 	// worker claims at once and for how long, how often it tries, when a
 	// failed text is asked for again, how long a search waits for its query's
 	// vector, how long an unused vector is kept, how many of the nearest
-	// chunks a search adds, how long the call for a query may take, and how
-	// many accounts' files and queries an outboundd embeds at once.
+	// chunks a search adds, how long the call for a query may take, how many
+	// packages' vectors a process compares at once, and how many accounts' files and queries an outboundd embeds at once.
 	AgentContextEmbedChunkBytes         = 1500
 	AgentContextEmbedBatchChunks        = 16
 	AgentContextEmbedResponseMaxBytes   = 4 << 20
@@ -16085,6 +16249,7 @@ const (
 	AgentContextEmbedQueryRetentionDays = 7
 	AgentContextSearchSemanticHitsMax   = 10
 	AgentContextEmbedQueryCallTimeoutS  = 5
+	AgentContextComparisonsMax          = 4
 	AgentContextEmbedFileWorkers        = 4
 	AgentContextEmbedQueryWorkers       = 16
 
@@ -26442,6 +26607,75 @@ const (
 	// SandboxTelemetryErrorMaxBytes bounds the error a destination shows.
 	SandboxTelemetryErrorMaxBytes = 512
 )
+
+// Visual checks of releases (ADR-20261229210000).
+const (
+	// A check opens up to VisualCheckPathsMax pages three times each: once in
+	// the serving release and twice in the new one.
+	VisualCheckPathsMax     = 5
+	VisualCheckPathMaxBytes = 512
+	VisualCheckWidthDefault = 1280
+	VisualCheckWidthMin     = 320
+	VisualCheckWidthMax     = 1920
+	// VisualCheckHeight is the browser window's height; the picture is of the
+	// whole page.
+	VisualCheckHeight = 800
+	// VisualCheckSettleMS is how long a loaded page gets to finish drawing.
+	VisualCheckSettleMS = 1500
+	// VisualCheckMaxDifferenceDefault is in hundredths of a percent.
+	VisualCheckMaxDifferenceDefault = 2
+	VisualCheckCommentMaxBytes      = 1000
+	// VisualCheckHoldHours is how long a held release waits to be accepted
+	// before its rollout is aborted.
+	VisualCheckHoldHours = 24
+	// VisualCheckPictureDays is how long the pictures of a release that no
+	// longer serves are kept.
+	VisualCheckPictureDays = 30
+
+	VisualCheckIntervalSecs  = 10
+	VisualCheckLookbackHours = 24 * 30
+	// VisualCheckBatch is how many checks one apid runs at a time, each of
+	// another account.
+	VisualCheckBatch = 8
+	// VisualCheckTimeoutSecs bounds one check, its browser session included.
+	// The lease is longer, so no check still runs when another starts.
+	VisualCheckTimeoutSecs = 480
+	VisualCheckLeaseSecs   = 600
+	VisualCheckAttemptsMax = 4
+	// VisualCheckPixelsMax is the largest full-page picture: the widest page
+	// by SandboxScreenshotFullPageMaxPx.
+	VisualCheckPixelsMax = VisualCheckWidthMax * 16_384
+)
+
+// VisualChecksEnabled are the plans that may turn visual checks on: a check
+// uses sandbox browser time, which Free does not have.
+var VisualChecksEnabled = [4]bool{false, true, true, true}
+
+// AppVolumeRollbackDeploymentsKept is how many of an app's newest
+// superseded deployments, per scope, keep the volume versions they read,
+// so a rollback to one still has its data (ADR-20261228093500 §2).
+const AppVolumeRollbackDeploymentsKept = 5
+
+// VolumeReadCacheDefaultGB is how much of a node's disk the volume versions
+// its apps read may take (FAAS_VMMD_VOLUME_READ_CACHE_GB; 0 boots no app
+// with volumes there). It holds the largest volume a plan allows.
+const VolumeReadCacheDefaultGB = 200
+
+// AppVolumeCopyNodes is how many nodes a deployment's volume versions are
+// copied to before its first boot: a second one keeps a wake off a node that
+// has none. AppVolumePrimeWait is how long one attempt at that boot waits for
+// the first copy, and AppVolumePrepareMaxWait how long the deployment does
+// before it fails (ADR-20261228093500 §3).
+const (
+	AppVolumeCopyNodes      = 2
+	AppVolumePrimeWait      = 90 * time.Second
+	AppVolumePrepareMaxWait = 45 * time.Minute
+)
+
+// JobVolumePublishMax is how long the platform tries to store the volume a
+// job wrote before the attempt fails (ADR-20261228093500 §4). The job's VM is
+// gone by then, so the time is not billed.
+const JobVolumePublishMax = 30 * time.Minute
 
 // Web agents whose settings and site Gregale keeps (ADR-20261223163000
 // decisions 14 and 15). They are the same on every plan: the AI gateway's

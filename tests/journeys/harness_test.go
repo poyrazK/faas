@@ -1474,7 +1474,31 @@ func (tg *target) redact(s string) string {
 func (tg *target) addSensitive(value string) {
 	tg.sensitiveMu.Lock()
 	defer tg.sensitiveMu.Unlock()
-	tg.sensitive = append(tg.sensitive, value)
+	tg.sensitive = append(tg.sensitive, writtenForms(value)...)
+}
+
+// writtenForms are value as it is and as Go's JSON writes it, where &, < and
+// > are escapes.
+func writtenForms(value string) []string {
+	forms := []string{value}
+	if raw, err := json.Marshal(value); err == nil {
+		if escaped := string(raw[1 : len(raw)-1]); escaped != value {
+			forms = append(forms, escaped)
+		}
+	}
+	return forms
+}
+
+// carriesAny reports whether raw, an answer's bytes, holds one of values.
+func carriesAny(raw []byte, values ...string) bool {
+	for _, value := range values {
+		for _, form := range writtenForms(value) {
+			if strings.Contains(string(raw), form) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func tail(s string, n int) string {
