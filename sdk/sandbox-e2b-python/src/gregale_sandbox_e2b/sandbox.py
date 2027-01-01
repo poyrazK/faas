@@ -7,6 +7,7 @@ and the API key.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -383,9 +384,10 @@ class Sandbox:
         if _get_or_create and (envs or ports or folders or storage_state is not None):
             setup = secrets.token_hex(8)
             labels = metadata
-            if labels is None and checkpoint:
+            source = body.get("checkpoint")
+            if labels is None and source:
                 # A checkpoint's own labels apply only when the request has none.
-                labels = Sandbox.get_checkpoint(checkpoint, **connection).labels
+                labels = Sandbox.get_checkpoint(source, **connection).labels
             body["labels"] = {**(labels or {}), SETUP_LABEL: setup}
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
@@ -1355,14 +1357,53 @@ class Sandbox:
         False when there is none. Sessions started from it keep running."""
         return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
 
-    def create_snapshot(self) -> "SnapshotInfo":
-        """Saves the files in /workspace; Sandbox.create(snapshot_id=...) starts from them.
+    def create_snapshot(self, *, workspace_only: bool = False) -> "SnapshotInfo":
+        """Saves the whole sandbox: its memory, processes, packages and
+        files. Sandbox.create(snapshot_id) starts any number of sessions
+        from it, and it is kept until delete_snapshot. It is a checkpoint
+        under a generated name, so it counts toward the plan's checkpoints.
 
-        Unlike E2B's call it keeps no memory, processes or files outside
-        /workspace: create_checkpoint keeps those.
+        Gregale only: workspace_only=True saves the files in /workspace
+        alone; that snapshot expires with the plan's snapshot retention.
         """
-        res = self._conn.json("POST", "/workspace:persist", json_body={})
-        return SnapshotInfo(snapshot_id=res["snapshot_id"])
+        if workspace_only:
+            res = self._conn.json("POST", "/workspace:persist", json_body={})
+            return SnapshotInfo(snapshot_id=res["snapshot_id"])
+        name = f"snapshot-{secrets.token_hex(12)}"
+        try:
+            self.create_checkpoint(name)
+        except UnsupportedException as err:
+            raise UnsupportedException(
+                "create_snapshot", f"{err.__cause__ or err}. create_snapshot(workspace_only=True) saves the files in /workspace"
+            ) from err
+        except BaseException:
+            # Half a snapshot has no id anyone holds, and it counts toward the plan.
+            with contextlib.suppress(Exception):
+                self._conn.api.control("DELETE", f"/v1/sandbox-checkpoints/{name}")
+            raise
+        return SnapshotInfo(snapshot_id=name)
+
+    def _list_own_snapshots(self, **opts: Any) -> "SnapshotPaginator":
+        return SnapshotPaginator(self._conn.api, self.sandbox_id)
+
+    @classmethod
+    def _list_snapshots(cls, sandbox_id: Optional[str] = None, *, limit: Optional[int] = None, **opts: Any) -> "SnapshotPaginator":
+        return SnapshotPaginator(_ApiOpts(**opts).api(), sandbox_id)
+
+    #: create_snapshot's snapshots, newest first: the account's on the class
+    #: (sandbox_id narrows it), this session's on an instance. They come as
+    #: one page.
+    list_snapshots = _ClassOrInstance(
+        lambda self, **opts: self._list_own_snapshots(**opts), lambda cls, *a, **opts: cls._list_snapshots(*a, **opts)
+    )
+
+    @staticmethod
+    def delete_snapshot(snapshot_id: str, **opts: Any) -> bool:
+        """Deletes a snapshot create_snapshot made; False when there is none.
+        Sessions started from it keep running."""
+        if not _SNAPSHOT.match(snapshot_id):
+            raise InvalidArgumentException(f'"{snapshot_id}" is not a create_snapshot id; a workspace or folder snapshot expires on its own')
+        return Sandbox.delete_checkpoint(snapshot_id, **opts)
 
     def snapshot_folder(self, path: str) -> "SnapshotInfo":
         """Gregale only: saves one folder of /workspace, such as
@@ -1451,6 +1492,33 @@ class SnapshotInfo:
     extra: Dict[str, Any] = field(default_factory=dict)
 
 
+class SnapshotPaginator:
+    """The snapshots create_snapshot made, newest first, as one page."""
+
+    def __init__(self, api: Api, sandbox_id: Optional[str] = None) -> None:
+        self._api = api
+        self._sandbox_id = sandbox_id
+        self._done = False
+
+    @property
+    def has_next(self) -> bool:
+        return not self._done
+
+    def next_items(self) -> List[SnapshotInfo]:
+        if self._done:
+            return []
+        try:
+            res = self._api.control("GET", "/v1/sandbox-checkpoints")
+        except ApiError as err:
+            raise to_sandbox_error(err, "Sandbox.list_snapshots") from err
+        self._done = True
+        return [
+            SnapshotInfo(snapshot_id=k["name"])
+            for k in res.get("items") or []
+            if _SNAPSHOT.match(k["name"]) and k["state"] == "ready" and self._sandbox_id in (None, k.get("source_sandbox_id"))
+        ]
+
+
 #: 100 years of 365 days, the longest paused retention: E2B's "until you kill it".
 PAUSED_RETENTION_MAX = 100 * 365 * 86_400
 
@@ -1477,6 +1545,19 @@ def _lifecycle_retention(lifecycle: Optional[Dict[str, Any]]) -> Optional[int]:
     # None is E2B's "until you kill it", as in set_paused_retention.
     seconds = lifecycle["paused_retention"]
     return PAUSED_RETENTION_MAX if seconds is None else _paused_retention('lifecycle["paused_retention"]', seconds)
+
+
+#: The ids create_snapshot answers: a checkpoint's generated name.
+_SNAPSHOT = re.compile(r"^snapshot-[0-9a-f]{24}$")
+
+
+def _snapshot_checkpoint(template: Optional[str], snapshot_id: Optional[str], checkpoint: Optional[str]) -> Optional[str]:
+    """The checkpoint a create starts from: one named, or a snapshot of the
+    whole sandbox given as E2B does (as the template) or as snapshot_id."""
+    for ref in (template, snapshot_id):
+        if ref and _SNAPSHOT.match(ref):
+            return ref
+    return checkpoint
 
 
 def _create_body(
@@ -1513,6 +1594,9 @@ def _create_body(
     name = template or "base"
     # A name that is not a preset is one of the account's templates.
     source: Dict[str, Any]
+    checkpoint = _snapshot_checkpoint(template, snapshot_id, checkpoint)
+    if checkpoint == snapshot_id:
+        snapshot_id = None
     if checkpoint:
         # A checkpoint fixes the session's shape, so no template goes with it.
         source = {"checkpoint": checkpoint}

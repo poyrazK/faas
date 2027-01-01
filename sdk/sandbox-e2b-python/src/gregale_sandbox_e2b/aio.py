@@ -25,7 +25,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Union
 
 from .commands import CommandHandle, Commands, Pty
 from .filesystem import WatchHandle
-from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, _kill_quietly
+from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, SnapshotPaginator, _kill_quietly
 from .syncwatch import SyncWatch
 from .template import Template
 from .volume import Volume
@@ -101,6 +101,8 @@ def _wrap(value: Any) -> Any:
         return AsyncSyncWatch(value)
     if isinstance(value, SandboxPaginator):
         return AsyncSandboxPaginator(value)
+    if isinstance(value, SnapshotPaginator):
+        return AsyncSnapshotPaginator(value)
     if hasattr(value, "__next__") and not isinstance(value, (str, bytes)):
         return _AsyncIter(value)
     return value
@@ -175,6 +177,10 @@ class AsyncSandboxPaginator(_AsyncProxy):
     """Pages of the account's live sessions: await next_items() while has_next."""
 
 
+class AsyncSnapshotPaginator(_AsyncProxy):
+    """list_snapshots' page: await next_items() while has_next."""
+
+
 class _AsyncClassOrInstance:
     """A coroutine method on the class (with a sandbox ID) and on an instance, as Sandbox's."""
 
@@ -188,6 +194,14 @@ class _AsyncClassOrInstance:
             return await _call(target, *args, **kwargs)
 
         return method
+
+
+class _AsyncSnapshots:
+    """list_snapshots, which answers its paginator at once as list does."""
+
+    def __get__(self, obj: Any, objtype: Any = None) -> Callable[..., "AsyncSnapshotPaginator"]:
+        target = Sandbox.list_snapshots if obj is None else obj._sync.list_snapshots
+        return lambda *args, **kwargs: AsyncSnapshotPaginator(target(*args, **kwargs))
 
 
 class AsyncSandbox(_AsyncProxy):
@@ -275,6 +289,13 @@ class AsyncSandbox(_AsyncProxy):
     async def delete_checkpoint(name: str, **opts: Any) -> bool:
         """Gregale only: deletes a checkpoint; False when there is none."""
         return await _call(Sandbox.delete_checkpoint, name, **opts)
+
+    @staticmethod
+    async def delete_snapshot(snapshot_id: str, **opts: Any) -> bool:
+        """Deletes a snapshot create_snapshot made; False when there is none."""
+        return await _call(Sandbox.delete_snapshot, snapshot_id, **opts)
+
+    list_snapshots = _AsyncSnapshots()
 
     def get_host(self, port: int) -> str:
         return self._sync.get_host(port)

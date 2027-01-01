@@ -1,12 +1,13 @@
-export { Sandbox, SandboxPaginator } from './sandbox.js';
+export { Sandbox, SandboxPaginator, SnapshotPaginator } from './sandbox.js';
 export { Template, TemplateBuilder, TEMPLATE_CONTEXT_MAX_BYTES } from './template.js';
 export type { TemplateBuildOpts, TemplateInfo, TemplateOpts } from './template.js';
 export { Volume } from './volume.js';
 export type { VolumeChangeOpts, VolumeCreateOpts, VolumeDiff, VolumeFileChange, VolumeFileInfo, VolumeInfo, VolumeVersionInfo } from './volume.js';
 export { Desktop, DesktopStream, DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT } from './desktop.js';
 export type { DesktopOpts, MouseButton, ScreenshotFormat, ScrollDirection, StreamUrlOpts } from './desktop.js';
-export type { CheckpointInfo, ConnectionOpts, FolderMount, McpServer, PauseOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';
+export type { CheckpointInfo, ConnectionOpts, FolderMount, McpServer, PauseOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, SnapshotInfo, VolumeAttach } from './sandbox.js';
 export { CommandHandle, Commands, Pty } from './commands.js';
+export type { BarChart, BarData, BoxAndWhiskerChart, BoxAndWhiskerData, Chart, ChartType, LineChart, PieChart, PieData, PointData, ScatterChart, SuperChart } from './charts.js';
 export { Execution, Result } from './code.js';
 export type { Context, ExecutionError, Logs, OutputMessage, RunCodeOpts } from './code.js';
 export type { CommandRequestOpts, CommandResult, CommandStartOpts, ProcessInfo, PtyCreateOpts, PtySize, Username } from './commands.js';

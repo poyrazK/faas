@@ -3,6 +3,7 @@
 // template 'code-interpreter' runs code in Jupyter kernels; each context is
 // its own kernel, so variables and imports persist between runs.
 
+import { CHART_MIME, type Chart } from './charts.js';
 import { type Connection } from './connection.js';
 import { InvalidArgumentError } from './errors.js';
 
@@ -21,6 +22,11 @@ export class Result {
   readonly latex?: string;
   readonly json?: unknown;
   readonly javascript?: string;
+  /**
+   * A matplotlib figure's type, labels and values, beside its png; absent
+   * for a figure it cannot describe.
+   */
+  readonly chart?: Chart;
   readonly isMainResult: boolean;
   /** Every MIME type the output came in, as sent. */
   readonly raw: Record<string, unknown>;
@@ -37,6 +43,8 @@ export class Result {
     this.latex = str('text/latex');
     this.json = data['application/json'];
     this.javascript = str('application/javascript');
+    const chart = data[CHART_MIME];
+    this.chart = chart && typeof chart === 'object' ? (chart as Chart) : undefined;
     this.isMainResult = isMainResult;
     this.raw = data;
   }
@@ -54,6 +62,7 @@ export class Result {
       ['latex', this.latex],
       ['json', this.json],
       ['javascript', this.javascript],
+      ['chart', this.chart],
     ];
     return names.filter(([, v]) => v !== undefined).map(([n]) => n);
   }

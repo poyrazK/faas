@@ -650,7 +650,7 @@ class GregaleSandboxSession(BaseSandboxSession):
     async def persist_snapshot(self) -> str:
         """Saves /workspace as a workspace snapshot and answers its ID; a new
         session starts from it with GregaleSandboxClientOptions(snapshot_id=...)."""
-        return (await self._sandbox.create_snapshot()).snapshot_id
+        return (await self._sandbox.create_snapshot(workspace_only=True)).snapshot_id
 
     async def checkpoint(self, name: str, labels: dict[str, str] | None = None) -> Any:
         """Captures the session's memory, root filesystem and /workspace as a

@@ -36,6 +36,7 @@ RUN apk add --no-cache bash ca-certificates git python-3.13 py3.13-pip libstdc++
     (id app >/dev/null 2>&1 || adduser -D -u 1000 app) && \
     chown 1000:1000 /workspace
 COPY --chmod=0644 images/sandbox-code-interpreter/deno-kernel.json /usr/local/share/jupyter/kernels/deno/kernel.json
+COPY --chmod=0644 images/sandbox-code-interpreter/charts.py /opt/gregale/code-interpreter/charts.py
 COPY --chmod=0755 images/sandbox-code-interpreter/driver.py /opt/gregale/code-interpreter/driver.py
 ENV MPLBACKEND=module://matplotlib_inline.backend_inline \
     MPLCONFIGDIR=/tmp/matplotlib

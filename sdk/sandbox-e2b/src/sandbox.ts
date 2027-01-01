@@ -119,7 +119,7 @@ export type SandboxOpts = ConnectionOpts & {
   ports?: number[];
   /** Visibility of exposed ports; private (behind a preview token) by default. */
   portVisibility?: 'private' | 'public';
-  /** Start from a workspace snapshot. */
+  /** Start from a snapshot: createSnapshot's id, which also goes as the template. */
   snapshotId?: string;
   /**
    * Gregale only: folders saved with snapshotFolder, each unpacked into this
@@ -1117,13 +1117,51 @@ export class Sandbox {
   }
 
   /**
-   * Saves the files in /workspace and answers an id for
-   * Sandbox.create({ snapshotId }). Unlike E2B's call it keeps no memory,
-   * processes or files outside /workspace: createCheckpoint keeps those.
+   * Saves the whole sandbox: its memory, processes, packages and files.
+   * Sandbox.create(snapshotId) starts any number of sessions from it, and it
+   * is kept until deleteSnapshot. It is a checkpoint under a generated name,
+   * so it counts toward the plan's checkpoints.
+   *
+   * Gregale only: workspaceOnly saves the files in /workspace alone; that
+   * snapshot expires with the plan's snapshot retention.
    */
-  async createSnapshot(): Promise<{ snapshotId: string }> {
-    const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
-    return { snapshotId: res.snapshot_id };
+  async createSnapshot(opts: { workspaceOnly?: boolean; signal?: AbortSignal } = {}): Promise<SnapshotInfo> {
+    if (opts.workspaceOnly) {
+      const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {}, signal: opts.signal });
+      return { snapshotId: res.snapshot_id };
+    }
+    if ('mode' in opts) throw new UnsupportedError('createSnapshot({ mode })', 'a snapshot always keeps the memory; createSnapshot({ workspaceOnly: true }) saves the files in /workspace');
+    const name = `snapshot-${randomBytes(12).toString('hex')}`;
+    try {
+      await this.createCheckpoint(name, { signal: opts.signal });
+    } catch (err) {
+      if (err instanceof UnsupportedError) {
+        throw new UnsupportedError('createSnapshot', `${err.cause instanceof Error ? err.cause.message : err.message}. createSnapshot({ workspaceOnly: true }) saves the files in /workspace`);
+      }
+      // Half a snapshot has no id anyone holds, and it counts toward the plan.
+      await this.#conn.api.control('DELETE', `/v1/sandbox-checkpoints/${name}`).catch(() => undefined);
+      throw err;
+    }
+    return { snapshotId: name };
+  }
+
+  /** The snapshots createSnapshot made of this session, newest first. */
+  listSnapshots(): SnapshotPaginator {
+    return new SnapshotPaginator(this.#conn.api, this.sandboxId);
+  }
+
+  /** The account's snapshots createSnapshot made, newest first; sandboxId narrows it. They come as one page. */
+  static listSnapshots(opts: ConnectionOpts & { sandboxId?: string } = {}): SnapshotPaginator {
+    return new SnapshotPaginator(new Api(opts), opts.sandboxId);
+  }
+
+  /**
+   * Deletes a snapshot createSnapshot made; false when there is none.
+   * Sessions started from it keep running.
+   */
+  static async deleteSnapshot(snapshotId: string, opts: ConnectionOpts = {}): Promise<boolean> {
+    if (!SNAPSHOT.test(snapshotId)) throw new InvalidArgumentError(`"${snapshotId}" is not a createSnapshot id; a workspace or folder snapshot expires on its own`);
+    return await Sandbox.deleteCheckpoint(snapshotId, opts);
   }
 
   /**
@@ -1174,6 +1212,41 @@ export type VolumeAttach = {
   version?: string;
 };
 
+/** The ids createSnapshot answers: a checkpoint's generated name. */
+const SNAPSHOT = /^snapshot-[0-9a-f]{24}$/;
+
+export type SnapshotInfo = { snapshotId: string };
+
+/** The snapshots createSnapshot made, newest first, as one page. */
+export class SnapshotPaginator {
+  readonly #api: Api;
+  readonly #sandboxId?: string;
+  #done = false;
+
+  constructor(api: Api, sandboxId?: string) {
+    this.#api = api;
+    this.#sandboxId = sandboxId;
+  }
+
+  get hasNext(): boolean {
+    return !this.#done;
+  }
+
+  async nextItems(): Promise<SnapshotInfo[]> {
+    if (this.#done) return [];
+    let items: CheckpointInfo[];
+    try {
+      items = (await this.#api.control<{ items: CheckpointInfo[] }>('GET', '/v1/sandbox-checkpoints')).items;
+    } catch (err) {
+      throw toSandboxError(err, 'Sandbox.listSnapshots');
+    }
+    this.#done = true;
+    return items
+      .filter((k) => SNAPSHOT.test(k.name) && k.state === 'ready' && (!this.#sandboxId || k.source_sandbox_id === this.#sandboxId))
+      .map((k) => ({ snapshotId: k.name }));
+  }
+}
+
 /** A checkpoint as GET /v1/sandbox-checkpoints/{name} answers it. */
 export type CheckpointInfo = {
   id: string;
@@ -1191,7 +1264,17 @@ export type CheckpointInfo = {
 /** The options of one call; a template in code is built first, or found. */
 async function sandboxOpts(a?: string | TemplateBuilder | SandboxOpts, b?: SandboxOpts): Promise<SandboxOpts> {
   if (a instanceof TemplateBuilder) return { ...b, template: await ensureTemplate(a, b) };
-  return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
+  return fromSnapshot(typeof a === 'string' ? { ...b, template: a } : (a ?? {}));
+}
+
+/**
+ * A snapshot of the whole sandbox is a checkpoint: given as the template, as
+ * E2B does, or as snapshotId, it is what the session starts from.
+ */
+function fromSnapshot(opts: SandboxOpts): SandboxOpts {
+  const ref = [opts.template, opts.snapshotId].find((r) => r !== undefined && SNAPSHOT.test(r));
+  if (!ref) return opts;
+  return { ...opts, checkpoint: ref, template: undefined, snapshotId: opts.snapshotId === ref ? undefined : opts.snapshotId };
 }
 
 /** A network change as the session took it (ADR-20261210094342). */
