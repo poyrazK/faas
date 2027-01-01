@@ -62828,6 +62828,36 @@ CREATE TABLE public.issue_browser_keys (
 
 
 --
+-- Name: issue_browser_source_map_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_map_files (
+    app_id uuid NOT NULL,
+    map_sha256 text NOT NULL,
+    content bytea NOT NULL,
+    size_bytes integer NOT NULL,
+    CONSTRAINT issue_browser_source_map_files_check CHECK ((size_bytes = octet_length(content))),
+    CONSTRAINT issue_browser_source_map_files_map_sha256_check CHECK ((map_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: issue_browser_source_maps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_browser_source_maps (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    path text NOT NULL,
+    bundle_sha256 text NOT NULL,
+    map_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_browser_source_maps_bundle_sha256_check CHECK ((bundle_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT issue_browser_source_maps_path_check CHECK (((path ~~ '/%'::text) AND (octet_length(path) <= 1024)))
+);
+
+
+--
 -- Name: issue_compound_alert_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -99197,6 +99227,22 @@ ALTER TABLE ONLY public.issue_browser_keys
 
 
 --
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_pkey PRIMARY KEY (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_pkey PRIMARY KEY (app_id, deployment_id, path);
+
+
+--
 -- Name: issue_compound_alert_receipts issue_compound_alert_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119566,6 +119612,27 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 --
 
 CREATE INDEX issue_browser_keys_app_idx ON public.issue_browser_keys USING btree (app_id, created_at DESC);
+
+
+--
+-- Name: issue_browser_source_maps_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_deployment_idx ON public.issue_browser_source_maps USING btree (deployment_id, app_id);
+
+
+--
+-- Name: issue_browser_source_maps_file_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_file_idx ON public.issue_browser_source_maps USING btree (app_id, map_sha256);
+
+
+--
+-- Name: issue_browser_source_maps_path_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_browser_source_maps_path_idx ON public.issue_browser_source_maps USING btree (app_id, path);
 
 
 --
@@ -150213,6 +150280,38 @@ ALTER TABLE ONLY public.issue_application_triage
 
 ALTER TABLE ONLY public.issue_browser_keys
     ADD CONSTRAINT issue_browser_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_map_files issue_browser_source_map_files_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_map_files
+    ADD CONSTRAINT issue_browser_source_map_files_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_deployment_owner_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_deployment_owner_fkey FOREIGN KEY (deployment_id, app_id) REFERENCES public.deployments(id, app_id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_browser_source_maps issue_browser_source_maps_file_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_browser_source_maps
+    ADD CONSTRAINT issue_browser_source_maps_file_fkey FOREIGN KEY (app_id, map_sha256) REFERENCES public.issue_browser_source_map_files(app_id, map_sha256);
 
 
 --
