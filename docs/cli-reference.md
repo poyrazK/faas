@@ -25509,7 +25509,7 @@ start · list · get · compare · choose · trace · approval · approve · den
 
 Start a run of a deployed agent and follow it
 
-`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
+`gregale agent run start [--prompt <TEXT>] [--input <JSON>] [--checkout <OWNER/REPO@COMMIT>] [--github <OWNER/REPO#NUMBER>] [--fanout <N>] [--variants <PRESET,...>] [--test <COMMAND>] [--pick <RULE>] [--retry <WHAT>] [--judge-instructions <TEXT>] [--fanout-budget <USD>] [--no-wait] [--json] <agent>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -25521,6 +25521,7 @@ Start a run of a deployed agent and follow it
 | `--variants <PRESET,...>` | comma-separated harness presets the tries take turns on |  |
 | `--test <COMMAND>` | shell command that must pass on a try&#39;s files |  |
 | `--pick <RULE>` | how to pick among tries that passed (default cheapest) | one of `cheapest` · `first` · `escalate` · `judge` |
+| `--retry <WHAT>` | what a later try hears of the ones that failed, with --pick escalate (default feedback) | one of `feedback` · `fresh` |
 | `--judge-instructions <TEXT>` | what the judge should look for (with --pick judge) |  |
 | `--fanout-budget <USD>` | model spend cap in US dollars for all tries together |  |
 | `--no-wait` | return once the run is queued |  |
@@ -25536,7 +25537,7 @@ gregale agent run start fixer --variants codex,claude-code --test "npm test" --p
 
 With --fanout or --variants the task is tried several times side by side. Tries that fail the agent&#39;s checks or --test are dropped, one of the rest is kept, and only its result is delivered.
 
---pick escalate makes one try at a time instead, and starts the next only when the one before did not pass.
+--pick escalate makes one try at a time instead, and starts the next only when the one before did not pass. The next one is told why; --retry fresh keeps it from knowing.
 
 Every try costs what a run costs. --fanout-budget caps the model spend of all of them together.
 

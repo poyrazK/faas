@@ -31,6 +31,10 @@ type Registration struct {
 	// Edge is how the VM's calls to the platform's own edge leave
 	// (ADR-20261230090000).
 	Edge EdgeRoute
+	// OpenWeb is set for a VM that may reach any public site: its session
+	// has web access and no egress rules. Only such a VM falls back to IPv4
+	// when a site's IPv6 address does not answer (dialNamed).
+	OpenWeb bool
 }
 
 // Slices maps agent tunnel addresses to the node slices they belong to:
@@ -75,9 +79,9 @@ type Registry struct {
 	// once a successor serves (handoff.go); guarded by mu.
 	frozen    chan struct{}
 	handedOff bool
-	// onBrokerChange tells a draining predecessor about a new broker; set
-	// before the registry serves.
-	onBrokerChange func(netip.Addr, *BrokerSpec)
+	// onBrokerChange tells a draining predecessor about a new broker or the
+	// end of OpenWeb; set before the registry serves.
+	onBrokerChange func(netip.Addr, brokerChange)
 }
 
 // NewRegistry is an empty registry for the tunnel's slices; a registration
@@ -107,12 +111,13 @@ var ErrEgressNotLocal = errors.New("the dedicated egress address is not on the g
 // brokers.
 func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
 	egress netip.Addr) (Registration, error) {
-	return r.RegisterEdge(peer, addr, accountID, sandboxID, upstream, broker, egress, EdgeRoute{})
+	return r.RegisterEdge(peer, addr, accountID, sandboxID, upstream, broker, egress, EdgeRoute{}, false)
 }
 
-// RegisterEdge is Register with the VM's route to the platform's own edge.
+// RegisterEdge is Register with the VM's route to the platform's own edge and
+// whether it is OpenWeb.
 func (r *Registry) RegisterEdge(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
-	egress netip.Addr, edge EdgeRoute) (Registration, error) {
+	egress netip.Addr, edge EdgeRoute, openWeb bool) (Registration, error) {
 	node, ok := r.slices.nodeOf(addr)
 	if !ok || node != peer || addr == node {
 		return Registration{}, ErrNotYourSlice
@@ -139,22 +144,22 @@ func (r *Registry) RegisterEdge(peer, addr netip.Addr, accountID, sandboxID stri
 		r.mu.Unlock()
 		return Registration{}, err
 	}
-	before := r.regs[addr].Broker
+	before := r.regs[addr]
 	if old, ok := r.regs[addr]; ok && old.Broker.Same(broker) {
 		// vmmd's renewal resends the broker: keep the one with its
 		// certificates (ADR-20261208174206 §5).
 		broker = old.Broker
 	}
 	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream,
-		Broker: broker, Egress: egress, Edge: edge}
+		Broker: broker, Egress: egress, Edge: edge, OpenWeb: openWeb}
 	r.regs[addr] = reg
-	stale := r.staleConns(addr, broker)
+	stale := r.staleConns(addr, broker, openWeb)
 	r.mu.Unlock()
 	for _, c := range stale {
 		c.cut()
 	}
-	if r.onBrokerChange != nil && before != broker {
-		r.onBrokerChange(addr, broker.source())
+	if r.onBrokerChange != nil && (before.Broker != broker || before.OpenWeb && !openWeb) {
+		r.onBrokerChange(addr, brokerChange{Broker: broker.source(), OpenWeb: openWeb})
 	}
 	return reg, nil
 }

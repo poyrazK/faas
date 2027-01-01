@@ -219,6 +219,13 @@ A call the provider received but never answered, because the timeout ran out
 or your app went away, counts toward your caps at its reservation: the
 provider may still bill it.
 
+A streamed answer that is cut before the provider reports its usage counts at
+an estimate of the text you received, never above the call's output ceiling.
+If no text arrived yet, or the model may have been thinking, writing a tool
+call or running a provider tool, the call counts at its full output ceiling.
+So does a Responses call with `background`, which the provider finishes
+without you. Set `max_tokens` to limit what a cut call can count.
+
 ## Caps and policies
 
 Set limits and policies with the `gregale ai` commands:
@@ -403,7 +410,7 @@ refusals into a clear error.
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
 | Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
 
-The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, `outbound_budget_exhausted` with a `Retry-After` of 60 seconds or more, and `outbound_budget_exhausted` with no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries.
+The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, any refusal with a `Retry-After` above 60 seconds, and `outbound_budget_exhausted` with 60 seconds or no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries. Recent versions of them would otherwise wait as long as `Retry-After` says.
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).

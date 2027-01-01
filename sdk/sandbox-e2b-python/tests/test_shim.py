@@ -117,6 +117,8 @@ class FakeGregale:
             "created_at": "2026-11-05T00:00:00Z",
             "labels": {"team": "evals"},
         }
+        if getattr(self, "mcp", None):
+            v["mcp"] = self.mcp
         if self.outcome:
             v["outcome"] = self.outcome
         if self.state in ("queued", "ready", "frozen"):
@@ -448,6 +450,18 @@ class ShimTest(unittest.TestCase):
                                              "max_actions": 40})
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
+
+    def test_create_names_mcp_servers_and_gives_their_address(self) -> None:
+        # adr: 20261231093237
+        servers = [{"name": "billing", "integration": ID, "path": "/mcp", "tools": ["lookup"]}]
+        sbx = Sandbox.create("base", mcp={"servers": servers, "calls_per_day": 50}, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "mcp": {"servers": servers, "calls_per_day": 50}})
+        with self.assertRaises(UnsupportedException):
+            sbx.get_mcp_url()
+        self.fake.mcp = {"url": "http://127.0.0.1:2774/mcp", "servers": servers}
+        self.assertEqual(sbx.get_mcp_url(), "http://127.0.0.1:2774/mcp")
+        with self.assertRaises(UnsupportedException):  # E2B's catalogue
+            Sandbox.create("base", mcp={"browserbase": {"apiKey": "x"}}, **self.opts)
 
     def test_create_asks_for_docker(self) -> None:
         # adr: 20261207161113 §1

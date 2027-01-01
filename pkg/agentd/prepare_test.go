@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentfanout"
 	"github.com/onebox-faas/faas/pkg/agentharness"
 	"github.com/onebox-faas/faas/pkg/agentimage"
 	"github.com/onebox-faas/faas/pkg/agentpresets"
@@ -445,5 +446,64 @@ func TestPrepareLongestPrompt(t *testing.T) {
 		if !strings.HasSuffix(string(req.Files[0].Content), prompt) {
 			t.Errorf("%s: prompt.txt lost the prompt", preset.Name)
 		}
+	}
+}
+
+// A later try of an escalation gets files about the earlier ones and is told
+// of them, whatever its harness; too much of it never fails the run.
+func TestPrepareEarlierTries(t *testing.T) {
+	claim := agentstore.Claim{RunID: "run-1", AccountID: "acct", Plan: "pro", TimeoutSec: 120, Template: "Fix it",
+		Harness:      agentstore.Harness{Preset: "codex"},
+		EarlierTries: []agentfanout.EarlierTry{{Ordinal: 1, Reason: "the test command exited with code 1", TestCommand: "npm test", TestOutput: "1 failed"}}}
+	file := func(req agentrunproto.Request, path string) string {
+		for _, f := range req.Files {
+			if f.Path == path {
+				return string(f.Content)
+			}
+		}
+		return ""
+	}
+	_, req, err := prepare(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file(req, "earlier-tries/1/test-output.txt"); got != "1 failed" {
+		t.Errorf("test output %q", got)
+	}
+	if last := req.Command[len(req.Command)-1]; !strings.HasPrefix(last, "Fix it\n\n") || strings.Count(last, "/input/earlier-tries/1") != 1 || file(req, "prompt.txt") != "Fix it" {
+		t.Errorf("prompt %q", last)
+	}
+	claim.Harness = agentstore.Harness{Image: "ghcr.io/acme/agent:1", Run: []string{"agent", "{prompt}"}}
+	if _, req, err := prepare(claim); err != nil || strings.Count(req.Command[1], "/input/earlier-tries/1") != 1 {
+		t.Errorf("an agent of its own: %v %q", err, req.Command)
+	}
+	// The note does not fit an argument that holds more than the prompt, or
+	// holds it often; prompt.txt still has it.
+	roomy := claim
+	for name, tc := range map[string]struct {
+		arg    string
+		prompt int
+	}{
+		"embedded": {"my-agent --task '{prompt}' --out " + strings.Repeat("o", 500), agentrunproto.MaxCommandArgBytes - 900},
+		"twice":    {"{prompt} {prompt}", agentrunproto.MaxCommandArgBytes/2 - 100},
+	} {
+		roomy.Template = strings.Repeat("p", tc.prompt)
+		roomy.Harness.Run = []string{"sh", "-c", tc.arg}
+		_, req, err := prepare(roomy)
+		if err != nil || strings.Contains(req.Command[2], "earlier-tries") || !strings.Contains(file(req, "prompt.txt"), "/input/earlier-tries/1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Every amount of room left beside the inputs gives a run that starts.
+	for room := 0; room < 2500; room += 50 {
+		tight := claim
+		tight.Inputs = json.RawMessage(`{"n":"` + strings.Repeat("x", api.AgentRunInputFilesMaxBytes-room-len("Fix it")-len(`{"n":""}`)) + `"}`)
+		if _, _, err := prepare(tight); err != nil {
+			t.Errorf("%d bytes of room: %v", room, err)
+		}
+	}
+	claim.Inputs = json.RawMessage(`{"n":"` + strings.Repeat("x", api.AgentRunInputFilesMaxBytes-100) + `"}`)
+	if _, req, err := prepare(claim); err != nil || file(req, "earlier-tries/1/why.txt") != "" || strings.Contains(req.Command[1], "earlier-tries") {
+		t.Errorf("without room: %v", err)
 	}
 }

@@ -134,3 +134,23 @@ flight too; before, they resumed if the network came back.
 Only the calling side changes, so nodes can be updated in any order. gRPC
 keepalive was not used: vmmd would have to allow the pings first, or it closes
 the connection.
+
+## Amendment 2 (2026-12-31): an account flag
+
+The switches of §5, and the two of ADR-20261223130000 §5, turn private
+networking on for every account at once. A create with `private.apps`,
+`private.callers` or `private.group` now also needs the account's
+`sandbox-private-networking` flag (internal, under `agents`, off by default),
+so the owner account can try it first.
+
+- One flag covers all three. They ship together, and the switches still turn
+  each off alone.
+- The flag is decided for the request, so a rule may name an organization. It
+  is asked about the account that creates the session. An app's owner still
+  agrees through the app's own setting.
+- Without it, create answers the same 422 `sandbox_private_disabled`, and
+  `GET /v1/capabilities` hides the capability while the flag or all three
+  switches are off.
+- Like the switches, it gates new sessions. One that already has private
+  access keeps it until it ends.
+- Connectors (ADR-20261226073706) keep only their own switch.
