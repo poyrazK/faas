@@ -213,7 +213,7 @@ func printInsightSuggestion(ctx context.Context, client *Client, project, enviro
 		for _, step := range s.Funnel.Funnel.Steps {
 			steps = append(steps, step.Event)
 		}
-		_, _ = fmt.Fprintf(osStdout, "  Steps run from the most to the least common event. Change the order: gregale insight funnel %s --unit %s%s\n\n", strings.Join(steps, " "), s.Unit, scope)
+		_, _ = fmt.Fprintf(osStdout, "  Steps run from the most to the least common event. Change the order: gregale insight funnel get %s --unit %s%s\n\n", strings.Join(steps, " "), s.Unit, scope)
 	}
 	if s.Retention != nil {
 		out, err := client.ProjectInsightRetention(ctx, project, environment, *s.Retention.Retention)

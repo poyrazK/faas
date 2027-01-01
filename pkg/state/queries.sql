@@ -13191,6 +13191,38 @@ WHERE k.public_key=sqlc.arg(public_key) AND k.revoked_at IS NULL AND a.status <>
 -- Written at most once a minute, so a busy page does not rewrite the row.
 UPDATE issue_browser_keys SET last_used_at=sqlc.arg(now)::timestamptz
 WHERE id=sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at < sqlc.arg(now)::timestamptz - interval '1 minute');
+-- name: IssueUpsertBrowserMapFile :exec
+INSERT INTO issue_browser_source_map_files(app_id,map_sha256,content,size_bytes)
+VALUES(sqlc.arg(app_id),sqlc.arg(map_sha256),sqlc.arg(content)::bytea,octet_length(sqlc.arg(content)::bytea)) ON CONFLICT DO NOTHING;
+-- name: IssueUpsertBrowserMap :exec
+INSERT INTO issue_browser_source_maps(app_id,deployment_id,path,bundle_sha256,map_sha256)
+VALUES(sqlc.arg(app_id),sqlc.arg(deployment_id),sqlc.arg(path),sqlc.arg(bundle_sha256),sqlc.arg(map_sha256))
+ON CONFLICT(app_id,deployment_id,path) DO UPDATE SET bundle_sha256=EXCLUDED.bundle_sha256,map_sha256=EXCLUDED.map_sha256,created_at=now();
+-- name: IssueListBrowserMaps :many
+SELECT m.path,m.bundle_sha256,m.created_at,f.size_bytes FROM issue_browser_source_maps m
+JOIN issue_browser_source_map_files f ON f.app_id=m.app_id AND f.map_sha256=m.map_sha256
+WHERE m.app_id=sqlc.arg(app_id) AND m.deployment_id=sqlc.arg(deployment_id) ORDER BY m.path;
+-- name: IssueDeleteBrowserMaps :execrows
+DELETE FROM issue_browser_source_maps WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id);
+-- name: IssueDeleteUnusedBrowserMapFiles :exec
+DELETE FROM issue_browser_source_map_files f WHERE f.app_id=sqlc.arg(app_id)
+AND NOT EXISTS (SELECT 1 FROM issue_browser_source_maps m WHERE m.app_id=f.app_id AND m.map_sha256=f.map_sha256);
+-- name: IssueBrowserMapUsage :one
+SELECT (SELECT count(*) FROM issue_browser_source_maps m WHERE m.app_id=sqlc.arg(app_id) AND m.deployment_id=sqlc.arg(deployment_id))::bigint AS deployment_maps,
+(SELECT count(DISTINCT m.deployment_id) FROM issue_browser_source_maps m WHERE m.app_id=sqlc.arg(app_id))::bigint AS deployments,
+(SELECT COALESCE(sum(f.size_bytes),0) FROM issue_browser_source_map_files f WHERE f.app_id=sqlc.arg(app_id))::bigint AS stored_bytes;
+-- name: IssueOldestBrowserMapDeployment :one
+SELECT m.deployment_id FROM issue_browser_source_maps m JOIN deployments d ON d.id=m.deployment_id
+WHERE m.app_id=sqlc.arg(app_id) AND m.deployment_id<>sqlc.arg(keep_deployment_id)
+GROUP BY m.deployment_id,d.status ORDER BY (d.status='live'),max(m.created_at),m.deployment_id LIMIT 1;
+-- name: IssueFindBrowserMaps :many
+-- A page open since before a release runs older scripts. Another deployment's
+-- map is used only when every deployment with the path served the same script.
+SELECT m.path,(array_agg(m.map_sha256 ORDER BY (m.deployment_id=sqlc.arg(deployment_id)) DESC,m.created_at DESC))[1]::text AS map_sha256
+FROM issue_browser_source_maps m WHERE m.app_id=sqlc.arg(app_id) AND m.path=ANY(sqlc.arg(paths)::text[])
+GROUP BY m.path HAVING bool_or(m.deployment_id=sqlc.arg(deployment_id)) OR count(DISTINCT m.bundle_sha256)=1 ORDER BY m.path;
+-- name: IssueReadBrowserMapFile :one
+SELECT content FROM issue_browser_source_map_files WHERE app_id=sqlc.arg(app_id) AND map_sha256=sqlc.arg(map_sha256);
 -- name: IssueCreateEventUsage :exec
 INSERT INTO issue_event_usage(app_id) VALUES(sqlc.arg(app_id)) ON CONFLICT (app_id) DO NOTHING;
 -- name: IssueLockEventUsage :one
@@ -26907,6 +26939,7 @@ SELECT (jsonb_build_object(
     'github_deployments_deployment_id_fkey', (SELECT count(*) FROM github_deployments WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'instances_deployment_id_fkey', (SELECT count(*) FROM instances WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'invocation_environment_queue_admissions_deployment_id_fkey', (SELECT count(*) FROM invocation_environment_queue_admissions WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
+    'issue_browser_source_maps_deployment_owner_fkey', (SELECT count(*) FROM issue_browser_source_maps WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'issue_source_map_artifacts_deployment_owner_fkey', (SELECT count(*) FROM issue_source_map_artifacts WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'issue_ingest_tokens_deployment_id_fkey', (SELECT count(*) FROM issue_ingest_tokens WHERE deployment_id = sqlc.arg(deployment_id)::uuid),
     'mirror_rules_mirror_deployment_id_fkey', (SELECT count(*) FROM mirror_rules WHERE mirror_deployment_id = sqlc.arg(deployment_id)::uuid),
