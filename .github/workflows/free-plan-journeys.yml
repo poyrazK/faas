@@ -24,9 +24,14 @@ name: free-plan-journeys
 # steps, the dependency cache, the FIFO queue, job secrets, pipelines and
 # templates (ADR-20261206154100).
 #
+# TestSandboxTools also runs on the Hobby fixture: a session published as a
+# tool, called over the CLI and over MCP, and deleted (ADR-20261218142233).
+# Its granted_call_is_charged step needs a second account with sandbox tools,
+# so it skips here.
+#
 # Sandboxes are released per account, so both fixtures need the agents
-# capability, and Hobby also needs stored_workflows for pipelines
-# (docs/runbooks/SandboxBeta.md). Every sandbox step must pass: a skipped one
+# capability, and Hobby also needs stored_workflows for pipelines and
+# sandbox_tools for tools (docs/runbooks/SandboxBeta.md). Every sandbox step must pass: a skipped one
 # means a switch went off.
 #
 # The fixture key is minted on the control plane, which only the fleet's
@@ -51,20 +56,28 @@ jobs:
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
-      # Both legs use ~/.ssh/journey_key on the same self-hosted runner.
+      # All legs use ~/.ssh/journey_key on the same self-hosted runner.
       max-parallel: 1
       matrix:
         include:
           - plan: free
+            report: free-plan-journeys
             name: Free plan limits (Next.js and Bun fit, one plain code run, sandbox jobs refused, one agent)
             journeys: TestJSFrameworkSourceDeploys|TestRunsFreePlan|TestSandboxFreePlan|TestWebAgentFreePlan
             sandbox_test: TestSandboxFreePlan
             sandbox_steps: plain_session paid_features_refused jobs_refused
           - plan: hobby
+            report: hobby-plan-journeys
             name: Sandbox jobs on Hobby
             journeys: ^TestSandboxJobs$
             sandbox_test: TestSandboxJobs
             sandbox_steps: steps_outputs_cache_miss cache_hit fifo_queue_and_cancel_waiting secret_reference pipeline template
+          - plan: hobby
+            report: hobby-plan-sandbox-tools
+            name: Sandbox tools on Hobby
+            journeys: ^TestSandboxTools$
+            sandbox_test: TestSandboxTools
+            sandbox_steps: gating publish cli_call call_returns_files mcp_call agent_builds_and_publishes delete
     runs-on: ["self-hosted", "linux", "faas-fleet-us"]
     environment: production-us
     timeout-minutes: 45
@@ -189,7 +202,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.plan }}-plan-journeys
+          name: ${{ matrix.report }}
           path: |
             ${{ runner.temp }}/journeys/report.md
             ${{ runner.temp }}/journeys/go-test.json

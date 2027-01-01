@@ -373,6 +373,7 @@ test('the recorder keeps distinct frames at its rate, pauses for a person and tr
   assert.equal(r.frame(jpeg('a')), true);
   now = 100;
   assert.equal(r.frame(jpeg('b')), false, 'sooner than 1/fps');
+  assert.equal(r.wait(), 400, 'until 1/fps after the last frame');
   now = 600;
   assert.equal(r.frame(jpeg('a')), false, 'same as the last frame');
   assert.equal(r.frame(jpeg('c')), true);
@@ -1535,6 +1536,66 @@ async function phoneScreenshots(t, scale) {
 // ADR-20261128180713 §4, card details in pictures: values are drawn as solid
 // red blocks, so a covered one leaves only the dots' few red pixels; what
 // must stay visible is green.
+test('a recording keeps the last of two quick changes', { skip: !CHROME && 'no Chromium here', timeout: 60_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-last-'));
+  const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--remote-debugging-port=0', '--window-size=800,600',
+    `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' });
+  const exited = new Promise((r) => chrome.once('exit', r));
+  t.after(async () => {
+    chrome.kill('SIGKILL');
+    await exited;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const until = async (f, what) => {
+    for (const end = Date.now() + 20_000; Date.now() < end;) {
+      const v = await f();
+      if (v) {
+        return v;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`timed out: ${what}`);
+  };
+  const portFile = join(dir, 'profile', 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && Number(readFileSync(portFile, 'utf8').split('\n')[0]), 'the port');
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), 'the page');
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  t.after(() => ws.close());
+  const cdp = capture.cdpSession(ws);
+  const evaluate = async (expression) => (await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value;
+  const area = join(dir, 'rec');
+  mkdirSync(area);
+  writeFileSync(join(area, 'config.json'), JSON.stringify({ started_at: Date.now(), max_bytes: 50 << 20, fps: 1, segment_ms: 600_000 }));
+  const current = join(area, 'current');
+  const frames = () => (existsSync(current) ? readdirSync(current).sort() : []);
+  capture.recordLoop(area, port);
+  await until(() => frames().length > 0, 'a first frame');
+  // The second change comes sooner than fps allows after the first, and
+  // nothing changes after it.
+  await evaluate(`new Promise((done) => { const s = document.documentElement.style; s.background = '#c00';
+    setTimeout(() => { s.background = '#00c'; done(); }, 150); })`);
+  await until(() => evaluate(`(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(current, frames().at(-1))).toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
+    const [red, , blue] = c.getImageData(5, 5, 1, 1).data; return red < 60 && blue > 150; })()`), 'the last change in the recording');
+
+  // So does one that stops while the last change is held: the closing
+  // segment has it.
+  await new Promise((r) => setTimeout(r, 1200));
+  await evaluate(`new Promise((done) => { const s = document.documentElement.style; s.background = '#c00';
+    setTimeout(() => { s.background = '#0a0'; done(); }, 150); })`);
+  await new Promise((r) => setTimeout(r, 100));
+  writeFileSync(join(area, 'flush'), '');
+  await until(() => !existsSync(join(area, 'flush')), 'the segment closes');
+  const segment = join(area, 'segments', readdirSync(join(area, 'segments')).sort().at(-1));
+  const last = readdirSync(segment).filter((f) => f.endsWith('.jpg')).sort().at(-1);
+  assert.equal(await evaluate(`(async () => {
+    const b = await createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(segment, last)).toString('base64')}'), (c) => c.charCodeAt(0))]));
+    const c = new OffscreenCanvas(9, 9).getContext('2d'); c.drawImage(b, 0, 0);
+    const [red, green] = c.getImageData(5, 5, 1, 1).data; return red < 60 && green > 120; })()`), true, 'the last change before the stop');
+});
+
 test('card details are covered in screenshots, PDFs and recordings', { skip: !CHROME && 'no Chromium here', timeout: 120_000 }, async (t) => {
   const { PAYMENT_FRAME_SITES } = capture;
   PAYMENT_FRAME_SITES.push('*.pay.test');

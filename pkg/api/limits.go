@@ -4130,6 +4130,11 @@ const (
 	RolloutMetricDefaultMinUnits    = 100
 )
 
+// ProjectsMaxPerAccount bounds the projects an account or organization may
+// hold when it creates one without a deploy; a deploy is bounded by its apps
+// instead (ADR-20261231200000).
+const ProjectsMaxPerAccount = 500
+
 // Flag experiment bounds (ADR 20261115163113). The monthly conversion event
 // quota is per plan: Limits.FlagEventsPerMonth.
 const (
@@ -14845,15 +14850,16 @@ var (
 	AgentImageLayerMaxMB = [4]int{0, 512, 1024, 2048}
 
 	// AgentRunWorkspaceMaxBytes caps a run's kept workspace, compressed
-	// (ADR-20261223080000); a larger one is not kept. Unpacked it is bounded
-	// like a checkout.
+	// (ADR-20261223080000); a larger one is not kept. Only what changed since
+	// the run's commit counts. Unpacked it is bounded like a checkout.
 	AgentRunWorkspaceMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 	// AgentRunWorkspacesKept is how many kept workspaces an account may
 	// hold; a newer one expires the oldest.
 	AgentRunWorkspacesKept = [4]int{0, 10, 50, 200}
 	// AgentRunCheckpointsMaxBytes caps all of one run's checkpoints together,
 	// compressed (ADR-20261224211500); past it the run takes no more. They
-	// must fit one input drive. An account keeps those of its newest
+	// must fit one input drive, together with the run's commit, which does not
+	// count. An account keeps those of its newest
 	// AgentRunWorkspacesKept runs.
 	AgentRunCheckpointsMaxBytes = [4]int64{0, 64 << 20, 128 << 20, 128 << 20}
 
@@ -16106,6 +16112,24 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+
+	// Suggested fixes (amendment 15): fixes per request, the failed runs and
+	// topics one reads, captured calls each fix is tested on, requests an
+	// account makes in 24 hours, the evaluations of a day that automatic tests
+	// leave to the customer, the model's answer, and the runs kept per fix.
+	AgentContextSuggestFixesDefault    = 3
+	AgentContextSuggestFixesMax        = 5
+	AgentContextSuggestFailuresMax     = 50
+	AgentContextSuggestTopicsMax       = 20
+	AgentContextSuggestTestDefault     = 5
+	AgentContextSuggestTestMax         = 20
+	AgentContextSuggestionsPerDay      = 10
+	AgentContextSuggestEvaluationsKept = 10
+	AgentContextSuggestOutputMaxTokens = 4096
+	AgentContextSuggestFixMaxBytes     = 4 << 10
+	AgentContextSuggestReasonMaxBytes  = 1000
+	AgentContextSuggestFixRunsMax      = 50
+
 	// Release notes (ADR-20261225190000): the commits listed (GitHub answers at
 	// most 250), the size of one subject, of GitHub's answer and how long apid
 	// waits for it.
