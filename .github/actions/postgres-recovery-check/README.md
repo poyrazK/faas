@@ -28,7 +28,7 @@ jobs:
           mcp-access-token: ${{ secrets.GREG_MCP_ACCESS_TOKEN }}
           wait-seconds: '90'
       - if: ${{ !cancelled() && steps.recovery.outputs.report-file != '' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gregale-postgres-recovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.recovery.outputs.report-file }}

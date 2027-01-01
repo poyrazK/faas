@@ -160,7 +160,7 @@ jobs:
           # Hosted runners now have ~85 GB free; the delete took ~100 s, so run it only when space is short.
           if (( $(df --output=avail -BG / | tail -1 | tr -dc 0-9) < 30 )); then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL; fi
           df -h / "$RUNNER_TEMP"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false
@@ -188,7 +188,7 @@ jobs:
         run: >-
           go test -race -p=1 -count=1 -timeout=20m ./pkg/mcpmanagement
           -args -gregale-eval-report "$RUNNER_TEMP/management-mcp-agent-evals.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.management-contracts.outcome != 'skipped' }}
         with:
           name: management-mcp-agent-evals
@@ -243,7 +243,7 @@ jobs:
           GREGALE_MCP_CODEX_BINARY="$GITHUB_WORKSPACE/scripts/ci/management-mcp-client/node_modules/.bin/codex" \
           GREGALE_MCP_CLIENT_REPORT="$RUNNER_TEMP/management-mcp-remote.json" \
             go test -race -p=1 ./pkg/mcpmanagement -run 'TestCodex(RemoteOAuth|RequestDiagnostics|RegressionTriage)Acceptance' -count=1 -v
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.management-build.outcome == 'success' }}
         with:
           name: management-mcp-client-acceptance
@@ -290,7 +290,7 @@ jobs:
             go-light-test-2-${{ runner.os }}-
             go-pg-1-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-pg-1-${{ runner.os }}-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false  # restored from main above
@@ -346,7 +346,7 @@ jobs:
             go-light-test-1-${{ runner.os }}-
             go-checks-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-checks-${{ runner.os }}-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false  # restored from main above
@@ -406,7 +406,7 @@ jobs:
             go-light-test-1-${{ runner.os }}-
             go-checks-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-checks-${{ runner.os }}-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false  # restored from main above
@@ -570,7 +570,7 @@ jobs:
             go-light-test-3-${{ runner.os }}-
             go-pg-1-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-pg-1-${{ runner.os }}-
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
           cache: false  # restored from main above
