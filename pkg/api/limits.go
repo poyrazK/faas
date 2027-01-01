@@ -21048,6 +21048,21 @@ const (
 	IssueBrowserKeyBurst             = 20
 )
 
+// Browser source maps (ADR-20261230093736). Measured without source text on a
+// React and a Next.js app with large libraries: 1.8 MiB and 332,000 mappings
+// for the largest script, 3.7 MiB for all of an app's scripts, 1 MiB stored.
+const (
+	IssueBrowserSourceMapSegmentsMax     = 1 << 20
+	IssueBrowserSourceMapMaxBytes        = 8 << 20
+	IssueBrowserSourceMapsUploadMaxBytes = 16 << 20
+	IssueBrowserSourceMapsPerUpload      = 100
+	IssueBrowserSourceMapsPerDeployment  = 1000
+	IssueBrowserSourceMapDeploymentsMax  = 20
+	IssueBrowserSourceMapsStoredMaxBytes = 64 << 20 // compressed, per app
+	IssueBrowserSourceMapsPerEvent       = 8
+	IssueBrowserSourceMapsCacheMaxBytes  = 64 << 20 // decoded, per apid
+)
+
 // BrowserShare is the part of the limits browser events may use.
 func (l IssueLimits) BrowserShare() IssueLimits {
 	l.IssuesPerApp /= IssueBrowserShareDivisor
